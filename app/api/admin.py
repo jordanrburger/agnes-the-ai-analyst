@@ -57,8 +57,8 @@ from src.repositories import (
     users_repo,
 )
 from src.scheduler import is_valid_schedule
-from src.store_versions import safe_to_remove_whole_item
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
+from src.store_versions import safe_to_remove_whole_item
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -1525,7 +1525,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 1,
             "hint": (
                 "Extraction LANE slots on the worker — how many extraction jobs (crawls and "
-                "fact passes, across all connections) run at the same time. 1 serialises "
+                "fact passes, across all connections) run at the same time. 1 serializes "
                 "everything; raise it so a streamed facts pass can overlap a crawl still "
                 "running, or so several connections crawl in parallel. Clamped to [1, 8] — "
                 "same ceiling the worker runtime itself clamps to, so a value accepted here "
@@ -4822,6 +4822,7 @@ def _unpinned_catalog_remedy() -> str:
     default one. Name that when it is the case, and keep the legacy config
     advice for an instance with no Databricks connection at all.
     """
+
     def _names(rows: list) -> str:
         return ", ".join(sorted(f"'{r.get('name') or r['id']}'" for r in rows)[:3])
 
@@ -4863,7 +4864,7 @@ def _unpinned_catalog_remedy() -> str:
                 f"a catalog on a registered Databricks connection ({_names(rows)}) and mark that one "
                 "the default — an unpinned table resolves its catalog from the default one, or "
             )
-    except Exception:  # noqa: BLE001 — the remedy hint must never replace the real error
+    except Exception:
         logger.exception("databricks: could not inspect connections for the catalog remedy hint")
     return "data_source.databricks.catalog in instance.yaml / /admin/server-config, or "
 
