@@ -275,3 +275,58 @@ def test_run_now_reports_an_unconfigured_llm_instead_of_500ing(seeded_app, monke
     assert body["started"] == []
     reasons = [s.get("reason", "") for s in body["detail"]]
     assert any("LLM not configured" in r for r in reasons), body
+
+
+def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, monkeypatch):
+    """The estimate must err HIGH, and the bound is knowable, not a guess.
+
+    `MAX_TRANSCRIPT_CHARS` caps the transcript, so input tokens SATURATE
+    rather than trailing off. Measured against real Claude Code transcripts
+    (2026-09-16, claude-haiku-4-5): 2889 input mean, 2943 max, 446 output max.
+    The original 2000/400 under-quoted a real backlog by ~10%, which is the
+    wrong direction for a guardrail — `src/llm_pricing.py` prices an unknown
+    model at the most expensive tier precisely so a guess stops work sooner
+    rather than later.
+    """
+    import app.api.admin_session_analysis as mod
+
+    observed_max_input, observed_max_output = 2943, 446
+    assert mod._EST_INPUT_TOKENS >= observed_max_input, (
+        f"estimate assumes {mod._EST_INPUT_TOKENS} input tokens but real transcripts "
+        f"reached {observed_max_input} — the quote would land under the bill"
+    )
+    assert mod._EST_OUTPUT_TOKENS >= observed_max_output
+
+
+def test_run_on_duckdb_does_not_claim_the_chat_corpus_started(seeded_app, monkeypatch):
+    """`jobs` is a pre-A3 DuckDB/PG pair, so `enqueue` SUCCEEDS on DuckDB and
+    the work is only refused later by the handler.
+
+    Enqueuing anyway made this endpoint answer `started: ["chat"]` on an
+    instance where the feature cannot run at all — reporting work that will
+    never happen. There is no cost and no data either way; the defect is the
+    claim.
+    """
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(
+        mod,
+        "get_session_analysis_config",
+        lambda: {"model": "", "corpora": ["chat"], "max_conversations_per_run": 500, "max_concurrent": 8},
+    )
+    monkeypatch.setattr(mod, "_use_pg", lambda: False)
+
+    enqueued: list = []
+    monkeypatch.setattr(
+        "src.repositories.jobs_repo",
+        lambda: type("R", (), {"enqueue": lambda _s, **kw: enqueued.append(kw)})(),
+    )
+
+    body = seeded_app["client"].post(
+        "/api/admin/session-analysis/run?corpus=chat",
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()
+
+    assert body["started"] == [], body
+    assert any("Postgres" in s.get("reason", "") for s in body["detail"]), body
+    assert enqueued == [], "a job was queued on an instance that cannot run it"

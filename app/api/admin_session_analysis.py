@@ -35,16 +35,29 @@ from app.auth.access import require_admin
 from app.instance_config import get_session_analysis_config
 from src.llm_pricing import cost_usd
 from src.repositories import session_facets_repo
+from src.repositories import use_pg as _use_pg
 from src.session_analysis.llm_model import extractor_model
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-analysis"])
 
-#: Rough per-conversation token shape, used only for the backfill estimate:
-#: a bounded transcript plus the context block in, a 16-field JSON object out.
-_EST_INPUT_TOKENS = 2000
-_EST_OUTPUT_TOKENS = 400
+#: Per-conversation token shape, used only for the backfill estimate: a
+#: bounded transcript plus the context block in, a 16-field JSON object out.
+#:
+#: Sized from MEASUREMENT, not a guess, and deliberately at the ceiling rather
+#: than the mean. `MAX_TRANSCRIPT_CHARS` bounds the transcript, so input tokens
+#: SATURATE — they do not have a long tail. Measured over real Claude Code
+#: transcripts (2026-09-16, claude-haiku-4-5): mean 2889 input, max 2943; short
+#: conversations came in around 1236. Output ran 305 mean, 446 max.
+#:
+#: The previous 2000/400 was set before anything had run, and under-quoted a
+#: real backlog by ~10% ($0.00441 actual against $0.004 quoted) — wrong in the
+#: direction that matters, since `src/llm_pricing.py`'s whole posture is that a
+#: guardrail which must guess should guess in the direction that stops sooner.
+#: An operator sizing a backfill should find the bill at or under the quote.
+_EST_INPUT_TOKENS = 3000
+_EST_OUTPUT_TOKENS = 450
 
 
 def _resolved_model(cfg: dict | None) -> str:
@@ -281,6 +294,14 @@ def run_now(
     if corpus in ("both", "chat"):
         if "chat" not in cfg["corpora"]:
             skipped.append({"corpus": "chat", "reason": "not in session_analysis.corpora"})
+        elif not _use_pg():
+            # `jobs` is a pre-A3 DuckDB/PG pair, so `enqueue` SUCCEEDS on a
+            # DuckDB instance and the job is only refused later, by the
+            # handler, with the same reason. Enqueuing anyway would report
+            # `started: ["chat"]` for work that cannot happen — a claim this
+            # endpoint should never make. Checked up front instead of relying
+            # on a `RequiresPostgresBackend` that this repo will not raise.
+            skipped.append({"corpus": "chat", "reason": "requires the Postgres app-state backend"})
         else:
             from src.repositories import jobs_repo
             from src.repository_errors import RequiresPostgresBackend
@@ -289,9 +310,8 @@ def run_now(
                 jobs_repo().enqueue(kind="session-facets", payload={}, idempotency_key="session-facets")
                 started.append("chat")
             except RequiresPostgresBackend:
-                # A DuckDB app-state instance cannot run this feature at all.
-                # Report it rather than 501-ing the whole call: the analyst
-                # half above may still have done useful work.
+                # Kept as a belt-and-braces guard: a future PG-only jobs repo
+                # would raise here rather than be caught by the check above.
                 skipped.append({"corpus": "chat", "reason": "requires the Postgres app-state backend"})
 
     return {"started": started, "detail": skipped}
