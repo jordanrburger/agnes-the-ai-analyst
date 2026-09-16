@@ -1,3 +1,47 @@
+    <!-- Client diagnostics ring buffer — window.onerror / unhandledrejection /
+         a fetch() wrapper recording non-2xx responses, last 20 entries kept
+         in memory only. Loaded FIRST and non-deferred so it is installed
+         before any later script (including the rest of this file) can throw
+         or fetch — a handler wired after the fact misses everything that
+         already happened. Feeds the "Report a problem" dialog's auto-
+         attached context (issue_report.js); nothing is sent anywhere until
+         that dialog submits. See app/web/static/js/client_diag.js.
+
+         Gated on `can_report_issue` for the same reason the dialog is: on an
+         instance where reporting is unavailable (DuckDB app-state backend)
+         there is nothing that could ever read the buffer, so wrapping every
+         `fetch` on every page would be instrumentation with no consumer
+         (#2402). The flag comes from `_chrome_ctx`; a page
+         rendered without it simply does not load the script, which is the
+         same outcome as the dialog not rendering. -->
+    {% if can_report_issue %}<script src="{{ static_url('js/client_diag.js') }}"></script>{% endif %}
+    <!-- Cache-buster URLs for /static assets that a plain <script src> or
+         hardcoded fetch() can't run through static_url() (external file, or
+         a lazy runtime fetch/import) — so VersionedStaticFiles' immutable
+         cache still applies to them instead of falling back to no-cache on
+         every load. Non-deferred: must run before icon_sprite.js (deferred)
+         fetches the sprite below. Included from both base.html and
+         base_ds.html, so every page gets these regardless of layout. -->
+    <script>
+      window._agLucideSpriteUrl = "{{ static_url('vendor/lucide-sprite.svg') }}";
+      window._agMermaidUrl = "{{ static_url('vendor/mermaid.min.js') }}";
+      window._agTourUrl = "{{ static_url('js/tour.js') }}";
+      // html-to-image (1.11.11, ~19 KB) — same lazy-load contract as mermaid
+      // above: only fetched by issue_report.js when a report includes a
+      // screenshot, so a caller who never files one never pays for it.
+      window._agHtmlToImageUrl = "{{ static_url('vendor/html-to-image.min.js') }}";
+      {# The onboarding kill switch (features.onboarding_enabled), read by
+         tour.js's entry points and chat_onboarding.js's checklist. Stamped
+         HERE because this partial is included from both base.html and
+         base_ds.html, so every page carries it — tour.js is imported from
+         four places (chat_onboarding.js, agents.html, skills.html, and
+         base_ds.html's resume boot) and a flag missing on any one of them
+         would leave that page's tour running after the operator turned
+         onboarding off. Absent (an unrendered page, a test fixture) is
+         treated as ON by the readers, so the switch can only ever be an
+         explicit `false`. #}
+      window._agOnboardingEnabled = {{ onboarding_enabled() | tojson }};
+    </script>
     <!-- Lucide sprite loader (#1503) — injects vendor/lucide-sprite.svg inline
          so `ds.icon()` / `iconEl()` can use SAME-DOCUMENT <use href="#name">
          references (external-document <use> only works in Safari 17.1+).
@@ -17,6 +61,11 @@
          the user circle renders identically across /admin/users, /admin/adoption,
          etc. See app/web/static/js/identity.js. -->
     <script src="{{ static_url('js/identity.js') }}" defer></script>
+    <!-- window.AgnesPeopleSearch — the one "find an account by name or
+         email" client lookup, so the group drawer's People field and the
+         group detail pane's "add someone" search can never drift onto two
+         different endpoints again. See app/web/static/js/people_search.js. -->
+    <script src="{{ static_url('js/people_search.js') }}" defer></script>
     <!-- Fast `[data-tip]` tooltip (v113). Shared because the trust markers are
          icon-only, so the tooltip IS their label, and the native `title` delay
          (600ms+, OS-controlled) is far too slow for that. Delegated on document,
@@ -27,6 +76,12 @@
        app-wide because the macro is, and it binds nothing when no card on the
        page carries a key. #}
     <script src="{{ static_url('js/connect_banner.js') }}" defer></script>
+    <!-- Edge cue for `.data-table-wrap`: sets is-cue-left / is-cue-right so a
+         table cut mid-column says so AT the cut, rather than only through a
+         scrollbar sitting under its last row. Global because the wrap is —
+         ten admin pages use it and none should have to opt in.
+         See app/web/static/js/table_scroll_cue.js. -->
+    <script src="{{ static_url('js/table_scroll_cue.js') }}" defer></script>
     <!-- window.confirmModal / alertModal / promptModal — design-system
          replacements for native confirm()/alert()/prompt() (#497 §1).
          Defined here alongside the other end-of-<body> app globals (e.g.
@@ -35,6 +90,13 @@
          event handlers (click/change/keydown/DOMContentLoaded) — never at
          top-level parse time — by which point the globals are defined. -->
     <script src="{{ static_url('js/modal.js') }}"></script>
+    <!-- "Report a problem" dialog (#issue-dialog, rendered from
+         _issue_dialog.html when can_report_issue). Deferred — the dialog is
+         opened from a click, never at parse time — and a no-op on any page
+         where the partial did not render (DuckDB app-state backend, or a
+         base.html page that never includes it). See
+         app/web/static/js/issue_report.js. -->
+    <script src="{{ static_url('js/issue_report.js') }}" defer></script>
     <!-- Shared confirm-and-retry for the connection-repoint 409. Loaded here,
          not per page, because all four surfaces that write a data_source
          connection need it and only one of them owns a dialog. Depends on
@@ -46,6 +108,19 @@
       // soft-deleted resources can be brought back inside the dwell
       // window (default 10s). Click Undo → POST + onSuccess() (typically
       // a list refresh) — then the toast closes.
+      //
+      // `restoreUrl` may instead be a FUNCTION returning a promise, for an
+      // undo that is not a bare POST to a URL: /chats un-archives with
+      // `PUT /api/chat/sessions/{id}/archived {archived:false}`, which this
+      // helper cannot express as a URL alone. Everything else about the toast
+      // is identical, so a caller with an odd verb does not need its own.
+      //
+      // The two forms report failure differently and must not be conflated: a
+      // URL is judged on `response.ok`, while a CALLBACK is judged on whether
+      // its promise settles — resolve is success, reject is failure. Reading
+      // `.ok` off a callback's result is what would break the common case,
+      // since a fetch wrapper that throws on non-2xx (the app's own `api()`
+      // does) resolves with parsed JSON that has no `ok` at all.
       window.showUndoToast = function (message, restoreUrl, onSuccess, dwellMs) {
         const dwell = dwellMs || 10000;
         let el = document.getElementById('agnes-undo-toast');
@@ -87,25 +162,28 @@
           clearTimeout(timer);
           btn.disabled = true;
           btn.textContent = 'Restoring…';
+          const fail = (why) => {
+            msg.textContent = 'Undo failed: ' + why;
+            btn.textContent = 'Undo';
+            btn.disabled = false;
+          };
           try {
-            const r = await fetch(restoreUrl, {
-              method: 'POST', credentials: 'same-origin',
-            });
-            if (!r.ok) {
-              const d = await r.json().catch(() => ({}));
-              msg.textContent = 'Undo failed: ' + (d.detail || r.statusText);
-              btn.textContent = 'Undo';
-              btn.disabled = false;
-              return;
+            if (typeof restoreUrl === 'function') {
+              await restoreUrl();   // rejects on failure; nothing to inspect
+            } else {
+              const r = await fetch(restoreUrl, { method: 'POST', credentials: 'same-origin' });
+              if (!r.ok) {
+                const d = await r.json().catch(() => ({}));
+                fail(d.detail || r.statusText);
+                return;
+              }
             }
             dismiss();
             if (typeof onSuccess === 'function') {
               try { onSuccess(); } catch (_) { /* swallow */ }
             }
           } catch (e) {
-            msg.textContent = 'Network error: ' + e.message;
-            btn.textContent = 'Undo';
-            btn.disabled = false;
+            fail(e.message || 'something went wrong');
           }
         });
       };
@@ -362,6 +440,10 @@
           { label: 'Telemetry',                   hint: 'admin',        href: '/admin/telemetry' },
           { label: 'Sessions',                    hint: 'admin',        href: '/admin/sessions' },
           { label: 'Curated marketplaces',        hint: 'admin · g c',  href: '/admin/marketplaces' },
+          {# Ungated: this list only renders for an admin (`#adminMenu`), and an
+             admin's authoring always succeeds — the apply endpoint's admin
+             branch is a plain admin write, not Studio-gated. #}
+          { label: 'New semantic model',           hint: 'authoring',    href: '/semantic-layer/new' },
           {% if can_studio %}
           { label: 'Studio',                       hint: 'authoring',    href: '/admin/studio' },
           { label: 'Studio · Data package',       hint: 'authoring',    href: '/admin/studio/data-package' },
@@ -378,6 +460,9 @@
           {% endif %}
           { label: 'Flea submissions',            hint: 'admin · g r',  href: '/admin/store/submissions' },
           { label: 'Prompts',                     hint: 'admin',        href: '/admin/prompts' },
+          {% if can_report_issue %}
+          { label: 'Issue reports',               hint: 'admin',        href: '/admin/issues' },
+          {% endif %}
           { label: '— User-facing —',             hint: 'separator',    href: null },
           { label: 'Catalog',                     hint: 'user',         href: '/catalog' },
           { label: 'Catalog · Browse',            hint: 'user',         href: '/catalog#browse' },
@@ -387,6 +472,9 @@
           { label: 'Memory mining (my consent)',  hint: 'privacy',      href: '/me/memory-mining' },
           { label: 'Marketplace',                 hint: 'user',         href: '/marketplace' },
           { label: 'Activity (mine)',             hint: 'user',         href: '/me/activity' },
+          {% if can_report_issue %}
+          { label: 'My reports',                  hint: 'user',         href: '/me/issues' },
+          {% endif %}
           {% if can_agent_profiles %}
           { label: 'My agents',                   hint: 'user',         href: '/agents' },
           {% endif %}

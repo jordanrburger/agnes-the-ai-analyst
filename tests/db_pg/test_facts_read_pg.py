@@ -101,6 +101,16 @@ def _make_group_with_grant(pg_engine, *, group_name: str, collection_id: str, me
     resource_grants_repo().create(grp["id"], "collection", collection_id, "test-fixture", "required")
 
 
+def _make_admin(user_id: str) -> None:
+    """Seed ``user_id`` as a member of the (system-seeded) ``Admin`` group —
+    the god-mode short-circuit :func:`_dict_user` alone does not give."""
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
+    admin_gid = user_groups_repo().get_by_name("Admin")["id"]
+    user_group_members_repo().add_member(user_id, admin_gid, source="test-fixture")
+
+
 def _seed_uploader(user_id: str) -> None:
     """Fixtures must be uploaded by an account that is NOT the probed
     caller (spec §5) — ownership unions into a dict user's readable set, so
@@ -453,7 +463,9 @@ def test_endpoint_only_fact_claims_returns_empty_list_not_404(pg_env, repo):
     _make_group_with_grant(pg_env, group_name="group-liam", collection_id=CORPUS_A, member_user_id="liam")
 
     result = repo.claims(_dict_user("liam"), dst)
-    assert result == {"claims": [], "revealed": False}
+    # `limit_applied` (TCRD-295 cap) is False: nothing was cut, and it is the
+    # caller's own shortfall signal, never a hint at unreadable evidence.
+    assert result == {"claims": [], "revealed": False, "limit_applied": False}
 
 
 def test_endpoint_only_fact_hidden_when_edge_claim_unreadable(pg_env, repo):
@@ -886,6 +898,307 @@ def test_search_applies_a_statement_timeout(pg_env, repo):
         event.remove(repo._engine, "before_cursor_execute", _capture)
 
     assert any("SET LOCAL statement_timeout" in s for s in statements)
+
+
+# ---------------------------------------------------------------------------
+# Bounded candidate selection for `q` (live finding, 2026-09): on a graph of
+# ~830k facts the planner had no selectivity estimate for the ILIKE-driven
+# `EXISTS (... fact_aliases ...)` filter, estimated `candidates` at ~416k rows
+# (actual: 122) and chose full scans of `claims` and `fact_aliases` over 122
+# index probes — 5.3 s, i.e. the 5 s statement timeout, for `q="llr"`. The fix
+# ranks and CAPS the candidate set inside the statement (`MATERIALIZED` +
+# `LIMIT`), which hands the planner a hard cardinality ceiling; hitting the
+# cap is disclosed (`candidates_capped`), never silently ranked as complete.
+# ---------------------------------------------------------------------------
+
+
+def _bulk_seed_matching_facts(
+    pg_engine,
+    *,
+    n: int,
+    slug_template: str,
+    fact_type: str = "organization",
+    corpus_id: str = CORPUS_A,
+    file_id: str = "cf_a1",
+    id_prefix: str = "f_bulk",
+) -> list:
+    """Seed ``n`` facts of ``fact_type``, each with ONE alias
+    ``<type>:<slug_template.format(i=i)>`` (provenance ``corpus_id``) and
+    ONE claim in ``corpus_id`` — as four bulk INSERTs rather than ``3n``
+    repository write calls. A candidate-cap test needs MORE rows than
+    ``SEARCH_CANDIDATE_CAP`` and the per-row path costs seconds here while
+    adding nothing ``search()`` reads (the collection-stats bump it also
+    performs is consulted by the facets/type-map readers, not by search).
+    Returns the seeded fact ids in seed order."""
+    import sqlalchemy as sa
+
+    ids = [f"{id_prefix}_{i}" for i in range(n)]
+    keys = [f"{fact_type}:{slug_template.format(i=i)}" for i in range(n)]
+    params = {"ids": ids, "keys": keys, "type": fact_type, "corpus": corpus_id, "file_id": file_id}
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO facts (id, type) SELECT u.id, :type FROM unnest(CAST(:ids AS text[])) AS u(id)"),
+            params,
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO fact_aliases (fact_id, type, natural_key) "
+                "SELECT u.id, :type, u.key FROM unnest(CAST(:ids AS text[]), CAST(:keys AS text[])) AS u(id, key)"
+            ),
+            params,
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO fact_alias_sources (type, natural_key, corpus_id) "
+                "SELECT :type, u.key, :corpus FROM unnest(CAST(:keys AS text[])) AS u(key)"
+            ),
+            params,
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO claims (id, fact_id, corpus_file_id, corpus_id, file_sha256, attrs, quote, quote_hash) "
+                "SELECT 'c_' || u.id, u.id, :file_id, :corpus, 'sha1', '{}'::jsonb, 'Quote for ' || u.id, md5(u.id) "
+                "FROM unnest(CAST(:ids AS text[])) AS u(id)"
+            ),
+            params,
+        )
+    return ids
+
+
+def _seed_named_org(repo, slug: str, *, corpus_id: str = CORPUS_A, file_id: str = "cf_a1") -> str:
+    fact_id = repo.create_fact(type="organization")
+    repo.add_alias(fact_id=fact_id, type="organization", natural_key=f"organization:{slug}", corpus_id=corpus_id)
+    repo.add_claim(
+        fact_id=fact_id, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="sha1", quote=f"{slug} is a client."
+    )
+    return fact_id
+
+
+def _grant_alice(pg_env, user_id: str = "alice") -> dict:
+    from src.repositories import users_repo
+
+    users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id.title())
+    _make_group_with_grant(pg_env, group_name=f"group-{user_id}", collection_id=CORPUS_A, member_user_id=user_id)
+    return _dict_user(user_id)
+
+
+def test_q_candidate_selection_is_bounded_ranked_and_disclosed(pg_env, repo):
+    """More facts match the substring than the candidate cap. The call must
+    still (a) finish — the cap IS the fix for the statement timeout — (b)
+    rank honestly: the exact-slug match first, the slug-prefix match second,
+    ahead of every plain-substring filler, exactly as `alias_rank` ordered
+    an uncapped result, and (c) disclose the cap with the additive
+    `candidates_capped: true`, alongside the caller's own `limit_applied`.
+    Fails on the pre-fix code, which has no `candidates_capped` at all."""
+    from src.repositories.facts_pg import SEARCH_CANDIDATE_CAP
+
+    _seed_full_fixture()
+    # Tier-2 (plain substring) fillers, more of them than the cap admits.
+    _bulk_seed_matching_facts(pg_env, n=SEARCH_CANDIDATE_CAP + 25, slug_template="acme-widget-{i}")
+    exact = _seed_named_org(repo, "widget")  # tier 0 — slug == q
+    prefix = _seed_named_org(repo, "widget-labs")  # tier 1 — slug starts with q
+    alice = _grant_alice(pg_env)
+
+    result = repo.search(alice, type="organization", q="widget", limit=5)
+
+    ids = [s["id"] for s in result["subjects"]]
+    assert len(ids) == 5
+    assert ids[:2] == [exact, prefix], ids
+    assert result["limit_applied"] is True
+    assert result["candidates_capped"] is True
+
+
+def test_q_candidate_cap_is_absent_when_the_selection_did_not_fill(pg_env, repo):
+    """The disclosure is additive (the same convention `collections_search`
+    and knowledge search use): a query whose match set fits under the cap
+    carries no `candidates_capped` key at all, and `limit_applied` keeps its
+    own, unchanged meaning (the caller's OWN visible set exceeds `limit`)."""
+    _seed_full_fixture()
+    _bulk_seed_matching_facts(pg_env, n=12, slug_template="acme-widget-{i}")
+    prefix = _seed_named_org(repo, "widget-labs")
+    alice = _grant_alice(pg_env)
+
+    narrowed = repo.search(alice, type="organization", q="widget-labs", limit=5)
+    assert [s["id"] for s in narrowed["subjects"]] == [prefix]
+    assert narrowed["limit_applied"] is False
+    assert "candidates_capped" not in narrowed
+
+    paged = repo.search(alice, type="organization", q="widget", limit=5)
+    assert len(paged["subjects"]) == 5
+    assert paged["subjects"][0]["id"] == prefix
+    assert paged["limit_applied"] is True
+    assert "candidates_capped" not in paged
+
+
+def test_q_candidate_cap_never_admits_an_unreadable_alias(pg_env, repo):
+    """The cap counts READABLE matches only — the same restriction the match
+    itself has (S9). A caller who cannot read the collection that minted
+    the fillers' aliases sees neither the fillers nor a `candidates_capped`
+    flag derived from them, so the flag can never become an oracle for how
+    many restricted names match `q`."""
+    from src.repositories.facts_pg import SEARCH_CANDIDATE_CAP
+
+    _seed_full_fixture()
+    _seed_collection(collection_id=CORPUS_B, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_b1")
+    _bulk_seed_matching_facts(
+        pg_env, n=SEARCH_CANDIDATE_CAP + 25, slug_template="acme-widget-{i}", corpus_id=CORPUS_B, file_id="cf_b1"
+    )
+    mine = _seed_named_org(repo, "widget-labs")
+    alice = _grant_alice(pg_env)  # CORPUS_A only
+
+    result = repo.search(alice, type="organization", q="widget", limit=5)
+    assert [s["id"] for s in result["subjects"]] == [mine]
+    assert result["limit_applied"] is False
+    assert "candidates_capped" not in result
+
+
+def test_short_q_matches_only_the_start_of_a_name_token(pg_env, repo):
+    """A 2–3 character `q` is a substring of a large share of any real
+    alias set (`%ing%` hit 225k of 830k facts on a live graph), so it would
+    fill the candidate cap with noise on every call. Below
+    `SHORT_Q_TOKEN_PREFIX_LENGTH` normalized characters the query must
+    therefore start a name TOKEN (the slug itself, or a hyphen/punctuation-
+    delimited part of it): `llr` matches `llr-corp` and `acme-llr`, never
+    `fullrange`. Longer queries keep the plain substring semantics."""
+    _seed_full_fixture()
+    llr_corp = _seed_named_org(repo, "llr-corp")  # tier 1 — slug prefix
+    acme_llr = _seed_named_org(repo, "acme-llr")  # tier 2 — token start inside the slug
+    fullrange = _seed_named_org(repo, "fullrange")  # contains "llr" mid-token only
+    alice = _grant_alice(pg_env)
+
+    short = repo.search(alice, type="organization", q="llr")
+    assert [s["id"] for s in short["subjects"]] == [llr_corp, acme_llr]
+
+    # Four characters and up: unchanged substring matching — `lran` sits
+    # mid-token in `fullrange` and still matches.
+    longer = repo.search(alice, type="organization", q="lran")
+    assert [s["id"] for s in longer["subjects"]] == [fullrange]
+
+
+def test_short_q_is_matched_against_the_slug_not_the_type_prefix(pg_env, repo):
+    """The token rule looks at the slug after `<type>:` only — otherwise a
+    short `q` equal to the start of the type name (`org`) would match every
+    alias of that type at position 0 and fill the cap with everything."""
+    _seed_full_fixture()
+    _seed_named_org(repo, "widget-labs")
+    orgo = _seed_named_org(repo, "orgo-foods")
+    alice = _grant_alice(pg_env)
+
+    result = repo.search(alice, type="organization", q="org")
+    assert [s["id"] for s in result["subjects"]] == [orgo]
+
+
+def test_search_statement_timeout_is_a_typed_hinted_error(pg_env, repo, monkeypatch):
+    """A statement that outlives `_STATEMENT_TIMEOUT_MS` must surface as
+    the repository's own `FactsQueryTimeout` carrying the next step (narrow
+    `q`, add `type`), never as the raw driver error — the live failure this
+    closes read `(psycopg.errors.QueryCanceled) canceling statement due to
+    statement timeout` in the model's tool result, which tells it nothing
+    it can act on. The slow statement is produced deterministically: a
+    second connection holds an ACCESS EXCLUSIVE lock on `facts`, so the
+    search blocks until its own statement timeout cancels it (lock waits
+    count toward `statement_timeout`)."""
+    import sqlalchemy as sa
+
+    import src.repositories.facts_pg as facts_pg
+    from src.repositories.facts_pg import FactsQueryTimeout
+
+    _seed_full_fixture()
+    alice = _grant_alice(pg_env)
+    monkeypatch.setattr(facts_pg, "_STATEMENT_TIMEOUT_MS", 200)
+
+    blocker = pg_env.connect()
+    try:
+        blocker.execute(sa.text("LOCK TABLE facts IN ACCESS EXCLUSIVE MODE"))
+        with pytest.raises(FactsQueryTimeout) as excinfo:
+            repo.search(alice, type="organization", q="anything")
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+    message = str(excinfo.value)
+    assert "narrow" in message.lower() and "`q`" in message and "`type`" in message, message
+    assert "canceling statement" not in message and "psycopg" not in message, message
+    assert excinfo.value.reason == "facts_search_timeout"
+
+
+def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, monkeypatch):
+    """`neighbors` and `collection_facts_summary` run several statements per
+    transaction under ONE `_ReadBudget`: a blocked statement is cancelled at
+    the budget (not 20 s per statement) and surfaces as the typed, hinted
+    `FactsQueryTimeout` with a read-specific reason, never the raw driver
+    text. Same deterministic blocker as the search test."""
+    import time
+
+    import sqlalchemy as sa
+
+    import src.repositories.facts_pg as facts_pg
+    from src.repositories.facts_pg import FactsQueryTimeout
+
+    _seed_full_fixture()
+    alice = _grant_alice(pg_env)
+    monkeypatch.setattr(facts_pg, "_STATEMENT_TIMEOUT_MS", 300)
+
+    blocker = pg_env.connect()
+    try:
+        blocker.execute(sa.text("LOCK TABLE facts, claims, fact_collection_stats IN ACCESS EXCLUSIVE MODE"))
+        for call, reason in (
+            (lambda: repo.neighbors(alice, "f_anything"), "facts_neighbors_timeout"),
+            (lambda: repo.collection_facts_summary(alice, CORPUS_A), "facts_summary_timeout"),
+        ):
+            started = time.monotonic()
+            with pytest.raises(FactsQueryTimeout) as excinfo:
+                call()
+            assert time.monotonic() - started < 5.0
+            assert excinfo.value.reason == reason
+            message = str(excinfo.value)
+            assert "canceling statement" not in message and "psycopg" not in message, message
+            assert "retry" in message
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+
+def test_aggregate_reads_keep_their_own_fail_fast_guard(pg_env, repo, monkeypatch):
+    """The per-page-view aggregate reads (`approximate_counts_for_collections`,
+    `facet_top_values_for_collections`) run under `_AGGREGATE_STATEMENT_
+    TIMEOUT_MS`, NOT the interactive `_STATEMENT_TIMEOUT_MS` — raising the
+    interactive guard must never let an aggregate scan hold a pooled
+    connection longer (the pool-starvation incident their docstrings
+    record). Proven behaviourally: with the interactive guard left long and
+    only the aggregate guard shortened, a blocked aggregate read is
+    cancelled at the aggregate bound."""
+    import time
+
+    import sqlalchemy as sa
+
+    import src.repositories.facts_pg as facts_pg
+
+    assert facts_pg._AGGREGATE_STATEMENT_TIMEOUT_MS < facts_pg._STATEMENT_TIMEOUT_MS
+
+    _seed_full_fixture()
+    monkeypatch.setattr(facts_pg, "_STATEMENT_TIMEOUT_MS", 60_000)
+    monkeypatch.setattr(facts_pg, "_AGGREGATE_STATEMENT_TIMEOUT_MS", 200)
+
+    blocker = pg_env.connect()
+    try:
+        blocker.execute(sa.text("LOCK TABLE facts, claims, fact_collection_stats IN ACCESS EXCLUSIVE MODE"))
+        for call in (
+            lambda: repo.approximate_counts_for_collections([CORPUS_A]),
+            lambda: repo.facet_top_values_for_collections([CORPUS_A], types=["organization"]),
+        ):
+            started = time.monotonic()
+            with pytest.raises(Exception) as excinfo:
+                call()
+            elapsed = time.monotonic() - started
+            assert "canceling statement" in str(excinfo.value) or isinstance(
+                excinfo.value, facts_pg.FactsQueryTimeout
+            ), excinfo.value
+            assert elapsed < 5.0, f"aggregate read waited {elapsed:.1f}s — ran under the interactive guard"
+    finally:
+        blocker.rollback()
+        blocker.close()
 
 
 # ---------------------------------------------------------------------------
@@ -2407,6 +2720,82 @@ def test_type_map_agrees_with_search_for_the_same_caller(pg_env, repo):
     assert mapped["engagement"] == len(searched["subjects"])
 
 
+def test_type_map_admin_still_excludes_wrong_and_restricted(pg_env, repo):
+    """Fast-path regression guard (TCRD-296 gap #70):
+    `_visible_facts_for_corpus_cte`'s admin/`all_evidence=False` branch
+    collapses `visible` to `candidates` directly, skipping the per-candidate
+    `EXISTS` re-check — but `candidates` itself still excludes `wrong`/
+    `restricted` subjects, so an admin caller must never see either. A
+    positive-control sibling of `test_type_map_counts_what_the_caller_can_
+    see` (non-admin, primary assertion) per CONTRIBUTING's testing
+    convention, kept because this is exactly the branch the fast path
+    touches."""
+    _seed_full_fixture()
+
+    plain_id = repo.create_fact(type="engagement")
+    repo.add_alias(fact_id=plain_id, type="engagement", natural_key="engagement:plain")
+    repo.add_claim(
+        fact_id=plain_id, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="Plain engagement."
+    )
+
+    wrong_id = repo.create_fact(type="engagement")
+    repo.add_claim(
+        fact_id=wrong_id, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="Wrong engagement."
+    )
+    repo.upsert_correction(
+        subject_kind="fact",
+        subject_id=wrong_id,
+        natural_keys={"aliases": []},
+        verdict="wrong",
+        reason="hallucinated",
+        decided_by="admin1",
+    )
+
+    restricted_id = repo.create_fact(type="engagement")
+    repo.add_claim(
+        fact_id=restricted_id,
+        corpus_file_id="cf_a1",
+        corpus_id=CORPUS_A,
+        file_sha256="sha1",
+        quote="Restricted engagement.",
+    )
+    repo.upsert_correction(
+        subject_kind="fact",
+        subject_id=restricted_id,
+        natural_keys={"aliases": []},
+        verdict="restricted",
+        reason="legal hold",
+        decided_by="admin1",
+    )
+
+    _make_admin("admin1")
+    assert repo.count_visible_facts_by_type(_dict_user("admin1")) == {"engagement": 1}
+
+
+def test_type_map_admin_matches_non_admin_on_a_fully_readable_graph(pg_env, repo):
+    """Before/after equivalence: on a graph the caller can read in full, the
+    admin fast path must count exactly what the ordinary (non-fast-path)
+    caller-scoped query counts for the same caller — the fast path is a
+    specialisation of the same gate, never a different answer."""
+    _seed_full_fixture()
+    for slug in ("alpha", "beta"):
+        fact_id = repo.create_fact(type="engagement")
+        repo.add_alias(fact_id=fact_id, type="engagement", natural_key=f"engagement:{slug}")
+        repo.add_claim(
+            fact_id=fact_id,
+            corpus_file_id="cf_a1",
+            corpus_id=CORPUS_A,
+            file_sha256="sha1",
+            quote=f"{slug} kicked off in March.",
+            attrs={},
+        )
+
+    _make_admin("admin1")
+    uploader_counts = repo.count_visible_facts_by_type(_dict_user("uploader1"))
+    admin_counts = repo.count_visible_facts_by_type(_dict_user("admin1"))
+    assert admin_counts == uploader_counts == {"engagement": 2}
+
+
 # ---------------------------------------------------------------------------
 # Edge type map — the `fact_neighbors(edge_types=...)` discovery row: an
 # agent should be able to learn a valid edge type name (e.g. "in_industry")
@@ -2485,6 +2874,60 @@ def test_edge_type_map_agrees_with_neighbors_for_the_same_caller(pg_env, repo):
     mapped = repo.count_visible_edges_by_type(caller)
     neighbors = repo.neighbors(caller, hub, edge_types=["in_industry"])
     assert mapped["in_industry"] == len([e for e in neighbors["edges"] if e["type"] == "in_industry"])
+
+
+def test_edge_type_map_admin_still_excludes_wrong_and_restricted(pg_env, repo):
+    """Fast-path regression guard (TCRD-296 gap #70), edge sibling:
+    `_visible_edges_for_corpus_cte`'s admin branch collapses `edge_visible`
+    to `edge_candidates` directly, skipping the per-candidate `EXISTS`
+    re-check — but `edge_candidates` itself still excludes the edge's OWN
+    `wrong`/`restricted` correction, so an admin caller must never see it.
+    Positive-control sibling of `test_edge_type_map_counts_what_the_caller_
+    can_see` (non-admin, primary assertion)."""
+    _seed_full_fixture()
+    src = repo.create_fact(type="client")
+    good_dst = repo.create_fact(type="industry")
+    wrong_dst = repo.create_fact(type="sponsor")
+
+    good_edge = repo.create_edge(src=src, type="in_industry", dst=good_dst)
+    repo.add_claim(
+        edge_id=good_edge, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="In manufacturing."
+    )
+    wrong_edge = repo.create_edge(src=src, type="owned_by", dst=wrong_dst)
+    repo.add_claim(
+        edge_id=wrong_edge, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="Owned by nobody."
+    )
+    repo.upsert_correction(
+        subject_kind="edge",
+        subject_id=wrong_edge,
+        natural_keys={"aliases": []},
+        verdict="wrong",
+        reason="hallucinated",
+        decided_by="admin1",
+    )
+
+    _make_admin("admin1")
+    assert repo.count_visible_edges_by_type(_dict_user("admin1")) == {"in_industry": 1}
+
+
+def test_edge_type_map_admin_matches_non_admin_on_a_fully_readable_graph(pg_env, repo):
+    """Before/after equivalence for the edge fast path: on a graph the
+    caller can read in full, the admin fast path must count exactly what the
+    ordinary caller-scoped query counts for the same caller."""
+    _seed_full_fixture()
+    src = repo.create_fact(type="client")
+    for dst_type, edge_type, quote in (
+        ("industry", "in_industry", "Acme operates in manufacturing."),
+        ("sponsor", "owned_by", "Acme is owned by Summit Partners."),
+    ):
+        dst = repo.create_fact(type=dst_type)
+        edge_id = repo.create_edge(src=src, type=edge_type, dst=dst)
+        repo.add_claim(edge_id=edge_id, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote=quote)
+
+    _make_admin("admin1")
+    uploader_counts = repo.count_visible_edges_by_type(_dict_user("uploader1"))
+    admin_counts = repo.count_visible_edges_by_type(_dict_user("admin1"))
+    assert admin_counts == uploader_counts == {"in_industry": 1, "owned_by": 1}
 
 
 # ---------------------------------------------------------------------------
@@ -2757,9 +3200,7 @@ def test_edge_type_map_drops_an_edge_into_a_withheld_endpoint(pg_env, repo):
         (withheld, "owned_by", "Acme is owned by Summit Partners."),
     ):
         edge_id = repo.create_edge(src=src, type=edge_type, dst=dst)
-        repo.add_claim(
-            edge_id=edge_id, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote=quote
-        )
+        repo.add_claim(edge_id=edge_id, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote=quote)
 
     caller = _dict_user("uploader1")
     assert repo.count_visible_edges_by_type(caller) == {"in_industry": 1, "owned_by": 1}
@@ -2805,3 +3246,141 @@ def test_a_revealed_endpoint_keeps_its_edge_in_the_map(pg_env, repo):
         )
 
     assert repo.count_visible_edges_by_type(_dict_user("uploader1")) == {"owned_by": 1}
+
+
+# ---------------------------------------------------------------------------
+# facet_top_values_for_collections / facet_membership_for_collections —
+# round 3 of the 2026-09-03 Library incident. `facet_values`/
+# `facet_values_for_collections` above are exact and per-caller but carry no
+# cap of their own; these two are the Library index's OWN bounded pair — top
+# N by document count, ranked and LIMITed entirely in SQL (never fetch-then-
+# slice in Python), scoped by a pre-vetted `corpus_ids` list rather than the
+# per-caller visibility CTE.
+# ---------------------------------------------------------------------------
+
+
+def test_facet_top_values_ranks_by_document_count_and_is_bounded_in_sql(pg_env, repo):
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    for i, n_docs in enumerate([5, 3, 1, 4, 2]):
+        fact_id = repo.create_fact(type="client")
+        repo.add_alias(fact_id=fact_id, type="client", natural_key=f"client-{i}")
+        for d in range(n_docs):
+            file_id = f"cf_{i}_{d}"
+            _seed_corpus_file(corpus_id=CORPUS_A, file_id=file_id, sha256=f"sha_{i}_{d}")
+            repo.add_claim(
+                fact_id=fact_id,
+                corpus_file_id=file_id,
+                corpus_id=CORPUS_A,
+                file_sha256=f"sha_{i}_{d}",
+                quote=f"client-{i} appears in {file_id}.",
+            )
+
+    out = repo.facet_top_values_for_collections([CORPUS_A], types=["client"], limit_per_type=3)
+    assert [v["label"] for v in out["client"]] == ["client-0", "client-3", "client-1"]
+    assert [v["document_count"] for v in out["client"]] == [5, 4, 3]
+
+
+def test_facet_top_values_none_corpus_ids_means_no_filter(pg_env, repo):
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    _seed_collection(collection_id=CORPUS_B, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1", sha256="sha_a1")
+    _seed_corpus_file(corpus_id=CORPUS_B, file_id="cf_b1", sha256="sha_b1")
+    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha_a1", natural_key="Parts Authority")
+    _seed_client(repo, corpus_id=CORPUS_B, file_id="cf_b1", sha="sha_b1", natural_key="N.B. Handy")
+
+    scoped = repo.facet_top_values_for_collections([CORPUS_A], types=["client"], limit_per_type=10)
+    assert {v["label"] for v in scoped["client"]} == {"Parts Authority"}
+
+    unscoped = repo.facet_top_values_for_collections(None, types=["client"], limit_per_type=10)
+    assert {v["label"] for v in unscoped["client"]} == {"Parts Authority", "N.B. Handy"}
+
+
+def test_facet_top_values_q_narrows_to_matching_labels(pg_env, repo):
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1", sha256="sha_a1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a2", sha256="sha_a2")
+    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha_a1", natural_key="Parts Authority")
+    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a2", sha="sha_a2", natural_key="N.B. Handy")
+
+    out = repo.facet_top_values_for_collections([CORPUS_A], types=["client"], limit_per_type=10, q="parts")
+    assert [v["label"] for v in out["client"]] == ["Parts Authority"]
+
+
+def test_facet_top_values_q_ranks_and_bounds_matching_labels(pg_env, repo):
+    """TCRD-296 gap #70: the `q` branch's rank-after-label order is
+    unchanged by the rank-first optimisation of the `q=None` branch — still
+    ranked by document count and still cut at `limit_per_type`, with more
+    matches present than the cap allows."""
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    for i, n_docs in enumerate([1, 4, 2, 3]):
+        fact_id = repo.create_fact(type="client")
+        repo.add_alias(fact_id=fact_id, type="client", natural_key=f"widget-client-{i}")
+        for d in range(n_docs):
+            file_id = f"cf_{i}_{d}"
+            _seed_corpus_file(corpus_id=CORPUS_A, file_id=file_id, sha256=f"sha_{i}_{d}")
+            repo.add_claim(
+                fact_id=fact_id,
+                corpus_file_id=file_id,
+                corpus_id=CORPUS_A,
+                file_sha256=f"sha_{i}_{d}",
+                quote=f"widget-client-{i} appears in {file_id}.",
+            )
+    # a non-matching client, present so the SQL has to actually filter.
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_extra", sha256="sha_extra")
+    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_extra", sha="sha_extra", natural_key="Unrelated Client")
+
+    out = repo.facet_top_values_for_collections([CORPUS_A], types=["client"], limit_per_type=2, q="widget")
+    assert [v["label"] for v in out["client"]] == ["widget-client-1", "widget-client-3"]
+    assert [v["document_count"] for v in out["client"]] == [4, 3]
+
+
+def test_facet_top_values_sql_q_none_ranks_before_joining_aliases():
+    """Static regression guard for the TCRD-296 gap #70 fix: the `q=None`
+    (Library) branch must rank (the `ROW_NUMBER()` window) BEFORE joining
+    `fact_aliases`, never after — the exact ordering inversion that made the
+    live query label and sort every candidate fact before keeping only the
+    top `limit_per_type`. No DB needed — :meth:`FactsPgRepository._facet_
+    top_values_sql` is a pure string builder. Regex on the generated SQL
+    text since the actual PG plan isn't asserted here (see the EXPLAIN
+    ANALYZE evidence in the TCRD-296 gap #70 report)."""
+    from src.repositories.facts_pg import FactsPgRepository
+
+    sql = FactsPgRepository._facet_top_values_sql(q_present=False, label_where="")
+    rank_pos = sql.index("ROW_NUMBER()")
+    alias_pos = sql.index("fact_aliases")
+    assert rank_pos < alias_pos, "fact_aliases must be joined only for already-ranked rows"
+
+    # The `q` branch is the OPPOSITE order, deliberately (it needs the label
+    # to filter on before it can rank) — pin that too so a future edit
+    # cannot accidentally unify the two branches the wrong way.
+    q_sql = FactsPgRepository._facet_top_values_sql(q_present=True, label_where="WHERE label ILIKE :q")
+    assert q_sql.index("fact_aliases") < q_sql.index("ROW_NUMBER()")
+
+
+def test_facet_top_values_empty_corpus_ids_list_is_empty_not_unscoped(pg_env, repo):
+    """An explicit empty list is a real "nothing visible" answer, distinct
+    from `None` ("no filter" — admin/unrestricted)."""
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1", sha256="sha_a1")
+    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha_a1", natural_key="Parts Authority")
+
+    out = repo.facet_top_values_for_collections([], types=["client"], limit_per_type=10)
+    assert out["client"] == []
+
+
+def test_facet_membership_is_scoped_to_the_given_fact_ids_only(pg_env, repo):
+    """The per-row counterpart: a row only carries membership in a value
+    it's asked about — never every fact it happens to evidence."""
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1", sha256="sha_a1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a2", sha256="sha_a2")
+    fact_a = _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a1", sha="sha_a1", natural_key="Parts Authority")
+    _seed_client(repo, corpus_id=CORPUS_A, file_id="cf_a2", sha="sha_a2", natural_key="N.B. Handy")
+
+    out = repo.facet_membership_for_collections([CORPUS_A], [fact_a])
+    assert out == {CORPUS_A: {"client": ["Parts Authority"]}}
+
+
+def test_facet_membership_empty_inputs_are_empty(pg_env, repo):
+    assert repo.facet_membership_for_collections([], ["fact_1"]) == {}
+    assert repo.facet_membership_for_collections(["col_a"], []) == {}

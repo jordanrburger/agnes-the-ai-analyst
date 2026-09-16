@@ -9,10 +9,16 @@ Covers:
 
 from __future__ import annotations
 
+from tests import _ds_page_source
+
 import pytest
 from cryptography.fernet import Fernet
 
 from app.secrets_vault import _reset_ephemeral_key_for_tests
+from tests._admin_data_sources_source import (
+    fetch_admin_data_sources_page,
+    read_admin_data_sources_source,
+)
 
 
 def _auth(token):
@@ -50,7 +56,14 @@ class TestDataSourcesPageAuth:
             c.cookies.clear()
             _reset_ephemeral_key_for_tests()
         assert resp.status_code == 200, resp.text
-        body = resp.text
+        # "Data sources" itself only ever appeared in a JS comment/string
+        # literal (never a rendered hero — the hero says just "Data", shared
+        # with its Data-tab siblings) — moved into the extracted page script
+        # (perf follow-up, 2026-09-03), so this still proves the page SHIPS
+        # that copy, appended from the static asset the response references.
+        from tests._admin_data_sources_source import ADMIN_DATA_SOURCES_SOURCE_FILES
+
+        body = resp.text + "\n" + "\n".join(p.read_text(encoding="utf-8") for p in ADMIN_DATA_SOURCES_SOURCE_FILES[1:])
 
         # Hero + nav-distinguishing copy (#755 acceptance: data vs MCP sources
         # legible from the page itself).
@@ -129,11 +142,7 @@ class TestMasterTokenCardTooltip:
         raise AssertionError(f"unbalanced braces extracting {signature!r}")
 
     def _fact_fn(self, seeded_app) -> str:
-        c = seeded_app["client"]
-        body = c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        body = fetch_admin_data_sources_page(seeded_app)
         return self._extract_function(body, "function _masterTokenFactHtml(row) {")
 
     def test_uses_data_tip_and_aria_label_not_title(self, seeded_app):
@@ -156,11 +165,7 @@ class TestMasterTokenCardTooltip:
         stored connection to hold the secret in) — proving this here is what
         makes the pipeline-strip fallback to the plain link, rather than
         `toggleMasterToken`, for a derived card the only safe choice."""
-        c = seeded_app["client"]
-        body = c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        body = fetch_admin_data_sources_page(seeded_app)
         card = self._extract_function(body, "function _connectionCardHtml(row) {")
         derived_branch = card[: card.index("const c = _connector(row.source_type);")]
         assert "_masterTokenFactHtml" not in derived_branch
@@ -169,6 +174,15 @@ class TestMasterTokenCardTooltip:
 class TestDataSourcesPageVaultBanner:
     def test_banner_shown_when_vault_key_unset(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
+        # The banner keys on `can_store_secrets()`, which is
+        # `vault_key_configured() or LOCAL_DEV_MODE` — so with LOCAL_DEV_MODE
+        # set the page correctly renders NO banner and this test's premise is
+        # gone. That env var is process-global state this test does not set,
+        # and something in the same xdist worker can leave it behind (the
+        # "LOCAL_DEV_MODE is ON" boot warning shows up mid-lane), which made
+        # this flake on any change to the test distribution and point at the
+        # wrong diff. Pinning it keeps the test about the vault key.
+        monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
         _reset_ephemeral_key_for_tests()
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -224,10 +238,7 @@ class TestDataSourcesPageCarriesNoSemanticStatusStrip:
     _BAND_COPY = ("Never synced yet.", "Last sync attempt", "— OK.")
 
     def _body(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.get("/admin/data-sources", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        return resp.text
+        return fetch_admin_data_sources_page(seeded_app)
 
     def test_no_band_when_nothing_synced_yet(self, seeded_app):
         body = self._body(seeded_app)
@@ -272,10 +283,7 @@ class TestWizardRegisterPayloadContract:
 
     @staticmethod
     def _template_text():
-        from pathlib import Path
-
-        tpl = Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html"
-        return tpl.read_text(encoding="utf-8")
+        return _ds_page_source.page_source()
 
     def test_register_payload_uses_bare_table_name(self):
         tpl = self._template_text()
@@ -301,8 +309,29 @@ class TestWizardRegisterPayloadContract:
         assert '<option value="remote">' in picker_row
         # …and the payload reads it, keeping the old behavior as fallback.
         assert 'query_mode: modeSel ? modeSel.value : "materialized"' in tpl
-        # The regression: the mode hardcoded in the register payload.
-        assert 'query_mode: "materialized",' not in tpl
+        # The regression: the mode hardcoded in the KEBOOLA register payload
+        # specifically — scoped to that one `fetch` body (not the whole
+        # template) since TCRD-277 gave Databricks' OWN manual-rows payload
+        # a legitimately hardcoded `query_mode: "materialized"` (that source
+        # type has no live/materialized picker at all yet, unlike Keboola's
+        # per-row select asserted above).
+        kb_start = tpl.index("source_table: cb.dataset.tableBare || cb.dataset.tableName")
+        keboola_payload = tpl[kb_start : kb_start + 400]
+        assert 'query_mode: "materialized",' not in keboola_payload
+
+    def test_keboola_picker_reads_registered_unverified_off_the_response(self):
+        """TCRD-277 item 2: this bucket picker is the surface an admin
+        actually hits the ticket's own Keboola-shaped defect on (a fresh
+        instance registering a keboola table with no keboola connection
+        configured) — it must read the response body's `status` and render
+        a distinct badge, not silently fall through to the verified
+        "✓ registered" style for every 2xx."""
+        tpl = self._template_text()
+        success = tpl[tpl.index("if (r.ok || r.status === 201) {") :]
+        success = success[: success.index("} else if (r.status === 409)")]
+        assert "r.json()" in success
+        assert 'rb.status === "registered_unverified"' in success
+        assert "ds-table-status warn" in success or '"warn"' in success
 
     def test_scoped_token_note_wired(self):
         """Bucket-scoped tokens get a partial listing — the picker must say so."""
@@ -343,11 +372,12 @@ class TestAddDataWizard:
     anything else."""
 
     def _page(self, seeded_app) -> str:
-        c = seeded_app["client"]
-        return c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        # Perf follow-up (2026-09-03): most of this page's JS moved into
+        # extracted static files, so a real HTTP GET's `.text` alone no
+        # longer carries it — see tests/_admin_data_sources_source.py.
+        from tests._admin_data_sources_source import fetch_admin_data_sources_page
+
+        return fetch_admin_data_sources_page(seeded_app)
 
     def test_the_four_steps_are_declared(self, seeded_app):
         body = self._page(seeded_app)
@@ -517,11 +547,12 @@ class TestAddDataConnectorPicker:
     are shared."""
 
     def _page(self, seeded_app) -> str:
-        c = seeded_app["client"]
-        return c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        # Perf follow-up (2026-09-03): most of this page's JS moved into
+        # extracted static files, so a real HTTP GET's `.text` alone no
+        # longer carries it — see tests/_admin_data_sources_source.py.
+        from tests._admin_data_sources_source import fetch_admin_data_sources_page
+
+        return fetch_admin_data_sources_page(seeded_app)
 
     def test_all_four_connectors_are_offered(self, seeded_app):
         body = self._page(seeded_app)
@@ -697,11 +728,7 @@ class TestSourcePipelineStrip:
             source_connections_repo().delete(conn_id)
 
     def test_the_page_serves_the_strip_data(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        body = fetch_admin_data_sources_page(seeded_app)
         assert "SOURCE_PIPELINES" in body
         assert "_pipelineStripHtml" in body
         # Each cell routes to the page owning that stage.
@@ -746,9 +773,7 @@ class TestSemanticLayerCellNoTokenAction:
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fn = self._extract_function(tpl, "function _pipelineStripHtml(row) {")
         pipeline = {
             "tables": {"count": 5},
@@ -895,11 +920,7 @@ class TestSourcesIsEveryConnector:
             source_connections_repo().delete(conn_id)
 
     def test_the_page_asks_for_every_source_type(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        body = fetch_admin_data_sources_page(seeded_app)
         # The Keboola-only filter is gone, and the derived cards ride along.
         assert "source_type=keboola" not in body
         assert "DERIVED_SOURCES" in body
@@ -925,10 +946,7 @@ class TestKeboolaImportAsManagedConnection:
 
     @staticmethod
     def _template_text() -> str:
-        from pathlib import Path
-
-        tpl = Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html"
-        return tpl.read_text(encoding="utf-8")
+        return _ds_page_source.page_source()
 
     def test_button_only_renders_for_the_keboola_derived_card(self):
         tpl = self._template_text()
@@ -1003,9 +1021,7 @@ class TestImportKeboolaConnectionBehavior:
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fn = self._extract_function(tpl, "async function importKeboolaConnection(id) {")
 
         script = f"""
@@ -1189,10 +1205,7 @@ class TestKeboolaBulkPickerRenameSuggestion:
 
     @staticmethod
     def _template_text() -> str:
-        from pathlib import Path
-
-        tpl = Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html"
-        return tpl.read_text(encoding="utf-8")
+        return _ds_page_source.page_source()
 
     def test_picker_renders_an_editable_input_only_for_names_that_would_fail(self):
         tpl = self._template_text()
@@ -1288,11 +1301,7 @@ class TestSourceCardHierarchy:
     """
 
     def test_the_status_word_folds_the_strip(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        body = fetch_admin_data_sources_page(seeded_app)
         assert "_sourceHealth" in body
         for state in ("Healthy", "No tables yet", "Reaches nobody", "failing sync"):
             assert state in body
@@ -1302,11 +1311,7 @@ class TestSourceCardHierarchy:
         assert "semantic" not in health
 
     def test_the_body_is_closed_and_the_caret_says_so(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        body = fetch_admin_data_sources_page(seeded_app)
         assert 'class="ds-src__body" id="ds-body-${id}" hidden' in body
         assert 'aria-expanded="false" aria-controls="ds-body-${id}"' in body
         # A verb reached from the menu opens the body it writes into —
@@ -1318,11 +1323,7 @@ class TestSourceCardHierarchy:
         the list of tables that already exist is the one page that cannot fix
         an empty source. The cell becomes the action instead, which is also
         where the card's primary verb stays one click away."""
-        c = seeded_app["client"]
-        body = c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        body = fetch_admin_data_sources_page(seeded_app)
         assert "Add the first tables" in body
         strip = body[body.index("function _pipelineStripHtml") : body.index("function _sourceHealth")]
         # A stored connection browses its own tables; a derived card has none
@@ -1331,11 +1332,7 @@ class TestSourceCardHierarchy:
         assert "openWizard(" in strip
 
     def test_no_control_was_dropped_with_the_action_strip(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get(
-            "/admin/data-sources",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
+        body = fetch_admin_data_sources_page(seeded_app)
         for fn in (
             "testConn",
             "toggleBrowse",
@@ -1364,11 +1361,7 @@ class TestSnowflakeWizardCredentialNames:
     from `GET /api/admin/server-config`."""
 
     def _template(self):
-        from pathlib import Path
-
-        import app.web.router as web_router
-
-        return (Path(web_router.__file__).parent / "templates" / "admin_data_sources.html").read_text()
+        return _ds_page_source.page_source()
 
     def test_the_save_writes_the_connection_row_not_the_yaml_overlay(self):
         src = self._template()
@@ -1386,18 +1379,22 @@ class TestSnowflakeWizardCredentialNames:
         assert 'method: "PUT"' in save or "method: 'PUT'" in save
 
     def test_the_credential_is_stored_on_the_connection_not_a_named_env_var(self):
-        """The password / private key both go through the connection's own
-        vault slot by id. The key-pair passphrase is the one exception —
-        the row has no second vault slot for it, so it keeps going through
-        the generic named-secret vault under its well-known default name
-        (`_SF_PASSPHRASE_ENV_DEFAULT`), the same fallback
-        `connectors.snowflake.settings._resolve_secret` reads."""
+        """Every secret this form writes goes to a slot on the connection
+        itself, by id — the password / private key to `kind="storage"`, and
+        (since #2438) the key-pair passphrase to its own `kind="passphrase"`
+        slot.
+
+        The passphrase used to be the exception: it went to the ONE
+        instance-global `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` named secret, so a
+        second key-pair connection overwrote the first one's. Nothing on this
+        form reaches the named-secret vault now, which is what the
+        `datasource-secrets` assertion below holds."""
         src = self._template()
         save = src[src.index("async function _saveSnowflakeAndContinue") : src.index("function openWizard")]
         assert "/secret" in save
         assert 'kind: "storage"' in save or "kind: 'storage'" in save
-        assert save.count("datasource-secrets") == 1, "only the passphrase should use the named-secret vault"
-        assert "_SF_PASSPHRASE_ENV_DEFAULT" in save
+        assert 'kind: "passphrase"' in save or "kind: 'passphrase'" in save
+        assert save.count("datasource-secrets") == 0, "every secret on this form is per-connection now"
 
     def test_role_is_always_sent_since_put_replaces_the_whole_config(self):
         """Unlike the old yaml-overlay POST (which deep-merged per leaf, so a
@@ -1434,18 +1431,20 @@ class TestDatabricksWizardCredentialAndRestartNotice:
     row, not the `data_source.databricks` server-config yaml overlay, and
     stores the token in the row's own vault slot by connection id — a row is
     read live by every process, so the old `restart_required` notice (and
-    the two-click "hold the wizard open" flow it justified) is gone: the
-    wizard is a straight line to /admin/tables again.
+    the two-click "hold the wizard open" flow it justified) is gone.
+
+    TCRD-277 item 3: the save used to close the wizard and navigate to
+    /admin/tables the moment host/warehouse_id/token were saved, WITHOUT
+    ever confirming the workspace was reachable, and without ever letting a
+    Databricks admin reach steps 2-4 (table browse, bundle, share) every
+    other source gets. A passing `POST .../test` probe now gates the
+    advance to step 2 instead.
 
     Source-level assertions: this is inline template JS with no module
     boundary to import."""
 
     def _template(self):
-        from pathlib import Path
-
-        import app.web.router as web_router
-
-        return (Path(web_router.__file__).parent / "templates" / "admin_data_sources.html").read_text()
+        return _ds_page_source.page_source()
 
     def test_the_credential_badge_row_is_styled_like_its_siblings(self):
         """`.ds-dbxcred` was on the div and in no stylesheet rule, so the badge
@@ -1476,14 +1475,45 @@ class TestDatabricksWizardCredentialAndRestartNotice:
         assert 'kind: "storage"' in save or "kind: 'storage'" in save
         assert "datasource-secrets" not in save
 
-    def test_no_restart_notice_and_the_wizard_is_a_straight_line(self):
-        """D2.3's headline: a row is read live by every process, so the save
-        navigates straight to /admin/tables — no held-open second click."""
+    def test_no_restart_notice(self):
+        """D2.3's headline: a row is read live by every process, so no
+        `restart_required` notice is needed — held-open two-click flows are
+        gone for good, independent of item 3's navigation fix below."""
         src = self._template()
         assert "_dbxSaveDone" not in src
         assert "restart_required" not in src
-        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function openWizard")]
-        assert save.count('window.location.href = "/admin/tables"') == 1
+
+    def test_a_passing_probe_advances_to_step_two_instead_of_navigating_away(self):
+        """TCRD-277 item 3: the save function itself, on a passing `/test`,
+        must render the table-entry step rather than close the wizard and
+        navigate to /admin/tables — sabotage this (restore the old
+        `closeWizard(); window.location.href = "/admin/tables";` tail) and
+        this is the test that catches it."""
+        src = self._template()
+        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function _renderDbxRowsEditor")]
+        assert 'window.location.href = "/admin/tables"' not in save
+        assert "closeWizard()" not in save
+        assert "_setWizStep(2)" in save
+        assert "_renderDbxRowsEditor(probe)" in save
+
+    def test_a_passing_probe_is_the_gate_not_the_client_side_url_check_alone(self):
+        """Item 1's whole point: the client-side host-string validation was
+        never a substitute for actually contacting the workspace. The save
+        function must call the connection's own `/test` endpoint and act on
+        its `ok` field before advancing."""
+        src = self._template()
+        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function _renderDbxRowsEditor")]
+        assert "/test`" in save
+        assert "probe.ok" in save
+
+    def test_a_failing_probe_keeps_the_wizard_on_step_one_with_the_reason(self):
+        src = self._template()
+        save = src[src.index("async function _saveDatabricksAndContinue") : src.index("function _renderDbxRowsEditor")]
+        gate = save[save.index("if (!probe.ok)") :]
+        gate = gate[: gate.index("\n    }")]
+        assert "err.textContent" in gate
+        assert "return;" in gate
+        assert "_setWizStep" not in gate
 
     def test_the_databricks_branch_of_the_connect_button_just_saves(self):
         src = self._template()
@@ -1491,6 +1521,209 @@ class TestDatabricksWizardCredentialAndRestartNotice:
         handler = handler[: handler.index("connectAndValidate();")]
         assert "_saveDatabricksAndContinue();" in handler
         assert "_dbxSaveDone" not in handler
+
+
+class TestRegisterDbxRowsSchemaScopedNaming:
+    """`_registerDbxRows` used to derive the registry id from the table name
+    alone (`r.table`), so two rows with the same table name in different
+    schemas collided on the second POST's derived id — and a 409 there was
+    treated as unconditional success, silently re-bundling the FIRST
+    schema's table under the second row's status. Fix mirrors
+    `_registerSfRows`'s schema+table id derivation, and only counts a 409
+    as "already registered" when the EXISTING registry row's own
+    bucket/source_table/connection_id agree with this row's.
+
+    Executed for real via `node` (idiom: `tests/test_admin_data_sources_
+    sharepoint_wizard.py`), not just string-matched, so a future edit that
+    keeps the comparison's literal field names while breaking the actual
+    logic still fails this.
+    """
+
+    @staticmethod
+    def _extract_function(tpl: str, signature: str) -> str:
+        return TestSharePointSourceCardRendering._extract_function(tpl, signature)
+
+    def _run(self, rows, *, registry=None, post_status=None, conn_id="conn-1") -> dict:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fn = self._extract_function(tpl, "async function _registerDbxRows() {")
+        script = f"""
+const API_REGISTER_TABLE = "/api/admin/register-table";
+let _dbxConnId = {json.dumps(conn_id)};
+global.refreshSourcePipelines = async () => {{}};
+
+function elFactory(id) {{
+  return {{ id, textContent: "", className: "" }};
+}}
+
+const ROWS = {json.dumps(rows)};
+const rowEls = ROWS.map((r, i) => {{
+  const schemaInput = {{ value: r.schema }};
+  const tableInput = {{ value: r.table }};
+  const statusEl = elFactory("status-" + i);
+  return {{
+    querySelector(sel) {{
+      if (sel === "[data-dbx-schema]") return schemaInput;
+      if (sel === "[data-dbx-table]") return tableInput;
+      if (sel === ".ds-table-status") return statusEl;
+      return null;
+    }},
+    _statusEl: statusEl,
+  }};
+}});
+const errEl = elFactory("ds-dbx-rows-error");
+const document = {{
+  querySelectorAll(sel) {{ return sel === "#ds-dbxrows .ds-dbxrow" ? rowEls : []; }},
+  getElementById(id) {{ return id === "ds-dbx-rows-error" ? errEl : elFactory(id); }},
+}};
+
+const REGISTRY = {json.dumps(registry or [])};
+const POST_STATUS = {json.dumps(post_status or {})};
+const fetchCalls = [];
+global.fetch = async (url, opts) => {{
+  fetchCalls.push({{ url, opts }});
+  if (url === "/api/admin/registry") return {{ ok: true, json: async () => ({{ tables: REGISTRY, count: REGISTRY.length }}) }};
+  if (url === API_REGISTER_TABLE) {{
+    const body = JSON.parse(opts.body);
+    const status = Object.prototype.hasOwnProperty.call(POST_STATUS, body.name) ? POST_STATUS[body.name] : 201;
+    return {{ ok: status < 300, status, json: async () => ({{}}) }};
+  }}
+  return {{ ok: false, status: 500, json: async () => ({{}}) }};
+}};
+
+function _registerErrorText(b) {{ return (b && b.detail) || "error"; }}
+
+{fn}
+
+(async () => {{
+  const result = await _registerDbxRows();
+  console.log(JSON.stringify({{
+    result,
+    postCalls: fetchCalls
+      .filter((c) => c.url === API_REGISTER_TABLE)
+      .map((c) => JSON.parse(c.opts.body)),
+    registryCalls: fetchCalls.filter((c) => c.url === "/api/admin/registry").length,
+    statuses: rowEls.map((r) => ({{ text: r._statusEl.textContent, cls: r._statusEl.className }})),
+  }}));
+}})();
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    def test_same_table_name_two_schemas_registers_both_without_a_collision(self):
+        """The direct regression case: "orders" exists in two schemas — the
+        old table-only id would collide on the second POST; the schema-
+        scoped id must not, so no 409/registry lookup happens at all."""
+        out = self._run(
+            [
+                {"schema": "sales", "table": "orders"},
+                {"schema": "marketing", "table": "orders"},
+            ]
+        )
+        names = [c["name"] for c in out["postCalls"]]
+        assert names == ["sales_orders", "marketing_orders"]
+        assert out["result"]["failed"] == 0
+        assert len(out["result"]["ok"]) == 2
+        assert out["registryCalls"] == 0, "no id collision should occur, so no registry lookup is needed"
+        for s in out["statuses"]:
+            assert s["text"] == "✓ registered"
+
+    def test_two_rows_naming_the_same_table_register_it_once(self):
+        """Duplicate rows derive the same registry id: the first POST
+        registers, the second comes back 409, and a MATCHING 409 counts as
+        already-registered — so the same table id went to the bundle board
+        twice. Deduplicated before posting, like the Snowflake editor."""
+        out = self._run(
+            [
+                {"schema": "sales", "table": "orders"},
+                {"schema": "sales", "table": "orders"},
+                {"schema": "marketing", "table": "orders"},
+            ]
+        )
+        names = [c["name"] for c in out["postCalls"]]
+        assert names == ["sales_orders", "marketing_orders"], names
+        ids = [entry["id"] for entry in out["result"]["ok"]]
+        assert ids == ["sales_orders", "marketing_orders"], ids
+        assert len(set(ids)) == len(ids), f"the bundle board received a duplicate table id: {ids}"
+        assert out["result"]["failed"] == 0
+        assert out["registryCalls"] == 0, "a deduplicated row never collides, so no 409 lookup is needed"
+        # The dropped row says why instead of sitting blank.
+        assert "same table as an earlier row" in out["statuses"][1]["text"], out["statuses"]
+
+    def test_case_and_spacing_differences_still_count_as_the_same_table(self):
+        out = self._run(
+            [
+                {"schema": "Sales", "table": "Orders"},
+                {"schema": "sales", "table": "orders"},
+            ]
+        )
+        assert len(out["postCalls"]) == 1, out["postCalls"]
+        assert len(out["result"]["ok"]) == 1
+
+    def test_409_with_matching_existing_row_is_treated_as_already_registered(self):
+        out = self._run(
+            [{"schema": "sales", "table": "orders"}],
+            registry=[{"id": "sales_orders", "bucket": "sales", "source_table": "orders", "connection_id": "conn-1"}],
+            post_status={"sales_orders": 409},
+        )
+        assert out["registryCalls"] == 1
+        assert out["result"]["failed"] == 0
+        assert len(out["result"]["ok"]) == 1
+        assert out["statuses"][0]["text"] == "already registered"
+        assert out["statuses"][0]["cls"] == "ds-table-status ok"
+
+    def test_409_with_mismatched_existing_row_surfaces_as_a_row_error(self):
+        """The existing registry row under the same derived id points at a
+        DIFFERENT schema/table/connection — a genuine conflict, not this
+        row already being registered. Must fail the row, not silently
+        succeed."""
+        out = self._run(
+            [{"schema": "sales", "table": "orders"}],
+            registry=[
+                {
+                    "id": "sales_orders",
+                    "bucket": "some_other_schema",
+                    "source_table": "some_other_table",
+                    "connection_id": "conn-2",
+                }
+            ],
+            post_status={"sales_orders": 409},
+        )
+        assert out["result"]["failed"] == 1
+        assert out["result"]["ok"] == []
+        assert out["statuses"][0]["text"].startswith("✗")
+        assert out["statuses"][0]["cls"] == "ds-table-status fail"
+
+    def test_409_lookup_is_cached_across_rows(self):
+        """Two colliding rows in the same batch must not double the
+        registry fetch — it's looked up once and reused."""
+        out = self._run(
+            [
+                {"schema": "sales", "table": "orders"},
+                {"schema": "sales", "table": "orders2"},
+            ],
+            registry=[
+                {"id": "sales_orders", "bucket": "sales", "source_table": "orders", "connection_id": "conn-1"},
+                {"id": "sales_orders2", "bucket": "sales", "source_table": "orders2", "connection_id": "conn-1"},
+            ],
+            post_status={"sales_orders": 409, "sales_orders2": 409},
+        )
+        assert out["registryCalls"] == 1
+        assert out["result"]["failed"] == 0
+        assert len(out["result"]["ok"]) == 2
 
 
 class TestSharePointSourceCard:
@@ -1535,21 +1768,35 @@ class TestSharePointSourceCard:
             fs = inv["pipelines"][conn_id]["file_source"]
             assert fs["crawl"]["documents"] == 0
             assert fs["extract"] == {}
-            assert fs["graph"] == {"facts": 0, "edges": 0}
+            # Never computed at page-render time at all (perf follow-up,
+            # 2026-09-03) — served lazily by `GET .../facts-graph-counts`
+            # instead, so this is `None` regardless of backend.
+            assert fs["graph"] is None
             assert fs["last_run"] is None
             assert fs["queue"] == {"items": 0}
-            assert fs["identity"] == {"groups_matched": 0, "collections_no_group": 0, "collections_total": 0}
-            # `scopes` needs no Postgres at all (config.scopes + the dual-
-            # backend file_corpora/resource_grants repos) — an empty
-            # connection still yields an empty (not missing) list.
-            assert fs["scopes"] == []
+            assert fs["identity"] == {
+                "groups_matched": 0,
+                "collections_no_group": 0,
+                "collections_total": 0,
+                "group_names": [],
+            }
+            assert fs["scopes_total"] == 0
         finally:
             source_connections_repo().delete(conn_id)
 
     def test_scopes_resolve_collection_name_and_no_group_warning_without_postgres(self, seeded_app):
         """`scopes` reuses `admin_sharepoint._scope_out`, which only touches
         the dual-backend `file_corpora`/`resource_grants` repos — no
-        Postgres required, unlike the rest of this cell."""
+        Postgres required, unlike the rest of this cell.
+
+        Not part of the page fold any more (perf follow-up, 2026-09-03,
+        second finding) — `_source_inventory` keeps only the cheap
+        `scopes_total` count; the enriched rows this test pins now come
+        exclusively from `GET .../scopes` (`admin_sharepoint.list_scopes`),
+        fetched by the card on expand — same DuckDB-only requirement, since
+        that route touches only `file_corpora`/`resource_grants` too.
+        """
+        import asyncio
         import uuid
 
         from src.repositories import file_corpora_repo, source_connections_repo
@@ -1578,8 +1825,13 @@ class TestSharePointSourceCard:
             from app.web.router import _source_inventory
 
             fs = _source_inventory()["pipelines"][conn_id]["file_source"]
-            assert len(fs["scopes"]) == 1
-            row = fs["scopes"][0]
+            assert fs["scopes_total"] == 1
+
+            from app.api.admin_sharepoint import list_scopes
+
+            body = asyncio.run(list_scopes(conn_id, user={"id": "admin1", "email": "admin@test.com"}))
+            assert len(body["items"]) == 1
+            row = body["items"][0]
             assert row["source_scope_id"] == "site1-drive1"
             assert row["display_path"] == "Site / Contracts"
             assert row["collection"]["name"] == "Contracts"
@@ -1619,6 +1871,11 @@ class TestSharePointSourceCard:
                 "next_run_at": None,
                 "extraction_ready": False,
                 "extraction_unready_reason": "extraction_disabled",
+                # The "Extract facts now" gate: the connector switch is
+                # checked first (the whole admin surface 409s without it),
+                # then the pass's own two switches.
+                "facts_extraction_ready": False,
+                "facts_extraction_unready_switch": "sharepoint.enabled",
             }
         finally:
             source_connections_repo().delete(conn_id)
@@ -1704,6 +1961,60 @@ class TestSharePointSourceCard:
             in_agnes = inv["pipelines"][conn_id]["file_source"]["schedule"]["in_agnes"]
             assert in_agnes["extraction_ready"] is True
             assert in_agnes["extraction_unready_reason"] is None
+        finally:
+            source_connections_repo().delete(conn_id)
+
+    def test_facts_extraction_gate_names_the_first_switch_that_is_off(self, seeded_app, monkeypatch):
+        """`facts_extraction_ready` mirrors `_facts_extraction_readiness`
+        (the SAME two switches the `sharepoint-facts-extraction` job honors)
+        behind the connector switch, and `facts_extraction_unready_switch`
+        names the first one that is off — the card renders that key as the
+        button's disabled reason, so a click can never 409 on a switch the
+        page already knew about."""
+        import uuid
+
+        from app.web.router import _source_inventory
+        from src.repositories import source_connections_repo
+
+        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
+        configured: dict = {}
+
+        def _fake_get_value(*keys, default=None):
+            node = configured
+            for key in keys:
+                if isinstance(node, dict) and key in node:
+                    node = node[key]
+                else:
+                    return default
+            return node
+
+        monkeypatch.setattr("app.instance_config.get_value", _fake_get_value)
+
+        conn_id = f"sp-{uuid.uuid4().hex[:8]}"
+        source_connections_repo().create(
+            id=conn_id,
+            name="Corp SharePoint",
+            source_type="sharepoint",
+            config={"tenant_id": "t1", "client_id": "c1"},
+        )
+        try:
+
+            def _gate():
+                return _source_inventory()["pipelines"][conn_id]["file_source"]["schedule"]["in_agnes"]
+
+            g = _gate()
+            assert g["facts_extraction_ready"] is False
+            assert g["facts_extraction_unready_switch"] == "extraction.facts.enabled"
+
+            configured["extraction"] = {"facts": {"enabled": True}}
+            g = _gate()
+            assert g["facts_extraction_ready"] is False
+            assert g["facts_extraction_unready_switch"] == "facts.enabled"
+
+            configured["facts"] = {"enabled": True}
+            g = _gate()
+            assert g["facts_extraction_ready"] is True
+            assert g["facts_extraction_unready_switch"] is None
         finally:
             source_connections_repo().delete(conn_id)
 
@@ -1867,7 +2178,11 @@ class TestSharePointSourceCardRendering:
     _FILE_SOURCE = {
         "crawl": {"documents": 12},
         "extract": {"indexed": 9, "processing": 2, "needs_review": 1},
-        "graph": {"facts": 7, "edges": 3},
+        # Never server-rendered (perf follow-up, 2026-09-03) — the strip
+        # shows a loading placeholder and fills it in from
+        # `GET .../facts-graph-counts` client-side; `None` is the REAL shape
+        # `_source_pipelines()` now always sends.
+        "graph": None,
         "queue": {"items": 3},
         "schedule": {"text": "built-in crawler"},
         "certificate": {"origin": "vault", "env_name": None, "set_at": "2026-08-20T12:00:00+00:00", "error": None},
@@ -1909,19 +2224,46 @@ class TestSharePointSourceCardRendering:
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fns = "\n".join(
             self._extract_function(tpl, sig)
             for sig in (
                 "function _esc(s) {",
-                "function _sharepointPipelineStripHtml(row) {",
+                "function _spHeadHtml(row) {",
+                "function _spExtractionReady(row) {",
+                "function _spExtractionUnreadyReasonText(row) {",
+                "function _spRunNowPopoverHtml(row) {",
+                "function _spStateChip(fs, status) {",
+                "function _spPanelHtml(title, toolbarHtml, bodyHtml) {",
+                "function _spScopesPanelHtml(row) {",
+                "const _spScopesView = {",
+                "function _spScopesViewState(connId) {",
+                "function _spScopeGroupKey(s) {",
+                "function _spScopeLeafName(s) {",
+                "function _spScopeUniformColumns(scopes) {",
+                "function _spScopesTableHtml(connId, scopes) {",
+                "function _spScopesListHtml(connId, scopes, uniform) {",
+                "function _spScopesTableShellHtml(connId, scopes, uniform, opts) {",
+                "function _spAccessBadge(s) {",
+                "function _spAnonymizeBadge(s) {",
+                "function _spScopeTableRowHtml(connId, s, uniform, opts) {",
+                "function _spScopeMinModifiedBadge(s) {",
+                "function _spRunsPanelHtml(row) {",
+                "function _spNotIndexedPanelHtml(row) {",
+                "function _spFactsPanelHtml(row) {",
+                "function _spAccessPanelHtml(row) {",
+                "function _spMapGroupRowHtml(name, selectedIds, groups) {",
+                "function _spSettingsPanelHtml(row) {",
                 "function _sharepointFactsHtml(row) {",
+                "function _extRenderFactsPolicy(row) {",
+                "function _extRenderCrawlFilter(row) {",
+                "function _extConfigRowHtml(connId) {",
                 "const SP_REJECTION_REASON_TEXT = {",
                 "function _spRejectionReasonText(reason) {",
                 "const EXTRACTION_UNREADY_REASON_TEXT = {",
                 "function _extractionUnreadyReasonText(reason) {",
+                "const FACTS_EXTRACTION_UNREADY_TEXT = {",
+                "function _factsExtractionUnreadyText(switchKey) {",
                 "function _spGroupRejectionRows(rows) {",
                 "function _spRejectionRowHtml(r) {",
                 "function toggleFileSourceDrawer(connId, category) {",
@@ -1950,64 +2292,104 @@ const row = {{ id: "sp-conn-1", source_type: "sharepoint" }};
         assert proc.returncode == 0, proc.stdout + proc.stderr
         return json.loads(proc.stdout)
 
-    def test_pipeline_strip_renders_the_four_stage_counts(self):
-        result = self._run("console.log(JSON.stringify({ html: _sharepointPipelineStripHtml(row) }));")
+    def test_head_renders_state_chip_and_five_tiles(self):
+        """Header (§2.1): the state chip is rendered by the generic
+        `_sourceHealth`/`.ds-src__health` mechanism (pinned in
+        `TestSourceCardHierarchy`); `_spHeadHtml` renders the FIVE tiles
+        (Indexed, Not indexed, Facts, Shared with, Spent) + the live line
+        slot — replacing the old four-cell pipeline strip."""
+        result = self._run("console.log(JSON.stringify({ html: _spHeadHtml(row) }));")
         html = result["html"]
-        assert "12 documents" in html
-        assert "9 indexed" in html
-        assert "7 facts · 3 edges" in html
-        assert "3 items" in html
+        assert "Indexed" in html
+        assert "9" in html  # extract.indexed
+        assert "Not indexed" in html
+        # `Facts` is never server-rendered (perf follow-up, 2026-09-03) — the
+        # tile shows a loading placeholder with a stable id so
+        # `_fetchSharepointGraphCounts` can fill it in after the page paints.
+        assert 'id="ds-sp-graph-sp-conn-1"' in html
+        assert "loading" in html
+        assert "Shared with" in html
+        assert "Spent" in html
+        assert 'id="sp-liveline-sp-conn-1"' in html
 
     def test_facts_html_renders_certificate_identity_and_badge_counts(self):
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));")
-        html = result["html"]
-        assert "built-in crawler" in html
-        assert "vault" in html
+        """Certificate moved to Settings (`_spSettingsPanelHtml`); the
+        rejected-facts badges moved to the Facts panel (`_spFactsPanelHtml`)
+        — the old "Sharing" row retired in favor of the head's `Shared with`
+        tile + the Access panel (source-card redesign §2/§4)."""
+        settings_html = self._run("console.log(JSON.stringify({ html: _spSettingsPanelHtml(row) }));")["html"]
+        assert "vault" in settings_html
         # Never the certificate value, only origin/set-date.
-        assert "BEGIN PRIVATE KEY" not in html
-        # "Sharing" row — rephrased from the cryptic "2 groups matched · 1
-        # collection with no group" to a plain sentence about what it means.
-        assert "1 collection has no group — only admins see them" in html
-        assert "Rejected quotes 1" in html
-        assert "Deferred 1" in html
-        assert "Protocol errors 2" in html
-        assert "Citation links rejected 1" in html
+        assert "BEGIN PRIVATE KEY" not in settings_html
 
-    # -- in-Agnes extraction scheduling + manual trigger (TCRD-226) --------
+        facts_html = self._run("console.log(JSON.stringify({ html: _spFactsPanelHtml(row) }));")["html"]
+        assert "Rejected quotes 1" in facts_html
+        assert "Deferred 1" in facts_html
+        assert "Protocol errors 2" in facts_html
+        assert "Citation links rejected 1" in facts_html
+
+        head_html = self._run("console.log(JSON.stringify({ html: _spHeadHtml(row) }));")["html"]
+        assert "Shared with" in head_html
+
+    # -- Run now ▾ popover + head trigger (TCRD-226, source-card redesign §2.3) --
 
     def test_run_options_carry_a_force_reprocess_checkbox_naming_the_document_count(self):
         """The operator control that ignores the delta cursor entirely — a
-        checkbox on the run-options row, with one sentence naming the cost
-        (re-download/re-convert/re-run-LLM the WHOLE corpus, sized with the
-        card's own known document count, 12 per `_FILE_SOURCE`)."""
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));")
+        popover checkbox with one sentence naming the cost (re-download/
+        re-convert/re-run-LLM the WHOLE corpus, sized with the card's own
+        known document count, 12 per `_FILE_SOURCE`)."""
+        result = self._run("console.log(JSON.stringify({ html: _spRunNowPopoverHtml(row) }));")
         html = result["html"]
-        assert 'id="ds-sp-runopts-force-sp-conn-1"' in html
-        assert "Re-process everything (ignore the delta cursor)" in html
-        assert "all 12 documents" in html
-        assert "not just what changed" in html
+        assert 'id="sp-runnow-forcereprocess-sp-conn-1"' in html
+        assert 'id="sp-runnow-resync-sp-conn-1"' in html
+        assert "Re-process every file" in html
+        assert "all 12 document" in html
+        assert "Costs about as much as the first run" in html
+
+    def test_run_options_carry_a_retry_failed_checkbox(self):
+        """The admin-facing surface for `retry_failed` (REST × CLI × UI
+        parity, see `POST …/extract`'s `retry_failed` option) — a popover
+        checkbox alongside resync/force/retry_empty, never a route of its
+        own."""
+        result = self._run("console.log(JSON.stringify({ html: _spRunNowPopoverHtml(row) }));")
+        html = result["html"]
+        assert 'id="sp-runnow-retryfailed-sp-conn-1"' in html
+        assert "Retry files that failed" in html
 
     def test_force_reprocess_help_falls_back_when_the_document_count_is_unknown(self):
         fs = dict(self._FILE_SOURCE)
         fs["crawl"] = {}
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
+        result = self._run("console.log(JSON.stringify({ html: _spRunNowPopoverHtml(row) }));", file_source=fs)
         html = result["html"]
-        assert 'id="ds-sp-runopts-force-sp-conn-1"' in html
-        assert "every document" in html
+        assert 'id="sp-runnow-forcereprocess-sp-conn-1"' in html
+        assert 'id="sp-runnow-resync-sp-conn-1"' in html
+        assert "every file" in html
+
+    def test_run_now_popover_lists_options_in_plain_words(self):
+        result = self._run("console.log(JSON.stringify({ html: _spRunNowPopoverHtml(row) }));")
+        html = result["html"]
+        assert "Run now" in html
+        assert "List every folder again" in html
+        assert "Retry files that failed" in html
+        assert "Retry files that came back empty" in html
+        assert "Re-process every file" in html
+        assert "Re-balance the parallel parts (no re-download)" in html
+        assert "Preview how this site will be split" in html
+        assert "Advanced" in html
+        assert "Files in parallel" in html
+        assert "Time limit" in html
+        assert "Start" in html
+        assert "Cancel" in html
 
     def test_run_extraction_now_button_always_renders_but_defaults_disabled(self):
-        """The button never disappears — even on an older/degraded cell
-        shape (the fixture above carries no `schedule.in_agnes` at all) it
-        still renders and is wired to the SAME endpoint — but the honest-UI
-        gate (`extraction_ready`) is missing here, which reads as "not
-        ready" (fail closed), so it renders `disabled`. See
+        """The `Run now ▾` button never disappears — even on an older/
+        degraded cell shape (the fixture above carries no `schedule.
+        in_agnes` at all) `_spExtractionReady` still answers, fail closed
+        ("not ready" when the field is missing). See
         `test_in_agnes_schedule_ready_enables_the_run_button` for the
         enabled case."""
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));")
-        html = result["html"]
-        assert "Run extraction now" in html
-        assert "runSpExtraction('sp-conn-1')" in html
-        assert "disabled" in html
+        result = self._run("console.log(JSON.stringify({ ready: _spExtractionReady(row) }));")
+        assert result["ready"] is False
 
     def test_in_agnes_schedule_ready_enables_the_run_button(self):
         fs = dict(self._FILE_SOURCE)
@@ -2020,31 +2402,30 @@ const row = {{ id: "sp-conn-1", source_type: "sharepoint" }};
                 "next_run_at": "2026-08-29T12:00:00+00:00",
                 "extraction_ready": True,
                 "extraction_unready_reason": None,
+                "facts_extraction_ready": True,
+                "facts_extraction_unready_switch": None,
             },
         }
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        html = result["html"]
-        # Ready -> no unready badge, and the button carries no `disabled`.
-        assert "connector is disabled on this instance" not in html
-        assert "No extraction producer is configured" not in html
-        assert "disabled" not in html
-        assert "8/29/2026" in html or "2026" in html  # locale-rendered date, just prove SOME date landed
+        result = self._run(
+            "console.log(JSON.stringify({ ready: _spExtractionReady(row), reason: _spExtractionUnreadyReasonText(row) }));",
+            file_source=fs,
+        )
+        assert result["ready"] is True
+        assert result["reason"] == ""
 
     def test_in_agnes_schedule_never_run_reads_honestly(self):
+        """ "Never run" now lives in the state chip ladder (`_spStateChip`) —
+        not a schedule fact row, since the redesign folds "last run"/"next
+        run" into the Runs panel's own live poll and Settings' schedule
+        line. `identity.collections_no_group` must be zero here, or the
+        ladder reads `Needs attention` first (severity order, §2.1)."""
         fs = dict(self._FILE_SOURCE)
-        fs["schedule"] = {
-            **fs["schedule"],
-            "in_agnes": {
-                "enabled": True,
-                "schedule": "every 4h",
-                "last_run_at": None,
-                "next_run_at": None,
-                "extraction_ready": True,
-                "extraction_unready_reason": None,
-            },
-        }
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        assert "never run" in result["html"].lower()
+        fs["identity"] = {"groups_matched": 0, "collections_no_group": 0, "collections_total": 0, "group_names": []}
+        chip = self._run(
+            "console.log(JSON.stringify(_spStateChip(SOURCE_PIPELINES['sp-conn-1'].file_source, null)));",
+            file_source=fs,
+        )
+        assert chip["label"] == "Never run"
 
     def test_in_agnes_schedule_disabled_shows_the_reason_and_disables_the_button(self):
         fs = dict(self._FILE_SOURCE)
@@ -2059,11 +2440,12 @@ const row = {{ id: "sp-conn-1", source_type: "sharepoint" }};
                 "extraction_unready_reason": "extraction_disabled",
             },
         }
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        html = result["html"]
-        assert "connector is disabled on this instance" in html
-        assert "no schedule configured" in html.lower()
-        assert "disabled" in html
+        result = self._run(
+            "console.log(JSON.stringify({ ready: _spExtractionReady(row), reason: _spExtractionUnreadyReasonText(row) }));",
+            file_source=fs,
+        )
+        assert result["ready"] is False
+        assert "connector is disabled on this instance" in result["reason"]
 
     def test_in_agnes_schedule_missing_deps_shows_the_reason_and_disables_the_button(self):
         """A DIFFERENT unready reason than the disabled case above — the
@@ -2082,10 +2464,12 @@ const row = {{ id: "sp-conn-1", source_type: "sharepoint" }};
                 "extraction_unready_reason": "extraction_dependencies_missing",
             },
         }
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        html = result["html"]
-        assert "extraction dependencies are not installed" in html.lower() or "agnes[extraction]" in html
-        assert "disabled" in html
+        result = self._run(
+            "console.log(JSON.stringify({ ready: _spExtractionReady(row), reason: _spExtractionUnreadyReasonText(row) }));",
+            file_source=fs,
+        )
+        assert result["ready"] is False
+        assert "extraction dependencies are not installed" in result["reason"].lower()
 
     def test_drawer_filters_to_the_clicked_category_and_toggles_closed(self):
         result = self._run(
@@ -2251,101 +2635,519 @@ const row = {{ id: "sp-conn-1", source_type: "sharepoint" }};
     # -- sharing-state row (rephrased from "Identity matching") ------------
 
     def test_sharing_row_ok_when_every_scope_collection_has_a_group(self):
+        """The old standalone "Sharing" row retired — its verdict now lives
+        in the head's `Shared with` tile (`_spHeadHtml`, source-card
+        redesign §2.1) and, per-scope, the Access panel."""
         fs = dict(self._FILE_SOURCE)
-        fs["identity"] = {"groups_matched": 2, "collections_no_group": 0, "collections_total": 2}
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
+        fs["identity"] = {
+            "groups_matched": 2,
+            "collections_no_group": 0,
+            "collections_total": 2,
+            "group_names": ["Finance", "Legal"],
+        }
+        result = self._run("console.log(JSON.stringify({ html: _spHeadHtml(row) }));", file_source=fs)
         html = result["html"]
-        assert "all scope collections have a group" in html
-        assert "is-ok" in html
+        assert "Finance, Legal" in html
 
     def test_sharing_row_warn_singular_and_plural_phrasing(self):
         fs = dict(self._FILE_SOURCE)
-        fs["identity"] = {"groups_matched": 0, "collections_no_group": 1, "collections_total": 1}
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        assert "1 collection has no group — only admins see them" in result["html"]
+        fs["identity"] = {
+            "groups_matched": 0,
+            "collections_no_group": 1,
+            "collections_total": 1,
+            "group_names": [],
+        }
+        result = self._run("console.log(JSON.stringify({ html: _spHeadHtml(row) }));", file_source=fs)
+        assert "1 folder hidden" in result["html"]
 
-        fs["identity"] = {"groups_matched": 0, "collections_no_group": 3, "collections_total": 3}
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        assert "3 collections have no group — only admins see them" in result["html"]
+        fs["identity"] = {
+            "groups_matched": 0,
+            "collections_no_group": 3,
+            "collections_total": 3,
+            "group_names": [],
+        }
+        result = self._run("console.log(JSON.stringify({ html: _spHeadHtml(row) }));", file_source=fs)
+        assert "3 folders hidden" in result["html"]
 
     def test_sharing_row_empty_state_when_no_scope_collections_exist_yet(self):
         fs = dict(self._FILE_SOURCE)
-        fs["identity"] = {"groups_matched": 0, "collections_no_group": 0, "collections_total": 0}
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        assert "no scope collections yet" in result["html"]
+        fs["identity"] = {"groups_matched": 0, "collections_no_group": 0, "collections_total": 0, "group_names": []}
+        result = self._run("console.log(JSON.stringify({ html: _spHeadHtml(row) }));", file_source=fs)
+        assert "no scopes yet" in result["html"]
 
     # -- scope rows (spec follow-up: clickable into the wizard) ------------
 
+    def _run_scope_row(self, scope: dict) -> str:
+        """`_spScopeTableRowHtml` executed directly — the per-scope TABLE
+        ROW renderer used by `_spLoadScopesAndAccess`'s fetch-on-expand
+        table (perf follow-up, 2026-09-03: the fetch itself is out of reach
+        for this synchronous node harness, but the pure rendering function
+        it calls is not). Replaces `_spScopeRowHtml`/the old `<li>` list —
+        the Scopes panel is a `<table class="sp-scopes">` now (§2.2)."""
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = read_admin_data_sources_source()
+        fns = "\n".join(
+            self._extract_function(tpl, sig)
+            for sig in (
+                "function _esc(s) {",
+                "function _spScopeMinModifiedBadge(s) {",
+                "function _spAccessBadge(s) {",
+                "function _spAnonymizeBadge(s) {",
+                "function _spScopeLeafName(s) {",
+                "function _spScopeTableRowHtml(connId, s, uniform, opts) {",
+            )
+        )
+        # No hoisted columns and the full path: this harness renders ONE row
+        # in isolation, which is what `_spScopeUniformColumns` declines to
+        # collapse anyway (a single scope shares nothing with anything).
+        script = f"""
+{fns}
+console.log(JSON.stringify({{ html: _spScopeTableRowHtml("sp-conn-1", {json.dumps(scope)}, {{}}, {{}}) }}));
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)["html"]
+
     def test_scope_rows_render_clickable_and_wire_the_connection_id(self):
-        fs = dict(self._FILE_SOURCE)
-        fs["scopes"] = [
+        html = self._run_scope_row(
             {
                 "source_scope_id": "site1-drive1",
                 "display_path": "Site / Contracts",
                 "collection": {"id": "col_a", "slug": "contracts", "name": "Contracts"},
                 "no_group_warning": False,
+                "access_mode": "manual",
+                "min_modified": {},
             }
-        ]
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        html = result["html"]
-        assert "Scope collections" in html
+        )
         assert "Site / Contracts" in html
         assert "Contracts" in html
         assert "openSpWizardForConnection('sp-conn-1', { highlightScopeId: 'site1-drive1' })" in html
 
     def test_scope_row_warns_when_ungranted(self):
-        fs = dict(self._FILE_SOURCE)
-        fs["scopes"] = [
+        html = self._run_scope_row(
             {
                 "source_scope_id": "site1-drive2",
                 "display_path": "Site / Reports",
                 "collection": {"id": "col_b", "slug": "reports", "name": "Reports"},
                 "no_group_warning": True,
+                "access_mode": "manual",
+                "min_modified": {},
             }
-        ]
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        html = result["html"]
-        assert "no group" in html
+        )
+        assert "No group yet" in html
         assert "badge-warn" in html
 
-    def test_no_scope_rows_section_when_scopes_is_empty(self):
+    # ── The scopes list at scale ──────────────────────────────────────────
+    # A live connection carries 388 confirmed scopes, and the table rendered
+    # one six-column row for each — 2 716 controls, five of the six columns
+    # holding the SAME value on every row. These pin the collapse.
+
+    @staticmethod
+    def _scopes(n, *, prefix="Clients/Region One", **over):
+        base = {
+            "collection": {"id": "c", "slug": "s", "name": "Coll"},
+            "no_group_warning": False,
+            "access_mode": "manual",
+            "min_modified": {"value": "2023-12-31", "source": "connection", "own_value": None},
+            "anonymize": False,
+        }
+        return [
+            {**base, "source_scope_id": f"s{i}", "display_path": f"{prefix}/Customer {i}", **over}
+            for i in range(n)
+        ]
+
+    def _scopes_table(self, scopes, body_extra=""):
+        import json
+        return self._run(
+            f"const scopes = {json.dumps(scopes)};\n{body_extra}"
+            'console.log(JSON.stringify({ html: _spScopesTableHtml("sp-conn-1", scopes) }));'
+        )["html"]
+
+    def test_columns_identical_on_every_scope_are_stated_once_and_dropped(self):
+        """The readability fix: 8 folders that share Since / Access /
+        Anonymize repeat one fact 24 times. Report each once above the
+        table and drop its column, leaving what actually differs.
+
+        Deliberately a SHORT list, so this asserts the column collapse on
+        its own rather than through a collapsed group with no table in it
+        at all."""
+        html = self._scopes_table(self._scopes(8))
+        assert "Same on all 8 folders" in html
+        assert "since 2023-12-31 (default)" in html
+        assert "You manage" in html
+        # A shared value of "nothing set" is still a fact, and saying it in
+        # words is what keeps a dropped column from looking like a missing
+        # feature.
+        assert "none" in html
+        # The collapsed columns are gone from the header; Folder and
+        # Collection — the ones that differ per row — stay.
+        assert "<th>Since</th>" not in html
+        assert "<th>Access</th>" not in html
+        assert "<th>Anonymize</th>" not in html
+        assert "<th>Folder</th>" in html
+        assert "<th>Collection</th>" in html
+
+    def test_a_column_whose_rows_differ_keeps_its_place(self):
+        """Data-driven, not hardcoded: the moment one scope disagrees, its
+        column has something to say and must survive."""
+        scopes = self._scopes(8)
+        scopes[3]["no_group_warning"] = True  # one row now differs on Access
+        html = self._scopes_table(scopes)
+        assert "<th>Access</th>" in html
+        assert "No group yet" in html
+        # The columns that ARE still uniform collapse regardless.
+        assert "<th>Anonymize</th>" not in html
+
+    def test_a_long_list_groups_under_its_parent_folder_collapsed(self):
+        """388 rows in one flat table is the complaint. Group under the
+        parent folder, collapsed, with a count — so the first paint is a
+        handful of headings, not the whole estate."""
+        scopes = self._scopes(30) + self._scopes(12, prefix="Clients")
+        html = self._scopes_table(scopes)
+        assert "Clients/Region One" in html
+        assert ">30<" in html and ">12<" in html          # the counts
+        assert "<tr>" not in html                          # collapsed: no rows yet
+        assert 'aria-expanded="false"' in html
+
+    def test_a_short_list_stays_one_flat_table(self):
+        """Grouping a handful of folders buys nothing and costs a click."""
+        html = self._scopes_table(self._scopes(5))
+        assert "sp-scopes__group-head" not in html
+        # One button per folder — `<tr>` would also count the header row.
+        assert html.count('class="ds-sp-scope-row"') == 5
+
+    def test_filtering_renders_flat_with_full_paths(self):
+        """A search result is already the answer — hiding it inside a group
+        the reader must then open would undo the search, and the full path
+        is what tells two same-named folders apart."""
+        scopes = self._scopes(30)
+        html = self._scopes_table(
+            scopes, body_extra='_spScopesViewState("sp-conn-1").q = "Customer 7";\n'
+        )
+        assert "sp-scopes__group-head" not in html
+        assert "Clients/Region One/Customer 7" in html
+        assert html.count('class="ds-sp-scope-row"') == 1
+
+    def test_a_filter_matching_nothing_says_so(self):
+        html = self._scopes_table(
+            self._scopes(30), body_extra='_spScopesViewState("sp-conn-1").q = "zzzz";\n'
+        )
+        assert "No folder matches" in html
+
+    def test_scopes_table_renders_since_with_default_marker(self):
+        """The `Since` column (§2.2, #2282's per-scope `min_modified`
+        field) — a scope's OWN override renders `since <date>`; an
+        INHERITED one (no own value) renders with the `(default)` marker."""
+        own_html = self._run_scope_row(
+            {
+                "source_scope_id": "s1",
+                "display_path": "Site / A",
+                "collection": None,
+                "no_group_warning": False,
+                "access_mode": "manual",
+                "min_modified": {"value": "2024-01-01", "source": "scope", "own_value": "2024-01-01"},
+            }
+        )
+        assert "since 2024-01-01" in own_html
+        assert "(default)" not in own_html
+
+        inherited_html = self._run_scope_row(
+            {
+                "source_scope_id": "s2",
+                "display_path": "Site / B",
+                "collection": None,
+                "no_group_warning": False,
+                "access_mode": "manual",
+                "min_modified": {"value": "2022-01-01", "source": "connection", "own_value": None},
+            }
+        )
+        assert "since 2022-01-01 (default)" in inherited_html
+
+    def test_scopes_panel_toolbar_shows_the_folder_count_and_add_folders(self):
+        """`+ Add folders…` (§2.2) — the Scopes panel's entry point into the
+        connect wizard, ALWAYS rendered (unlike the old collapsed
+        "Scope collections" row, which vanished entirely at zero scopes)."""
+        fs = dict(self._FILE_SOURCE)
+        fs["scopes_total"] = 42
+        result = self._run("console.log(JSON.stringify({ html: _spScopesPanelHtml(row) }));", file_source=fs)
+        html = result["html"]
+        assert "42 folders" in html
+        assert "+ Add folders" in html
+        assert "openSpWizardForConnection('sp-conn-1')" in html
+        assert 'id="sp-scopes-body-sp-conn-1"' in html
+        # Nothing per-scope leaked into the initial (synchronous) render —
+        # the table itself is fetched on card expand.
+        assert "sp-scopes" not in html.replace('id="sp-scopes-body-sp-conn-1"', "")
+
+    # -- SharePoint permissions snapshot (TCRD-296 gap #79) -----------------
+
+    def test_acl_snapshot_row_renders_a_loading_placeholder_and_view_button(self):
+        """The fact row starts as a placeholder with a stable id —
+        `_fetchSharepointAclSnapshot` (fetched after the page paints, out of
+        reach for this synchronous node harness) fills in the real counts;
+        this pins only what `_sharepointFactsHtml` itself renders before
+        that fetch fires — same posture as the scope-collections row above."""
         result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));")
-        assert "Scope collections" not in result["html"]
+        html = result["html"]
+        assert "SharePoint says" in html
+        assert 'id="ds-sp-acl-sp-conn-1"' in html
+        assert "loading" in html
+        assert "toggleSpAclSnapshotDrawer('sp-conn-1')" in html
+        assert 'id="ds-sp-acl-drawer-sp-conn-1"' in html
+
+    def _run_acl_snapshot_scope_row(self, scope: dict) -> str:
+        """`_spAclSnapshotScopeRowHtml` executed directly — the per-scope
+        principal-list renderer used by `toggleSpAclSnapshotDrawer`'s
+        fetch-on-expand drawer (its own async `fetch()` is out of reach for
+        this synchronous node harness, but the pure rendering function it
+        calls is not — same split as `_run_scope_row` above)."""
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fns = "\n".join(
+            self._extract_function(tpl, sig)
+            for sig in ("function _esc(s) {", "function _spAclSnapshotScopeRowHtml(scope) {")
+        )
+        script = f"""
+{fns}
+console.log(JSON.stringify({{ html: _spAclSnapshotScopeRowHtml({json.dumps(scope)}) }}));
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)["html"]
+
+    def test_acl_snapshot_scope_row_lists_each_principal_and_its_kind(self):
+        html = self._run_acl_snapshot_scope_row(
+            {
+                "source_scope_id": "s1",
+                "display_path": "Site / Docs / Finance",
+                "principals": [
+                    {"principal_kind": "entra_group", "display_name": "Finance Team"},
+                    {"principal_kind": "user", "display_name": "Alice"},
+                ],
+            }
+        )
+        assert "Site / Docs / Finance" in html
+        assert "Finance Team" in html
+        assert "entra_group" in html
+        assert "Alice" in html
+        assert "(user)" in html
+
+    def test_acl_snapshot_scope_row_escapes_principal_names(self):
+        """Untrusted names (a SharePoint display name is admin/producer
+        content, not Agnes-controlled) must never reach innerHTML raw."""
+        html = self._run_acl_snapshot_scope_row(
+            {
+                "source_scope_id": "s2",
+                "display_path": "<img src=x onerror=alert(1)>",
+                "principals": [{"principal_kind": "user", "display_name": "<script>alert(1)</script>"}],
+            }
+        )
+        assert "<script>" not in html
+        assert "<img" not in html
+
+    def test_acl_snapshot_scope_row_no_principals_state(self):
+        html = self._run_acl_snapshot_scope_row({"source_scope_id": "s3", "display_path": "Empty", "principals": []})
+        assert "no principals" in html
 
     # -- anonymization row (spec §9.2/§13.2): requested vs declared --------
 
-    def test_facts_html_has_no_anonymization_row_when_nothing_requested(self):
-        """No scope has ever been marked anonymize — the row must not
-        appear at all, not render as empty/zero."""
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));")
-        assert "Anonymization" not in result["html"]
+    def test_anonymize_badge_is_a_dash_when_not_anonymized(self):
+        """The old standalone "Anonymization" row (a connection-wide
+        requested/declared count pair) retired — anonymization is now a
+        per-scope column in the Scopes table (`_spAnonymizeBadge`,
+        source-card redesign §2.2)."""
+        out = self._run("console.log(JSON.stringify({ html: _spAnonymizeBadge({ anonymize: false }) }));")
+        assert out["html"] == "&mdash;"
 
-    def test_facts_html_renders_requested_but_not_declared_as_warn(self):
-        fs = dict(self._FILE_SOURCE)
-        fs["anonymization"] = {"requested": ["col_a"], "declared": [], "pending": ["col_a"]}
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        html = result["html"]
-        assert "anonymization requested 1" in html
+    def test_anonymize_badge_warns_when_requested_but_not_declared(self):
+        out = self._run(
+            "console.log(JSON.stringify({ html: _spAnonymizeBadge({ anonymize: true, anonymization_declared: false }) }));"
+        )
+        html = out["html"]
+        assert "Requested" in html
         # Never claims "anonymized" for a scope nothing has declared yet.
-        assert "anonymized 1" not in html
+        assert "Anonymized" not in html
         assert "badge-warn" in html
 
-    def test_facts_html_renders_declared_as_ok(self):
-        fs = dict(self._FILE_SOURCE)
-        fs["anonymization"] = {"requested": ["col_a"], "declared": ["col_a"], "pending": []}
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        html = result["html"]
-        assert "anonymized 1" in html
-        assert "anonymization requested" not in html
+    def test_anonymize_badge_is_ok_once_declared(self):
+        out = self._run(
+            "console.log(JSON.stringify({ html: _spAnonymizeBadge({ anonymize: true, anonymization_declared: true }) }));"
+        )
+        html = out["html"]
+        assert "Anonymized" in html
+        assert "Requested" not in html
         assert "badge-env" in html
 
-    def test_facts_html_renders_both_declared_and_pending_together(self):
+    # -- "Extract facts now" (the standalone sharepoint-facts-extraction pass) --
+
+    def _in_agnes(self, **over):
         fs = dict(self._FILE_SOURCE)
-        fs["anonymization"] = {"requested": ["col_a", "col_b"], "declared": ["col_a"], "pending": ["col_b"]}
-        result = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)
-        html = result["html"]
-        assert "anonymized 1" in html
-        assert "anonymization requested 1" in html
+        fs["schedule"] = {
+            **fs["schedule"],
+            "in_agnes": {
+                "enabled": True,
+                "schedule": None,
+                "last_run_at": None,
+                "next_run_at": None,
+                "extraction_ready": True,
+                "extraction_unready_reason": None,
+                "facts_extraction_ready": True,
+                "facts_extraction_unready_switch": None,
+                **over,
+            },
+        }
+        return fs
+
+    def test_run_a_facts_pass_renders_with_its_help_text(self):
+        """Renamed from "Extract facts now" to "Run a facts pass" (§3) —
+        its own panel now (`_spFactsPanelHtml`), not next to a crawl
+        trigger that itself moved to the head."""
+        fs = self._in_agnes()
+        html = self._run("console.log(JSON.stringify({ html: _spFactsPanelHtml(row) }));", file_source=fs)["html"]
+        assert "Run a facts pass" in html
+        assert 'id="ext-facts-btn-sp-conn-1"' in html
+        assert "runSpFactsExtraction('sp-conn-1')" in html
+        assert "runs over documents indexed so far" in html.lower()
+        assert 'data-facts-ready="1"' in html
+
+    def test_extract_facts_now_defaults_disabled_when_the_gate_is_missing(self):
+        """Fail closed on an older/degraded cell shape (no `in_agnes` at
+        all) — same posture as the Run button."""
+        html = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));")["html"]
+        assert 'id="ext-facts-btn-sp-conn-1"' in html
+        assert 'data-facts-ready="0"' in html
+
+    def test_extract_facts_now_is_disabled_with_the_cost_switch_named(self):
+        fs = self._in_agnes(facts_extraction_ready=False, facts_extraction_unready_switch="extraction.facts.enabled")
+        html = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)["html"]
+        assert 'data-facts-ready="0"' in html
+        assert "extraction.facts.enabled" in html
+        # The reason is a visible badge, not only a tooltip.
+        assert "Fact extraction is off" in html
+
+    def test_extract_facts_now_is_disabled_with_the_surface_switch_named(self):
+        fs = self._in_agnes(facts_extraction_ready=False, facts_extraction_unready_switch="facts.enabled")
+        html = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)["html"]
+        assert 'data-facts-ready="0"' in html
+        assert "fact graph is off" in html.lower()
+        assert "facts.enabled" in html
+
+    def test_extract_facts_now_is_disabled_when_the_connector_is_off(self):
+        fs = self._in_agnes(
+            enabled=False,
+            extraction_ready=False,
+            extraction_unready_reason="extraction_disabled",
+            facts_extraction_ready=False,
+            facts_extraction_unready_switch="sharepoint.enabled",
+        )
+        html = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)["html"]
+        assert 'data-facts-ready="0"' in html
+        assert "sharepoint.enabled" in html
+
+
+class TestNoPromptCallsRemain:
+    """Phase-1 non-negotiable: no `window.prompt()` remains in the
+    SharePoint card code paths (`mergeSpSplitSiblings`/`mapSpSiteGroup`
+    replaced by inline forms — source-card redesign §0, §2.7, §2.6)."""
+
+    def test_no_prompt_calls_remain(self):
+        script = read_admin_data_sources_source()
+        assert "window.prompt(" not in script
+        # The old functions themselves are gone — a stray comment mentioning
+        # them by name for historical context (why the new form replaced
+        # them) is fine; a live declaration is not.
+        assert "function mergeSpSplitSiblings(" not in script
+        assert "function mapSpSiteGroup(" not in script
+        assert "toggleSpMergeRow" in script
+        assert "toggleSpMapGroupsForm" in script
+
+
+class TestExtRenderCrawlScheduleAndFilter:
+    """D.16 — the "Crawl schedule & filter" panel
+    (`_extRenderCrawlFilter`, ``app/web/static/js/admin/
+    data_sources_page.js``): the schedule select's pre-filled selection,
+    the custom-cadence input's conditional visibility, and the status
+    text — all pure string-building, no DOM calls, so it renders straight
+    off ``row.config.extraction.crawl`` with no server round trip."""
+
+    def _run_crawl_filter(self, crawl: dict) -> str:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fns = "\n".join(
+            TestSharePointSourceCardRendering._extract_function(tpl, sig)
+            for sig in ("function _esc(s) {", "function _extRenderCrawlFilter(row) {")
+        )
+        row = {"id": "sp-conn-1", "name": "Corp SharePoint", "config": {"extraction": {"crawl": crawl}}}
+        script = f"""
+{fns}
+
+const row = {json.dumps(row)};
+console.log(JSON.stringify({{ html: _extRenderCrawlFilter(row) }}));
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)["html"]
+
+    def test_default_selects_instance_and_shows_no_custom_input(self):
+        html = self._run_crawl_filter({})
+        assert 'value="instance" selected' in html
+        assert "Crawl schedule &amp; filter" in html or "Crawl schedule & filter" in html
+        assert 'style="display:none"' in html  # the custom-cadence text input, hidden by default
+        assert "following the instance-wide cadence" in html
+
+    def test_off_is_pre_selected_and_the_status_line_names_it(self):
+        html = self._run_crawl_filter({"schedule": "off"})
+        assert 'value="off" selected' in html
+        assert "Currently: off (connection)." in html
+
+    def test_a_custom_cadence_is_pre_selected_and_the_input_is_shown_and_prefilled(self):
+        html = self._run_crawl_filter({"schedule": "every 6h"})
+        assert 'value="custom" selected' in html
+        assert 'value="every 6h"' in html
+        assert 'style="display:"' in html  # the custom-cadence input, now visible
+        assert "Currently: every 6h (connection)." in html
+
+    def test_min_modified_still_renders_the_date_filter_panel(self):
+        html = self._run_crawl_filter({"min_modified": "2023-12-31"})
+        assert 'id="ds-sp-crawlfilter-date-sp-conn-1"' in html
+        assert 'value="2023-12-31"' in html
+        assert "Currently: files modified on/after 2023-12-31" in html
 
 
 class TestSourceTypeAwareActionsMenu:
@@ -2365,9 +3167,7 @@ class TestSourceTypeAwareActionsMenu:
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fns = "\n".join(
             self._extract_function(tpl, sig) for sig in ("function _esc(s) {", "function _sourceMenuItems(row) {")
         )
@@ -2388,11 +3188,14 @@ console.log(_sourceMenuItems({json.dumps(row)}));
         assert proc.returncode == 0, proc.stdout + proc.stderr
         return proc.stdout
 
+    # Source-card redesign §2.1/§4: the SharePoint overflow menu shrinks to
+    # four items — everything else now has a home in one of the six panels
+    # (Scopes' `+ Add folders…`, the head's `Run now ▾`, Facts/Access
+    # panels, Settings › Legacy tools / Credential).
     _SP_ONLY_ITEMS = [
-        "Manage scopes…",
+        "Rename…",
         "Test connection",
-        "Run extraction now",
-        "Update certificate…",
+        "Open fleet view",
         "Delete source",
     ]
     _KEBOOLA_ONLY_ITEMS = [
@@ -2409,13 +3212,18 @@ console.log(_sourceMenuItems({json.dumps(row)}));
             assert item in html, f"missing {item!r} from the SharePoint menu"
         for item in self._KEBOOLA_ONLY_ITEMS:
             assert item not in html, f"Keboola-only item {item!r} leaked into the SharePoint menu"
-        assert "runSpExtraction('sp-conn-1')" in html
+        # Verbs that moved OUT of the menu must not still be wired here.
+        assert "Manage scopes…" not in html
+        assert "runSpExtraction" not in html
+        assert "mergeSpSplitSiblings" not in html
+        assert "mapSpSiteGroup" not in html
         # The wrong "Test connection" (Keboola's storage-token verify) must
         # not be wired — the SharePoint-specific `testSpConn` is.
         assert "testSpConn('sp-conn-1')" in html
         assert "testConn('sp-conn-1')" not in html
-        assert "openSpWizardForConnection('sp-conn-1')" in html
-        assert "toggleSpCertRow('sp-conn-1')" in html
+        assert "openSpSettingsRename('sp-conn-1')" in html
+        assert 'href="/admin/extraction"' in html
+        assert "deleteConn('sp-conn-1')" in html
 
     def test_keboola_menu_is_unchanged_by_the_sharepoint_branch(self):
         html = self._run(
@@ -2436,6 +3244,145 @@ console.log(_sourceMenuItems({json.dumps(row)}));
         assert "testConn('kbc-conn-1')" in html
 
 
+class TestMapSpSiteGroup:
+    """`toggleSpMapGroupsForm`/`saveSpMapGroups` (source-card redesign §2.6)
+    replace `mapSpSiteGroup`'s two `window.prompt()`s with an inline form —
+    one row per site group, an Agnes-group checkbox list per row, `Save`
+    PATCHes the WHOLE map in one call (`PATCH …/acl-site-group-map` always
+    replaces it wholesale, same contract as before)."""
+
+    _extract_function = staticmethod(TestSharePointSourceCardRendering._extract_function)
+
+    def test_no_window_prompt_is_used(self):
+        tpl = read_admin_data_sources_source()
+        for sig in ("async function toggleSpMapGroupsForm(connId) {", "async function saveSpMapGroups(connId) {"):
+            fn = self._extract_function(tpl, sig)
+            assert "window.prompt" not in fn
+
+    def test_map_group_row_html_pre_checks_the_current_selection(self):
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = read_admin_data_sources_source()
+        fns = "\n".join(
+            self._extract_function(tpl, sig)
+            for sig in ("function _esc(s) {", "function _spMapGroupRowHtml(name, selectedIds, groups) {")
+        )
+        script = f"""
+{fns}
+console.log(JSON.stringify({{ html: _spMapGroupRowHtml(
+  "Members", ["g1"], [{{id: "g1", name: "Finance"}}, {{id: "g2", name: "Legal"}}]
+) }}));
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        html = json.loads(proc.stdout)["html"]
+        assert "Members" in html
+        assert "Finance" in html
+        assert "Legal" in html
+        assert 'value="g1" checked' in html
+        assert 'value="g2" >' in html  # not checked
+
+    def _run_save(self, *, rows: list, ok: bool = True, resp_body: dict | None = None) -> dict:
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = read_admin_data_sources_source()
+        fns = "\n".join(
+            self._extract_function(tpl, sig)
+            for sig in (
+                "function detailMessage(body, fallback) {",
+                "async function saveSpMapGroups(connId) {",
+            )
+        )
+        rows_js = ",\n".join(
+            "{ dataset: { sitegroup: %s }, querySelectorAll: () => %s.map((v) => ({ value: v })) }"
+            % (json.dumps(r["sitegroup"]), json.dumps(r["checkedIds"]))
+            for r in rows
+        )
+        script = f"""
+{fns}
+
+let toasts = [];
+function showToast(msg, ok) {{ toasts.push([msg, ok]); }}
+let loadCalls = 0;
+async function loadConnections() {{ loadCalls++; }}
+const _rowsEl = {{ querySelectorAll: () => [{rows_js}] }};
+global.document = {{ getElementById: (id) => (id === "sp-mapgroups-rows-c1" ? _rowsEl : null) }};
+
+let fetched = null;
+global.fetch = async (url, opts) => {{
+  fetched = {{ url, opts }};
+  return {{ ok: {str(ok).lower()}, status: {200 if ok else 400}, json: async () => ({json.dumps(resp_body or {})}) }};
+}};
+
+(async () => {{
+  await saveSpMapGroups("c1");
+  console.log(JSON.stringify({{
+    fetchedUrl: fetched && fetched.url,
+    method: fetched && fetched.opts && fetched.opts.method,
+    body: fetched && fetched.opts && fetched.opts.body ? JSON.parse(fetched.opts.body) : null,
+    loadCalls,
+    toasts,
+  }}));
+}})();
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    def test_save_builds_the_whole_map_from_checked_checkboxes(self):
+        out = self._run_save(
+            rows=[
+                {"sitegroup": "Owners", "checkedIds": ["grp-owners"]},
+                {"sitegroup": "Members", "checkedIds": ["grp-members", "grp-extra"]},
+            ]
+        )
+        assert out["fetchedUrl"] == "/api/admin/sharepoint/connections/c1/acl-site-group-map"
+        assert out["method"] == "PATCH"
+        assert out["body"] == {"mapping": {"Owners": ["grp-owners"], "Members": ["grp-members", "grp-extra"]}}
+        assert out["loadCalls"] == 1
+
+    def test_a_row_with_nothing_checked_unmaps_the_entry(self):
+        out = self._run_save(
+            rows=[
+                {"sitegroup": "Owners", "checkedIds": ["grp-owners"]},
+                {"sitegroup": "Members", "checkedIds": []},
+            ]
+        )
+        assert out["body"] == {"mapping": {"Owners": ["grp-owners"]}}
+
+    def test_server_error_shows_a_toast_and_does_not_reload(self):
+        out = self._run_save(
+            rows=[{"sitegroup": "Members", "checkedIds": ["grp-a"]}],
+            ok=False,
+            resp_body={"detail": {"error": "invalid_group_id", "message": "unknown group"}},
+        )
+        assert out["loadCalls"] == 0
+        assert any("unknown group" in t[0] for t in out["toasts"])
+        assert all(t[1] is not True for t in out["toasts"])
+
+
 class TestManageScopesButtonOnTheCard:
     """The collapsed card's primary "Manage scopes" button — the owner's
     explicit demand ("a dumb path, make it clickable") for a direct, one-
@@ -2450,9 +3397,7 @@ class TestManageScopesButtonOnTheCard:
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fn = self._extract_function(tpl, "function _connectionCardHtml(row) {")
         script = f"""
 function _esc(s) {{ return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }}
@@ -2466,6 +3411,8 @@ function _sharepointFactsHtml(row) {{ return ""; }}
 function _secretBadgeHtml(row) {{ return ""; }}
 function _masterTokenFactHtml(row) {{ return ""; }}
 function _chatToolsFactHtml(row) {{ return ""; }}
+function _spExtractionReady(row) {{ return true; }}
+function _spExtractionUnreadyReasonText(row) {{ return ""; }}
 const ICO_CHEVRON = "";
 const ICO_CARET = "";
 
@@ -2486,13 +3433,19 @@ console.log(_connectionCardHtml({json.dumps(row)}));
         return proc.stdout
 
     def test_present_and_wired_on_a_sharepoint_card(self):
+        """The primary action button changed from "Manage scopes" to
+        "Run now ▾" (source-card redesign §2.1) — `+ Add folders…`, in the
+        Scopes panel, is the new direct entry into the wizard."""
         html = self._run({"id": "sp-conn-1", "source_type": "sharepoint", "name": "Corp SharePoint"})
-        assert "Manage scopes" in html
-        assert "openSpWizardForConnection('sp-conn-1')" in html
+        assert "Run now" in html
+        assert "toggleSpRunNowPopover('sp-conn-1')" in html
+        assert 'id="sp-stop-btn-sp-conn-1"' in html
+        assert 'id="sp-cancel-btn-sp-conn-1"' in html
 
     def test_absent_on_a_keboola_card(self):
         html = self._run({"id": "kbc-conn-1", "source_type": "keboola", "name": "Corp Keboola"})
-        assert "Manage scopes" not in html
+        assert "Run now" not in html
+        assert 'id="sp-runnow-btn-kbc-conn-1"' not in html
 
 
 class TestOpenSpWizardForConnection:
@@ -2513,9 +3466,7 @@ class TestOpenSpWizardForConnection:
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fns = "\n".join(
             self._extract_function(tpl, sig)
             for sig in (
@@ -2615,9 +3566,7 @@ class TestOpenSpWizardPreselectsSingleExistingConnection:
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fns = "\n".join(
             self._extract_function(tpl, sig)
             for sig in ("function spEsc(s) {", "function spApi(url, opts) {", "function openSpWizard() {")
@@ -2626,7 +3575,7 @@ class TestOpenSpWizardPreselectsSingleExistingConnection:
 {fns}
 
 const SP_CONN_API = "/api/admin/source-connections";
-let spConnId, spCertChoice, spLevel, spCrumbs, spItems, spScopes, spGroups, spPendingGroups, spTreeFilterQuery, spLastSearchMatches, spUniquePerms, spManualSites, spBoundToExisting, spConnListPromise;
+let spConnId, spCertChoice, spLevel, spCrumbs, spItems, spScopes, spGroups, spPendingGroups, spPendingMinModified, spTreeFilterQuery, spLastSearchMatches, spUniquePerms, spManualSites, spBoundToExisting, spConnListPromise;
 function spSetCertChoice(c) {{}}
 function spGoStep(n) {{}}
 function _syncDropdownRebuild(sel) {{}}
@@ -2699,9 +3648,7 @@ class TestSharePointWizardShareBadgeRendering:
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fns = "\n".join(
             self._extract_function(tpl, sig) for sig in ("function spEsc(s) {", "function spRenderShare(items) {")
         )
@@ -2711,6 +3658,7 @@ class TestSharePointWizardShareBadgeRendering:
 const _host = {{ innerHTML: "", querySelectorAll: () => [] }};
 const document = {{ getElementById: (id) => (id === "spw-share-rows" ? _host : null) }};
 let spPendingGroups = {{}};
+let spPendingMinModified = {{}};
 let spGroups = [];
 // `spRenderShare` reads `spUniquePerms[source_scope_id]` for its advisory
 // summary line — an empty map here means "nothing flagged", which is
@@ -2918,9 +3866,7 @@ class TestSourceCardSubtitleIdentity:
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fns = "\n".join(
             self._extract_function(tpl, sig)
             for sig in (
@@ -3066,8 +4012,9 @@ def test_register_error_text_is_not_html_escaped_before_textcontent(seeded_app):
     mangled message on the one line that matters. The single-row path already
     omits `_esc`; the two bulk-register paths did not.
     """
-    c = seeded_app["client"]
-    html = c.get("/admin/data-sources", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}).text
+    from tests._admin_data_sources_source import fetch_admin_data_sources_page
+
+    html = fetch_admin_data_sources_page(seeded_app)
     assert "_esc(_registerErrorText(" not in html, (
         "a register-error string is HTML-escaped before being assigned to "
         "textContent — the operator sees &quot; entities instead of the quoted "
@@ -3212,14 +4159,12 @@ class TestSourceCardRefreshWiring:
         return rest[: nxt.start()] if nxt else rest
 
     def _page(self, seeded_app) -> str:
-        return (
-            seeded_app["client"]
-            .get(
-                "/admin/data-sources",
-                headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-            )
-            .text
-        )
+        # Perf follow-up (2026-09-03): most of this page's JS moved into
+        # extracted static files, so a real HTTP GET's `.text` alone no
+        # longer carries it — see tests/_admin_data_sources_source.py.
+        from tests._admin_data_sources_source import fetch_admin_data_sources_page
+
+        return fetch_admin_data_sources_page(seeded_app)
 
     def test_the_refresh_function_reads_the_endpoint(self, seeded_app):
         body = self._js_function_body(self._page(seeded_app), "refreshSourcePipelines")
@@ -3329,17 +4274,17 @@ class El {
         import tempfile
         from pathlib import Path
 
-        tpl = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_data_sources.html").read_text(
-            encoding="utf-8"
-        )
+        tpl = _ds_page_source.page_source()
         fns = "\n".join(
             self._extract_function(tpl, sig)
             for sig in (
                 "function _esc(s) {",
                 "function _relAge(minutes) {",
-                "function _sharepointPipelineStripHtml(row) {",
+                "function _spHeadHtml(row) {",
+                "function _spExtractionReady(row) {",
+                "function _spRunNowPopoverHtml(row) {",
                 "function _pipelineStripHtml(row) {",
-                "function _sharepointHealth(fs) {",
+                "function _spStateChip(fs, status) {",
                 "function _sourceHealth(row) {",
                 "function _nextStepHtml(row) {",
                 "async function refreshSourcePipelines() {",
@@ -3529,3 +4474,141 @@ global.fetch = async (url, opts) => {{
         assert "/admin/access?lens=simulate" in (out["nextWritten"] or "")
         # And the marker is cleared, so the NEXT mutation still gets a fresh read.
         assert out["inFlightCleared"] is True
+
+
+class TestSharePointShardPlanControl:
+    """ "Parallel crawl — preview shards" (2026-09-03 auto-parallel-crawl
+    design §4.7) — the read-only front end for `GET .../shard-plan`, the
+    successor to the "Split this site" control below. Same "plain markup
+    assertion is enough" posture: the endpoint itself is covered by
+    tests/test_admin_sharepoint.py."""
+
+    def test_the_page_ships_the_shard_plan_control_and_its_handlers(self, seeded_app, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        c.cookies.set("access_token", token)
+        try:
+            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+        finally:
+            c.cookies.clear()
+            _reset_ephemeral_key_for_tests()
+        assert resp.status_code == 200, resp.text
+        body = resp.text
+
+        assert "js/admin/data_sources_page.js" in body
+        from pathlib import Path
+
+        script = Path("app/web/static/js/admin/data_sources_page.js").read_text(encoding="utf-8")
+        assert "Parallel crawl" in script
+        assert "toggleSpShardPlanRow" in script
+        assert "previewShardPlan" in script
+        assert "/shard-plan" in script
+        # The legacy manual-split control is kept, reachable only via an
+        # explicit deprecated link — never deleted, its own endpoints still
+        # exist.
+        assert "Split into N connections (deprecated)" in script
+        assert "toggleSpSplitRow" in script
+
+
+class TestSharePointSplitControl:
+    """The "Split this site" control on the SharePoint connection card (see
+    `app.api.admin_sharepoint` split-plan/splits) — **deprecated**, kept as
+    the migration-window escape hatch behind the "Legacy" link the
+    shard-plan control above renders. The page's JS renders it directly
+    into the HTML response, so a plain markup assertion is enough; the
+    endpoints themselves are covered by tests/test_admin_sharepoint.py."""
+
+    def test_the_page_ships_the_split_control_and_its_handlers(self, seeded_app, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        c.cookies.set("access_token", token)
+        try:
+            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+        finally:
+            c.cookies.clear()
+            _reset_ephemeral_key_for_tests()
+        assert resp.status_code == 200, resp.text
+        body = resp.text
+
+        # The card is drawn by the page's externalized script (#2146 moved
+        # the inline JS out) and styled by its externalized stylesheet (the
+        # three inline <style> blocks moved into css/ds_page.css so the
+        # data-package builder can load them too). The page must load both,
+        # and each must carry its half of the control. Asserting the CSS
+        # SELECTOR against the response text is what this line used to do,
+        # which only ever proved the stylesheet mentioned the class — and
+        # silently stopped proving even that once the stylesheet moved out.
+        assert "js/admin/data_sources_page.js" in body
+        assert "css/ds_page.css" in body
+        from pathlib import Path
+
+        assert ".ds-sp-split-table" in Path("app/web/static/css/ds_page.css").read_text(encoding="utf-8")
+
+        script = Path("app/web/static/js/admin/data_sources_page.js").read_text(encoding="utf-8")
+        # No standalone "Split this site…" button remains — it is reachable
+        # only via the shard-plan control's "Legacy" link now.
+        assert "toggleSpSplitRow" in script
+        # The preview/apply calls, hitting the exact endpoints this feature adds.
+        assert "previewSpSplit" in script
+        assert "applySpSplit" in script
+        assert "/split-plan?" in script
+        assert "/splits`" in script
+        # Collection-routing controls (default shared, explicit target, or
+        # the old per-folder opt-in) — same three options the server's
+        # SplitApplyBody accepts.
+        assert "ds-sp-split-collection-id-" in script
+        assert "ds-sp-split-collection-name-" in script
+        assert "ds-sp-split-per-folder-" in script
+        assert "target_collection_id" in script
+        assert "per_folder_collections" in script
+
+    def test_the_page_ships_the_consolidate_drawer_with_a_sibling_checkbox(self, seeded_app, monkeypatch):
+        """ "Consolidate collections…" opens an inline drawer (mirrors the
+        Split row) with a REAL checkbox for `include_split_siblings` —
+        never a `window.prompt`/`window.confirm` flow, which cannot host
+        one."""
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        c.cookies.set("access_token", token)
+        try:
+            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+        finally:
+            c.cookies.clear()
+            _reset_ephemeral_key_for_tests()
+        assert resp.status_code == 200, resp.text
+
+        from pathlib import Path
+
+        script = Path("app/web/static/js/admin/data_sources_page.js").read_text(encoding="utf-8")
+        assert "toggleSpConsolidateRow" in script
+        assert "previewSpConsolidate" in script
+        assert "applySpConsolidate" in script
+        # This block now renders inside `_spSettingsPanelHtml` (Legacy
+        # tools, source-card redesign §2.7), which uses a local `id` const
+        # (`= row.id`) rather than `${row.id}` inline — same interpolated
+        # value, different literal source text.
+        assert 'id="ds-sp-consolidate-row-${id}"' in script
+        assert 'id="ds-sp-consolidate-siblings-${id}"' in script
+        assert 'type="checkbox" id="ds-sp-consolidate-siblings-' in script
+        assert "include_split_siblings" in script
+        # The overflow-menu item opens the drawer, never the old prompt flow.
+        assert "toggleSpConsolidateRow('${id}')" in script
+        assert "consolidateSpCollections" not in script

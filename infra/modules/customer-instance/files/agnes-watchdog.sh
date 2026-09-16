@@ -13,6 +13,10 @@
 #     "Failed to append to PRIMARY_*")
 #   - container restart bursts, cgroup OOM kills, scheduler HTTP-500
 #     streaks, /data disk pressure, dead health endpoint
+#   - a one-shot job (migrate, data-migrate, duckdb-seed) left in a
+#     non-zero exit: the strict boot then holds app/scheduler in `Created`
+#     forever, and the failure is reported with the cause read out of that
+#     job's own log rather than as an empty fleet
 #   - a redis-backed coordination backend going unreachable ("Coordination
 #     Unavailable" repeated in a role container's logs — see below)
 #
@@ -52,6 +56,12 @@ set -u
 
 STATE=/var/lib/agnes-watchdog
 mkdir -p "$STATE"
+# One marker file per incident signature, for an external monitoring agent that
+# can read a file's mtime but has no way to read this script's alert array. A
+# SUBDIRECTORY of $STATE, not a sibling of it: the markers then hold nothing
+# but signatures (a pattern glob over them sees no run-to-run delta files), and
+# the bash harness's existing $STATE rewrite relocates them for free.
+MARK_DIR="$STATE/markers"
 [ -f /etc/agnes-watchdog.env ] && . /etc/agnes-watchdog.env
 WEBHOOK_URL="${WEBHOOK_URL:-}"
 HOST=$(hostname)
@@ -84,8 +94,33 @@ NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 SINCE=$(cat "$STATE/last_run" 2>/dev/null || date -u -d '-5 min' +%Y-%m-%dT%H:%M:%SZ)
 echo "$NOW" > "$STATE/last_run"
 
+# Records that a signature is firing RIGHT NOW. The file is rewritten on every
+# recurrence and never deleted, so the signal is the marker's AGE, not its
+# existence — an external monitor asks "was this touched in the last N minutes",
+# which needs no pruning and cannot latch on after the incident passes.
+#
+# Called from add(), i.e. before the hourly anti-spam gate suppresses a repeat
+# notification: an incident that is still firing must keep looking fresh even
+# on the ticks that stay quiet.
+mark_signature() {
+    _sig="$1"
+    if [ -z "$_sig" ]; then
+        # No explicit slug: fall back to the alert's own type prefix, minus the
+        # [container] qualifier, so a future alert site that forgets the second
+        # argument still marks something rather than nothing.
+        _sig="${2%%:*}"
+        _sig="${_sig%%[*}"
+        _sig=$(printf '%s' "$_sig" | tr 'A-Z ' 'a-z-')
+    fi
+    mkdir -p "$MARK_DIR" 2>/dev/null || return 0
+    date +%s > "$MARK_DIR/$_sig" 2>/dev/null || true
+}
+
 ALERTS=()
-add() { ALERTS+=("$1"); }
+# The optional second argument is the marker slug — a stable identifier an
+# external monitor keys on, deliberately decoupled from the human-readable
+# message so rewording an alert never silently renames a metric.
+add() { ALERTS+=("$1"); mark_signature "${2:-}" "$1"; }
 # Informational deployment-timeline events (image upgrade, DB schema bump).
 # Separate channel from ALERTS: they ride along with alerts or go out on
 # their own, but never trip the hourly alert-type anti-spam (each is
@@ -128,8 +163,57 @@ while IFS= read -r ctr; do
 done < <(list_role_containers)
 
 if [ "${#CONTAINERS[@]}" -eq 0 ]; then
-    add "CONTAINER: no agnes role containers found (docker compose ps returned none)"
+    add "CONTAINER: no agnes role containers found (docker compose ps returned none)" fleet-empty
 fi
+
+# --- Failed one-shot jobs -----------------------------------------------
+# ROLE_CONTAINER_RE above deliberately skips the one-shot jobs (migrate,
+# data-migrate, duckdb-seed): they don't run app code, so none of the log
+# signatures below would ever match them. That reasoning holds for the
+# signature scan and NOT for the thing those jobs actually do, which is
+# gate the boot — leaving their most consequential failure unreported.
+#
+# Two shapes, both seen live on 2026-09-04:
+#   - Strict boot: `migrate` exits non-zero, so app/scheduler never leave
+#     `Created` (they wait on `service_completed_successfully`). The fleet
+#     is then empty and the only alert said "no agnes role containers
+#     found" — the symptom, with the cause one `docker logs` away and
+#     nothing pointing at it. 2.5h at 502.
+#   - Silent drift: the app is still up from BEFORE the upgrade, so the
+#     fleet is not empty and nothing fires at all, while every upgrade
+#     tick re-runs a migrate that keeps failing. Ran undetected for two
+#     days; the instance was one recreate away from not coming back.
+#
+# Derived from `docker compose ps` rather than matched against a hardcoded
+# job list, so a one-shot service added to the compose file later is
+# covered without touching this script. `-a` is load-bearing: a container
+# that has exited is invisible to a bare `docker compose ps`, which is
+# precisely the state being reported on.
+list_failed_jobs() {
+    docker compose ps -a --format '{{.Service}} {{.Name}} {{.State}} {{.ExitCode}}' 2>/dev/null \
+        | awk '$3 == "exited" && $4 ~ /^[0-9]+$/ && $4 != "0" { print $2, $4 }'
+}
+
+# No `--since $SINCE` on the log read: a job that failed before the window
+# opened is still blocking the stack right now, and the window would hide
+# exactly the long-running breakage this is here to catch. Prefer the last
+# line that looks like a raised exception (alembic/SQLAlchemy put the
+# actionable text there) and fall back to the last non-empty line.
+job_failure_cause() {
+    local ctr=$1 cause
+    cause=$(docker logs "$ctr" --tail 60 2>&1 \
+        | grep -aE '^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|Warning):|^ERROR|^FATAL' | tail -1)
+    if [ -z "$cause" ]; then
+        cause=$(docker logs "$ctr" --tail 30 2>&1 | grep -av '^[[:space:]]*$' | tail -1)
+    fi
+    printf '%.300s' "$cause"
+}
+
+while read -r job_ctr job_code; do
+    [ -n "$job_ctr" ] || continue
+    job_cause=$(job_failure_cause "$job_ctr")
+    add "JOB-FAILED[$job_ctr]: one-shot job exited ${job_code}; app/scheduler stay in Created until it succeeds${job_cause:+ — $job_cause}" job-failed
+done < <(list_failed_jobs)
 
 # --- Coordination backend configured? -----------------------------------
 # Redis coordination is declared via instance.yaml::coordination.backend
@@ -160,15 +244,15 @@ scan_container() {
     logs=$(docker logs "$ctr" --since "$SINCE" 2>&1)
 
     c=$(grep -c "terminate called" <<<"$logs")
-    [ "$c" -gt 0 ] && add "CRASH[$ctr]: ${c}x 'terminate called' (DuckDB FatalException) since $SINCE"
+    [ "$c" -gt 0 ] && add "CRASH[$ctr]: ${c}x 'terminate called' (DuckDB FatalException) since $SINCE" crash
     c=$(grep -c "database has been invalidated" <<<"$logs")
-    [ "$c" -gt 0 ] && add "ZOMBIE[$ctr]: ${c}x 'database has been invalidated' — writes failing while app looks healthy"
+    [ "$c" -gt 0 ] && add "ZOMBIE[$ctr]: ${c}x 'database has been invalidated' — writes failing while app looks healthy" zombie
     c=$(grep -c "WAL replay failed" <<<"$logs")
-    [ "$c" -gt 0 ] && add "WAL-SALVAGE[$ctr]: ${c}x 'WAL replay failed' — possible data-loss window"
+    [ "$c" -gt 0 ] && add "WAL-SALVAGE[$ctr]: ${c}x 'WAL replay failed' — possible data-loss window" wal-salvage
     c=$(grep -c "Failed to delete all rows from index" <<<"$logs")
-    [ "$c" -gt 0 ] && add "INDEX-DESYNC[$ctr]: ${c}x 'Failed to delete all rows from index'"
+    [ "$c" -gt 0 ] && add "INDEX-DESYNC[$ctr]: ${c}x 'Failed to delete all rows from index'" index-desync
     c=$(grep -c "Failed to append to PRIMARY_" <<<"$logs")
-    [ "$c" -gt 0 ] && add "INDEX-APPEND-FATAL[$ctr]: ${c}x 'Failed to append to PRIMARY_*'"
+    [ "$c" -gt 0 ] && add "INDEX-APPEND-FATAL[$ctr]: ${c}x 'Failed to append to PRIMARY_*'" index-append-fatal
 
     # Coordination-backend unreachable (new — wave 2E task 4). Only
     # meaningful when redis coordination is actually configured; the
@@ -181,16 +265,16 @@ scan_container() {
     # one 5-minute scan window before alerting.
     if [ "$REDIS_CONFIGURED" -eq 1 ]; then
         c=$(grep -c "CoordinationUnavailable" <<<"$logs")
-        [ "$c" -ge 3 ] && add "COORDINATION[$ctr]: ${c}x 'CoordinationUnavailable' since $SINCE — redis coordination backend unreachable"
+        [ "$c" -ge 3 ] && add "COORDINATION[$ctr]: ${c}x 'CoordinationUnavailable' since $SINCE — redis coordination backend unreachable" coordination
     fi
 
     rc=$(docker inspect "$ctr" --format '{{.RestartCount}}' 2>/dev/null || echo "")
     if [ -n "$rc" ]; then
         prev_rc=$(cat "$STATE/rc.$ctr" 2>/dev/null || echo "$rc")
         echo "$rc" > "$STATE/rc.$ctr"
-        [ "$rc" -gt "$prev_rc" ] && add "RESTARTS[$ctr]: container RestartCount $prev_rc -> $rc"
+        [ "$rc" -gt "$prev_rc" ] && add "RESTARTS[$ctr]: container RestartCount $prev_rc -> $rc" restarts
     else
-        add "CONTAINER: $ctr not inspectable (down?)"
+        add "CONTAINER: $ctr not inspectable (down?)" container-down
         return 0
     fi
 
@@ -199,11 +283,11 @@ scan_container() {
         ook=$(awk '/^oom_kill /{print $2}' "/sys/fs/cgroup/system.slice/docker-$cid.scope/memory.events")
         prev_ook=$(cat "$STATE/oomk.$ctr" 2>/dev/null || echo "$ook")
         echo "$ook" > "$STATE/oomk.$ctr"
-        [ "$ook" -gt "$prev_ook" ] && add "OOM[$ctr]: oom_kill counter $prev_ook -> $ook"
+        [ "$ook" -gt "$prev_ook" ] && add "OOM[$ctr]: oom_kill counter $prev_ook -> $ook" oom
     fi
 
     health_body=$(docker exec "$ctr" curl -sf -m 10 http://localhost:8000/api/health 2>/dev/null || echo "")
-    [ -z "$health_body" ] && add "HEALTH[$ctr]: /api/health not returning 200"
+    [ -z "$health_body" ] && add "HEALTH[$ctr]: /api/health not returning 200" health
 }
 
 for ctr in "${CONTAINERS[@]}"; do
@@ -211,7 +295,7 @@ for ctr in "${CONTAINERS[@]}"; do
 done
 
 newdisc=$(find /data/state -maxdepth 1 -name "*.wal.discarded.*" -newermt "$SINCE" 2>/dev/null)
-[ -n "$newdisc" ] && add "NEW DISCARDED WAL: $newdisc"
+[ -n "$newdisc" ] && add "NEW DISCARDED WAL: $newdisc" discarded-wal
 
 # Deployment timeline: report an app image change (auto-upgrade recreated
 # the container with a new build) and a DB schema-version change, tracked
@@ -250,10 +334,10 @@ if [ -n "$REF_CTR" ]; then
 fi
 
 s500=$(docker logs agnes-scheduler-1 --since "$SINCE" 2>&1 | grep -c "HTTP 500")
-[ "$s500" -ge 3 ] && add "SCHEDULER: ${s500} job calls returned HTTP 500 since $SINCE"
+[ "$s500" -ge 3 ] && add "SCHEDULER: ${s500} job calls returned HTTP 500 since $SINCE" scheduler
 
 duse=$(df --output=pcent /data 2>/dev/null | tail -1 | tr -dc 0-9)
-[ -n "$duse" ] && [ "$duse" -ge 85 ] && add "DISK: /data at ${duse}%"
+[ -n "$duse" ] && [ "$duse" -ge 85 ] && add "DISK: /data at ${duse}%" disk
 
 [ "${#ALERTS[@]}" -eq 0 ] && [ "${#INFOS[@]}" -eq 0 ] && exit 0
 

@@ -133,13 +133,21 @@ def test_mermaid_is_not_loaded_with_the_page():
 
 def test_mermaid_output_bypasses_the_markdown_sanitizer():
     """The load-bearing decision. If someone routes this through
-    renderMarkdownSafe for consistency, every diagram loses its colours."""
+    renderMarkdownSafe for consistency, every diagram loses its colours.
+
+    The insertion moved into `_buildMermaidFigure` (the figure now carries a
+    toolbar, so building it is its own step) and the redraw in
+    `rerenderMermaidForTheme` is a second insertion point. Both are checked:
+    a sanitizer creeping into either one costs the diagram its palette."""
     js = _read(CHAT_JS)
-    body = js[js.index("function renderMermaidBlocks") : js.index("// ---------- Sources block")]
-    assert "fig.innerHTML = svg;" in body
-    assert "renderMarkdownSafe" not in _code_only(body), (
-        "mermaid's own <style> block is stripped by the sanitizer — see this test's docstring"
-    )
+    build = js[js.index("function _buildMermaidFigure") : js.index("function downloadMermaidSvg")]
+    assert "stage.innerHTML = svg;" in build
+    redraw = js[js.index("function rerenderMermaidForTheme") : js.index("if (typeof MutationObserver")]
+    assert "stage.innerHTML = svg;" in redraw
+    for body in (build, redraw):
+        assert "renderMarkdownSafe" not in _code_only(body), (
+            "mermaid's own <style> block is stripped by the sanitizer — see this test's docstring"
+        )
 
 
 def test_mermaid_treats_the_diagram_source_as_untrusted():
@@ -305,7 +313,15 @@ def test_the_prompt_asks_for_the_block_and_says_it_is_checked():
     assert "```sources" in _read(WORKSPACE_CLAUDE_MD)
     assert "table:" in md and "metric:" in md and "assumption:" in md
     assert "unverified" in md.lower()
-    assert "naming a table you did not query is worse than naming none" in md
+    assert (
+        "naming a table you did not query, a term you did not look up, or a file you did not open, "
+        "is worse than naming none" in md
+    ), (
+        "the claim-only-what-you-used rule has to survive in the prompt — it widened to cover "
+        "`document:` when that kind was added and `glossary:` when that one was, it did not go away"
+    )
+    for kind in ("document:", "glossary:"):
+        assert kind in md, "every checkable kind has to be taught, or the model smuggles it into `assumption:`"
 
 
 def test_the_prompt_separates_diagrams_from_charts():
@@ -430,11 +446,19 @@ class TestAnUnsourcedFigureIsNotSilent:
         assert 'closest("button' in fn, "an icon inside a control still counts as a figure"
 
     def test_the_figure_check_covers_both_mermaid_forms(self):
-        """Mermaid rendering is async — at chip time it may still be its <pre>."""
+        """Mermaid rendering is async — at chip time it may still be its <pre>.
+
+        Both names matter and NEITHER is `mermaid`: the sanitized fence is
+        `<pre><code class="language-mermaid">` and the rendered figure is
+        `.msg-mermaid`. The check used to name `pre.mermaid` / `.mermaid`,
+        which match neither, so the pre-render form this test exists to cover
+        was never actually covered — a diagram-only answer read as having no
+        figure at all."""
         js = _chat_js()
         fn = js[js.index("function _bubbleHasFigure") : js.index("function renderSourcesChips")]
-        for sel in ("table", "svg", "pre.mermaid"):
+        for sel in ("table", "svg", "code.language-mermaid", ".msg-mermaid"):
             assert sel in fn, f"figure check misses {sel}"
+        assert "pre.mermaid" not in fn, "a selector that matches nothing is not coverage"
 
 
 # ── the chip is the link ───────────────────────────────────────────────────
@@ -480,8 +504,9 @@ process.stdout.write(JSON.stringify({
 def test_a_linked_chip_is_an_anchor_and_keeps_its_verification_state():
     js = _read(CHAT_JS)
     fn = js[js.index("function renderSourcesChips") : js.index("// ---------- Next-actions block")]
-    assert 'document.createElement(href ? "a" : "span")' in fn, (
-        "a chip with somewhere to go is an <a> — not a span with a click handler"
+    assert 'document.createElement(href ? "a" : opensPanel ? "button" : "span")' in fn, (
+        "a chip with somewhere to go is an <a> — not a span with a click handler; "
+        "one with nowhere to go is a button, never an <a> with no href"
     )
     assert 'chip.className = `msg-source-chip ${state}${href ? " is-link" : ""}`' in fn, (
         "the state class must survive the link class, or the verified/unverified signal is lost"
@@ -516,9 +541,31 @@ class El {
     this.textContent = ""; this.title = ""; this.href = ""; this.nodeType = 1;
   }
   appendChild(c) { this.children.push(c); return c; }
+  // Chips that open the definition panel carry a click handler; the harness
+  // records WHICH events were wired so a test can assert the handler exists
+  // without a browser.
+  addEventListener(type, fn) { (this.on = this.on || {})[type] = fn; }
   insertBefore(c, ref) { const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
   replaceChildren(...c) { this.children = []; c.forEach((x) => this.appendChild(x)); }
   setAttribute(k, v) { this.attrs = this.attrs || {}; this.attrs[k] = String(v); }
+  getAttribute(k) { return (this.attrs || {})[k] ?? null; }
+  // The collapsed assumptions row reads its own state back off the DOM
+  // rather than closing over a `let`, so the harness has to answer both.
+  get classList() {
+    const self = this;
+    const words = () => self.className.split(/\s+/).filter(Boolean);
+    const write = (w) => { self.className = w.join(" "); };
+    return {
+      contains: (c) => words().includes(c),
+      add: (c) => { if (!words().includes(c)) write([...words(), c]); },
+      remove: (c) => write(words().filter((x) => x !== c)),
+      toggle: (c, force) => {
+        const want = force === undefined ? !words().includes(c) : force;
+        want ? write([...new Set([...words(), c])]) : write(words().filter((x) => x !== c));
+        return want;
+      },
+    };
+  }
   querySelector() { return null; }
   querySelectorAll() { return []; }
   closest() { return null; }
@@ -529,7 +576,7 @@ class El {
   toJSON() {
     if (this.nodeType === 3) return { text: this.textContent };
     return { tag: this.tagName, cls: this.className, title: this.title, href: this.href,
-             attrs: this.attrs || {},
+             attrs: this.attrs || {}, hidden: !!this.hidden, on: Object.keys(this.on || {}),
              text: this.text, children: this.children.map((c) => c.toJSON()) };
   }
 }
@@ -541,6 +588,13 @@ const document = {
 // shared helpers, which live outside the slice this harness evals. Stubbed to
 // the shape the renderer uses: an icon element, and the [meta, button] pair.
 function iconEl(name) { const i = new El("svg"); i.className = "icon-" + name; return i; }
+// The citation panel lives in its own module (chat_citation_panel.js) and is
+// imported, so the slice this harness evals does not carry it. Stubbed to the
+// shape renderSourcesChips uses: the kind set it asks, and an opener that
+// reports it accepted the claim.
+const CITATION_PANEL_KINDS = new Set(["table", "metric", "glossary", "document"]);
+const _panelOpened = [];
+function openCitationPanel(claim) { _panelOpened.push(claim); return true; }
 function _expandInPlace({ paint, expandLabel }) {
   paint(false);
   const b = new El("button");
@@ -572,24 +626,35 @@ process.stdout.write(JSON.stringify(bubble.children.map((c) => c.toJSON())));
     return json.loads(out.stdout)
 
 
-def _chips(row: dict) -> list[dict]:
-    """Every chip in a row, whether or not it sits in the list wrapper.
+def _find(node: dict, cls: str) -> list[dict]:
+    """Every descendant carrying `cls`, depth-first.
 
-    The provenance row nests its chips in `.msg-sources-list` so the
-    cap/"+N more" control can repaint just the chips without disturbing the
-    label or the trailing summary. The assumptions row has no cap and appends
-    its chips directly. Flattening one level covers both."""
+    Recursive rather than one-level because both rows nest, and differently:
+    the provenance row wraps its chips in `.msg-sources-list` so the
+    cap/"+N more" control can repaint them without disturbing the label, and
+    the assumptions row wraps its LABEL in the toggle button it became when
+    the row started life collapsed. A helper that knew either shape would
+    have to be re-taught by the next one."""
     out = []
-    for c in row["children"]:
-        if "msg-sources-list" in c["cls"]:
-            out.extend(k for k in c["children"] if "msg-source-chip" in k["cls"])
-        elif "msg-source-chip" in c["cls"]:
+    for c in node.get("children", []):
+        if cls in c.get("cls", ""):
             out.append(c)
+        else:
+            out.extend(_find(c, cls))
     return out
 
 
+def _chips(row: dict) -> list[dict]:
+    """Every chip in a row. Chips never nest, so recursion cannot double."""
+    return _find(row, "msg-source-chip")
+
+
 def _label(row: dict) -> str:
-    return next(c["text"] for c in row["children"] if "msg-sources-label" in c["cls"])
+    return _find(row, "msg-sources-label")[0]["text"]
+
+
+def _parts(chip: dict) -> dict[str, dict]:
+    return {c["cls"]: c for c in chip["children"] if c.get("cls")}
 
 
 _ASSUMPTION = {
@@ -620,13 +685,20 @@ def test_an_assumption_chip_shows_its_origin_badge_and_its_rationale():
     (chip,) = _chips(row)
     assert chip["tag"] == "span", "an assumption names nothing to open — never a link"
     assert "is-assumption" in chip["cls"] and "is-origin-data" in chip["cls"]
-    parts = {c["cls"]: c for c in chip["children"]}
-    assert parts["msg-source-kind"]["text"] == "assumes"
+    parts = _parts(chip)
     badge = parts["msg-source-origin is-origin-data"]
     assert badge["title"], "the badge explains its category on hover"
     assert badge["text"] == "data gap"
     assert parts["msg-source-text"]["text"] == "signed date proxied by OPPORTUNITY_CLOSE_DATE"
-    assert parts["msg-source-why"]["text"] == "why no executed-SOW date exists in the CRM"
+    # No "WHY" label and no "assumes" word: both were on EVERY row, which is
+    # the repetition the provenance row already dropped. Neither leaves the
+    # chip — they ride the accessible name.
+    assert parts["msg-source-why"]["text"] == "no executed-SOW date exists in the CRM"
+    assert "msg-source-kind" not in parts, "the category word is off the row's face"
+    assert not any("msg-source-why-label" in c.get("cls", "") for c in chip["children"])
+    assert chip["attrs"]["aria-label"] == ("assumes signed date proxied by OPPORTUNITY_CLOSE_DATE, data gap"), (
+        "the category and the origin still reach a screen reader"
+    )
 
 
 @pytest.mark.parametrize(
@@ -697,7 +769,7 @@ def test_the_origin_badge_is_not_shrunk_below_the_chip():
     """Same defect class as `.msg-source-flag`: the word that places an
     assumption must not be the smallest thing on the row."""
     css = _code_only(_read(CHAT_CSS))
-    for selector in (".msg-source-origin", ".msg-source-why", ".msg-source-why-label"):
+    for selector in (".msg-source-origin", ".msg-source-why"):
         block = re.search(re.escape(selector) + r" \{(.*?)\}", css, re.DOTALL)
         assert block, f"{selector} moved — re-point this guard"
         assert "font-size" not in block.group(1)
@@ -722,3 +794,478 @@ def test_the_assumptions_row_has_no_second_hairline():
     css = _code_only(_read(CHAT_CSS))
     block = re.search(r"\.msg-sources\.is-assumptions \{(.*?)\}", css, re.DOTALL)
     assert block and "border-top: 0" in block.group(1), "two rules under one answer read as two answers"
+
+
+# ── documents are provenance, not assumptions ──────────────────────────────
+# The reader's half of the same fix: with `document:` in the vocabulary, a
+# fact-graph answer's citations belong in the row headed "Sources" — the row
+# that was saying "none declared" directly above five named PDFs, because
+# provenance was judged on tables and metrics and the model's only legal slot
+# for a filename was `assumption:`.
+
+_DOCUMENT = {"kind": "document", "ref": "Q3_Board_Review.pdf", "verified": True}
+
+
+def test_a_document_chip_lands_in_the_sources_row():
+    """Not in the assumptions row, and not in a third row of its own: a
+    document is something the answer READ, which is what the Sources row is
+    for. The `provenance` split already keys on `kind !== "assumption"`, so
+    this is what stops a future kind from silently landing in the caveats."""
+    rows = _render({"declared": True, "claims": [_DOCUMENT, dict(_ASSUMPTION)]})
+    assert [_label(r) for r in rows] == ["Sources", "Assumptions"]
+    (prov,) = _chips(rows[0])
+    assert prov["text"].strip() == "Q3_Board_Review.pdf"
+    assert len(_chips(rows[1])) == 1, "the assumption stays an assumption"
+
+
+def test_an_answer_citing_only_documents_does_not_say_none_declared():
+    """The defect verbatim: five cited PDFs under the words "none declared".
+    A document is a declared source, so the empty state must not fire."""
+    rows = _render({"declared": True, "claims": [_DOCUMENT, {"kind": "document", "ref": "b.docx", "verified": True}]})
+    texts = [c["text"].strip() for c in _chips(rows[0])]
+    assert "none declared" not in texts
+    assert texts == ["Q3_Board_Review.pdf", "b.docx"]
+
+
+def test_a_document_wears_its_own_glyph_and_keeps_the_word_on_its_name():
+    """Same bargain the other kinds struck: the category is a glyph on the
+    chip's face and the WORD survives on the accessible name, so nothing is
+    lost to a screen reader."""
+    rows = _render({"declared": True, "claims": [_DOCUMENT]})
+    (chip,) = _chips(rows[0])
+    icons = [c for c in chip["children"] if "msg-source-icon" in c.get("cls", "")]
+    assert icons, "a document chip carries a category glyph like a table or a metric"
+    assert chip["attrs"]["aria-label"] == "document Q3_Board_Review.pdf, verified"
+
+
+def test_an_unverified_document_is_flagged_like_any_other_reference():
+    """A filename nothing opened is what a fabricated citation looks like, and
+    it counts toward the row's one summarised verdict."""
+    rows = _render({"declared": True, "claims": [dict(_DOCUMENT, verified=False)]})
+    (chip,) = _chips(rows[0])
+    assert "is-unverified" in chip["cls"]
+    assert chip["attrs"]["aria-label"].endswith(", unverified")
+    flags = [c["text"].strip() for c in rows[0]["children"] if "msg-source-flag" in c.get("cls", "")]
+    assert flags == ["1 unverified"]
+
+
+def test_an_unresolved_document_chip_is_a_button_not_a_dead_link():
+    """#1974's rule is that a chip links when its ref identifies a page. A
+    bare filename does not — document detail is `/library/{slug}/f/{file_id}`,
+    and the client knows neither the collection slug nor the file id. Server
+    resolution (`app/chat/document_links.py`) is what can turn a `document:`
+    citation into one of those; absent a `url` from the server, the chip must
+    never become a link to a guess.
+
+    It is no longer a dead LABEL either (#2258). A reader was left with a chip
+    that did nothing and no reason why; the citation panel can now say the
+    reason ("either nothing here is named that, or the name matches more than
+    one file"), so the chip is a button — something to press, with no href
+    pretending it goes somewhere."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = _read(CHAT_JS)
+    fn = js[js.index("function _claimHref") : js.index("function renderSourcesChips")]
+    script = (
+        fn
+        + """
+process.stdout.write(JSON.stringify({
+  document: _claimHref({kind: 'document', ref: 'Q3_Board_Review.pdf'}),
+  table: _claimHref({kind: 'table', ref: 'orders'}),
+}));
+"""
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout)
+    assert res["document"] == "", "an unresolved filename does not identify a page"
+    assert res["table"] == "/catalog/t/orders", "the kinds that DO resolve still link"
+
+    rows = _render({"declared": True, "claims": [_DOCUMENT]})
+    (chip,) = _chips(rows[0])
+    assert chip["tag"] == "button" and not chip["href"], "pressable, but never a link to a guess"
+    assert "is-link" not in chip["cls"]
+    assert "click" in chip["on"], "the panel is the only thing that can explain a chip with no destination"
+
+
+def test_a_server_resolved_document_chip_is_a_real_link():
+    """The other half of the same contract: when the server DID resolve the
+    citation (a `url` rides the claim — see `attach_document_urls` in
+    `app/chat/document_links.py`), the chip becomes a link like `table`/
+    `metric`/`glossary` already are, and keeps its verified/unverified state."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = _read(CHAT_JS)
+    fn = js[js.index("function _claimHref") : js.index("function renderSourcesChips")]
+    script = (
+        fn
+        + """
+process.stdout.write(JSON.stringify({
+  resolved: _claimHref({kind: 'document', ref: 'Q3_Board_Review.pdf', url: '/library/board/f/cf_abc123'}),
+  escaped_ref_ignored: _claimHref({kind: 'document', ref: 'a b/c?d', url: '/library/board/f/cf_abc123'}),
+}));
+"""
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout)
+    assert res["resolved"] == "/library/board/f/cf_abc123"
+    assert res["escaped_ref_ignored"] == "/library/board/f/cf_abc123", (
+        "a server-built url is used as-is — the ref that produced it plays no further part"
+    )
+
+    resolved_claim = dict(_DOCUMENT, url="/library/board/f/cf_abc123")
+    rows = _render({"declared": True, "claims": [resolved_claim]})
+    (chip,) = _chips(rows[0])
+    assert chip["tag"] == "a" and "is-link" in chip["cls"]
+    assert "is-ok" in chip["cls"], "the link must not cost the verified/unverified signal"
+
+
+def test_the_client_knows_every_kind_the_server_can_send():
+    """`_CLAIM_LABEL` is what the aria-label is built from — a kind missing
+    from it renders its raw wire word to a screen reader. Pinned against the
+    server's vocabulary so neither can gain a kind the other never heard of,
+    the same contract `test_the_client_vocabulary_is_the_servers` keeps for
+    assumption origins."""
+    import re as _re
+
+    from app.chat.sources import VERIFIABLE_KINDS
+
+    js = _read(CHAT_JS)
+    label = _re.search(r"const _CLAIM_LABEL = \{(.*?)\};", js, _re.DOTALL)
+    assert label
+    client_kinds = set(_re.findall(r"(\w+):", label.group(1)))
+    assert VERIFIABLE_KINDS | {"assumption"} == client_kinds, (
+        "the client's claim vocabulary and the server's have drifted"
+    )
+    # Every checkable kind also needs a glyph; assumptions deliberately have none.
+    icon = _re.search(r"const _CLAIM_ICON = \{(.*?)\};", js, _re.DOTALL)
+    assert icon
+    assert set(_re.findall(r"(\w+):", icon.group(1))) == set(VERIFIABLE_KINDS)
+
+
+# ── the assumptions row opens closed ───────────────────────────────────────
+# An assumption is what you check when you doubt the number, not something you
+# read on the way past it. Expanded it was the tallest thing under the answer —
+# five full-width pills at 43px, mono, filled — which put the method caveats
+# above the answer's own provenance in the reading order. So the row starts
+# collapsed, and the label is the control that opens it.
+
+
+def _arow(claims: list[dict]) -> dict:
+    (row,) = [r for r in _render({"declared": True, "claims": claims}) if "is-assumptions" in r["cls"]]
+    return row
+
+
+def _toggle(row: dict) -> dict:
+    return _find(row, "msg-assumptions-toggle")[0]
+
+
+def test_the_assumptions_row_starts_collapsed():
+    row = _arow([_ASSUMPTION, dict(_ASSUMPTION, ref="paid orders only")])
+    assert "is-collapsed" in row["cls"]
+    assert _toggle(row)["attrs"]["aria-expanded"] == "false"
+    (lst,) = _find(row, "msg-assumptions-list")
+    assert lst["hidden"] is True, "the list is hidden, not absent — the chips stay in the DOM"
+    assert len(_chips(row)) == 2, "collapsed hides the list; it does not drop the assumptions"
+
+
+def test_the_collapsed_row_says_how_much_is_behind_it():
+    """Collapsing a thing to nothing is how the "none declared" signal drifted
+    in the first place — absence has to stay visible. The count is on the
+    toggle, so a reader can see there are caveats without opening them."""
+    row = _arow([_ASSUMPTION, dict(_ASSUMPTION, ref="paid orders only"), dict(_ASSUMPTION, ref="EU only")])
+    assert _label(row) == "Assumptions"
+    (count,) = _find(row, "msg-assumptions-count")
+    assert count["text"] == "3"
+
+
+def test_own_judgment_is_not_buried_by_the_collapse():
+    """The one origin TCRD-289 exists to surface: the answer's own choice,
+    with nothing in the question, the definitions or the data behind it.
+    Hiding that behind a disclosure would undo the point, so it is summarised
+    ON the closed toggle — the same once-per-row treatment the provenance row
+    gives "N unverified"."""
+    row = _arow([dict(_ASSUMPTION, origin="judgment"), dict(_ASSUMPTION, ref="EU only", origin="judgment")])
+    (flag,) = _find(row, "msg-assumptions-judged")
+    assert flag["text"] == "2 on own judgment"
+    assert flag["title"], "the flag explains itself on hover"
+
+
+def test_a_row_with_no_own_judgment_carries_no_flag():
+    """A flag that is always there is not a flag."""
+    row = _arow([_ASSUMPTION, dict(_ASSUMPTION, ref="paid orders only", origin="user")])
+    assert _find(row, "msg-assumptions-judged") == []
+
+
+def test_the_toggle_opens_and_closes_the_list():
+    """Driven through the real handler in node, not asserted off the source."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _CLAIM_LABEL") : js.index("// ---------- Next-actions block")]
+    verdict = {"declared": True, "claims": [_ASSUMPTION]}
+    script = (
+        _MINI_DOM
+        + fn
+        + f"""
+const bubble = new El("div");
+renderSourcesChips(bubble, {json.dumps(verdict)});
+const row = bubble.children.find((c) => c.className.includes("is-assumptions"));
+const toggle = row.children.find((c) => c.className.includes("msg-assumptions-toggle"));
+const list = row.children.find((c) => c.className.includes("msg-assumptions-list"));
+const snap = () => ({{
+  expanded: toggle.attrs["aria-expanded"], hidden: !!list.hidden,
+  collapsed: row.className.includes("is-collapsed"),
+}});
+const before = snap();
+toggle.onclick();
+const opened = snap();
+toggle.onclick();
+process.stdout.write(JSON.stringify({{ before, opened, reclosed: snap() }}));
+"""
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout)
+    assert res["before"] == {"expanded": "false", "hidden": True, "collapsed": True}
+    assert res["opened"] == {"expanded": "true", "hidden": False, "collapsed": False}
+    assert res["reclosed"] == res["before"], "the control has to close what it opened"
+
+
+def test_an_assumption_is_a_row_not_a_pill():
+    """The measured defect: as a `.msg-source-chip` it inherited a pill —
+    fill, border, radius, mono — and five of them outweighed the provenance
+    above. Rows carry the grouping on a hairline instead. The three
+    properties are the rule; the exact values are not."""
+    css = _code_only(_read(CHAT_CSS))
+    block = re.search(r"\.msg-source-chip\.is-assumption \{(.*?)\}", css, re.DOTALL)
+    assert block
+    body = block.group(1)
+    assert "background: none" in body, "an assumption row carries no fill of its own"
+    assert "border: 0" in body and "border-left:" in body, "the pill's border becomes one hairline"
+    assert "border-radius: 0" in body, "a rounded full-width row reads as a control"
+    assert "var(--ds-font)" in body, "prose about method is not an identifier — not mono"
+
+
+def test_the_hidden_list_can_actually_be_hidden():
+    """The half a DOM test cannot see, and the one that shipped broken.
+
+    The JS sets `hidden` correctly either way, so every structural test above
+    passes whether or not the row actually collapses — only real CSS decides.
+    Two ways it can be defeated, and both were live at some point here:
+
+    1. The list borrowing `.msg-sources-list`, which is `display: contents`.
+       An element that generates no box has no box to hide, so `hidden` is
+       inert on it.
+    2. Any author `display` on the list at all. It beats the UA stylesheet's
+       `[hidden] { display: none }` on cascade ORIGIN — no specificity on the
+       author rule changes that — so the row opens expanded with `hidden`
+       set and ignored.
+
+    So: the list must not carry the shared class, and the `[hidden]`
+    companion rule must be present to survive a later `display:` being added.
+    """
+    js = _read(CHAT_JS)
+    assert 'alist.className = "msg-assumptions-list";' in js, (
+        "the assumptions list must not borrow `msg-sources-list` — that class is "
+        "`display: contents`, which `hidden` cannot suppress"
+    )
+    css = _code_only(_read(CHAT_CSS))
+    shared = re.search(r"\.msg-sources-list \{(.*?)\}", css, re.DOTALL)
+    assert shared and "display: contents" in shared.group(1), "re-point this guard"
+    own = re.search(r"\.msg-assumptions-list \{(.*?)\}", css, re.DOTALL)
+    assert own and "display" not in own.group(1), (
+        "an author `display` here outranks the UA [hidden] rule on cascade origin"
+    )
+    assert re.search(r"\.msg-assumptions-list\[hidden\] \{\s*display: none", css), (
+        "without an explicit `.msg-assumptions-list[hidden] { display: none }` a later "
+        "`display:` on the rule above silently re-breaks the collapse"
+    )
+
+
+# ── a glossary term is a citation, not a caveat (#2258) ────────────────────
+# The vocabulary had no word for a governed business term, so a term the
+# answer leaned on could only surface as `assumption: … | origin: definition`
+# — a citation filed as a caveat about method, which is the category error
+# the prompt already warns about for a file. These run the real server parser
+# into the real renderer: the block goes in, a chip comes out.
+
+_GLOSSARY_ANSWER = "Headcount is 412 FTE.\n\n```sources\nglossary: Full-time equivalent\n```\n"
+_GLOSSARY_CALLS = [{"tool": "Bash", "args": {"command": 'agnes glossary search "full-time equivalent"'}}]
+
+
+def _glossary_verdict(answer: str = _GLOSSARY_ANSWER, calls=None) -> dict:
+    from app.chat.sources import verdict
+
+    return verdict(answer, _GLOSSARY_CALLS if calls is None else calls).to_dict()
+
+
+def test_a_cited_term_travels_from_the_block_to_a_chip():
+    """The whole path, end to end: the server parses the `glossary:` line out
+    of the answer, checks it against the turn's tool calls, and the client
+    draws it as a chip in the SOURCES row — not among the assumptions, where
+    it used to be the only slot the vocabulary left it."""
+    v = _glossary_verdict()
+    assert [(c["kind"], c["verified"]) for c in v["claims"]] == [("glossary", True)]
+    rows = _render(v)
+    assert [_label(r) for r in rows] == ["Sources"], "a term is provenance, not a caveat"
+    (chip,) = _chips(rows[0])
+    assert chip["text"].strip() == "Full-time equivalent"
+    assert "is-ok" in chip["cls"]
+    assert chip["attrs"]["aria-label"] == "glossary Full-time equivalent, verified"
+    icons = [c for c in chip["children"] if "msg-source-icon" in c.get("cls", "")]
+    assert icons, "a term chip carries a category glyph like a table, a metric or a document"
+
+
+def test_a_term_nothing_looked_up_is_flagged_like_any_other_reference():
+    """A governed-sounding term nothing ran on is what an invented definition
+    looks like, and it counts toward the row's one summarised verdict."""
+    v = _glossary_verdict("An FTE is 40h.\n\n```sources\nglossary: Fully burdened cost\n```\n")
+    assert [c["verified"] for c in v["claims"]] == [False]
+    rows = _render(v)
+    (chip,) = _chips(rows[0])
+    assert "is-unverified" in chip["cls"]
+    assert chip["attrs"]["aria-label"].endswith(", unverified")
+    flags = [c["text"].strip() for c in rows[0]["children"] if "msg-source-flag" in c.get("cls", "")]
+    assert flags == ["1 unverified"]
+
+
+def test_an_answer_citing_only_terms_does_not_say_none_declared():
+    """The defect verbatim, in the row: a governed definition IS a declared
+    source, so the empty state must not fire above one."""
+    rows = _render(_glossary_verdict())
+    assert "none declared" not in [c["text"].strip() for c in _chips(rows[0])]
+
+
+def test_a_term_chip_opens_the_glossary_not_the_metrics_tab():
+    """The chip's destination is the glossary's OWN surface.
+
+    `#1974`'s rule is that a chip links where its ref identifies a page, and a
+    term does: `/semantic-layer?tab=all_glossary` renders `glossary_terms`
+    and filters client-side on `?q=`, the same shape the metric chip uses one
+    tab over.
+
+    Which tab is not cosmetic. The metrics tab is narrowed per caller — every
+    metric bound to a table outside the caller's Data Package stack is dropped
+    before render — while the glossary is deliberately not gated that way
+    (business vocabulary, not data). Pointing a term at `all_metrics` would
+    answer a glossary citation with a metrics-shaped, per-caller-filtered read
+    that can only ever miss the term, so the two destinations must stay
+    distinct.
+    """
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = _read(CHAT_JS)
+    fn = js[js.index("function _claimHref") : js.index("function renderSourcesChips")]
+    script = (
+        fn
+        + """
+process.stdout.write(JSON.stringify({
+  glossary: _claimHref({kind: 'glossary', ref: 'Full-time equivalent'}),
+  metric: _claimHref({kind: 'metric', ref: 'headcount/active'}),
+  empty: _claimHref({kind: 'glossary', ref: ''}),
+  escaped: _claimHref({kind: 'glossary', ref: 'gross & net margin?'}),
+}));
+"""
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout)
+    assert res["glossary"] == "/semantic-layer?tab=all_glossary&q=Full-time%20equivalent"
+    assert "all_metrics" not in res["glossary"], "a term must not be resolved through the metrics read"
+    assert res["metric"] == "/semantic-layer?tab=all_metrics&q=headcount%2Factive", "the metric chip is unchanged"
+    assert res["empty"] == ""
+    assert res["escaped"] == "/semantic-layer?tab=all_glossary&q=gross%20%26%20net%20margin%3F", (
+        "the ref is model output landing in a URL — encoded, never pasted"
+    )
+
+    rows = _render(_glossary_verdict())
+    (chip,) = _chips(rows[0])
+    assert chip["tag"] == "a" and "is-link" in chip["cls"]
+    assert "is-ok" in chip["cls"], "the link class must not cost the chip its verification state"
+
+
+def test_every_reference_chip_opens_beside_the_answer_and_keeps_its_link():
+    """#2258: checking what a number was measured by — or what is actually in
+    the table it came from — used to cost the reader their place in the
+    conversation. Every REFERENCE chip now opens the thing it names in a panel
+    (tests/test_chat_citation_panel.py covers what it reads and renders); an
+    `assumption:` is not a reference, names nothing to open, and stays a plain
+    label with no handler on it.
+
+    Asserted on the rendered chips, not on the source: the handler is what
+    makes the difference, and every reference chip is an <a> either way.
+    """
+    rows = _render(
+        {
+            "declared": True,
+            "claims": [
+                {"kind": "metric", "ref": "headcount/active", "verified": True},
+                {"kind": "glossary", "ref": "Full-time equivalent", "verified": True},
+                {"kind": "table", "ref": "hr_headcount", "verified": True},
+                {"kind": "document", "ref": "Q3.pdf", "verified": True, "url": "/library/board/f/cf_1"},
+                _ASSUMPTION,
+            ],
+        }
+    )
+    opens = {c["text"].strip(): c for c in _chips(rows[0])}
+    for ref in ("headcount/active", "Full-time equivalent", "hr_headcount", "Q3.pdf"):
+        chip = opens[ref]
+        assert chip["tag"] == "a" and chip["href"], "the href stays — cmd-click must still open the page"
+        assert "click" in chip["on"], f"{ref} must open beside the answer"
+    (assumption,) = _chips(rows[1])
+    assert assumption["tag"] == "span" and "click" not in assumption["on"]
+
+
+def test_the_two_registries_the_chips_point_at_keep_their_own_read_rules():
+    """Why the destinations above may not be swapped, asserted on the rules
+    themselves rather than on prose.
+
+    `GET /api/glossary*` is any authenticated caller with no per-resource
+    narrowing; `GET /api/metrics` drops every metric whose table is outside
+    the caller's stack (#953). The day either changes, the chip that points at
+    it needs rethinking — so pin both here, next to the link they justify.
+    """
+    import inspect
+
+    from app.api.glossary import get_glossary_term, list_glossary_terms, search_glossary_terms
+    from app.api.metrics import list_metrics
+
+    for fn in (list_glossary_terms, search_glossary_terms, get_glossary_term):
+        src = inspect.getsource(fn)
+        assert "get_accessible_tables" not in src and "_first_inaccessible_table" not in src, (
+            f"{fn.__name__} now narrows per caller — the glossary chip's destination assumes it does not"
+        )
+    assert "_first_inaccessible_table" in inspect.getsource(list_metrics), (
+        "the metrics read is the FILTERED one — if that stopped being true, re-read the chip destinations"
+    )
+
+
+def test_the_prompt_offers_the_kind_and_says_a_term_is_not_an_assumption():
+    """The parser's vocabulary and the text that teaches it are one contract.
+    A kind the model is never told about is a kind it keeps smuggling into
+    `assumption:`, which is the defect — and the assumption bullet has to say
+    so outright, the way it already does for a file."""
+    md = _read(WORKSPACE_CLAUDE_MD)
+    section = md[md.index("Say where every number came from") :]
+    assert "`glossary:`" in section
+    fence = section[section.index("```sources") :]
+    fence = fence[: fence.index("```", 3)]
+    assert "glossary:" in fence, "the example the model imitates has to show the line"
+    assert "`glossary:`" in section[section.index("- `assumption:`") :], (
+        "the assumption bullet must name the term's real slot, as it already does for a document"
+    )
+    checked = re.sub(r"\s+", " ", section)
+    assert "`glossary:` and `document:` is checked against the tools you actually ran" in checked, (
+        "the model has to be told the new kind is checked, or it reads as decoration"
+    )
+    assert "not its id" in checked, (
+        "the ref has to be the TERM: the chip's destination filters the glossary tab on `?q=` "
+        "over rows indexed by term/definition/see-also — an id would open an empty list, and a "
+        "chip that lands on nothing is the dead label #1974 removed"
+    )

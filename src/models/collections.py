@@ -35,6 +35,7 @@ from datetime import datetime
 import sqlalchemy as sa
 from sqlalchemy import REAL, BigInteger, DateTime, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -103,6 +104,32 @@ class CorpusFile(Base):
 
 class CorpusChunk(Base):
     __tablename__ = "corpus_chunks"
+    __table_args__ = (
+        # Every ingest deletes and re-reads a file's chunks by ``file_id``;
+        # without this index those were sequential scans over millions of
+        # rows (live finding, 2026-09 — migration
+        # ``0098_corpus_chunks_file_id_index``).
+        sa.Index("idx_corpus_chunks_file_id", "file_id"),
+        # Backs the bounded retrieval candidate scan
+        # (``CorpusChunksPgRepository.search_candidates``, P0 OOM fix,
+        # 2026-09 — migration ``0101_corpus_chunks_fts_index``). May be
+        # absent on an instance whose table was too large to build it
+        # in-place at migration time — see that migration's docstring for
+        # the operator follow-up; the query it backs still works without it.
+        sa.Index(
+            "idx_corpus_chunks_text_fts",
+            sa.text("to_tsvector('simple', text)"),
+            postgresql_using="gin",
+        ),
+        # Backs every per-collection chunk read and the retrieval candidate
+        # query's ``WHERE corpus_id = ANY(...)`` (hand-built on a live
+        # instance before this shipped — migration
+        # ``0106_hot_path_indexes``, TCRD-296 gap #43). May be absent on an
+        # instance whose table was too large to build it in-place at
+        # migration time — see that migration's docstring for the operator
+        # follow-up; the query it backs still works without it.
+        sa.Index("idx_corpus_chunks_corpus_id", "corpus_id"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     corpus_id: Mapped[str] = mapped_column(String, nullable=False)
@@ -118,6 +145,19 @@ class CorpusChunk(Base):
         PG_ARRAY(REAL()),
         nullable=True,
     )
+    # Tokenized body (``to_tsvector('simple', text)``), stored once so the
+    # retrieval ranking (``ts_rank_cd`` in
+    # ``CorpusChunksPgRepository.search_candidates``) reads a column instead
+    # of re-parsing ``text`` per matched row. Nullable BY DESIGN: written by
+    # ``add_many`` for every new row, backfilled for pre-existing rows either
+    # in place by migration ``0114_corpus_chunks_tsv`` (small table) or
+    # out-of-band by ``scripts/backfill_corpus_chunks_tsv.py`` (large one) —
+    # and every reader falls back per row with ``COALESCE(tsv,
+    # to_tsvector('simple', text))``, so a NULL here is slower, never wrong.
+    # The GIN index above stays on the expression (not this column) for the
+    # same reason. Not a GENERATED STORED column: adding one rewrites the
+    # whole table under an exclusive lock — see the migration's docstring.
+    tsv: Mapped[str | None] = mapped_column(TSVECTOR(), nullable=True)
     section_path: Mapped[str | None] = mapped_column(String, nullable=True)
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     bbox: Mapped[str | None] = mapped_column(String, nullable=True)

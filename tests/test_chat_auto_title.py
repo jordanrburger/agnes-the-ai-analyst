@@ -196,7 +196,7 @@ def test_system_prompt_says_the_message_is_not_addressed_to_the_model():
     assert "never answer" in prompt
 
 
-def test_generate_title_sync_sends_the_framed_request_at_temperature_zero(monkeypatch):
+def test_generate_title_sync_sends_the_framed_request_without_sampling_knobs(monkeypatch):
     import anthropic
 
     captured = {}
@@ -215,11 +215,59 @@ def test_generate_title_sync_sends_the_framed_request_at_temperature_zero(monkey
     out = auto_title._generate_title_sync("Search SharePoint for our engagement letters", api_key="k")
     assert out == "Engagement letters"
     assert captured["ctor"]["api_key"] == "k"
-    assert captured["temperature"] == 0.0
+    # anthropic SDK >= 1.x has no `temperature` kwarg; passing one is a TypeError
+    # that took every title down (seen live: 8 failures in 48 h, no successes).
+    assert "temperature" not in captured
     assert captured["system"] == auto_title._SYSTEM_PROMPT
     content = captured["messages"][0]["content"]
     assert content != "Search SharePoint for our engagement letters", "bare message must never be the user turn"
     assert "<first_message>\nSearch SharePoint for our engagement letters\n</first_message>" in content
+
+
+def test_the_title_call_is_recorded_against_the_session_it_titles(monkeypatch):
+    """Auto-title is a per-conversation cost, so its record names the
+    conversation — otherwise a spike in titling reads as chat spend."""
+    import anthropic
+
+    records: list = []
+    monkeypatch.setattr("src.observability.llm_tracing.record_call", records.append)
+
+    class _Msgs:
+        def create(self, **_kw):
+            return type(
+                "R",
+                (),
+                {
+                    "content": [type("B", (), {"type": "text", "text": "Engagement letters"})()],
+                    "usage": type(
+                        "U",
+                        (),
+                        {
+                            "input_tokens": 120,
+                            "output_tokens": 4,
+                            "cache_creation_input_tokens": 0,
+                            "cache_read_input_tokens": 0,
+                        },
+                    )(),
+                    "model": "claude-haiku-4-5-20251001",
+                    "stop_reason": "end_turn",
+                },
+            )()
+
+    class _FakeAnthropic:
+        def __init__(self, **_kw):
+            self.messages = _Msgs()
+
+    monkeypatch.setattr(anthropic, "Anthropic", _FakeAnthropic)
+    out = auto_title._generate_title_sync("Show me revenue last week", api_key="k", session_id="chat-42")
+
+    assert out == "Engagement letters"
+    assert len(records) == 1
+    record = records[0]
+    assert (record.workload, record.purpose) == ("auto_title", "auto_title")
+    assert record.subject_id == "chat-42"
+    assert record.provider == "anthropic"
+    assert record.output_tokens == 4
 
 
 # --- TCRD-290: deterministic fallback --------------------------------------------
@@ -309,7 +357,7 @@ def test_generate_title_dispatches_to_thread(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     captured = {}
 
-    def fake_sync(user_message, *, api_key):
+    def fake_sync(user_message, *, api_key, session_id=None):
         captured["user_message"] = user_message
         captured["api_key"] = api_key
         return "Weekly revenue"
@@ -341,7 +389,7 @@ def test_generate_title_ignores_stale_static_key_in_workload_identity_mode(monke
 
     out = asyncio.run(auto_title.generate_title("Show me revenue last week", llm_auth="workload_identity"))
     assert out == "WIF title"
-    assert captured == {"auth_token": "federated-token"}
+    assert captured == {"auth_token": "federated-token", "session_id": None}
 
 
 def test_generate_title_swallows_sync_exceptions(monkeypatch):
@@ -1236,7 +1284,7 @@ def test_generate_title_vertex_uses_passed_project_region(monkeypatch):
         )
     )
     assert out == "Vertex title"
-    assert captured == {"vertex": ("proj-1", "europe-west1")}
+    assert captured == {"vertex": ("proj-1", "europe-west1"), "session_id": None}
 
 
 def test_generate_title_vertex_unconfigured_returns_none(monkeypatch):
@@ -1272,6 +1320,7 @@ def test_generate_title_sync_vertex_builds_vertex_client(monkeypatch):
     assert captured["ctor"]["project_id"] == "proj-1"
     assert captured["ctor"]["region"] == "europe-west1"
     assert captured["model"] == "claude-haiku-4-5@20251001"
-    # Same framed request + pinned sampling as the first-party path (TCRD-290).
-    assert captured["temperature"] == 0.0
+    # Same framed request as the first-party path (TCRD-290), and the same
+    # absence of sampling knobs the SDK no longer accepts.
+    assert "temperature" not in captured
     assert "<first_message>\nShow me revenue\n</first_message>" in captured["messages"][0]["content"]

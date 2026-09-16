@@ -33,6 +33,22 @@ This module deliberately does NOT duplicate the hardened pure helpers of the
 ``microsoft`` provider — ``tenant_id_error``, ``resolve_identity``,
 ``_is_directory_guid`` are imported from ``app.auth.providers.microsoft``.
 
+**No Entra group sync here.** Unlike the ``microsoft`` provider, this
+callback never calls ``app.auth.microsoft_group_sync.apply_user_groups`` —
+deliberately, not an oversight. That sync's whole design (module-level
+``group_sync_enabled()`` switch, the OAuth scope widened once at process
+start in ``app.auth.providers.microsoft._setup_oauth``) assumes ONE
+env-configured tenant known at boot; this provider's tenant/client id are
+runtime-configured, per-instance, PG-only rows that can change without a
+restart, so tying the SAME sync — and the SAME widened-consent-scope
+tradeoff that reaches every signed-in user — to a config an admin can flip
+at any moment is a different, unbuilt feature, not a small wire-up. An
+external IdP's group claims (if this protocol widens to SAML, which can
+assert groups directly in the response) may get a purpose-built sync later;
+until then, RBAC for an ``sso``-provisioned account is admin-assigned
+(`/admin/access`) like any account with no group sync configured. See
+``docs/auth-microsoft-oauth.md`` → "Entra group sync" for the full contrast.
+
 Availability contract: :func:`is_available` (and :func:`is_configured`) must
 NEVER let ``RequiresPostgresBackend`` escape — the provider-registry probes
 treat a raising probe as "could not tell", which would suppress the registry
@@ -43,7 +59,7 @@ instance. On DuckDB the answer is simply ``False``.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import quote
 
 from authlib.integrations.starlette_client import OAuth
@@ -92,7 +108,7 @@ oauth = OAuth()
 # only when the incoming `state` matches, so a normal sign-in started in a
 # second tab of the same browser can neither consume nor inherit the marker.
 _TEST_STATE_SESSION_KEY = "sso_test_state"
-_client_fingerprint: Optional[tuple] = None
+_client_fingerprint: tuple | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +116,7 @@ _client_fingerprint: Optional[tuple] = None
 # ---------------------------------------------------------------------------
 
 
-def _config_state() -> tuple[Optional[dict[str, Any]], Optional[str]]:
+def _config_state() -> tuple[dict[str, Any] | None, str | None]:
     """``(config, decrypted_client_secret)`` — ``(None, None)`` when the
     app-state backend is DuckDB (PG-only repo) or nothing is configured."""
     try:
@@ -127,7 +143,7 @@ def is_available() -> bool:
     return bool(cfg and cfg["enabled"] and cfg["allowed_email_domains"] and secret)
 
 
-def login_offering() -> Optional[str]:
+def login_offering() -> str | None:
     """The login button label when the provider is available, else ``None``.
 
     One config read for the login page's block — availability and the
@@ -247,7 +263,7 @@ def _oauth_client():
 # ---------------------------------------------------------------------------
 
 
-def evaluate_claims(user_info: dict, cfg: dict) -> tuple[Optional[str], str, str, str]:
+def evaluate_claims(user_info: dict, cfg: dict) -> tuple[str | None, str, str, str]:
     """``(error_code, email, oid, tid)`` for one validated token's claims.
 
     Pure function (no DB): identity resolution (imported ``microsoft`` rules
@@ -275,7 +291,7 @@ def evaluate_claims(user_info: dict, cfg: dict) -> tuple[Optional[str], str, str
     return None, email, oid, tid
 
 
-def _audit_linked(user_id: str, subject: str, replaced_subject: Optional[str] = None) -> None:
+def _audit_linked(user_id: str, subject: str, replaced_subject: str | None = None) -> None:
     """Best-effort ``sso.identity.linked`` audit row. Subjects are directory
     object IDs (not secrets — the admin identities API lists them); no email
     addresses, no token material."""
@@ -290,9 +306,7 @@ def _audit_linked(user_id: str, subject: str, replaced_subject: Optional[str] = 
         logger.warning("audit log failed for sso.identity.linked")
 
 
-def bind_external_identity(
-    *, subject: str, tenant_id: str, email: str, name: str
-) -> tuple[Optional[dict], Optional[str]]:
+def bind_external_identity(*, subject: str, tenant_id: str, email: str, name: str) -> tuple[dict | None, str | None]:
     """The binding algorithm (design, Scope piece 3): ``(user, error_code)``.
 
     "This login's identity" is ``(entra_oidc, <token tid>, <token oid>)`` —
@@ -406,7 +420,7 @@ def bind_external_identity(
     return user, None
 
 
-def _resolve_link_race(ids_repo, user: dict, tenant_id: str, subject: str) -> tuple[Optional[dict], Optional[str]]:
+def _resolve_link_race(ids_repo, user: dict, tenant_id: str, subject: str) -> tuple[dict | None, str | None]:
     """Race rule: on a unique violation from a concurrent first login,
     re-read by this login's identity and proceed when the winner matches;
     otherwise refuse with the same conflict error."""
@@ -470,7 +484,7 @@ def preview_binding(*, subject: str, tenant_id: str, email: str) -> dict[str, An
 # ---------------------------------------------------------------------------
 
 
-def _is_admin_session(user: Optional[Any]) -> bool:
+def _is_admin_session(user: Any | None) -> bool:
     """Whether this request carries a real admin's interactive session.
 
     Delegates to the canonical :func:`app.auth.access.is_admin_session` —
@@ -501,7 +515,7 @@ def _redirect_state(response: Any) -> str:
 
 
 @router.get("/login")
-async def sso_login(request: Request, user: Optional[dict] = Depends(get_optional_user)):
+async def sso_login(request: Request, user: dict | None = Depends(get_optional_user)):
     """Redirect to the configured tenant's Entra authorize endpoint.
 
     ``?mode=test`` (admin-only, works pre-enable and outside the allowlist)
@@ -547,7 +561,7 @@ async def sso_login(request: Request, user: Optional[dict] = Depends(get_optiona
 
 
 @router.get("/callback")
-async def sso_callback(request: Request, user: Optional[dict] = Depends(get_optional_user)):
+async def sso_callback(request: Request, user: dict | None = Depends(get_optional_user)):
     """Code exchange -> claims -> identity -> bind -> JWT cookie.
 
     The test-mode leg (this flow's ``state`` matches the stashed test state)
@@ -608,7 +622,7 @@ async def sso_callback(request: Request, user: Optional[dict] = Depends(get_opti
         audit_login_success(bound_user["id"], provider="sso", request=request)
 
         jwt_token = create_access_token(bound_user["id"], bound_user["email"])
-        target = safe_next_path(request.session.pop("login_next", None))
+        target = safe_next_path(request.session.pop("login_next", None), user_id=bound_user["id"])
 
         from app.auth.public_url import cookie_secure
         from app.instance_config import session_cookie_domain
@@ -646,11 +660,11 @@ async def sso_callback(request: Request, user: Optional[dict] = Depends(get_opti
 def _render_test_result(
     request: Request,
     cfg: dict,
-    error: Optional[str],
+    error: str | None,
     email: str,
     oid: str,
     tid: str,
-    binding: Optional[dict],
+    binding: dict | None,
 ):
     """The admin test sign-in's result page: resolved claims, the
     domain-allowlist verdict, and the :func:`preview_binding` prediction of

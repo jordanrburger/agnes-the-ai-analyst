@@ -6,15 +6,17 @@ exist in src/db.py.  The real equivalents are:
   - ``_ensure_schema(conn)``         to migrate it to the current version
 """
 
+from datetime import UTC
+
 import duckdb
 import pytest
-from src.db import _ensure_schema, get_system_db
 
 from services.slack_bot.binding import (
     issue_verification_code,
     lookup_user_email,
     redeem_verification_code,
 )
+from src.db import _ensure_schema, get_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -66,8 +68,9 @@ class _RepoStub:
 
     def get_slack_thread_session(self, slack_channel_id, slack_thread_ts):
         """Minimal impl: look up a chat_sessions row by channel+thread_ts."""
-        from app.chat.types import ChatSession, Surface
         from datetime import datetime
+
+        from app.chat.types import ChatSession, Surface
 
         # Mirrors the REAL projection (app/chat/persistence.py): message_count
         # is DERIVED from chat_messages (the column is inert), and agent_id
@@ -106,6 +109,7 @@ class _RepoStub:
 def test_slack_sink_forwards_assistant_message(monkeypatch):
     """assistant_message frames hit send_thread_reply with the content body."""
     import asyncio
+
     from services.slack_bot import sink as sink_mod
 
     sent: list[tuple[str, str, str]] = []
@@ -133,6 +137,7 @@ def test_slack_sink_strips_both_wire_trailers(monkeypatch):
     neither: it would just be a fenced block of wire format under every
     answer."""
     import asyncio
+
     from services.slack_bot import sink as sink_mod
 
     sent: list[tuple[str, str, str]] = []
@@ -159,6 +164,7 @@ def test_slack_sink_nudges_to_the_web_for_an_unattended_approval(monkeypatch):
     just stalls silently until the gate times out. The matching
     approval_resolved closes the loop."""
     import asyncio
+
     from services.slack_bot import sink as sink_mod
 
     with_blocks: list[tuple[str, list]] = []
@@ -206,6 +212,7 @@ def test_slack_sink_stays_quiet_when_a_web_client_holds_the_card(monkeypatch):
     buttons — nagging the Slack thread would be noise, and the resolution
     then stays silent too."""
     import asyncio
+
     from services.slack_bot import sink as sink_mod
 
     posts: list[str] = []
@@ -243,6 +250,7 @@ def test_slack_sink_is_not_an_approval_client():
 def test_slack_sink_forwards_error_and_cancelled(monkeypatch):
     """error + cancelled produce visible Slack posts so the user knows."""
     import asyncio
+
     from services.slack_bot import sink as sink_mod
 
     sent: list[tuple[str, str, str]] = []
@@ -266,6 +274,120 @@ def test_slack_sink_forwards_error_and_cancelled(monkeypatch):
     assert "stopped" in sent[1][2]
 
 
+def test_slack_sink_nudges_on_confirmation_required_when_unattended(monkeypatch):
+    """The runner hit its per-turn tool-call budget and nobody is watching a
+    live web client — the Slack thread must get a visible, actionable
+    message instead of the turn silently parking forever."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    sent: list[str] = []
+
+    async def fake_send(ch, ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="D1", thread_ts="1.1")
+        await bridge.send_json(
+            {"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50, "attended": False}
+        )
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert len(sent) == 1
+    assert "continue" in sent[0]
+    assert "50" in sent[0]
+
+
+def test_slack_sink_stays_quiet_on_confirmation_required_when_a_web_client_holds_it(monkeypatch):
+    """`attended` means a browser is already rendering the tool-budget system
+    note — the Slack nudge would just be noise."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    sent: list[str] = []
+
+    async def fake_send(ch, ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="D1", thread_ts="1.1")
+        await bridge.send_json({"type": "confirmation_required", "reason": "tool_call_budget", "attended": True})
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert sent == []
+
+
+def test_slack_sink_confirmation_required_nudge_fits_a_channel_thread(monkeypatch):
+    """A public channel thread only ever hears from a user via an
+    `app_mention` (`services.slack_bot.events.dispatch_event` routes a bare
+    `message` event to `_handle_dm`, which requires `channel_type == "im"`),
+    so telling one to "reply `continue`" describes an instruction that
+    silently does nothing there. `is_dm=False` must swap in wording that
+    says so instead (review on #2460)."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    sent: list[str] = []
+
+    async def fake_send(ch, ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1", is_dm=False)
+        await bridge.send_json(
+            {"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50, "attended": False}
+        )
+        await bridge.close()
+
+    asyncio.run(_run())
+    assert len(sent) == 1
+    assert "reply `continue`" not in sent[0], "a plain reply here is silently dropped — must not be advertised"
+    assert "mention me" in sent[0].lower()
+    assert "continue" in sent[0]
+
+
+def test_slack_sink_confirmation_required_nudge_offers_the_web_link_when_configured(monkeypatch):
+    """Same posture as the approval/question nudges: when a public web URL is
+    configured, offer "Continue on web" too — it resumes the turn either way,
+    DM or channel thread, without depending on Slack's message-routing rules
+    (review on #2460)."""
+    import asyncio
+
+    from services.slack_bot import sink as sink_mod
+
+    posted: list[tuple] = []
+
+    async def fake_post(channel, thread_ts, text, blocks):
+        posted.append((channel, thread_ts, text, blocks))
+        return "9.9"
+
+    monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
+
+    async def _run():
+        bridge = sink_mod.SlackSinkBridge(
+            channel="C1", thread_ts="1.1", chat_id="chat_1", is_dm=False, web_base="https://agnes.example.com"
+        )
+        await bridge.send_json(
+            {"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50, "attended": False}
+        )
+
+    asyncio.run(_run())
+    assert len(posted) == 1
+    blocks = posted[0][3]
+    assert any(b.get("type") == "actions" for b in blocks), "no Continue-on-web button offered"
+
+
 # ---------------------------------------------------------------------------
 # _handle_dm tests — verification code + assistant-back pump
 # ---------------------------------------------------------------------------
@@ -278,11 +400,11 @@ def _build_slack_app_state():
     table CREATE works. ChatManager is mocked — we only need
     `list_live()`, `create_session()`, `attach()`, `send_user_message()`.
     """
+    from datetime import datetime
     from types import SimpleNamespace
 
     from app.chat.persistence import ChatRepository
     from app.chat.types import ChatSession
-    from datetime import datetime, timezone
 
     conn = get_system_db()
     _ensure_schema(conn)
@@ -301,7 +423,7 @@ def _build_slack_app_state():
             slack_channel_id=slack_channel_id,
             slack_thread_ts=None,
             title=None,
-            started_at=datetime.now(timezone.utc),
+            started_at=datetime.now(UTC),
             last_message_at=None,
             message_count=0,
             archived=False,
@@ -323,7 +445,7 @@ def _build_slack_app_state():
         return True
 
     mgr = SimpleNamespace(
-        list_live=lambda: [],
+        list_live=list,
         create_session=create_session,
         attach=attach,
         wait_until_live=wait_until_live,
@@ -496,6 +618,7 @@ class TestSinkBridgeChatId:
 class TestResolveBotUserId:
     def test_returns_user_id_on_ok(self, monkeypatch):
         import asyncio
+
         import services.slack_bot.identity as ident
 
         monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
@@ -523,6 +646,7 @@ class TestResolveBotUserId:
 
     def test_returns_none_on_not_ok(self, monkeypatch):
         import asyncio
+
         import services.slack_bot.identity as ident
 
         monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
@@ -549,6 +673,7 @@ class TestResolveBotUserId:
 
     def test_returns_none_without_token(self, monkeypatch):
         import asyncio
+
         import services.slack_bot.identity as ident
 
         monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
@@ -558,6 +683,7 @@ class TestResolveBotUserId:
 class TestSendEphemeralToUser:
     def test_posts_ephemeral_with_user_and_token(self, monkeypatch):
         import asyncio
+
         import services.slack_bot.sender as sender_mod
 
         monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
@@ -590,6 +716,7 @@ class TestSendEphemeralToUser:
 
     def test_no_token_is_noop(self, monkeypatch):
         import asyncio
+
         import services.slack_bot.sender as sender_mod
 
         monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
@@ -678,8 +805,9 @@ class _FakeMgr:
         return self._live
 
     async def create_session(self, **kw):
-        from app.chat.types import ChatSession
         from datetime import datetime
+
+        from app.chat.types import ChatSession
 
         self.create_kwargs = getattr(self, "create_kwargs", [])
         self.create_kwargs.append(kw)
@@ -712,6 +840,7 @@ class _FakeMgr:
 
 def test_mention_bot_loop_guard_returns_silently(monkeypatch):
     import asyncio
+
     import services.slack_bot.events as ev
 
     posts = []
@@ -726,6 +855,7 @@ def test_mention_bot_loop_guard_returns_silently(monkeypatch):
 
 def test_mention_self_user_loop_guard_returns_silently(monkeypatch):
     import asyncio
+
     import services.slack_bot.events as ev
 
     posts = []
@@ -740,6 +870,7 @@ def test_mention_self_user_loop_guard_returns_silently(monkeypatch):
 
 def test_mention_not_allowlisted_ephemeral_deny(monkeypatch):
     import asyncio
+
     import services.slack_bot.events as ev
     from services.slack_bot.binding import _ensure_table
 
@@ -761,6 +892,7 @@ def test_mention_not_allowlisted_ephemeral_deny(monkeypatch):
 
 def test_mention_unbound_user_gets_code(monkeypatch):
     import asyncio
+
     import services.slack_bot.events as ev
     from services.slack_bot.binding import _ensure_table
 
@@ -821,6 +953,7 @@ def _allow_channel(conn, channel="C_OK"):
 
 def test_mention_happy_path_creates_thread_and_sends(monkeypatch):
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -847,6 +980,7 @@ def test_mention_happy_path_creates_thread_and_sends(monkeypatch):
 
 def test_mention_ownership_reject_ephemeral(monkeypatch):
     import asyncio
+
     import services.slack_bot.events as ev
 
     posts = []
@@ -880,6 +1014,7 @@ def test_mention_same_thread_reuses_session(monkeypatch):
     ChatManager.create_session's job via get_slack_thread_session; the handler
     only enforces the owner check.)"""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -899,9 +1034,19 @@ def test_mention_same_thread_reuses_session(monkeypatch):
     assert mgr.sent and mgr.sent[0][1] == "again"
 
 
-def _seed_channel_bound_agent(conn, channel="C_OK", *, owner="uid_U_OK", slug="router"):
+def _seed_channel_bound_agent(conn, channel="C_OK", *, owner="uid_U_OK", slug="router", knowledge=None):
     """An agent profile holding ('slack_channel', <channel>) — the mention
-    router's lookup target. Uses the repo factory like the handler does."""
+    router's lookup target. Uses the repo factory like the handler does.
+
+    ``knowledge`` (design doc §12 tests) is a list of data_package ids the
+    agent is grounded in — written exactly like the `/agents` builder writes
+    it: opaque JSON text on the `knowledge` column AND one
+    ``('data_package', id)`` scope row per id (`_sync_builder_scope`). The
+    runtime's authority comes from the rows alone, and so does the Slack
+    policy notice, so a seed that wrote only the column would model an agent
+    the runtime hands no tables to."""
+    import json
+
     from src.repositories import agents_repo
 
     agent_id = f"ag_{slug}"
@@ -917,9 +1062,35 @@ def _seed_channel_bound_agent(conn, channel="C_OK", *, owner="uid_U_OK", slug="r
         connections_mode="selected",
         tables_mode="selected",
         memory_mode="selected",
+        knowledge=json.dumps(knowledge or []),
     )
-    agents_repo().set_scope(agent_id, [("slack_channel", channel)])
+    agents_repo().set_scope(
+        agent_id,
+        [("slack_channel", channel)] + [("data_package", pkg) for pkg in (knowledge or [])],
+    )
     return agent_id
+
+
+def _run_mention_and_drain(ev, app, event):
+    """Run one mention and wait for what it scheduled.
+
+    The §12 policy notice is `_schedule`d as a background task, not awaited
+    by the handler — and since it resolves the agent's authority in a worker
+    thread (`asyncio.to_thread`), it genuinely suspends. A bare
+    `asyncio.run(_handle_mention(...))` closes the loop the moment the
+    handler returns and cancels the notice with it, which on the gateway (a
+    loop that never closes) cannot happen. Draining `_BACKGROUND_TASKS` is
+    the test's stand-in for that long-lived loop.
+    """
+    import asyncio
+
+    async def go():
+        await ev._handle_mention(app, event)
+        pending = [t for t in list(ev._BACKGROUND_TASKS) if not t.done()]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    asyncio.run(go())
 
 
 def test_mention_routed_channel_gets_agent_header_and_reaction(monkeypatch):
@@ -927,6 +1098,7 @@ def test_mention_routed_channel_gets_agent_header_and_reaction(monkeypatch):
     create_session carries agent_id, the FIRST turn is prefixed with the
     [slack context: ...] header, and the mention gets an :eyes: ack."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -954,8 +1126,92 @@ def test_mention_routed_channel_gets_agent_header_and_reaction(monkeypatch):
     assert reactions == [("C_OK", "9.5", "eyes")]
 
 
+def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
+    """Design doc §12 — a FRESH routing to an agent whose scope holds an
+    access-policied table posts a one-time, channel-visible notice: a
+    routed thread runs entirely as the agent's OWNER, so every mention here
+    answers with the owner's row slice through that policy, never the
+    mentioner's own — unlike this same agent's API/chat/delegated-turn
+    callers, who are filtered by their OWN identity instead."""
+    import asyncio
+
+    import services.slack_bot.events as ev
+    from src.repositories.table_registry import TableRegistryRepository
+    from tests.conftest import grant_table_via_package
+
+    monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
+
+    async def _fake_react(channel, ts, emoji):
+        return None
+
+    monkeypatch.setattr(ev, "add_reaction", _fake_react)
+    notices = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        notices.append((channel, thread_ts, text))
+
+    monkeypatch.setattr(ev, "send_thread_reply", _fake_reply)
+    conn = get_system_db()
+    _ensure_schema(conn)
+    uid = _seed_bound_chat_user(conn)
+    _allow_channel(conn)
+
+    registry = TableRegistryRepository(conn)
+    registry.register(id="tbl_orders", name="orders", source_type="keboola", query_mode="local", server_only=True)
+    registry.set_access_policy(
+        "tbl_orders",
+        sql="SELECT * FROM orders WHERE list_contains($user_groups, unit)",
+        note="unit filter",
+        updated_by="admin",
+    )
+    pkg_id = grant_table_via_package(conn, "tbl_orders", uid, group_name="owner-pkg-orders")
+    _seed_channel_bound_agent(conn, owner=uid, slug="router-policy", knowledge=[pkg_id])
+
+    mgr = _FakeMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+    _run_mention_and_drain(ev, app, {"channel": "C_OK", "ts": "9.51", "user": "U_OK", "text": "<@U07BOT> hi"})
+
+    assert len(notices) == 1
+    channel, thread_ts, text = notices[0]
+    assert channel == "C_OK" and thread_ts == "9.51"
+    assert "orders" in text
+    assert "owner" in text.lower()
+
+
+def test_mention_routed_channel_without_policied_scope_gets_no_notice(monkeypatch):
+    """Contrast case — an agent grounded in nothing policied posts none."""
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
+
+    async def _fake_react(channel, ts, emoji):
+        return None
+
+    monkeypatch.setattr(ev, "add_reaction", _fake_react)
+    notices = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        notices.append((channel, thread_ts, text))
+
+    monkeypatch.setattr(ev, "send_thread_reply", _fake_reply)
+    conn = get_system_db()
+    _ensure_schema(conn)
+    uid = _seed_bound_chat_user(conn)
+    _allow_channel(conn)
+    _seed_channel_bound_agent(conn, owner=uid, slug="router-nopolicy")
+
+    mgr = _FakeMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+    _run_mention_and_drain(ev, app, {"channel": "C_OK", "ts": "9.52", "user": "U_OK", "text": "<@U07BOT> hi"})
+
+    assert notices == []
+
+
 def test_mention_unbound_channel_stays_unrouted_and_unprefixed(monkeypatch):
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -982,6 +1238,7 @@ def test_mention_routed_existing_thread_with_messages_gets_no_second_header(monk
     DELIVERED a turn keeps its agent and gets no second context header — but
     every mention still acks."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -1022,6 +1279,7 @@ def test_mention_routed_zero_message_session_still_gets_header(monkeypatch):
     header, or the agent permanently never learns its channel/thread ids.
     Keyed on message_count == 0, not row absence."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -1055,6 +1313,7 @@ def test_mention_routed_but_foreign_thread_rejected_without_ack(monkeypatch):
     agent's owner) gets the ephemeral rejection and no acknowledgement
     mark."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     posts = []
@@ -1095,6 +1354,7 @@ def test_mention_routed_session_runs_as_the_agents_owner(monkeypatch):
     the same bound agent presents identical rails regardless of who mentions
     it and never inherits a mentioner's personal CLAUDE.local.md."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -1131,6 +1391,7 @@ def test_mention_routed_thread_continued_by_second_gated_user(monkeypatch):
     member may continue them — the reviewer-asks-for-a-revision flow. The
     turn carries the new sender's attribution."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -1173,6 +1434,7 @@ def test_mention_prebinding_human_thread_keeps_working_for_its_starter(monkeypat
     channel was bound still belongs to its human starter, runs unrouted (no
     header, no ack), and is NOT hijacked or bricked by the binding."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -1241,6 +1503,7 @@ def test_mention_service_thread_survives_unbinding(monkeypatch):
     keeps its stored agent, which is re-checked (exists, not deleted, not
     all-'all', owner still holds CHAT) on the way through."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -1285,6 +1548,7 @@ def test_mention_service_thread_refuses_agent_widened_after_unbinding(monkeypatc
     owner's admin short-circuit rides along. Refuse instead of delivering.
     """
     import asyncio
+
     import services.slack_bot.events as ev
     from src.repositories import agents_repo
 
@@ -1329,6 +1593,7 @@ def test_mention_cap_hit_gets_ephemeral_not_silence(monkeypatch):
     """Routed sessions pool on the agent owner's concurrency cap; hitting it
     must answer the mentioner, not silently drop the mention."""
     import asyncio
+
     import services.slack_bot.events as ev
     from app.chat.manager import ConcurrencyCapHit
 
@@ -1370,6 +1635,7 @@ def test_mention_cap_hit_on_api_replica_gets_ephemeral_not_silence(monkeypatch):
     nothing at all.
     """
     import asyncio
+
     import services.slack_bot.events as ev
     from app.chat.manager import ConcurrencyCapHit
 
@@ -1409,6 +1675,7 @@ def test_mention_binding_skipped_when_owner_lost_chat_grant(monkeypatch):
     access must also stop the binding — mentions degrade to the unrouted
     profile instead of spawning sessions under a revoked identity."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -1440,6 +1707,7 @@ def test_mention_passthrough_agent_binding_is_never_routed(monkeypatch):
     skipped — its routed turns would ride the owner's PLAIN identity (admin
     short-circuit included) via the broker's passthrough optimization."""
     import asyncio
+
     import services.slack_bot.events as ev
     from src.repositories import agents_repo
 
@@ -1469,6 +1737,7 @@ def test_mention_sender_limit_gets_ephemeral_not_silence(monkeypatch):
     on the AGENT OWNER for routed threads) answers the mentioner with an
     ephemeral instead of vanishing into the background-task log."""
     import asyncio
+
     import services.slack_bot.events as ev
 
     posts = []
@@ -1502,7 +1771,9 @@ def test_mention_unknown_runtime_error_still_raises(monkeypatch):
     """Only KNOWN limit reasons are translated — anything else propagates to
     _run_logged so real faults keep their stack trace."""
     import asyncio
+
     import pytest
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -1538,6 +1809,7 @@ def test_mention_attach_not_awaited_returns_under_budget(monkeypatch):
     3s-ack framing no longer applies: these handlers run post-ack in
     background tasks.)"""
     import asyncio
+
     import services.slack_bot.events as ev
 
     monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
@@ -1575,6 +1847,7 @@ def test_slack_app_mention_dispatches(monkeypatch):
     allowlisted (default-deny) — no session is created, no exception raised.
     """
     import asyncio
+
     import services.slack_bot.events as ev
 
     posts = []

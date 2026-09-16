@@ -111,8 +111,13 @@
 /* filter_toolbar.css's decorative "▾" is drawn for every `.fbar-select`
    unconditionally (other, not-yet-converted selects still need it) — hide it
    only where a claimed ds-dropdown supplies its own chevron, or paper would
-   show two. */
-[data-theme="paper"] .fbar-select:has(> .ds-dropdown[data-ds-dropdown-target])::after {
+   show two. `.sk-selectwrap` (the Skill builder's Category field) draws the
+   same decorative chevron and needs the same guard: its wrapper is
+   full-width while the branded button is not, so the orphaned glyph did not
+   merely double up — it sat alone at the far right of the row, hundreds of
+   pixels from the control it belonged to. */
+[data-theme="paper"] .fbar-select:has(> .ds-dropdown[data-ds-dropdown-target])::after,
+[data-theme="paper"] .sk-selectwrap:has(> .ds-dropdown[data-ds-dropdown-target])::after {
     display: none;
 }
 /* ── Cards — hairline border, hover lift ──────────────────────── */
@@ -227,7 +232,12 @@
    `.cbn` container, so the knowledge-surface fill the container paints
    (style-custom.css) resolves --ds-primary to the app sky. */
 [data-theme="paper"] .cbn-cta,
-[data-theme="paper"] .aic-flow {
+[data-theme="paper"] .aic-flow,
+/* /mcp-connect is the token fallback the connect section links out to — it
+   is the same job as .aic-flow, so it takes the same brand green. Without
+   this it rendered in app sky-blue and read as a page from another
+   product next to the section that sends users there. */
+[data-theme="paper"] .mcp-connect-page {
     --ds-primary: #10b981;
     --ds-primary-dark: #059669;
     --ds-primary-light: #ecfdf5;
@@ -391,9 +401,17 @@
     border-color: var(--ds-border-light);
 }
 
-/* ── Toasts — dark pill, bottom-center (prototype confirmation) ─ */
+/* ── Toasts ───────────────────────────────────────────────────────────
+   The pill radius that used to live here was right for the one-line
+   confirmation the prototype showed ("Saved.") and wrong for everything
+   else: a toast now carries a full sentence (a rate limit, a refused
+   upload), and a fully-round radius on a wrapped two-line block reads as a
+   lozenge with the text crammed into it. Pill stays the BADGE language, per
+   the design-system note on `--ds-radius-pill` — it was never meant for a
+   container that wraps. The toast takes the same radius as the rest of the
+   shared `.notice` it is now built from. */
 [data-theme="paper"] .toast {
-    border-radius: var(--ds-radius-pill);
+    border-radius: var(--radius-lg);
 }
 
 /* ── Detail pages ─────────────────────────────────────────────────────

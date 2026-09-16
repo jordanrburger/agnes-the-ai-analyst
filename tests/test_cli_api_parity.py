@@ -26,6 +26,15 @@ We deliberately exclude ``audit_log.created_at`` / ``data_packages.created_at``
 from comparison — wall-clock columns flicker between two adjacent writes. We
 DO compare row counts, schema, and content columns. Audit rows are matched
 by ``(action, target)`` pairs since exact wall-clock differs.
+
+PG-only routes are out of scope for this suite. ``parity_env`` snapshots
+deltas via ``src.db.get_system_db()`` against ``seeded_app``'s DuckDB
+app-state backend, so a route backed by a Postgres-only repository (A3
+PG-first ratchet) answers a typed ``501`` here rather than writing anything
+to compare — there is nothing for a DuckDB-side snapshot to see. This is why
+neither ``/api/semantic-feedback`` nor the issue-reporting routes
+(``/api/issues*``, ``/api/admin/issues*`` — issue reporting step 1) have a
+parity class in this file: both are PG-only by design, not by omission.
 """
 
 from __future__ import annotations
@@ -523,12 +532,12 @@ class TestStackListParity:
 class TestStackArtefactAddRemoveParity:
     """``POST/DELETE /api/stack/artefacts/{id}`` ↔ ``agnes stack artefacts add/remove``.
 
-    Artefacts are NOT resource_grants-gated like data_package/memory_domain
+    Artifacts are NOT resource_grants-gated like data_package/memory_domain
     above — permission is ownership (``file_corpora.created_by``), so the
     setup seeds a plain collection owned by the analyst instead of a grant.
     """
 
-    def _seed_collection(self, conn, *, name: str = "Parity Artefact") -> str:
+    def _seed_collection(self, conn, *, name: str = "Parity Artifact") -> str:
         from src.repositories.file_corpora import FileCorporaRepository
 
         return FileCorporaRepository(conn).create(
@@ -574,7 +583,7 @@ class TestStackArtefactAddRemoveParity:
     def test_remove_parity(self, parity_env):
         conn = get_system_db()
         _purge_user_state(conn)
-        corpus_id = self._seed_collection(conn, name="Parity Artefact Remove")
+        corpus_id = self._seed_collection(conn, name="Parity Artifact Remove")
         conn.execute(
             "INSERT INTO user_stack_subscriptions(user_id, resource_type, resource_id) "
             "VALUES ('analyst1', 'collection', ?)",

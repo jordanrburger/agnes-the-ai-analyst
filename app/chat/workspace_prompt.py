@@ -74,6 +74,7 @@ def render_sandbox_workspace_prompt(
     *,
     server_url: Optional[str] = None,
     conn: Optional[Any] = None,
+    has_cli: bool = True,
     now: Optional[datetime] = None,
 ) -> Optional[str]:
     """Render the analyst CLAUDE.md (admin Workspace Prompt override or shipped
@@ -83,8 +84,11 @@ def render_sandbox_workspace_prompt(
     Returns ``None`` on any failure so a caller falls back to the bundled
     static CLAUDE.md rather than failing to prepare a workspace at all.
 
-    ``server_url`` defaults to ``agnes_server_url()``, the same fallback chain
-    the sandbox env uses (``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback).
+    ``server_url`` defaults to ``agnes_server_url()`` with no provider — the
+    public-first chain (``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback),
+    which is right for this default's only caller, the embedded ``kai-agent``
+    engine's remote sandbox. The native/docker seed passes its own value,
+    resolved with ``provider="docker"`` in app/main.py (#2418).
 
     ``conn`` is optional and stays optional on purpose: this module opens no
     connection of its own. ``resolve_prompt`` binds a supplied DuckDB
@@ -94,6 +98,14 @@ def render_sandbox_workspace_prompt(
     the system-DuckDB grandfather list in
     ``tests/test_backend_split_guard.py``. A caller that already holds a
     request-scoped connection may pass it; on Postgres it must not.
+
+    ``has_cli`` says whether the sandbox this prompt is for actually ships the
+    ``agnes`` binary. The native/docker sandbox image does (it stages the wheel
+    at build time); the embedded engine's sandbox image does NOT, and telling
+    that agent to "run ``agnes catalog``" costs it a Bash call that exits 127
+    and a round trip to recover — measured on a dev instance before this flag
+    existed. The same tools are reachable there as MCP tools of the same name,
+    which is what the template says instead when this is ``False``.
 
     ``now`` pins the rendered clock. Leave it unset for a document written once
     at workspace init. Pin it when the SAME bytes must come out for the same
@@ -115,7 +127,7 @@ def render_sandbox_workspace_prompt(
         # This is a chat sandbox — its filesystem is ephemeral and not the
         # analyst's own machine, so the rendered prompt must use the sandbox
         # wording (e.g. the Charts section's inline-SVG-only rule).
-        return render_claude_md(conn, user=u, server_url=effective_url, is_sandbox=True, now=now)
+        return render_claude_md(conn, user=u, server_url=effective_url, is_sandbox=True, has_cli=has_cli, now=now)
     except Exception:
         logger.exception("render workspace prompt failed for %s", user_email)
         return None

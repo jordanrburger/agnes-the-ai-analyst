@@ -51,6 +51,7 @@
     keboola: 'Keboola', bigquery: 'BigQuery', jira: 'Jira',
     databricks: 'Databricks', snowflake: 'Snowflake',
     internal: 'Agnes internal', local: 'Uploaded files',
+    data_app: 'Data app',
   };
   function sourceLabel(t) {
     if (!t) return 'Other';
@@ -93,10 +94,63 @@
   function esc(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   /* URL-safe identifier, same normalisation the server's seed step uses. */
+  /* ── The draft, for the connect detour ────────────────────────────────
+     A package does not exist until Create, and this component has never had
+     anywhere to park one — the comment on `bindConversation`'s back button
+     still says "there is no draft store here to preserve". That was true
+     while leaving was always a decision to abandon. It stops being true the
+     moment the builder itself sends you somewhere: connecting a source is a
+     trip the admin does not choose so much as discover they need, and it can
+     stall for a day on credentials somebody else owns.
+
+     Same shape as mcp_builder.js's draft (`agnes_mcp_builder_draft_v1`):
+     localStorage, create-mode only, soft-fail on quota. */
+  var DRAFT_KEY = 'agnes_pkg_builder_draft_v1';
+
+  function persistDraft(reason) {
+    if (!st || st.mode !== 'create' || !els) return;
+    try {
+      window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        reason: reason,
+        name: els.name.value,
+        slug: els.slug.value,
+        desc: els.desc.value,
+        status: els.status.value,
+        category: els.category.value,
+        questions: els.questions.value,
+        tables: Array.from(st.tablesSelected),
+        /* Every table id the registry held when we left. Diffing it on the
+           way back is what lets the trip's registrations come back ALREADY
+           TICKED without this component knowing anything about the wizard
+           that did the registering. */
+        knownTables: (st.registry || []).map(function (t) { return t.id; }),
+        conv: conv,
+      }));
+    } catch (e) { /* quota or private mode — the trip just costs the draft */ }
+  }
+
+  function readDraft() {
+    try {
+      var raw = window.localStorage.getItem(DRAFT_KEY);
+      if (!raw) return null;
+      var d = JSON.parse(raw);
+      /* ONLY a draft parked by the connect detour comes back. A builder
+         abandoned last week resurrecting itself over a fresh start is a
+         surprise, not a convenience — and it would quietly re-propose tables
+         someone had decided against. */
+      return (d && d.reason === 'connect') ? d : null;
+    } catch (e) { return null; }
+  }
+
+  function discardDraft() {
+    try { window.localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+  }
+
   function slugify(name) {
     return (name || '').toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -177,14 +231,38 @@
       '        <div id="pdw-tables" class="pdw-tables"></div>' +
       '        <p class="ds-drawer__hint" id="pdw-tables-reach" hidden></p>' +
       '      </div>' +
-      '      <details class="ds-drawer__disclose" id="pdw-access">' +
-      '        <summary>Access <span class="ds-drawer__opt">— nobody until you add a group</span></summary>' +
-      '        <p class="ds-drawer__hint" style="margin:8px 0 12px;">' +
-      '          <strong>Optional</strong> shows the package in that group’s Library for members to add;' +
-      '          <strong>Automatic</strong> puts it in their workspace on the next sync.' +
-      '          Leave this closed and the package is private until you share it.</p>' +
-      '        <div id="pdw-groups"></div>' +
-      '      </details>' +
+      /* What to ASK of it — and until now there was nowhere in the product to
+         write one. The chat landing offers these under the composer, four at a
+         time, round-robin across the packages a reader can reach; the only
+         writers were POST/PUT /api/data-packages, so any instance that had not
+         scripted against the API had none, and the first screen fell back to
+         questions derived from the metric catalog. That fallback is good and
+         stays; it just should not be the only thing an instance can offer.
+
+         A textarea, one per line. A list of short strings in a form is a
+         textarea — a repeater with + and x buttons would be a widget standing
+         in for the Enter key. */
+      '      <div class="ds-drawer__field" id="pdw-questions-field">' +
+      '        <label for="pdw-questions">Questions to suggest <span class="ds-drawer__opt">(optional)</span></label>' +
+      '        <p class="ds-drawer__hint" style="margin:0 0 8px;">One per line. These appear under the chat' +
+      '          composer for anyone who can reach this package, so write them the way a person would ask' +
+      '          them &mdash; and only ones this data can answer.</p>' +
+      '        <textarea id="pdw-questions" autocomplete="off" rows="4"' +
+      '          placeholder="Which accounts churned last quarter?&#10;How did paid search convert last month?"></textarea>' +
+      '      </div>' +
+      /* Access opens in the picker modal, the way every other "choose from a
+         list" in these builders does — it was the one inline disclosure among
+         them, and a <details> that hides the whole access model behind a
+         twisty is easy to publish past without ever opening.
+         `#pdw-groups` stays in the DOM, parked and hidden: the renderer and
+         its two listeners bind to that node once at build time, so the modal
+         MOVES it rather than re-creating it. */
+      '      <div class="ds-drawer__field" id="pdw-access">' +
+      '        <label>Access</label>' +
+      '        <p class="ds-drawer__hint" id="pdw-access-sum">Nobody until you add a group.</p>' +
+      '        <button type="button" class="ag-addrow" data-pdw-openaccess>+ Choose who gets it</button>' +
+      '        <div id="pdw-groups" hidden></div>' +
+      '      </div>' +
       // Naming comes LAST (TCRD-205). It is the least interesting decision
       // and the hardest to make first — you do not know what to call a thing
       // you have not described yet, and the slug derives from the name as you
@@ -229,6 +307,7 @@
       desc: root.querySelector('#pdw-desc'),
       status: root.querySelector('#pdw-status'),
       category: root.querySelector('#pdw-category'),
+      questions: root.querySelector('#pdw-questions'),
       access: root.querySelector('#pdw-access'),
       groups: root.querySelector('#pdw-groups'),
       tablesField: root.querySelector('#pdw-tables-field'),
@@ -266,8 +345,12 @@
     els.name.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); els.submit.click(); }
     });
-    els.access.addEventListener('toggle', function () {
-      if (els.access.open) hydrateGroups();
+    /* Access is a modal now, so there is no `toggle` to hang the fetch on;
+       `openAccess` hydrates instead. The button sits outside `#pdw-tables`,
+       which is where the panel's other click handler is bound, so it needs
+       its own listener here. */
+    els.access.addEventListener('click', function (e) {
+      if (e.target.closest('[data-pdw-openaccess]')) openAccess();
     });
     // Tier segments inside the group list: a group is granted when it is
     // ticked, and ticking it defaults to Optional — the safe tier, since
@@ -284,9 +367,13 @@
       });
     });
     els.groups.addEventListener('change', function (e) {
+      // Whatever else this change means, the closed summary now says
+      // something different — keep it true while the modal is still open.
+      window.setTimeout(syncAccessSummary, 0);
       var box = e.target.closest('input[type="checkbox"]');
       if (!box) return;
       var row = box.closest('[data-group-id]');
+      if (!row) return;
       var segs = row.querySelectorAll('.fbar-seg__btn');
       if (box.checked && !row.querySelector('.fbar-seg__btn.is-active')) {
         segs[0].classList.add('is-active');
@@ -298,56 +385,27 @@
         });
       }
     });
-    // The search lives in the picker now, so it is delegated: the modal is
-    // re-rendered on every tick and a listener bound to the input would die
-    // with it.
+    /* The ACCESS picker keeps its own substring search: it is a flat list
+       of groups, not the registry tree, and the shared engine was never
+       mounted over it. Only the TABLE picker's private strip is retired
+       below. */
     els.picker.addEventListener('input', function (e) {
-      if (!st) return;
-      if (e.target.getAttribute && e.target.getAttribute('data-ag-search') === 'pdw-tables') {
-        pickerQuery = e.target.value;
-        renderPickerRows();
-      }
+      var k = e.target.getAttribute && e.target.getAttribute('data-ag-search');
+      if (k === 'pdw-access') filterAccessRows(e.target.value);
     });
-    els.picker.addEventListener('click', function (e) {
-      if (!st) return;
-      var facet = e.target.closest('[data-facet]');
-      if (facet) {
-        var key = facet.getAttribute('data-facet');
-        var val = facet.getAttribute('data-value');
-        var list = pickerFacets[key] || [];
-        var at = list.indexOf(val);
-        if (at === -1) list.push(val); else list.splice(at, 1);
-        pickerFacets[key] = list;
-        renderPickerFiltered();
-        return;
-      }
-      if (e.target.closest('[data-unpackaged]')) {
-        pickerUnpackagedOnly = !pickerUnpackagedOnly;
-        renderPickerFiltered();
-        return;
-      }
-      if (e.target.closest('[data-picker-clear]')) {
-        resetPickerFilters();
-        renderPickerFiltered();
-        return;
-      }
-    });
+
+    /* No search or facet handlers here any more: the shared engine owns the
+       whole bar (see mountFbar). What used to live in this block — a
+       substring match, a row of pressed toggles and a Clear — was the fourth
+       private copy of it in the product. */
     els.picker.addEventListener('change', function (e) {
       if (!st) return;
-      var sortSel = e.target.closest('[data-picker-sort]');
-      if (sortSel) {
-        pickerSort = sortSel.value;
-        renderPickerRows();   // order only — the strip is unchanged
-        return;
-      }
       var box = e.target.closest('input[type="checkbox"]');
       if (!box) return;
       var id = box.getAttribute('data-table-id');
       if (id) {
         if (box.checked) st.tablesSelected.add(id); else st.tablesSelected.delete(id);
-        // Re-render so the group boxes above it re-tally — a bucket that reads
-        // "all" after one of its tables was unticked is worse than no summary.
-        renderPickerRows();
+        absorbTick();
         return;
       }
       if (!box.classList.contains('pdw-grp__box')) return;
@@ -355,15 +413,29 @@
       // reads as unchecked to `.checked` — so a click on a partly-selected
       // group means "select the rest", never "clear it".
       var want = box.checked;
-      tablesUnder(box.getAttribute('data-project'), box.getAttribute('data-bucket')).forEach(function (t) {
-        if (want) st.tablesSelected.add(t.id); else st.tablesSelected.delete(t.id);
-      });
-      renderPickerRows();
+      /* Only what is VISIBLE. Under a filter the group's box means "the rows
+         I can see", not "everything this bucket holds" — ticking a Keboola
+         group while filtered to live-query tables must not silently add the
+         synced ones you had just filtered away. */
+      tablesUnder(box.getAttribute('data-project'), box.getAttribute('data-bucket'))
+        .filter(function (t) {
+          var el = els.picker.querySelector('[data-table-id="' + cssEscape(t.id) + '"]');
+          var row = el && el.closest('.pdw-tables__row');
+          return !row || !row.hidden;
+        })
+        .forEach(function (t) {
+          if (want) st.tablesSelected.add(t.id); else st.tablesSelected.delete(t.id);
+        });
+      absorbTick();
     });
     els.picker.addEventListener('click', function (e) {
       // A click on the group's checkbox must not also open/close the <details>
       // it lives in the <summary> of.
       if (e.target.closest('.pdw-grp__box')) { e.stopPropagation(); return; }
+      // The picker's own connect route — its empty state and its foot both
+      // offer one. Checked before the close handlers so the navigation is
+      // not swallowed by the backdrop test below.
+      if (e.target.closest('[data-pdw-connect]')) { leaveToConnect(); return; }
       if (e.target.closest('[data-ag-pick-close]')) { closePicker(); return; }
       // Outside the card but inside the overlay — the standard way out.
       if (e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) closePicker();
@@ -372,6 +444,8 @@
     els.tables.addEventListener('click', function (e) {
       if (!st) return;
       if (e.target.closest('[data-pdw-openpick]')) { openPicker(); return; }
+      if (e.target.closest('[data-pdw-connect]')) { leaveToConnect(); return; }
+      if (e.target.closest('[data-pdw-openaccess]')) { openAccess(); return; }
       var rm = e.target.closest('[data-pdw-unpick]');
       if (rm) {
         st.tablesSelected.delete(rm.getAttribute('data-pdw-unpick'));
@@ -438,13 +512,13 @@
      is unticked. */
 
   function tableGroups() {
-    var q = (pickerQuery || '').trim().toLowerCase();
+    /* The WHOLE tree, always. Filtering used to happen here — rebuilding the
+       groups from a filtered set — and it belongs to the engine now: it hides
+       rows and empties sections in the DOM, which is also what keeps a ticked
+       box on a row you have filtered away. */
     var projects = [];
     var byProject = {};
     st.registry.forEach(function (t) {
-      if (q && (t.id + ' ' + (t.name || '') + ' ' + (t.bucket || '') + ' ' + (t.project || ''))
-                 .toLowerCase().indexOf(q) === -1) return;
-      if (!matchesFilters(t)) return;
       var pk = t.project || 'Other';
       if (!byProject[pk]) {
         byProject[pk] = { key: pk, label: pk, buckets: {}, order: [] };
@@ -459,7 +533,8 @@
     });
     projects.forEach(function (p) {
       p.order.sort();
-      p.order.forEach(function (bk) { sortTables(p.buckets[bk].tables); });
+      // Row order inside a bucket is the engine's sort; the bucket ORDER is
+      // structural and stays here.
     });
     projects.sort(function (a, b) { return a.label.localeCompare(b.label); });
     return projects;
@@ -476,68 +551,33 @@
   }
 
   /* Panel state: only what is in the package. */
-  var pickerQuery = '', pickerOpen = false;
+  var pickerOpen = false, pickerKind = 'tables';
 
-  /* Picker state beyond the search box.
-
-     A substring match is not a way to work three hundred registered tables.
-     These four controls came from the add-tables drawer on the package's own
-     page, which was retired when writing a package moved to one surface — the
-     drawer's picker was the better one, so it moved here rather than dying
-     with it. What an admin actually slices by:
+  /* What an admin slices a registry by — the vocabulary, not the machinery.
+     The machinery is the product's shared engine now (filter_toolbar.js), so
+     none of this file holds filter state any more:
 
        · SOURCE and QUERY MODE — "the Keboola tables", "the live-query ones".
-         The tree's top level is the PROJECT (a source connection), so "every
-         BigQuery table across three projects" is not expressible by browsing.
+         The tree's top level is the PROJECT, so "every BigQuery table across
+         three projects" is not expressible by browsing alone.
+       · PROJECT — the same cut the tree makes, available as a filter so it
+         combines with the two above instead of forcing a scroll.
        · IN NO PACKAGE — the pile the product cares about most: a table in no
-         package reaches nobody. Server flag (`packaged` on the registry
-         response), because membership spans every OTHER package.
-       · SORT — within each bucket. The tree's grouping is the structure; this
-         is the order inside it, and "least recently synced first" is how you
-         find the rows that are quietly stale.
+         package reaches nobody. A server flag, because membership spans every
+         OTHER package.
+       · IN THIS PACKAGE — what is already ticked, which is the only one that
+         narrows on every instance.
+       · SORT — the order inside the grouping, where "least recently synced"
+         finds the rows that are quietly stale.
 
-     All four narrow what the tree SHOWS. A selection survives them (the box
-     stays ticked on a row that is filtered away), which is what makes
-     "Keboola, tick four, then BigQuery, tick two" add six. */
-  var pickerFacets = { source_type: [], query_mode: [] };
-  var pickerUnpackagedOnly = false;
-  var pickerSort = 'name_asc';
-
-  function facetsActive() {
-    return pickerFacets.source_type.length + pickerFacets.query_mode.length +
-      (pickerUnpackagedOnly ? 1 : 0);
-  }
-
-  function resetPickerFilters() {
-    pickerFacets = { source_type: [], query_mode: [] };
-    pickerUnpackagedOnly = false;
-    pickerSort = 'name_asc';
-  }
+     A selection survives all of them: the box stays ticked on a row filtered
+     away, which is what makes "Keboola, tick four, then BigQuery, tick two"
+     add six. */
 
   /* The vocabularies, built from the registry itself so a filter can never
      offer a value that matches nothing. Counted over EVERY row, not the
      filtered set: a count that shrinks as you tick it tells you nothing about
      what ticking the next one would do. */
-  function facetOptions(key) {
-    var counts = {};
-    (st ? st.registry : []).forEach(function (t) {
-      var v = t[key] || '';
-      if (v) counts[v] = (counts[v] || 0) + 1;
-    });
-    return Object.keys(counts).sort().map(function (v) {
-      return { value: v, n: counts[v] };
-    });
-  }
-
-  function matchesFilters(t) {
-    if (pickerUnpackagedOnly && t.packaged) return false;
-    var src = pickerFacets.source_type;
-    if (src.length && src.indexOf(t.source_type || '') === -1) return false;
-    var mode = pickerFacets.query_mode;
-    if (mode.length && mode.indexOf(t.query_mode || '') === -1) return false;
-    return true;
-  }
-
   var SORTS = [
     { value: 'name_asc', label: 'Name A–Z' },
     { value: 'name_desc', label: 'Name Z–A' },
@@ -545,25 +585,6 @@
     { value: 'synced_desc', label: 'Recently synced' },
     { value: 'rows_desc', label: 'Most rows first' },
   ];
-
-  function sortTables(rows) {
-    function name(t) { return String(t.name || t.id).toLowerCase(); }
-    // `last_sync` is an ISO string, so it compares lexicographically without
-    // a parse. A never-synced row has none — and it sorts FIRST under
-    // "least recently synced", because "never" is the extreme case of stale,
-    // not a missing value to tuck away at the end.
-    function synced(t) { return t.last_sync || ''; }
-    rows.sort(function (a, b) {
-      switch (pickerSort) {
-        case 'name_desc': return name(b).localeCompare(name(a));
-        case 'synced_asc': return synced(a).localeCompare(synced(b)) || name(a).localeCompare(name(b));
-        case 'synced_desc': return synced(b).localeCompare(synced(a)) || name(a).localeCompare(name(b));
-        case 'rows_desc': return (Number(b.rows) || 0) - (Number(a.rows) || 0) || name(a).localeCompare(name(b));
-        default: return name(a).localeCompare(name(b));
-      }
-    });
-    return rows;
-  }
 
   function selectedTables() {
     if (!st) return [];
@@ -586,6 +607,94 @@
     }).length;
   }
 
+  /* Back from the connect trip. The fields return verbatim; the TABLES
+     return with whatever the trip registered already ticked, worked out by
+     diffing the live registry against the ids that existed when we left. So
+     the hand-back needs nothing from the connect flow and cannot drift with
+     it — a connector added later is carried for free. */
+  function applyDraft(d) {
+    els.name.value = d.name || '';
+    els.slug.value = d.slug || '';
+    els.desc.value = d.desc || '';
+    if (d.status) els.status.value = d.status;
+    els.category.value = d.category || '';
+    els.questions.value = d.questions || '';
+    // A slug that no longer follows the name was edited by hand; keep it off
+    // the auto-derive path, exactly as `applyMode('edit')` does.
+    st.slugTouched = !!(d.slug && d.slug !== slugify(d.name || ''));
+    (d.tables || []).forEach(function (id) { st.tablesSelected.add(id); });
+
+    var known = {};
+    (d.knownTables || []).forEach(function (id) { known[id] = 1; });
+    var fresh = (st.registry || []).filter(function (t) { return !known[t.id]; });
+    fresh.forEach(function (t) { st.tablesSelected.add(t.id); });
+
+    if (Array.isArray(d.conv) && d.conv.length) { conv = d.conv; renderConv(); }
+
+    st.returnNote = fresh.length
+      ? 'Back in your package, and the ' + (fresh.length === 1 ? 'table' : fresh.length + ' tables') +
+        ' you just registered ' + (fresh.length === 1 ? 'is' : 'are') + ' added below.'
+      : 'Back in your package — nothing you typed was lost. Nothing new was registered, ' +
+        'so there is nothing to add yet.';
+    syncSubmitGate();
+    renderTables();
+  }
+
+  /* "Connect a source", two ways.
+
+     Where the host can open the Add-data wizard over us — the builder PAGE,
+     which loads it — nothing is left: the drawer opens on top, and when it
+     has registered tables it hands the rows straight back. That is the whole
+     reason the wizard was lifted out of admin_data_sources.
+
+     Where it cannot — the compact drawer on /admin/tables, which is already
+     an overlay over a lens and cannot stack another — we navigate, and the
+     draft is what makes coming back free. Parked BEFORE the navigation,
+     never after. */
+  function leaveToConnect() {
+    if (st && typeof st.openConnectWizard === 'function') {
+      if (st.openConnectWizard(function (tables) { adoptRegistered(tables); })) {
+        closePicker();
+        return;
+      }
+    }
+    persistDraft('connect');
+    window.location.href = '/admin/data-sources?add=1&from=package-builder';
+  }
+
+  /* Rows handed back by the wizard, adopted without a reload.
+
+     The registry is re-read rather than trusted from the payload: the wizard
+     reports what it registered, but the picker's tree needs each row's
+     project, bucket and query mode as the REGISTRY has them, and inventing
+     that here is how the two drift. The ids are what the hand-off is for. */
+  function adoptRegistered(tables) {
+    var ids = (tables || []).map(function (t) { return t && t.id; }).filter(Boolean);
+    if (!ids.length) return;
+    ids.forEach(function (id) { st.tablesSelected.add(id); });
+    st.returnNote = 'Added ' + (ids.length === 1 ? 'the table' : ids.length + ' tables') +
+      ' you just registered.';
+    hydrateTables(st.mode === 'edit' ? st.pkgId : null, true);
+  }
+
+  /* The one case the panel still has to speak up about: the package cannot
+     be filled AT ALL, because nothing is registered and nothing is
+     connected. That is the state of the page, not a footnote on a list, so
+     it is said where the list would be. Every other "I need a source"
+     moment is answered in the picker's foot.
+
+     Both conditions, not just the connection count: an instance with no
+     source connected still has its internal tables (audit, sessions,
+     telemetry) registered and perfectly packageable, and keying on
+     connections alone told those instances there was nothing to carry. */
+  function emptyRegistryNoteHtml() {
+    if (!st) return '';
+    if ((st.registry || []).length || (st.connections || []).length) return '';
+    return '<p class="ag-note">No data source is connected, so there is nothing a package ' +
+      'can carry yet. <button type="button" class="pdw-connect" data-pdw-connect>Connect a ' +
+      'source</button></p>';
+  }
+
   function renderTables() {
     if (!st) return;
     var rows = selectedTables();
@@ -595,11 +704,25 @@
       // agents.html → .ag-slot): a bold line naming the state, one sentence
       // on how to leave it, then the add row. A one-line grey sentence reads
       // as a caption on a broken list rather than as an invitation.
-      body = '<div class="ag-slot">' +
-        '<p class="ag-slot-head">Nothing in it yet.</p>' +
-        '<p class="ag-slot-body">Say what it should carry — “our sales pipeline tables” — ' +
-        'and the builder proposes them. Or add them by hand.</p>' +
-      '</div>';
+      /* Two states, and they are not the same problem. With tables registered
+         the package is simply empty, and the heading says so on its own: the
+         sentence that used to sit under it repeated the opening line of the
+         conversation two panes to the left (“Tell me what this package should
+         carry…”) and the button directly below it (“Add tables”) — three
+         statements of one instruction, stacked. With NOTHING registered there
+         is nothing to propose from, so the invitation would be a promise the
+         instance cannot keep; name the actual state and offer the way out of
+         it. The test is the REGISTRY, not the connection count: internal
+         tables are registered on every instance and are perfectly
+         packageable. */
+      body = (st.registry || []).length
+        ? '<div class="ag-slot"><p class="ag-slot-head">Nothing in it yet.</p></div>'
+        : '<div class="ag-slot">' +
+            '<p class="ag-slot-head">No source to draw from yet.</p>' +
+            '<p class="ag-slot-body">A package carries registered tables, and this instance has ' +
+            'no data source connected. Connect one and its tables become available here — ' +
+            'the name and description you have written are kept while you do.</p>' +
+          '</div>';
     } else {
       body = '<div class="ag-rows">' + rows.map(function (t) {
         // Dedupe: for an internal table the project, the source type and the
@@ -621,8 +744,16 @@
         '</div>';
       }).join('') + '</div>';
     }
-    els.tables.innerHTML = body +
-      '<button type="button" class="ag-addrow" data-pdw-openpick>+ Add tables</button>';
+    els.tables.innerHTML =
+      (st.returnNote ? '<p class="ag-note">' + esc(st.returnNote) + '</p>' : '') +
+      body +
+      '<button type="button" class="ag-addrow" data-pdw-openpick>+ Add tables</button>' +
+      // The strong "nothing is connected" state only. The standing "Missing a
+      // table? Connect a source" line that used to sit here is gone: under a
+      // list the admin is happy with it was a permanent footnote for a
+      // once-a-quarter errand, and the picker — where you go the moment a
+      // table is actually missing — is where the route belongs.
+      emptyRegistryNoteHtml();
     if (els.tablesLabel) {
       var count = els.tablesLabel.querySelector('.pdw-count');
       if (!count) {
@@ -630,9 +761,13 @@
         count.className = 'pdw-count';
         els.tablesLabel.appendChild(count);
       }
+      /* Empty says itself, once. The slot directly below the label already
+         opens with "Nothing in it yet.", so a "none yet" counter on the label
+         was the same sentence twice, two lines apart. The counter earns its
+         place only when there is something to count. */
       count.textContent = rows.length
         ? rows.length + (rows.length === 1 ? ' table' : ' tables')
-        : 'none yet';
+        : '';
     }
     if (els.tablesReach) {
       var reach = reachCount(rows);
@@ -655,9 +790,26 @@
   function pickerRowsHtml() {
     var projects = tableGroups();
     if (!projects.length) {
-      return '<p class="ag-emptyrows">No table matches that.</p>';
+      /* Three different states used to share one sentence. "No table matches
+         that" over an instance with an EMPTY registry reads as a broken
+         search — the admin never searched, and the message sends them looking
+         for a filter to clear that does not exist. */
+      if (st && st.registry && st.registry.length) {
+        return '<p class="ag-emptyrows">No table matches that.</p>';
+      }
+      var n = (st && st.connections ? st.connections.length : 0);
+      return '<p class="ag-emptyrows">' + (n
+        ? 'No tables are registered yet from the ' +
+          (n === 1 ? 'connected source' : n + ' connected sources') +
+          '. Register them in <a href="/admin/tables">Tables</a>, or '
+        : 'No data source is connected, so there is nothing to add. ') +
+        '<button type="button" class="pdw-connect" data-pdw-connect>connect a source</button>.</p>';
     }
-    var searching = !!(pickerQuery || '').trim();
+    /* A collapsed group must never swallow a match, and the engine does not
+       open sections — it only hides empty ones. So the resting state is
+       structural (a group that contributes to the package, or the only
+       project) and an active SEARCH opens everything, wired in mountFbar. */
+    var searching = false;
     var html = projects.map(function (p) {
       var pTables = [];
       p.order.forEach(function (bk) { pTables = pTables.concat(p.buckets[bk].tables); });
@@ -668,6 +820,15 @@
       // the tree lives behind a `+`, an instance with one source would open
       // the picker onto a single collapsed heading and nothing to add.
       var pOpen = searching || pState !== 'none' || projects.length === 1;
+      /* One bucket whose name only repeats the project's is a tier that
+         costs a click and a line and carries nothing: the internal source
+         rendered as "Agnes internal › Agnes Internal › 3 tables", which
+         reads as a duplication bug. Collapsed only when the labels are the
+         same word — a single bucket with a name of its own (project "crm",
+         bucket "in.c-crm") is real information and keeps its row. */
+      var flat = p.order.length === 1 &&
+        String(p.buckets[p.order[0]].label || '').replace(/\s+/g, '').toLowerCase() ===
+        String(p.label || '').replace(/\s+/g, '').toLowerCase();
       var buckets = p.order.map(function (bk) {
         var b = p.buckets[bk];
         var bState = tallyState(b.tables);
@@ -676,20 +837,55 @@
         var bOpen = searching || bState !== 'none' || (projects.length === 1 && p.order.length === 1);
         var rows = b.tables.map(function (t) {
           var on = st.tablesSelected.has(t.id);
-          var sub = [t.source_type, t.query_mode].filter(Boolean).map(esc).join(' · ');
-          return '<label class="pdw-tables__row">' +
+          /* Dedupe, for the reason renderTables already does it: for an
+             internal table the source type and the query mode are the same
+             word, and "internal · internal" reads as a rendering bug. The
+             panel fixed this; the picker kept showing it. */
+          var seenSub = {};
+          var sub = [t.source_type, t.query_mode].filter(function (v) {
+            var k = String(v || '').toLowerCase();
+            if (!k || seenSub[k]) return false;
+            seenSub[k] = 1;
+            return true;
+          }).map(esc).join(' · ');
+          /* The engine reads every facet off the row, so the row states
+             them: `data-search` is what the search box matches (id, name,
+             bucket and project, exactly the four the old substring match
+             covered), and the rest are the categories in the Filter menu.
+             `data-selected` is what makes "In this package" possible — it is
+             about the package rather than the registry, so it is the one
+             facet that narrows on every instance. */
+          var packaged = t.packaged ? 'packaged' : 'unpackaged';
+          return '<label class="pdw-tables__row"' +
+            ' data-search="' + esc([t.id, t.name, t.bucket, t.project].filter(Boolean).join(' ')) + '"' +
+            ' data-source="' + esc(t.source_type || 'unknown') + '"' +
+            ' data-mode="' + esc(t.query_mode || 'unknown') + '"' +
+            ' data-packaged="' + packaged + '"' +
+            // The Project facet reads this. It was declared in the engine
+            // config before the row carried it, which renders a category in
+            // the menu that filters nothing — a dead control, and the exact
+            // thing the "no dead filters" rule exists to prevent.
+            ' data-project-name="' + esc(t.project || '') + '"' +
+            ' data-selected="' + (on ? 'yes' : 'no') + '"' +
+            ' data-name="' + esc((t.name || t.id).toLowerCase()) + '"' +
+            ' data-rows="' + esc(String(t.rows || 0)) + '"' +
+            ' data-sync="' + esc(t.last_sync || '') + '">' +
             '<input type="checkbox" data-table-id="' + esc(t.id) + '"' + (on ? ' checked' : '') +
             ' aria-label="' + esc(t.name || t.id) + '">' +
             '<span class="pdw-tables__g"><span class="pdw-tables__n">' + esc(t.name || t.id) + '</span>' +
             (sub ? '<span class="pdw-tables__s">' + sub + '</span>' : '') + '</span></label>';
         }).join('');
+        if (flat) return rows;
         return '<details class="pdw-grp pdw-grp--bucket"' + (bOpen ? ' open' : '') + '>' +
           '<summary class="pdw-grp__sum">' +
           '<input type="checkbox" class="pdw-grp__box" data-group="bucket"' +
           ' data-project="' + esc(p.key) + '" data-bucket="' + esc(b.key) + '"' + boxAttrs(bState) +
           ' aria-label="All tables in ' + esc(b.label) + '">' +
           '<span class="pdw-grp__name">' + esc(b.label) + '</span>' +
-          '<span class="pdw-grp__n">' + b.tables.length + '</span>' +
+          // `data-sec-count` is the engine's: it rewrites this to the number
+          // still VISIBLE under a filter, and hides the section at zero, so a
+          // heading can never sit over an empty list or lie about its size.
+          '<span class="pdw-grp__n" data-sec-count>' + b.tables.length + '</span>' +
           '</summary>' + rows + '</details>';
       }).join('');
       return '<details class="pdw-grp pdw-grp--project"' + (pOpen ? ' open' : '') + '>' +
@@ -698,7 +894,7 @@
         ' data-project="' + esc(p.key) + '"' + boxAttrs(pState) +
         ' aria-label="All tables in ' + esc(p.label) + '">' +
         '<span class="pdw-grp__name">' + esc(p.label) + '</span>' +
-        '<span class="pdw-grp__n">' + pTables.length + '</span>' +
+        '<span class="pdw-grp__n" data-sec-count>' + pTables.length + '</span>' +
         '</summary>' + buckets + '</details>';
     }).join('');
     return html;
@@ -709,55 +905,145 @@
      it). Pressed-state toggles rather than a filter MENU: there are two
      vocabularies and both are short, and a menu one level deep is a filter
      you set once and abandon. */
-  function pickerControlsHtml() {
-    function toggles(key, label) {
-      var opts = facetOptions(key);
-      if (opts.length < 2) return '';   // one value filters nothing
-      var chosen = pickerFacets[key];
-      // The label is not decoration: `internal` is a value of BOTH
-      // vocabularies (a source_type and a query_mode) and the strip put the
-      // two identical-looking chips one line apart, each meaning something
-      // else. A group is unreadable without saying what it is a group OF.
-      return '<span class="pdw-pickctl__grp" role="group" aria-label="Filter by ' + esc(label) + '">' +
-        '<span class="pdw-pickctl__k">' + esc(label) + '</span>' +
-        opts.map(function (o) {
-          var on = chosen.indexOf(o.value) !== -1;
-          // ONE class attribute — `is-active` is what filter_toolbar.css
-          // paints, `aria-pressed` is what a screen reader reads, and both
-          // have to agree.
-          return '<button type="button" class="fbar-toggle' + (on ? ' is-active' : '') + '"' +
-            ' data-facet="' + esc(key) + '" data-value="' + esc(o.value) + '"' +
-            ' aria-pressed="' + (on ? 'true' : 'false') + '">' +
-            '<span>' + esc(o.value) + '</span>' +
-            '<span class="fbar-toggle__n">' + o.n + '</span></button>';
-        }).join('') + '</span>';
-    }
+  /* ── The toolbar: the product's shared one ─────────────────────────────
+     This picker browses a registry, and it had a private strip — a substring
+     box, a row of pressed-state toggles built from `facetOptions`, and a
+     sort <select> — which is the fourth hand-rolled copy of a thing the
+     Library, /chats and three admin pages all drive from one engine
+     (filter_toolbar.js). Same markup, same interaction, so a reader who has
+     filtered the Library already knows this: search, a Filter button whose
+     menu groups the categories, one chip per applied category, sort inline.
+
+     Categories are resolved from the registry and a category with fewer than
+     two values does not render — the house rule about dead filters. With
+     nothing to slice the button renders disabled rather than opening an
+     empty popover, exactly as /library's does. */
+  var FACET_CATS = [
+    { key: 'source', label: 'Source', of: 'source_type' },
+    { key: 'mode', label: 'Query mode', of: 'query_mode' },
+    { key: 'project', label: 'Project', of: 'project' },
+  ];
+
+  function facetValues(field) {
+    var counts = {};
+    (st ? st.registry : []).forEach(function (t) {
+      var v = t[field] || '';
+      if (v) counts[v] = (counts[v] || 0) + 1;
+    });
+    return Object.keys(counts).sort().map(function (v) {
+      return { value: v, label: v, n: counts[v] };
+    });
+  }
+
+  function pickerBarHtml() {
+    var cats = FACET_CATS.map(function (c) {
+      return { cfg: c, options: facetValues(c.of) };
+    }).filter(function (c) { return c.options.length > 1; });
     var unpackagedN = (st ? st.registry : []).filter(function (t) { return !t.packaged; }).length;
-    // Offered only when it narrows something: on a fresh instance every row is
-    // unpackaged, and a filter that hides nothing is a control that lies.
-    var unpackaged = (unpackagedN && unpackagedN < (st ? st.registry.length : 0))
-      ? '<button type="button" class="fbar-toggle' + (pickerUnpackagedOnly ? ' is-active' : '') + '"' +
-        ' data-unpackaged="1" aria-pressed="' + (pickerUnpackagedOnly ? 'true' : 'false') + '"' +
-        ' aria-label="In no package — tables no analyst can pull yet">' +
-        '<span>In no package</span><span class="fbar-toggle__n">' + unpackagedN + '</span></button>'
-      : '';
-    var sort = '<span class="fbar-select pdw-pickctl__sort">' +
-      '<select data-picker-sort aria-label="Sort tables">' +
-      SORTS.map(function (o) {
-        return '<option value="' + esc(o.value) + '"' +
-          (pickerSort === o.value ? ' selected' : '') + '>' + esc(o.label) + '</option>';
-      }).join('') + '</select></span>';
-    var clear = facetsActive()
-      ? '<button type="button" class="pdw-pickctl__clear" data-picker-clear>Clear filters</button>'
-      : '';
-    var body = toggles('source_type', 'source') + toggles('query_mode', 'query mode') +
-      unpackaged + sort + clear;
-    if (!body) return '';
-    return '<div class="pdw-pickctl">' + body + '</div>';
+    var total = st ? st.registry.length : 0;
+    // Offered only when it narrows: on an instance where every row is
+    // unpackaged it hides nothing, and a filter that hides nothing lies.
+    var offerUnpackaged = unpackagedN > 0 && unpackagedN < total;
+    var hasFacets = cats.length || offerUnpackaged;
+
+    var menu = '';
+    if (hasFacets) {
+      menu = '<div class="fbar-menu fbar-menu--cats" id="pdw-filter-menu" role="menu"' +
+        ' aria-label="Filter tables" hidden>' +
+        (offerUnpackaged
+          ? '<label class="fbar-menu__opt"><input type="checkbox" data-facet="packaged" value="unpackaged">' +
+            '<span class="fbar-menu__opt-text">In no package yet</span>' +
+            '<span class="fbar-menu__opt-n">' + unpackagedN + '</span></label>'
+          : '') +
+        cats.map(function (c) {
+          return '<div class="fbar-cat" data-cat="' + esc(c.cfg.key) + '">' +
+            '<button type="button" class="fbar-cat__btn" aria-haspopup="true" aria-expanded="false">' +
+              '<span class="fbar-cat__label">' + esc(c.cfg.label) + '</span>' +
+              '<span class="fbar-cat__end">' +
+                '<span class="fbar-cat__n" data-cat-count="' + esc(c.cfg.key) + '" hidden>0</span>' +
+                '<svg class="fbar-cat__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+                '<path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+              '</span>' +
+            '</button>' +
+            '<div class="fbar-cat__pop" hidden>' +
+              c.options.map(function (o) {
+                return '<label class="fbar-menu__opt"><input type="checkbox" data-facet="' +
+                  esc(c.cfg.key) + '" value="' + esc(o.value) + '">' +
+                  '<span class="fbar-menu__opt-text">' + esc(o.label) + '</span>' +
+                  '<span class="fbar-menu__opt-n">' + o.n + '</span></label>';
+              }).join('') +
+            '</div>' +
+          '</div>';
+        }).join('') +
+        '<div class="fbar-menu__foot">' +
+          '<button type="button" data-fbar-clear>Clear</button>' +
+          '<button type="button" data-fbar-done>Done</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    var pickedN = st ? st.tablesSelected.size : 0;
+    return '<div class="fbar" role="group" aria-label="Search, filter and sort tables">' +
+      '<div class="fbar__search" role="search">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>' +
+        '<input type="search" id="pdw-search" placeholder="Search tables…" autocomplete="off" aria-label="Search tables">' +
+      '</div>' +
+      '<div class="fbar-filter">' +
+        (hasFacets
+          ? '<button type="button" class="fbar-filter__btn" id="pdw-filter-btn" aria-haspopup="true" aria-expanded="false">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<path d="M4 5h16M7 12h10M10 19h4"></path></svg>Filter' +
+            '<span class="fbar-filter__n" hidden>0</span></button>'
+          // Disabled rather than absent: the bar keeps its shape, and a
+          // visibly unavailable control answers "where is the filter".
+          : '<button type="button" class="fbar-filter__btn" id="pdw-filter-btn" disabled aria-disabled="true"' +
+            ' title="Nothing to filter yet — one source with one query mode has nothing to slice">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+            '<path d="M4 5h16M7 12h10M10 19h4"></path></svg>Filter</button>') +
+        menu +
+      '</div>' +
+      /* "In this package" rides the BAR as a pressed-state button rather than
+         living in the menu — the design system's own pattern for the one
+         refinement worth seeing at rest. It is also the only one that narrows
+         on every instance: source and mode need an instance to have two of
+         them, while "what have I already ticked" is exactly what you cannot
+         see in a long tree whose groups are collapsed. */
+      /* Always rendered, `hidden` until something is ticked. It used to be
+         built on the first tick, which meant rebuilding the whole bar — and
+         rebuilding the bar re-mounts the engine, which silently threw away
+         the reader's active filter and search. Nothing on this bar is built
+         by a tick any more. */
+      '<button type="button" class="fbar-toggle" id="pdw-picked-toggle"' +
+        ' data-facet-value="yes" aria-pressed="false"' + (pickedN ? '' : ' hidden') +
+        '>In this package <span class="fbar-toggle__n">' + pickedN + '</span></button>' +
+      '<span class="fbar-select pdw-pickctl__sort">' +
+        '<select id="pdw-sort" aria-label="Sort tables">' +
+        SORTS.map(function (o) {
+          return '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>';
+        }).join('') + '</select></span>' +
+      '<span class="ag-toolcount" id="pdw-count"></span>' +
+    '</div>' +
+    '<div class="fbar-chips" id="pdw-chips" hidden></div>';
   }
 
   function pickerHtml() {
     if (!pickerOpen) return '';
+    if (pickerKind === 'access') {
+      /* Rows are empty here on purpose — `#pdw-groups` is moved in after the
+         paint (see openAccess), because it is a live node with listeners. */
+      return BuilderShell.picker({
+        key: 'pdw-access',
+        title: 'Who gets this package',
+        sub: 'Optional shows it in that group’s Library for members to add. Automatic puts it in their ' +
+             'workspace on the next sync.',
+        searchPlaceholder: 'Search groups…',
+        query: '',
+        shown: groupCount(), total: groupCount(),
+        rows: '',
+        foot: 'Add nobody and the package stays private until you share it.',
+      });
+    }
     var shown = 0, total = 0;
     (st ? st.registry : []).forEach(function () { total++; });
     tableGroups().forEach(function (p) {
@@ -768,13 +1054,87 @@
       title: 'Add tables to this package',
       sub: 'Everything registered on this instance. A bucket or a project ticks everything under it.',
       searchPlaceholder: 'Search tables…',
-      query: pickerQuery,
       shown: shown,
       total: total,
       rows: pickerRowsHtml(),
-      controls: pickerControlsHtml(),
-      foot: 'Not here? Register it in <a href="/admin/tables">Tables</a> first.',
+      bar: pickerBarHtml(),
+      /* Two different "not here" causes, so two answers, and both are
+         ACTIONS. They were a sentence with two links buried in it — which is
+         the wrong shape for the thing you reach for at the exact moment the
+         list has failed you, and it is now the only place the connect route
+         lives (the panel's standing line is gone). */
+      foot: '<p class="pdw-pickfoot__q">Can\u2019t find the table you need?</p>' +
+        '<div class="pdw-pickfoot__opts">' +
+          '<a class="pdw-pickfoot__opt" href="/admin/tables">' +
+            '<span class="pdw-pickfoot__label">Register a table</span>' +
+            '<span class="pdw-pickfoot__hint">It is in a source you have already connected, ' +
+            'but nothing has catalogued it yet.</span>' +
+          '</a>' +
+          '<button type="button" class="pdw-pickfoot__opt" data-pdw-connect>' +
+            '<span class="pdw-pickfoot__label">Connect a source</span>' +
+            '<span class="pdw-pickfoot__hint">Its warehouse or project is not connected at all. ' +
+            'Your draft is kept while you do it.</span>' +
+          '</button>' +
+        '</div>',
     });
+  }
+
+  var fbar = null;   // the live FilterToolbar handle, if any
+
+  /* The engine, re-attached on every paint.
+
+     `destroy()` first is not optional: the rows AND the menu are both built
+     from the registry here, so a repaint replaces the very elements the last
+     instance bound — filter_toolbar.js documents this exact case. Without it
+     each repaint leaves another engine holding a detached menu and filtering
+     the same rows against stale state. */
+  function mountFbar() {
+    if (fbar && fbar.destroy) { try { fbar.destroy(); } catch (e) { /* already gone */ } }
+    fbar = null;
+    if (!window.FilterToolbar || !els.picker.querySelector('#pdw-search')) return;
+    fbar = window.FilterToolbar.init({
+      rows: '#pdw-picker .pdw-tables__row',
+      // Both tiers: a project CONTAINS its buckets' rows, so one selector
+      // hides an emptied bucket and an emptied project, each with its count
+      // corrected rather than left claiming the unfiltered total.
+      sections: '#pdw-picker .pdw-grp',
+      search: { el: '#pdw-search', attr: 'data-search' },
+      facets: [
+        { key: 'source', attr: 'data-source', label: 'Source' },
+        { key: 'mode', attr: 'data-mode', label: 'Query mode' },
+        { key: 'project', attr: 'data-project-name', label: 'Project' },
+        { key: 'packaged', attr: 'data-packaged', label: 'Packaging' },
+        // Rides the bar as its own button, so it is deliberately outside the
+        // Filter badge and grows no chip — the control already shows its state.
+        { key: 'selected', attr: 'data-selected', label: 'In this package',
+          toggle: true, control: '#pdw-picked-toggle' },
+      ],
+      filterBtn: '#pdw-filter-btn',
+      menu: '#pdw-filter-menu',
+      chips: '#pdw-chips',
+      /* Keyed by the KEY, not by the option value: the engine parses a
+         value as `<key>_<dir>` and splits on the last underscore, so
+         "name_desc" looks up `name` and carries `desc` itself. Mapping the
+         whole value here meant nothing ever matched and the control silently
+         did nothing — Name Z–A left the list in A–Z. */
+      sort: { el: '#pdw-sort',
+              keys: { name: 'data-name', rows: 'data-rows', synced: 'data-sync' } },
+      count: { el: '#pdw-count', noun: 'table' },
+    });
+    /* Searching opens the tree. Filtering does not need it — a facet narrows
+       a list you are already reading — but a search is a request for one
+       named thing, and finding it inside a collapsed <details> is the same as
+       not finding it. Restores the resting state when the box is emptied. */
+    var box = els.picker.querySelector('#pdw-search');
+    if (box) {
+      box.addEventListener('input', function () {
+        var open = !!box.value.trim();
+        els.picker.querySelectorAll('.pdw-grp').forEach(function (g) {
+          if (open) { g.dataset.wasOpen = g.open ? '1' : '0'; g.open = true; }
+          else if (g.dataset.wasOpen !== undefined) { g.open = g.dataset.wasOpen === '1'; }
+        });
+      });
+    }
   }
 
   function renderPicker() {
@@ -785,20 +1145,59 @@
     els.picker.querySelectorAll('[data-indeterminate]').forEach(function (b) {
       b.indeterminate = true;
     });
+    mountFbar();
   }
 
   /* Rows, count AND the controls strip — a facet click changes the pressed
      state and whether "Clear filters" exists. Separate from
      `renderPickerRows` because the search box must keep its focus and caret,
      and this never touches it. */
-  function renderPickerFiltered() {
-    renderPickerRows();
+  /* A tick, absorbed WITHOUT re-rendering anything.
+
+     This is the whole reason the picker survives being filtered. Replacing
+     the rows leaves the engine holding detached nodes, so its next filter
+     does nothing; rebuilding the bar re-mounts the engine, which starts with
+     no facets selected. Either one silently drops the reader's filter and
+     search the moment they tick a box — filter to two of nine, tick one, and
+     all nine come back with the badge cleared.
+
+     So nothing is re-rendered. Three things are updated in place: the row's
+     own `data-selected` (what the toggle filters on), every ancestor group's
+     tri-state box (a bucket reading "all" after one of its tables was
+     unticked is worse than no summary), and the toggle's count. */
+  function absorbTick() {
     if (!els || !els.picker) return;
-    var strip = els.picker.querySelector('.pdw-pickctl');
-    if (!strip) return;
-    var next = pickerControlsHtml();
-    if (!next) { strip.remove(); return; }
-    strip.outerHTML = next;
+    els.picker.querySelectorAll('.pdw-tables__row').forEach(function (row) {
+      var box = row.querySelector('input[data-table-id]');
+      if (!box) return;
+      var on = st.tablesSelected.has(box.getAttribute('data-table-id'));
+      box.checked = on;
+      row.setAttribute('data-selected', on ? 'yes' : 'no');
+    });
+    els.picker.querySelectorAll('.pdw-grp__box').forEach(function (b) {
+      var state = tallyState(tablesUnder(b.getAttribute('data-project'),
+                                         b.getAttribute('data-bucket')));
+      b.checked = state === 'all';
+      b.indeterminate = state === 'some';
+    });
+    var n = st.tablesSelected.size;
+    var toggle = els.picker.querySelector('#pdw-picked-toggle');
+    if (toggle) {
+      toggle.hidden = !n;
+      var badge = toggle.querySelector('.fbar-toggle__n');
+      if (badge) badge.textContent = String(n);
+    }
+    // The engine re-reads `data-selected` and re-counts; its own control is
+    // already in sync because we only changed the badge inside it.
+    if (fbar && fbar.apply) fbar.apply();
+  }
+
+  /* `CSS.escape` where the browser has it, and enough of it where it does
+     not: a table id is server-authored and can carry a dot or a colon, which
+     a bare attribute selector would read as syntax. */
+  function cssEscape(v) {
+    if (window.CSS && window.CSS.escape) return window.CSS.escape(String(v));
+    return String(v).replace(/[^a-zA-Z0-9_-]/g, function (c) { return '\\' + c; });
   }
 
   /* Rows + count only, so the search box keeps its focus and caret. */
@@ -816,23 +1215,96 @@
     if (cnt) cnt.textContent = shown + ' of ' + (st ? st.registry.length : 0);
   }
 
-  function openPicker() {
+  function groupCount() {
+    return els && els.groups ? els.groups.querySelectorAll('[data-group-id]').length : 0;
+  }
+
+  /* The access list, in the modal. The node is MOVED, not rebuilt: it carries
+     the click and change listeners bound at build time, and the per-group
+     Optional/Automatic state lives in its own DOM. */
+  function openAccess() {
+    pickerKind = 'access';
     pickerOpen = true;
-    pickerQuery = '';
-    // Same reasoning as the query: a second open must not inherit the last
-    // visit's narrowing, which would hide rows for a reason nobody remembers.
-    resetPickerFilters();
+    hydrateGroups();            // was the <details> toggle's job
     renderPicker();
-    var box = els.picker.querySelector('[data-ag-search="pdw-tables"]');
+    var host = els.picker.querySelector('.ag-pick-rows');
+    if (host && els.groups) { els.groups.hidden = false; host.appendChild(els.groups); }
+    var box = els.picker.querySelector('[data-ag-search="pdw-access"]');
+    if (box) box.focus();
+    syncAccessCount();
+  }
+
+  /* The rows are a live node the modal borrowed, so the search hides and
+     shows them in place rather than re-rendering — re-rendering would drop
+     the tier state and the listeners along with it. */
+  function filterAccessRows(q) {
+    if (!els || !els.groups) return;
+    var needle = String(q || '').trim().toLowerCase();
+    els.groups.querySelectorAll('[data-group-id]').forEach(function (row) {
+      var name = row.querySelector('.pdw-pick__name');
+      var hay = (name ? name.textContent : '').toLowerCase();
+      row.hidden = !!needle && hay.indexOf(needle) < 0;
+    });
+    syncAccessCount();
+  }
+
+  function syncAccessCount() {
+    var cnt = els && els.picker && els.picker.querySelector('[data-count="pdw-access"]');
+    if (!cnt || !els.groups) return;
+    var all = els.groups.querySelectorAll('[data-group-id]');
+    var shown = [...all].filter(function (r) { return !r.hidden; }).length;
+    cnt.textContent = shown + ' of ' + all.length;
+  }
+
+  /* Put it back where it lives before the modal host is emptied, or the node
+     — and every listener on it — is destroyed with the modal. */
+  function parkGroups() {
+    if (!els || !els.groups) return;
+    var slot = els.root.querySelector('#pdw-access');
+    if (slot && els.groups.parentElement !== slot) {
+      els.groups.hidden = true;
+      slot.appendChild(els.groups);
+    }
+  }
+
+  function openPicker() {
+    pickerKind = 'tables';
+    pickerOpen = true;
+    // Nothing to reset: the bar is rebuilt from scratch on every open, so the
+    // last visit's search and filters cannot survive into this one — which is
+    // the point, since narrowing nobody remembers setting hides rows for no
+    // visible reason.
+    renderPicker();
+    var box = els.picker.querySelector('#pdw-search');
     if (box) box.focus();
   }
 
   function closePicker() {
     if (!pickerOpen) return;
+    var wasAccess = pickerKind === 'access';
+    parkGroups();               // before anything empties the modal host
     pickerOpen = false;
+    if (wasAccess) { renderPicker(); syncAccessSummary(); return; }
     // renderTables repaints the panel with whatever was picked and clears the
     // modal host on its way through renderPicker.
     renderTables();
+  }
+
+  /* What the closed row says. The summary IS the access model for anyone who
+     never opens the modal, so it names the groups rather than counting them. */
+  function syncAccessSummary() {
+    var el = els && els.root && els.root.querySelector('#pdw-access-sum');
+    if (!el || !els.groups) return;
+    var on = [...els.groups.querySelectorAll('[data-group-id]')].filter(function (row) {
+      var cb = row.querySelector('input[type="checkbox"]');
+      return cb && cb.checked;
+    }).map(function (row) {
+      var n = row.querySelector('.pdw-pick__name');
+      return n ? n.textContent.trim() : '';
+    }).filter(Boolean);
+    el.textContent = on.length
+      ? on.join(', ')
+      : 'Nobody until you add a group.';
   }
 
   /* Every table under a group, honouring the current search — ticking a group
@@ -851,7 +1323,7 @@
 
   /* `pkgId` is null on a create: the registry and the project names are
      fetched exactly the same way, and the member set is simply empty. */
-  function hydrateTables(pkgId) {
+  function hydrateTables(pkgId, keepSelected) {
     Promise.all([
       pkgId ? api(PKG_API + '/' + encodeURIComponent(pkgId))
             : Promise.resolve({ tables: [] }),
@@ -867,9 +1339,11 @@
       var reg = res[1];
       var conns = res[2];
       var connName = {};
-      (Array.isArray(conns) ? conns : (conns.connections || conns.items || [])).forEach(function (c) {
+      var connList = Array.isArray(conns) ? conns : (conns.connections || conns.items || []);
+      connList.forEach(function (c) {
         if (c && c.id) connName[c.id] = c.name || c.id;
       });
+      st.connections = connList.filter(function (c) { return c && c.id; });
       st.registry = (Array.isArray(reg) ? reg : (reg.tables || [])).map(function (t) {
         return {
           id: t.id, name: t.name || t.id, bucket: t.bucket || '',
@@ -890,7 +1364,12 @@
       });
       var members = (pkg.tables || []).map(function (t) { return t.id; });
       st.tablesOriginal = new Set(members);
-      st.tablesSelected = new Set(members);
+      /* On OPEN the selection is the package's membership. On a re-read
+         mid-edit (the wizard just registered rows and handed them back) it
+         is whatever is ticked right now, plus them — rebuilding from
+         membership there would silently drop every tick the admin had made
+         before they went to connect a source. */
+      if (!keepSelected) st.tablesSelected = new Set(members);
       // A member the registry no longer lists still has to be shown — a row
       // you cannot see is a row you cannot remove.
       var known = new Set(st.registry.map(function (t) { return t.id; }));
@@ -904,6 +1383,13 @@
                              packaged: true, rows: 0, last_sync: '' });
         }
       });
+      if (st.pendingDraft) {
+        var d = st.pendingDraft;
+        st.pendingDraft = null;
+        discardDraft();
+        applyDraft(d);
+        return;
+      }
       renderTables();
     }).catch(function (e) {
       els.tables.innerHTML = '<p class="ds-drawer__hint">Could not load tables: ' + esc(e.message) + '</p>';
@@ -921,7 +1407,7 @@
      The form is MOVED into the shell's configuration slot rather than
      re-authored, so every cached node in `els` and every handler bound to it
      keeps working untouched. */
-  var conv = [], convBusy = false, convErr = null, convDraft = '', convChips = [], convEngine = null;
+  var conv = [], convBusy = false, convErr = null, convDraft = '', convEngine = null;
 
   /* Has the author said anything in this transcript? The opening turn is the
      builder talking to itself, so it does not count. */
@@ -999,6 +1485,38 @@
     else if (els.foot) els.foot.appendChild(els.submit);
   }
 
+  /* What a data package IS, at the head of the transcript — the same block in
+     the same position as /skills, /agents and the MCP builder. It was a bare
+     paragraph above the transcript with its own class and its own metrics,
+     which is three looks for one sentence across four builders. (The
+     sentence itself existed only in the drawer header before that, which
+     builder.css hides in builder mode — so the full-page builder, the one
+     the Library's "+ Add" reaches, explained least.) */
+  /* `package` from the canonical set (macros/_icon.html) — the glyph this UI
+     already uses for a package, on /admin/tables, /profile and the store
+     pages. Transcribed rather than imported because this is a JS component;
+     keep it byte-equal to the macro. */
+  var ABOUT_ICO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>' +
+    '<path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>';
+
+  function aboutHtml() {
+    return BuilderShell.about({
+      iconSvg: ABOUT_ICO,
+      accent: 'data',
+      html: '<p>A <strong>data package</strong> is how governed tables reach an analyst. Registered tables ' +
+        'reach nobody on their own: a package bundles them, you grant it to a group, and its members pull ' +
+        'those tables to their laptop. ' +
+        // Name the button that is actually on screen. In edit mode it reads
+        // "Save changes", and telling the admin to press Create was the page
+        // describing a different page.
+        (st && st.mode === 'edit'
+          ? 'Nothing is written until you press Save changes.'
+          : 'Nothing is written until you press Create.') + '</p>',
+    });
+  }
+
   function renderConv() {
     if (!els || !els.convHost) return;
     els.convHost.innerHTML =
@@ -1008,23 +1526,12 @@
       (llmUnavailable
         ? BuilderShell.noModelNotice('form on the right')
         : BuilderShell.engineNotice(convEngine)) +
-      /* What a data package IS. The sentence existed — in the drawer header,
-         which builder.css hides in builder mode, so the full-page builder
-         (the one the Library's "+ Add" reaches) explained least. */
-      '<p class="ag-cfg-blurb pdw-blurb">A data package is how governed tables reach an analyst. Tables are ' +
-      'registered on this instance but reach nobody on their own: a package bundles them, you grant the package ' +
-      'to a group, and its members pull those tables to their laptop. ' +
-      // Name the button that is actually on screen. In edit mode it reads
-      // "Save changes", and telling the admin to press Create was the page
-      // describing a different page.
-      (st && st.mode === 'edit'
-        ? 'Nothing is written until you press Save changes.'
-        : 'Nothing is written until you press Create.') + '</p>' +
       BuilderShell.conversation({
         id: 'pdw-conv-scroll',
         // With no model the opening line promises drafting that cannot happen.
         rows: llmUnavailable ? conv : [{ role: 'assistant', text: opening() }].concat(conv),
         busy: convBusy,
+        about: aboutHtml(),
         err: llmUnavailable ? null : convErr,
       }) +
       BuilderShell.composer({
@@ -1037,11 +1544,18 @@
            last turn" put them back mid-conversation, so a nearly-finished
            package could be offered a fresh-start brief — one click from
            landing on top of real work. */
-        chips: (convBusy || llmUnavailable) ? []
-          : (convChips.length ? convChips
-             // Starters describe a package that does not exist yet. On an
-             // edit they would offer to start over on top of real work.
-             : ((authorHasSpoken() || (st && st.mode === 'edit')) ? [] : STARTERS)),
+        /* STARTERS ONLY — the model's follow-up suggestions are gone. "Add
+           the invoice tables" does not say what it will do until after it has
+           done it, and pre-filling made that safer without making it clearer.
+           The starters are a different thing: page-authored, an example of
+           what to BUILD, and shown only on a package that does not exist yet.
+           Same rule on every builder — see skills.html. */
+        chips: (convBusy || llmUnavailable || authorHasSpoken() || (st && st.mode === 'edit'))
+          ? [] : STARTERS,
+        prefillChips: true,
+        /* While a turn runs, Send becomes Stop. Every builder routes through
+           BuilderShell.turn, so every one of them can be got out of. */
+        stoppable: true,
       });
     var el = els.convHost.querySelector('#pdw-conv-scroll');
     if (el) el.scrollTop = el.scrollHeight;
@@ -1059,7 +1573,7 @@
   function sendTurn(text) {
     if (convBusy) return;
     conv = conv.concat([{ role: 'user', text: text }]);
-    convBusy = true; convErr = null; convDraft = ''; convChips = [];
+    convBusy = true; convErr = null; convDraft = '';
     renderConv();
     /* Through the shell: the message cap, the history trim, the 60s deadline
        and the typed failure are the same ones every other builder gets. This
@@ -1076,6 +1590,11 @@
           name: els.name.value || '',
           description: els.desc.value || '',
           tables: Array.from(st.tablesSelected),
+          // What is in the box now, for the same reason the groups below are
+          // sent: a turn that cannot see the questions already written
+          // re-proposes them, and the admin watches their own edits be
+          // overwritten by a near-duplicate.
+          example_questions: questionLines(),
           // What is TICKED, not only what was already saved. `grantsOriginal`
           // is the edit-mode baseline and is empty in create mode, so sending
           // it meant the conversation never saw the groups on screen — and
@@ -1087,12 +1606,14 @@
       conv = conv.concat([{ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') }]);
       conv = BuilderShell.trimHistory(conv);
       convEngine = body.engine || null;
-      convChips = (body.suggestions && body.suggestions.length) ? body.suggestions : [];
       applyPatch(body.patch || {});
     }).catch(function (err) {
       console.error('package drawer: turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = (err && err.message) || 'The assistant could not answer.';
+      /* The author's own doing, not a failure to report back at them — the
+         composer coming alive with their work in it says everything. */
+      if (err.kind === 'stopped') convErr = null;
       // Hand the message back — it was cleared optimistically and existed
       // nowhere the admin could retrieve it.
       if (text) {
@@ -1118,6 +1639,17 @@
       syncSubmitGate();
     }
     if (typeof patch.description === 'string' && !mine(els.desc)) els.desc.value = patch.description;
+    /* Proposed questions REPLACE the box rather than appending to it: a turn
+       answers with the whole set it thinks belongs (the server sanitizes the
+       count and the length — see `_sanitize_patch`), and appending would grow
+       the list past the cap every time the admin asked for another pass. The
+       admin still edits or deletes any line before Save, which is the review
+       step that makes a generated suggestion safe to ship. An empty array is
+       a real answer — "I cannot write one from these tables" — so it clears
+       the box rather than being ignored. */
+    if (Array.isArray(patch.example_questions) && !mine(els.questions)) {
+      els.questions.value = patch.example_questions.join('\n');
+    }
     if (Array.isArray(patch.tables)) {
       patch.tables.forEach(function (id) { st.tablesSelected.add(id); });
       renderTables();
@@ -1151,7 +1683,9 @@
           var box = row.querySelector('input[type="checkbox"]');
           if (box && !box.checked) { box.checked = true; ticked += 1; }
         });
-        if (ticked && els.access && !els.access.open) els.access.open = true;
+        // Nothing to open any more — but the summary is the only place an
+        // admin who never opens the modal will see what the turn just granted.
+        if (ticked) syncAccessSummary();
       });
     }
   }
@@ -1172,12 +1706,29 @@
       pkgId: opts.pkgId || null,
       chipHost: opts.chipHost || null,
       onCreated: opts.onCreated || function () {},
+      /* Host hook: open the Add-data wizard over this builder and call back
+         with what it registered. Absent on the compact /admin/tables drawer,
+         which navigates instead — see leaveToConnect(). */
+      openConnectWizard: opts.openConnectWizard || null,
       onSaved: opts.onSaved || function () {},
       slugTouched: mode === 'edit',
       groupsLoaded: false,
       grantsLoaded: false,
+      // Set once the admin clicks through the "not shared with anyone"
+      // warning (see submit()), so re-submitting after it doesn't ask twice.
+      skipShareWarning: false,
       grantsOriginal: new Map(),
       registry: [],
+      // The instance's source connections, already on the wire for the
+      // project headings (see hydrateTables). Kept because "how many sources
+      // exist" is the difference between "register the table you want" and
+      // "nothing can go in a package yet", and the panel has to say which.
+      connections: [],
+      // Restored on the way back from connecting a source; applied once the
+      // registry lands, since the tick-what-is-new diff needs it.
+      pendingDraft: mode === 'create' ? readDraft() : null,
+      // What to say about that return trip, rendered above the table list.
+      returnNote: '',
       tablesOriginal: new Set(),
       tablesSelected: new Set(),
       restoreFocus: document.activeElement,
@@ -1186,7 +1737,7 @@
     els.root.classList.toggle('ds-drawer--builder', st.builder);
     // Reset either way: a transcript from a previous open must not be sitting
     // there when the drawer is next used, in either size.
-    conv = []; convBusy = false; convErr = null; convDraft = ''; convChips = []; convEngine = null;
+    conv = []; convBusy = false; convErr = null; convDraft = ''; convEngine = null;
     if (st.builder) {
       enterBuilderLayout();
       renderConv();
@@ -1200,7 +1751,13 @@
     els.desc.value = '';
     els.status.value = 'prod';
     els.category.value = '';
-    els.access.open = false;
+    /* The one field the reset forgot. Every other value here is cleared per
+       open, so the previous package's suggested questions survived into the
+       next CREATE and were POSTed with it — an admin who edited Revenue and
+       then made a new package shipped Revenue's questions on it, silently, and
+       the landing then offered them against data they were not written for.
+       Edit mode overwrites this from the API in `hydratePackage`. */
+    els.questions.value = '';
     els.groups.innerHTML = '';
     els.err.hidden = true;
     syncSubmitGate();
@@ -1231,18 +1788,17 @@
     }
     els.body.scrollTop = 0;
     // The picker's own state belongs to the drawer session, not the page: a
-    // second open must not inherit the last search or a left-open modal.
-    pickerQuery = '';
+    // second open must not inherit a left-open modal. (The search and filters
+    // live in the bar, which is rebuilt per open.)
     pickerOpen = false;
     if (els.picker) els.picker.innerHTML = '';
     els.tables.innerHTML = '<p class="ds-drawer__hint">Loading…</p>';
     if (mode === 'edit') {
       hydratePackage(opts.pkgId);
       hydrateTables(opts.pkgId);
-      // Sharing is part of the edit form: open the disclose so the current
-      // grants are visible without a click, and hydrate rows + grants (the
-      // paint runs when the LATER of the two fetches lands).
-      els.access.open = true;
+      // Sharing is part of the edit form: fetch the rows and grants up front
+      // so the summary states the current access without a click (the paint
+      // runs when the LATER of the two fetches lands).
       hydrateGroups();
       hydrateGrants(opts.pkgId);
     } else {
@@ -1265,6 +1821,9 @@
       els.desc.value = pkg.description || '';
       els.status.value = pkg.status || 'prod';
       els.category.value = pkg.category || '';
+      // The API answers with `example_questions: []` for a package that has
+      // none (see `_serialize`), so this is empty rather than "undefined".
+      els.questions.value = (pkg.example_questions || []).join('\n');
       els.submit.disabled = false;
     }).catch(function (e) {
       fail('Could not load the package: ' + e.message);
@@ -1275,18 +1834,26 @@
      collide with a builder page underneath. */
   function bindConversation(root) {
     root.addEventListener('click', function (e) {
-      /* The shell's back button is this drawer's close. Nothing is lost by
-         leaving — the package does not exist until Create, and there is no
-         draft store here to preserve — so it does not confirm. */
+      /* The shell's back button is this drawer's close, and it still does
+         not confirm. There IS a draft store now (see DRAFT_KEY), but it is
+         deliberately not consulted here: parking a draft is for a detour the
+         builder sent you on, while Back is the admin saying they are done
+         with this package. Restoring one over an explicit Cancel is how a
+         builder starts arguing with the person using it. */
       if (e.target.closest('[data-ag-back]')) {
         // On a page there is nothing to close — leaving means navigating.
         if (st && st.backHref) window.location.href = st.backHref;
         else close();
         return;
       }
-      var t = e.target.closest('[data-ag-send],[data-ag-chip]');
+      var t = e.target.closest('[data-ag-send],[data-ag-stop],[data-ag-chip]');
       if (!t) return;
-      if (t.hasAttribute('data-ag-chip')) { sendTurn(t.getAttribute('data-ag-chip')); return; }
+      if (t.hasAttribute('data-ag-stop')) { BuilderShell.abortTurn(); return; }
+      if (t.hasAttribute('data-ag-chip')) {
+        /* Pre-fills, never sends — same as every other builder. */
+        convDraft = BuilderShell.prefillComposer(root, 'create', t.getAttribute('data-ag-chip'));
+        return;
+      }
       var box = root.querySelector('[data-ag-comp]');
       var text = box ? box.value.trim() : '';
       if (text) sendTurn(text);
@@ -1322,6 +1889,38 @@
     els.submit.disabled = false;
   }
 
+  /* The suggestion textarea as the API's array of strings.
+     Blank lines are how people separate thoughts, so they are dropped rather
+     than sent as empty questions — an empty string would reach the landing
+     page as a row with no words in it. The two caps are the server's own
+     (`EXAMPLE_QUESTIONS_MAX_COUNT` / `EXAMPLE_QUESTION_MAX_CHARS` in
+     app/api/data_packages.py) and are checked here as well so a long paste
+     comes back as a sentence instead of a 422 the admin has to decode.
+     Restated rather than imported — this file cannot read Python — so
+     `tests/test_package_builder_example_questions.py` asserts the two numbers
+     against the endpoint's own constants. */
+  var QUESTIONS_MAX = 12;
+  var QUESTION_CHARS = 200;
+
+  function questionLines() {
+    return (els.questions.value || '').split('\n').map(function (q) {
+      return q.trim();
+    }).filter(function (q) { return !!q; });
+  }
+
+  function questionsProblem(list) {
+    if (list.length > QUESTIONS_MAX) {
+      return 'Up to ' + QUESTIONS_MAX + ' suggested questions — this has ' + list.length + '.';
+    }
+    var long = list.filter(function (q) { return q.length > QUESTION_CHARS; });
+    if (long.length) {
+      return long.length === 1
+        ? 'One question is longer than ' + QUESTION_CHARS + ' characters — shorten it, or move the detail into the description.'
+        : long.length + ' questions are longer than ' + QUESTION_CHARS + ' characters.';
+    }
+    return null;
+  }
+
   /* ── Who gets it ──────────────────────────────────────────────────────
      Groups are lazy — most packages are created and shared later from the
      package's own page or a group's Access tab, and this is a request the
@@ -1340,6 +1939,7 @@
           + '<a href="/admin/groups">Access</a>, then share this from the package’s page.</p>';
         return;
       }
+      window.setTimeout(syncAccessCount, 0);
       els.groups.innerHTML = groups.map(function (g) {
         var gid = String(g.id || g.name || '');
         var gname = String(g.name || gid);
@@ -1447,6 +2047,13 @@
       els.slug.focus({ preventScroll: true });
       return;
     }
+    var questions = questionLines();
+    var badQuestions = questionsProblem(questions);
+    if (badQuestions) {
+      fail(badQuestions);
+      els.questions.focus({ preventScroll: true });
+      return;
+    }
 
     if (st && st.mode === 'edit') {
       els.submit.disabled = true;
@@ -1463,6 +2070,11 @@
           description: els.desc.value.trim() || null,
           status: els.status.value || 'prod',
           category: els.category.value.trim(),
+          // ALWAYS sent in edit mode, `[]` included: the repo writes any
+          // non-None value, so an emptied box has to send the empty list or
+          // there would be no way to take a suggestion back off the landing
+          // page once it was written.
+          example_questions: questions,
         }),
       }).then(function (saved) {
         // Membership diff, after the metadata write. Both directions are
@@ -1533,9 +2145,38 @@
       return;
     }
 
+    var grants = chosenGrants();
+    // A package with no grant is invisible everywhere an analyst (or an
+    // admin browsing as one, on /library) would look — /admin/data-packages
+    // and the package's own page still show it, but "created it, went to
+    // look, it's gone" is exactly the confusing, embarrassing report this
+    // heads-up exists to prevent. One click either way; `skipShareWarning`
+    // remembers a "create anyway" so re-submitting after it doesn't ask
+    // twice.
+    if (!grants.length && !(st && st.skipShareWarning)) {
+      var warnOpts = {
+        title: 'Not shared with anyone yet',
+        message: '“' + name + '” won’t appear in any analyst’s Library until it’s ' +
+          'granted to a group. Add one under Access, or create it now and share it later from the ' +
+          'package’s own page.',
+        confirmText: 'Create without sharing',
+        cancelText: 'Go back',
+        danger: false,
+      };
+      var ask = (typeof window.confirmModal === 'function')
+        ? window.confirmModal(warnOpts)
+        // Degrade rather than trap the admin on a page without modal.js.
+        : Promise.resolve(window.confirm(warnOpts.title + '\n\n' + warnOpts.message));
+      ask.then(function (ok) {
+        if (!ok) return;
+        if (st) st.skipShareWarning = true;
+        submit();
+      });
+      return;
+    }
+
     els.submit.disabled = true;
     els.submit.textContent = 'Creating…';
-    var grants = chosenGrants();
     // Snapshot both collected sets before the POST, for the same reason the
     // group picks are snapshotted: `st` belongs to the open drawer, and the
     // writes below happen after it has been told to close.
@@ -1549,6 +2190,10 @@
         description: els.desc.value.trim() || null,
         status: els.status.value || 'prod',
         category: els.category.value.trim() || null,
+        // `null` rather than `[]` on create, so a package nobody wrote
+        // questions for keeps the column NULL exactly as before this field
+        // existed. Both read back as "none"; this one does not rewrite rows.
+        example_questions: questions.length ? questions : null,
       }),
     }).then(function (created) {
       // The create endpoint answers with `{id}` and nothing else, so the
@@ -1584,6 +2229,10 @@
         Promise.allSettled(grantCalls),
         Promise.allSettled(tableCalls),
       ]).then(function (settled) {
+        // The package exists from here on, whatever the grant/table calls
+        // did. A draft that outlived its own create would offer to build a
+        // duplicate on the next visit.
+        discardDraft();
         function rejected(r) { return r.status === 'rejected'; }
         var failures = settled[0].filter(rejected).length;
         var tableFailures = settled[1].filter(rejected).length;

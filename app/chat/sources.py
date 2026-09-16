@@ -54,8 +54,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional
+from typing import Any
 
 #: The fenced block the workspace prompt asks for. Tolerant on purpose — a
 #: model writing ```` ```sources ```` with trailing spaces, or with the CRLF a
@@ -83,13 +84,85 @@ _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 #: One claim per line: `kind: ref`. Anything else in the block is ignored
 #: rather than treated as an error — a stray blank line or a comment must not
 #: cost the reader the whole block.
-_CLAIM_RE = re.compile(r"^\s*(table|metric|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE)
+#:
+#: The optional leading group tolerates a markdown list marker in front of the
+#: kind word (`- table: mrr`, `2. document: x.pdf`) — a model asked for "one
+#: claim per line" routinely reaches for a bullet or a numbered list instead
+#: of the bare form the prompt shows, and the more lines the block has (a
+#: multi-document run naming five files) the more likely that habit is. Before
+#: this every line in such a block silently failed to match, so a real block
+#: with real claims parsed as `declared=True, claims=[]` — on the wire and in
+#: the UI, indistinguishable from an answer that named nothing at all (#2495).
+_CLAIM_RE = re.compile(
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
+)
 
 #: Claim kinds that name something the agent should have touched, and can
 #: therefore be checked. `assumption` is free text about the analyst's own
 #: choices — there is nothing to check it against, and pretending otherwise
 #: would render every honest assumption as "unverified".
-VERIFIABLE_KINDS = frozenset({"table", "metric"})
+#:
+#: ``document`` joined the two SQL-shaped kinds because the vocabulary having
+#: no word for a file is what pushed citations into ``assumption:``. An answer
+#: built on the fact graph rests on neither a table nor a metric, so its only
+#: legal slot was the one kind nothing checks: observed in the wild as five
+#: ``assumption:`` lines carrying PDF filenames and engagement ids, each
+#: badged "origin not stated" (no origin in :data:`ASSUMPTION_ORIGINS` means
+#: "a source document"), under a row reading "Sources — none declared" —
+#: true by this module's own definition and absurd above five named files.
+#: The last of those lines said it outright: *"No SQL tables queried — this
+#: answer is sourced entirely from the document fact graph"*, a model
+#: reporting a schema mismatch through the only channel it had.
+#:
+#: ``glossary`` joined for the same reason one kind later (#2258): a governed
+#: business term the answer leaned on had no word either, so its only legal
+#: slot was ``assumption: … | origin: definition`` — a citation filed as a
+#: caveat about method, which is precisely what the prompt warns against on
+#: the line above it. A term is evidence.
+#:
+#: Its read tier is its OWN, and the difference matters downstream rather
+#: than here: ``GET /api/glossary*`` serves any authenticated caller with no
+#: per-resource narrowing (business vocabulary, not data), while ``GET
+#: /api/metrics`` drops every metric bound to a table outside the caller's
+#: stack. Nothing in this module reads either registry — verification is
+#: containment over the turn's own tool calls — so the verdict is outside
+#: that split by construction, and the client is where it has to be honoured
+#: (a glossary chip opens the glossary tab, never the filtered metrics one;
+#: see ``_claimHref`` in ``chat.js``).
+VERIFIABLE_KINDS = frozenset({"table", "metric", "glossary", "document"})
+
+#: Floor on a needle this module DERIVES from a claim (a document's basename,
+#: its extensionless stem) rather than one the answer wrote. Peeling is meant
+#: as latitude for a citation spelled differently from the tool output — not
+#: as a rubber stamp, and below a few characters it becomes one: `document:
+#: docs/` peels to a basename of ``""``, which is a substring of every
+#: haystack ever built, and `document: a.pdf` peels to ``"a"``, which is a
+#: substring of essentially any serialized tool call. Both verified against
+#: turns that touched nothing.
+#:
+#: That is the one direction this module must not err in. Accepting too much
+#: is elsewhere the safe failure (see :func:`_tool_call_haystack`) precisely
+#: because a false "verified" costs the reader nothing they did not already
+#: have — but a needle that matches everything is not leniency, it is the
+#: badge asserting a check that never happened. The ref the answer actually
+#: wrote is still matched in full at any length; only the guesses have a
+#: floor. Four characters: shorter than that and a filename fragment is
+#: likelier to appear inside unrelated JSON than to be the document's name.
+_MIN_DERIVED_NEEDLE = 4
+
+#: The separator a model puts between a document's name and its own gloss on
+#: it — ``document: Foo.pptx — 4-week assessment, week 1``. The prompt asks
+#: for the filename alone and this is not that, but the WHOLE line arrives as
+#: the ref, so the citation matched nothing and the reader was told a real
+#: document was unverified for the sin of being described. The head is peeled
+#: like a directory prefix: same latitude, same floor, same direction of
+#: error. Spaces on both sides are required, so the hyphen inside `4-week` or
+#: `Week-2-Deliverable.pdf` is not a separator; a pipe is not one either,
+#: because `Q3 | Q4 review.pdf` is a filename this parser already accepts.
+_DESCRIPTION_SEP_RE = re.compile(r"\s+[—–-]{1,2}\s+")
+
+#: Runs of anything that is not a letter or a digit, for :func:`_normalize`.
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
 #: Where an assumption came from — the closed vocabulary the workspace prompt
 #: asks for on an ``assumption:`` line's ``origin:`` segment. Closed on
@@ -164,7 +237,7 @@ _SEGMENT_RE = re.compile(
 )
 
 
-def normalize_origin(raw: Optional[str]) -> Optional[str]:
+def normalize_origin(raw: str | None) -> str | None:
     """One of :data:`ASSUMPTION_ORIGINS`, or ``None`` for anything else."""
     if not raw:
         return None
@@ -172,7 +245,7 @@ def normalize_origin(raw: Optional[str]) -> Optional[str]:
     return _ORIGIN_ALIASES.get(key)
 
 
-def _split_assumption(ref: str) -> tuple[str, Optional[str], Optional[str]]:
+def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:
     """``(statement, origin, why)`` out of one assumption line's body.
 
     The statement is everything up to the first ``|`` segment that carries
@@ -200,15 +273,15 @@ def _split_assumption(ref: str) -> tuple[str, Optional[str], Optional[str]]:
 
 @dataclass(frozen=True)
 class SourceClaim:
-    kind: str  # "table" | "metric" | "assumption"
+    kind: str  # "table" | "metric" | "glossary" | "document" | "assumption"
     ref: str
     #: None for kinds that carry nothing to check (see VERIFIABLE_KINDS).
-    verified: Optional[bool] = None
+    verified: bool | None = None
     #: ``assumption`` only: one of ASSUMPTION_ORIGINS, or None when the line
     #: did not say (or said something outside the vocabulary).
-    origin: Optional[str] = None
+    origin: str | None = None
     #: ``assumption`` only: the one-sentence rationale, or None.
-    why: Optional[str] = None
+    why: str | None = None
 
 
 @dataclass(frozen=True)
@@ -255,7 +328,7 @@ def _first_block_span(content: str, open_re: re.Pattern[str] = _OPEN_RE):
     return (m.start(), body_start, body_end, body_end + len(_CLOSE))
 
 
-def extract_block(content: str) -> Optional[str]:
+def extract_block(content: str) -> str | None:
     """The raw body of the first `sources` block, or None."""
     if not content:
         return None
@@ -353,7 +426,7 @@ def parse_claims(block_body: str) -> list[SourceClaim]:
     return out
 
 
-def _tool_call_haystack(tool_calls: Optional[Iterable[Any]]) -> str:
+def _tool_call_haystack(tool_calls: Iterable[Any] | None) -> str:
     """Everything the turn's tool calls said, as one lowercase string.
 
     Deliberately crude. The alternative — parsing SQL out of each call and
@@ -379,8 +452,88 @@ def _tool_call_haystack(tool_calls: Optional[Iterable[Any]]) -> str:
     return "\n".join(parts).lower()
 
 
-def verify(claims: list[SourceClaim], tool_calls: Optional[Iterable[Any]]) -> list[SourceClaim]:
+def _normalize(text: str) -> str:
+    """Lowercased, with every run of non-alphanumerics collapsed to one ``_``.
+
+    A filename reaches the model twice, spelled differently each time. The web
+    client REWRITES a dropped file's name before uploading it
+    (``safeUploadName`` in ``chat.js``: spaces and accents to underscores, a
+    stamp before the extension) because the server's filename rule is a
+    rejection, not a sanitizer — while the chat bubble, and therefore the
+    answer, keeps saying the name the user dropped. Matching
+    ``AI Opportunity Assessment.pptx`` against the stored
+    ``AI_Opportunity_Assessment-20260904T151500-1.pptx`` is not latitude
+    toward a sloppy citation; the rewrite between them is ours.
+
+    Collapsing rather than deleting keeps the separator that stops two words
+    running together into a third, and every needle built this way still goes
+    through :data:`_MIN_DERIVED_NEEDLE` — punctuation-insensitivity must not
+    hand back the rubber stamp the floor exists to refuse.
+    """
+    return _NON_ALNUM_RE.sub("_", text.lower())
+
+
+def _document_needles(ref: str) -> list[str]:
+    """Every spelling of ``ref`` we accept as naming the same document.
+
+    A document is cited by whatever the agent saw it called, and the tools do
+    not agree with each other on that: `fact_claims` names the file, a
+    collections listing carries a path in front of it, a distillate may drop
+    the extension, and the model may append a description of its own. So a
+    directory prefix, a trailing extension and a description tail are peeled
+    in turn — same latitude, and the same direction of error, as the metric
+    case. Peeling is order-dependent (head first, then basename, then its
+    stem) so ``collections/x/a.pdf — the roadmap`` reaches ``a``.
+
+    Every DERIVED needle goes through :data:`_MIN_DERIVED_NEEDLE`; the ref the
+    answer actually wrote is returned whatever its length.
+    """
+    cands = {ref}
+    head = _DESCRIPTION_SEP_RE.split(ref, 1)[0].strip()
+    if head:
+        cands.add(head)
+    # `list()` is load-bearing, not a stray cast PERF101 can drop: the loop
+    # body calls `cands.update(...)`, and iterating the set directly raises
+    # `RuntimeError: Set changed size during iteration` the first time a
+    # candidate needs peeling — every `document:` claim with a `/` or a `.`
+    # in it, found live while writing this fix (#2495). ruff's autofix cannot
+    # see that the body mutates the very thing it walks.
+    for cand in list(cands):  # noqa: PERF101
+        base = cand.rsplit("/", 1)[-1]
+        cands.update((base, base.rsplit(".", 1)[0]))
+    return [c for c in cands if c == ref or len(c) >= _MIN_DERIVED_NEEDLE]
+
+
+def verify(
+    claims: list[SourceClaim],
+    tool_calls: Iterable[Any] | None,
+    tool_results: Iterable[Any] | None = None,
+) -> list[SourceClaim]:
+    """Judge each checkable claim against the record of what the turn ran.
+
+    Two records, not one, and which claim gets which is the substance here.
+
+    A `table:` or a `metric:` names an INPUT — the agent wrote that name into
+    the SQL or the catalog lookup — so the arguments are the whole record, and
+    widening them would break the check: ``agnes catalog`` RETURNS every table
+    id the caller can see, which would verify any table an answer cared to
+    name off the back of one listing call.
+
+    A `document:` names an OUTPUT. No document tool takes a filename argument
+    (`fact_search` takes a query, `fact_claims` a subject id, a collections
+    listing nothing at all), so the file is named for the first time in the
+    tool's own result. Checked against arguments alone — which is what
+    shipped — a document cited by filename could not verify on any turn, at
+    any peeling: six correct citations under six amber badges, teaching the
+    reader that the badge means nothing. So the results reach this check too,
+    for `document:` alone, and only where the name could not be anywhere else.
+    """
     haystack = _tool_call_haystack(tool_calls)
+    # Built once, and only if something asks for it: a result is the whole of
+    # a tool's output (a query's rows, a fact dump), this runs on every
+    # assistant message of every history read, and a turn with no document
+    # claim never needs it.
+    document_haystack: tuple[str, str] | None = None
     out: list[SourceClaim] = []
     for c in claims:
         if c.kind not in VERIFIABLE_KINDS:
@@ -393,11 +546,35 @@ def verify(claims: list[SourceClaim], tool_calls: Optional[Iterable[Any]]) -> li
         needles = [ref]
         if c.kind == "metric" and "/" in ref:
             needles.append(ref.rsplit("/", 1)[-1])
-        out.append(SourceClaim(kind=c.kind, ref=c.ref, verified=any(n in haystack for n in needles)))
+        # A `glossary:` ref gets NO derived needle, deliberately — it is the
+        # one kind whose ref has no structure to peel. A metric id is a
+        # namespaced `family/name` and a document is a path, so their tails
+        # are the same identifier written shorter; a term is prose, where a
+        # slash or a dot is punctuation inside the name ("bookings/billings"
+        # is one term). Splitting it would not be latitude, it would invent a
+        # needle the answer never wrote and verify the citation against a
+        # turn that looked up something else.
+        hay = haystack
+        if c.kind == "document":
+            needles = _document_needles(ref)
+            if document_haystack is None:
+                widened = "\n".join(p for p in (haystack, _tool_call_haystack(tool_results)) if p)
+                document_haystack = (widened, _normalize(widened))
+            hay, normalized_hay = document_haystack
+            verified = any(n in hay for n in needles) or any(
+                len(n) >= _MIN_DERIVED_NEEDLE and n in normalized_hay for n in map(_normalize, needles)
+            )
+        else:
+            verified = any(n in hay for n in needles)
+        out.append(SourceClaim(kind=c.kind, ref=c.ref, verified=verified))
     return out
 
 
-def verdict(content: str, tool_calls: Optional[Iterable[Any]] = None) -> SourcesVerdict:
+def verdict(
+    content: str,
+    tool_calls: Iterable[Any] | None = None,
+    tool_results: Iterable[Any] | None = None,
+) -> SourcesVerdict:
     """The whole pass: parse the block, check what can be checked.
 
     An answer with no block yields `declared=False` and no claims — which the
@@ -407,4 +584,4 @@ def verdict(content: str, tool_calls: Optional[Iterable[Any]] = None) -> Sources
     body = extract_block(content)
     if body is None:
         return SourcesVerdict(declared=False)
-    return SourcesVerdict(declared=True, claims=verify(parse_claims(body), tool_calls))
+    return SourcesVerdict(declared=True, claims=verify(parse_claims(body), tool_calls, tool_results))

@@ -73,7 +73,19 @@ class UserGroupMembersRepository:
         return [r[0] for r in rows]
 
     def list_members_for_group(self, group_id: str) -> List[Dict[str, Any]]:
-        """All users in a group, joined with users table for display data."""
+        """All users in a group, joined with users table for display data.
+
+        No ``kind`` column here, unlike the Postgres sibling: it arrived in
+        PG-only Alembic ``0096`` and this ladder is frozen (A3). The reader
+        that wants it — ``src.service_accounts.is_person``, via
+        ``/api/admin/groups/reach`` — is written for that: it consults
+        ``kind`` when present and falls back to the email otherwise, which is
+        the right answer here because neither kind it looks for can exist on
+        this backend. A service account is PG-only by construction
+        (``create_service_account`` has no DuckDB implementation), and the
+        seeded system identities are matched by their ``@system.local``
+        addresses.
+        """
         rows = self.conn.execute(
             """SELECT u.id, u.email, u.name, u.active,
                       m.source, m.added_at, m.added_by
@@ -93,6 +105,48 @@ class UserGroupMembersRepository:
         ).fetchone()
         return row is not None
 
+    def move_all_members(self, from_group_id: str, to_group_id: str) -> int:
+        """Move every membership from one group to another, ``source`` intact.
+
+        The frozen DuckDB ladder's half of migration 0098's step 2. Keeping
+        ``source`` is what leaves the nightly sync owning the rows it owns
+        and an admin-added member admin-added. Idempotent on the target — a
+        user already in it is left alone. Returns rows moved.
+        """
+        self.conn.execute(
+            "INSERT OR IGNORE INTO user_group_members "
+            "(user_id, group_id, source, added_at, added_by) "
+            "SELECT user_id, ?, source, added_at, added_by "
+            "FROM user_group_members WHERE group_id = ?",
+            [to_group_id, from_group_id],
+        )
+        rows = self.conn.execute(
+            "DELETE FROM user_group_members WHERE group_id = ? RETURNING 1",
+            [from_group_id],
+        ).fetchall()
+        return len(rows)
+
+    def add_all_users(self, group_id: str, source: str, added_by: str) -> int:
+        """Put every existing user in ``group_id``. Returns rows written.
+
+        Only safe on a group that grants NOTHING. Its one caller
+        (``src.system_plugin_reconcile``) runs it immediately after moving
+        the seeded group's grants out, and only then — on a group that still
+        holds grants this hands every account those grants, which is a
+        widening rather than a backfill.
+        """
+        rows = self.conn.execute(
+            """INSERT INTO user_group_members (user_id, group_id, source, added_by)
+               SELECT u.id, ?, ?, ?
+               FROM users u
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM user_group_members m
+                   WHERE m.user_id = u.id AND m.group_id = ?)
+               RETURNING 1""",
+            [group_id, source, added_by, group_id],
+        ).fetchall()
+        return len(rows)
+
     def add_member(
         self,
         user_id: str,
@@ -105,7 +159,13 @@ class UserGroupMembersRepository:
         Re-adding an existing pair is a silent no-op — the source/added_by of
         the existing row stays. Use ``replace_google_sync_groups`` if you
         want google_sync rows to refresh wholesale.
+
+        Raises ``src.service_accounts.ServiceAccountAdminGroupForbidden``
+        when ``group_id`` is the system Admin group and ``user_id`` names a
+        ``kind='service'`` row (issue #1534) — see
+        :meth:`_refuse_if_service_account_targets_admin_group`.
         """
+        self._refuse_if_service_account_targets_admin_group(user_id, group_id)
         try:
             self.conn.execute(
                 """INSERT INTO user_group_members
@@ -115,6 +175,40 @@ class UserGroupMembersRepository:
             )
         except duckdb.ConstraintException:
             pass  # already a member; preserve original source
+
+    def _refuse_if_service_account_targets_admin_group(self, user_id: str, group_id: str) -> None:
+        """Guard 2 (issue #1534): a service account may never join the
+        system Admin group — its god-mode short-circuit
+        (``app/auth/access.py``) would make every scope/grant check on every
+        OTHER surface moot for it.
+
+        ONE shared choke point inside ``add_member`` itself rather than a
+        check duplicated at each of its ~8 call sites (admin UI/CLI/REST,
+        Google/Microsoft sync provisioning, the scheduler/bootstrap seeds).
+
+        DuckDB has no ``kind`` column at all (frozen post-A3 schema), so a
+        service account cannot exist on this backend in the first place
+        (``create_service_account`` is PG-only) — this check is provably a
+        no-op here: ``SELECT *`` never raises on a column that simply isn't
+        present in the row, so ``is_service_account`` always reads ``False``
+        and every call falls through unchanged. Kept identical in shape to
+        the Postgres sibling anyway (same guard, same call site) rather than
+        omitted, so the pair does not silently diverge in code even though
+        it is guaranteed to agree in behavior.
+        """
+        from src.db import SYSTEM_ADMIN_GROUP
+        from src.service_accounts import ServiceAccountAdminGroupForbidden, is_service_account
+
+        group_row = self.conn.execute("SELECT name FROM user_groups WHERE id = ?", [group_id]).fetchone()
+        if not group_row or group_row[0] != SYSTEM_ADMIN_GROUP:
+            return
+        result = self.conn.execute("SELECT * FROM users WHERE id = ?", [user_id])
+        row = result.fetchone()
+        if not row:
+            return
+        columns = [d[0] for d in self.conn.description]
+        if is_service_account(dict(zip(columns, row))):
+            raise ServiceAccountAdminGroupForbidden(user_id)
 
     def remove_member(
         self,

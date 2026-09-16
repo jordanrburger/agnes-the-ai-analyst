@@ -20,10 +20,200 @@ Highlights:
 - Cron-based auto-upgrade (pulls `:stable` image digest every 5 min)
 - Caddy TLS with corporate-CA or self-managed certs mounted from `/data/state/certs`; daily auto-rotation from a URL (`TLS_FULLCHAIN_URL`) with zero-downtime `SIGUSR1` reload
 - Uptime check + alert policy per VM (wire a notification channel to be paged)
+- Opt-in Datadog host agent (`enable_datadog`) — see [Host monitoring with Datadog](#host-monitoring-with-datadog) below
 - CI/CD in the private repo: PR → `terraform plan`, merge to main → `apply-dev` auto, `apply-prod` gated by reviewer
 - First-boot bootstrap via `POST /auth/bootstrap`
 
 Target onboarding time: **< 1 hour** per customer.
+
+### Sizing from the VM
+
+`app_mem_limit`, `scheduler_mem_limit` and `extraction_worker_mem_limit`
+(per-VM fields on `prod_instance` / `dev_instances[*]`) default to `"auto"`:
+the startup script derives every container memory ceiling AND the Postgres
+side-car's tuning from the VM's own `/proc/meminfo` + `nproc` on every boot,
+instead of a fixed literal baked in at `terraform plan` time that never
+matches a bigger or smaller `machine_type`. Re-derived on EVERY boot
+(idempotent), so a VM recreate never regresses to a laptop-sized default.
+
+| Setting | Formula |
+|---|---|
+| `app_mem_limit` | `clamp(RAM / 8, 4 GiB, 32 GiB)` |
+| `scheduler_mem_limit` | fixed `2 GiB` |
+| `extraction_worker_mem_limit` | `RAM × 0.6`, capped so app + worker + an 8 GiB headroom (Postgres + host) never exceeds the VM's actual RAM, floored at 4 GiB |
+| Postgres `shared_buffers` | `25% of RAM`, capped at `32 GiB` |
+| Postgres `effective_cache_size` | `60% of RAM` |
+| Postgres `work_mem` | `clamp(RAM / 512, 16 MiB, 256 MiB)` |
+| Postgres `maintenance_work_mem` | `min(RAM / 16, 4 GiB)` |
+| Postgres `max_wal_size` | fixed `8GB` |
+| Postgres `wal_compression` | fixed `on` |
+| Postgres `random_page_cost` | fixed `1.1` (every data disk is `pd-ssd`) |
+| Postgres `max_parallel_workers_per_gather` | `min(4, vCPU / 8)` |
+| Postgres `jit` | fixed `off` (measured slower on this app's visibility CTEs) |
+| Postgres `shm_size` (Docker's `/dev/shm`) | `2% of RAM`, floored at `256 MiB` |
+| Postgres `max_connections` | `max(100, 15 + 15 + extraction_worker_replicas × 16 + 40)` — see *Sizing an extraction instance* below |
+
+Set an explicit value (e.g. `app_mem_limit = "8g"`) to override `"auto"`
+outright — a hand-set value always wins, same precedence as every other
+per-VM field. **Live finding (TCRD-296):** a fixed 4 GiB `app_mem_limit` and
+Postgres' stock defaults (`shared_buffers` 128-160 MiB, `work_mem` 4 MiB,
+`effective_cache_size` 5 GiB) plus Docker's default 64 MiB `/dev/shm` on a
+64-vCPU / 251 GiB VM OOM-killed the app four times serving DuckDB queries and
+made every Postgres parallel worker fail with "could not resize shared
+memory segment" (~2850 times in 30 minutes), killing a facts extraction job.
+
+The derivation is startup-script logic — see `agnes_auto_app_mem_limit_gb` /
+`agnes_pg_shared_buffers_mb` / etc. in `infra/modules/customer-instance/
+startup-script.sh.tpl` (unit-tested in `tests/test_startup_vm_sizing.py`) —
+so it applies to a Terraform-provisioned VM only; the plain `docker compose`
+path in the next section documents the equivalent manual step for a
+self-hosted install. See *Sizing the Postgres side-car* below for the
+`ALTER SYSTEM` precedence caveat and how new sizing reaches an EXISTING VM
+(a recreate, not a live retune).
+
+#### Sizing an extraction instance
+
+`extraction_worker_replicas` (per-VM field on `prod_instance` /
+`dev_instances[*]`, default `1`) runs more than one `extraction-worker`
+compose replica (`docker compose up -d --scale extraction-worker=N`) — the
+knob for pushing facts-extraction throughput past what a single container's
+`extraction.concurrency` lane count can do. **Live finding (TCRD-296 gap
+#76):** an operator ran six replicas by hand on a 64-vCPU / 252 GiB VM to
+keep up with a backlog. Nothing in Terraform remembered that scale — the
+next recreate silently dropped it back to one — and six replicas each sizing
+a Postgres connection pool from the SAME per-process runtime hint
+(`src/db_pg.py::_extraction_worker_pool_size_hint`, designed for exactly ONE
+replica) exhausted the side-car's stock 100-connection cap ("FATAL: sorry,
+too many clients already"), worked around by hand with `AGNES_PG_POOL_SIZE`/
+`AGNES_PG_MAX_OVERFLOW` in `.env` (which — set there — also shrank the
+`app`/`scheduler` pools, not just the worker's) and a manual `ALTER SYSTEM
+SET max_connections`.
+
+Raising `extraction_worker_replicas` now handles all three pieces from the
+module, together:
+
+1. **The scale itself** is threaded through every `docker compose up` that
+   could otherwise recreate the stack — the boot sequence's tolerant
+   extraction-worker bring-up AND the recurring `agnes-auto-upgrade` tick's
+   drift-gated recreate — from the ONE `AGNES_EXTRACTION_WORKER_REPLICAS`
+   value written into `.env`, so a routine recreate can never silently
+   collapse it back to one container.
+2. **`max_connections`** grows with it: `max(100, 15 + 15 + replicas × 16 +
+   40)` — 15 each for `app`/`scheduler` (their own unchanged
+   `pool_size(5) + max_overflow(10)` defaults from `src/db_pg.py`), 16 per
+   extraction-worker replica (a conservative constant, not derived from
+   `extraction.concurrency` — see point 3), 40 headroom for manual
+   `psql`/monitoring connections. At the default of 1 replica this clamps to
+   Postgres' OWN stock default (100), so nothing changes for an instance
+   that never touches the field.
+3. **The extraction-worker's own pool** is pinned explicitly — only when
+   `extraction_worker_replicas > 1` — to `AGNES_PG_POOL_SIZE=8` /
+   `AGNES_PG_MAX_OVERFLOW=8` (the same conservative constant `max_connections`
+   reserved room for: 2x the default per-process hint's own sizing for ONE
+   replica, `extraction.concurrency`(1) + `extraction.facts.concurrency`(3) =
+   4 lanes). This override reaches ONLY the `extraction-worker` compose
+   service (an additive `environment:` merge, the same mechanism the
+   OpenBLAS thread-count pins use) — `app` and `scheduler` are never touched
+   and keep sizing their own pools from `src/db_pg.py`'s plain defaults.
+
+Worked example, the live 6-replica / 252 GiB VM: `max_connections = 15 + 15
++ 6 × 16 + 40 = 166`; each replica gets `AGNES_PG_POOL_SIZE=8` +
+`AGNES_PG_MAX_OVERFLOW=8` (16 connections), for a worst-case total of `6 ×
+16 = 96` — comfortably inside the 166 the side-car now allows.
+
+If your own `extraction.concurrency` / `extraction.facts.concurrency`
+(`instance.yaml`, runtime-editable — see *Scaling the extraction lane*
+below) push a single replica's ACTUAL pool usage past 16 connections, raise
+`AGNES_PG_POOL_SIZE`/`AGNES_PG_MAX_OVERFLOW` and `max_connections` by hand to
+match (`ALTER SYSTEM SET max_connections = ...; SELECT pg_reload_conf();` —
+`max_connections` additionally needs a full Postgres restart, not just a
+reload) — the module's constant is a safe default for the common case, not a
+hard ceiling.
+
+### Host monitoring with Datadog
+
+Off by default. `enable_datadog = true` makes the module install a pinned
+Datadog Agent as a **host package** on every VM in the call and render its check
+configs on every boot.
+
+**Before enabling**, create one Secret Manager secret holding a Datadog API key
+for the agent, and pass its NAME (not its value):
+
+```hcl
+enable_datadog         = true
+datadog_api_key_secret = "<customer>-datadog-agent-api-key"
+datadog_site           = "datadoghq.com"   # must match the key's org
+datadog_extra_tags     = ["repo:<your-infra-repo>"]
+extra_labels           = { env = var.gcp_project_id }
+```
+
+The module grants the VM service account `secretAccessor` on exactly that
+secret. The key is fetched at boot and written only into
+`/etc/datadog-agent/datadog.yaml` (`root:dd-agent`, `0640`) — it never enters
+`/opt/agnes/.env`, a command line, or Terraform state. Rotate it with
+`gcloud secrets versions add` followed by a reboot of the VM.
+
+What runs on the host:
+
+| Check | What it answers |
+|---|---|
+| core (cpu, memory, load, uptime, io, network) | host parameters |
+| `disk` | `/` and `/data` usage + inodes; a read-only `/data` remount surfaces as a failed RW check |
+| `docker` + `container` | daemon up, containers running, per-compose-service uptime/cpu/memory/OOM |
+| `systemd` | failed units, incl. the daily backup oneshot named by unit |
+| `directory` | heartbeat ages: state applier, auto-upgrade tick, newest completed backup, watchdog signature markers |
+| `http_check` | `/readyz` (status code), `/api/health` (body — that endpoint is always 200), and the port-80 ACME redirect |
+| `tls` | certificate expiry for the domain and any alias |
+| `postgres` | both side-cars, via Autodiscovery on the `postgres` image: liveness, connection headroom, database size, XID wraparound |
+
+Three things to know:
+
+- **`dd-agent` joins the `docker` group**, which is root-equivalent on this
+  host — the same posture the module already accepts for `agnes-applier`. The
+  rendered `datadog.yaml` turns off everything that could make that membership
+  remotely reachable: remote configuration, APM, DogStatsD,
+  process/container/discovery collection, runtime security, compliance, SBOM,
+  image and lifecycle collection, and both inventory uploads. IPC binds to
+  loopback and container env vars never become tags.
+- **Container logs go to Datadog too, by default.** `container_logs_destination`
+  resolves to `datadog` whenever `enable_datadog` is on, which turns on log
+  collection in that same `datadog.yaml` and stops the Cloud Logging pipeline.
+  That is egress, not privilege — the agent could already read the logs through
+  the docker socket — but it is the setting that sends them off the host, so
+  read [`datadog-logging.md`](datadog-logging.md) before enabling either.
+- **It reaches a running VM only through a recreate.** The agent is installed by
+  the startup script, and `metadata_startup_script` is in `ignore_changes`, so
+  enabling this on a live fleet produces the IAM binding and the labels with no
+  agent and no diff to show for it. Recreate the instance:
+  `terraform apply -replace='module.<name>.google_compute_instance.vm["<vm>"]'`
+  (~5-10 min of downtime; `/data` and the static IP survive).
+- **No thresholds live on the VM.** The checks report; monitors, dashboards and
+  notification targets belong in the caller's own Datadog Terraform. The
+  catalogue this design assumes — which signals are paging and which are
+  dashboard-only — is in
+  [`superpowers/specs/2026-09-03-datadog-host-monitoring-design.md`](superpowers/specs/2026-09-03-datadog-host-monitoring-design.md).
+- **The `agnes-applier` uid is reserved before the agent installs.** The
+  Datadog apt package creates its own `dd-agent` system user, and on a fresh
+  image `useradd --system` allocates the next free system uid — the same uid
+  `agnes-applier` needs pinned so it can read `/data/state/instance.yaml`
+  (#1217). The startup script now reserves `agnes-applier`'s uid as its very
+  first action, before Docker or Datadog install, and Datadog's own
+  `dd-agent` user is additionally pre-created at a fixed uid as a second,
+  order-independent guard — so enabling this on a fresh VM cannot strand the
+  applier on an unpinned uid the way it could before. See the "Reserve the
+  state-applier's pinned uid" block in `startup-script.sh.tpl` and
+  [`docs/postgres-cutover-runbook.md`](postgres-cutover-runbook.md) for the
+  degraded-mode fallback if the uid is ever unavailable for some other
+  reason.
+
+The Postgres side-car check needs a monitoring role inside each container. A
+root-owned timer (`agnes-datadog-pg-role.timer`, every 15 min) creates a
+`datadog` role with `pg_monitor`, renders the check config with its password,
+and re-converges after a side-car volume is recreated. Verify a VM with
+`sudo datadog-agent status`. The check attributes its series to the side-car's
+container IP rather than the VM host, so the module renders `env:` and the
+VM's tag list into the check's instance tags — scope Postgres monitors by
+`env` and `compose_service`, never by `host`.
 
 ## 2. Docker Compose — OSS self-host
 
@@ -115,6 +305,57 @@ For running Agnes on your own VM / bare metal without Terraform. You're responsi
    don't set `POSTGRES_PASSWORD` — app-state runs on single-file DuckDB, as every
    instance did before A1. Not recommended for a new install (see
    [postgres-cutover-runbook.md](postgres-cutover-runbook.md) for why).
+
+### Sizing the Postgres side-car
+
+On a Terraform-provisioned VM (customer-instance module), the startup script
+derives Postgres tuning and container memory ceilings from the VM's own
+`/proc/meminfo` + `nproc` on every boot — see *Sizing from the VM* below.
+That derivation lives in the startup script, not in the compose files
+themselves, so a self-provisioned host following the steps above does not
+get it automatically: `docker-compose.postgres-host-mount.yml`'s
+`shared_buffers` / `effective_cache_size` / `work_mem` /
+`maintenance_work_mem` / `max_parallel_workers_per_gather` / `shm_size` all
+fall back to small, laptop-sized literals (`AGNES_PG_SHARED_BUFFERS:-256MB`
+and friends) when the `AGNES_PG_*` env vars are unset. Export them yourself
+in `.env` for a self-hosted install on real hardware, e.g.:
+
+```bash
+cat >> .env <<EOF
+AGNES_PG_SHARED_BUFFERS=8192MB
+AGNES_PG_EFFECTIVE_CACHE_SIZE=19660MB
+AGNES_PG_WORK_MEM=64MB
+AGNES_PG_MAINTENANCE_WORK_MEM=2048MB
+AGNES_PG_MAX_PARALLEL_WORKERS_PER_GATHER=1
+AGNES_PG_SHM_SIZE=655m
+AGNES_PG_MAX_CONNECTIONS=100
+EOF
+```
+
+Running more than one `extraction-worker` container by hand (`docker compose
+up -d --scale extraction-worker=N`)? Raise `AGNES_PG_MAX_CONNECTIONS`
+accordingly and pin `AGNES_PG_POOL_SIZE`/`AGNES_PG_MAX_OVERFLOW` on that
+service specifically (not via a top-level `.env` line, which would also
+shrink `app`/`scheduler`'s pools) — see *Sizing an extraction instance*
+above for the formula the Terraform module applies automatically.
+
+**`ALTER SYSTEM` wins over these flags.** An admin who ran `ALTER SYSTEM SET
+work_mem = '...'` (or any other tuning GUC) by hand on a running instance has
+a `postgresql.auto.conf` in the data directory that Postgres reads AFTER the
+`-c` command-line flags this overlay passes — the config-file value always
+loses that precedence fight. Clear a hand-set override with `ALTER SYSTEM
+RESET work_mem;` (or `RESET ALL;` to clear every hand-set GUC at once)
+followed by `SELECT pg_reload_conf();`, or delete the specific `SET` line
+from `postgresql.auto.conf` inside the container and reload/restart. Applies
+identically to a self-hosted install and a Terraform VM.
+
+**Existing instances only pick up new sizing at the next recreate or
+`compose up`** — nothing here retunes a running `postgres` container
+in-place. On a customer-instance VM, trigger it the same way as any other
+startup-script change: `terraform apply -replace='module.agnes.google_compute_
+instance.vm["<vm-name>"]'` (see `docs/RELEASING.md` → *Replacing a VM after a
+startup-script change*). On a self-hosted install, `docker compose up -d
+--force-recreate postgres` after updating `.env`.
 
 4. Bootstrap your admin password via `POST /auth/bootstrap`:
 
@@ -248,18 +489,32 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   string, and reflecting it into the HTML of a page served by the *legacy*
   origin — one browsers still hold cookies for — would be a markup-injection
   vector.
-- **Everything else** — the CLI, MCP clients, `agnes pull` — gets a **308**
-  (permanent, method- and body-preserving; a 301 would turn a `POST` into a
-  `GET` with the body dropped, breaking `agnes push` and MCP JSON-RPC).
+- **The MCP connector surface** (`/api/mcp/http`, `/api/mcp/sse`,
+  `/api/mcp/messages/*`, the `/.well-known/oauth-*` and
+  `/.well-known/openid-configuration` discovery documents) is served here
+  directly instead of redirected. A cross-host redirect silently drops the
+  client's `Authorization` header (Fetch standard, whatwg/fetch#1544), and
+  some MCP SDKs refuse to follow a cross-origin redirect at all, so the 308
+  that works for every other API call would just break the connector. Only
+  the OAuth *browser* leg (`/api/mcp/http/authorize`) still 308s to `DOMAIN`:
+  login, the session cookie and the consent form's same-origin check all live
+  on the canonical host only, so a *new* sign-in hands the browser to `DOMAIN`
+  for login and consent and the flow completes from there. The authorization *server*
+  itself — issuer, token endpoint, every URL inside the discovery documents —
+  stays canonical on both hostnames; only the *resource* identifier follows
+  whichever hostname the client dialled.
+- **Everything else** — other API clients, the CLI, `agnes pull` — gets a
+  **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
+  into a `GET` with the body dropped, breaking `agnes push`).
 
   Be clear about what that buys, though: the `agnes` CLI does **not** follow
   redirects (`cli/client.py` builds its `httpx.Client` without
   `follow_redirects`, and the parquet download path refuses them outright), and
   even a client that did would have `Authorization` stripped on a cross-host
   hop. So for the CLI the alias converts a TLS-handshake failure into a legible
-  HTTP error — an improvement, but not transparent operation. **Repoint CLI and
-  connector configs at `DOMAIN`;** the alias buys time to notice, not a reprieve
-  from the work.
+  HTTP error — an improvement, but not transparent operation. **Repoint CLI
+  configs at `DOMAIN`;** the alias buys time to notice, not a reprieve from the
+  work.
 
 ```
 DOMAIN=agnes.new.example.com
@@ -277,11 +532,12 @@ as a single malformed address), which is why this is a separate knob.
 
 The redirect is a **308**, not a 301, so `POST`/`PUT`/`PATCH` keep their method
 and body — clients re-issue a 301 as a `GET` with the body dropped, which would
-break `agnes push` and MCP JSON-RPC, the two things this knob exists to carry
-through a cutover. What a redirect cannot fix: clients strip `Authorization`
-when following one to a different host, so API callers still have to be
-repointed at the new hostname. Treat the alias as a browser-grade safety net
-that buys you time, not a transparent API proxy.
+break `agnes push`, one of the things the "everything else" branch exists to
+carry through a cutover. What a redirect cannot fix: clients strip `Authorization`
+when following one to a different host, so those API callers still have to be
+repointed at the new hostname. Treat that branch as a browser-grade safety net
+that buys you time, not a transparent API proxy — the MCP connector surface
+above is the one exception, served directly rather than redirected.
 
 `DOMAIN_ALIAS` must differ from `DOMAIN`. Setting them equal gives Caddy two
 site blocks with the same address, which it refuses to parse — taking the
@@ -294,17 +550,48 @@ even when `CADDY_TLS` points the primary site elsewhere. On a **corporate-PKI
 deployment** (certs on disk, no public ACME reachability) put both names on
 one SAN cert instead of setting `DOMAIN_ALIAS`.
 
-Three things do **not** follow `DOMAIN` and must be changed in the same pass:
+Three things behave differently after a `DOMAIN` change and are worth checking
+in the same pass — the first two must be changed immediately, the third keeps
+working on its own but is worth tracking:
 
-- **`SERVER_URL`** (and `PUBLIC_URL` / `server.public_url` in
-  `instance.yaml`, if set) — pins the public origin used for OAuth redirects,
-  magic links, the MCP issuer, and the sandbox's `AGNES_SERVER`. A stale value
-  leaves the MCP consent POST failing its same-origin check.
+- **The two MCP origin pins — `AGNES_BASE_URL` (takes precedence when set)
+  and `SERVER_URL`** — fix the public origin used for the MCP issuer, the
+  consent form's same-origin check, magic links and the sandbox's
+  `AGNES_SERVER`, and they are what activates the alias-aware metadata above.
+  A stale value leaves the MCP consent POST failing its same-origin check and
+  defeats the alias passthrough: the app treats the pinned origin as the
+  canonical host, so a pin still naming the *old* host keeps the MCP issuer
+  there and turns the alias-aware metadata into a no-op. `SERVER_URL` is
+  **sticky across a reboot** — the startup script preserves an existing
+  `.env` value rather than regenerating it — so after a cutover confirm every
+  pin that is set already names the *new* host; only a VM recreate is
+  guaranteed to pick up a change made elsewhere. `PUBLIC_URL` /
+  `server.public_url` in `instance.yaml` are a *separate* setting for public
+  links (Slack deep links, the `/mcp-connect` snippets, data-app URLs); update
+  them too if set, but they do not stand in for the two pins above.
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
-- **Already-connected MCP clients** — the issuer changes, so existing
-  registrations stop validating and users reconnect once.
+- **Existing MCP connectors** configured with the *old* hostname keep working
+  through the passthrough above — nothing forces a reconnect. Repoint them at
+  `DOMAIN` anyway before the old DNS record is retired; the alias is a bridge,
+  not a permanent second name. Their tokens carry the old hostname as their
+  RFC 8707 resource, which the token check accepts only while `DOMAIN_ALIAS`
+  names it — retiring the alias makes those clients sign in once more (the
+  refresh is refused with `invalid_grant`, which is the re-authorize signal
+  every MCP client understands). One caveat: a client that already failed
+  between the cutover and the release that added this passthrough may need a
+  manual remove/re-add rather than just resuming on its next call — the MCP
+  TypeScript SDK (the engine behind Claude clients) caches discovery state
+  from its first attempt and does not re-validate `resource` against a fresh
+  fetch. The liveness signal for retiring the alias is the Caddy alias's own
+  access log (a site-scoped `log` directive, so `docker compose logs caddy |
+  grep '"host":"<old-domain>"'` isolates it): it goes quiet once every
+  connector has moved. The `resource` column of `oauth_refresh_tokens` is
+  inventory, not liveness — rows are never deleted and rotation preserves the
+  original value, so a query for non-revoked, unexpired refresh tokens naming
+  the old hostname lists the grants that *could* still come back, not the
+  ones in use.
 
 On module-provisioned VMs `domain` / `domain_alias` are per-VM fields on
 `prod_instance` / `dev_instances`; note that a running VM keeps its `.env`
@@ -541,7 +828,7 @@ torch and together they add gigabytes to the image:
 
 | Extra | Without it | With it |
 |---|---|---|
-| `docling` | `.docx` / `.pptx` uploads are accepted and then **rejected** — there is no lightweight parser for them | office documents are parsed and indexed |
+| `docling` | `.docx` / `.pptx` are read by markitdown from the `extraction` extra the default image ships — text and headings, tables flattened | Docling's layout-aware parsing takes precedence for office documents: tables and reading order survive |
 | `embeddings` | retrieval is `lexical_only` — whole-word matching, weak on slide decks and prose | retrieval is `hybrid` (semantic + lexical) |
 
 The default image deliberately ships **without** them: every VM in a fleet
@@ -574,9 +861,10 @@ from src.ingest.text_extract import docling_capability; \
 print(retrieval_mode(), docling_capability())"
 ```
 
-`hybrid True` is the rich image; `lexical_only False` is the default one. On
-the default image a rejected office upload says so in its rejection reason
-rather than leaving the operator to guess.
+`hybrid True` is the rich image; `lexical_only False` is the default one. An
+office upload is rejected only on a build with neither parser — no
+`extraction` extra and no `docling` — and the rejection reason then names
+both rather than leaving the operator to guess.
 
 Every other allowlisted format is readable on **both** images: `.eml` and
 `.epub` are parsed by the standard library, with no extra. `.msg` (Outlook's
@@ -691,32 +979,29 @@ most one in-flight job per connection, so raising `concurrency` only lets
 *different* connections extract concurrently — it does not shard one large
 connection into parallel chunks (that is a separate, unimplemented
 direction; see the design note in the PR that introduced this setting).
-Each slot is a full producer subprocess (its own crawl workers plus an LLM
-pass), so this is memory/CPU math, not a free lunch: the
-`extraction-worker` compose service's default 4g/2cpu
+Each slot is one full extraction run inside the worker process — the crawl,
+the document conversion and the LLM pass all run in-process (there is no
+external subprocess; the pipeline is built in) — so this is memory/CPU math,
+not a free lunch: the `extraction-worker` compose service's default 4g/2cpu
 (`AGNES_EXTRACTION_WORKER_MEM_LIMIT`/`AGNES_EXTRACTION_WORKER_CPUS`) is
-sized for exactly ONE concurrent producer run. `concurrency: 3` on a
-producer that peaks around 1.2 GiB/run wants roughly `AGNES_EXTRACTION_
+sized for exactly ONE concurrent run. `concurrency: 3` on connections whose
+runs peak around 1.2 GiB each wants roughly `AGNES_EXTRACTION_
 WORKER_MEM_LIMIT=6g` (headroom over the naive 3.6 GiB, not just the raw
 multiple) and `AGNES_EXTRACTION_WORKER_CPUS` raised to match — measure your
-own producer's footprint rather than assuming this example holds.
+own runs' footprint rather than assuming this example holds.
 
-`extraction.producer.command`/`.module`/`.env_passthrough`,
-`extraction.schedule` and `extraction.timeout_s` are all editable from
+`extraction.schedule` and `extraction.timeout_s` are editable from
 `/admin/server-config` (or `agnes admin server-config`), reversing the
 `extraction` section's original deploy-time-only stance — the connector's
 own on/off state lives separately on `sharepoint.enabled`
-(`AGNES_SHAREPOINT_ENABLED`), not in this section. This does not weaken the
-TF-first posture above: `producer.command` and `producer.module` each
-still honor their env var (`AGNES_EXTRACTION_PRODUCER_COMMAND` /
-`_PRODUCER_MODULE`) ahead of a web save, exactly the resolution order every
-other switch uses. On a Terraform-provisioned instance the panel shows
-those two leaves as read-only ("set by deployment (Terraform)") and a
-`POST` touching one 409s (`field_locked_by_deployment`) rather than
-persisting a value the running process would never read — clear the env
-var on the deployment side first if you need to hand-edit it here.
-`schedule`/`timeout_s`/`env_passthrough` carry no such override and are
-always plain writable fields, on every deployment shape.
+(`AGNES_SHAREPOINT_ENABLED`), not in this section. Neither leaf carries a
+deploy-time env override: the `AGNES_EXTRACTION_PRODUCER_*` locks went away
+with the external producer mode they pinned (`extraction.producer.*` keys
+are no longer read — see `config/instance.yaml.example`), so both are plain
+writable fields on every deployment shape. The panel's read-only
+"set by deployment (Terraform)" rendering and the `409
+field_locked_by_deployment` refusal remain the general mechanism for any
+leaf a deployment pins via an env var; no `extraction` leaf is one today.
 
 ### Coordination backend
 
@@ -816,14 +1101,32 @@ tables land directly in the target database's `public` schema and would
 otherwise mix with app-state tables), created via
 `deploy/postgres/init-ducklake-db.sql` on first boot.
 
-**Postgres catalog sizing.** Every DuckLake ATTACH from a Postgres-catalog
-target opens exactly one libpq connection (verified directly against DuckDB
-1.5.2 — no per-query connection churn). Each `api`/`gateway` replica holds
-one long-lived reader connection; each `worker` process holds one writer
-connection (opened lazily on first rebuild or maintenance run). Size the
-catalog Postgres instance's `max_connections` for **N api/gateway replicas +
-M worker processes**, plus normal headroom — not per-request, and not
-per-uvicorn-worker beyond the one connection each role process itself opens.
+**Postgres catalog sizing.** The count is **per attach, not per process**,
+and it is a pool, not a single connection (verified against DuckDB 1.5.2):
+
+- The ATTACH itself opens exactly one libpq connection.
+  `src/ducklake_session.py::_attach_ducklake` disables the postgres
+  extension's per-thread connection cache to make that deterministic — with
+  the cache on, an attach opened a second backend whenever DuckDB's worker
+  thread ran the nested catalog attach, and a closed session's cached
+  connection outlived it.
+- Every further backend is a pooled connection borrowed by a transaction on
+  the metadata catalog. A statement that enumerates catalogs
+  (`duckdb_tables()`, `information_schema` — routine on the read path) runs a
+  second transaction on the metadata catalog beside DuckLake's own and
+  borrows a second backend; statements running concurrently on one attach
+  each borrow one for their duration. Pooled connections stay open once
+  opened, until the session closes.
+- So each `api`/`gateway` replica's long-lived reader attach settles at two
+  and grows with its peak request concurrency, capped by the extension's
+  `pg_pool_max_connections` (default `max(8, CPU count)`). Each `worker`
+  process holds one writer attach (opened lazily on first rebuild or
+  maintenance run), which rebuilds serially.
+
+Size the catalog Postgres instance's `max_connections` for **N api/gateway
+replicas × that pool cap + M worker processes**, plus normal headroom — not
+per-request, and not per-uvicorn-worker beyond the one attach each role
+process itself opens.
 
 **Maintenance job.** A daily `ducklake-maintenance` job (`app/worker/kinds.py`,
 LIGHT lane; see [`jobs-classification.md`](jobs-classification.md)) runs
@@ -1002,6 +1305,16 @@ for the Caddy snippet to append to your reverse proxy.
   whatever data the app fetches under the owner's rights, even where their
   own grants are narrower (spec §10). Deactivating the owner revokes the
   app's token until an admin reassigns ownership.
+- Every proxied request also carries a **viewer identity assertion**
+  (`X-Agnes-Viewer`, always on, a signed short-lived header the app can read
+  via the scaffold's `agnesViewer.ts`) so an app can personalize or gate a
+  section by who is actually looking, independent of data access. Owners can
+  additionally opt an app into `data_identity: viewer`
+  (`PATCH /api/data-apps/{slug}`, `agnes app set-identity`, Postgres-backed
+  instances only — `501` on DuckDB) so its REST calls run as **owner ∩
+  viewer** instead of the owner alone, narrowing rather than widening
+  access. Full design:
+  [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
 **Draft iteration.** A draft is a registry sibling of a prod app pinned to an
 iteration branch on the *same* git repo (no second repo, no copy) — create one
@@ -1084,6 +1397,42 @@ analyst on the instance should get the authoring skill.
 the shared skill's authoring flow maps onto Agnes's `data_app_*` MCP tools and
 `/apps/<slug>/` hosting. Once the upstream PR lands, the overlay shrinks to a
 one-line pointer at the shared doc.
+
+#### App-owned tables
+
+A hosted app can declare tables and append rows to them via
+`agnes app tables …` / the REST `/api/data-apps/{slug}/tables*` routes / MCP
+`data_app_table*` — see [`architecture.md`](architecture.md#hosted-data-apps)
+→ *App-owned tables* for the full design (storage layout, RBAC, identity,
+Postgres-only posture). Nothing here needs enabling beyond `data_apps.enabled`
+itself; the feature shares that flag. Nine flat integer keys under the
+`data_apps:` block cap it (defaults shown, all present in
+`config/instance.yaml.example`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `tables_max_tables_per_app` | 20 | declared tables per app |
+| `tables_max_columns_per_table` | 200 | declared columns per table |
+| `tables_max_rows_per_request` | 1000 | rows per `POST .../rows` call |
+| `tables_max_request_bytes` | 5242880 | 5 MiB — JSON size of one rows request |
+| `tables_max_bytes_per_app` | 2147483648 | 2 GiB — soft cap on an app's total parquet bytes: an append is refused when the recorded parquet bytes of all its tables plus the JSON size of the incoming batch would exceed it (approximate by design — the batch's eventual parquet size is only known after the write) |
+| `tables_inline_compact_threshold` | 256 | parts before an append triggers inline compaction |
+| `tables_max_parts_per_table` | 4096 | hard cap even after inline compaction |
+| `tables_compact_after_hours` | 6 | nightly sweep: merge parts older than this |
+| `tables_compact_max_bytes` | 4294967296 | 4 GiB — nightly sweep candidate-set cap per table |
+
+The scheduler runs a daily `data-app-tables-compact` job (06:15,
+`POST /api/data-apps/compact-tables`) that merges old parquet parts per
+table and refreshes their row/size counts — this is the same mechanism an
+append triggers inline once a table crosses `tables_inline_compact_threshold`
+parts, just on a fixed schedule instead of on the hot append path. See
+[`jobs-classification.md`](jobs-classification.md) for where it sits among
+the other scheduled jobs.
+
+This feature is **Postgres-only** (app-state, A3 ratchet): on an instance
+still running the DuckDB app-state backend, every route under
+`/api/data-apps/{slug}/tables*` answers the typed
+`501 requires_postgres_backend` rather than a raw error.
 
 ### Metrics (Prometheus)
 

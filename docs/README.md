@@ -21,6 +21,9 @@ Using the platform to analyze data.
 - [`metrics/`](metrics/) — canonical business-metric definitions (YAML)
 - [`semantic-layer.md`](semantic-layer.md) — Apache Ossie documents as the canonical semantic layer: sources, adapters, ownership, export
 - [`HEADLESS_USAGE.md`](HEADLESS_USAGE.md) — PAT auth for CI / headless clients
+- [`issue-reporting.md`](issue-reporting.md) — "Report a problem": what the
+  web dialog attaches automatically, privacy, `agnes issue …` /
+  `agnes admin issue …` CLI, MCP tools, and the operator webhook mirror
 - [`../clients/macos/README.md`](../clients/macos/README.md) — Marketplace-first
   macOS desktop MVP with local CLI-path/version health
 
@@ -40,7 +43,9 @@ Deploying, configuring, and running an Agnes instance.
 - [`table-access-policies.md`](table-access-policies.md) — per-table SQL policies: row filtering + column masking by caller identity
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — operator walkthrough: SharePoint from zero to the first crawl (enable, connect, preview redaction, run, scale, optional LLM stages)
 - [`anonymization.md`](anonymization.md) — file-source anonymize-in-front pipeline: what the connect wizard's checkbox does, the per-instance key, and "requested" vs. "declared" badge semantics
-- [`auth-google-oauth.md`](auth-google-oauth.md) — Google OAuth setup + operator gotchas
+- [`unstructured-data-permissions.md`](unstructured-data-permissions.md) — permissions on documents: Collections as the permission unit, per-file grants, audience classes, SharePoint ACL mirroring, Entra/Agnes groups, and the limits to state up front
+- [`auth-google-oauth.md`](auth-google-oauth.md) — Google OAuth setup + operator gotchas, incl. Internal vs. External audience
+- [`auth-google-oauth-customer-setup.md`](auth-google-oauth-customer-setup.md) — Google sign-in registered by the customer in their own Cloud project: what to exchange with their Google admin
 - [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement + trust model
 - [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured Entra ID OIDC): setup checklist, trust model, identity capture
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
@@ -52,6 +57,10 @@ Deploying, configuring, and running an Agnes instance.
 - [`initial-workspace-override.md`](initial-workspace-override.md) — per-instance analyst-workspace skeleton override
 - [`curated-marketplace-format.md`](curated-marketplace-format.md) — authoring `marketplace-metadata.json` for curated marketplaces
 - [`observability.md`](observability.md) — structured logs, metrics, and what each carries
+- [`session-analysis.md`](session-analysis.md) — on-instance conversation facet extraction: corpora, config, incremental caching, reconciliation rules, cost
+- [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
+- [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)
+- [`load-testing.md`](load-testing.md) — measuring a live instance under concurrent load: throwaway identities, a journey driven over the web-chat WebSocket, and the server-side capture the dashboards cannot see
 - [`operator/news-content-guide.md`](operator/news-content-guide.md) — editorial guidelines for in-app news content
 - [Cloud-hosted Claude Code](cloud-chat.md) — zero-install web + Slack
   surfaces with the full Agnes harness.
@@ -79,6 +88,8 @@ Working on the Agnes codebase.
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)
 - [`superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md`](superpowers/specs/2026-08-15-agnes-desktop-agent-cockpit-prd.md) — PRD: developer-first desktop cockpit, agent-as-code, inspectable runs, and managed local sandbox
 - [`superpowers/plans/2026-08-15-macos-desktop-mvp-v2.md`](superpowers/plans/2026-08-15-macos-desktop-mvp-v2.md) — implementation plan: CLI-backed Agent Runs cockpit, structured AG-UI inspection, and request-scoped process lifecycle
+- [`superpowers/specs/2026-09-03-datadog-host-monitoring-design.md`](superpowers/specs/2026-09-03-datadog-host-monitoring-design.md) — design: opt-in Datadog host monitoring for a customer-instance VM (host, disks, containers, Postgres side-cars, TLS, watchdog bridge)
+- [`superpowers/plans/2026-09-03-datadog-host-monitoring.md`](superpowers/plans/2026-09-03-datadog-host-monitoring.md) — implementation plan: module inputs, agent artifacts, startup-script blocks, watchdog markers, consumer-root recipe
 - [`superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md) — design: agent profiles + agent-as-API (sessions, memory, webhooks, budgets)
 - [`superpowers/specs/2026-08-17-agent-schedules-design.md`](superpowers/specs/2026-08-17-agent-schedules-design.md) — design: scheduled runs for agent profiles (cron-like cadences, run-due sweep, owner CRUD)
 - [`superpowers/specs/2026-07-21-data-apps-design.md`](superpowers/specs/2026-07-21-data-apps-design.md) — design: hosted data apps (push-to-deploy, apps-runner sidecar)

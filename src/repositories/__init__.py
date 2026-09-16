@@ -70,13 +70,14 @@ from src.db import get_analytics_db, get_system_db
 # and several test harnesses ``importlib.reload`` this module, which would mint
 # a new class and silently unbind the app-wide 501 handler. See
 # ``src/repository_errors.py``.
-from src.repository_errors import RequiresPostgresBackend
+from src.repository_errors import PoliciedRowDistributionError, RequiresPostgresBackend
 
 __all__ = [
     "get_system_db",
     "get_analytics_db",
     "use_pg",
     "RequiresPostgresBackend",
+    "PoliciedRowDistributionError",
     # Core user / RBAC cluster
     "users_repo",
     "user_groups_repo",
@@ -166,6 +167,10 @@ __all__ = [
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
+    # Fleet-level provider-refusal conditions (TCRD-296 synthesis F.25)
+    "extraction_conditions_repo",
+    # Table access-policy revision history (#1979)
+    "access_policy_revisions_repo",
     # External SSO login (design 2026-08-28)
     "sso_config_repo",
     "user_external_identities_repo",
@@ -189,6 +194,8 @@ __all__ = [
     "agent_memories_repo",
     # Agent schedules (v119, agent schedules)
     "agent_schedules_repo",
+    # Agent runs (0121_agent_runs) — Postgres-only
+    "agent_runs_repo",
     # Cross-domain semantic coverage (F4.1) — Postgres-only
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
@@ -197,6 +204,28 @@ __all__ = [
     "semantic_health_mutes_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
+    # SharePoint crawl/facts per-connection state — Postgres-only
+    "sharepoint_state_repo",
+    # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
+    "sharepoint_crawl_items_repo",
+    # Fact-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
+    "facts_llm_cache_repo",
+    # SharePoint collection consolidation — Postgres-only
+    "sharepoint_collection_consolidation_repo",
+    # SharePoint split-merge (crawl/facts state union) — Postgres-only
+    "sharepoint_connection_merge_repo",
+    # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
+    "issue_reports_repo",
+    # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
+    "llm_calls_repo",
+    "chat_message_feedback_repo",
+    # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
+    "export_watermarks_repo",
+    # App-owned tables for hosted data apps (write-back declarations) —
+    # Postgres-only
+    "data_app_tables_repo",
+    # Session facets (0122_session_facets) — Postgres-only
+    "session_facets_repo",
 ]
 
 
@@ -586,6 +615,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "extraction_runs": {
         PG: ("src.repositories.extraction_runs_pg", "ExtractionRunsPgRepository"),
     },
+    # Fleet-level provider-refusal conditions the facts-extraction stage
+    # cannot retry its way past (TCRD-296 synthesis F.25) — PG-only, A3
+    # ratchet: no DuckDB backend.
+    "extraction_conditions": {
+        PG: ("src.repositories.extraction_conditions_pg", "ExtractionConditionsPgRepository"),
+    },
+    # Table access-policy revision history (#1979 K1-sweep finding 1) —
+    # PG-only, A3 ratchet: no DuckDB backend. Deliberately NOT audit_log:
+    # `audit_log.params` redacts `access_policy_sql`, so the trail records
+    # that a policy changed but never what it was, and "restore this
+    # version" needs the body.
+    "access_policy_revisions": {
+        PG: ("src.repositories.access_policy_revisions_pg", "AccessPolicyRevisionsPgRepository"),
+    },
     # External SSO login (design 2026-08-28) — PG-only, A3 ratchet: no
     # DuckDB backend. The singleton runtime config for the `sso` provider
     # slot and the per-user external identity bindings it captures.
@@ -654,6 +697,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         DUCKDB: ("src.repositories.agent_schedules", "AgentSchedulesRepository"),
         PG: ("src.repositories.agent_schedules_pg", "AgentSchedulesPgRepository"),
     },
+    # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
+    # DUCKDB key by design: a brand-new app-state table gets no DuckDB
+    # sibling, so resolving this on a DuckDB instance raises
+    # RequiresPostgresBackend (typed 501 via app/main.py) rather than
+    # querying a table that is not there. Every WRITE call site additionally
+    # swallows that error — recording a run must never break the run.
+    "agent_runs": {
+        PG: ("src.repositories.agent_runs_pg", "AgentRunsPgRepository"),
+    },
     # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY, the first entry
     # registered under the A3 PG-first ratchet. No DUCKDB key by design: the
     # DuckDB app-state backend is frozen, so resolving this on a DuckDB
@@ -678,6 +730,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "usage_turns": {
         PG: ("src.repositories.usage_turns_pg", "UsageTurnsPgRepository"),
     },
+    # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY, A3
+    # ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
+    # instance raises RequiresPostgresBackend; the ledger sink
+    # (src.observability.llm_ledger) and UsageAccumulator.flush() both
+    # catch that and drop the rows at DEBUG rather than failing the call
+    # they are observing.
+    "llm_calls": {
+        PG: ("src.repositories.llm_calls_pg", "LlmCallsPgRepository"),
+    },
+    # Chat turn thumbs feedback (design 2026-09-08) — POSTGRES-ONLY, same
+    # reasoning as the entry above.
+    "chat_message_feedback": {
+        PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -686,6 +752,74 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # never fails detection itself over a missing observability table.
     "memory_detection_runs": {
         PG: ("src.repositories.memory_detection_runs_pg", "MemoryDetectionRunsPgRepository"),
+    },
+    # SharePoint crawl/facts per-connection state (horizontal-scale
+    # extraction workers) — POSTGRES-ONLY, A3 ratchet: no DuckDB backend.
+    # Never resolved directly on a DuckDB-backed instance — the caller
+    # (``connectors.sharepoint.state_store``) checks ``use_pg()`` itself and
+    # falls back to the pre-existing per-connection JSON file instead, so a
+    # crawl in flight keeps working unchanged rather than hitting the typed
+    # 501 a route would get.
+    "sharepoint_state": {
+        PG: ("src.repositories.sharepoint_state_pg", "SharepointStatePgRepository"),
+    },
+    # SharePoint crawl per-file state (ctag/failed_items/empty_items) —
+    # POSTGRES-ONLY, A3 ratchet: split out of "sharepoint_state" above to
+    # stop a checkpoint rewriting the whole connection's ctags map (see
+    # migration 0110_sharepoint_crawl_items). Same "never resolved on a
+    # DuckDB-backed instance" posture: the caller
+    # (``connectors.sharepoint.state_store``) checks ``use_pg()`` itself.
+    "sharepoint_crawl_items": {
+        PG: ("src.repositories.sharepoint_crawl_items_pg", "SharepointCrawlItemsPgRepository"),
+    },
+    "facts_llm_cache": {
+        PG: ("src.repositories.facts_llm_cache_pg", "FactsLlmCachePgRepository"),
+    },
+    # SharePoint collection consolidation (fold several per-scope
+    # collections into one) — POSTGRES-ONLY, A3 ratchet: the tables it
+    # touches beyond the frozen file_corpora/corpus_files/corpus_chunks
+    # pair (corpus_file_sources, corpus_file_events, claims,
+    # fact_alias_sources) are themselves PG-only, so the whole operation
+    # can never run on a DuckDB-backed instance.
+    "sharepoint_collection_consolidation": {
+        PG: (
+            "src.repositories.sharepoint_collection_consolidation_pg",
+            "SharePointCollectionConsolidationPgRepository",
+        ),
+    },
+    # SharePoint split-merge (fold several sibling connections' crawl/facts
+    # state back onto one target) — POSTGRES-ONLY, A3 ratchet:
+    # `sharepoint_connection_state` (the table this reads/writes) has no
+    # DuckDB sibling itself.
+    "sharepoint_connection_merge": {
+        PG: ("src.repositories.sharepoint_connection_merge_pg", "SharePointConnectionMergePgRepository"),
+    },
+    # Issue reporting, step 1 (report a problem from every surface) —
+    # POSTGRES-ONLY, A3 ratchet: brand-new app-state table pair, no DuckDB
+    # backend. Resolving this key on a DuckDB-backed instance raises
+    # RequiresPostgresBackend, translated to a typed 501 by app/main.py.
+    "issue_reports": {
+        PG: ("src.repositories.issue_reports_pg", "IssueReportsPgRepository"),
+    },
+    # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
+    # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
+    # worker job resolves ``llm_calls_repo()`` (itself PG-only) FIRST and
+    # swallows RequiresPostgresBackend before ever reaching this repo, so a
+    # DuckDB-backed instance never resolves this key at all.
+    "export_watermarks": {
+        PG: ("src.repositories.export_watermarks_pg", "ExportWatermarksPgRepository"),
+    },
+    # App-owned tables for hosted data apps (write-back declarations,
+    # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # app-state table, no DuckDB backend.
+    "data_app_tables": {
+        PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
+    },
+    # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
+    # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
+    # raises RequiresPostgresBackend, which app/main.py turns into a 501.
+    "session_facets": {
+        PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
     },
 }
 
@@ -1045,6 +1179,26 @@ def extraction_runs_repo() -> Any:
     return _build("extraction_runs")
 
 
+def extraction_conditions_repo() -> Any:
+    """Fleet-level provider-refusal conditions (workspace/usage-limit
+    exhaustion, a saturated region×model quota bucket, billing disabled)
+    that suppress further facts-extraction enqueues until they clear
+    (TCRD-296 synthesis F.25). PG-only — raises ``RequiresPostgresBackend``
+    on a DuckDB-backed instance; every caller in
+    ``connectors.sharepoint.facts_extraction`` treats that as "no
+    condition tracked here", never a hard failure."""
+    return _build("extraction_conditions")
+
+
+def access_policy_revisions_repo() -> Any:
+    """Saved states of a table's access policy (#1979) — what the history
+    panel lists and what "restore this version" prefills the editor from.
+    PG-only — raises ``RequiresPostgresBackend`` on a DuckDB-backed
+    instance, which every caller treats as "no revision history here" (the
+    modal falls back to the audit-derived, read-only history)."""
+    return _build("access_policy_revisions")
+
+
 def sso_config_repo() -> Any:
     """Singleton runtime config for the external SSO login (design
     2026-08-28). PG-only — raises ``RequiresPostgresBackend`` on a
@@ -1112,6 +1266,13 @@ def agent_schedules_repo() -> Any:
     return _build("agent_schedules")
 
 
+# Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
+# propagate to the 501 handler, write paths swallow it.
+def agent_runs_repo() -> Any:
+    return _build("agent_runs")
+
+
 # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def resource_source_tags_repo() -> Any:
@@ -1137,3 +1298,86 @@ def semantic_health_mutes_repo() -> Any:
 # than letting a missing observability table fail detection itself.
 def memory_detection_runs_repo() -> Any:
     return _build("memory_detection_runs")
+
+
+# SharePoint crawl/facts per-connection state — POSTGRES-ONLY. Callers go
+# through connectors.sharepoint.state_store, which checks use_pg() itself
+# before ever calling this factory, so RequiresPostgresBackend never reaches
+# a crawl in flight on a DuckDB-backed instance.
+def sharepoint_state_repo() -> Any:
+    return _build("sharepoint_state")
+
+
+# SharePoint crawl per-FILE state (ctag/failed_items/empty_items, split out
+# of sharepoint_state's own payload — TOAST/dead-tuple amplification fix,
+# 2026-09-05) — POSTGRES-ONLY, same posture as sharepoint_state_repo above:
+# connectors.sharepoint.state_store checks use_pg() itself before ever
+# calling this factory.
+def sharepoint_crawl_items_repo() -> Any:
+    return _build("sharepoint_crawl_items")
+
+
+# Fact-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
+# — POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed
+# instance; the sole caller, connectors.sharepoint.facts_extraction
+# ._resolve_llm_cache, catches that and runs the pass with caching off
+# (one log line) rather than letting a missing cache table fail extraction.
+def facts_llm_cache_repo() -> Any:
+    return _build("facts_llm_cache")
+
+
+# SharePoint collection consolidation (fold several per-scope collections
+# into one) — POSTGRES-ONLY. Raises RequiresPostgresBackend on a
+# DuckDB-backed instance; the route (app/api/admin_sharepoint.py's
+# consolidate_collections) lets it propagate to the app-wide 501 handler.
+def sharepoint_collection_consolidation_repo() -> Any:
+    return _build("sharepoint_collection_consolidation")
+
+
+def sharepoint_connection_merge_repo() -> Any:
+    return _build("sharepoint_connection_merge")
+
+
+# Issue reporting, step 1 — POSTGRES-ONLY. Raises RequiresPostgresBackend on
+# a DuckDB-backed instance; let it propagate.
+def issue_reports_repo() -> Any:
+    """Issue reports + comments (PG-only, step 1 of issue reporting)."""
+    return _build("issue_reports")
+
+
+# LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; the ledger sink
+# (src.observability.llm_ledger.record_call) and UsageAccumulator.flush()
+# both catch that and drop the rows at DEBUG rather than failing the call
+# being observed.
+def llm_calls_repo() -> Any:
+    return _build("llm_calls")
+
+
+# Chat turn thumbs feedback (design 2026-09-08) — POSTGRES-ONLY, same
+# posture as llm_calls_repo above.
+def chat_message_feedback_repo() -> Any:
+    return _build("chat_message_feedback")
+
+
+# Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
+# same posture as llm_calls_repo above. The ``conversation-export`` worker
+# job never reaches this factory on a DuckDB-backed instance: it resolves
+# ``llm_calls_repo()`` first and swallows the resulting
+# RequiresPostgresBackend before ever asking for a watermark.
+def export_watermarks_repo() -> Any:
+    return _build("export_watermarks")
+
+
+# App-owned tables for hosted data apps (write-back declarations) —
+# POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance;
+# the app tables REST/CLI/MCP surface (a later task) lets that propagate to
+# the app-wide 501 handler.
+def data_app_tables_repo() -> Any:
+    return _build("data_app_tables")
+
+
+# Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
+def session_facets_repo() -> Any:
+    return _build("session_facets")

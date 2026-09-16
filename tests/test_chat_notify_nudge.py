@@ -52,7 +52,9 @@ def test_nudge_is_armed_after_the_onboarding_takeover_check():
     js = _chat_js()
     # `rawText`, not `text`: a turn carrying a pasted attachment appends the
     # file line to `text`, and the gap resolver matches on what was typed.
-    takeover = js.index("if (await onboardingOnUserMessage(rawText, {}))")
+    # `composedText` rides along separately, only for the resolver's own
+    # resubmit (#2446 — "Onboarding resubmit drops attachments").
+    takeover = js.index("if (await onboardingOnUserMessage(rawText, { composedText: text }))")
     armed = js.index("onboardingNoteTurnStarted()")
     ready_wait = js.index("serverReadyPromise,")
     assert takeover < armed < ready_wait
@@ -301,6 +303,7 @@ def web_client(tmp_path, monkeypatch, shared_app):
 @pytest.fixture
 def user_cookie(web_client):
     from argon2 import PasswordHasher
+
     from src.db import get_system_db
     from src.repositories.users import UserRepository
 

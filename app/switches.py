@@ -202,6 +202,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="onboarding",
+        config_keys=("features", "onboarding_enabled"),
+        env_var="AGNES_ONBOARDING_ENABLED",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The unattended ANALYST onboarding layer: all four guided coach-mark "
+            "tours (the welcome walkthrough on /chat, the /agents and Connect cards, "
+            "the skill-builder mark) and the analyst checklist card in the rail foot, "
+            "with its popover, its replay control and the profile menu's 'Start over "
+            "onboarding' entry. The ADMIN setup chain is a different card and is not "
+            "affected — an operator silencing the walkthrough keeps their own "
+            "instance-setup progress. ON by default — this is a kill switch for an "
+            "instance whose users already know the product, or one whose operator "
+            "would rather introduce it their own way, not a new feature. Off gates "
+            "UI only: /api/chat/journey keeps serving and keeps recording steps, so "
+            "progress is intact and flipping it back on resumes each user exactly "
+            "where they were. Deliberately NOT covered: the chat's own greeting and "
+            "the empty-Stack question that recommends data packages, which answer a "
+            "user's question rather than narrating over it."
+        ),
+    ),
+    Switch(
         name="guardrails",
         config_keys=("guardrails", "enabled"),
         env_var="AGNES_GUARDRAILS_ENABLED",
@@ -301,6 +327,20 @@ SWITCHES: tuple[Switch, ...] = (
             "MUTATIONS are always refused from sandboxes, independent of this switch. Read "
             "live per request by `app/api/broker.py` (no restart needed), unlike the other "
             "chat.* switches that resolve through `load_chat_config` at boot."
+        ),
+    ),
+    Switch(
+        name="session_analysis",
+        config_keys=("session_analysis", "enabled"),
+        env_var="AGNES_SESSION_ANALYSIS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "On-instance conversation facet extraction (/admin/session-analysis). "
+            "Costs one LLM call per conversation — off by default."
         ),
     ),
     Switch(
@@ -572,7 +612,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Mirror the signed-in user's Entra ID group memberships (Microsoft Graph "
-            "GET /me/memberOf) into user_group_members (source='microsoft_sync') on every "
+            "GET /me/transitiveMemberOf/microsoft.graph.group) into user_group_members "
+            "(source='microsoft_sync') on every "
             "Microsoft sign-in — the same mechanism auth.keboola.* uses for Keboola, and "
             "google_sync uses for Google Workspace. Off by default: turning it on for the "
             "first time also widens the OAuth consent scope requested at "

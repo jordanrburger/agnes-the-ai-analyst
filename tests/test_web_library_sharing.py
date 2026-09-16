@@ -13,7 +13,7 @@ Three things ship together here and are locked in one place:
     lets the creator of an item share it with groups they belong to. The
     security-relevant invariants are ownership and group containment.
   - ``/library`` — the renamed, widened former ``/artefacts``, listing
-    artefacts + skills with per-row visibility. Agents are deliberately NOT
+    artifacts + skills with per-row visibility. Agents are deliberately NOT
     listed there (they have their own home at ``/agents``), but they remain
     real registry rows whose grants ``/api/v1/agents`` honours.
 
@@ -352,19 +352,35 @@ def test_shared_agent_becomes_readable_but_not_writable(seeded_app):
 
 
 def test_share_targets_include_everyone(seeded_app):
+    """Everyone is offered, and its ``id`` is the SENTINEL rather than a
+    group's uuid.
+
+    It used to be the seeded ``Everyone`` group's id, which is why "share
+    with everyone" reached whoever that group happened to hold. The
+    ``is_everyone`` flag was already here — the surfaces never treated it as
+    an ordinary group — so what changed is the id beside it, not the shape.
+    """
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
     r = seeded_app["client"].get("/api/sharing/groups", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     targets = r.json()
-    assert targets, "expected at least the Everyone group"
+    assert targets, "expected at least the everyone target"
     everyone = [t for t in targets if t["is_everyone"]]
     assert len(everyone) == 1
     assert "workspace" in everyone[0]["name"].lower()
+    assert everyone[0]["id"] == EVERYONE_TARGET_ID
+
+    # And the seeded group is NOT offered a second time as an ordinary
+    # audience: it survives as the carrier an everyone-grant is stored on,
+    # so listing it would offer the same reach twice under two names.
+    assert "Everyone" not in [t["name"] for t in targets if not t["is_everyone"]]
 
 
 def test_collection_share_cycles_private_shared_workspace(seeded_app):
     """The three visibility states are reachable and reversible through one
-    idempotent PUT, for the artefact kind."""
-    from src.db import SYSTEM_EVERYONE_GROUP
+    idempotent PUT, for the artifact kind."""
+    from src.grant_scopes import EVERYONE_TARGET_ID
 
     c = seeded_app["client"]
     tok = seeded_app["admin_token"]
@@ -376,9 +392,17 @@ def test_collection_share_cycles_private_shared_workspace(seeded_app):
     r = c.put(f"/api/sharing/collection/{col['id']}", json={"group_ids": [gid]}, headers=_auth(tok))
     assert r.json()["visibility"] == "shared"
 
-    everyone = _bare_group(SYSTEM_EVERYONE_GROUP)
-    r = c.put(f"/api/sharing/collection/{col['id']}", json={"group_ids": [everyone]}, headers=_auth(tok))
+    # The sentinel, not a group id — sending the carrier group's uuid is
+    # refused as `group_not_shareable`, which is the point of the change.
+    r = c.put(
+        f"/api/sharing/collection/{col['id']}",
+        json={"group_ids": [EVERYONE_TARGET_ID]},
+        headers=_auth(tok),
+    )
     assert r.json()["visibility"] == "workspace"
+    assert r.json()["group_ids"] == [EVERYONE_TARGET_ID], (
+        "the sentinel must round-trip, not be reported back as its carrier group"
+    )
 
     # Empty list = private again.
     r = c.put(f"/api/sharing/collection/{col['id']}", json={"group_ids": []}, headers=_auth(tok))
@@ -570,7 +594,7 @@ def test_linked_app_sharing_is_admin_only_and_deliberate(seeded_app, monkeypatch
 
 
 def test_library_lists_artefacts_with_visibility_but_not_agents(seeded_app):
-    """One table for the caller's things — artefacts (and skills) with a type
+    """One table for the caller's things — artifacts (and skills) with a type
     facet and a visibility chip. Agents are excluded: they live on /agents."""
     tok = seeded_app["admin_token"]
     _create_collection(seeded_app, "Quarterly Deck", tok)
@@ -578,8 +602,8 @@ def test_library_lists_artefacts_with_visibility_but_not_agents(seeded_app):
 
     text = seeded_app["client"].get("/library", headers=_auth(tok)).text
     assert "Quarterly Deck" in text
-    assert 'data-kind="artefact"' in text
-    # Visibility chip + the share affordance for the grant-backed artefact kind.
+    assert 'data-kind="artifact"' in text
+    # Visibility chip + the share affordance for the grant-backed artifact kind.
     assert "lib-vis--private" in text
     assert 'data-share-type="collection"' in text
     # The agent exists in the registry but is NOT a Library row.
@@ -964,7 +988,7 @@ def _stock_domain(domain_id: str, item_id: str) -> None:
 
 def test_library_lists_granted_resources_of_every_kind(seeded_app):
     """The Library answers "what do I have?" across kinds: the caller's own
-    artefacts PLUS the governed data packages, memory domains and recipes
+    artifacts PLUS the governed data packages, memory domains and recipes
     granted to one of their groups."""
     from src.repositories import data_packages_repo, memory_domains_repo, recipes_repo
 

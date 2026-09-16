@@ -63,12 +63,18 @@
   {%- elif kind == 'plugins' -%}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 4a2 2 0 1 1 4 0v2h3a1 1 0 0 1 1 1v3h2a2 2 0 1 1 0 4h-2v3a1 1 0 0 1-1 1h-3v-2a2 2 0 1 0-4 0v2H7a1 1 0 0 1-1-1v-3H4a2 2 0 1 1 0-4h2V7a1 1 0 0 1 1-1h3V4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
   {%- elif kind == 'memory' -%}
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3c-1.7 0-3 1.3-3 3-1.6.2-3 1.5-3 3.2 0 .6.2 1.2.5 1.7-.6.6-1 1.4-1 2.4 0 1.5.9 2.7 2.2 3.2 0 1.7 1.4 3 3.1 3 .8 0 1.5-.3 2-.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 3c1.7 0 3 1.3 3 3 1.6.2 3 1.5 3 3.2 0 .6-.2 1.2-.5 1.7.6.6 1 1.4 1 2.4 0 1.5-.9 2.7-2.2 3.2 0 1.7-1.4 3-3.1 3-.8 0-1.5-.3-2-.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 3v18" stroke="currentColor" stroke-width="1.6"/></svg>
+    {# A remembered fact, drawn as a card with a bookmark ribbon: something
+       written down and kept. Deliberately NOT the two-lobed brain it used to
+       be — at 24px that shape is symmetric enough to be read as anatomy, and a
+       glyph that derails a shared screen is not doing its job. Also not the
+       'definitions' book (that is the agreed vocabulary — a rule, not a note)
+       and not 'doc' (a file you open). #}
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M9.9 3.5v8.5l2.1-1.8 2.1 1.8v-8.5" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
   {%- elif kind == 'recipes' -%}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 3v4h4M8.5 12h7M8.5 16h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
   {%- elif kind == 'library' -%}
     {# A Collection is a CONTAINER of files — draw two overlapping sheets, not a
-       single document, so it never reads as one file (see #896 Artefacts). #}
+       single document, so it never reads as one file (see #896 Artifacts). #}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 7h6l4 4v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M15 7v4h4" stroke="currentColor" stroke-width="1.6"/><path d="M6 16H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h6l1 1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
   {%- elif kind == 'app' -%}
     {# A hosted data app — a browser window with a title bar. Deliberately not
@@ -79,7 +85,7 @@
        "a data app" and "switch layout". #}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 9h17" stroke="currentColor" stroke-width="1.6"/><circle cx="6.6" cy="6.8" r="0.9" fill="currentColor"/></svg>
   {%- elif kind == 'doc' -%}
-    {# Single document — a one-file artefact presented AS the file (see the
+    {# Single document — a one-file artifact presented AS the file (see the
        adaptive `_catalog_card_upload`); distinct from the two-sheet library. #}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 4h7l4 4v12H7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13 4v4h4" stroke="currentColor" stroke-width="1.6"/></svg>
   {%- elif kind == 'folder' -%}
@@ -109,6 +115,15 @@
        content reaches. It is marked in neutral ink instead, which is also
        what keeps it legible beside a coloured kind in a mixed row. #}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M16 20v-1.6a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.5" cy="7.5" r="3.5" stroke="currentColor" stroke-width="1.6"/><path d="M16.5 4.4a3.5 3.5 0 0 1 0 6.7M21 20v-1.6a4 4 0 0 0-3-3.87" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  {%- elif kind == 'agent_template' -%}
+    {# An agent TEMPLATE — a role written down for others to build their own
+       agent from (the Library kind behind /skills?type=agent). A sheet with a
+       small robot face on it: the DOCUMENT that describes an agent, not the
+       agent. It used to share the 'agent' robot below, so the Library's
+       Agent-templates band, the rail's Agents link and the chat's agent
+       picker all wore one mark for two different things (TCRD-282). The
+       noun stays "Agent template"; the mark is what tells them apart. #}
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l4 4v14H6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 3v4h4" stroke="currentColor" stroke-width="1.6"/><rect x="8.5" y="12" width="7" height="5" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M12 10.2V12M11 14.5h.01M13.5 14.5h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="9.4" r="0.9" fill="currentColor"/></svg>
   {%- elif kind == 'agent' -%}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M12 4v4M8.5 13h.01M15.5 13h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="4" r="1.2" fill="currentColor"/></svg>
   {%- else -%}

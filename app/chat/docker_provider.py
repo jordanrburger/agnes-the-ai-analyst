@@ -385,9 +385,11 @@ class DockerSandboxProvider:
             # takes PRECEDENCE over the proxy env, so listing a public host
             # here forces a direct connection that a no-route-out network can
             # never make, and the operator cannot recover by allowlisting it.
-            # `agnes_server_url()` prefers SERVER_URL (public, set on most
-            # deployments for OAuth) over AGNES_INTERNAL_URL, so that is the
-            # common case, not an exotic one (Devin Review on #1148).
+            # Still the common case even though the docker rails now prefer
+            # AGNES_INTERNAL_URL (#2418): SERVER_URL is set on most
+            # deployments for OAuth and wins whenever the operator has not
+            # set the internal address, which is exactly the deployment this
+            # branch has to keep safe (Devin Review on #1148).
             #
             # "Directly reachable" is defined once in app/chat/config.py and
             # shared with the boot check, so the two cannot drift: a dotless
@@ -657,3 +659,16 @@ class DockerSandboxProvider:
         """Every container carrying the ownership label — input to
         ``ChatManager.reap_orphan_sandboxes``."""
         return await self._client.list_sandboxes()
+
+    #: This provider never pre-warms, so nothing schedules one for it.
+    can_prepare = False
+
+    async def prepare(self, *, chat_id: str, user_email: str) -> bool:
+        """No pre-warm on this provider (see ``SandboxProvider.prepare``).
+
+        The native runner's whole spawn is the manager's, not a remote
+        engine's, and the manager already starts it on WebSocket attach —
+        before the user has typed — so the wait this exists to remove is not
+        on this provider's critical path in the first place.
+        """
+        return False

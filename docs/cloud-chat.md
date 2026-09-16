@@ -185,7 +185,7 @@ save applies after the app process restarts):
 
 | Setting | Default |
 |---|---|
-| Concurrent sessions per user | 3 |
+| Concurrent sessions per user (`chat.concurrency_per_user`) | 3 |
 | Idle TTL | 30 min |
 | LLM spend cap per person, per UTC day (`chat.daily_anthropic_spend_usd`) | $20 / day (`0` disables) |
 | Tokens billed per conversation, cumulative (`chat.max_session_tokens`) | 2 M (`0` disables) |
@@ -203,6 +203,22 @@ broker accumulates each session's provider-reported usage and the manager
 folds it into the turn at persist (see the provider notes below).
 Message-rate and concurrency caps apply everywhere. `0` disables either
 token-derived cap.
+
+**`chat.concurrency_per_user` is the one limit here that applies without a
+restart.** It is admin-editable in the same "Chat access" section, and every
+process resolves it per new conversation from the merged config, so a save
+reaches a gateway nobody bounced. That is deliberate: the operator raising it
+has somebody being refused a conversation right now, and restarting the app to
+apply a limit would kill every conversation already running. It caps LIVE
+sessions (states `NEW`/`ACTIVE`/`IDLE`, counted across gateways via the
+`chat:{id}` routing leases), so a conversation that goes idle
+(`chat.idle_ttl_seconds`) frees its slot; reaching the cap refuses the NEXT new
+conversation with `429 concurrency_cap` and never cuts a running one short. A
+value below 1 is ignored with a warning and refused by the panel — turning chat
+off is `chat.enabled: false`. Raising it also raises how many of one person's
+agents write the same workspace directory at once (see *Workspace:
+bind-mounted, and durable*), and on the docker provider the host-wide
+`chat.docker_max_total_sandboxes` ceiling still applies on top.
 
 **`chat.max_session_tokens` is a budget, not a context window.** It sums
 the tokens *billed* over a conversation's whole life — input, output and
@@ -253,6 +269,35 @@ assistant message so the conversation history is never silently truncated.
 sandbox when the last WS disconnects instead of pausing. (The removed
 `chat.e2b_kill_on_ws_disconnect` key no longer maps to this — see
 [Removed: the `e2b` provider](#removed-the-e2b-provider).)
+
+**Graceful shutdown.** On SIGTERM the app drains live sessions before it
+tears anything else down. Under `chat.on_detach: pause` each ACTIVE session
+is paused, so its sandbox — and any turn running inside it — survives the
+restart and the next attach resumes it; a session the linger task had
+already paused is left exactly as it is, since that is the state the restart
+is meant to preserve. Under `kill`, a session whose turn was in flight first
+receives a `server_restarting` notice plus a `done` frame, so the composer
+unwedges and the user can resend instead of watching the answer stop
+mid-generation with no explanation.
+
+The drain is bounded by what is left of the shared shutdown budget
+(`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown
+drains): pausing N sandboxes is N round-trips, and overrunning the
+container's `stop_grace_period` earns a SIGKILL that drains nothing at all.
+Sessions the budget does not reach are left exactly as a hard stop would
+leave them — a pause-mode row still carries its sandbox refs, so the next
+attach resumes from them, and an unkilled sandbox is reclaimed by the
+successor's startup orphan sweep. An operator who sees the
+"drain budget exhausted" warning on every restart should raise
+`AGNES_DRAIN_TIMEOUT_S`, staying under the grace period their orchestrator
+gives the container. Only a process running the gateway role holds sessions,
+so api/worker replicas have nothing to drain.
+
+Starting the drain also closes the process to new chat work: creating a
+session, attaching to one, or delivering a message is refused from that
+moment (HTTP `503 chat_shutting_down`, with `Retry-After`), so nothing —
+including a background agent job still finishing its own turn — can leave a
+session with a running sandbox behind the drain.
 
 ## Agent harness
 
@@ -399,14 +444,64 @@ with their options as an interactive card — multi-select and an
 too), and the user's `question_answer` resolves it. An answer is
 returned to the SDK as the tool input's `answers` map — the same shape
 the CLI's own interactive UI produces — so the model sees the canonical
-"Your questions have been answered" tool result. A dismissal, a Stop, or
-no answer within `chat.approval_timeout_seconds` (the same knob as the
-approval gate — both bound "how long a tool call may wait on a human")
+"Your questions have been answered" tool result. A dismissal or a Stop
 resolves to a deny whose message tells the agent to continue with its
-best judgment. Attendance follows the approval gate's rules exactly:
+best judgment: the user saw the card and chose to let it get on with it.
+
+**Silence is not a dismissal, and it ends the turn.** A question that goes
+unanswered for `chat.question_timeout_seconds` (default 1800 — its own
+knob, six times the approval one, because an approval holds a tool call
+trying to CHANGE something while a question holds one whose whole purpose
+is to wait for the person) does two things. The model's deny text says the
+opposite of the dismissal's: stop, do not guess, do not call another tool.
+And then the turn is actually **stopped** — `TurnStopSignal.request_stop`
+on the in-sandbox path, a `POST /stop` on the `kai-agent` one — with
+`runner.TURN_STOPPED_NO_ANSWER` shown to the user: *no answer provided,
+reply or type "continue" and it picks up from there*. Both stop channels
+can fail — an SDK control request, an HTTP POST — and both swallow that
+failure so a recovery path cannot be killed by it; the notice does not
+swallow it, and says so (`TURN_STOP_FAILED_NO_ANSWER`) rather than
+claiming a turn stopped while it is still running. Asking the model
+nicely to stop is not the same as stopping it, which is the lesson the
+kai-agent engine wrote down after its own write-approval loop (AI-3432):
+a prompt-only "don't retry" nudge did not reliably hold. The old
+behavior — "continue with your best judgment", on a shared five-minute
+knob — is how a coffee break turned into a session's worth of work built
+on invented answers.
+
+An unanswered **approval** is treated more gently, because a refused tool
+call still leaves honest work the agent can do without it: the first one
+denies with the same stop-shaped wording, and only
+`runner.MAX_CONSECUTIVE_HUMAN_TIMEOUTS` (2) in a row ends the turn — the
+engine's own cap, same number. Any human gesture at all (answer, dismiss,
+approve, deny) resets the count, as does the next turn. `unattended` is
+not silence and never stops anything: on `Surface.API` there is no human
+by construction, so a stop there would cut every agent-API turn at its
+first clarifying question. Attendance follows the approval gate's rules
+exactly:
 same `supports_approvals` sink capability, same pending-card replay to a
 late-attaching browser, same Slack Continue-on-web nudge, and the same
 immediate actionable deny on `Surface.API`.
+
+On the **`kai-agent` provider** there is no in-sandbox runner to hold a
+`can_use_tool` callback, so the same round-trip rides the engine's own
+approval channel: the engine parks the `AskUserQuestion` call and merges
+whatever `answers` the approval decision carries into the SDK's
+`updatedInput`. The provider translates that request into the identical
+`question_request` card and posts the picked `{question: label}` map back
+as the decision's `answers` (`_raise_question` in
+`app/chat/kai_engine_provider.py`) — so an approval answered `allow` with
+no answers is not "the user let the agent ask", it is "the user was asked
+and said nothing", and the tool returns *The user did not answer the
+questions.* The four outcomes carry the gate's own wording, shared from
+`app/chat/runner.py` so both runtimes read identically to the model. The
+timeout is enforced Agnes-side here because the engine never auto-denies an
+interactive approval (its sandbox waits ~24 h) — on the same
+`chat.question_timeout_seconds` window, and reaching it stops the turn the
+same way, through the engine's own stop endpoint — and the
+`chat.approvals_enabled` kill-switch does not reach a question on either
+provider: it exists so tool calls do not wait on a human who is not there,
+and this one waits on the person the answer is for.
 
 **Warehouse data is sent to Anthropic by design** — do not store data
 the operator does not want Anthropic to process.
@@ -429,21 +524,36 @@ whenever that context changes). It does **not** enable hosted data apps —
 `data_apps_enabled` stays a separate choice. Anywhere else, do items 1–3 by
 hand as described below.
 
-**Item 4, the rails URL, is not module-provisioned — read it even on a
-module-built VM.** The module pins `SERVER_URL` to the instance's *public*
-origin (OAuth redirects, magic links and the MCP issuer resolve from it too)
-and writes no `AGNES_INTERNAL_URL`. `SERVER_URL` wins the rails resolution and
-the `.env` heredoc is rewritten whole on every boot, so adding
-`AGNES_INTERNAL_URL` by hand there neither takes effect nor survives a
-reboot. The sandbox consequently reaches Agnes at the public address — on a
-domain VM `https://<domain>`, which verifies fine against the public-CA
-certificate the bundled Caddy obtains but routes sandbox↔Agnes traffic out
-through the proxy and back; on a domain-less VM the pinned
-`http://<external-ip>:8000`. Both are refused outright by
-`docker_egress_mode: none`, which leaves the sandbox no route off-host. Boot
-logs a warning, not a refusal. Serving the rails from the in-network address
-on a module-built VM needs a split-horizon module variable that does not exist
-yet.
+**Item 4, the rails URL, is module-provisioned too — but it is the one item
+worth understanding anyway.** `SERVER_URL` is the instance's *public*
+origin (OAuth redirects, magic links and the MCP issuer resolve from it too),
+and a `docker` sandbox under the default `docker_egress_mode: none` sits on an
+internal bridge with no route off the host and no external DNS, so it can
+reach neither `https://<domain>` nor `http://<external-ip>:8000`. Two halves
+close that split horizon:
+
+- The rails resolution prefers `AGNES_INTERNAL_URL` over `SERVER_URL` **for
+  `chat.provider: docker`** (the `kai-agent` engine's remote sandbox keeps the
+  public origin first — it egresses from the public internet and cannot
+  resolve a compose service name). Setting `AGNES_INTERNAL_URL` therefore
+  takes effect without touching the public origin.
+- A VM built by the `customer-instance` module with `chat_provider = "docker"`
+  now gets `AGNES_INTERNAL_URL=http://app:8000` written into `/opt/agnes/.env`
+  on every boot, derived from the compose file the module deploys. A value you
+  edit into that file by hand wins and survives the rewrite. The line keys on
+  the Terraform field, not on the running config — a VM that picked the docker
+  provider through `instance.yaml` on the data disk instead still needs the
+  variable set by hand (or `chat_provider = "docker"` added to the module).
+
+If the rails host resolves to a **public** address and `docker_egress_mode`
+is `none`, boot now **refuses** to start chat with the fix in the log line,
+instead of coming up healthy and failing every turn with `ECONNRESET`. The
+refusal needs that positive evidence, so a dotted Docker network alias
+(`AGNES_INTERNAL_URL=http://agnes.internal:8000`, Agnes attached to the
+sandbox network under that alias) is accepted — its address is private — and a
+host this instance cannot resolve at all is a warning, never a refusal. Under
+`allowlist` it is always a warning: the proxy sidecar is dual-homed, so that
+deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
 
 1. **A Docker daemon on the host** that runs the Agnes gateway.
 2. **The apps-runner sidecar.** It is the only process that touches
@@ -465,9 +575,12 @@ yet.
 4. **A container-reachable rails URL.** The sandbox's only network dependency
    is `{AGNES_SERVER}/api/broker/*`. Set `AGNES_INTERNAL_URL=http://app:8000`
    under Compose, or `http://host.docker.internal:8000` on a bare host (the
-   sidecar adds the `host-gateway` mapping for you on Linux). Chat refuses to
-   start on a loopback or unset value — inside the sandbox's own network
-   namespace `127.0.0.1` is the sandbox, not Agnes.
+   sidecar adds the `host-gateway` mapping for you on Linux). It wins over
+   `SERVER_URL` for this provider, so you never have to unset the public
+   origin to fix the rails. Chat refuses to start on a loopback or unset
+   value — inside the sandbox's own network namespace `127.0.0.1` is the
+   sandbox, not Agnes — and, under `docker_egress_mode: none`, on a host that
+   resolves to a public address.
 
    Use the plain-HTTP internal URL, not an `https://` public one: the
    in-sandbox relay verifies certificates and has no CA-bundle knob, so a
@@ -570,7 +683,7 @@ needs unrestricted internet access and you accept that trade-off; prefer
 |---|---|
 | `none` (default) | the sandbox joins an `internal` Docker network (`<docker_network>-internal`) with no route off the host. The Agnes app must also be attached to that network for the rails to work, and in-sandbox package installs stop working. This is the secure default. |
 | `open` | normal bridge — the sandbox can reach the internet, so in-sandbox `pip install` / `npm install` work. **Unrestricted egress; explicit operator opt-in only.** |
-| `allowlist` | the `none` internal network **plus** the `services/egress_proxy` sidecar dual-homed onto it (compose profile `chat-docker-egress`). Sandboxes get `HTTP(S)_PROXY` pointed at the proxy and may reach exactly `chat.docker_egress_allow_hosts` (exact names or `*.suffix` wildcards) — each connection is re-checked **after DNS resolution** against link-local/metadata/private ranges and connects to the vetted address, closing the DNS-rebinding gap; cloud metadata endpoints stay blocked even if listed. The proxy env is cooperative, but ignoring it is not a bypass: the internal network has no other route out. **Requires the rails URL to be internally reachable** — the sandbox's `NO_PROXY` carries whatever host `AGNES_SERVER` resolves to, so a public `SERVER_URL` would be forced onto a direct connection the no-route-out network cannot make. Use `AGNES_INTERNAL_URL` (e.g. `http://app:8000` under compose), as the rest of this page already instructs. |
+| `allowlist` | the `none` internal network **plus** the `services/egress_proxy` sidecar dual-homed onto it (compose profile `chat-docker-egress`). Sandboxes get `HTTP(S)_PROXY` pointed at the proxy and may reach exactly `chat.docker_egress_allow_hosts` (exact names or `*.suffix` wildcards) — each connection is re-checked **after DNS resolution** against link-local/metadata/private ranges and connects to the vetted address, closing the DNS-rebinding gap; cloud metadata endpoints stay blocked even if listed. The proxy env is cooperative, but ignoring it is not a bypass: the internal network has no other route out. **Requires the rails URL to be internally reachable** — the sandbox's `NO_PROXY` carries whatever host `AGNES_SERVER` resolves to, so a public origin would be forced onto a direct connection the no-route-out network cannot make. Set `AGNES_INTERNAL_URL` (e.g. `http://app:8000` under compose), which wins over `SERVER_URL` for this provider; boot warns when it resolves to a host the internal network cannot reach. |
 
 A curated skill's own `requirements.txt` is subject to the same rule: under
 `none` it can never install at runtime — there is no route to PyPI, at spawn
@@ -592,6 +705,34 @@ proxy env is the enforcing copy), and start the stack with
 `agnes-apps-internal`, so the rails URL
 (`AGNES_INTERNAL_URL=http://app:8000`) keeps working — the provider adds
 it to `NO_PROXY` automatically.
+
+**The mode and the proxy are coupled, not independent.** A dead or unstarted
+proxy is fail-closed (the sandbox network has no other route out), but it used
+to be *silent*: sessions came up with no egress at all, and with the profile
+inactive `docker compose up -d` did not even manage the container, so one that
+had exited stayed exited and unnoticed (#1250). So:
+
+- **Agnes refuses to start chat** when the mode is `allowlist` and nothing
+  answers on `chat.docker_egress_proxy_url` — every `/chat` route returns 503
+  `chat_disabled`, and the log line carries the `docker compose --profile
+  chat-docker-egress up -d egress-proxy` command that fixes it. Start the
+  proxy (or point `chat.docker_egress_proxy_url` at an address the Agnes
+  process itself can reach) and restart. `open` and the `none` default never
+  probe anything.
+- **A provisioned VM derives the profile from the mode.** The
+  `customer-instance` module's boot script and its 5-minute `agnes-auto-upgrade`
+  tick both read `chat.docker_egress_mode` from the same `instance.yaml` the app
+  reads, activate `--profile chat-docker-egress`, and restart the proxy on any
+  tick it is found down — no per-VM Terraform flag to keep in sync, and no
+  hand-run compose command that a VM recreate would forget. Switching a live VM
+  to `allowlist` (an `instance.yaml` edit, which needs a restart anyway) brings
+  the sidecar up within one tick; `docker compose --profile chat-docker-egress
+  up -d egress-proxy` does it immediately.
+- **The list itself is still the sidecar's `EGRESS_ALLOW_HOSTS`** — only the
+  profile is derived, not the hosts. Set it in the deployment's env file next to
+  `chat.docker_egress_allow_hosts`; a proxy that starts with an empty list is
+  reachable but denies every request (`allowlist: <empty — deny all>` in its
+  startup log), which is `none` with extra steps.
 
 The in-workspace PreToolUse hook still applies in all modes as
 defense-in-depth (advisory only — see the Security model above).
@@ -669,10 +810,28 @@ Requirements and semantics:
   new conversation.
 - **Tool approvals round-trip.** The engine raises approval-requiring tool
   calls as events; they render as the normal web approval card, and the
-  decision is delivered to the engine's approval endpoint. `allow_session`
-  collapses to a plain allow (the engine has no per-session grant), and
-  `chat.approvals_enabled: false` auto-denies each request instantly — the
-  same kill-switch semantics as the native gate.
+  decision is delivered to the engine's approval endpoint. Which calls ask is
+  the engine's rule: its sandbox auto-approves an MCP tool whose `tools/list`
+  entry carries `annotations.readOnlyHint: true` and asks for everything
+  else. Foundation tools get the hint from `@tool(read_only=…)`; passthrough
+  tools (admin-registered MCP sources) get it from `tool_registry.mutating` —
+  a read-only row runs unasked, a mutating one asks — so an admin who wants a
+  passthrough tool gated marks it mutating (which also puts it behind the
+  `allow_mutating` grant). The card's reason line says exactly that ("not
+  marked read-only"), so a reader can tell a search from a write.
+  `allow_session` is honoured by the provider, not the engine (whose
+  endpoint knows only allow/deny per call): the handle remembers the approved
+  call — tool **and** arguments, the same key the native gate uses — for the
+  life of the live session on this gateway and answers the engine's next
+  request for that identical call itself, with no card; a pause/resume or a
+  respawn starts over. The decision (allowed, allowed for the session,
+  denied, timed out) is also recorded on the tool line it gated and
+  persisted with the message — including on the later calls the session
+  grant let through, which would otherwise look ungated — so a reloaded
+  transcript still shows which calls a human let through; the approval card
+  itself is never persisted. `chat.approvals_enabled: false`
+  auto-denies each request instantly — the same kill-switch semantics as the
+  native gate.
 - **Pause/resume is bookkeeping only.** There is no Agnes-side sandbox to
   snapshot; a paused session simply drops its engine connection and a resume
   re-attaches by chat id — the transcript and agent state live in the engine.
@@ -738,6 +897,227 @@ docstring):
   deliverables to the workspace root or an `outputs/` directory to make
   them downloadable.
 
+### Sandbox backend: E2B or local Docker
+
+The engine runs every chat in a sandbox, and since keboola/ui#8516 it lets the
+deployment choose **where** that sandbox lives without touching the engine's
+code: its `e2b` SDK is pointed at any origin that speaks E2B's control plane.
+Agnes ships such an origin inside the apps-runner sidecar
+(`services/apps_runner/kai_sandbox_gateway.py`, mounted at
+`http://apps-runner:8600/e2b`), backed by plain Docker containers of the kai
+sandbox image on the Agnes host. Two backends, one engine:
+
+| Backend | Where the sandbox runs | Needs |
+|---|---|---|
+| `e2b` (engine default) | an E2B microVM, rented per chat | `E2B_API_KEY`, a public origin the sandbox can reach |
+| `docker` (this section) | a container of `KAI_SANDBOX_IMAGE` on this host, driven through `apps-runner` | `--profile apps`, the sandbox image, a shared gateway key |
+
+Why bother: no third-party cloud in the loop (single-tenant deployments), no
+per-call internet hop between engine and sandbox, and a container start
+instead of a microVM boot. It is the same design Keboola's own stack runs on
+Kubernetes; this is the single-host version of it, on the sidecar that already
+holds the Docker socket for data apps and the docker chat provider.
+
+**Enabling it — `customer-instance` module (the normal way).** Set per VM:
+
+```hcl
+kai_agent_enabled   = true
+kai_sandbox_backend = "docker"          # default "e2b"
+kai_agent_image     = "<registry>/kai-agent:<a build at or after ui#8516>"  # per-VM override, optional
+```
+
+and on the module `kai_sandbox_image = "<registry>/kai-sandbox:<tag>"` (the
+image built from the operator's `kai-sandbox-image` repository, mirrored into
+a registry the VM can pull). The startup script then mints one gateway key
+(`e2b_<40 hex>`, persisted in `/opt/agnes/.env` like `APPS_RUNNER_TOKEN`),
+writes it to both halves, enables `--profile apps`, and pre-pulls the image;
+`agnes-auto-upgrade` keeps the profile on because the key is in `.env`.
+
+**Enabling it by hand (compose).** The engine env gets:
+
+```bash
+SANDBOX_BACKEND_DEFAULT=keboola          # the engine's name for "the gateway backend"
+SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b
+SANDBOX_KEBOOLA_SANDBOX_URL=http://apps-runner:8600/e2b
+SANDBOX_KEBOOLA_API_KEY=e2b_<40 hex>     # any value matching ^e2b_[0-9a-f]+$
+SANDBOX_KEBOOLA_TEMPLATE=kai             # a label; never selects an image
+```
+
+and the Agnes `.env` gets `KAI_SANDBOX_GATEWAY_KEY` (the same value) and
+`KAI_SANDBOX_IMAGE`; run compose with `--profile apps`. `E2B_API_KEY` stays
+required by the engine's own env validation even when no chat uses it.
+
+**What the gateway does.** Five control-plane routes (`POST /sandboxes`,
+`connect`, `timeout`, `GET`, `DELETE`, all under `X-API-KEY`) plus a streaming
+reverse proxy for everything else — `files.*`, `commands.*` and `isRunning()`
+— routed by `E2b-Sandbox-Id` and an HMAC-derived `X-Access-Token` that is
+swapped for the container's own envd token. Each container gets its own TLS
+keypair and random tokens at create (the image refuses to start without
+them), and the proxy trusts nothing but that certificate for that container.
+Containers are named `agnes-kaisbx-<id>` on the `agnes-kai-sandbox` bridge;
+per-sandbox ceilings come from `KAI_SANDBOX_MEM_LIMIT` (1g), `KAI_SANDBOX_CPUS`
+(1.0) and `KAI_SANDBOX_PIDS_LIMIT` (512).
+
+**Lifecycle.** The engine arms a deadline after every turn (its 60 s idle
+grace) and re-arms the full TTL when a turn starts; at the deadline the
+gateway runs `docker pause`, and the next `connect` unpauses — the container
+and its `/home/kai` stay on disk, so there is no snapshot/restore step and no
+object storage. A paused sandbox older than `KAI_SANDBOX_PAUSED_MAX_AGE_S`
+(14 days) is removed; a container whose envd exited is removed on sight. Both
+answer the engine's next `connect` with 404, the one signal its gateway
+backend accepts as "build a fresh sandbox" (the conversation's files are gone;
+the transcript, in the engine's Postgres, is not). State survives sidecar
+restarts: one JSON per sandbox under `KAI_SANDBOX_STATE_DIR`
+(`/data/kai-sandbox`) plus the container labels; credentials live only in the
+container.
+
+**Network.** The bridge is not `internal`: the sandbox reaches the LLM broker
+over the deployment's public origin exactly as an E2B sandbox does, and
+in-sandbox package installs need the internet. Per-sandbox egress rules the
+SDK could request (`allowOut`, `denyOut`, `allowPublicTraffic: true`) are
+refused with 400, never silently dropped, mirroring the operator gateway.
+
+**Existing chats keep their backend.** A chat that already has an E2B
+sandbox stays on E2B for life; only chats created after the switch use the
+local backend. That is the engine's rule (a chat's persisted backend wins),
+not a gateway limitation. `SANDBOX_BACKEND_FORCE=keboola` on the engine
+overrides it for every chat at the cost of each chat's current sandbox.
+
+**Rolling back without stranding chats.** The same rule cuts the other way:
+a chat whose sandbox is a local container stays on the gateway for life. The
+module therefore separates the *gateway* from the *default*:
+`kai_sandbox_gateway_enabled` (tri-state, `null` = follows the backend) keeps
+the sidecar, the key and the engine's `SANDBOX_KEBOOLA_*` URLs configured,
+while `kai_sandbox_backend` only decides what NEW chats get. To roll back,
+set `kai_sandbox_backend = "e2b"` **and** `kai_sandbox_gateway_enabled =
+true`; drop the gateway only once no chat lives on it (`docker ps --filter
+label=agnes.kai-sandbox=1` lists nothing but pool spares — see the warm-pool
+section for telling the two apart, and set `KAI_SANDBOX_WARM_POOL=0` to drain
+those first, since nothing removes them once the gateway is gone). `"docker"` with an explicit `false` is
+refused at plan time. By hand, the equivalent is removing
+`SANDBOX_BACKEND_DEFAULT=keboola` from the engine env and leaving the rest.
+
+**Cloud metadata is blocked.** The bridge is not internal, so a sandbox could
+otherwise reach the cloud metadata server (`169.254.169.254`) and read the
+VM's service-account token. The startup script installs a source-scoped
+`DOCKER-USER` DROP for the `agnes-kai-sandbox` subnet through
+`scripts/ops/agnes-metadata-harden.sh` (the hosted data apps' bridge gets the
+same treatment), and `agnes-auto-upgrade` re-applies it every tick, so a
+network recreated in between is covered again within minutes. On a bare
+compose host run the helper yourself after `compose up`:
+
+```bash
+sudo scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox"
+```
+
+Several compose stacks on one daemon each get their own gateway key, and
+every container carries a scope label derived from that key, so one stack's
+reconcile never removes another's sandboxes.
+
+**Checking it works.**
+
+```bash
+curl -s http://apps-runner:8600/e2b/readyz    # from the app container: {"ready": true, "checks": {...}}
+docker ps --filter label=agnes.kai-sandbox=1                                  # one agnes-kaisbx-* per live chat
+docker logs agnes-apps-runner-1 | grep kai-sandbox                            # the create/pause/reap trail
+```
+
+Each create logs how it was served and how long it took: `kai-sandbox <id>:
+created (adopted from the pool, … ms, container …)` or `created (cold start,
+… ms, …)`.
+
+`/readyz` answers 503 and names the failing check (key format, image,
+sandbox bridge) when a create could not succeed; `/healthz` is liveness only.
+The engine log line `Created new sandbox` carries `backend: "keboola"` for a
+chat on the local backend and `"e2b"` otherwise. Gateway settings are read
+from the sidecar's process environment: a `.env` change lands when the
+apps-runner container is recreated (the next auto-upgrade tick), not before —
+and only for the variables `docker-compose.yml` names in the apps-runner
+service, which has no `env_file` of its own.
+
+The sidecar logs through the same setup as every other Agnes process
+(`services/apps_runner/__main__.py`): one JSON object per line in a
+deployment, the rich text handler under `DEBUG=1`, `LOG_LEVEL` either way. One
+create is one line per sandbox: `kai-sandbox <id>: created`, then `paused at
+deadline`, `deleted`, or `removed after N days paused`.
+
+**Warm pool (`KAI_SANDBOX_WARM_POOL`, default 0 = off).** A create otherwise
+costs a container start plus envd's TLS boot, and that whole wait sits in front
+of a user who has just sent their first message. Set the knob to N and the
+sidecar keeps N pre-started containers around; a create then adopts one and the
+wait collapses to a `docker rename`. Docker cannot re-label a running
+container, so unlike the Kubernetes operator's Pod adoption the rename is the
+whole mechanism: a spare is minted with the sandbox id it will keep (so its
+`agnes.kai-sandbox.id` label and `KAI_SANDBOX_ID` are right from the start) and
+is named `agnes-kaisbx-spare-<id>` until a create renames it to
+`agnes-kaisbx-<id>`.
+
+Sizing is a memory question — a spare holds its `KAI_SANDBOX_MEM_LIMIT` share
+whether or not anyone chats — so the default is off. The pool starts at most
+one container per 5 s tick (an N-spare pool fills over N ticks rather than
+pulling N copies of a ~1.2 GB image into memory at once), replaces a spare
+older than `KAI_SANDBOX_SPARE_MAX_AGE_S` (6 h), and never hands out one whose
+envd does not answer — that one is removed and the create falls back to a cold
+start. A spare is also retired the moment it no longer matches the image
+`KAI_SANDBOX_IMAGE` resolves to, compared by image **id** so a re-pulled
+mutable tag counts: without that, a deploy would look applied while chats kept
+adopting sandboxes built from the previous image. To drain a pool, set the knob to 0: it reaches the process on the next
+container recreate, and the sidecar's reconcile removes the leftovers at that
+start.
+
+```bash
+docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -- -spare-   # the pool
+docker ps --filter label=agnes.kai-sandbox=1 --format '{{.Names}}' | grep -v -- -spare- # live chats
+```
+
+**Not in this version:** any persistence beyond the container's own filesystem
+(a host rebuild loses paused sandboxes; the engine recreates them empty).
+
+### Pre-warm — engine wire contract
+
+Most of the wait before a first answer on this provider is work that does not
+depend on what the user asked: the sandbox container, the workspace
+materialization, the in-sandbox agent process booting, and the MCP connects it
+blocks on (`alwaysLoad` servers hold turn 1 until they are connected).
+Measured on a dev instance, a turn that had to spawn a sandbox reached its
+first frame in 970–5191 ms and then spent seconds more inside it, while a turn
+that reconnected to a process already running reached it in 530–646 ms with no
+boot at all.
+
+So Agnes asks for that work as soon as it has an honest signal a message is
+coming — the composer taking focus, the same moment Claude Code's own composer
+uses:
+
+```
+POST {kai_agent_url}/api/chat/{chat_id}/prepare
+    Auth: Authorization: Bearer <session JWT>   (HS256, KAI_HOST_JWT_SECRET,
+          the same iss/aud/scope_id contract every other engine call uses)
+    2xx → the engine accepted the pre-warm
+    404 → an engine build without the route — folded into "not pre-warmed",
+          never an error, exactly as the session-files routes are
+    409 → a turn is already in flight, so the sandbox this would have built
+          is already there
+```
+
+The browser calls Agnes's own `POST /api/chat/sessions/{id}/prepare` (202,
+`{"started": bool}`), which is owner-scoped like ticket re-issue and 404s on an
+unknown or someone else's session. Everything past that gate is best-effort by
+construction: the call is started and left running (a cold pre-warm can take
+most of a minute), nothing reports its outcome to the user, and a failure just
+means the next message pays what it pays today.
+
+**The dedupe is the server's, not the browser's.** Focus is something a user
+produces many times a minute, so `ChatManager.prepare_session` keeps one
+in-flight pre-warm per chat and a 30 s cooldown after one starts — shorter than
+the engine's own 60 s idle grace, so a user who wanders off and comes back
+re-warms rather than finding the bet already spent. Only the branch that
+actually starts one writes an audit row (`chat.session.prepare`).
+
+**Providers that do not pre-warm answer `False`.** `SandboxProvider.prepare` is
+optional in effect: the docker provider returns `False` because the manager
+already spawns its runner on WebSocket attach, before the user has typed, so
+the wait this removes is not on its critical path.
+
 ### Session files — engine wire contract
 
 What Agnes calls (`app/chat/kai_engine_files.py`; the stub in
@@ -752,6 +1132,12 @@ GET {kai_agent_url}/api/chat/{chat_id}/sandbox/files?path=<rel dir>
           (one directory level per call, engine-side filtered)
     404 → unknown chat, or an engine build without the routes — Agnes
           deliberately collapses both into supported:false, no body sniffing
+    400 → the id cannot key a chat at all — the engine's chat table is a
+          Postgres uuid column, so a session minted before this instance's
+          chat.provider was switched TO kai-agent (the older chat_<hex>
+          shape) fails at the DB layer before an existence check ever runs.
+          Agnes folds this into the same supported:false answer a 404
+          gets, not an outage — no retry, no traceback.
 
 GET {kai_agent_url}/api/chat/{chat_id}/sandbox/file/download?path=<rel path>
     Auth: same.
@@ -760,6 +1146,8 @@ GET {kai_agent_url}/api/chat/{chat_id}/sandbox/file/download?path=<rel path>
           pinned to application/octet-stream) and always serves
           attachment + nosniff.
     404 → unknown chat or path.
+    400 → same id-cannot-be-served case as the listing above; maps to a
+          plain 404 here (no harvested-fallback distinction to make).
 ```
 
 ## Choosing a provider
@@ -901,9 +1289,14 @@ workbook (#1977); an image built before one of those was added has no way to
 obtain it at runtime (`docker_egress_mode: none`, or an allowlist without
 PyPI, puts package installs out of reach), so the agent either falls back to
 prose or a markdown table, or the skill simply fails, with nothing in the
-logs to say why. After upgrading Agnes, rebuild the image —
+logs to say why. Since contract `4` the image also pins `mcp` below 2.0: an
+older image resolved `mcp` 2.x through `claude-agent-sdk`'s floor-only
+requirement, the `agnes` stdio MCP server the runner registers failed to
+import, and the agent ran with no Agnes foundation or passthrough tools at
+all. The runner now writes a `mcp server 'agnes' did not connect` line to
+the sandbox log when that happens. After upgrading Agnes, rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `3`:
+— and confirm the contract label reads `4`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size

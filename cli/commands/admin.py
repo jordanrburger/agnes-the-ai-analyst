@@ -11,10 +11,14 @@ from cli.commands.admin_ask import app as admin_ask_app
 from cli.commands.admin_autodoc import autodoc_tables
 from cli.commands.admin_config import admin_config_app
 from cli.commands.admin_connection import admin_connection_app
+from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
+from cli.commands.admin_facts import admin_facts_app
+from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jobs import admin_jobs_app
+from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
@@ -24,6 +28,7 @@ from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_semantic_layer import admin_semantic_layer_app
 from cli.commands.admin_semantic_model import admin_semantic_model_app
 from cli.commands.admin_semantic_source import admin_semantic_source_app
+from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
 from cli.commands.admin_sharepoint import admin_sharepoint_app
 from cli.commands.admin_skills import admin_skills_app
@@ -58,8 +63,18 @@ admin_app.add_typer(admin_usage_app, name="usage", help="(deprecated alias of `t
 admin_app.add_typer(admin_data_package_app, name="data-package", help="Data Package CRUD (v49)")
 admin_app.add_typer(admin_memory_domain_app, name="memory-domain", help="Memory Domain CRUD (v49)")
 admin_app.add_typer(admin_digest_app, name="digest", help="Maintained digest CRUD (K4)")
+knowledge_app = typer.Typer(help="Knowledge-artifact packaging + digests (K3/K4)")
+knowledge_app.add_typer(
+    admin_knowledge_packaging_app, name="packaging", help="Per-collection knowledge.duckdb artifact packaging (K3)"
+)
+admin_app.add_typer(knowledge_app, name="knowledge")
 admin_app.add_typer(admin_db_app, name="db", help="Manage app-state DB backend (DuckDB / Postgres)")
 admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (Entra ID OIDC) runtime config")
+admin_app.add_typer(
+    admin_service_account_app,
+    name="service-account",
+    help="Service-account identities (headless, own grants, own PATs) — issue #1534",
+)
 admin_app.add_typer(admin_sharepoint_app, name="sharepoint", help="SharePoint connector maintenance triggers")
 admin_app.add_typer(
     admin_doctor_app, name="doctor", help="Deployment-gate diagnostics (`agnes admin doctor --new-instance`)"
@@ -87,6 +102,13 @@ admin_app.add_typer(
 admin_app.add_typer(admin_skills_app, name="skill", help="Contributed skills management")
 admin_app.add_typer(admin_jobs_app, name="jobs", help="Job queue admin (wave-2B worker runtime)")
 admin_app.add_typer(admin_analytics_app, name="analytics", help="DuckLake analytics-backend migration (wave-2G)")
+admin_app.add_typer(admin_facts_app, name="facts", help="Fact-graph maintenance (TCRD-296 synthesis E.21)")
+admin_app.add_typer(admin_issue_app, name="issue", help="Issue reports from users: the queue, replies, resolution")
+admin_app.add_typer(
+    admin_conversations_app,
+    name="conversations",
+    help="Conversation corpus export for evaluation (design 2026-09-08 §3.12)",
+)
 # Single direct command (mirrors `register-table` / `discover-and-register`):
 # LLM-generate descriptions for undescribed tables (#399).
 admin_app.command("autodoc-tables")(autodoc_tables)
@@ -468,6 +490,22 @@ def register_table(
             typer.echo(f"Registered (materializing in background): {name}")
         else:
             typer.echo(f"Registered: {name}")
+
+        # TCRD-277 item 2: a row registered with no `source_connections` row
+        # of its source_type at all (a fresh instance's bootstrap-permissive
+        # validator lets this through) answers `status: "registered_
+        # unverified"` instead of `"registered"` — surface it here or the
+        # operator has no way to tell the two apart from this command's
+        # output.
+        try:
+            body = resp.json()
+        except Exception:
+            body = {}
+        if body.get("status") == "registered_unverified":
+            typer.echo(
+                f"  Note: no {source_type} connection is configured on this instance — "
+                "this table may never sync. Add one via /admin/data-sources."
+            )
 
         # Post-success hints. Two operator gotchas this catches:
         #
@@ -937,6 +975,10 @@ def table_policy_show(
         raise typer.Exit(1)
 
     sql = row.get("access_policy_sql")
+    # #2147: read-only, per-mapping-table health -- present only on a
+    # policied row (`GET /api/admin/registry`'s own presence rule; see
+    # `app/api/admin.py::list_registry`'s docstring).
+    mapping_status = row.get("policy_mapping_status")
     if as_json:
         typer.echo(
             json.dumps(
@@ -947,6 +989,7 @@ def table_policy_show(
                     "access_policy_updated_at": row.get("access_policy_updated_at"),
                     "access_policy_updated_by": row.get("access_policy_updated_by"),
                     "policy_mapping": bool(row.get("policy_mapping")),
+                    "policy_mapping_status": mapping_status,
                 },
                 indent=2,
             )
@@ -964,6 +1007,14 @@ def table_policy_show(
     typer.echo(f"  updated_by:     {row.get('access_policy_updated_by') or ''}")
     typer.echo(f"  updated_at:     {row.get('access_policy_updated_at') or ''}")
     typer.echo(f"  policy_mapping: {bool(row.get('policy_mapping'))}")
+    if mapping_status:
+        typer.echo("  mapping status:")
+        for entry in mapping_status:
+            state = entry.get("state")
+            flag = "  <-- broken, see docs/table-access-policies.md" if state in ("empty", "never_synced") else ""
+            typer.echo(
+                f"    {entry.get('mapping_table')}: {state} (last_sync: {entry.get('last_sync') or 'never'}){flag}"
+            )
     typer.echo("  sql:")
     for line in sql.splitlines():
         typer.echo(f"    {line}")
@@ -989,6 +1040,26 @@ def table_policy_preview(
         "--as-groups",
         help="Preview as an ad-hoc, comma-separated group set — no real user needs to exist.",
     ),
+    matrix: bool = typer.Option(
+        False,
+        "--matrix",
+        help=(
+            "Run the persona MATRIX (design doc §13.1, issue #2147) instead of a single "
+            "chosen persona: every distinct group-set of real users who can reach this "
+            "table, plus every group literal the policy body names, each run through the "
+            "same single-persona primitive. Mutually exclusive with --as / --as-groups."
+        ),
+    ),
+    personas: str = typer.Option(
+        "both",
+        "--personas",
+        help="With --matrix: which persona families to enumerate — group_sets | policy_groups | both.",
+    ),
+    limit: int = typer.Option(
+        None,
+        "--limit",
+        help="With --matrix: bound how many distinct group_sets personas are enumerated.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
     """Run a stored or candidate access policy as a chosen persona and show
@@ -997,10 +1068,27 @@ def table_policy_preview(
     primitive the admin UI's persona matrix is built from. Exactly one of
     --as / --as-groups selects the persona. Every call is audited
     server-side.
+
+    `--matrix` switches to the persona MATRIX instead
+    (`POST .../policy/preview-matrix`, issue #2147) — no persona to choose,
+    since it enumerates every one itself.
     """
     from pathlib import Path
 
-    if (as_user is None) == (as_groups is None):
+    if matrix:
+        if as_user is not None or as_groups is not None:
+            typer.echo(
+                "Error: --matrix enumerates its own personas — it is mutually exclusive with --as / --as-groups.",
+                err=True,
+            )
+            raise typer.Exit(2)
+        if personas not in ("group_sets", "policy_groups", "both"):
+            typer.echo(
+                "Error: --personas must be one of group_sets, policy_groups, both.",
+                err=True,
+            )
+            raise typer.Exit(2)
+    elif (as_user is None) == (as_groups is None):
         typer.echo(
             "Error: choose exactly one of --as <user> or --as-groups a,b to select the preview persona.",
             err=True,
@@ -1020,12 +1108,19 @@ def table_policy_preview(
             typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
             raise typer.Exit(2)
         payload["sql"] = sql_path.read_text(encoding="utf-8").strip()
-    if as_user is not None:
-        payload["as_user"] = as_user
-    if as_groups is not None:
-        payload["as_groups"] = [g.strip() for g in as_groups.split(",") if g.strip()]
 
-    resp = api_post(f"/api/admin/registry/{table_id}/policy/preview", json=payload)
+    if matrix:
+        payload["personas"] = personas
+        if limit is not None:
+            payload["limit"] = limit
+        resp = api_post(f"/api/admin/registry/{table_id}/policy/preview-matrix", json=payload)
+    else:
+        if as_user is not None:
+            payload["as_user"] = as_user
+        if as_groups is not None:
+            payload["as_groups"] = [g.strip() for g in as_groups.split(",") if g.strip()]
+        resp = api_post(f"/api/admin/registry/{table_id}/policy/preview", json=payload)
+
     if resp.status_code != 200:
         try:
             detail = resp.json().get("detail", resp.text)
@@ -1037,6 +1132,10 @@ def table_policy_preview(
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
+        return
+
+    if matrix:
+        _render_policy_preview_matrix(table_id, body)
         return
 
     rows_visible = body.get("rows_visible", 0)
@@ -1073,6 +1172,47 @@ def table_policy_preview(
             "status. (An unresolvable persona would have failed this "
             "command outright, above, rather than showing 0 rows.)"
         )
+
+
+def _render_policy_preview_matrix(table_id: str, body: dict) -> None:
+    """Human-readable render for `POST .../policy/preview-matrix` (design
+    doc §13.1, issue #2147) — a compact table of persona -> rows visible /
+    total / hidden / masked, plus the two derived numbers (union coverage,
+    pairwise overlap) that catch the two bugs a single-persona preview
+    cannot: a policy that is a no-op, and a partition that isn't.
+    """
+    if body.get("mapping_warning"):
+        typer.echo(f"Matrix preview for {table_id}: {body['mapping_warning']}")
+        return
+
+    personas = body.get("personas") or []
+    rows_total = body.get("rows_total", 0)
+    typer.echo(f"Persona matrix for {table_id} ({len(personas)} persona(s), {rows_total} row(s) total):")
+    for persona in personas:
+        hidden = persona.get("hidden_columns") or []
+        masked = persona.get("masked_columns") or []
+        typer.echo(
+            f"  {persona['label']:<24s} {persona['rows_visible']:>6} / {persona['rows_total']:<6} row(s) visible"
+            f"  (hidden: {len(hidden)}, masked: {len(masked)})"
+        )
+
+    if body.get("truncated"):
+        typer.echo("  Note: group-set enumeration was truncated at the configured cap — not every persona is shown.")
+
+    union_coverage = body.get("union_coverage")
+    if union_coverage is not None:
+        typer.echo(f"  union coverage: {union_coverage:.0%}")
+    if body.get("no_op"):
+        typer.echo("  WARNING: every persona sees the whole table and the union is 100% — this policy is a NO-OP.")
+
+    overlap = body.get("pairwise_overlap") or []
+    if overlap:
+        typer.echo("  pairwise overlap:")
+        for pair in overlap:
+            typer.echo(
+                f"    {pair['persona_a']} <-> {pair['persona_b']}: "
+                f"{pair['overlap_rows']} row(s) ({pair['overlap_fraction']:.0%})"
+            )
 
 
 @admin_app.command("metadata-show")
@@ -1457,6 +1597,146 @@ def grant_list(
             ("assigned_by", "ASSIGNED BY", 24),
         ],
     )
+
+
+@grant_app.command("everyone")
+def grant_everyone(
+    resource_type: str = typer.Argument(..., help="Resource type (e.g. marketplace_plugin)"),
+    resource_id: str = typer.Argument(..., help="Resource path (e.g. foundry-ai/metrics-plugin)"),
+    requirement: str = typer.Option(
+        "available",
+        "--requirement",
+        help="'available' (each person opts in) or 'required' (in every stack, not removable)",
+    ),
+):
+    """Give a resource to EVERY account on the instance.
+
+    A separate verb from ``create`` because the audience is not a group and
+    never was one. It used to be spelled as a grant on the seeded
+    ``Everyone`` group, which normally held every account but was mirrored
+    from a Workspace group on any instance that set
+    ``AGNES_GROUP_EVERYONE_EMAIL`` — so the same command reached a subset
+    there. A scope always means every account, including one that belongs to
+    no group at all.
+
+    \b
+        agnes admin grant everyone chat chat
+        agnes admin grant everyone marketplace_plugin agnes-builtin/agnes-analyst --requirement required
+
+    Not offered for the four types where "everyone" is not a coherent
+    audience (``slack_channel``, ``table``, ``memory_domain``,
+    ``memory_item``); the server answers 422 and says which.
+
+    Postgres only, like the column behind it. A DuckDB instance stores it as
+    an ordinary grant on the seeded group — which reaches the same people,
+    since every account is auto-joined to it at creation.
+    """
+    if requirement not in ("available", "required"):
+        typer.echo(
+            f"--requirement must be 'available' or 'required', got {requirement!r}",
+            err=True,
+        )
+        raise typer.Exit(2)
+    # `group_id` is required by the endpoint (the column is NOT NULL) and
+    # then OVERRIDDEN by it: every everyone-scoped row shares one carrier, so
+    # whatever is sent here is discarded. Send the seeded group's id anyway
+    # rather than a placeholder, so a server that has not yet been upgraded
+    # writes a grant on the group — the same reach, one release earlier.
+    gid = _resolve_group_id("Everyone")
+    resp = api_post(
+        "/api/admin/grants",
+        json={
+            "group_id": gid,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "requirement": requirement,
+            "scope": "everyone",
+        },
+    )
+    if resp.status_code == 409:
+        typer.echo(f"Everyone already has {resource_type}/{resource_id}")
+        return
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if body.get("scope") != "everyone":
+        # The frozen DuckDB ladder has no `scope` column, so say what
+        # actually landed instead of implying a scope was stored.
+        typer.echo(
+            f"Granted {resource_type}/{resource_id} to everyone via the "
+            f"Everyone group (requirement={requirement}) — this instance's "
+            f"app-state backend does not store grant scopes."
+        )
+        return
+    typer.echo(f"Granted {resource_type}/{resource_id} to everyone (requirement={requirement})")
+
+
+@grant_app.command("reconcile-everyone")
+def grant_reconcile_everyone(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report what would convert, write nothing"),
+    json_out: bool = typer.Option(False, "--json", help="Machine-readable report"),
+):
+    """Finish the ``scope='everyone'`` conversion migration 0098 declined.
+
+    0098 refuses to convert rather than change who can see what: it stops when
+    a PERSON sits outside the seeded ``Everyone`` group (converting would hand
+    them everything it holds) or when a non-person sits INSIDE it (the scope
+    reaches people only, so converting would take grants away). Both refusals
+    log "a later release converts the rows once …" — this is that release, as
+    something you can re-run once the membership is tidy. Until then the
+    instance is half-converted: new grants use the scope, the pre-0098 rows
+    stay group-shaped.
+
+    Safe to run at any time. The same two guards apply here, and a blocked run
+    writes nothing and just reports which arm fired.
+
+    \b
+        agnes admin grant reconcile-everyone --dry-run
+        agnes admin grant reconcile-everyone
+
+    Postgres only: the frozen DuckDB app-state ladder has no ``scope`` column,
+    so there is no half-converted state to close and the server answers 501.
+    """
+    resp = api_post(f"/api/admin/grants/reconcile-everyone-scope?dry_run={str(dry_run).lower()}", json={})
+    if resp.status_code == 501:
+        typer.echo(
+            "This instance's app-state backend does not store grant scopes, so "
+            "there is nothing to reconcile (Postgres-only feature).",
+            err=True,
+        )
+        raise typer.Exit(0)
+    if resp.status_code != 200:
+        _fail(resp)
+    r = resp.json()
+    if json_out:
+        typer.echo(json.dumps(r, indent=2))
+        return
+
+    status = r["status"]
+    if status == "nothing_to_do":
+        typer.echo("Nothing to reconcile — no pre-0098 grants left on the Everyone group.")
+        return
+    if status == "blocked":
+        typer.echo("Blocked — nothing was written. Who can see what is unchanged.\n")
+        if r["people_outside_group"]:
+            typer.echo(
+                f"  {r['people_outside_group']} person(s) are not members of the Everyone group. "
+                "Converting would GIVE them everything it holds.\n"
+                "  Fix: add them to the group (or deactivate the accounts), then re-run."
+            )
+        if r["non_people_inside_group"]:
+            typer.echo(
+                f"  {r['non_people_inside_group']} non-person account(s) — service accounts or "
+                "seeded system identities — are members and hold its grants today.\n"
+                "  The scope reaches people only, so converting would TAKE that access away.\n"
+                "  Fix: move them to a named group of their own, then re-run."
+            )
+        raise typer.Exit(1)
+
+    if r["dry_run"]:
+        typer.echo(f"Would convert {r['would_convert']} grant(s) to scope='everyone'. Nothing written.")
+        return
+    typer.echo(f"Converted {r['converted']} grant(s) to scope='everyone'.")
 
 
 @grant_app.command("create")

@@ -1,11 +1,18 @@
-"""Text extraction for prose documents.
+"""Text extraction for prose documents uploaded to a collection.
 
-Docling is an OPTIONAL extra (``agnes[docling]``) — it pulls heavy ML deps, so
-it is never imported at module top. When importable it gives richer element
-structure (and tables); otherwise a lightweight per-format fallback handles the
-common text formats with no extra dependencies. Formats that need a parser we
-don't have raise :class:`UnsupportedDocument` so the caller can mark the file
-``rejected`` rather than indexing garbage.
+Office documents (``.docx``/``.pptx``) go through the shared converter in
+:mod:`src.ingest.convert` — the same one the SharePoint crawl uses — which
+prefers Docling (``agnes[docling]``, heavy, opt-in) and otherwise reads them
+with markitdown from the ``[extraction]`` extra the default image ships. So a
+format the crawl can read, an upload can read too, on the same image.
+
+Everything else still takes this module's own readers: Docling first when it
+is importable (never imported at module top — it pulls torch), otherwise a
+lightweight per-format fallback with no extra dependencies (plain text, HTML,
+``.eml``, ``.epub``, and PDF through pypdf). Folding the PDF route into the
+shared converter's structure pass is the deliberately separate next step.
+Formats no reader can take raise :class:`UnsupportedDocument` so the caller
+can mark the file ``rejected`` rather than indexing garbage.
 """
 
 from __future__ import annotations
@@ -16,25 +23,34 @@ import posixpath
 import re
 import zipfile
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from pathlib import Path
 from urllib.parse import unquote
 
+from src.ingest.convert import (
+    ConversionError,
+    MissingConversionDependency,
+    convert_to_markdown,
+    docling_capability,
+    docling_markdown,
+)
+
 logger = logging.getLogger(__name__)
+
+__all__ = ["ExtractResult", "UnsupportedDocument", "docling_capability", "extract_text"]
 
 # Plain-text formats handled by a direct read (no dependency).
 _PLAIN_EXTS = {"txt", "md", "markdown", "rtf", "text", "log"}
 _HTML_EXTS = {"html", "htm"}
 
 # Formats the upload allowlist accepts (``src/corpus_allowlist.py``
-# TIER1_EXTENSIONS) that ONLY Docling can read — there is no lightweight
-# fallback for them. On an image built without the extra these are accepted at
-# upload and then rejected by the background task, so the rejection has to say
+# TIER1_EXTENSIONS) that this module hands to the shared converter
+# (``src/ingest/convert.py``): Docling when installed, markitdown otherwise.
+# Neither ships with the bare package — markitdown rides the ``[extraction]``
+# extra (part of the default image), Docling the ``[docling]`` extra (the
+# ``-rich`` image) — so on a build with NEITHER these are accepted at upload
+# and then rejected by the background task, and the rejection has to say
 # which of the two ends is missing: the file is fine, the image lacks a parser.
-#
-# Kept to the formats Docling actually reads. Naming one it does NOT read
-# would be worse than the generic message: it would send an operator to
-# rebuild the image for a capability the rebuild does not add.
-_DOCLING_ONLY_EXTS = {"docx", "pptx"}
+_OFFICE_EXTS = {"docx", "pptx"}
 
 # Allowlisted, and readable by NO build. EMPTY on purpose: every tier-1
 # extension now has a reader somewhere. It stays as the third option the drift
@@ -79,11 +95,11 @@ _EPUB_DOC_SUFFIXES = (".xhtml", ".html", ".htm")
 # ``id`` does not match inside ``data-id``.
 _ELEM = r"<(?:[\w.-]+:)?%s\b"
 _ATTR = r"""(?:^|\s)%s\s*=\s*(["'])([^"']*)\1"""
-_RE_ROOTFILE = re.compile(_ELEM % "rootfile" + r"[^>]*" + _ATTR % "full-path", re.I)
-_RE_ITEM = re.compile(_ELEM % "item" + r"[^>]*>", re.I)
-_RE_ITEMREF = re.compile(_ELEM % "itemref" + r"[^>]*" + _ATTR % "idref", re.I)
-_RE_ATTR_ID = re.compile(_ATTR % "id", re.I)
-_RE_ATTR_HREF = re.compile(_ATTR % "href", re.I)
+_RE_ROOTFILE = re.compile(_ELEM % "rootfile" + r"[^>]*" + _ATTR % "full-path", re.IGNORECASE)
+_RE_ITEM = re.compile(_ELEM % "item" + r"[^>]*>", re.IGNORECASE)
+_RE_ITEMREF = re.compile(_ELEM % "itemref" + r"[^>]*" + _ATTR % "idref", re.IGNORECASE)
+_RE_ATTR_ID = re.compile(_ATTR % "id", re.IGNORECASE)
+_RE_ATTR_HREF = re.compile(_ATTR % "href", re.IGNORECASE)
 
 
 @dataclass
@@ -92,17 +108,27 @@ class ExtractResult:
 
     ``elements`` is an optional list of ``(section_path, text)`` pairs when the
     extractor recovers structure (e.g. Docling); ``full_text`` is always set.
+
+    ``image_count`` carries :attr:`src.ingest.convert.ConvertResult.
+    image_count` through for the office branch (the only one that can ever
+    embed a picture markitdown drops) — ``0`` for every other reader in this
+    module, which never see picture markup at all. The caller
+    (``src/ingest/runner.py``) folds it into the indexed file's
+    ``processing_detail`` so a reader — or an admin looking at the file —
+    learns a document's own text was incomplete without re-scanning it for
+    the in-band ``[image N of TOTAL …]`` disclosure.
     """
 
     full_text: str
-    elements: List[Tuple[Optional[str], str]] = field(default_factory=list)
+    elements: list[tuple[str | None, str]] = field(default_factory=list)
+    image_count: int = 0
 
 
 class UnsupportedDocument(Exception):
     """Raised when no available extractor can read the document."""
 
 
-def _ext_of(path: str, file_type: Optional[str]) -> str:
+def _ext_of(path: str, file_type: str | None) -> str:
     if file_type and "/" not in file_type:
         return file_type.lower().lstrip(".")
     if "." in path:
@@ -118,7 +144,7 @@ def _read_text(path: str) -> str:
 class _HTMLTextExtractor(html.parser.HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self._parts: List[str] = []
+        self._parts: list[str] = []
         self._skip = 0
 
     def handle_starttag(self, tag: str, attrs: object) -> None:
@@ -143,34 +169,46 @@ def _strip_html(raw: str) -> str:
     return parser.text()
 
 
-def docling_capability() -> bool:
-    """Whether the ``docling`` extra is importable in this deployment.
+def _try_docling(path: str) -> ExtractResult | None:
+    """Docling for the formats this module still reads itself.
 
-    An import-spec probe, never an import: Docling pulls torch, and a
-    capability question asked while composing an error message (or a
-    readiness payload) must not pay that cost. Mirrors
-    ``src/ingest/embeddings.py::embedding_capability``, which separates a
-    hybrid deployment from a lexical-only one the same way.
+    Returns ``None`` when the extra is absent or Docling refuses the file, so
+    the per-format fallback below takes over rather than crashing ingestion.
+    Office formats never reach this: they go to the shared converter first,
+    which runs the same engine (``src.ingest.convert.docling_markdown``).
     """
-    import importlib.util
-
-    return importlib.util.find_spec("docling") is not None
-
-
-def _try_docling(path: str) -> Optional[ExtractResult]:
-    """Use Docling if installed. Returns None when the extra is absent."""
-    try:
-        from docling.document_converter import DocumentConverter  # type: ignore
-    except Exception:
+    md = docling_markdown(Path(path))
+    if md is None or not md.strip():
         return None
+    return ExtractResult(full_text=md, elements=[(None, md)])
+
+
+def _extract_office(path: str, ext: str) -> ExtractResult:
+    """``.docx``/``.pptx`` through the shared converter.
+
+    Two failure shapes, two different messages, because the operator's next
+    move differs: no parser installed at all names BOTH extras that would
+    read the file and where each ships; a parser that refused the document
+    says the archive is the problem and that no image variant changes that.
+    Uploading the file again — the obvious next move — helps in neither case,
+    and the message must not invite it.
+    """
     try:
-        result = DocumentConverter().convert(path)
-        md = result.document.export_to_markdown()
-        return ExtractResult(full_text=md, elements=[(None, md)])
-    except Exception:
-        # Docling is present but failed on this doc — fall through to the
-        # lightweight path rather than crashing ingestion.
-        return None
+        converted = convert_to_markdown(Path(path), "", suffix=f".{ext}")
+    except MissingConversionDependency as exc:
+        raise UnsupportedDocument(
+            f"'.{ext}' needs an office-document parser and this deployment was built without one — "
+            "the file was stored but cannot be indexed here. Either the 'extraction' extra "
+            "(markitdown; part of the default image) or the 'docling' extra reads it: an operator "
+            "can install agnes[extraction] on this instance or switch it to the '-rich' image "
+            "(see docs/DEPLOYMENT.md → 'The -rich image variant')."
+        ) from exc
+    except ConversionError as exc:
+        raise UnsupportedDocument(
+            f"this '.{ext}' could not be read ({exc}). The file was stored; the archive itself is "
+            "the problem, and no extra or image variant changes this."
+        ) from exc
+    return ExtractResult(full_text=converted.markdown, image_count=converted.image_count)
 
 
 def _read_email(path: str) -> str:
@@ -237,7 +275,7 @@ def _epub_member_bytes(zf: zipfile.ZipFile, name: str, budget: int) -> bytes:
         return b""
 
 
-def _epub_spine_order(zf: zipfile.ZipFile) -> List[str]:
+def _epub_spine_order(zf: zipfile.ZipFile) -> list[str]:
     """Member names in spine (reading) order, or ``[]`` when unusable.
 
     File names inside an EPUB are arbitrary, so the spine is the only thing
@@ -268,7 +306,7 @@ def _epub_spine_order(zf: zipfile.ZipFile) -> List[str]:
         if item_id and href:
             href_by_id[item_id.group(2)] = href.group(2)
 
-    ordered: List[str] = []
+    ordered: list[str] = []
     for ref in _RE_ITEMREF.finditer(opf):
         href = href_by_id.get(ref.group(2))
         if not href:
@@ -281,7 +319,7 @@ def _epub_spine_order(zf: zipfile.ZipFile) -> List[str]:
     return ordered
 
 
-def _try_epub(path: str) -> Optional[str]:
+def _try_epub(path: str) -> str | None:
     """Extract text from an EPUB with the stdlib. ``None`` when unreadable.
 
     An EPUB is a zip of XHTML documents, so this needs no dependency — the
@@ -296,7 +334,7 @@ def _try_epub(path: str) -> Optional[str]:
                 # it is real text — better than rejecting a file we can read.
                 members = [n for n in zf.namelist() if n.lower().endswith(_EPUB_DOC_SUFFIXES)]
 
-            parts: List[str] = []
+            parts: list[str] = []
             consumed = 0
             truncated = False
             for name in members[:_EPUB_MAX_MEMBERS]:
@@ -328,7 +366,7 @@ def _try_epub(path: str) -> Optional[str]:
     return "\n\n".join(parts).strip() or None
 
 
-def _try_pdf(path: str) -> Optional[str]:
+def _try_pdf(path: str) -> str | None:
     """Extract PDF text with pypdf if importable; None when unavailable."""
     try:
         from pypdf import PdfReader  # type: ignore
@@ -341,13 +379,18 @@ def _try_pdf(path: str) -> Optional[str]:
         return None
 
 
-def extract_text(path: str, file_type: Optional[str] = None) -> ExtractResult:
+def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
     """Extract text from a prose document.
 
-    Order: Docling (if installed) → per-format lightweight fallback. Raises
-    :class:`UnsupportedDocument` when nothing can read the file.
+    Office formats go to the shared converter (Docling → markitdown). For the
+    rest the order is Docling (if installed) → per-format lightweight
+    fallback. Raises :class:`UnsupportedDocument` when nothing can read the
+    file.
     """
     ext = _ext_of(path, file_type)
+
+    if ext in _OFFICE_EXTS:
+        return _extract_office(path, ext)
 
     doc = _try_docling(path)
     if doc is not None and doc.full_text.strip():
@@ -373,16 +416,5 @@ def extract_text(path: str, file_type: Optional[str] = None) -> ExtractResult:
         if text is not None and text.strip():
             return ExtractResult(full_text=text)
         raise UnsupportedDocument("PDF text extraction needs the 'docling' extra or pypdf; neither is available")
-
-    if ext in _DOCLING_ONLY_EXTS and not docling_capability():
-        # Deliberately names the cause and the fix: this file type is on the
-        # upload allowlist, so "no text extractor" reads as "your file is
-        # broken" when the truth is that this image was built without the
-        # parser. Uploading it again — the obvious next move — cannot help.
-        raise UnsupportedDocument(
-            f"'.{ext}' needs the 'docling' extra, which this deployment was built without — "
-            "the file was stored but cannot be indexed here. An operator can switch this "
-            "instance to the '-rich' image (see docs/DEPLOYMENT.md → 'The -rich image variant')."
-        )
 
     raise UnsupportedDocument(f"no text extractor for '.{ext}'")

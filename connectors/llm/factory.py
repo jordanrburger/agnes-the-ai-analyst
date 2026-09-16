@@ -249,6 +249,20 @@ def _load_ai_config_or_none() -> dict | None:
     Lazy import so this module stays importable without the config package
     (precedent: connectors/keboola/extractor.py). Never raises.
     """
+    # The MERGED view first (static instance.yaml + the admin-writable
+    # overlay under the data dir): an instance whose whole configuration
+    # lives in the overlay has NO static file at all, and reading only the
+    # static loader made a correctly configured `ai.provider: vertex`
+    # instance answer "no usable Vertex configuration" (live finding,
+    # 2026-09 — fact extraction could not switch providers).
+    try:
+        from app.instance_config import get_value
+
+        ai = get_value("ai", default=None)
+        if isinstance(ai, dict):
+            return ai
+    except Exception:  # noqa: BLE001 — fall through to the static loader
+        pass
     try:
         from config.loader import load_instance_config
 
@@ -257,6 +271,25 @@ def _load_ai_config_or_none() -> dict | None:
         return ai if isinstance(ai, dict) else None
     except Exception:  # pragma: no cover - any config failure means "no ai block"  # noqa: BLE001
         return None
+
+
+def configured_provider(ai_config: dict | None = None) -> str | None:
+    """The provider this instance EXPLICITLY selected, or None when the choice
+    is left to environment fallbacks.
+
+    Separate from :func:`vertex_config_or_none` on purpose. That function
+    answers "can Vertex be used right now", and returns None both when another
+    provider was chosen AND when Vertex was chosen but its settings are
+    incomplete — it is deliberately non-raising. A caller that needs to know
+    what was ASKED FOR cannot tell those apart from its return value, and one
+    that guesses will silently fall back to a static key on a misconfigured
+    Vertex instance (Devin Review on #2434).
+    """
+    cfg = ai_config if ai_config is not None else _load_ai_config_or_none()
+    if not isinstance(cfg, dict):
+        return None
+    provider = cfg.get("provider")
+    return provider.strip().lower() if isinstance(provider, str) and provider.strip() else None
 
 
 def vertex_config_or_none(ai_config: dict | None = None) -> tuple[str, str] | None:
@@ -296,6 +329,18 @@ def vertex_config_or_none(ai_config: dict | None = None) -> tuple[str, str] | No
         # and let the creation paths be the ones that raise.
         logger.warning("Vertex env fallback is set but malformed: %s", e)
         return None
+
+
+def assert_vertex_configured(ai_config: dict | None = None) -> tuple[str, str]:
+    """(project_id, region) for an instance that SELECTED Vertex — raising,
+    like :func:`create_vertex_extractor`, when the settings are incomplete.
+
+    For callers that need the validation without building an extractor. Uses
+    the same loader as every other function here, so it cannot disagree with
+    them about what the instance is configured to do.
+    """
+    cfg = ai_config if ai_config is not None else _load_ai_config_or_none()
+    return resolve_vertex_settings(cfg.get("vertex") if isinstance(cfg, dict) else None)
 
 
 def create_vertex_extractor(model: str, ai_config: dict | None = None) -> VertexExtractor:

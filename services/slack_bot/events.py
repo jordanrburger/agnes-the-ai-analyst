@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Any, Awaitable, Callable, Coroutine, Optional
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any
 
 from app.chat import routing
 from services.slack_bot.binding import (
     bind_prompt,
-    issue_verification_code,
     is_channel_allowlisted,
+    issue_verification_code,
     lookup_user_email,
 )
 from services.slack_bot.sender import add_reaction, send_ephemeral_to_user, send_thread_reply
@@ -26,7 +27,7 @@ logger = logging.getLogger(__name__)
 _BACKGROUND_TASKS: set[asyncio.Task] = set()
 
 
-def _schedule(coro: "Coroutine[Any, Any, Any]") -> asyncio.Task:
+def _schedule(coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
     """Schedule a coroutine on the running loop, retaining a strong ref.
 
     Used at every transport's dispatch call site (HTTP endpoint + Socket
@@ -39,9 +40,9 @@ def _schedule(coro: "Coroutine[Any, Any, Any]") -> asyncio.Task:
 
 
 async def _run_logged(
-    coro: "Coroutine[Any, Any, Any]",
+    coro: Coroutine[Any, Any, Any],
     *,
-    on_failure: Optional[Callable[[BaseException], Awaitable[None]]] = None,
+    on_failure: Callable[[BaseException], Awaitable[None]] | None = None,
 ) -> None:
     """Wrap a scheduled dispatch coroutine — the ONLY recovery path.
 
@@ -64,12 +65,12 @@ async def _run_logged(
     """
     try:
         await coro
-    except Exception as exc:  # noqa: BLE001 — last line of defence for a detached task
+    except Exception as exc:
         logger.exception("scheduled Slack dispatch failed")
         if on_failure is not None:
             try:
                 await on_failure(exc)
-            except Exception:  # noqa: BLE001 — recovery notice is best-effort
+            except Exception:
                 logger.exception("best-effort Slack failure notice failed")
 
 
@@ -138,6 +139,74 @@ def _strip_bot_mention(text: str, bot_user_id: str | None) -> str:
     return text.strip()
 
 
+async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict, owner: dict) -> None:
+    """Channel-visible, one-time notice (design doc §12) that a freshly
+    routed thread's agent holds an access-policied table in its scope.
+
+    A routed thread runs entirely AS THE OWNER (see the module's own
+    routing comment above): every mention here answers with the OWNER's
+    row slice through that policy, never the mentioner's — unlike this same
+    agent's API/chat/delegated-turn callers, which are filtered by their
+    OWN identity instead (``src/access_policy.py::_resolve_identity``).
+    That asymmetry is invisible from inside the channel unless someone says
+    so, so this does.
+
+    Best-effort and silent on failure, mirroring ``add_reaction``: a lookup
+    or post failure here must never block or fail the turn it decorates.
+    """
+    try:
+        from app.resource_types import ResourceType
+        from src.agent_scope_intersection import resolve_agent_authority
+        from src.repositories import table_registry_repo
+
+        # WHAT THE RUNTIME ENFORCES, read the way the runtime reads it. The
+        # broker fences a routed thread with `resolve_agent_authority(agent)`,
+        # and its TABLE set already encodes every rule this notice would
+        # otherwise have to re-derive: `tables_mode: selected` expands the
+        # `agent_scope` rows (declared packages to their member tables, bare
+        # `--table` rows as themselves) against each row's granter;
+        # `tables_mode: all` is the owner's EXPLICIT grants — no admin
+        # short-circuit (SR-1), so an admin's passthrough agent with no
+        # grants reaches nothing and is told nothing. The builder's `knowledge`
+        # JSON column is never consulted: `PUT /scope` replaces the rows
+        # without touching it, so it is stale exactly when it matters, and it
+        # was empty for every governance-created agent — which is how this
+        # notice went missing for the agents an administrator set up
+        # deliberately.
+        #
+        # NAMES ONLY, and off the event loop. The sentence names the policied
+        # tables; it does not need the per-table row-count diagnosis the
+        # builder page shows (`table_policy_diagnosis` is a COUNT(*) through
+        # the policy relation, one per table), and running those here would
+        # have stalled every other Slack event behind a wide agent's first
+        # mention. The registry read and the authority resolve are still
+        # synchronous repository work, so they run in a worker thread the way
+        # `routing.owner_of` does above.
+        agent_id = bound_agent.get("id")
+
+        def _policied_in_reach() -> list[str]:
+            reach = resolve_agent_authority(agent_id).get(ResourceType.TABLE.value, frozenset())
+            if not reach:
+                return []
+            return [
+                (r.get("name") or r["id"])
+                for r in table_registry_repo().list_all()
+                if r.get("access_policy_sql") and r["id"] in reach
+            ]
+
+        names = await asyncio.to_thread(_policied_in_reach)
+        if not names:
+            return
+        await send_thread_reply(
+            channel,
+            thread_ts,
+            f"Note: this agent's data includes an access policy on {', '.join(names)} — "
+            "answers here use the agent owner's data access, not yours.",
+        )
+    except Exception:
+        logger.exception("slack: could not post the policied-scope notice for channel %s", channel)
+
+
 def _is_attached(mgr, chat_id: str) -> bool:
     """True iff `chat_id` already has a live attach (sink pumping)."""
     return any(live.chat_id == chat_id for live in mgr.list_live())
@@ -165,7 +234,7 @@ def _has_slack_sink(mgr, chat_id: str, channel: str) -> bool:
 
 
 async def _produce_slack_message(
-    app, *, user_email: str, surface, channel: str, thread_ts: str, text: str, agent_id: Optional[str] = None
+    app, *, user_email: str, surface, channel: str, thread_ts: str, text: str, agent_id: str | None = None
 ) -> None:
     """Thin-producer forward for a Slack message handled on a process with
     NO ChatManager — i.e. an api-role replica, where ``app.state.
@@ -347,6 +416,7 @@ async def _handle_dm(app, event: dict) -> None:
             chat_id=session.id,
             owner=user_email,
             web_base=web_base,
+            is_dm=True,
         )
         _schedule(mgr.attach(session.id, sink))
         # attach() never returns during a session's lifetime (it awaits the
@@ -371,6 +441,7 @@ async def _handle_dm(app, event: dict) -> None:
             chat_id=session.id,
             owner=user_email,
             web_base=getattr(app.state, "public_url", ""),
+            is_dm=True,
         )
         _schedule(mgr.attach(session.id, sink))
     await mgr.send_user_message(session.id, text)
@@ -442,7 +513,7 @@ async def _handle_mention(app, event: dict) -> None:
     from src.repositories import agents_repo
 
     bound_agent = None
-    routed_session_user: Optional[str] = None
+    routed_session_user: str | None = None
     try:
         bound_agent = agents_repo().agent_for_scope_item("slack_channel", channel)
     except Exception:
@@ -587,6 +658,22 @@ async def _handle_mention(app, event: dict) -> None:
         # its own failures.
         _schedule(add_reaction(channel, event["ts"], "eyes"))
 
+    # 6b. Design doc §12 — a channel-visible, one-time notice when a FRESH
+    # routing binds this thread to an agent whose scope holds an
+    # access-policied table: every mention here runs as the OWNER
+    # (`owner_row`, resolved above), so it answers with the owner's row
+    # slice, never the mentioner's — unlike this same agent's API/chat/
+    # delegated-turn callers, who are filtered by their OWN identity
+    # instead. Same "no message ever delivered" gate as the context header
+    # below, for the same reason (a timed-out retry on a zero-message
+    # session still counts as the first real turn). `service_thread`-only
+    # continuations (a re-bound or unbound channel resuming a stored
+    # session) are deliberately out of scope here — `bound_agent` is None on
+    # that path, and the notice already fired on the thread's actual first
+    # turn.
+    if bound_agent is not None and (existing is None or (existing.message_count or 0) == 0):
+        _schedule(_notify_policied_scope(channel, thread_ts, bound_agent, owner_row))
+
     # 7. Strip our own mention token. (Before session creation so the
     # api-role thin-producer branch below can forward the cleaned text.)
     clean = _strip_bot_mention(text, bot_user_id)
@@ -668,6 +755,7 @@ async def _handle_mention(app, event: dict) -> None:
             chat_id=session.id,
             owner=session.user_email,
             web_base=getattr(app.state, "public_url", ""),
+            is_dm=False,
         )
         _schedule(mgr.attach(session.id, sink))
         # Bounded wait for the live session — attach() spawns the sandbox
@@ -688,6 +776,7 @@ async def _handle_mention(app, event: dict) -> None:
             chat_id=session.id,
             owner=session.user_email,
             web_base=getattr(app.state, "public_url", ""),
+            is_dm=False,
         )
         _schedule(mgr.attach(session.id, sink))
 

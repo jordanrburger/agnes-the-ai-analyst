@@ -252,12 +252,67 @@
                    href='/api/admin/store/submissions/' ~ sub.id ~ '/bundle.zip',
                    attrs='title="Download the on-disk bundle as a ZIP for forensic inspection. Audit-logged."') }}
       {% endif %}
-      {% if sub.status in ['review_error','blocked_llm'] and sub.entity_id %}
+      {# `unpublished` belongs here because the retry endpoint accepts it (see
+         admin.py's allowed set): a Private item defers its review until it is
+         published, so an admin looking at one has no other way to run the
+         review from the UI. Leaving it out made that an API-only operation
+         (Devin Review on #2434). `pending_llm` stays out deliberately — a
+         review is already in flight there. #}
+      {% if sub.status in ['review_error','blocked_llm','unpublished'] and sub.entity_id %}
       {{ ds.button('Retry LLM', variant='secondary',
                    attrs='data-action="retry" title="Re-queue LLM review only (skips inline checks)."') }}
       {% endif %}
-      {{ ds.button('Delete', variant='danger', attrs='data-action="delete"') }}
+      {# TCRD-276. Three cases, decided server-side as submission_delete_scope
+         off src/store_versions.safe_to_remove_whole_item:
+         'item'      — nobody depends on this upload (never published, nothing
+                       installed, no later versions), so it IS the item and
+                       deleting it takes the item with it. The label and confirm
+                       say so; they used to read "Delete" / "Delete submission
+                       and its bundle?" over exactly this behaviour.
+         'elsewhere' — somebody depends on it. Deleting is an item-level call,
+                       so the queue links out rather than offering a one-click
+                       removal of something people rely on. The endpoint refuses
+                       this case too (409 item_has_dependents), so a stale page
+                       or a curl does not walk through it either.
+         'record'    — no linked entity; only the queue row is left to drop. #}
+      {% if submission_delete_scope == 'item' %}
+      {# The label used to read "Delete item + all installs" — but this branch
+         is only reachable when nobody has it installed (see the scope comment
+         in router.py, and the confirm below, which says so). Naming installs
+         that cannot exist overstates the reach, and a destructive label that
+         overstates trains admins to discount labels — the same distrust the
+         original "Delete" earned by understating. #}
+      {{ ds.button('Delete this upload and its item', variant='danger',
+                   attrs='data-action="delete" title="This upload is the whole item, and nobody has it installed — deleting it removes the item and its bundle on disk."') }}
+      {% elif submission_delete_scope == 'record' %}
+      {{ ds.button('Delete submission record', variant='danger',
+                   attrs='data-action="delete" title="Remove this queue row. The bundle is already gone, so there is nothing else to delete."') }}
+      {% elif submission_delete_scope == 'gone' %}
+      {# Nothing to offer: the item this row pointed at is already deleted.
+         The tombstone keeps its `entity_id` so the verdict, sha256 and
+         timeline stay readable, which is why this row still resolves at all. #}
+      {% elif submission_delete_scope == 'elsewhere' %}
+      {{ ds.button('Manage this ' ~ (sub.type or 'item') ~ ' →', variant='secondary',
+                   href=entity_manage_url,
+                   attrs='title="Open the item\'s own page. Archive and hard-delete live there, where the confirm covers every version and install."') }}
+      {% endif %}
     </div>
+    {% if submission_delete_scope == 'gone' %}
+      <p style="font-size: 12px; color: var(--text-secondary, #6b7280); margin: 8px 0 0 0;">
+        This item is already deleted — there is nothing left to remove. The
+        submission record is kept on purpose: its verdict, size and hash stay
+        readable under the <strong>Deleted</strong> filter.
+      </p>
+    {% elif submission_delete_scope == 'elsewhere' %}
+      <p style="font-size: 12px; color: var(--text-secondary, #6b7280); margin: 8px 0 0 0;">
+        No delete here — people depend on this {{ sub.type or 'item' }}:
+        {{ delete_blocked_reason }}. A rejected version never goes live on its own (the last
+        approved one keeps serving), so nothing needs removing to keep users safe. Removing
+        the whole {{ sub.type or 'item' }} is an item-level decision: do it from
+        <a href="{{ entity_manage_url }}">its own page</a>, where the confirm covers every
+        version and install.
+      </p>
+    {% endif %}
     {# Help text: explain why override isn't shown on this row, when applicable. #}
     {% if sub.status == 'approved' %}
       <p style="font-size: 12px; color: var(--text-secondary, #6b7280); margin: 8px 0 0 0;">
@@ -561,10 +616,50 @@
   {% endif %}
 </div>
 
+{# Delete confirm payload, built server-side because it has to name the real
+   blast radius. In the 'item' case this endpoint removes the item itself — its
+   version and its bundle — not merely the queue row the admin is looking at
+   (TCRD-276), so the confirm says so. The 'elsewhere' case renders no delete
+   button at all; the empty payload is just there so the page script has
+   something defined to read. No install count in this copy: the 'item' branch
+   is only reached when there are none (safe_to_remove_whole_item requires it),
+   so a count would always read zero. #}
+{%- if submission_delete_scope == 'item' %}
+  {%- set delete_confirm = {
+        'title': 'Delete "' ~ ((sub.name | store_display_name) or 'this item') ~ '" for everyone?',
+        'message':
+          'This upload is the whole ' ~ (sub.type or 'item') ~ ', so deleting it removes the '
+          ~ (sub.type or 'item') ~ ' itself.\n\n'
+          ~ '· Its one submitted version, and the bundle on disk.\n'
+          ~ '· Its votes and lint findings.\n\n'
+          ~ 'It was never published and nobody has it installed, so no user loses anything.\n'
+          ~ 'The submission record stays, under the Deleted filter. Nothing else can be undone.',
+        'confirmText': 'Delete for everyone',
+        'danger': True,
+      } %}
+{%- elif submission_delete_scope == 'record' %}
+  {%- set delete_confirm = {
+        'title': 'Delete this submission record?',
+        'message': 'The bundle is already gone, so only this queue row is removed. '
+                   ~ 'This cannot be undone.',
+        'confirmText': 'Delete record',
+        'danger': True,
+      } %}
+{%- else %}
+  {%- set delete_confirm = {} %}
+{%- endif %}
 <script>
 (function () {
   const subId = {{ sub.id|tojson }};
   const currentStatus = {{ sub.status|tojson }};
+
+  // Delete confirm. Built server-side because it has to name the real blast
+  // radius: with a linked entity this endpoint removes the whole item, all
+  // its versions and everybody's installs — not the one submission the
+  // admin is looking at (TCRD-276). Counts come from the page context so
+  // the admin sees how many people lose the item BEFORE confirming, the
+  // same guard the marketplace hard-delete confirm uses.
+  const deleteConfirm = {{ delete_confirm | tojson }};
 
   function toast(msg) { window.appToast({ kind: 'info', msg }); }
 
@@ -670,7 +765,7 @@
           // pending banner; that page will start its own poll loop.
           setTimeout(() => window.location.reload(), 1500);
         } else if (action === 'delete') {
-          if (!(await confirmModal('Delete submission and its bundle? This cannot be undone.'))) {
+          if (!(await confirmModal(deleteConfirm))) {
             btn.disabled = false; return;
           }
           const r = await fetch(`/api/admin/store/submissions/${subId}`, {

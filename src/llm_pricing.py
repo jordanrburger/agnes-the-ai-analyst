@@ -38,6 +38,12 @@ from dataclasses import dataclass
 CACHE_WRITE_MULTIPLIER = 1.25
 CACHE_READ_MULTIPLIER = 0.1
 
+#: The Anthropic Batches API prices every token term (input, output, cache
+#: read, cache write) at 50% of the synchronous rate — one flat multiplier
+#: applied to the SAME price table, never a second table: a batch call and
+#: a sync call for the same model differ only in this factor.
+BATCH_PRICE_MULTIPLIER = 0.5
+
 
 @dataclass(frozen=True)
 class ModelPrice:
@@ -85,6 +91,25 @@ PRICES: dict[str, ModelPrice] = {
 DEFAULT_PRICE = PRICES["claude-opus-5"]
 
 
+def _resolve(model: str | None) -> tuple[str | None, ModelPrice]:
+    """``(the PRICES key that matched, its rates)`` — ``(None, DEFAULT_PRICE)``
+    when nothing matched. The one resolver both public functions share, so a
+    price and the name of the row it came from can never disagree."""
+    if not model:
+        return None, DEFAULT_PRICE
+    key = model.strip().lower()
+    exact = PRICES.get(key)
+    if exact is not None:
+        return key, exact
+    # Vertex spells a dated snapshot `model@date`; strip the platform
+    # prefix Bedrock adds (`anthropic.claude-opus-5`) before matching.
+    key = key.removeprefix("anthropic.")
+    for known in sorted(PRICES, key=len, reverse=True):
+        if key.startswith(known):
+            return known, PRICES[known]
+    return None, DEFAULT_PRICE
+
+
 def resolve_price(model: str | None) -> ModelPrice:
     """Rates for ``model`` — exact match, else longest known prefix, else
     :data:`DEFAULT_PRICE`.
@@ -95,19 +120,15 @@ def resolve_price(model: str | None) -> ModelPrice:
     ``claude-opus-4-8`` cannot be captured by a shorter ``claude-opus-4``
     style key if one is ever added.
     """
-    if not model:
-        return DEFAULT_PRICE
-    key = model.strip().lower()
-    exact = PRICES.get(key)
-    if exact is not None:
-        return exact
-    # Vertex spells a dated snapshot `model@date`; strip the platform
-    # prefix Bedrock adds (`anthropic.claude-opus-5`) before matching.
-    key = key.removeprefix("anthropic.")
-    for known in sorted(PRICES, key=len, reverse=True):
-        if key.startswith(known):
-            return PRICES[known]
-    return DEFAULT_PRICE
+    return _resolve(model)[1]
+
+
+def resolve_price_key(model: str | None) -> str | None:
+    """The ``PRICES`` key ``model`` resolved to, or ``None`` when it priced at
+    :data:`DEFAULT_PRICE` — so a stored ``priced_as`` can say "this figure is
+    a guess at the most expensive general-purpose tier", not pass as a
+    measurement."""
+    return _resolve(model)[0]
 
 
 def cost_usd(
@@ -117,20 +138,28 @@ def cost_usd(
     output_tokens: int = 0,
     cache_read_tokens: int = 0,
     cache_creation_tokens: int = 0,
+    batch: bool = False,
 ) -> float:
     """USD cost of one call (or a summed set of calls) on ``model``.
 
     ``input_tokens`` is the UNCACHED input, matching the Anthropic usage
     field of the same name — cached tokens are reported separately and
     priced separately here, never double-counted.
+
+    ``batch=True`` prices the SAME token terms at :data:`BATCH_PRICE_
+    MULTIPLIER` instead of forking a second price table — a caller mixing
+    synchronous and Batches-API calls for one run (e.g. a fact-extraction
+    pass whose corrective retry fell back to a sync call) prices each
+    portion of its usage separately and sums the two costs.
     """
     p = resolve_price(model)
-    return (
+    cost = (
         input_tokens * p.input_per_mtok
         + output_tokens * p.output_per_mtok
         + cache_read_tokens * p.cache_read_per_mtok
         + cache_creation_tokens * p.cache_write_per_mtok
     ) / 1_000_000
+    return cost * BATCH_PRICE_MULTIPLIER if batch else cost
 
 
 def budget_tokens(

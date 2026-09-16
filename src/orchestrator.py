@@ -30,6 +30,8 @@ analytics connection is opened.
 import contextlib
 import hashlib
 import logging
+
+from src.sync_state_key import COUNT_UNAVAILABLE_MARKER
 import os
 import threading
 from collections.abc import Iterator
@@ -48,6 +50,7 @@ from src.orchestrator_security import (
     is_token_env_allowed,
     resolve_remote_attach_token,
 )
+from src.parquet_publish import partition_dir_supersedes_flat, retire_superseded_parquet
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -311,6 +314,54 @@ def _parts_rollup_hash(parts: list[dict]) -> str:
     partitioned tables. Full 32-char MD5."""
     joined = "\n".join(f"{p['path']}:{p['hash']}" for p in sorted(parts, key=lambda p: p["path"]))
     return hashlib.md5(joined.encode("utf-8")).hexdigest()
+
+
+def _count_unavailable_message(table_name: str, source_name: str) -> str:
+    """The `sync_state.error` text for a pass whose extractor could not count
+    the table (#1364). Leads with `COUNT_UNAVAILABLE_MARKER`, which the
+    access-policy empty-mapping guard keys on to read the published `rows=0`
+    as "unknown", not "empty"."""
+    return (
+        f"{COUNT_UNAVAILABLE_MARKER} for table {table_name!r} in source "
+        f"{source_name!r} — the extractor could not build/count its "
+        f"view this pass; the published rows=0 is NOT a verified "
+        f"empty table. See server logs for the extractor's own error "
+        f"and #1364."
+    )
+
+
+def _count_marker_applies(count_unavailable: bool, parts) -> bool:
+    """Whether a corrupt-parts error may carry `COUNT_UNAVAILABLE_MARKER`.
+
+    The marker tells the access-policy guard "rows=0 is a placeholder, data
+    is still served" -- which is only true while something IS served. On a
+    first sync where every part was rejected and no previous manifest entry
+    exists to freeze, `parts` is empty: nothing is publishable, so the row
+    must keep reading as never-synced (fail closed), marker or not.
+    """
+    return bool(count_unavailable) and bool(parts)
+
+
+def _corrupt_parts_message(table_name: str, source_name: str, rejected, *, count_unavailable: bool) -> str:
+    """The `sync_state.error` text for rejected parquet parts (#1364).
+
+    `set_error` REPLACES the row's error, and this message is written after
+    the count-unavailable one on the same pass, so when both apply it must
+    carry the count marker itself — otherwise the placeholder `rows=0`
+    would lose the only durable sign that it is not a verified count, and
+    a still-served (frozen) mapping table would read as empty to the
+    access-policy guard. Callers pass `count_unavailable` through
+    `_count_marker_applies`, so the marker is never written when nothing is
+    served at all."""
+    message = (
+        f"Corrupt parquet part(s) for table {table_name!r} in source "
+        f"{source_name!r}: {', '.join(sorted(rejected))} — missing/"
+        f"invalid PAR1 magic; frozen at last known-good manifest entry "
+        f"where one exists. See #1364."
+    )
+    if count_unavailable:
+        message += f" {COUNT_UNAVAILABLE_MARKER} this pass as well: the published rows=0 is a placeholder, not a verified count."
+    return message
 
 
 class SyncOrchestrator:
@@ -1533,7 +1584,30 @@ class SyncOrchestrator:
                 )
                 continue
 
-            token = resolve_remote_attach_token(token_env)
+            token = ""
+            if token_env and extension == SF_EXTENSION:
+                # The connection's OWN vault slot FIRST, then the generic
+                # resolver (process env + the instance-wide named secret,
+                # neither scoped to a connection).
+                #
+                # Order is the security property (Devin Review on #2438's PR,
+                # CWE-668): resolving the shared secret first meant a
+                # connection with its own credential ATTACHed with the SHARED
+                # one on any instance that has one, so it could authenticate
+                # as something other than itself and rotating its slot
+                # changed nothing. It also disagreed with every other
+                # consumer — `_resolve_row_secret` and
+                # `_resolve_row_passphrase` are both slot-first.
+                #
+                # Without any of this the guard below dropped every ATTACH
+                # for a wizard-created connection. Gated on the extension: a
+                # connector must not be handed another connector's connection
+                # credential.
+                from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
+
+                token = resolve_snowflake_token_for_token_env(token_env)
+            if not token:
+                token = resolve_remote_attach_token(token_env)
             if token_env and not token:
                 logger.warning("Remote attach %s: token_env %s not resolvable, skipping", alias, token_env)
                 continue
@@ -1730,67 +1804,58 @@ class SyncOrchestrator:
                 rejected: list[str] = []
                 out_size = size_bytes or 0
                 # #1339: a table can have BOTH a flat `<table>.parquet` file
-                # AND a `<table>/` partition directory at once — e.g. a
-                # partitioned-pull migration that wrote fresh parts but left
-                # the old flat file in place. TODO(#1339): whether the flat
-                # file should keep winning (as it does below, unchanged) or
-                # the directory should, and whether the stale sibling should
-                # be deleted, are open human decisions this fix does not
-                # make — it only stops the collision from being invisible.
-                both_layouts = pq_path.exists() and table_dir.is_dir()
-                if both_layouts:
+                # AND a `<table>/` partition directory at once — a
+                # `sync_strategy` flip writes the new layout and nothing removes
+                # the old one, in EITHER direction. The flat file used to win
+                # unconditionally, which froze distribution SILENTLY whenever
+                # the directory was the fresh one: the manifest advertised a
+                # single-file table hashed from the STALE parquet, so `agnes
+                # pull` downloaded it and the md5 MATCHED — analysts kept
+                # getting pre-conversion data indefinitely while the server's
+                # own view read the fresh partitions.
+                #
+                # So the winner is decided by FRESHNESS, through the one
+                # comparator both precedence sites share
+                # (`src/parquet_publish.py::partition_dir_supersedes_flat` —
+                # read its docstring for the mtime caveats and the `>=` tie).
+                # `app/utils.py`'s resolvers apply the identical verdict for the
+                # read surfaces; the two MUST agree, or the manifest and
+                # `/api/v2/*` serve different data. mtime is evidence, not a
+                # clock: when it is wrong both sides are wrong TOGETHER, which
+                # is the property that matters here.
+                #
+                # `collision` requires a part actually on disk: an empty
+                # `<table>/` is the pending-first-sync case, not fresher data,
+                # and letting it win would unpublish a healthy single-file
+                # table. Existence probe only — deliberately NOT
+                # `_hash_table_parts`, which full-MD5s every part just to yield
+                # a truthy value, and `rebuild_source` runs on every Jira
+                # webhook. The OSError guard matters because this sits inside
+                # the try/except wrapping the WHOLE meta_rows loop, where a
+                # raise would skip sync_state for every remaining table in the
+                # source.
+                collision = pq_path.exists() and table_dir.is_dir()
+                if collision:
+                    try:
+                        collision = next(table_dir.rglob("*.parquet"), None) is not None
+                    except OSError:
+                        collision = False
+                dir_wins = collision and partition_dir_supersedes_flat(pq_path, table_dir)
+                if collision:
                     logger.error(
-                        "Table %r in source %r has BOTH a flat parquet (%s) "
-                        "and a partition directory (%s) — serving the flat "
-                        "file (precedence unchanged), which may be stale "
-                        "relative to the partitioned data. See #1339.",
+                        "Table %r in source %r has BOTH a flat parquet (%s) and a "
+                        "partition directory (%s) — serving the %s (it is the fresher "
+                        "of the two by mtime)%s. See #1339.",
                         table_name,
                         source_name,
                         pq_path,
                         table_dir,
+                        "partition directory" if dir_wins else "flat parquet",
+                        " and reclaiming the stale flat parquet"
+                        if dir_wins
+                        else "; the stale partition directory is left in place",
                     )
-                if pq_path.exists():
-                    # TODO(#1339): the flat file winning is a precedence choice, not a
-                    # verdict — when both layouts are present the partitioned
-                    # data is almost certainly the fresh one. Flipping it (and
-                    # the matching `app/utils.py::resolve_local_parquet_glob`,
-                    # which prefers the single file the same way) plus removing
-                    # the stale sibling server-side needs a decision about
-                    # in-flight readers, so for now this only warns.
-                    # Existence probe only — deliberately NOT `_hash_table_parts`,
-                    # which full-MD5s every part just to yield a truthy value.
-                    # Two reasons: the dual-layout state can persist
-                    # indefinitely, and `rebuild_source` runs on every Jira
-                    # webhook, so that would re-hash the whole partition dir per
-                    # event while holding `rebuild_mutex()`. And this sits inside
-                    # the try/except wrapping the WHOLE meta_rows loop, so a raise
-                    # here would skip sync_state for every remaining table in the
-                    # source — a diagnostic must never break what it diagnoses,
-                    # hence the OSError guard around a mid-scan prune.
-                    try:
-                        both_layouts = next(table_dir.rglob("*.parquet"), None) is not None
-                    except OSError:
-                        both_layouts = False
-                    if both_layouts:
-                        # Both layouts on disk. Distribution silently freezes:
-                        # the manifest advertises this as a single-file table
-                        # hashed from the STALE parquet, so `agnes pull`
-                        # downloads it and the md5 MATCHES — analysts keep
-                        # getting pre-conversion data indefinitely while the
-                        # server's own view reads the fresh partitions. No
-                        # error surfaces anywhere, which is why this warns
-                        # loudly. Nothing removes the sibling: a Keboola table
-                        # flipped to `sync_strategy: partitioned` leaves the
-                        # old `<table>.parquet` behind, and the client-side
-                        # `_drop_stale_layout` has no server equivalent.
-                        logger.warning(
-                            "%s has BOTH a flat parquet (%s) and a partition dir (%s); "
-                            "serving the flat file — the partitioned data is NOT being "
-                            "distributed. Remove the stale flat parquet.",
-                            table_name,
-                            pq_path,
-                            table_dir,
-                        )
+                if pq_path.exists() and not dir_wins:
                     # Single-file table: full content MD5 (see docstring), after
                     # a structural PAR1/footer check (#1364) — reusing this same
                     # open handle, not a second open. A corrupt file is refused:
@@ -1861,19 +1926,93 @@ class SyncOrchestrator:
                     hash=file_hash,
                     parts=parts,
                 )
-                if both_layouts:
-                    # Record it on the row too — not just the log — so it
-                    # stops being invisible to `GET /api/admin/registry` /
-                    # `agnes admin list-tables`. Same set_error() contract
-                    # every other per-table sync failure uses; it only
-                    # flips status/error and leaves the rows/hash just
-                    # written above untouched, so the bytes served here stay
-                    # byte-for-byte identical to the flat-only case.
+                if dir_wins:
+                    # #1339, reclaim half — ONLY in the direction where the
+                    # directory won. Strictly AFTER `update_sync` above:
+                    # publish the winner, then remove the loser, the same
+                    # ordering `atomic_publish` uses on the write side. That is
+                    # also why `parts` (not `dir_wins`) gates the call: `parts`
+                    # is None when nothing was publishable this pass (every
+                    # part corrupt, #1364), and dropping the flat file in
+                    # favour of data that never reached the manifest would
+                    # leave the table with no distributable copy at all.
+                    #
+                    # Either failure below leaves the collision ON DISK: the
+                    # manifest points at the parts, but a reader that does not
+                    # go through the resolvers can still find the stale flat
+                    # file. So flag it the same way every other per-table sync
+                    # failure is flagged — `GET /api/admin/registry` /
+                    # `agnes admin list-tables` surface it as
+                    # `last_sync_error`. Only status/error move; the
+                    # rows/hash/parts just written stay untouched. (A corrupt
+                    # part also sets `rejected` below, whose message names the
+                    # exact bad path and deliberately replaces this one — same
+                    # specific-message-wins ordering as `count_unavailable`.)
+                    if not parts or rejected:
+                        # `rejected` bars the reclaim even when `parts` is
+                        # truthy, because `_merge_frozen_parts` deliberately
+                        # reintroduces a rejected part's last known-good
+                        # manifest entry. That makes `parts` non-empty WITHOUT
+                        # making the current file publishable: a client that
+                        # downloads it gets bytes that do not match the frozen
+                        # hash. Retiring the flat parquet there would delete
+                        # the only valid copy the server still has and leave
+                        # an undownloadable partition in its place — the
+                        # publish-before-retire ordering this branch relies on
+                        # assumes what was published is actually SERVABLE, and
+                        # a frozen entry for a corrupt file is not
+                        # (2026-09-08 review finding).
+                        reason = (
+                            f"{len(rejected)} partition file(s) failed verification this pass "
+                            f"(first: {rejected[0]})"
+                            if rejected
+                            else "the directory published nothing this pass"
+                        )
+                        repo.set_error(
+                            sync_key,
+                            f"Both a flat parquet ({pq_path}) and a partition "
+                            f"directory ({table_dir}) exist for this table; "
+                            f"{reason}, so the flat parquet was kept rather "
+                            f"than reclaimed. See #1339.",
+                        )
+                    elif not retire_superseded_parquet(pq_path, root=extracts_dir / source_name / "data"):
+                        repo.set_error(
+                            sync_key,
+                            f"Both a flat parquet ({pq_path}) and a partition "
+                            f"directory ({table_dir}) exist for this table; "
+                            f"serving the partition directory, but the stale flat "
+                            f"parquet could not be removed. See #1339.",
+                        )
+                    else:
+                        logger.warning(
+                            "Reclaimed stale flat parquet %s for table %r in source %r — "
+                            "superseded by the partition directory %s. See #1339.",
+                            pq_path,
+                            table_name,
+                            source_name,
+                            table_dir,
+                        )
+                elif collision:
+                    # The MIRROR direction: the flat parquet is the fresher one
+                    # and wins (its hash was just published above). NOTHING is
+                    # deleted here — not the stale directory (a rebuild may
+                    # remove at most the one flat sibling it can replace
+                    # atomically) and above all not the flat file, which is the
+                    # only copy of the current data; reclaiming it would put
+                    # the table in a loop, the extractor rewriting it and the
+                    # next rebuild removing it again, forever.
+                    #
+                    # So this state PERSISTS and is not self-healing, which is
+                    # exactly why it must not look healthy: same set_error()
+                    # contract, naming both paths, so an operator can remove
+                    # the stale directory deliberately.
                     repo.set_error(
                         sync_key,
                         f"Both a flat parquet ({pq_path}) and a partition "
-                        f"directory ({table_dir}) exist for this table; "
-                        f"serving the flat file, which may be stale. See #1339.",
+                        f"directory ({table_dir}) exist for this table; the flat "
+                        f"parquet is the fresher one and is being served, so the "
+                        f"partition directory is stale and can be removed. "
+                        f"See #1339.",
                     )
                 # Both of the checks below can fire on the SAME pass for the SAME
                 # table — a corrupt part is typically exactly why the extractor's
@@ -1891,14 +2030,7 @@ class SyncOrchestrator:
                     # table — flag it the same way, so an operator checking
                     # `last_sync_status`/`last_sync_error` never mistakes "could
                     # not count" for "counted zero".
-                    repo.set_error(
-                        sync_key,
-                        f"Row count unavailable for table {table_name!r} in source "
-                        f"{source_name!r} — the extractor could not build/count its "
-                        f"view this pass; the published rows=0 is NOT a verified "
-                        f"empty table. See server logs for the extractor's own error "
-                        f"and #1364.",
-                    )
+                    repo.set_error(sync_key, _count_unavailable_message(table_name, source_name))
                 if rejected:
                     # #1364: one or more parts in this partitioned table failed
                     # the structural check — some frozen at their last known-good
@@ -1910,10 +2042,12 @@ class SyncOrchestrator:
                     # parts just written untouched.
                     repo.set_error(
                         sync_key,
-                        f"Corrupt parquet part(s) for table {table_name!r} in source "
-                        f"{source_name!r}: {', '.join(sorted(rejected))} — missing/"
-                        f"invalid PAR1 magic; frozen at last known-good manifest entry "
-                        f"where one exists. See #1364.",
+                        _corrupt_parts_message(
+                            table_name,
+                            source_name,
+                            rejected,
+                            count_unavailable=_count_marker_applies(count_unavailable, parts),
+                        ),
                     )
         except Exception as e:
             logger.warning("Could not update sync_state: %s", e)

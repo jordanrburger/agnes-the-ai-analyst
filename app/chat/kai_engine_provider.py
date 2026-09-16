@@ -25,13 +25,16 @@ The translation, per turn (``user_msg`` stdin frame → one ``POST /api/chat``):
     text-delta {delta}                       token {text}
     tool-input-available {toolCallId, ...}   tool_call {tool_use_id, tool, args}
     tool-approval-request {toolCallId}       approval_request {request_id, ...}
+      ... for AskUserQuestion                question_request {questions, ...}
     tool-output-available {toolCallId, out}  tool_result {tool_use_id, result}
     tool-output-error {toolCallId, errText}  tool_result {tool_use_id, result}
     error {errorText}                        error {kind: engine_error}
     finish / stream end                      assistant_message + done
 
-``cancel`` maps to ``POST /api/chat/{id}/stop`` and ``approval_decision`` to
-``POST /api/chat/{id}/approval``. The stop is not only the user's Stop: the
+``cancel`` maps to ``POST /api/chat/{id}/stop``; ``approval_decision`` and
+``question_answer`` both map to ``POST /api/chat/{id}/approval`` — on this
+engine the approval channel is also the answer channel (see
+``_raise_question``). The stop is not only the user's Stop: the
 engine's notion of an in-flight message must never outlive this handle's, so
 every involuntary end of a turn (SSE read timeout, mid-stream failure, the
 teardown behind ``pause`` and crash-respawn) stops it upstream too. A turn
@@ -41,7 +44,12 @@ once rather than passing on (the handle advertises
 ``supportsApprovalRequestedEvent`` so the engine raises approvals as events
 instead of parking them on a UI heuristic; with ``chat.approvals_enabled``
 off, the handle auto-denies each request — the same instant-deny the native
-gate applies). ``ticket_push`` frames are dropped: the engine authenticates
+gate applies). ``allow_session`` is honoured HERE, not by the engine: its
+approval endpoint knows only allow/deny per call, so the handle remembers the
+approved call — tool plus arguments, the native gate's ``_session_approved``
+key — and answers the engine's next request for that identical call itself,
+with no card, recording the remembered decision on that call's tool line
+(issue #2161). ``ticket_push`` frames are dropped: the engine authenticates
 with the session JWT this module mints through
 ``app.api.kai.mint_engine_session_token`` — the same claims contract
 ``POST /api/kai/sessions`` serves to external consumers — and its sandbox
@@ -98,6 +106,12 @@ from typing import Any, Callable, Optional
 
 import httpx
 
+# The question round-trip's model-facing wording and answer bounds, shared with
+# the in-sandbox gate that runs the same round-trip on the other providers.
+# `app.chat.runner` is stdlib-only at import time (the manager imports it for
+# the same reason), so this costs nothing at startup.
+from app.chat import runner
+
 # The shared queue+EOF StreamReader shim and the str→bytes write coercion —
 # the same cross-provider imports docker_provider.py already makes, so all
 # three providers' handle streams behave identically for host-side readers.
@@ -122,6 +136,12 @@ _TOKEN_REFRESH_MARGIN_SECONDS = 15 * 60
 #: manager threads to every provider); the engine enforces its own window
 #: server-side, this value only labels the card.
 _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
+#: Same, for the question card — its own knob (``AGNES_QUESTION_TIMEOUT_
+#: SECONDS``) and, unlike the approval one, a window this provider actually
+#: ENFORCES: the engine never auto-denies an interactive approval, so the
+#: bound has to live here. Six times the approval window because the two
+#: waits want opposite answers — see ``chat.question_timeout_seconds``.
+_QUESTION_TIMEOUT_FALLBACK_SECONDS = 1800
 #: How long teardown will wait for the engine to accept a stop for an
 #: in-flight turn. Bounded because the alternative to a slow stop is a
 #: slow pause on every idle session, and the orphan a missed stop leaves
@@ -130,21 +150,46 @@ _STOP_BUDGET_SECONDS = 5.0
 #: The engine's refusal when a chat already has a message in flight.
 _CONFLICT_STATUS = 409
 
-#: Tools whose approval request is answered here instead of shown to the user.
+#: How long a pre-warm may take before Agnes stops waiting on it. Generous,
+#: because the engine does the whole pre-model envelope behind this route (a
+#: container start, the workspace materialization, an SDK process boot and the
+#: MCP connects it blocks on) — but bounded, because a pre-warm is speculative
+#: work nobody is waiting on and must never hold a task open indefinitely.
+_PREPARE_TIMEOUT_SECONDS = 90.0
+
+#: The one tool whose approval request is not an approval request at all.
 #:
-#: The engine asks for approval on ``AskUserQuestion``, whose entire effect is
-#: to render a multiple-choice card back to the same person being asked. Gating
-#: it put a shield card — with the question's raw JSON sitting behind it — in
-#: front of every clarifying-question turn: the user approved being asked, and
-#: only then got to read the question. Nothing is mutated, nothing leaves the
-#: session, and the decision carries no information, so it is made here (#1974).
-#:
-#: Deliberately a NAMED SET, never a "read-only tools" rule. Whether a tool
-#: mutates is a property of the tool, not of its name, and an approval gate that
-#: infers is a gate that eventually infers wrong in the unsafe direction. A tool
-#: joins this set one at a time, on the same argument: no effect beyond the
-#: asking user's own screen.
-_AUTO_APPROVED_TOOLS = frozenset({"AskUserQuestion"})
+#: The engine parks ``AskUserQuestion`` on the approval channel and merges the
+#: decision's ``answers`` into the SDK's ``updatedInput`` — so on this provider
+#: that channel IS the question round-trip, and it is translated into Agnes's
+#: own question card rather than an approval card (see ``_raise_question``).
+#: Matched by exact name, never by a "read-only tools" inference: whether a tool
+#: mutates is a property of the tool, not of its name.
+_QUESTION_TOOL = "AskUserQuestion"
+
+#: Reason line of an engine approval card. The engine's sandbox auto-approves
+#: an MCP tool only when its ``tools/list`` entry carries
+#: ``annotations.readOnlyHint: true`` and raises ``tool-approval-request`` for
+#: everything else — so the one thing the reader needs to know is that this
+#: tool is not declared read-only, which is what separates a harmless search
+#: from a real write. Foundation tools declare it via ``@tool(read_only=…)``,
+#: passthrough tools via ``tool_registry.mutating`` (issue #2161).
+_APPROVAL_REASON = "This tool is not marked read-only, so the engine asks before running it."
+
+
+def _session_key(tool_name: str, args: Any) -> str:
+    """``"Allow for session"`` key: the tool AND its arguments.
+
+    Mirrors ``app.chat.runner.ApprovalGate._check_mcp_tool`` — approving one
+    call must not pre-approve the next one with different arguments (the
+    blast radius of "for session" stays the identical call). ``sort_keys`` so
+    two argument dicts that differ only in key order are the same call.
+    """
+    try:
+        arguments = json.dumps(args, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):  # pragma: no cover - defensive
+        arguments = str(args)
+    return f"{tool_name} {arguments}"
 
 
 def _default_mint(user_email: str, session_id: str) -> tuple[str, int]:
@@ -230,6 +275,13 @@ class _TurnState:
         #: Approval cards raised and not yet resolved (by a web decision, an
         #: engine-side outcome, or turn-end retirement — whichever is first).
         self.pending_approvals: set[str] = set()
+        #: toolCallId → ``_session_key`` of the call a raised card is about,
+        #: so an ``allow_session`` decision knows WHICH call to remember.
+        self.approval_keys: dict[str, str] = {}
+        #: Question cards raised and not yet answered. Kept apart from the
+        #: approvals: the two retire through different frames, and membership
+        #: here is also the single-resolution claim (see ``_resolve_question``).
+        self.pending_questions: set[str] = set()
         #: SSE payloads that failed to parse — counted so a contract drift
         #: does not degrade into a silently empty answer (the same reason
         #: the CLI's SSE consumer keeps a drop counter).
@@ -259,6 +311,7 @@ class KaiEngineHandle:
         mint: Callable[[str, str], tuple[str, int]],
         transport: Optional[httpx.AsyncBaseTransport] = None,
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
+        question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
         approvals_enabled: bool = True,
         fail_reason: Optional[str] = None,
     ) -> None:
@@ -269,6 +322,7 @@ class KaiEngineHandle:
         self._base_url = base_url.rstrip("/")
         self._mint = mint
         self._approval_timeout_seconds = approval_timeout_seconds
+        self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
         self._token: Optional[str] = None
@@ -294,6 +348,11 @@ class KaiEngineHandle:
         #: same pending set the turn's own resolution paths use, keeping every
         #: card resolved exactly once.
         self._turn_state: Optional[_TurnState] = None
+        #: Calls (tool + arguments) the user answered "Allow for session" on.
+        #: Lives as long as this handle — the live session on this gateway —
+        #: which is the same lifetime the native runner's gate gives its own
+        #: set: a pause/resume or a respawn starts over, and asks again.
+        self._session_approved: set[str] = set()
         self._pending_msgs: list[str] = []
         #: Fire-and-forget control posts (stop/approval) — held strongly (a
         #: bare create_task result is only weakly referenced and can be
@@ -470,11 +529,252 @@ class KaiEngineHandle:
             decision = str(frame.get("decision", ""))
             if request_id:
                 self._spawn_side_task(self._post_approval(request_id, decision))
+        elif kind == "question_answer":
+            self._dispatch_question_answer(frame)
         # ticket_push (native egress credentials) has no engine meaning — the
         # engine mints its own per-turn tickets at /api/kai/tickets.
 
-    async def _stop_within_budget(self, why: str) -> None:
-        """Post a stop, bounded and best-effort.
+    def _dispatch_question_answer(self, frame: dict) -> None:
+        """Route one ``question_answer`` stdin frame to the engine.
+
+        The three non-answered outcomes deny the parked tool call with the
+        runner's own wording, so the model reads the same sentence whichever
+        runtime asked the question. ``unattended`` is manager-originated only
+        (``ChatManager._resolve_if_unattended``) — a client cannot set it.
+        """
+        state = self._turn_state
+        request_id = str(frame.get("request_id", ""))
+        if state is None or not request_id:
+            # No turn in flight: the card was already retired at turn end, so
+            # there is nothing parked for this answer to unblock.
+            return
+        if frame.get("unattended"):
+            self._spawn_side_task(
+                self._resolve_question(state, request_id, "unattended", reason=runner.QUESTION_UNATTENDED_MESSAGE)
+            )
+            return
+        # Re-validated here even though the manager hardens the payload: these
+        # strings are interpolated into the model's tool result, and the frame
+        # crossed a process boundary from a browser.
+        answers = runner.clean_question_answers(frame.get("answers"))
+        if frame.get("dismissed") or not answers:
+            self._spawn_side_task(
+                self._resolve_question(state, request_id, "dismissed", reason=runner.QUESTION_DISMISSED_MESSAGE)
+            )
+            return
+        self._spawn_side_task(self._resolve_question(state, request_id, "answered", answers=answers))
+
+    def _raise_question(self, state: _TurnState, tool_call_id: str) -> None:
+        """Turn the engine's approval request for ``AskUserQuestion`` into
+        Agnes's own question card.
+
+        On this provider the approval channel IS the question channel: the
+        engine merges whatever ``answers`` the decision carries into the SDK's
+        ``updatedInput`` (the same ``{question: label}`` map the in-sandbox
+        QuestionGate returns), and the tool renders its result from that. So an
+        approval answered ``allow`` with NO answers does not mean "the user let
+        the agent ask" — it means "the user was asked and said nothing", and
+        the tool returns *The user did not answer the questions.* That is what
+        a plain auto-allow shipped: #1974 removed the shield card in front of
+        the question, and with it the only channel the answer had. The model
+        announced a question, no card ever rendered, and the very same turn
+        continued with its defaults (#2151).
+
+        Raised regardless of the ``approvals_enabled`` kill-switch, for the
+        reason the auto-allow gave: that switch exists so tool calls do not sit
+        waiting on a human who is not there, and this one waits on the very
+        person the answer is for. The in-sandbox runner agrees —
+        ``AGNES_APPROVALS=off`` disables its ApprovalGate and leaves its
+        QuestionGate armed.
+        """
+        args = state.tool_args.get(tool_call_id) or {}
+        questions = args.get("questions") if isinstance(args, dict) else None
+        if not isinstance(questions, list) or not questions:
+            # Nothing renderable — the captured tool args carry no non-empty
+            # `questions` list. Not a missing input event: reaching here at all
+            # means `tool-input-available` DID arrive, since the branch that
+            # calls this is keyed on the tool name that event recorded
+            # (Copilot review). Allow it silently rather than park the turn on
+            # a card the client would refuse to draw (`renderQuestionRequest`
+            # drops a frame with no questions), and silently for the same
+            # reason `_post_approval` documents: no card was raised, so there
+            # is none to retire.
+            self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
+            return
+        state.pending_questions.add(tool_call_id)
+        self.stdout.feed_frame(
+            {
+                "type": "question_request",
+                # As with the approval card, request_id IS the toolCallId: the
+                # answer goes back to the engine on that same key.
+                "request_id": tool_call_id,
+                "questions": questions,
+                "timeout_seconds": self._question_timeout_seconds,
+            }
+        )
+        self._spawn_side_task(self._expire_question(state, tool_call_id))
+
+    async def _expire_question(self, state: _TurnState, request_id: str) -> None:
+        """Backstop for a question nobody answers.
+
+        Unlike a write approval, the engine never auto-denies an interactive
+        one — its sandbox waits ~24 h — so the bound has to live here or a
+        session parks on a card forever. On its OWN knob, no longer the
+        approval one: a question is the one tool call whose entire purpose is
+        to wait for the person, and the five minutes an approval gets is how
+        long a coffee takes.
+
+        Firing it is not permission to carry on: the turn is STOPPED, not
+        merely denied. The agent said it could not proceed without that
+        answer, so whatever it did next would be guesswork — and asking the
+        model nicely to stop is not the same as stopping it (the engine's own
+        AI-3432 note: a prompt-only "don't retry" nudge did not hold). The
+        in-sandbox runner does the identical thing through
+        ``runner.TurnStopSignal.request_stop``.
+        """
+        await asyncio.sleep(self._question_timeout_seconds)
+        if request_id not in state.pending_questions:
+            # Answered (or retired) in the moment before this woke — the user
+            # IS there, and nothing needs stopping.
+            return
+        await self._resolve_question(
+            state,
+            request_id,
+            "timeout",
+            reason=runner.question_timeout_message(self._question_timeout_seconds),
+        )
+        if self._turn_state is not state:
+            # The turn this question belonged to is over, and the stop is
+            # scoped to the CHAT, not to the tool call — so posting it now
+            # would cancel whatever is running instead. That is reachable:
+            # `_resolve_question` above discards the id and then awaits a
+            # network POST, and in that window turn A's stream can end
+            # (`_finish_turn` clears `_turn_state`) and `_main_loop` can start
+            # a queued message as turn B. Killing the turn the user just asked
+            # for is worse than not stopping one that already stopped itself
+            # (Devin Review on #2484). The card is already retired as
+            # `timeout`, which is the honest thing to leave on screen — and no
+            # notice either, since nothing was stopped.
+            logger.info(
+                "kai engine handle: question %s on %s expired after its turn ended — not stopping the live turn",
+                request_id,
+                self._chat_id,
+            )
+            return
+        # Set BEFORE the post, exactly as the `cancel` branch does: the engine
+        # reports an interrupted run as an SSE `error` event, and `_translate`
+        # suppresses those only while this flag is up. Without it one
+        # successful stop reached the reader as an amber "no answer provided"
+        # AND a red engine-failure notice (Devin Review on #2484).
+        self._stop_requested = True
+        stopped = await self._stop_within_budget("question-timeout")
+        if not stopped:
+            # Nothing was interrupted, so there is no interruption error to
+            # suppress — and leaving the flag up would swallow a genuine
+            # engine error for the rest of a turn that is still running.
+            self._stop_requested = False
+        self.stdout.feed_frame(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": runner.TURN_STOPPED_NO_ANSWER if stopped else runner.TURN_STOP_FAILED_NO_ANSWER,
+            }
+        )
+
+    async def _resolve_question(
+        self,
+        state: _TurnState,
+        request_id: str,
+        decision: str,
+        *,
+        answers: Optional[dict] = None,
+        reason: Optional[str] = None,
+    ) -> None:
+        """Send one question outcome to the engine and retire the card.
+
+        The pending-set membership check is the single-resolution claim: a
+        Submit that races the timeout, or a duplicate frame from a reconnected
+        client, finds the id already gone and does nothing — so the engine
+        never sees two decisions for one parked tool call, and the client never
+        sees two resolutions for one card.
+        """
+        if request_id not in state.pending_questions:
+            return
+        state.pending_questions.discard(request_id)
+        answered = decision == "answered"
+        body: dict = {"toolUseId": request_id, "approved": answered}
+        if answered:
+            body["answers"] = answers or {}
+        elif reason:
+            # A denial the USER authored: the engine persists an interactive
+            # tool's reason onto the tool output and the sandbox hands it to
+            # the SDK as the deny message, which is how the model ends up
+            # reading the same words the in-sandbox gate returns.
+            body["reason"] = reason
+        try:
+            token = await self._bearer()
+            resp = await self._client.post(
+                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                headers={"Authorization": f"Bearer {token}"},
+                json=body,
+            )
+            resp.raise_for_status()
+        except Exception:  # noqa: BLE001 - the card must still be retired
+            logger.warning("kai engine handle: question answer post failed for %s", self._chat_id, exc_info=True)
+            self.stdout.feed_frame(
+                {
+                    "type": "error",
+                    "kind": "engine_question_failed",
+                    "message": "The answer could not be delivered to the engine.",
+                }
+            )
+            # Retired anyway: this call claimed the request above, so nothing
+            # else will resolve it, and a live card over a tool call that will
+            # never receive this answer is worse than an honest "cancelled".
+            self.stdout.feed_frame(
+                {
+                    "type": "question_resolved",
+                    "request_id": request_id,
+                    "decision": "cancelled",
+                    "reason": "the answer could not be delivered to the engine",
+                }
+            )
+            return
+        frame: dict = {"type": "question_resolved", "request_id": request_id, "decision": decision}
+        if answered and answers:
+            frame["answers"] = answers
+        self.stdout.feed_frame(frame)
+
+    async def _deny_abandoned_question(self, request_id: str) -> None:
+        """Unblock a parked question the turn is walking away from.
+
+        Frame-free and best-effort by design: the card was already retired by
+        the caller, so there is nothing left to resolve on screen, and a 404
+        here only means the engine resolved the call first — which is the
+        outcome this post was trying to reach anyway.
+        """
+        try:
+            token = await self._bearer()
+            resp = await self._client.post(
+                f"{self._base_url}/api/chat/{self._chat_id}/approval",
+                headers={"Authorization": f"Bearer {token}"},
+                json={
+                    "toolUseId": request_id,
+                    "approved": False,
+                    "reason": runner.QUESTION_DISMISSED_MESSAGE,
+                },
+            )
+            resp.raise_for_status()
+        except Exception:  # noqa: BLE001 - the turn is already over
+            logger.debug(
+                "kai engine handle: could not deny abandoned question %s on %s",
+                request_id,
+                self._chat_id,
+                exc_info=True,
+            )
+
+    async def _stop_within_budget(self, why: str) -> bool:
+        """Post a stop, bounded and best-effort. True when it landed.
 
         Every caller is already recovering from something — a teardown, an
         orphaned turn, a read timeout, a failed turn — so the stop must not
@@ -488,9 +788,10 @@ class KaiEngineHandle:
         its own recovery, which is worse.
         """
         try:
-            await asyncio.wait_for(self._post_stop(), _STOP_BUDGET_SECONDS)
+            return await asyncio.wait_for(self._post_stop(), _STOP_BUDGET_SECONDS)
         except Exception:  # noqa: BLE001 - includes TimeoutError; recovery is best-effort
             logger.warning("kai engine handle: %s stop did not complete for %s", why, self._chat_id)
+            return False
 
     def _spawn_side_task(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -503,7 +804,14 @@ class KaiEngineHandle:
 
     # --- engine HTTP -----------------------------------------------------------
 
-    async def _post_stop(self) -> None:
+    async def _post_stop(self) -> bool:
+        """POST the stop. Returns whether the engine accepted it.
+
+        The return is new, and only the human-timeout path reads it: every
+        other caller is already recovering from something and has nothing
+        better to do with a failure than log it. That path does — it is about
+        to tell the reader their turn stopped (Devin Review on #2484).
+        """
         try:
             token = await self._bearer()
             resp = await self._client.post(
@@ -515,23 +823,42 @@ class KaiEngineHandle:
             # the composer locked until the SSE read timeout — the user pressed
             # Stop and nothing happened, with nothing in the log either.
             resp.raise_for_status()
+            return True
         except Exception:  # noqa: BLE001 - a failed stop must not kill the handle
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
+            return False
 
-    async def _post_approval(self, request_id: str, decision: str, *, silent: bool = False) -> None:
+    async def _post_approval(
+        self, request_id: str, decision: str, *, silent: bool = False, remembered: bool = False
+    ) -> None:
         """Forward a web approval decision, then resolve the card.
 
         ``request_id`` is the engine's ``toolCallId`` verbatim (that is what
-        the approval_request frame carried). ``allow_session`` collapses to a
-        plain allow — the engine's wire contract has no per-session grant.
+        the approval_request frame carried). ``allow_session`` reaches the
+        engine as a plain allow — its wire contract has no per-session grant —
+        and is remembered here, keyed on the call (tool + arguments), so the
+        engine's next request for that identical call is answered without a
+        card (see ``_translate``). Remembered only once the engine has taken
+        the decision: a post that failed approved nothing.
 
         ``silent`` suppresses the closing ``approval_resolved`` frame, for the
         one caller that answered an approval NO CARD was ever raised for (see
-        ``_AUTO_APPROVED_TOOLS``). That frame retires a card; sent for a card
+        ``_raise_question``'s no-questions branch). That frame retires a card; sent for a card
         the client never saw, it is a resolution of nothing. The error frame
         below is NOT silenced: a decision that failed to reach the engine
         leaves the tool call hanging either way, which the reader has to be
         told about. (Copilot review on #1985.)
+
+        ``remembered`` is the third caller: a call answered from the
+        ``_session_approved`` set. No card was raised for it either, but there
+        IS a human decision behind it — the earlier "Allow for session" — and
+        the frame is what the manager stamps onto the call's ``tool_call``
+        (``_record_approval_on_tool_call``) so the tool line, live and on
+        reload, says the call was let through by that grant instead of
+        looking like a call nobody gated. The frame carries
+        ``remembered: true`` so a consumer can tell it from a card's own
+        resolution; the web client's ``resolveApprovalCard`` and the Slack
+        sink both already tolerate a resolution for a card they never drew.
         """
         approved = decision in ("allow", "allow_session")
         try:
@@ -558,15 +885,20 @@ class KaiEngineHandle:
         state = self._turn_state
         if state is not None:
             state.pending_approvals.discard(request_id)
+            if decision == "allow_session":
+                key = state.approval_keys.get(request_id)
+                if key:
+                    self._session_approved.add(key)
         if silent:
             return
-        self.stdout.feed_frame(
-            {
-                "type": "approval_resolved",
-                "request_id": request_id,
-                "decision": "deny" if not approved else decision,
-            }
-        )
+        resolved: dict[str, Any] = {
+            "type": "approval_resolved",
+            "request_id": request_id,
+            "decision": "deny" if not approved else decision,
+        }
+        if remembered:
+            resolved["remembered"] = True
+        self.stdout.feed_frame(resolved)
 
     async def _run_turn(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
@@ -736,6 +1068,29 @@ class KaiEngineHandle:
                     "reason": "the engine turn ended before this was answered",
                 }
             )
+        for request_id in sorted(state.pending_questions):
+            self.stdout.feed_frame(
+                {
+                    "type": "question_resolved",
+                    "request_id": request_id,
+                    "decision": "cancelled",
+                    "reason": "the engine turn ended before this was answered",
+                }
+            )
+            # And tell the ENGINE, not only the client. A parked interactive
+            # approval is the sandbox's `canUseTool` blocked on a response
+            # file, and the abort behind a Stop merely disconnects the host
+            # from that sandbox — the SDK process survives it, and the next
+            # turn reconnects to the very same blocked call. Retiring the card
+            # without writing a decision would leave the session wedged behind
+            # a question nobody can see any more. The runner's gate does the
+            # same on its way out (`QuestionGate.cancel_all` dismisses every
+            # pending request), with the same wording.
+            self._spawn_side_task(self._deny_abandoned_question(request_id))
+        # Cleared, not merely reported: a pending expiry task holds this same
+        # state object and must find the id gone, or it would post a timeout
+        # decision for a card that is already retired.
+        state.pending_questions.clear()
         content = state.text()
         if content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
@@ -768,33 +1123,37 @@ class KaiEngineHandle:
                     "tool_use_id": tool_call_id,
                     "tool": tool_name,
                     "args": args,
+                    # Pairing clock for the manager's `chat.tool_call`
+                    # duration — see the same key in app/chat/runner.py.
+                    # Stamped at event arrival from the engine, before the
+                    # pump and its sinks get involved.
+                    "emitted_at": time.monotonic(),
                 }
             )
         elif etype == "tool-approval-request":
             tool_call_id = str(event.get("toolCallId", ""))
-            if state.tool_names.get(tool_call_id, "") in _AUTO_APPROVED_TOOLS:
-                # Answered here, with no card and no pending entry: the user
-                # never sees an approval step for a tool whose only effect is
-                # to put a question in front of them (#1974). Not added to
-                # `pending_approvals` precisely because nothing was raised —
-                # the resolution frames below retire cards, and there is none.
-                # `silent=True` for the same reason: `_post_approval` would
-                # otherwise close with an `approval_resolved` of its own, which
-                # is the exact orphan this branch exists to avoid.
-                #
-                # Ahead of the `approvals_enabled` kill-switch below on
-                # purpose. That switch exists so tool calls do not sit waiting
-                # on a human who is not there; this call waits on nobody, and
-                # denying it would only cost the agent the ability to ask a
-                # clarifying question on exactly the instances that turned
-                # human round-trips off.
-                self._spawn_side_task(self._post_approval(tool_call_id, "allow", silent=True))
+            if state.tool_names.get(tool_call_id, "") == _QUESTION_TOOL:
+                self._raise_question(state, tool_call_id)
+                return
+            tool_name = state.tool_names.get(tool_call_id, "tool")
+            args = state.tool_args.get(tool_call_id, {})
+            key = _session_key(tool_name, args)
+            state.approval_keys[tool_call_id] = key
+            if key in self._session_approved:
+                # "Allow for session", honoured: the user already approved this
+                # exact call (tool + arguments) earlier in this session, so the
+                # engine's request is answered here — no card, no pending
+                # entry — keyed on the user's own decision (#2161). NOT silent,
+                # unlike that set: the `approval_resolved` it closes with (marked
+                # `remembered`) is how the earlier decision reaches this call's
+                # tool line, so a reader can still see which calls ran on the
+                # session grant rather than unasked.
+                self._spawn_side_task(self._post_approval(tool_call_id, "allow_session", remembered=True))
                 return
             state.pending_approvals.add(tool_call_id)
             # No-args tools send "" (not "{}"): the client only renders the
             # command block when there is something to show. indent=2 keeps
             # the block readable even after the 2000-char truncation.
-            args = state.tool_args.get(tool_call_id, {})
             self.stdout.feed_frame(
                 {
                     "type": "approval_request",
@@ -802,9 +1161,9 @@ class KaiEngineHandle:
                     # request_id IS the toolCallId — deliver_approval_decision
                     # hands it back verbatim.
                     "request_id": tool_call_id,
-                    "tool": state.tool_names.get(tool_call_id, "tool"),
+                    "tool": tool_name,
                     "command": json.dumps(args, ensure_ascii=False, indent=2)[:2000] if args else "",
-                    "reason": "The engine requires approval before running this tool.",
+                    "reason": _APPROVAL_REASON,
                     "timeout_seconds": self._approval_timeout_seconds,
                 }
             )
@@ -815,6 +1174,20 @@ class KaiEngineHandle:
                 self._spawn_side_task(self._post_approval(tool_call_id, "deny"))
         elif etype in ("tool-output-available", "tool-output-error"):
             tool_call_id = str(event.get("toolCallId", ""))
+            if tool_call_id in state.pending_questions:
+                # The engine resolved the round-trip without us — its own
+                # drain/teardown paths deny every parked approval — so the
+                # tool has an outcome while the card is still on screen with
+                # live buttons. Retire it, exactly as the approval branch does.
+                state.pending_questions.discard(tool_call_id)
+                self.stdout.feed_frame(
+                    {
+                        "type": "question_resolved",
+                        "request_id": tool_call_id,
+                        "decision": "cancelled",
+                        "reason": "the engine resolved this question before it was answered",
+                    }
+                )
             if tool_call_id in state.pending_approvals:
                 # Resolved engine-side (its own approval TTL, or a decision
                 # this handle never saw) — retire the card either way.
@@ -846,6 +1219,7 @@ class KaiEngineHandle:
                     # anywhere else ("Catalog Error: Table … does not exist")
                     # was rendering with a success tick and folded shut.
                     "is_error": etype == "tool-output-error",
+                    "emitted_at": time.monotonic(),
                 }
             )
         elif etype == "error":
@@ -890,12 +1264,34 @@ class KaiEngineProvider:
         self._base_url = base_url
         self._mint = mint or _default_mint
         self._transport = transport
+        #: Latched once the engine answers 404 to a pre-warm: this build does
+        #: not speak the route, and it will not start to without a redeploy
+        #: (which replaces this process). Without the latch every composer
+        #: focus on such a deployment would cost a pointless round trip and an
+        #: audit row describing work that cannot happen.
+        self._prepare_unsupported = False
+        #: Session tokens minted for pre-warms, per chat, reused until they near
+        #: expiry — the same policy ``KaiEngineHandle._bearer`` applies.
+        #:
+        #: Minting is not free the way signing is: it INSERTS a `kai_session`
+        #: credential row, that scope is exempt from the lifecycle sweeps, and
+        #: nothing deletes a row once it expires. A fresh mint per pre-warm
+        #: therefore left one row behind per composer focus — ~120 an hour for
+        #: a conversation someone keeps clicking into. Reusing the token makes
+        #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
+        self._prepare_tokens: "dict[str, tuple[str, int]]" = {}
 
     def _handle(self, *, chat_id: str, user_email: str, env: dict) -> KaiEngineHandle:
         try:
             timeout = int(str(env.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "")) or _APPROVAL_TIMEOUT_FALLBACK_SECONDS)
         except ValueError:
             timeout = _APPROVAL_TIMEOUT_FALLBACK_SECONDS
+        try:
+            question_timeout = int(
+                str(env.get("AGNES_QUESTION_TIMEOUT_SECONDS", "")) or _QUESTION_TIMEOUT_FALLBACK_SECONDS
+            )
+        except ValueError:
+            question_timeout = _QUESTION_TIMEOUT_FALLBACK_SECONDS
         fail_reason: Optional[str] = None
         try:
             uuid.UUID(chat_id)
@@ -920,6 +1316,7 @@ class KaiEngineProvider:
             mint=self._mint,
             transport=self._transport,
             approval_timeout_seconds=timeout,
+            question_timeout_seconds=question_timeout,
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
             fail_reason=fail_reason,
         )
@@ -930,6 +1327,101 @@ class KaiEngineProvider:
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
         )
+
+    @property
+    def can_prepare(self) -> bool:
+        """False once an engine build has answered 404 to a pre-warm.
+
+        Read before a pre-warm is scheduled, so on such a deployment nothing is
+        reported as started and nothing is audited — the request that
+        discovered it is the only one that is ever paid for.
+        """
+        return not self._prepare_unsupported
+
+    async def _prepare_bearer(self, chat_id: str, user_email: str) -> str:
+        """This chat's pre-warm token, minted only when there is no live one.
+
+        See ``_prepare_tokens``: a mint is a database INSERT that nothing ever
+        cleans up, so a pre-warm must not make one per focus.
+        """
+        now = int(time.time())
+        # Drop what has expired before reading, so the map cannot grow with one
+        # entry per chat this process has ever pre-warmed.
+        self._prepare_tokens = {cid: v for cid, v in self._prepare_tokens.items() if v[1] > now}
+        cached = self._prepare_tokens.get(chat_id)
+        if cached is not None and cached[1] - now >= _TOKEN_REFRESH_MARGIN_SECONDS:
+            return cached[0]
+        token, expires_at = await asyncio.to_thread(self._mint, user_email, chat_id)
+        self._prepare_tokens[chat_id] = (token, expires_at)
+        return token
+
+    async def prepare(self, *, chat_id: str, user_email: str) -> bool:
+        """Ask the engine to build this chat's sandbox now, without a turn.
+
+        The engine's pre-model envelope — the container, the workspace
+        materialization, the SDK process and the MCP connects it blocks on —
+        is the same work whether it runs while the user is typing or while
+        they are waiting at a blank screen. On a new chat it is most of the
+        wait: turns that spawned one measured 970–5191 ms to their first frame
+        and seconds more inside the sandbox, against 530–646 ms for a turn that
+        reconnected to a process already running. This asks for that work up
+        front so the first message only has to be handed to a live process.
+
+        Returns whether the engine accepted the pre-warm. Every failure is a
+        ``False`` and never a raise: nobody is waiting on this call, so it must
+        not be able to fail a session that would otherwise work. Two of those
+        are not failures at all — an engine build without the route answers
+        404 (the same "this build does not speak it" that
+        ``app/chat/kai_engine_files.py`` folds into ``supported: false``), and
+        a chat with a turn already in flight answers 409, which means the
+        sandbox this would have built is already there.
+        """
+        if self._prepare_unsupported:
+            return False
+        try:
+            uuid.UUID(chat_id)
+        except (ValueError, TypeError):
+            # The engine keys chats by uuid, so a pre-provider-switch
+            # `chat_<hex>` id cannot name one. `_handle` turns that into the
+            # dead handle a user sees; here there is no user waiting on an
+            # answer, so it is simply not a pre-warmable chat.
+            return False
+        try:
+            token = await self._prepare_bearer(chat_id, user_email)
+        except Exception:  # noqa: BLE001 - a pre-warm never surfaces its own failure
+            logger.debug("kai engine prepare: could not mint a session token", exc_info=True)
+            return False
+        try:
+            async with httpx.AsyncClient(
+                transport=self._transport,
+                timeout=httpx.Timeout(
+                    _PREPARE_TIMEOUT_SECONDS,
+                    connect=_CONNECT_TIMEOUT_SECONDS,
+                ),
+            ) as client:
+                resp = await client.post(
+                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/prepare",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={},
+                )
+        except Exception:  # noqa: BLE001 - see the docstring: never raises
+            logger.debug("kai engine prepare: request failed for %s", chat_id, exc_info=True)
+            return False
+        if resp.status_code == 404:
+            # Not an outage: an engine build without the route. Latch it so the
+            # deployment stops paying for a capability it does not have.
+            logger.info("kai engine prepare: this engine build has no prepare route; pre-warm disabled")
+            self._prepare_unsupported = True
+            return False
+        if resp.status_code == _CONFLICT_STATUS:
+            # A turn is already in flight, so the sandbox this would have built
+            # is already there. Nothing to do, and nothing wrong.
+            logger.debug("kai engine prepare for %s: a turn already holds the chat", chat_id)
+            return False
+        if resp.status_code >= 400:
+            logger.info("kai engine prepare for %s refused: HTTP %s", chat_id, resp.status_code)
+            return False
+        return True
 
     async def pause(self, handle: KaiEngineHandle) -> None:
         # Nothing to snapshot: the transcript lives in the engine's own store

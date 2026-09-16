@@ -424,7 +424,7 @@ def rewrite_to_native(sql: str, name_lookups: Sequence[Tuple[str, str, str, str]
     name_to_target = {
         name.lower(): quote_dbx_path(catalog, schema, table) for name, catalog, schema, table in name_lookups
     }
-    out = rewrite_bare_names(sql, name_to_target)
+    out = rewrite_bare_names(sql, name_to_target, dialect="databricks")
 
     def _path_repl(m: "re.Match") -> str:
         bucket_raw = m.group(1).strip('"')

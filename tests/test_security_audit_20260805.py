@@ -439,6 +439,14 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (r'"\{\}"', "empty JSON object as a literal default / json.loads fallback"),
     (r'\.replace\("\{', "template placeholder substitution, not SQL"),
     (
+        r'cd "\{path\}"',
+        "agnes onboard hand-off: the shell-quoted workspace path in the `cd … && claude` line, not a SQL identifier",
+    ),
+    (
+        r'First question to try: "\{_FIRST_QUESTION\}"',
+        "agnes onboard hand-off: the suggested first chat question printed in quotes, not a SQL identifier",
+    ),
+    (
         r'"\{server_url\}"',
         "install-prompt click-time placeholder literal (compared/filtered as a string), not SQL",
     ),
@@ -463,7 +471,15 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (r'#.*"\{', "comment describing the shape"),
     (r'resource_metadata="\{', "WWW-Authenticate challenge parameter (RFC 9728)"),
     (r'"\{token\}"', "welcome-template placeholder, substituted at render time"),
+    (
+        r'path:"\{web_url\}"',
+        "KQL (Graph Search) path filter — the quotes are KQL string-literal syntax around a URL, not a SQL identifier",
+    ),
     (r"^app/web/setup_instructions\.py:", "copy-paste CLI instructions and their placeholder tokens"),
+    (
+        r"current_location = f\'in section \"\{current_heading\}\"\'",
+        "ingest image-loss disclosure text (src/ingest/convert.py's _disclose_image_placeholders) — a markdown section heading quoted for a human-readable message, never a SQL identifier",
+    ),
 ]
 
 

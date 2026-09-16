@@ -49,18 +49,27 @@ class InternalTable:
                         analysts type in SQL (``SELECT * FROM <registry_id>``)
         source_table:   the underlying physical table in ``system.duckdb``
         filter_column:  the column on ``source_table`` carrying the per-row
-                        owner. Used for the non-admin scoping clause.
+                        owner. Used for the non-admin scoping clause. ``None``
+                        when ``filter_kind='admin_only'`` — there is no
+                        per-row owner column on that table at all.
         filter_kind:    how to resolve the filter value from the auth user
-                        dict — ``'username'`` (email local-part) or
-                        ``'user_id'`` (UUID).
+                        dict — ``'username'`` (email local-part), ``'user_id'``
+                        (UUID), or ``'admin_only'``: the table carries no
+                        per-row owner (it is operational/operator data, e.g.
+                        an extraction run keyed on a connection or an ingest
+                        batch keyed on a set of collections, never on a
+                        person), so every non-admin caller gets zero rows —
+                        see :func:`build_filter_clause`. Do not invent a
+                        per-user filter a table's own columns cannot honestly
+                        support; admin-only is the deliberate alternative.
         display_name:   human-readable name (also goes into ``table_registry.name``)
         description:    short blurb (catalog UI + ``agnes catalog`` output)
     """
 
     registry_id: str
     source_table: str
-    filter_column: str
-    filter_kind: str  # 'username' | 'user_id'
+    filter_column: str | None
+    filter_kind: str  # 'username' | 'user_id' | 'admin_only'
     display_name: str
     description: str
     legacy_username_column: str | None = None  # backward-compat OR fallback
@@ -212,6 +221,239 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "extracted_at": "When the row was written.",
         },
     ),
+    # Postgres-only, same reasoning as `agnes_turns` above: `extraction_runs`
+    # landed after the A3 freeze (Alembic revision 0094, no `src/db.py`
+    # ladder step), so it exists on Postgres alone.
+    #
+    # `filter_kind='admin_only'`: this table has NO per-row owner column. A
+    # run is keyed on a `connection_id` (a data-source connection, an
+    # admin-managed entity with no per-user access model of its own — every
+    # route that reads or writes it, e.g. `app/api/admin_extraction.py`, is
+    # already admin-gated) — never on the person who happened to trigger it.
+    # Treating it as own-rows-per-caller would be inventing a scoping
+    # guarantee the columns cannot back up; treating it as admin/operator
+    # data (every non-admin caller sees zero rows, regardless of package
+    # grant) is the honest model and matches how every other surface over
+    # this table already gates it.
+    InternalTable(
+        registry_id="agnes_extraction_runs",
+        source_table="extraction_runs",
+        filter_column=None,
+        filter_kind="admin_only",
+        display_name="Agnes extraction runs",
+        description=(
+            "One row per built-in extraction (crawl) run: status, phase, "
+            "progress counters, the final run report and LLM token usage "
+            "(`usage`) that run spent. Admin/operator data, not a per-user "
+            "table — a run belongs to a data-source connection, never to a "
+            "person, so there is no per-caller row scoping: non-admins see "
+            "zero rows here even with the agnes-usage grant, admins see "
+            "every run. `report`/`progress`/`skips` are JSON — for a wide scan "
+            "prefer `json_extract(report, '$.key')` over pulling the whole "
+            "blob for many rows at once. Postgres-backed instances only. "
+            "Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "id": "Run id.",
+            "connection_id": "The source_connections row this run crawled.",
+            "job_id": "The owning jobs row's id, when the caller recorded one (nullable).",
+            "status": "running | done | interrupted | failed. interrupted is its own outcome, not a flavour of failure.",
+            "phase": "Last observed phase at checkpoint_at: crawl | convert | anonymize | ingest | plan | finalizing.",
+            "started_at": "When the run began.",
+            "finished_at": "When the run ended; NULL while running.",
+            "checkpoint_at": "Last time this run wrote progress — the 'as of' timestamp, never re-derived at read time.",
+            "files_seen": "Files enumerated so far.",
+            "files_done": "Files processed so far.",
+            "enumeration_done": "Whether delta enumeration has finished (files_seen can still rise until true). Never a fraction with files_done — absolute counters only.",
+            "report": "Final run report (large JSON) — {} while the run is live. Prefer json_extract over SELECT * at scale.",
+            "progress": "Live counters as of checkpoint_at — a subset of report's own shape.",
+            "usage": "LLM token usage this run spent, when a detector used one: {model, calls, input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens}. {} means no tokens spent — a different claim from $0.00.",
+            "skips": "Capped list of {path, reason, detail} plus a total, so a truncated list stays visibly truncated.",
+            "error": "Error message, when the run failed.",
+            "parent_run_id": "For a shard child: the planner run it was enqueued from. NULL for every non-sharded run.",
+            "shard_key": "This shard's own delta-unit key (e.g. a drive id), when this run is a shard child.",
+            "shard_label": "Human-facing folder path for this shard.",
+            "shards_total": "Parent-only: how many children the plan enqueued. NULL on a non-parent row.",
+            "shards_done": "Parent-only: how many children have finished so far.",
+        },
+    ),
+    # Postgres-only, same reasoning as `agnes_turns`/`agnes_extraction_runs`
+    # above: `facts_ingest_runs` landed after the A3 freeze (Alembic revision
+    # 0078, no `src/db.py` ladder step).
+    #
+    # `filter_kind='admin_only'`, for the same reason as `agnes_extraction_
+    # runs`: there is no per-row owner column. `caller` names who triggered
+    # the batch, but `POST /api/facts/ingest` is itself admin-only
+    # (`app/api/facts.py`), so every row's caller is already an admin —
+    # scoping "your own" against it would filter admins against each other,
+    # not protect analysts from each other. `corpus_ids` names the
+    # collections a batch touched, not an owner; building a collection-
+    # membership filter through this table's generic single-column-equality
+    # mechanism would need one identical WHERE clause valid as both native
+    # Postgres SQL over the JSONB column (source-table materialization) AND
+    # DuckDB SQL over the same column already cast to text (the CTE
+    # re-application over the materialized copy, see
+    # `_select_list_with_json_as_text`) — no single expression satisfies
+    # both cleanly, and a subtly-wrong array-containment filter here would
+    # be a silent over- or under-disclosure of ingest history, not a loud
+    # failure. Admin-only sidesteps that risk entirely: every non-admin
+    # caller sees zero rows, admins see every run.
+    InternalTable(
+        registry_id="agnes_facts_ingest_runs",
+        source_table="facts_ingest_runs",
+        filter_column=None,
+        filter_kind="admin_only",
+        display_name="Agnes facts ingest runs",
+        description=(
+            "One row per POST /api/facts/ingest batch — the fact graph's "
+            "ingest history, including the real LLM spend ledger "
+            "(`llm_usage`). Admin/operator data, not a per-user table — "
+            "ingest is admin-only and a run's corpus_ids name collections "
+            "touched, not an owner, so there is no per-caller row scoping: "
+            "non-admins see zero rows here even with the agnes-usage "
+            "grant, admins see every run. `claims_rejected`/`review_items`/"
+            "`deferred` are JSON — for a wide scan prefer "
+            "`json_extract(claims_rejected, '$[0].reason')` over pulling "
+            "the whole blob for many rows at once. Postgres-backed "
+            "instances only. Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "id": "Run id.",
+            "created_at": "When the batch was ingested.",
+            "corpus_ids": "Collection ids this batch's documents belonged to — not an owner.",
+            "caller": "Who triggered the ingest (email or id). Always an admin identity, since the route is admin-only.",
+            "documents_seen": "Documents in the batch.",
+            "claims_written": "Claims written by this batch.",
+            "claims_rejected_count": "Claims rejected — the itemized list is claims_rejected.",
+            "claims_rejected": "Itemized rejected claims (large JSON). Prefer json_extract at scale.",
+            "deferred": "Claims deferred pending a subject that did not exist yet at ingest time.",
+            "subjects_created": "New subjects created by this batch.",
+            "subjects_deleted": "Subjects deleted (merged away) by this batch.",
+            "review_items": "Itemized review-queue items this batch created (large JSON). Prefer json_extract at scale.",
+            "anonymization": "Producer's declaration that (some of) this batch went through anonymize-in-front, when reported. {} means not declared.",
+            "source_urls_rejected_count": "documents[].source_url values dropped as invalid — the claim itself still wrote, only its citation link is missing.",
+            "source_urls_rejected": "Itemized {doc_id, reason} for source_urls_rejected_count.",
+            "llm_usage": "Per-run LLM token/cost tally, when reported — the cost ledger for fact extraction: {models, input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens, ...}. NULL means this run reported no usage figure, never a fabricated zero.",
+            "edges_skipped_missing_endpoint": "Edges not written because their src/dst fact was gone by INSERT time — a race between concurrent extraction passes, never a producer mistake.",
+        },
+    ),
+    # Postgres-only, same reasoning as `agnes_turns` above: `issue_reports` /
+    # `issue_comments` (issue reporting, step 1) landed after the A3 freeze
+    # (Alembic revision 0114, no `src/db.py` ladder step), so they exist on
+    # Postgres alone.
+    InternalTable(
+        registry_id="agnes_issues",
+        source_table="issue_reports",
+        filter_column="created_by",
+        filter_kind="user_id",
+        display_name="My issue reports",
+        description=(
+            "Problems, wrong answers, missing things and questions reported through "
+            "'Report a problem', `agnes issue report` or the report_issue tool. "
+            "Own rows only — a reporter sees the issues they filed; admins see all. "
+            "Inside a chat sandbox this table is empty by design — an agent's "
+            "restricted identity matches no reporter; use the report_issue / "
+            "list_my_issues tools there instead. "
+            "Server-side only (Postgres backend); not synced by agnes pull."
+        ),
+        column_descriptions={
+            "id": "Issue id (iss_…); every command also accepts the number.",
+            "number": "Human id shown as #N.",
+            "title": "One-line summary as typed by the reporter.",
+            "body": "What happened, as typed by the reporter (may be empty).",
+            "kind": "bug | wrong_answer | request | question | other.",
+            "status": "open | resolved.",
+            "created_by": "Reporter's user id (the row filter).",
+            "created_by_email": "Reporter's email for display.",
+            "source_surface": "web | cli | mcp — where the report was filed from.",
+            "page_url": "Page the reporter was on (web) or the URL they passed (cli/mcp).",
+            "context_json": "Auto-captured context as JSON text: app version, commit, browser, chat session id, recent client errors.",
+            "screenshot_path": "Relative path of the PNG when one was attached; fetch it via GET /api/issues/{id}/screenshot.",
+            "created_at": "When it was filed.",
+            "updated_at": "Last change of any field.",
+            "last_activity_at": "Last comment or status change — the column to sort by for 'what is new'.",
+            "resolved_at": "When an admin resolved it.",
+            "resolved_by": "Admin who resolved it.",
+            "resolution_note": "What the admin wrote when resolving.",
+            "webhook_delivered_at": "When the operator webhook accepted the summary; NULL means not configured or delivery failed.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_issue_comments",
+        source_table="issue_comments",
+        filter_column="issue_owner_id",
+        filter_kind="user_id",
+        display_name="Comments on my issue reports",
+        description=(
+            "Public replies on issue reports — by the reporter or an admin. Own rows only: "
+            "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
+            "a reporter sees every comment on the issues they filed; admins see all. "
+            "Server-side only (Postgres backend); not synced by agnes pull."
+        ),
+        column_descriptions={
+            "id": "Comment id (isc_…).",
+            "issue_id": "The issue this comment belongs to (join to agnes_issues.id).",
+            "issue_owner_id": "Reporter's user id, copied from the issue (the row filter).",
+            "author_id": "Who wrote it (user id).",
+            "author_email": "Who wrote it (email).",
+            "author_kind": "reporter | admin.",
+            "body": "The comment text.",
+            "created_at": "When it was written.",
+        },
+    ),
+    # Postgres-only, same reasoning as `agnes_turns`/`agnes_extraction_runs`/
+    # `agnes_facts_ingest_runs` above: `llm_calls` landed after the A3 freeze
+    # (Alembic revision 0117, no `src/db.py` ladder step), so it exists on
+    # Postgres alone.
+    InternalTable(
+        registry_id="agnes_llm_calls",
+        source_table="llm_calls",
+        filter_column="user_id",
+        filter_kind="user_id",
+        display_name="Agnes LLM calls",
+        description=(
+            "One row per LLM call across every workload — chat, agent API, "
+            "builders, extraction, corporate memory and the rest — with the "
+            "four token kinds, the USD cost as priced at write time and the "
+            "ids that join it to a chat turn, a worker job or an exported "
+            "trace. Your own rows only (admins see all). Postgres-backed "
+            "instances only. Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "id": "Call id (uuid).",
+            "created_at": "When the call ended (when the row was written).",
+            "kind": "completion (chat broker forward) or generation (server-side trace_generation call).",
+            "workload": "Coarse kind of work: chat, agent_api, builder, extraction, corporate_memory, knowledge, semantic_layer, anonymization, ocr, vision, auto_title, readiness, store_guardrails, verification.",
+            "purpose": "Fine-grained call-site label, e.g. entity_builder_turn, facts_extraction, digest, tagger.",
+            "session_id": "Chat session id, when the call happened inside one.",
+            "turn_id": "Chat turn id (same id chat_messages.turn_id and usage_turns.turn_uuid carry), when known.",
+            "user_id": "Canonical caller id (users.id); the row-level filter keys on this. Never an email.",
+            "agent_id": "Owning agent profile id, when the call ran under one.",
+            "job_id": "Worker job id, when the call ran inside a background job.",
+            "subject_id": "What the call is about: an entity id for a builder, a document id for extraction, a session id for auto-title.",
+            "trace_id": "Exported span's trace id (hex), when OTLP export is on. NULL when export is off.",
+            "span_id": "Exported span's own id (hex), when OTLP export is on. NULL when export is off.",
+            "provider": "LLM SDK provider, e.g. anthropic, openai.",
+            "upstream": "Upstream label the broker forwarded to, or the provider name for a server-side generation.",
+            "model_requested": "Model the caller asked for.",
+            "model_response": "Model the provider actually reported serving, when different from model_requested (e.g. an alias resolved).",
+            "input_tokens": "Uncached input tokens for this call.",
+            "output_tokens": "Output tokens for this call.",
+            "cache_read_tokens": "Prompt-cache READ tokens (input served from cache; billed far below input_tokens).",
+            "cache_creation_tokens": "Prompt-cache WRITE tokens (input written into cache; billed above input_tokens).",
+            "cost_usd": "USD cost as priced at write time (src.llm_pricing), using priced_as's rates.",
+            "priced_as": "The rates this row was priced with: {price_key, input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok, batch_multiplier}. price_key='default' means the model was unknown and priced at the most expensive general-purpose tier.",
+            "latency_ms": "Call duration in milliseconds, when measured.",
+            "status": "ok or error.",
+            "error_type": "Error classification, when status=error.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "prompt_chars": "Character length of the prompt content, when captured.",
+            "completion_chars": "Character length of the completion content, when captured.",
+            "stop_reason": "Model's own stop/finish reason, when reported.",
+            "stream_complete": "Whether a streamed completion reached its terminal event, when known.",
+            "response_truncated": "True when this row's usage was recovered from bounded head/tail buffers after an oversized stream overflowed the full-body mirror — tokens and cost are still real, only the content summary was cut short.",
+        },
+    ),
 )
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
@@ -265,7 +507,14 @@ def build_filter_clause(table: InternalTable, user: dict[str, Any], is_admin: bo
     """Return the WHERE clause for one internal table.
 
     Admins get an empty string (unscoped view). Everyone else get
-    ``WHERE <col> = '<value>'`` where value has been regex-validated.
+    ``WHERE <col> = '<value>'`` where value has been regex-validated —
+    except an ``admin_only`` table (``filter_kind='admin_only'``), which has
+    no per-row owner column at all: every non-admin gets the unconditional
+    ``WHERE FALSE`` (zero rows), regardless of what value ``_filter_value``
+    could resolve for them. The package grant still decides whether the
+    TABLE is visible at all (``agnes catalog`` / ``/api/query`` 403); this
+    is the separate, independent decision of which ROWS a visible table
+    yields, same division of labor as every own-rows table below.
 
     ``agnes_sessions`` and ``agnes_telemetry`` filter primarily on
     ``user_id`` (stable UUID) but include an OR fallback on
@@ -275,6 +524,8 @@ def build_filter_clause(table: InternalTable, user: dict[str, Any], is_admin: bo
     """
     if is_admin:
         return ""
+    if table.filter_kind == "admin_only":
+        return "WHERE FALSE"
     value = _filter_value(user, table.filter_kind)
     safe = value.replace("'", "''")
 
@@ -460,7 +711,7 @@ def find_internal_refs(sql: str) -> list[str]:
 _PG_MATERIALIZE_ROW_CAP = 1_000_000
 
 
-def _select_list_with_json_as_text(source_table: str, physical_columns: "list[str] | None") -> str:
+def _select_list_with_json_as_text(source_table: str, physical_columns: list[str] | None) -> str:
     """Column list for ``SELECT <list> FROM source_table`` that casts every
     JSON-family column (per the SQLAlchemy model's declared type) to text.
 
@@ -533,7 +784,7 @@ def _materialized_internal_duckdb(refs, user, is_admin):
     because the filter is applied during materialisation, a user CTE that
     shadows an ``agnes_*`` alias still reads only the caller's rows.
     """
-    import pandas as pd  # noqa: F401 — referenced by name in the DuckDB scan
+    import pandas as pd
 
     from src.db import _open_duckdb
     from src.db_pg import get_engine

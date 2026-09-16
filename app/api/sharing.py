@@ -17,7 +17,7 @@ Fail-closed: a resource the caller doesn't own returns 404 (not 403), matching
 the collections contract, so callers cannot probe for the existence of items
 they have no rights over.
 
-Shareable types are ``collection`` (artefacts: files, images, documents),
+Shareable types are ``collection`` (artifacts: files, images, documents),
 ``corpus_file``, ``agent`` and ``data_app`` (hosted apps; the resource id is
 the app's SLUG — grants on that type are slug-keyed, see
 ``app.api.data_apps._can_view``). Skills are excluded on purpose — an
@@ -42,7 +42,7 @@ from __future__ import annotations
 import logging
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import BackgroundTasks, APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import is_user_admin
@@ -65,6 +65,12 @@ router = APIRouter(prefix="/api/sharing", tags=["sharing"])
 
 
 class ShareTargetResponse(BaseModel):
+    #: A ``user_groups.id`` for an ordinary audience; the literal
+    #: ``"everyone"`` sentinel (``src.grant_scopes.EVERYONE_TARGET_ID``) when
+    #: ``is_everyone``. Post it back in ``group_ids`` either way — the
+    #: service resolves the sentinel to a scoped grant. Before 0098 this was
+    #: the seeded Everyone group's uuid, so "share with everyone" reached
+    #: whoever that group happened to hold.
     id: str
     name: str
     is_everyone: bool
@@ -84,7 +90,11 @@ class ShareStateResponse(BaseModel):
 class SetSharesRequest(BaseModel):
     group_ids: List[str] = Field(
         default_factory=list,
-        description="Desired end state: the groups this item should be shared with. Empty = private.",
+        description=(
+            "Desired end state: the audiences this item should be shared "
+            'with. Group ids, plus the literal "everyone" for the whole '
+            "workspace. Empty = private."
+        ),
     )
 
 
@@ -105,7 +115,8 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
 
 @router.get("/groups", response_model=List[ShareTargetResponse])
 async def list_share_targets(user: dict = Depends(get_current_user)):
-    """Groups the caller may share into — their own memberships + Everyone.
+    """Audiences the caller may share into — their own memberships, plus
+    everyone (the ``"everyone"`` sentinel, flagged ``is_everyone``).
 
     Drives the Library's Share dialog. An admin sees every group.
     """
@@ -136,6 +147,7 @@ async def put_share_state(
     resource_id: str,
     payload: SetSharesRequest,
     response: Response,
+    background: BackgroundTasks,
     user: dict = Depends(get_current_user),
 ):
     """Set which groups a Library item is shared with (idempotent).
@@ -180,6 +192,24 @@ async def put_share_state(
     # so it correctly does NOT trip this milestone until an admin approves.
     if result["visibility"] != "private":
         mark_journey(user.get("id"), catalog_discovered=True)
+        # A store entity uploaded as Private defers its guardrail review,
+        # because review decides who OTHER than the owner may reach a bundle.
+        # "These groups" reaches this route as exactly that: a private row
+        # plus grants. This is the instant it stops being owner-only, and the
+        # only place in the app where that transition happens — so the
+        # deferred review is released here, before anybody in those groups can
+        # install it. No-op for every other resource type and for an entity
+        # that was never deferred (Devin Review on #2434).
+        if resource_type == "store_entity":
+            from app.api.store import release_deferred_review
+
+            try:
+                release_deferred_review(resource_id, background)
+            except Exception:
+                # Sharing succeeded; a review that could not be queued is an
+                # operational problem, not the author's, and the entity stays
+                # behind the same gate it was already behind.
+                logger.exception("sharing: could not release deferred review for %s", resource_id)
     if result["queued_group_ids"]:
         response.status_code = 202
     return {

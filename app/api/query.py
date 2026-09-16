@@ -9,11 +9,12 @@ import os
 import re
 import threading
 import time
-from typing import Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
+
+from app.api.access_policy_http import assert_no_empty_policy_mapping
 
 # Imported at module level so tests can monkeypatch via
 # `app.api.query._bq_dry_run_bytes` without resolving lazy imports inside
@@ -45,12 +46,15 @@ from src.access_policy import (
     PolicyNameCollision,
     assert_policied_reads_unique,
     assert_unique_output_columns,
+    find_registry_row,
     policied_relation,
     rewrite_sql,
     row_scope_payload,
 )
+from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
 from src.db import _open_duckdb, get_analytics_db_readonly
+from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
@@ -453,14 +457,20 @@ def _identity_for_audit(user) -> tuple:
     ``AgentPrincipal`` reports its owner (the request legitimately runs on
     the owner's behalf, just intersection-narrowed — same call
     ``app.marketplace_server.packager._diag_identity`` makes for
-    ``/marketplace/info``); a ``SessionPrincipal`` reports neither, since a
-    co-session has several live participants and naming one would
-    misattribute the others' actions.
+    ``/marketplace/info``); a ``DataAppViewerPrincipal`` reports its VIEWER
+    (a hosted app querying as whoever is looking at it — the owner would be
+    the wrong name on the row); a ``SessionPrincipal`` reports neither, since
+    a co-session has several live participants and naming one would
+    misattribute the others' actions. Mirrors
+    ``src.audit_helpers.identity_for_audit``.
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        return getattr(user, "owner_user_id", None), getattr(user, "owner_email", None)
+        return (
+            getattr(user, "viewer_user_id", None) or getattr(user, "owner_user_id", None),
+            getattr(user, "viewer_email", None) or getattr(user, "owner_email", None),
+        )
     return user.get("id"), user.get("email")
 
 
@@ -1366,7 +1376,18 @@ def _first_table_from_sql(sql: str) -> str | None:
 # by `execute_query` (the /api/query handler) and `run_remote_select_to_arrow`
 # (the snapshot `from_query` materialize path) so the two surfaces can never
 # drift on what counts as a safe single-SELECT.
-_BLOCKED_SQL_TOKENS = [
+#
+# Grouped into REASON CLASSES (#2424 follow-up, 2026-09-09 production
+# finding): a caller who tripped ANY of these used to get back the one
+# generic "Only single SELECT queries are allowed" string — false for every
+# class below except the last, and useless for recovery. The reported case:
+# `SELECT column_name, data_type FROM information_schema.columns WHERE
+# table_name IN (...)  ORDER BY ...` IS a single SELECT; the caller had no
+# way to learn it was refused for touching a blocked catalog view, not for
+# being multi-statement or non-SELECT. `_assert_select_only` below raises
+# the MATCHED CLASS's own message — naming the class already implied by the
+# caller's own statement, never the rest of the blocklist.
+_BLOCKED_DML_DDL_TOKENS: tuple[str, ...] = (
     "drop ",
     "delete ",
     "insert ",
@@ -1382,7 +1403,20 @@ _BLOCKED_SQL_TOKENS = [
     "import ",
     "pragma ",
     "call ",
-    # File access functions
+)
+_DML_DDL_MESSAGE = (
+    "Only read-only SELECT/WITH statements are allowed; this statement "
+    "contains a data-modification, DDL, or administrative keyword (e.g. "
+    "DROP, CREATE, INSERT, ATTACH, PRAGMA). Query registered views by name "
+    "instead."
+)
+
+# File-reading / file-writing / remote-query-execution functions, plus a
+# literal quoted path — DuckDB resolves a quoted string in table position as
+# a file-replacement scan with no function call at all (see
+# `_has_file_table_source` below for the precise sqlglot-based version of
+# this same check; these substring tokens are the fast first-pass reject).
+_BLOCKED_FILE_ACCESS_TOKENS: tuple[str, ...] = (
     "read_csv",
     "read_json",
     "read_parquet",
@@ -1409,11 +1443,38 @@ _BLOCKED_SQL_TOKENS = [
     "list_files",
     "'/",
     '"/',
+    # Relative path traversal
+    "'../",
+    '"../',
+)
+_FILE_ACCESS_MESSAGE = (
+    "File-access and remote-query functions (read_csv, read_parquet, "
+    "write_parquet, bigquery_query, …) and literal file paths are not "
+    "allowed in a query; query registered views by name instead."
+)
+
+# URL / remote-storage scheme literals — reachable inside a SQL comment
+# (never masked, so a hidden keyword can't be smuggled through one either)
+# even when no blocked function name is present.
+_BLOCKED_URL_SCHEME_TOKENS: tuple[str, ...] = (
     "http://",
     "https://",
     "s3://",
     "gcs://",
-    # DuckDB metadata (leaks schema info regardless of RBAC)
+)
+_URL_SCHEME_MESSAGE = (
+    "URL and remote-storage scheme references (http://, https://, s3://, "
+    "gcs://) are not allowed in a query; query registered views by name "
+    "instead."
+)
+
+# DuckDB/SQLite catalog & metadata views — leak schema info regardless of
+# RBAC. `SELECT sql FROM sqlite_master` returns every view's full CREATE VIEW
+# body — which for the orchestrator's master views is `... AS SELECT * FROM
+# read_parquet('/data/extracts/...')`, disclosing absolute on-disk parquet
+# paths; `duckdb_external_file_cache` leaks the same paths directly; the rest
+# expose table/column/schema names a caller's RBAC would otherwise filter.
+_BLOCKED_CATALOG_METADATA_TOKENS: tuple[str, ...] = (
     "information_schema",
     "duckdb_tables",
     "duckdb_columns",
@@ -1423,27 +1484,63 @@ _BLOCKED_SQL_TOKENS = [
     "duckdb_views",
     "duckdb_indexes",
     "duckdb_schemas",
-    # DuckDB's SQLite-compat catalog views. `SELECT sql FROM sqlite_master`
-    # returns every view's full CREATE VIEW body — which for the orchestrator's
-    # master views is `... AS SELECT * FROM read_parquet('/data/extracts/...')`,
-    # disclosing absolute on-disk parquet paths. Same class as duckdb_views
-    # above; the `duckdb_*` names just didn't cover the `sqlite_*` aliases
-    # (sqlite_master / sqlite_schema / sqlite_temp_master / sqlite_temp_schema —
-    # all four resolve in DuckDB).
+    # DuckDB's SQLite-compat catalog view aliases (sqlite_master /
+    # sqlite_schema / sqlite_temp_master / sqlite_temp_schema all resolve).
     "sqlite_master",
     "sqlite_schema",
     "sqlite_temp_master",
     "sqlite_temp_schema",
-    # Leaks cached external file paths (absolute parquet paths) directly.
     "duckdb_external_file_cache",
     "pragma_table_info",
     "pragma_storage_info",
-    # Relative path traversal
-    "'../",
-    '"../',
-    # Multiple statements
-    ";",
-]
+)
+_CATALOG_METADATA_MESSAGE = (
+    "Catalog/metadata views (information_schema, duckdb_*, sqlite_*) are "
+    "not allowed — they disclose schema details regardless of access "
+    "rules. Use the `schema` tool (or `agnes schema <table>`) to inspect a "
+    "table's columns, and `catalog` (or `agnes catalog`) to list what's "
+    "registered."
+)
+
+# A genuine second statement — the ONE class for which "Only single SELECT
+# queries are allowed" is actually true, so it keeps that wording. Checked
+# FIRST below: a statement carrying both a `;` and, say, a DROP after it is
+# reported as multi-statement, since that is the more fundamental problem.
+_BLOCKED_MULTI_STATEMENT_TOKENS: tuple[str, ...] = (";",)
+_MULTI_STATEMENT_MESSAGE = (
+    "Only single SELECT queries are allowed; this statement contains more than one (a `;` outside of a string literal)."
+)
+
+# Checked in this order — a statement matching more than one class (rare) is
+# reported under whichever comes first here.
+_BLOCKED_TOKEN_CLASSES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (_MULTI_STATEMENT_MESSAGE, _BLOCKED_MULTI_STATEMENT_TOKENS),
+    (_DML_DDL_MESSAGE, _BLOCKED_DML_DDL_TOKENS),
+    (_FILE_ACCESS_MESSAGE, _BLOCKED_FILE_ACCESS_TOKENS),
+    (_URL_SCHEME_MESSAGE, _BLOCKED_URL_SCHEME_TOKENS),
+    (_CATALOG_METADATA_MESSAGE, _BLOCKED_CATALOG_METADATA_TOKENS),
+)
+
+# Flat view of every token across all classes above — `query_table` and
+# `bigquery_query` (referenced from `_SQL_STRING_TABLE_FUNCTIONS` below) are
+# still "on `_BLOCKED_SQL_TOKENS`" in that sense, and this is kept as the one
+# list a future audit can diff against DuckDB's own function catalog without
+# needing to care which class a token belongs to.
+_BLOCKED_SQL_TOKENS: tuple[str, ...] = tuple(token for _, tokens in _BLOCKED_TOKEN_CLASSES for token in tokens)
+
+
+def _blocked_token_message(masked_body: str) -> str | None:
+    """The reason-class message for the first blocked token found in
+    ``masked_body``, or ``None`` if none match.
+
+    Naming the CLASS — never the full blocklist, and never more of it than
+    the one class the caller's own statement already triggered — is what
+    turns "Only single SELECT queries are allowed" (false for every class
+    but the last) into an actionable refusal."""
+    for message, tokens in _BLOCKED_TOKEN_CLASSES:
+        if any(token in masked_body for token in tokens):
+            return message
+    return None
 
 
 # Security audit F8: DuckDB resolves a quoted string in table position as a
@@ -1626,8 +1723,9 @@ def _assert_select_only(sql_lower: str) -> None:
     # docstring — this blocklist is the only boundary for DML/DDL keywords,
     # so `-- drop this table` must still be caught.
     masked_body = _mask_sql_for_guard(body, mask_comments=False)
-    if any(keyword in masked_body for keyword in _BLOCKED_SQL_TOKENS):
-        raise HTTPException(status_code=400, detail="Only single SELECT queries are allowed")
+    _blocked_message = _blocked_token_message(masked_body)
+    if _blocked_message is not None:
+        raise HTTPException(status_code=400, detail=_blocked_message)
     # File-path table source anywhere in the FROM graph (direct / comma-list /
     # glob), detected precisely via sqlglot — the position regex is used only as
     # the parse-failure fallback inside _has_file_table_source, so functional
@@ -1637,6 +1735,23 @@ def _assert_select_only(sql_lower: str) -> None:
             status_code=400,
             detail="File-path table sources are not allowed; query registered views by name",
         )
+    # Agnes's own access-policy functions (`agnes_hmac`) are registered on the
+    # very connection this statement runs on, so a caller could otherwise call
+    # them directly — and `agnes_hmac('alice@example.com')` next to a column
+    # masked with `pseudonymize_keyed` is exactly the dictionary attack the
+    # instance key was bought to prevent. Reserved for policy bodies, which are
+    # spliced in AFTER this guard (see `rewrite_sql` below) and are therefore
+    # unaffected. Substring scan over the guard-masked body — a literal that
+    # merely mentions the name must not 400 — same shape as the blocklist above.
+    for _reserved in sorted(POLICY_UDF_NAMES):
+        if _reserved in masked_body:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"{_reserved}() is reserved for access-policy bodies and cannot be "
+                    "called from a query"
+                ),
+            )
     # SQL-as-a-string table functions (query/query_table/…): their target never
     # appears as a matchable token, so the RBAC name denylist cannot see it.
     if _has_sql_string_table_function(body):
@@ -1655,6 +1770,36 @@ def _assert_select_only(sql_lower: str) -> None:
     # smuggle a blocked keyword through.
     if not re.match(r"^(select|with)\s", _strip_leading_sql_comments(body)):
         raise HTTPException(status_code=400, detail="Query must start with SELECT or WITH")
+
+
+def _assert_no_empty_policy_mapping(policied_table_ids) -> None:
+    """S3 (RLS review, #1979; shared across surfaces since #2147): refuse a
+    live read through a policy whose ``policy_mapping`` dependency is empty
+    or never synced, rather than let it silently return `row_count: 0` for
+    everyone -- indistinguishable from "you legitimately have no data"
+    (docs/table-access-policies.md's "empty-mapping trap" / §15.1).
+
+    ``policied_table_ids`` is `rewrite_sql`'s own output: it already
+    excludes the admin-bypass case (`relation.policied is False` never
+    lands in that list, see `rewrite_sql`'s own filtering), so this
+    function does not need to re-check the admin bypass itself -- an
+    unrestricted admin never joins the mapping table in the first place,
+    exactly mirroring `_table_policy_diagnosis`'s own
+    `if relation.policied:` gate on this same check (§15.1's admin-bypass
+    note).
+
+    A thin per-table loop over
+    ``app.api.access_policy_http.assert_no_empty_policy_mapping`` -- the ONE
+    HTTP-shaping implementation every read surface that actually executes a
+    policied relation calls (`GET /api/v2/sample`, `POST /api/v2/scan`,
+    `POST /api/mcp/query-table/{id}` besides this one), so the reason code,
+    field names and datetime serialization can never drift between them.
+    """
+    if not policied_table_ids:
+        return
+    repo = table_registry_repo()
+    for table_id in policied_table_ids:
+        assert_no_empty_policy_mapping(table_id=table_id, row=repo.get(table_id))
 
 
 @router.post("", response_model=QueryResponse)
@@ -1818,6 +1963,15 @@ def execute_query(
             # failing policy's error can quote literal values from the
             # policy body.
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+
+        # S3 (RLS review, #1979): an empty/never-synced `policy_mapping`
+        # dependency (§15.1) must fail closed with a NAMED reason, not a
+        # silent, indistinguishable-from-legitimate empty result. Placed
+        # right after `policied_table_ids` is known and before ANY engine
+        # (local DuckDB, Databricks, BigQuery push-down/policied-direct)
+        # executes anything, so the check covers every branch below rather
+        # than needing to be duplicated per engine.
+        _assert_no_empty_policy_mapping(policied_table_ids)
 
         # ---- Which remote engine, if any, runs this statement -------------
         # `None` for an all-local query and for BigQuery, which keeps its own
@@ -2231,6 +2385,18 @@ def execute_query(
         # instead of DuckDB's bare error.
         msg = str(e)
         helpful = _materialized_hint_for_query_error(conn, request.sql, msg)
+        if helpful is None:
+            # Neither shape below hides or replaces DuckDB's own text — an
+            # agent debugging its own SQL still needs the raw diagnostic
+            # (including a `Candidate bindings:` list, when DuckDB gives
+            # one). They only APPEND the one thing DuckDB never says: which
+            # command resolves it. #1974's production finding: 27 failures
+            # in one day on this tool, nearly all a guessed column name,
+            # and DuckDB's own message either names an alias (never the
+            # underlying table) or names no relation at all.
+            _hint = column_not_found_hint(msg, request.sql) or unregistered_table_hint(msg)
+            if _hint:
+                helpful = f"Query error: {msg}\n\n{_hint}"
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:
@@ -2744,10 +2910,12 @@ def _policied_row_over_physical_source(
     already resolve a path with. A BigQuery row registered with ONLY
     ``bq_fqn`` and no bucket/source_table is invisible here — but also to
     ``find_by_bq_path``, so such a path is refused one step earlier as
-    unregistered. The uncovered shape is a policied ``bq_fqn``-only row
-    beside an unpolicied bucket/source_table row for the same table; that
-    pair already escapes ``_policy_physical_source_signals`` (the two
-    signals never intersect), so closing it belongs there, not here.
+    unregistered. The shape this cannot see — a policied ``bq_fqn``-only row
+    beside an unpolicied bucket/source_table row for the same table — is now
+    refused where it is created rather than where it is read: the twin check
+    resolves both rows to one canonical physical identifier (issue #2147,
+    ``admin._canonical_physical_identifiers``), so the pair can no longer be
+    registered.
     """
     bucket_l = (bucket or "").lower()
     table_l = (source_table or "").lower()
@@ -2761,7 +2929,7 @@ def _policied_row_over_physical_source(
     return None
 
 
-def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> Optional[dict]:
+def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> dict | None:
     """Registry + RBAC gate for direct ``sf."schema"."table"`` paths.
 
     Snowflake is a DuckDB community extension, so ``sf.*`` resolves locally,
@@ -2826,7 +2994,7 @@ def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> O
     return None
 
 
-def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> Optional[dict]:
+def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> dict | None:
     """Registry + RBAC gate for direct ``kbc."bucket"."table"`` paths (#1492).
 
     The Keboola DuckDB extension resolves locally (like Snowflake's), but the
@@ -3052,14 +3220,18 @@ def _databricks_remote_plan(sql: str, sql_lower: str, sys_conn, user, allowed):
 class _PolicyResolutionFailed(Exception):
     """A policy resolver failed for a reason that is NOT "unregistered name".
 
-    Deliberately not a ``PolicyError`` subclass. ``rewrite_sql``'s resolution
-    loop swallows ``PolicyError`` on purpose — that exception doubles as the
-    registry's "no such table" signal, and swallowing it is what keeps every
-    query naming a CTE or an ``information_schema`` view working. But an
-    engine-side failure (a transpile error, a pattern-metacharacter group name,
-    a parameter-binding failure) raises the SAME type, and being swallowed
-    there makes a policied table look unpolicied. This type is invisible to
-    that ``except``, so a genuine resolution failure propagates instead.
+    Deliberately not a ``PolicyError`` subclass, and belt-and-braces since
+    #1979: ``rewrite_sql``'s resolution loop now swallows only
+    ``PolicyUnknownTable`` (the registry's "no such table" signal, and what
+    keeps every query naming a CTE or an ``information_schema`` view
+    working), so a plain ``PolicyError`` from ``policied_relation`` already
+    propagates on its own. What is still ONLY expressible with this type is a
+    failure raised by the engine-specific wrapping these resolvers do AROUND
+    ``policied_relation`` — a Databricks parameter-binding or native-rewrite
+    error — which has no ``PolicyUnknownTable``/``PolicyError`` split of its
+    own and, raised as the base type, would land in the swallowed arm of any
+    future ``except`` that widens again. Being swallowed there makes a
+    policied table look unpolicied, i.e. serves it unfiltered.
     """
 
     def __init__(self, table_id: str) -> None:
@@ -3068,15 +3240,25 @@ class _PolicyResolutionFailed(Exception):
 
 
 def _table_is_registered(name_or_id: str) -> bool:
-    """Does the registry know this name? Distinguishes the two things
-    ``policied_relation`` reports with the same ``PolicyError``: an unknown
-    name (a CTE, an ``information_schema`` view — must stay swallowed) from a
-    genuine resolution failure on a table that does exist."""
-    repo = table_registry_repo()
-    if repo.get(name_or_id):
+    """Does the registry know this name? Distinguishes an unknown name (a CTE,
+    an ``information_schema`` view — must stay swallowed) from a genuine
+    resolution failure on a table that does exist.
+
+    ``policied_relation`` now answers that itself (``PolicyUnknownTable`` vs.
+    ``PolicyError``, #1979); this stays as the resolvers' own second opinion,
+    because they wrap that call in engine-specific work whose failures are not
+    typed that way.
+
+    Resolves through the SAME ``find_registry_row`` the policy resolver uses,
+    so the two can never disagree about whether a name is registered — an
+    exact-equality lookup here would have called an upper-cased reference to
+    a policied table "unknown" and let its resolution failure stay swallowed
+    (#1979, security review). Ambiguous case-variant rows ARE registered, and
+    fail closed downstream."""
+    try:
+        return find_registry_row(name_or_id) is not None
+    except PolicyError:
         return True
-    getter = getattr(repo, "get_by_name", None)
-    return bool(getter(name_or_id)) if getter else False
 
 
 def _assert_policy_substitution_complete(expected_ids, actual_ids) -> None:
@@ -3086,13 +3268,16 @@ def _assert_policy_substitution_complete(expected_ids, actual_ids) -> None:
     Both remote arms run ``rewrite_sql`` twice: once with the default DuckDB
     resolver to decide whether a policy is in play at all, then again with an
     engine resolver that transpiles and binds. Only the second can fail on
-    engine-specific work, and its failure mode is silent: ``rewrite_sql``
-    swallows ``PolicyError`` from ``resolve``, so the table drops out of
-    ``policied_table_ids``, the substitution never happens, and what executes
-    is the caller's own unfiltered statement — returned with a 200.
+    engine-specific work, and its failure mode used to be silent:
+    ``rewrite_sql`` swallowed every ``PolicyError`` from ``resolve``, so the
+    table dropped out of ``policied_table_ids``, the substitution never
+    happened, and what executed was the caller's own unfiltered statement —
+    returned with a 200. That hole is closed at the source now (#1979: only
+    ``PolicyUnknownTable`` is swallowed).
 
-    That is the worst shape a policy bug can take, so it gets a positive
-    invariant rather than trust in the failure paths: compare the two passes
+    That is the worst shape a policy bug can take, so it keeps a positive
+    invariant rather than trusting the failure paths — including any future
+    resolver that loses a table without raising at all: compare the two passes
     and deny on any table the second one lost.
     """
     actual = set(actual_ids or [])
@@ -3226,12 +3411,14 @@ def _databricks_policy_resolver(*, name_lookups, default_catalog: str):
         try:
             relation = policied_relation(table_id, principal, dialect="databricks")
         except PolicyError as exc:
-            # `policied_relation` raises PolicyError for BOTH "no such
-            # registered table" (which must stay swallowed, or every CTE name
-            # breaks) and genuine resolution failures — a Databricks transpile
-            # error, a group name carrying a LIKE metacharacter. Only the
-            # second kind can happen after the DuckDB pass already resolved
-            # this name successfully, so re-raise as the non-swallowed type.
+            # "No such registered table" must stay swallowed (or every CTE
+            # name breaks); a genuine resolution failure — a Databricks
+            # transpile error, a policy body that no longer parses — must not.
+            # `policied_relation` distinguishes the two by type since #1979,
+            # so this is now a second opinion rather than the only one: only
+            # the second kind can happen after the DuckDB pass already
+            # resolved this name successfully, so re-raise it as the type no
+            # `except PolicyError` anywhere can absorb.
             if _table_is_registered(table_id):
                 raise _PolicyResolutionFailed(exc.table_id) from exc
             raise
@@ -3240,8 +3427,11 @@ def _databricks_policy_resolver(*, name_lookups, default_catalog: str):
         try:
             body_sql, parameters = bind_policy_parameters(relation.relation_sql, relation.params)
         except DatabricksPolicyBindingError as exc:
-            # NOT PolicyError: `rewrite_sql` swallows that, which would drop
-            # the policy and execute the caller's unfiltered statement.
+            # NOT PolicyError: this is engine-side work AROUND the resolver,
+            # so it carries no unknown-vs-refused type split of its own — the
+            # non-swallowable type is what keeps a binding failure from
+            # dropping the policy and executing the caller's unfiltered
+            # statement.
             raise _PolicyResolutionFailed(relation.table_id) from exc
         try:
             # `_body_lookups` and not the caller-derived `name_lookups`: the
@@ -3519,13 +3709,15 @@ def _rewrite_bq_table_refs_to_native(
     2. ``bq."<ds>"."<tbl>"`` (and the unquoted variant) → ``\\`<project>.<ds>.<tbl>\\````.
        Distinct pattern from Pass 1, no overlap, separate re.sub.
 
-    The rewrite is regex-only (no SQL parser): a registered name appearing
-    inside a string literal (e.g. an `IN (...)` value or a `LIKE` pattern)
-    will also be rewritten. This is acceptable because (a) it's vanishingly
-    rare to have a string literal exactly matching a registered table name,
-    and (b) when it does happen the caller's error path covers the case
-    (dry-run falls back to per-table SELECT * estimate; execution falls
-    through to the ATTACH-catalog path).
+    The rewrite is regex-only (no SQL parser), but string literals and
+    comments are handled LEXICALLY: `rewrite_bare_names`
+    (`src/remote_engines.py`) matches Pass 1 against a copy of the SQL masked
+    by BigQuery's own lexical rules (`src.sql_masking.mask_engine_sql` —
+    backslash escapes, triple-quoted and `r`/`b`-prefixed literals, `"…"` as a
+    string, `--` / `#` / `/* */` comments) and splices replacements into the
+    ORIGINAL text by span. A registered name that is only a string's VALUE
+    (`SELECT 'unit_economics' AS tag`) or sits in a comment is therefore never
+    mistaken for a table reference.
 
     CTE shadowing: a `WITH unit_economics AS (...)` followed by `FROM
     unit_economics` would also rewrite the `FROM` reference. BQ then treats
@@ -3533,20 +3725,26 @@ def _rewrite_bq_table_refs_to_native(
     the consequence — over-estimation for dry-run, fall-through-to-ATTACH
     via BQ parse error for execution.
 
-    TODO(durable fix): the residual cases above — string literals, CTE
-    shadowing, and a non-keyword name that collides with a *column* name
-    (`SELECT revenue FROM revenue` rewrites all three occurrences) — all
-    come from the same root cause: this is a regex over unparsed SQL, so it
-    cannot tell an identifier's role apart. `_sql_referenced_names` already
-    asks DuckDB's own parser (`json_serialize_sql`) which names are
-    `BASE_TABLE` references and is the right oracle here too, but it hands
-    back a *set of names*, not source positions, so position-accurate
-    rewriting needs more than a call swap: either a placeholder
-    substitution round-tripped through `json_deserialize_sql` (which
-    reformats the statement and drops comments) or a real tokenizer. It
-    also declines on backtick-quoted BQ paths — first-class input on this
-    path — so the regex must survive as the fallback either way. Left as a
-    design task rather than smuggled into the keyword fix below.
+    TODO(durable fix): the residual cases — CTE shadowing and a non-keyword
+    name that collides with a *column* name (`SELECT revenue FROM revenue`
+    rewrites all three occurrences) — come from the same root cause: this is
+    a regex over unparsed SQL, so it cannot tell an identifier's SYNTACTIC
+    ROLE apart (a lexer, which the literal/comment fix above added, can only
+    tell DATA from CODE — it says nothing about which parsed node a bare name
+    occupies). `_sql_referenced_names` already asks DuckDB's own parser
+    (`json_serialize_sql`) which names are `BASE_TABLE` references and is the
+    right oracle here too, but it hands back a *set of names*, not source
+    positions, so position-accurate rewriting needs more than a call swap:
+    either a placeholder substitution round-tripped through
+    `json_deserialize_sql` (which reformats the statement and drops
+    comments) or a real tokenizer. It also declines on backtick-quoted BQ
+    paths — first-class input on this path — so the regex must survive as
+    the fallback either way. Left as a design task rather than smuggled into
+    the keyword fix below.
+
+    TODO: Pass 2 (`bq."ds"."tbl"`) — and the Databricks `dbx.` path pass in
+    `connectors/databricks/remote.py::rewrite_to_native` — still run on
+    UNMASKED SQL, so a path-shaped string literal is rewritten too.
     """
     out = sql
 
@@ -3586,7 +3784,7 @@ def _rewrite_bq_table_refs_to_native(
         # when Databricks needed the identical rewrite against a different
         # target syntax; every hazard it guards against (and the issue that
         # found each one) is documented at the definition.
-        out = rewrite_bare_names(out, name_to_target)
+        out = rewrite_bare_names(out, name_to_target, dialect="bigquery")
 
     # Pass 2: bq."ds"."tbl" / bq.ds.tbl → `<project>.<ds>.<tbl>`.
     def _bq_path_repl(m: re.Match) -> str:
@@ -3961,10 +4159,12 @@ def _execute_policied_remote_bq(
     bq_sql, policy_params, policied_table_ids = _bq_policied_execution_sql(
         sql, principal, bq, name_lookups=name_lookups
     )
-    # The BigQuery transpile happens inside that second `rewrite_sql`, and its
-    # PolicyError is swallowed by the resolution loop — so a policy that fails
-    # to transpile drops out silently and `bq_sql` becomes the caller's own
-    # unfiltered statement. Same invariant as the Databricks arm.
+    # The BigQuery transpile happens inside that second `rewrite_sql`. Its
+    # PolicyError propagates now (#1979 — the resolution loop swallows only
+    # `PolicyUnknownTable`), but the positive invariant stays: any way a table
+    # drops out of `policied_table_ids` between the two passes leaves `bq_sql`
+    # as the caller's own unfiltered statement. Same invariant as the
+    # Databricks arm.
     _assert_policy_substitution_complete(expected_ids, policied_table_ids)
     if outer_limit is not None:
         bq_sql = f"SELECT * FROM ({bq_sql}) AS _bqq_policy_outer LIMIT {outer_limit}"
@@ -4457,6 +4657,14 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
         except PolicyError as exc:
             raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+
+        # S3 (RLS review, #1979; extended here for #2147): the same
+        # empty/never-synced `policy_mapping` guard `execute_query` applies,
+        # placed the same way -- right after `policied_table_ids` is known
+        # and before any engine executes anything -- so a `--from-query`
+        # snapshot can't bypass a check `/api/query` itself would have
+        # enforced on the identical SQL.
+        _assert_no_empty_policy_mapping(policied_table_ids)
 
         # Which engine materializes this snapshot. Both registered remote
         # engines can; anything else is refused up front with the command that

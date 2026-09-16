@@ -59,6 +59,91 @@ warning names the field. Multi-connection-per-type (more than one Snowflake/
 Databricks/BigQuery connection per instance) is an explicit follow-up — see
 `docs/superpowers/plans/2026-08-26-derived-connection-model.md`.
 
+### Credential slots on a connection
+
+A row's credentials live in the vault, never in `config` — `config` holds only
+coordinates and, optionally, secret-ref NAMES (which the admin API gates
+against an allowlist). Each connection has up to three slots, selected by
+`kind` on `PUT/DELETE /api/admin/source-connections/{id}/secret`:
+
+| `kind` | Holds | Types |
+|---|---|---|
+| `storage` (default) | the credential the source authenticates with — a Keboola Storage API token, a Databricks PAT, a SharePoint cert+key PEM, a Snowflake password *or* private key (whichever `auth_type` is active) | all but `bigquery` |
+| `master` | a Keboola master (owner) token, required by the semantic-layer sync | `keboola` |
+| `passphrase` | the passphrase that decrypts a key-pair private key | `snowflake` |
+
+Not every type has a credential of its own: a BigQuery connection
+authenticates instance-wide (ADC, then the `BIGQUERY_SERVICE_ACCOUNT_JSON`
+datasource secret), and nothing under `connectors/bigquery/` reads a
+connection slot — so a secret written there is dead storage that badges as SET
+and authenticates nothing. The spec declares this
+(`ConnectionSpec.uses_connection_secret`), and the CLI refuses `add --token`
+for such a type rather than reporting a false success.
+
+`passphrase` is per connection. Before it existed the only store was the
+instance-global `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` secret, so a second
+key-pair connection with a differently-encrypted key overwrote the first
+one's passphrase and broke its next attach with a PEM error (#2438). It has
+three meaningful states:
+
+| Slot | Means | Resolves to |
+|---|---|---|
+| absent | this connection has no opinion | `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` (env, then vault) |
+| set, non-empty | that passphrase | itself; the fallback is not consulted |
+| set, **empty** | this connection's key is not encrypted | nothing; the fallback is not consulted |
+
+The empty state is what makes rotation safe: without it, "unencrypted key"
+and "no per-connection setting" are the same absence, so rotating to an
+unencrypted key on an instance that still has the legacy global passphrase
+set would hand that stale value to the new key. `agnes admin connection
+secret <id> --kind passphrase` accepts a bare Enter to write it; a `DELETE`
+of the slot restores the fallback.
+
+That named secret stays readable — a connection saved before the slot
+existed, and an instance that sets the passphrase in the ENVIRONMENT,
+resolve unchanged.
+
+The credential in the `storage` slot is also what the remote-ATTACH replay
+path uses: a `_remote_attach` row carries only a `token_env` NAME, and the
+generic resolver behind it reads the process environment and the
+instance-wide named-secret vault, so `connectors/snowflake/settings.py`
+supplies the connection-slot value for both the credential
+(`resolve_snowflake_token_for_token_env`) and the passphrase
+(`resolve_snowflake_passphrase_for_token`).
+
+### Creating a connection from the CLI
+
+`agnes admin connection add` covers every source type that has a spec.
+`--config` takes the type's own shape as JSON (`--config-file <path>`, or `-`
+for stdin, for anything awkward to quote), pre-validated locally against the
+same spec the admin API runs:
+
+```bash
+agnes admin connection specs --source-type snowflake   # what this type needs
+
+agnes admin connection add --name sf-prod --source-type snowflake \
+    --config '{"account":"xy12345","user":"AGNES_SVC","database":"ANALYTICS",
+               "warehouse":"WH_S","auth_type":"key_pair"}'
+
+# then the credential — never on argv:
+agnes admin connection secret <id> --from-file key.pem
+agnes admin connection secret <id> --kind passphrase      # hidden prompt
+
+# …or hand `add` the credential by reference, in one step:
+agnes admin connection add --name kbc-prod --stack-url https://connection.example.com \
+    --token-env KBC_TOKEN
+```
+
+`--stack-url` remains Keboola's shorthand for
+`--config '{"stack_url": ...}'`.
+
+The credential never travels on argv — `ps`, `/proc/<pid>/cmdline`, shell
+history and CI logs all retain it. `add` takes only the NAME of an
+environment variable (`--token-env KBC_TOKEN`) or the PATH of a file
+(`--token-file key.pem`, `-` for stdin); omit both and store it afterwards
+with `agnes admin connection secret <id>`, which reads a hidden prompt. The
+old `--token <value>` form is removed and fails with those options named.
+
 ## Query Modes
 
 Each table has a `query_mode` that determines how data is accessed:
@@ -94,6 +179,24 @@ agnes admin register-table --source-type keboola --bucket "in.c-crm" --table "co
 1. The extractor (`connectors/keboola/extractor.py`) uses the DuckDB Keboola extension to download data
 2. Produces `extract.duckdb` with `_meta` table + parquet files in `/data/extracts/keboola/data/`
 3. The SyncOrchestrator ATTACHes `extract.duckdb` into `analytics.duckdb` and creates views
+
+### Materialized rows: parquet export, with an automatic CSV fallback
+
+A `query_mode='materialized'` Keboola row is exported through the Storage API's
+`export-async` endpoint. Agnes asks for `fileType=parquet` by default — Keboola
+serves it straight from a Snowflake UNLOAD, so there is no CSV intermediate and
+no full-file DuckDB rewrite. Some projects/stacks refuse that request outright
+(`400 fileType: "The value you selected is not a valid choice."`); Agnes detects
+exactly that rejection, retries the export as CSV, and logs one WARNING naming
+the stack, so registering a table needs no knowledge of which kind of project it
+is. The remembered answer is per stack and per process, so the refused request
+costs one POST per restart rather than one per table per sync. To skip the probe
+entirely, pin the format in the row's `source_query`: `{"file_type":"csv"}`.
+Both export formats serve every column as VARCHAR at the wire level; either
+way Agnes retypes the materialized parquet from the source table's real
+schema (best-effort — a schema-fetch or cast failure keeps VARCHAR rather
+than failing the sync), so the CSV fallback is not merely slower, it produces
+the same typed columns.
 
 ### Identifier validation
 

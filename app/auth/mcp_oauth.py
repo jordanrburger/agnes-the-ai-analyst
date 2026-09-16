@@ -51,20 +51,19 @@ import time
 import uuid
 from urllib.parse import quote, urlparse
 
-from pydantic import AnyUrl
-from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
-
 from mcp.server.auth.provider import (
     AccessToken,
     AuthorizationCode,
     AuthorizationParams,
+    AuthorizeError,
     OAuthAuthorizationServerProvider,
     RefreshToken,
     TokenError,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-
+from pydantic import AnyUrl
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 # ---------------------------------------------------------------------------
 # RFC 8252 §7.3 — loopback redirect URI helpers
@@ -237,6 +236,8 @@ def _access_token_from_pat(token: str) -> AccessToken | None:
     if user is None or isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
         return None
 
+    from app.auth.public_url import mcp_issuer_url
+
     exp = payload.get("exp")
     return AccessToken(
         token=token,
@@ -244,6 +245,9 @@ def _access_token_from_pat(token: str) -> AccessToken | None:
         scopes=list(_PAT_SCOPES),
         expires_at=int(exp) if exp is not None else None,
         subject=str(user.get("id") or "") or None,
+        # A PAT carries no RFC 8707 indicator; it is a credential for this
+        # server, which is what the SDK's audience check compares against.
+        resource=mcp_issuer_url(),
     )
 
 
@@ -271,10 +275,15 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         return _LoopbackAwareClient(**base.model_dump())
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
-        from src.repositories import oauth_clients_repo
         from app.secrets import encrypt_client_secret
+        from src.repositories import oauth_clients_repo
 
-        meta = client_info.model_dump(exclude={"client_id", "client_secret"})
+        # mode="json" is load-bearing: pydantic keeps client_uri/logo_uri/
+        # policy_uri/tos_uri/jwks_uri as AnyHttpUrl in python mode, which the
+        # repositories cannot json.dumps — registration then 500s before the
+        # client ever reaches sign-in (clients that send URL metadata, e.g.
+        # Claude Desktop, could not connect at all).
+        meta = client_info.model_dump(mode="json", exclude={"client_id", "client_secret"})
         # redirect_uris is stored separately for fast lookup; remove from meta
         meta.pop("redirect_uris", None)
         meta.pop("client_id_issued_at", None)
@@ -317,6 +326,17 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         # after the login round-trip without relying on a cookie (some
         # clients open the authorize URL in a system browser with no shared
         # cookie jar).
+        from app.auth.public_url import canonical_mcp_resource
+
+        # RFC 8707: an indicator must name THIS resource server (canonical or
+        # DOMAIN_ALIAS origin at the connector path); the SDK has no
+        # `invalid_target` code, so the closest RFC 6749 one is used.
+        if params.resource is not None and canonical_mcp_resource(params.resource) is None:
+            raise AuthorizeError(
+                error="invalid_request",
+                error_description=f"resource {params.resource} is not served by this authorization server",
+            )
+
         pending_token = "pending_" + secrets.token_urlsafe(32)
         from src.repositories import oauth_clients_repo
 
@@ -329,6 +349,8 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
             expires_at=time.time() + _AUTH_CODE_TTL,
             subject=None,  # not yet resolved — filled in at consent
+            # Stored verbatim (validated above); load_access_token maps it onto
+            # the canonical resource for the SDK's audience check.
             resource=params.resource,
             # Persist the client's CSRF state server-side. It is read back from
             # this row when minting the code — NEVER from the (forgeable) consent
@@ -385,7 +407,18 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from datetime import timedelta
 
         from app.auth.jwt import create_access_token
+
+        # Re-check the indicator validated at /authorize: the alias (or the
+        # canonical pin) may have changed within the code's lifetime, and a
+        # token minted for it would be refused on first use.
+        from app.auth.public_url import canonical_mcp_resource
         from src.repositories import oauth_clients_repo
+
+        if canonical_mcp_resource(authorization_code.resource) is None:
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code is bound to a resource this server no longer serves",
+            )
 
         # Delete code immediately (one-time use).
         oauth_clients_repo().delete_auth_code(authorization_code.code)
@@ -510,6 +543,17 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         old_row = oauth_clients_repo().get_refresh_token(refresh_token.token)
         resource = old_row.get("resource") if old_row else None
 
+        # A grant bound to a resource this server no longer serves (a retired
+        # DOMAIN_ALIAS) would only rotate into an access token the audience
+        # check refuses; refuse the refresh instead so the client re-authorizes.
+        from app.auth.public_url import canonical_mcp_resource
+
+        if canonical_mcp_resource(resource) is None:
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is bound to a resource this server no longer serves",
+            )
+
         # Revoke old refresh token (rotation).
         oauth_clients_repo().revoke_refresh_token(refresh_token.token)
 
@@ -599,6 +643,15 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         exp = row.get("expires_at")
         if exp is not None and exp < int(time.time()):
             return None
+        from app.auth.public_url import canonical_mcp_resource
+
+        # RFC 8707 audience binding, enforced here rather than left to the SDK
+        # (the locked version has no check): the stored indicator — canonical,
+        # DOMAIN_ALIAS, a sub-path, or none at all — maps onto the canonical
+        # URL; a token issued for anything else is refused.
+        resource = canonical_mcp_resource(row.get("resource"))
+        if resource is None:
+            return None
         return AccessToken(
             # RAW token, not row["token"] (the stored digest): the SDK passes it
             # back into revoke_access_token() which hashes again (audit M4 /
@@ -608,7 +661,7 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             scopes=row["scopes"],
             expires_at=row.get("expires_at"),
             subject=row.get("subject"),
-            resource=row.get("resource"),
+            resource=resource,
         )
 
     # ------------------------------------------------------------------

@@ -46,7 +46,7 @@ class UserGroupMembersPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        """SELECT u.id, u.email, u.name, u.active,
+                        """SELECT u.id, u.email, u.name, u.active, u.kind,
                               m.source, m.added_at, m.added_by
                        FROM user_group_members m
                        JOIN users u ON u.id = m.user_id
@@ -68,6 +68,58 @@ class UserGroupMembersPgRepository:
             ).first()
         return row is not None
 
+    def move_all_members(self, from_group_id: str, to_group_id: str) -> int:
+        """Move every membership from one group to another, ``source`` intact.
+
+        The frozen DuckDB ladder's half of migration 0098's step 2. Keeping
+        ``source`` is what leaves the nightly sync owning the rows it owns
+        and an admin-added member admin-added. Idempotent on the target — a
+        user already in it is left alone. Returns rows moved.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO user_group_members "
+                    "(user_id, group_id, source, added_at, added_by) "
+                    "SELECT user_id, :tgt, source, added_at, added_by "
+                    "FROM user_group_members WHERE group_id = :src "
+                    "ON CONFLICT (user_id, group_id) DO NOTHING"
+                ),
+                {"tgt": to_group_id, "src": from_group_id},
+            )
+            res = conn.execute(
+                sa.text("DELETE FROM user_group_members WHERE group_id = :src"),
+                {"src": from_group_id},
+            )
+        return int(res.rowcount or 0)
+
+    def add_all_users(self, group_id: str, source: str, added_by: str) -> int:
+        """Put every existing user in ``group_id``. Returns rows written.
+
+        Only safe on a group that grants NOTHING. Its one caller
+        (``src.system_plugin_reconcile``) runs it immediately after moving
+        the seeded group's grants out, and only then — on a group that still
+        holds grants this hands every account those grants, which is a
+        widening rather than a backfill.
+        """
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    # Casts, because the same bind is a SELECT-list value AND
+                    # a comparison operand below: Postgres deduces `text` from
+                    # one and `character varying` from the other and refuses
+                    # with AmbiguousParameter.
+                    "INSERT INTO user_group_members (user_id, group_id, source, added_by) "
+                    "SELECT u.id, CAST(:g AS varchar), CAST(:s AS varchar), "
+                    "       CAST(:ab AS varchar) FROM users u "
+                    "WHERE NOT EXISTS ("
+                    "  SELECT 1 FROM user_group_members m "
+                    "  WHERE m.user_id = u.id AND m.group_id = CAST(:g AS varchar))"
+                ),
+                {"g": group_id, "s": source, "ab": added_by},
+            )
+        return int(res.rowcount or 0)
+
     def add_member(
         self,
         user_id: str,
@@ -75,6 +127,14 @@ class UserGroupMembersPgRepository:
         source: str,
         added_by: Optional[str] = None,
     ) -> None:
+        """Insert a membership row (mirrors the DuckDB sibling exactly).
+
+        Raises ``src.service_accounts.ServiceAccountAdminGroupForbidden``
+        when ``group_id`` is the system Admin group and ``user_id`` names a
+        ``kind='service'`` row (issue #1534) — see
+        :meth:`_refuse_if_service_account_targets_admin_group`.
+        """
+        self._refuse_if_service_account_targets_admin_group(user_id, group_id)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -85,6 +145,23 @@ class UserGroupMembersPgRepository:
                 ),
                 {"u": user_id, "g": group_id, "s": source, "b": added_by},
             )
+
+    def _refuse_if_service_account_targets_admin_group(self, user_id: str, group_id: str) -> None:
+        """Guard 2 (issue #1534) — see the DuckDB sibling's docstring for the
+        full rationale (one shared choke point inside ``add_member`` rather
+        than N call-site checks). Live on this backend: ``users.kind`` is a
+        real PG-only column, so this is where a service account actually
+        gets refused."""
+        from src.db import SYSTEM_ADMIN_GROUP
+        from src.service_accounts import ServiceAccountAdminGroupForbidden, is_service_account
+
+        with self._engine.connect() as conn:
+            group_row = conn.execute(sa.text("SELECT name FROM user_groups WHERE id = :g"), {"g": group_id}).first()
+            if not group_row or group_row[0] != SYSTEM_ADMIN_GROUP:
+                return
+            user_row = conn.execute(sa.text("SELECT * FROM users WHERE id = :u"), {"u": user_id}).mappings().first()
+        if user_row and is_service_account(dict(user_row)):
+            raise ServiceAccountAdminGroupForbidden(user_id)
 
     def remove_member(
         self,

@@ -262,10 +262,34 @@ class TestDataAppResourceType:
         assert slugs == ["my-app"]
 
 
-class TestAccessOverviewIncludesTables:
-    """v19+ — TABLE is unconditionally enabled (no env-gate)."""
+class TestAccessOverviewWithholdsTables:
+    """`table` is a registered type that the Access page does not OFFER.
 
-    def test_tables_section_present(self, seeded_app):
+    This class asserted the opposite until the effort's ticket 11 was
+    reopened and reversed on production evidence: the grant dialog offered
+    every table as knowledge, and a group's list ran page after page of
+    table rows inherited from Everyone, each labelled "reached through a
+    package" — the explanation had become the noise.
+
+    The reversal is narrow, and the two halves are worth keeping apart. The
+    TYPE is untouched: `ResourceType.TABLE` is still registered, table
+    grants still exist and are still read (`src/agent_scope_intersection.py`
+    unions raw grants with package tables when scoping an agent), and the
+    projection still works. Only `offered_on_access` is False, which is what
+    keeps it out of this endpoint's `resources` and therefore out of the
+    picker.
+
+    A table's audience is decided by the data package that carries it, so
+    a direct table grant grants an analyst nothing on its own
+    (`src/rbac.py::can_access_table` intersects the caller's packages with
+    the packages containing the table and never reads a table grant).
+
+    The positive case — that the page offers the other fifteen types and
+    that the endpoint still projects tables for callers that ask for them
+    another way — lives in `tests/test_access_page_does_not_offer_tables.py`.
+    """
+
+    def test_tables_are_not_offered(self, seeded_app):
         c = seeded_app["client"]
         resp = c.get(
             "/api/admin/access-overview",
@@ -273,10 +297,16 @@ class TestAccessOverviewIncludesTables:
         )
         assert resp.status_code == 200
         type_keys = {r["type_key"] for r in resp.json()["resources"]}
-        assert "table" in type_keys
+        assert "table" not in type_keys
         assert "marketplace_plugin" in type_keys  # regression — still there
 
-    def test_seeded_tables_appear_in_overview(self, seeded_app):
+    def test_a_registered_table_does_not_appear(self, seeded_app):
+        """Registering one must not put it back on the page.
+
+        The withholding is a property of the TYPE, not of whether any table
+        happens to exist — so the check is worth making with a row present
+        rather than on an empty registry, where it would pass either way.
+        """
         conn = get_system_db()
         try:
             TableRegistryRepository(conn).register(
@@ -294,9 +324,15 @@ class TestAccessOverviewIncludesTables:
             headers=_auth(seeded_app["admin_token"]),
         )
         assert resp.status_code == 200
-        tables_section = next(r for r in resp.json()["resources"] if r["type_key"] == "table")
-        all_resource_ids = {it["resource_id"] for block in tables_section["blocks"] for it in block["items"]}
-        assert "overview_test" in all_resource_ids
+        assert not [r for r in resp.json()["resources"] if r["type_key"] == "table"]
+
+    def test_the_type_itself_is_still_registered(self):
+        """The reversal took the table off the PAGE, not out of the model."""
+        from app.resource_types import RESOURCE_TYPES, ResourceType
+
+        spec = RESOURCE_TYPES[ResourceType.TABLE]
+        assert spec.offered_on_access is False
+        assert spec.list_blocks is not None   # still projectable
 
 
 class TestSlackChannelBlocks:
@@ -487,7 +523,7 @@ class TestCollectionResourceType:
 class TestCollectionInventoryProjection:
     """The admin /access page is where "what files exist on this instance, and
     whose are they" is answered. An admin sees every collection by god-mode,
-    including the private one-file artefacts a chat file-drop creates, so the
+    including the private one-file artifacts a chat file-drop creates, so the
     projection has to name the owner and the file count — and must not omit
     files."""
 
@@ -597,6 +633,169 @@ class TestCollectionInventoryProjection:
             "INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_empty', 'empty', 'Empty', 'u1')"
         )
         assert "col_empty" not in {b["id"] for b in _corpus_file_blocks()}
+
+    def test_a_large_collection_is_bounded_and_reports_truncation(self, system_conn):
+        """The regression this bound exists for: an instance with ~216k
+        files across ~390 collections made the unbounded projection a
+        37 MB payload that froze the admin's browser tab rendering it."""
+        from app.resource_types import _CORPUS_FILE_PREVIEW_LIMIT, _corpus_file_blocks
+        from src.repositories import corpus_files_repo
+
+        system_conn.execute(
+            "INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_big', 'big', 'Big', 'u1')"
+        )
+        repo = corpus_files_repo()
+        total = _CORPUS_FILE_PREVIEW_LIMIT + 5
+        for i in range(total):
+            repo.add(
+                corpus_id="col_big",
+                filename=f"f{i}.pdf",
+                sha256=str(i) * 8,
+                file_type="pdf",
+                size_bytes=10,
+                storage_path=f"/tmp/f{i}.pdf",
+            )
+        block = {b["id"]: b for b in _corpus_file_blocks()}["col_big"]
+        assert len(block["items"]) == _CORPUS_FILE_PREVIEW_LIMIT
+        assert block["items_total"] == total
+        assert block["items_truncated"] is True
+
+    def test_a_collection_within_the_cap_is_not_marked_truncated(self, system_conn):
+        from app.resource_types import _corpus_file_blocks
+        from src.repositories import corpus_files_repo
+
+        system_conn.execute(
+            "INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_small', 'small', 'Small', 'u1')"
+        )
+        corpus_files_repo().add(
+            corpus_id="col_small",
+            filename="one.pdf",
+            sha256="a" * 8,
+            file_type="pdf",
+            size_bytes=10,
+            storage_path="/tmp/one.pdf",
+        )
+        block = {b["id"]: b for b in _corpus_file_blocks()}["col_small"]
+        assert len(block["items"]) == 1
+        assert block["items_total"] == 1
+        assert block["items_truncated"] is False
+
+    def test_an_already_granted_file_stays_visible_past_the_preview_cap(self, system_conn):
+        """A group holding a per-file grant must stay resolvable on the
+        /admin/access 'By group' tab even when the file falls outside the
+        bounded preview — otherwise a real grant becomes invisible and
+        unrevokable through the admin UI."""
+        from app.resource_types import _CORPUS_FILE_PREVIEW_LIMIT, _corpus_file_blocks
+        from src.db import SYSTEM_EVERYONE_GROUP
+        from src.repositories import corpus_files_repo, resource_grants_repo
+
+        system_conn.execute(
+            "INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_grant', 'grant', 'Grant', 'u1')"
+        )
+        repo = corpus_files_repo()
+        total = _CORPUS_FILE_PREVIEW_LIMIT + 5
+        ids = [
+            repo.add(
+                corpus_id="col_grant",
+                filename=f"g{i}.pdf",
+                sha256=str(i) * 8,
+                file_type="pdf",
+                size_bytes=10,
+                storage_path=f"/tmp/g{i}.pdf",
+            )
+            for i in range(total)
+        ]
+        preview_ids = {f["id"] for f in repo.list_for_corpus("col_grant", limit=_CORPUS_FILE_PREVIEW_LIMIT)}
+        outside_id = next(fid for fid in ids if fid not in preview_ids)
+
+        group_id = system_conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_EVERYONE_GROUP]).fetchone()[
+            0
+        ]
+        resource_grants_repo().create(group_id=group_id, resource_type="corpus_file", resource_id=outside_id)
+
+        block = {b["id"]: b for b in _corpus_file_blocks()}["col_grant"]
+        item_ids = {i["resource_id"] for i in block["items"]}
+        assert outside_id in item_ids
+        assert len(block["items"]) == _CORPUS_FILE_PREVIEW_LIMIT + 1
+        assert block["items_total"] == total
+        assert block["items_truncated"] is True
+
+
+class TestCorpusFileSearch:
+    """The picker's bounded, on-demand counterpart to the (now capped)
+    ``_corpus_file_blocks`` projection above."""
+
+    def test_admin_can_search_by_filename(self, seeded_app, system_conn):
+        from src.repositories import corpus_files_repo
+
+        system_conn.execute("INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_s', 's', 'S', 'u1')")
+        corpus_files_repo().add(
+            corpus_id="col_s",
+            filename="quarterly-report.pdf",
+            sha256="a" * 8,
+            file_type="pdf",
+            size_bytes=10,
+            storage_path="/tmp/qr.pdf",
+        )
+        corpus_files_repo().add(
+            corpus_id="col_s",
+            filename="unrelated.csv",
+            sha256="b" * 8,
+            file_type="csv",
+            size_bytes=10,
+            storage_path="/tmp/u.csv",
+        )
+        r = seeded_app["client"].get(
+            "/api/admin/access/resources/corpus_file/search?q=report",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        assert r.status_code == 200
+        names = {i["name"] for i in r.json()}
+        assert names == {"quarterly-report.pdf"}
+
+    def test_non_admin_is_refused(self, seeded_app):
+        r = seeded_app["client"].get(
+            "/api/admin/access/resources/corpus_file/search?q=report",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+        )
+        assert r.status_code == 403
+
+    def test_limit_is_respected(self, seeded_app, system_conn):
+        from src.repositories import corpus_files_repo
+
+        system_conn.execute(
+            "INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_lim', 'lim', 'Lim', 'u1')"
+        )
+        repo = corpus_files_repo()
+        for i in range(5):
+            repo.add(
+                corpus_id="col_lim",
+                filename=f"doc-{i}.pdf",
+                sha256=str(i) * 8,
+                file_type="pdf",
+                size_bytes=10,
+                storage_path=f"/tmp/doc-{i}.pdf",
+            )
+        r = seeded_app["client"].get(
+            "/api/admin/access/resources/corpus_file/search?q=doc&limit=2",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        assert r.status_code == 200
+        assert len(r.json()) == 2
+
+    def test_a_query_under_two_chars_is_rejected(self, seeded_app):
+        r = seeded_app["client"].get(
+            "/api/admin/access/resources/corpus_file/search?q=a",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        assert r.status_code == 422
+
+    def test_an_unknown_resource_type_is_rejected(self, seeded_app):
+        r = seeded_app["client"].get(
+            "/api/admin/access/resources/not_a_real_type/search?q=xx",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        assert r.status_code == 400
 
 
 class TestMcpSourceResourceType:
