@@ -30,9 +30,13 @@
   which was harmless while it was dispatch-only but not once it fires on every
   cut: two overlapping runs each decide the "Latest" badge from the tags
   present in their own checkout, so an older run finishing second would take
-  the badge from a newer release. It now runs under one repository-wide group
-  (`cancel-in-progress: false` — a half-finished release must finish) and
-  re-fetches tags immediately before that comparison.
+  the badge from a newer release. The badge decision now re-fetches tags
+  immediately before comparing, so a run started earlier still sees a tag
+  published meanwhile. Its concurrency group is keyed per release rather than
+  workflow-wide: an Actions group holds one running and one pending run and a
+  new run REPLACES the pending one, so a single group would have let an
+  unrelated `pyproject.toml` push evict a queued release, which would then
+  never be tagged or published at all.
 
 ### Internal
 - **CLAUDE.md's dev setup installs the extras the test lanes need** —
