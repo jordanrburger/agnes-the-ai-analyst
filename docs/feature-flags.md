@@ -214,7 +214,6 @@ that shipped `mcp.allow_query_param_token` without a write path.
 | `data_apps` | `data_apps.enabled` | `AGNES_DATA_APPS_ENABLED` | `false` | no — apps_runner sidecar needs the `apps` Compose profile | New feature — off by default. |
 | `data_apps_allow_same_origin` | `data_apps.allow_same_origin` | `AGNES_DATA_APPS_ALLOW_SAME_ORIGIN` | `false` | no — deliberate security lock: a deployment decision, set in instance.yaml/env, not a live panel toggle | Serve hosted data apps on the MAIN origin (same origin as the Agnes `/api`) for ALL apps and callers. Off by default: a hosted app runs user-authored JS, and same-origin that JS shares the viewer's session and can read `/api` — no response header closes a same-origin read, so the supported isolation is `data_apps.subdomain_base` (per-app origins). Requests arriving on a data-app subdomain are always served regardless of this flag, and the in-chat preview works without it via its per-app `data-app-preview:<slug>` token. Turn on only when every app author is trusted with every viewer's session. See `docs/architecture.md#hosted-data-apps`. |
 | `library_show_unverified_trust` | `library.show_unverified_trust` | `AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST` | `true` | yes | 'Community' trust marker for unverified Store items in the Library, so every row states its provenance (Organization / Verified / Community) and none is left silently unlabelled. On by default: the whole trust vocabulary is gated to the paper theme, so upgrade parity for a default blue instance comes from that gate, not from this flag. Set `false` for the older reading, where an unverified item is marked by the ABSENCE of a marker. |
-| `experience` | `instance.experience` | `AGNES_INSTANCE_EXPERIENCE` | `redesign` | yes | Retired as a choice (Wave 0, 2026-08) — see the dedicated section below. `redesign` is the only valid value and the default; the old `classic` value (or any other unrecognised string) falls back to `redesign`. Changes only the DEFAULTS of the coupled knobs; any per-knob setting wins. |
 | `stack_auto_membership` | `features.stack_auto_membership` | `AGNES_STACK_AUTO_MEMBERSHIP` | `true` | yes | Stack membership mode. On (the default since Wave 0, 2026-08 — `experience` is always `redesign` now): auto-membership — every granted resource is in the caller's stack immediately; subscribe/unsubscribe only control the downloaded local copy, and `agnes pull` manifests list granted-but-unsubscribed tables as `server_only`. Off: the classic subscribe model — required plus subscribed grants — with the grant-downgrade subscription fan-out, exactly the pre-redesign behavior; still fully supported, and an explicit `false` always wins over the default. Flipping OFF after running ON: users lose visibility of granted-but-unsubscribed resources until they subscribe (no data loss — subscriptions are interpreted, never rewritten); flipping ON later only widens visibility. |
 | `mcp_query_param_token` | `mcp.allow_query_param_token` | `AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN` | `false` | yes | **Off by default since the #1656 audit follow-up** (was grandfathered on). Accepts the MCP bearer token as `?token=` on SSE GET for a header-incapable client; the token then appears in every request log when used (CWE-598). With it off, a `?token=`-only request is refused exactly like a missing credential (401 `no_token`). Turn on only for a documented client that genuinely cannot send the `Authorization` header — every connection snippet Agnes hands out is header-based already. Agnes's flag parser treats every unrecognized string as truthy (only `false`/`off`/`no`/`0` disable it), so verify the flag's `effective` value via `/admin/server-config` after any explicit change. |
 | `kai_broker_mcp_enabled` | `kai.broker_mcp_enabled` | `KAI_BROKER_MCP_ENABLED` | `false` | no | Lets the embedded kai-agent turn engine's sandbox reach this instance's own MCP server, by issuing the `kai_mcp` ticket scope alongside `llm`. Off by default: the engine registers no host MCP server and runs on its built-in tools only. On, the agent gets the CALLER's tool surface — resolved through a short-lived `mcp-oauth` access token minted for that user, so it follows their stack and grants and never inherits an admin's catalog. Not admin-editable: it is only meaningful on an instance that embeds the engine at all, which is gated on the `KAI_HOST_JWT_SECRET` deployment secret — a dependency the settings panel cannot satisfy. |
@@ -260,19 +259,18 @@ experience-coupled knob between a `classic` and a `redesign` world (spec
 (2026-08, `docs/superpowers/specs/2026-08-13-grounded-analyst-workspace-design.md`)
 retired the `classic` side of that choice — the classic experience (topnav
 chrome, pre-redesign pages, legacy chat) no longer exists, so there is
-nothing left for the preset to switch between:
+nothing left for the preset to switch between.
 
-| | |
-|---|---|
-| Config key | `instance.experience` |
-| Values | `redesign` (the only valid value, and the default) |
-| Env | `AGNES_INSTANCE_EXPERIENCE` |
+It is therefore no longer a switch: the registry entry, the
+`/admin/server-config` field and the flag-inventory row were all removed, and
+`get_experience()` returns `redesign` unconditionally. A leftover
+`instance.experience` key or `AGNES_INSTANCE_EXPERIENCE` env var is ignored
+with a one-time startup warning, so an older `instance.yaml` still boots.
 
-The old `classic` value (or any other unrecognised string) falls back to
-`redesign` with a startup warning; the key is kept only so an older
-`instance.yaml` still boots. `redesign` still defaults `instance.theme` to
-`paper` and `features.stack_auto_membership` to `true` — any per-knob
-env/yaml setting still wins, and per-knob precedence is unchanged
+The preset survives only as the source of two DEFAULTS: it defaults
+`instance.theme` to `paper` and `features.stack_auto_membership` to `true` —
+any per-knob env/yaml setting still wins, and per-knob precedence is
+unchanged
 (`env(knob) > yaml(knob) > preset-implied default > built-in default`).
 `instance.ui_layout` is no longer part of the coupling: the rail chrome is
 now the only chrome, hard-wired independently of this preset (a configured
@@ -281,5 +279,4 @@ startup warning; see `docs/CONFIGURATION.md`). Deliberately NOT coupled:
 `store.verification_enabled` (a governance opt-in — it needs a reviewer, not
 a theme) and `library.show_unverified_trust` (the trust vocabulary is
 already gated to the paper theme itself). The `/admin/server-config` flag
-inventory leads with the preset's resolved value and labels preset-sourced
-flag defaults with a `preset` badge.
+inventory labels preset-sourced flag defaults with a `preset` badge.

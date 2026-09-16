@@ -282,13 +282,6 @@ _KNOB_CATALOGUE: list[dict[str, Any]] = [
         "default": "",
     },
     {
-        "key": "instance_admin_email",
-        "resolver": "get_instance_admin_email",
-        "env_var": "AGNES_INSTANCE_ADMIN_EMAIL",
-        "yaml_path": "instance.admin_email",
-        "default": "",
-    },
-    {
         "key": "infra_repo_url",
         "resolver": "get_infra_repo_url",
         "env_var": "AGNES_INFRA_REPO_URL",
@@ -301,14 +294,6 @@ _KNOB_CATALOGUE: list[dict[str, Any]] = [
         "env_var": None,
         "yaml_path": "instance.sync_interval",
         "default": "1 hour",
-    },
-    # Connector pre-provisioning
-    {
-        "key": "atlassian_base_url",
-        "resolver": "get_atlassian_base_url",
-        "env_var": "AGNES_ATLASSIAN_BASE_URL",
-        "yaml_path": "instance.atlassian.base_url",
-        "default": "",
     },
     # Data source, auth & structural
     {

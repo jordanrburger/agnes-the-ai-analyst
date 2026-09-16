@@ -1,8 +1,9 @@
 """D1: `config.loader`'s "required fields" check no longer blocks boot.
 
-Pre-D1, `_validate_config` raised `ValueError` when `instance.name`,
-`auth.allowed_domain`, `server.host`, `server.hostname` or
-`auth.webapp_secret_key` were missing/empty. That was fiction: a
+Pre-D1, `_validate_config` raised `ValueError` when `instance.name` or
+`auth.allowed_domain` was missing/empty (`server.host`, `server.hostname` and
+`auth.webapp_secret_key` were on that list too, until they were dropped for
+having no reader at all). That was fiction: a
 provisioning-created VM ships no static `config/instance.yaml` at all (the
 loader raises `FileNotFoundError` before `_validate_config` ever runs), and
 even a static file that IS present but fails the check is caught by
@@ -26,8 +27,7 @@ class TestValidateConfigWarnsInsteadOfRaising:
         _validate_config(
             {
                 "instance": {"name": ""},
-                "auth": {"allowed_domain": "", "webapp_secret_key": ""},
-                "server": {"host": "", "hostname": ""},
+                "auth": {"allowed_domain": ""},
             }
         )
 
@@ -38,17 +38,13 @@ class TestValidateConfigWarnsInsteadOfRaising:
         for path in (
             "instance.name",
             "auth.allowed_domain",
-            "server.host",
-            "server.hostname",
-            "auth.webapp_secret_key",
         ):
             assert path in messages, f"expected {path!r} named in the warning, got: {messages!r}"
 
     def test_fully_populated_config_logs_no_warning(self, caplog):
         complete = {
             "instance": {"name": "Acme"},
-            "auth": {"allowed_domain": "acme.com", "webapp_secret_key": "secret"},
-            "server": {"host": "10.0.0.1", "hostname": "acme.example.com"},
+            "auth": {"allowed_domain": "acme.com"},
         }
         with caplog.at_level(logging.WARNING, logger="config.loader"):
             _validate_config(complete)

@@ -97,13 +97,14 @@ def _tf_allowlists(field: str) -> list[set[str]]:
 
 
 def test_tf_experience_allowlist_matches_the_app():
-    """A preset value added to the app but not to `variables.tf` would be
-    rejected at plan time on every instance that tried to adopt it; one
-    removed from the app but left here would apply cleanly and then silently
-    fall back to `classic`. Neither surface can move alone — and both
-    validation blocks must carry the identical set."""
-    from app.switches import get_switch
+    """`instance.experience` stopped being a switch once `redesign` became its
+    only legal value (see `tests/test_experience_preset.py`), but the module
+    still accepts the field so an older tfvars keeps planning. A value offered
+    here that the app does NOT honor would apply cleanly and then be ignored
+    with a startup warning nobody reads, so both validation blocks must carry
+    exactly the one value `get_experience()` can return."""
+    from app.instance_config import get_experience
 
-    app_allowed = set(get_switch("experience").options)
+    assert get_experience() == "redesign"
     for allowed in _tf_allowlists("experience"):
-        assert allowed - {""} == app_allowed
+        assert allowed - {""} == {"redesign"}

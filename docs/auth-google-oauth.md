@@ -17,15 +17,14 @@ The Google OAuth provider (`app/auth/providers/google.py`) reads `GOOGLE_CLIENT_
 
 ## `instance.yaml` requirements that affect auth
 
-`config/loader.py:_validate_config` requires:
+`config/loader.py:_validate_config` warns about:
 
 - `instance.name`
 - `auth.allowed_domain` (CSV — e.g. `"example.com, partner.org"`; empty allows any verified Google account)
-- `auth.webapp_secret_key` (typically `"${SESSION_SECRET}"`)
-- `server.host`
-- `server.hostname`
 
-If any are missing, `app/instance_config.py` catches the `ValueError`, logs `Could not load instance.yaml: ... Using defaults`, and the app keeps running with **empty** instance config. That means `get_allowed_domains()` returns `[]` and **every verified Google account is allowed**. Always grep your runtime log for `Could not load instance.yaml` after a config change — silent fallback is by design (resilience over strictness) but easy to miss.
+The client id and secret are env-only (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`); there are no YAML keys for them, nor for the session and JWT signing secrets (`SESSION_SECRET` / `JWT_SECRET_KEY`).
+
+If a field is missing the loader logs a warning and the app keeps running with **empty** instance config. That means `get_allowed_domains()` returns `[]` and **every verified Google account is allowed**. Always grep your runtime log for `Could not load instance.yaml` after a config change — silent fallback is by design (resilience over strictness) but easy to miss.
 
 ## OAuth client setup (Google Cloud Console)
 

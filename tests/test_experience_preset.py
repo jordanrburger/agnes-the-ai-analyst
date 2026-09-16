@@ -139,27 +139,21 @@ class TestStackAutoMembershipFlag:
 # ---------------------------------------------------------------------------
 
 
-def test_the_preset_itself_resolves_its_panel_default(monkeypatch):
-    """The panel-rendered default for `instance.experience` must track the
-    CURRENT resolved preset, not a hardcoded literal — whether that value is
-    reached via an explicit env override or (now that `redesign` is the only
-    option) via the plain default.
+def test_the_preset_is_no_longer_an_operator_switch():
+    """`instance.experience` is not offered anywhere any more: no switch
+    registry entry, no `/admin/server-config` field, no flag-inventory row.
 
-    `collectSection` posts every rendered leaf, so whatever the panel shows
-    for an UNSET key is what a routine "Save section" persists. A static
-    literal here would silently rewrite `instance.experience` to a value the
-    runtime doesn't actually use (Devin Review on #1199).
+    It used to be all three, and the panel had to resolve its default at
+    request time so a routine "Save section" could not persist a value the
+    runtime ignored (Devin Review on #1199). A knob with exactly one legal
+    value cannot have that bug — or any other — so it stopped being a knob;
+    the resolver below is all that is left.
     """
     import app.instance_config as ic
     from app.api.admin import _known_fields_resolved
 
-    monkeypatch.setenv("AGNES_INSTANCE_EXPERIENCE", "redesign")
-    ic.reset_cache()
-    assert _known_fields_resolved()["instance"]["experience"]["default"] == "redesign"
-
-    monkeypatch.delenv("AGNES_INSTANCE_EXPERIENCE", raising=False)
-    ic.reset_cache()
-    assert _known_fields_resolved()["instance"]["experience"]["default"] == "redesign"
+    assert "experience" not in {f.name for f in ic.FEATURE_FLAGS}
+    assert "experience" not in _known_fields_resolved()["instance"]
 
 
 # `test_every_preset_coupled_knob_in_the_registry_is_resolved` removed: it

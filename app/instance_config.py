@@ -646,10 +646,6 @@ def get_gws_oauth_credentials() -> dict:
 
     - ``AGNES_GWS_CLIENT_ID`` env > ``instance.gws.client_id`` YAML > None
     - ``AGNES_GWS_CLIENT_SECRET`` env > ``instance.gws.client_secret`` YAML > None
-    - ``AGNES_GWS_OAUTHLIB_INSECURE_TRANSPORT`` env > ``instance.gws.oauthlib_insecure_transport`` YAML > "1"
-      (kept as "1" by default because the gws CLI binds an HTTP loopback
-       on 127.0.0.1:8080 for the OAuth redirect, and Google's oauthlib
-       refuses non-HTTPS redirects without this flag).
 
     Both id and secret must be set for the configured branch to engage;
     a half-configured instance falls back to manual setup with a warning.
@@ -672,9 +668,6 @@ def get_gws_oauth_credentials() -> dict:
         or _ds_secret("AGNES_GWS_CLIENT_SECRET")
         or get_value("instance", "gws", "client_secret", default="")
     )
-    insecure = os.environ.get("AGNES_GWS_OAUTHLIB_INSECURE_TRANSPORT") or get_value(
-        "instance", "gws", "oauthlib_insecure_transport", default="1"
-    )
     project_id = os.environ.get("AGNES_GWS_PROJECT_ID") or get_value("instance", "gws", "project_id", default="")
     cid = (cid or "").strip()
     secret = (secret or "").strip()
@@ -691,7 +684,6 @@ def get_gws_oauth_credentials() -> dict:
         "client_id": cid,
         "client_secret": secret,
         "project_id": project_id,
-        "oauthlib_insecure_transport": str(insecure).strip() or "1",
         "configured": bool(cid and secret),
     }
 
@@ -699,34 +691,24 @@ def get_gws_oauth_credentials() -> dict:
 def get_experience() -> str:
     """One-line adoption preset (spec 2026-08-07-default-chrome-ux-parity).
 
-    Retired as a choice in Wave 0 (2026-08, spec
-    2026-08-13-grounded-analyst-workspace-design): ``redesign`` is the only
-    option and the default. The old ``classic`` value — or any other
-    unrecognised value — resolves to ``redesign`` via the ``experience``
-    switch's ``on_invalid="default"``, so an older instance.yaml with
-    ``experience: classic`` still boots without error; it no longer changes
-    any behavior.
+    Always ``"redesign"``. Retired as a choice in Wave 0 (2026-08, spec
+    2026-08-13-grounded-analyst-workspace-design), and the switch-registry
+    entry this used to resolve through was dropped once the value became
+    fixed — an operator switch nobody can move is not a switch. So this now
+    mirrors :func:`get_ui_layout`: a configured
+    ``AGNES_INSTANCE_EXPERIENCE`` / ``instance.experience`` (including the
+    old ``classic``) is ignored, warned about once, and an older
+    instance.yaml still boots unchanged.
 
-    Still changes only the DEFAULTS the remaining experience-coupled knobs
-    fall back to (theme, stack membership mode); any per-knob env/yaml
-    setting still wins, and each knob's own resolution order is unchanged.
-    Chrome layout is no longer part of the coupling — :func:`get_ui_layout`
-    hard-wires the rail chrome unconditionally, independent of this preset.
-
-    Resolution: ``AGNES_INSTANCE_EXPERIENCE`` env > ``instance.experience``
-    in instance.yaml > ``"redesign"`` — delegated to the ``experience`` entry
-    in :data:`app.switches.SWITCHES` (kind ``select``,
-    ``on_invalid="default"``), so the preset rides the same registry every
-    operator switch is derived from instead of a hand-rolled lookup pair.
+    Still supplies the DEFAULTS the remaining experience-coupled knobs fall
+    back to (theme, stack membership mode); any per-knob env/yaml setting
+    still wins, and each knob's own resolution order is unchanged. Chrome
+    layout is not among them — :func:`get_ui_layout` hard-wires the rail
+    chrome unconditionally, independent of this preset.
     """
-    from app.switches import switch_value
-
-    # Warn on a retired value, the same way :func:`get_ui_layout` does. The
-    # switch's own `on_invalid="default"` resolves `classic` silently — which
-    # is right for BOOTING (an old instance.yaml must not fail) but wrong for
-    # telling the operator, who otherwise gets no signal anywhere that the
-    # line in their config stopped meaning anything. Read raw rather than
-    # through the switch, since the switch has already normalised it away.
+    # Warn on a retired value, the same way :func:`get_ui_layout` does: the
+    # operator otherwise gets no signal anywhere that the line in their
+    # config stopped meaning anything.
     raw = os.environ.get("AGNES_INSTANCE_EXPERIENCE") or get_value("instance", "experience")
     if isinstance(raw, str) and raw.strip() and raw.strip().lower() != "redesign":
         _warn_once(
@@ -734,7 +716,7 @@ def get_experience() -> str:
             f"instance.experience={raw!r} is retired; the redesign experience is always on",
         )
 
-    return switch_value("experience")
+    return "redesign"
 
 
 #: Feature flags whose DEFAULT follows the ``instance.experience`` preset.
@@ -1529,23 +1511,6 @@ def get_workspace_launcher_word() -> str:
     return launcher_word(get_workspace_dir_name())
 
 
-def get_instance_admin_email() -> str:
-    """Operator-facing contact address shown in user-side prompts that
-    suggest the user reach out to their Agnes admin (e.g. the /home GWS
-    connector tile renders an "Email admin" mailto button when no shared
-    OAuth app is provisioned). Empty string when unset — the template
-    branches on the value being truthy, so an empty value hides the
-    button rather than rendering a broken `mailto:` link.
-
-    Resolution: ``AGNES_INSTANCE_ADMIN_EMAIL`` env > ``instance.admin_email`` YAML > "".
-    Mirrors :func:`get_home_route` shape so Terraform overrides work.
-    """
-    raw = os.environ.get("AGNES_INSTANCE_ADMIN_EMAIL")
-    if raw is None:
-        raw = get_value("instance", "admin_email", default="")
-    return (raw or "").strip()
-
-
 def get_infra_repo_url() -> str:
     """Optional URL of the infrastructure/provisioning repository for this
     instance (e.g. the Terraform repo that deployed the VM). Used by the
@@ -1557,40 +1522,13 @@ def get_infra_repo_url() -> str:
     repo without hardcoding anything in shipped content.
 
     Resolution: ``AGNES_INFRA_REPO_URL`` env > ``instance.infra_repo_url``
-    YAML > ``""`` (unset). Mirrors :func:`get_instance_admin_email` shape.
+    YAML > ``""`` (unset). Mirrors :func:`get_home_route` shape so Terraform
+    overrides work.
     """
     raw = os.environ.get("AGNES_INFRA_REPO_URL")
     if raw is None:
         raw = get_value("instance", "infra_repo_url", default="")
     return (raw or "").strip()
-
-
-def get_atlassian_base_url() -> str:
-    """Operator-provisioned Atlassian Cloud site URL — baked into the
-    Atlassian connector prompt so end users don't have to guess /
-    paste their org's `https://<myorg>.atlassian.net`.
-
-    When set, the connector prompt's "ask me for the site URL" step
-    is replaced by a literal value the helper script substitutes
-    directly. When unset (empty string), the prompt falls back to
-    asking the user — same flow as today.
-
-    Normalized: trailing slashes and a trailing ``/wiki`` are stripped
-    so the value is always the bare site root. Matches the
-    normalization the per-user helper script already does at storage
-    time (see atlassian_prompt step 4 guard 2).
-
-    Resolution: ``AGNES_ATLASSIAN_BASE_URL`` env > ``instance.atlassian.base_url`` YAML > "".
-    Mirrors :func:`get_instance_admin_email` so Terraform overrides
-    work the same way.
-    """
-    raw = os.environ.get("AGNES_ATLASSIAN_BASE_URL")
-    if raw is None:
-        raw = get_value("instance", "atlassian", "base_url", default="")
-    value = (raw or "").strip().rstrip("/")
-    if value.endswith("/wiki"):
-        value = value[: -len("/wiki")]
-    return value
 
 
 def get_sync_interval() -> str:
@@ -1611,10 +1549,6 @@ def get_allowed_domains() -> list:
     if domain:
         return [d.strip().lower() for d in domain.split(",") if d.strip()]
     return []
-
-
-def get_datasets() -> dict:
-    return get_value("datasets", default={})
 
 
 def get_theme() -> dict:

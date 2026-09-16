@@ -214,7 +214,9 @@ def test_keboola_registry_entries_present(seeded_app):
     r = c.get("/api/admin/server-config", headers=_auth(token))
     fields = r.json()["known_fields"]["data_source"]["keboola"]["fields"]
     assert "stack_url" in fields
-    assert "project_id" in fields
+    # `project_id` was removed: nothing read `data_source.keboola.project_id`
+    # (the login trust boundary is `auth.keboola.project_id`, a different key).
+    assert "project_id" not in fields
 
 
 def test_ai_base_url_populated(seeded_app):

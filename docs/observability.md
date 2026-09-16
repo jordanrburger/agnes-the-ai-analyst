@@ -393,7 +393,9 @@ measurable and controllable rather than assumed:
   ```
 
 - **`audit.sampling`** (`config/instance.yaml.example`) + `src/audit_helpers
-  .should_sample(action)` — an opt-in, per-action sampling ratio. Nothing is
+  .should_sample(action)` — an opt-in, per-action sampling ratio. **Not wired
+  yet:** the helper is implemented and unit-tested, but no audit write calls
+  it, so configuring `audit.sampling` changes nothing today. Nothing is
   sampled by default; an operator who sees one action dominating the report
   above can configure e.g. `audit.sampling: {chat.tool_call: 0.1}` to keep 1
   in 10 rows for that action only. Sampling is **deterministic** (a
