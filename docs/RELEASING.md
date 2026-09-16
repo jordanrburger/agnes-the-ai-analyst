@@ -92,7 +92,13 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   monitor's autofix (Claude Code desktop's CI popover, or `ccd_pr set_monitor`
   with `auto_fix` + `address_comments`) so the session is woken on CI failures,
   merge conflicts and review comments, and arm auto-merge. The only manual step
-  left is addressing what the review finds.
+  left is addressing what the review finds. Exception: on a PR that already
+  carries an approval from an earlier head (back to draft and out again, or
+  commits pushed after the bridge approved), arm auto-merge only once Devin's
+  status is on the current head — approvals survive a push here
+  (`dismiss_stale_reviews_on_push: false`) and the bridge withdraws one only on
+  a later verdict that lists issues, so arming early can queue an unreviewed
+  head.
 - **Queue a ready PR** with `gh pr merge <N> --merge --auto`
   or "Merge when ready" in the UI (GitHub deletes the head branch after the queue merges it (repo setting *Automatically delete head branches*).) The queue creates a temporary branch with
   `main` + the queued PRs, `ci.yml` runs on that `merge_group` event, and the

@@ -65,7 +65,13 @@ that lists issues. What follows from that, for an agent or a person:
   `pulls/<N>/reviews` yourself, since Devin posts as a review and not always as
   a check. *Auto-merge* (next bullet) hands the PR to the queue once the gates
   are satisfied. The sequence is: ready → Devin review → findings addressed →
-  clean verdict approves → queue.
+  clean verdict approves → queue. On a PR that already carries an approval from
+  an earlier head — it went back to draft, or took commits after the bridge
+  approved it — arm auto-merge only once Devin's status is on the current head:
+  the ruleset does not dismiss an approval on push
+  (`dismiss_stale_reviews_on_push: false`) and the bridge withdraws one only
+  when a later verdict lists issues, so an early arm can queue a head Devin
+  never saw.
 - **To land a ready PR, queue it:** `gh pr merge <N> --merge --auto` (or "Merge when ready" in the UI). The queue builds `main`
   plus your PR plus whatever else is queued, runs the required checks on that
   merged result once (`ci.yml` runs on `merge_group`), and merges. The merge
