@@ -30,3 +30,14 @@
   the drill-through can page. `flag` selects the rows behind one audit check
   or `any` for the union, computed from the same conditions the audit counts
   with, so a card and the table it opens cannot disagree.
+
+### Changed
+
+- **The `days` window on `/api/admin/session-analysis/*` is now aligned to
+  the UTC day.** Each route previously evaluated `now()` at its own instant,
+  so the four requests the page fires together could land microseconds apart
+  and a conversation sitting exactly on the boundary could be inside one
+  response and outside another. Truncating to midnight makes every request in
+  the same day compute the same instant, and lines the window up with the
+  daily trend's buckets — the earliest bar is now a whole day rather than a
+  partial one that shrinks as the day goes on.

@@ -575,3 +575,62 @@ def test_flags_agree_with_the_filter_that_selected_the_row(pg_engine, monkeypatc
         assert rows, f"{check} selected nothing"
         for r in rows:
             assert check in r["flags"], f"{r['thread_id']} fetched by {check} but does not report it"
+
+
+def test_a_single_opposing_signal_is_a_contradiction_either_way(pg_engine, monkeypatch):
+    """The two branches must be symmetric.
+
+    The failed branch used to require positive sentiment AND high
+    satisfaction together, while the succeeded branch accepted either. So a
+    failed conversation the same extraction scored 5/5 — the single
+    strongest disagreement a row can carry — was counted as consistent.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("failed_but_delighted", task_succeeded=False,
+                     user_sentiment="neutral", estimated_satisfaction=5))
+    repo.upsert(_row("failed_but_positive", task_succeeded=False,
+                     user_sentiment="positive", estimated_satisfaction=3))
+    repo.upsert(_row("succeeded_but_unhappy", task_succeeded=True,
+                     user_sentiment="neutral", estimated_satisfaction=1))
+    repo.upsert(_row("succeeded_but_angry", task_succeeded=True,
+                     user_sentiment="frustrated", estimated_satisfaction=3))
+    # Consistent rows, one of each verdict, must stay out of the count.
+    repo.upsert(_row("fine", task_succeeded=True, user_sentiment="positive", estimated_satisfaction=5))
+    repo.upsert(_row("fairly_failed", task_succeeded=False, user_sentiment="frustrated",
+                     estimated_satisfaction=1))
+
+    assert repo.audit(since=None, source=None)["contradictions"] == 4
+    flagged = {
+        r["thread_id"]
+        for r in repo.list_facets(
+            source=None, category=None, succeeded=None, limit=50, offset=0, flag="contradiction"
+        )
+    }
+    assert flagged == {
+        "failed_but_delighted", "failed_but_positive",
+        "succeeded_but_unhappy", "succeeded_but_angry",
+    }
+
+
+def test_null_and_blank_categories_are_one_overview_row(pg_engine, monkeypatch):
+    """Both render as `unclassified`, so both must be ONE group.
+
+    Left separate they produced two identically-labelled rows that each
+    drilled through to their union — so a row saying "2" opened a list of 5,
+    and the operator had no way to tell which row they were even looking at.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("n1", task_category=None))
+    repo.upsert(_row("n2", task_category=None))
+    repo.upsert(_row("b1", task_category=""))
+    repo.upsert(_row("b2", task_category="   "))
+    repo.upsert(_row("real", task_category="sql-authoring"))
+
+    cats = repo.summary(None, None)["by_category"]
+    unclassified = [c for c in cats if not c["task_category"]]
+    assert len(unclassified) == 1, f"expected one unclassified row, got {unclassified}"
+    assert unclassified[0]["total"] == 4
+
+    # And the row's count is the length of the list it opens.
+    n = repo.count_facets(source=None, category=repo.UNCLASSIFIED, succeeded=None)
+    assert n == unclassified[0]["total"] == 4

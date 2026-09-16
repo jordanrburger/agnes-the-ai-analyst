@@ -399,3 +399,20 @@ def test_run_now_reports_an_unconfigured_llm_instead_of_500ing(seeded_app, monke
     assert body["started"] == []
     reasons = [s.get("reason", "") for s in body["detail"]]
     assert any("LLM not configured" in r for r in reasons), body
+
+
+def test_the_window_is_the_same_instant_for_every_route_in_a_request_cycle():
+    """The page fires summary, audit, facets and tools together.
+
+    Sharing the arithmetic is not enough to make them agree: each call
+    evaluates `now()` at its own instant, so a conversation sitting exactly
+    on the boundary could be inside one response and outside another — the
+    audit disagreeing with the aggregate beside it about a single row.
+    Truncating to the UTC day makes repeated calls return one instant.
+    """
+    from app.api.admin_session_analysis import _since
+
+    assert _since(30) == _since(30)
+    a, b = _since(7), _since(30)
+    assert a.hour == a.minute == a.second == a.microsecond == 0
+    assert (a - b).days == 23

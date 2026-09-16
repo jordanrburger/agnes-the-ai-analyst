@@ -48,13 +48,23 @@ _EST_OUTPUT_TOKENS = 400
 
 
 def _since(days: int) -> datetime:
-    """The start of a `days`-wide window.
+    """The start of a `days`-wide window, aligned to the UTC day boundary.
 
-    Factored out because four routes take a `days` parameter and the page
-    draws them together: two of them computing the window a day apart would
-    show an audit that disagrees with the aggregate it sits beside.
+    Four routes take a `days` parameter and the page draws them together, so
+    they have to agree on the window. Sharing the arithmetic is not enough to
+    get that: each request evaluates `now()` at its own instant, so parallel
+    calls landed microseconds apart and a conversation sitting exactly on the
+    boundary could be inside one response and outside another — the audit
+    quietly disagreeing with the aggregate beside it about a row.
+
+    Truncating to midnight makes every request in the same UTC day compute
+    the SAME instant, so the guarantee is real rather than approximate. It
+    also lines the window up with `daily_trend`'s buckets, which group by
+    day: the earliest bar is now a whole day rather than a partial one that
+    shrinks as the day goes on.
     """
-    return datetime.now(UTC) - timedelta(days=days)
+    start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start_of_today - timedelta(days=days)
 
 
 def _resolved_model(cfg: dict | None) -> str:

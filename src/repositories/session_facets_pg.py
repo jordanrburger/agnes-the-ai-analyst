@@ -197,10 +197,17 @@ class SessionFacetsPgRepository:
             )
         )
 
+        # NULL and an empty string are the same thing to a reader — both
+        # render as one `unclassified` row — so they must be ONE group. Left
+        # separate, they produced two identically-labelled rows that each
+        # drilled through to their union, so neither row's count matched the
+        # list it opened.
+        category_key = sa.func.nullif(sa.func.trim(sa.func.coalesce(table.c.task_category, "")), "")
+
         by_category_stmt = (
             _filtered(
                 sa.select(
-                    table.c.task_category,
+                    category_key.label("task_category"),
                     sa.func.count().label("total"),
                     succeeded_sum.label("succeeded"),
                     # Volume, spend and breakage per category, so the page can
@@ -218,7 +225,7 @@ class SessionFacetsPgRepository:
                     sa.func.coalesce(sa.func.sum(table.c.tool_error_count), 0).label("tool_errors"),
                 )
             )
-            .group_by(table.c.task_category)
+            .group_by(category_key)
             .order_by(sa.desc(sa.func.count()))
         )
 
@@ -369,10 +376,18 @@ class SessionFacetsPgRepository:
                             table.c.estimated_satisfaction <= self.DISSATISFIED_AT_OR_BELOW,
                         ),
                     ),
+                    # Symmetric with the branch above: EITHER opposing signal
+                    # is a contradiction, not both together. Requiring both
+                    # here meant a failed conversation the extraction scored
+                    # 5/5 went uncounted unless it also read as positive —
+                    # the single strongest disagreement a row can carry,
+                    # silently dropped from the count and the drill-through.
                     sa.and_(
                         table.c.task_succeeded.is_(False),
-                        table.c.user_sentiment == "positive",
-                        table.c.estimated_satisfaction >= self.SATISFIED_AT_OR_ABOVE,
+                        sa.or_(
+                            table.c.user_sentiment == "positive",
+                            table.c.estimated_satisfaction >= self.SATISFIED_AT_OR_ABOVE,
+                        ),
                     ),
                 ),
             ),

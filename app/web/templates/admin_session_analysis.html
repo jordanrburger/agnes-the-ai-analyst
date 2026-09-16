@@ -750,25 +750,35 @@
     await loadFlagged();
   }
 
+  // Its OWN generation, not `auditGen`. Previous/Next call this directly, so
+  // every page request made between two audit loads shared one stamp and the
+  // check could not order them: click Next then Previous quickly and the
+  // slower Next could repaint page two while the pager read page one.
+  let flagGen = 0;
+
   async function loadFlagged() {
-    const gen = auditGen;
+    const gen = ++flagGen;
+    // Read the offset this request is FOR, so the pager labels the rows it
+    // actually rendered rather than whatever the shared state says by the
+    // time the response lands.
+    const offset = auditState.offset;
     const fp = new URLSearchParams({
       flag: auditState.flag, days: state.days,
-      limit: String(auditState.limit), offset: String(auditState.offset),
+      limit: String(auditState.limit), offset: String(offset),
     });
     if (state.source) fp.set('source', state.source);
     const fr = await fetch('/api/admin/session-analysis/facets?' + fp);
-    if (!fr.ok || gen !== auditGen) return;
+    if (!fr.ok || gen !== flagGen) return;
     const d = await fr.json();
-    if (gen !== auditGen) return;
+    if (gen !== flagGen) return;
     auditState.total = d.total || 0;
     renderFlagged(d.rows || []);
-    const from = auditState.total ? auditState.offset + 1 : 0;
-    const to = Math.min(auditState.offset + (d.rows || []).length, auditState.total);
+    const from = auditState.total ? offset + 1 : 0;
+    const to = Math.min(offset + (d.rows || []).length, auditState.total);
     const label = auditState.flag === 'any' ? 'flagged' : auditState.flag.replace(/_/g, ' ');
     $('sa-flag-note').textContent = auditState.total
       ? `${from}–${to} of ${auditState.total.toLocaleString()} ${label}` : '';
-    $('sa-flag-prev').disabled = auditState.offset <= 0;
+    $('sa-flag-prev').disabled = offset <= 0;
     $('sa-flag-next').disabled = to >= auditState.total;
   }
 
