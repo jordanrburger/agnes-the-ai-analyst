@@ -643,6 +643,144 @@ def sandbox_can_reach_directly(host: str) -> bool:
     return ip.is_private or ip.is_loopback or ip.is_link_local
 
 
+def resolved_host_scope(host: str, *, timeout: float = 2.0) -> str:
+    """``"private"`` / ``"public"`` / ``"unknown"`` — what DNS says about ``host``.
+
+    The companion to :func:`sandbox_can_reach_directly`, for the one caller
+    that needs POSITIVE evidence rather than a conservative guess. That
+    function is deliberately lexical (a dotless name, the Docker host alias,
+    a private IP literal) and deliberately errs toward "not reachable" —
+    correct where being wrong is fail-safe, i.e. deciding what goes in a
+    sandbox's ``NO_PROXY``. It is the wrong basis for a boot REFUSAL: Docker's
+    embedded DNS resolves network aliases, and an alias may contain dots, so
+    an operator who attaches Agnes to the sandbox network as ``agnes.internal``
+    has a working topology that the lexical rule reads as public (Devin Review
+    on #2418).
+
+    Resolution is the real answer, and the private/public split is a good
+    proxy for the question: Docker's embedded DNS answers a container name or
+    alias with that container's address on the bridge, always private, while
+    a deployment's public hostname answers with a public address.
+
+    Never raises and never blocks the boot for long: a lookup that fails, is
+    hijacked into something unparseable, or outruns ``timeout`` is
+    ``"unknown"`` — which callers must treat as "cannot tell", never as
+    grounds to refuse.
+    """
+    import socket
+    import threading
+
+    host = (host or "").strip().strip("[]")
+    if not host:
+        return "unknown"
+
+    # getaddrinfo takes no timeout of its own and a black-holing resolver can
+    # sit for tens of seconds, so it runs off-thread behind a deadline rather
+    # than stalling the lifespan (the sibling sidecar probe caps itself the
+    # same way, for the same reason).
+    #
+    # A bare DAEMON thread, not a ThreadPoolExecutor: neither can interrupt a
+    # running getaddrinfo, but an executor's workers are joined by
+    # `concurrent.futures.thread._python_exit` at interpreter shutdown — so a
+    # query that is accepted and never answered would let the boot continue
+    # and then hold the process open past its stop grace period on the next
+    # rolling deploy, turning a bounded boot check into an unbounded shutdown
+    # one. A daemon thread is abandoned at exit, which is what "we stopped
+    # waiting" has to mean here (Devin Review on #2548).
+    box: list = []
+
+    def _lookup() -> None:
+        try:
+            box.append(socket.getaddrinfo(host, None, 0, socket.SOCK_STREAM))
+        except Exception:  # noqa: BLE001 — any failure means "cannot tell"
+            box.append(None)
+
+    worker = threading.Thread(target=_lookup, name="agnes-rails-dns", daemon=True)
+    try:
+        # `start()` raises RuntimeError when the process cannot make another
+        # thread. The lookup body catches its own failures, but this one is
+        # outside it — and an exception here would leave the boot gate to
+        # propagate it and abort startup over a DNS convenience, which is the
+        # opposite of what a probe documented as "never raises" is for
+        # (Devin Review on #2548).
+        worker.start()
+        worker.join(timeout)
+    except Exception:  # noqa: BLE001 — any failure means "cannot tell"
+        return "unknown"
+    infos = box[0] if box else None
+    if not infos:
+        return "unknown"
+    scopes = set()
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+        except (ValueError, IndexError):
+            continue
+        scopes.add("private" if (ip.is_private or ip.is_loopback or ip.is_link_local) else "public")
+    if not scopes:
+        return "unknown"
+    # Mixed answers resolve toward "private": this feeds a refusal, so the
+    # tie-break belongs on the side that keeps a working instance running.
+    return "private" if "private" in scopes else "public"
+
+
+def sandbox_rails_url(provider: str = "") -> str:
+    """URL a chat sandbox uses to reach Agnes, resolved for ``provider``.
+
+    Two sandbox topologies want opposite answers, and resolving them with one
+    order is what made ``chat.provider: docker`` unusable on any instance that
+    has a domain (#2418):
+
+    * ``docker`` — the sandbox is a container on this host, and under the
+      ``none``/``allowlist`` egress modes its only network is an
+      ``internal: true`` bridge with no route off the host and no external
+      DNS. It can reach the app over compose DNS (``http://app:8000``) and
+      nothing else, so a **container-reachable** address wins:
+      ``AGNES_INTERNAL_URL`` → ``SERVER_URL`` → loopback.
+    * everything else (the embedded ``kai-agent`` engine's sandbox) — a remote
+      microVM that egresses from the public internet and cannot resolve a
+      compose service name at all, so the **public** origin wins:
+      ``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback.
+
+    ``AGNES_INTERNAL_URL`` is read by nothing outside this chain (the
+    identically named constant in ``src/data_apps/spec.py`` is a module
+    constant, not this variable), which is what makes it safe to let it win
+    here: it exists for no purpose other than naming the sandbox rails, so an
+    operator who sets it has already said which address the sandbox should
+    use. The public origin keeps coming from ``SERVER_URL`` /
+    ``server.public_url`` through ``public_base_url()``, untouched.
+
+    Empty string is "unset", not a value: a ``.env`` carrying ``SERVER_URL=``
+    must fall through rather than produce an empty rails URL.
+    """
+    return _resolve_rails(provider)[0]
+
+
+def rails_source_env_var(provider: str = "") -> str:
+    """Which environment variable :func:`sandbox_rails_url` actually read.
+
+    Empty when neither is set (the loopback fallback), which is what the boot
+    gate keys its "set one of these" refusal on.
+
+    Diagnostics must name the variable that WON, not the one the operator
+    happens to have set — telling someone to fix a value that is being ignored
+    is how the previous version of this warning confirmed a fix that had no
+    effect (Devin Review on #1148). Resolved from the same fork as the URL
+    itself so the two cannot disagree about which one won.
+    """
+    return _resolve_rails(provider)[1]
+
+
+def _resolve_rails(provider: str) -> tuple[str, str]:
+    """``(url, source env var)`` — the single fork both public helpers read."""
+    candidates = ("AGNES_INTERNAL_URL", "SERVER_URL") if provider == "docker" else ("SERVER_URL", "AGNES_INTERNAL_URL")
+    for name in candidates:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return value.rstrip("/"), name
+    return "http://127.0.0.1:8000", ""
+
+
 def egress_compose_mismatches(cfg: "ChatConfig") -> list[str]:
     """Ways an allowlist-mode instance's config can disagree with compose.
 
@@ -696,22 +834,32 @@ def egress_compose_mismatches(cfg: "ChatConfig") -> list[str]:
             f"the sidecar container agnes-egress-proxy ({_COMPOSE_EGRESS_PROXY_URL})"
         )
     # The rails URL is the fourth face of the same assumption. Judge the URL
-    # that actually WINS — agnes_server_url() prefers SERVER_URL over
-    # AGNES_INTERNAL_URL — not merely whether the override happens to be set.
-    # Gating on "is AGNES_INTERNAL_URL present" made this go quiet for an
-    # operator who followed its own advice while the public URL still won, so
-    # the check confirmed a fix that had no effect (Devin Review on #1148).
-    rails = (os.environ.get("SERVER_URL") or os.environ.get("AGNES_INTERNAL_URL") or "").strip()
-    if rails:
+    # that actually WINS — resolved through the one function that decides it —
+    # not merely whether an override happens to be set. Gating on "is
+    # AGNES_INTERNAL_URL present" made this go quiet for an operator who
+    # followed its own advice while the public URL still won, so the check
+    # confirmed a fix that had no effect (Devin Review on #1148).
+    #
+    # Only a WARNING here, and only in allowlist mode: the proxy is dual-homed
+    # and can reach a public host, so this deployment works once the operator
+    # adds that host to the sidecar's EGRESS_ALLOW_HOSTS. Under ``none`` there
+    # is no proxy and no route at all, which is a boot REFUSAL instead — see
+    # app/main.py::_chat_docker_rails_url_ok (#2418).
+    # Hardcoded "docker": app/main.py calls this only for that provider (it is
+    # the only one with a compose-owned egress sidecar at all).
+    rails = sandbox_rails_url("docker")
+    src = rails_source_env_var("docker")
+    if src:
         from urllib.parse import urlparse
 
         host = urlparse(rails).hostname or ""
         if host and not sandbox_can_reach_directly(host):
-            src = "SERVER_URL" if (os.environ.get("SERVER_URL") or "").strip() else "AGNES_INTERNAL_URL"
             out.append(
                 f"the sandbox rails URL resolves from {src} to {host!r}, which the internal "
-                "no-route-out network cannot reach directly. SERVER_URL takes precedence, so "
-                "setting AGNES_INTERNAL_URL alone does NOT fix this — either unset SERVER_URL for "
-                "the chat rails or point it at a container-reachable address (e.g. http://app:8000)"
+                "no-route-out network cannot reach directly — sandbox traffic to Agnes will be "
+                f"forced through the egress proxy, so {host!r} must also be in the sidecar's "
+                "EGRESS_ALLOW_HOSTS. Set AGNES_INTERNAL_URL to a container-reachable address "
+                "(e.g. http://app:8000) to keep it off the proxy entirely; it takes precedence "
+                "over SERVER_URL for the chat rails"
             )
     return out
