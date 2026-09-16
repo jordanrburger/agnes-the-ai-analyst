@@ -1872,6 +1872,15 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "effective_access": "exempt:self",
     "skills": "exempt:ui_support",
     "chat_skills": "exempt:ui_support",
+    # Desktop/web IA parity (spec 2026-09-15): proxies of GET /api/chat/
+    # suggestions, GET /api/me and the Library routes -- same posture as the
+    # route each one forwards to.
+    "chat_suggestions": "exempt:ui_support",
+    "whoami": "exempt:self",
+    "library_list": "exempt:ui_support",
+    "library_show": "exempt:ui_support",
+    "library_add": "library.membership_added",
+    "library_remove": "library.membership_removed",
     "stack_browse": "exempt:self",
     "stack_subscribe": "stack.subscribe",
     "stack_unsubscribe": "stack.unsubscribe",

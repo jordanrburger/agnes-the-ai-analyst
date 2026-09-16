@@ -558,6 +558,16 @@ class TestToolRegistration:
             # Web chat composer slash-menu catalog (issue #780). Triple-surface
             # with GET /api/chat/skills + `agnes chat skills`.
             "chat_skills",
+            # Desktop/web IA parity (spec 2026-09-15): triple-surface siblings
+            # of GET /api/chat/suggestions, GET /api/me and GET|POST|DELETE
+            # /api/library* (`agnes chat suggestions`, `agnes whoami`,
+            # `agnes library list|show|add|remove`).
+            "chat_suggestions",
+            "whoami",
+            "library_list",
+            "library_show",
+            "library_add",
+            "library_remove",
             # Chat composer "+" upload (#966) — upload a file into the chat
             # workspace without leaving the conversation. Triple-surface with
             # POST /api/chat/uploads + `agnes chat upload`. The server-hosted
