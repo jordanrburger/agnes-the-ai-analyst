@@ -14,8 +14,11 @@ const API_REGISTER_TABLE = "/api/admin/register-table";
 // Server-rendered by the shared icon macro, read once and interpolated into
 // the JS-built cards. Trusted markup by construction — it never touches user
 // input — and it keeps this page from growing a private copy of two glyphs.
-const ICO_CHEVRON = document.getElementById("ds-ico-chevron").innerHTML;
-const ICO_CARET = document.getElementById("ds-ico-caret").innerHTML;
+// The package builder loads this script for the wizard it shares with this
+// page (#2516) but has no connections list of its own, so these two
+// <template> tags don't exist there — guarded rather than assumed present.
+const ICO_CHEVRON = document.getElementById("ds-ico-chevron")?.innerHTML || "";
+const ICO_CARET = document.getElementById("ds-ico-caret")?.innerHTML || "";
 
 function showToast(msg, ok) {
   const el = document.getElementById("ds-toast");
@@ -6118,7 +6121,9 @@ function isSourceOpen(id) {
   return !!body && !body.hidden;
 }
 
-document.getElementById("ds-conn-list").addEventListener("click", (e) => {
+// The package builder loads this script for the wizard (#2516) but renders
+// no connections list of its own — guarded rather than assumed present.
+document.getElementById("ds-conn-list")?.addEventListener("click", (e) => {
   const caret = e.target.closest("[data-disclose]");
   if (caret) {
     setSourceOpen(caret.dataset.disclose, !isSourceOpen(caret.dataset.disclose));
@@ -6229,7 +6234,9 @@ window.addEventListener("resize", closeSourceMenu);
 
 /* ── Event wiring ────────────────────────────────────────────────────────── */
 
-document.getElementById("ds-add-btn").addEventListener("click", () => openWizard());
+// "+ Add source" lives on the connections list only — the package builder
+// opens the same wizard overlay from its own button instead (#2516).
+document.getElementById("ds-add-btn")?.addEventListener("click", () => openWizard());
 document.getElementById("ds-wizard-close").addEventListener("click", closeWizard);
 document.getElementById("ds-wizard-cancel").addEventListener("click", closeWizard);
 
