@@ -124,30 +124,36 @@ def publish_session_status(user_email: str, payload: dict) -> bool:
     landed — the caller's change detection must not treat a dropped update as
     delivered, or the next frame carrying the same ``(state, outcome)`` (a
     ``done`` right behind an ``assistant_message``) would be suppressed and
-    the stale snapshot would stand for its whole TTL (Devin review on #2564).
+    the stale snapshot would stand for its whole TTL (review finding on #2564).
+
+    The snapshot is written FIRST. A pub/sub delivery cannot be taken back, so
+    if it went out and only the snapshot then failed, a retry would hand every
+    connected browser the same transition twice. With the snapshot ahead of
+    the fan-out the only partial outcome is "stored but not delivered", which
+    a retry completes without a duplicate; the caller also retries the SAME
+    payload (same ``at``), so even a re-delivered frame is byte-identical and
+    a client that dedups on ``(state, at)`` is unmoved.
     """
+    chat_id = payload.get("chat_id")
+    if chat_id:
+        try:
+            coordination().kv_set(f"{STATUS_KV_PREFIX}{chat_id}", json.dumps(payload), ttl_s=STATUS_KV_TTL_S)
+        except CoordinationUnavailable:
+            logger.warning(
+                "session status snapshot not stored for %s: coordination backend unavailable",
+                chat_id,
+            )
+            return False
     message = json.dumps({"type": STATUS_FRAME_TYPE, **payload})
-    delivered = True
     try:
         coordination().publish(status_channel(user_email), message)
     except CoordinationUnavailable:
-        delivered = False
         logger.warning(
             "session status dropped for %s: coordination backend unavailable",
             user_email,
         )
-    chat_id = payload.get("chat_id")
-    if not chat_id:
-        return delivered
-    try:
-        coordination().kv_set(f"{STATUS_KV_PREFIX}{chat_id}", json.dumps(payload), ttl_s=STATUS_KV_TTL_S)
-    except CoordinationUnavailable:
-        delivered = False
-        logger.warning(
-            "session status snapshot not stored for %s: coordination backend unavailable",
-            chat_id,
-        )
-    return delivered
+        return False
+    return True
 
 
 def read_session_status(chat_id: str) -> dict | None:

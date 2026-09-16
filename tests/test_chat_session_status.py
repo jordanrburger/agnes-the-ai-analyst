@@ -146,10 +146,13 @@ def test_publish_reports_success_only_when_both_writes_land(monkeypatch):
     def _boom(*_a, **_kw):
         raise CoordinationUnavailable("kv down")
 
-    # The live fan-out succeeded but the snapshot did not: still not "delivered"
-    # — a browser that reloads would read the stale KV value until the TTL.
+    # The snapshot is written first and its failure short-circuits: nothing is
+    # fanned out, so a retry cannot hand a browser the same transition twice.
+    delivered: list[str] = []
+    monkeypatch.setattr(backend, "publish", lambda _ch, msg: delivered.append(msg))
     monkeypatch.setattr(backend, "kv_set", _boom)
     assert publish_session_status("b@example.com", payload) is False
+    assert delivered == []
 
 
 def test_read_session_status_tolerates_missing_and_garbage():
@@ -543,7 +546,7 @@ def test_a_dead_runner_stops_the_row_pulsing(manager):
 
 
 def test_a_dropped_publish_is_retried_by_the_next_frame_with_the_same_pair(manager, monkeypatch):
-    """Devin review on #2564: `last_published_status` used to advance BEFORE the
+    """Review finding on #2564: `last_published_status` used to advance BEFORE the
     writes, so an idle/completed publish dropped by a coordination outage was
     treated as delivered and the `done` right behind the `assistant_message`
     — the same pair — was suppressed. The stale `running` snapshot then stood
@@ -599,6 +602,56 @@ def test_a_dropped_publish_is_retried_by_the_next_frame_with_the_same_pair(manag
         # Delivered pairs stay suppressed: a further no-op frame adds nothing.
         manager._publish_status(live)
         assert len([f for f in seen if f["state"] == "idle"]) == 1
+
+    asyncio.run(_run())
+
+
+def test_a_retry_after_a_partial_failure_resends_the_identical_payload(manager, monkeypatch):
+    """Snapshot stored, fan-out dropped: the retry must carry the SAME payload
+    (same ``at``), so a browser that did get the first copy sees a byte-identical
+    duplicate it dedups — not a second transition with a fresh timestamp that
+    would re-light a "done" tick the reader had already cleared."""
+    import asyncio
+
+    from app.chat.types import Surface
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from tests.chat_fakes import FakeWS
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        seen = _subscribe("u@x")
+        live = _attach_live(manager, s.id, "u@x", FakeWS())
+        await manager.send_user_message(s.id, "hello")
+        assert [f["state"] for f in seen] == ["running"]
+
+        backend = coordination()
+        real_publish = backend.publish
+
+        def _boom(*_a, **_kw):
+            raise CoordinationUnavailable("pub/sub blip")
+
+        monkeypatch.setattr(backend, "publish", _boom)
+        await _run_pump(
+            manager,
+            live,
+            [{"type": "assistant_message", "content": "Hi"}],
+            until=lambda: not live.turn_in_flight,
+        )
+        stored = read_session_status(s.id)
+        assert stored["state"] == "idle", "the snapshot landed even though the fan-out did not"
+        assert live.last_published_status == ("running", None)
+        assert live.pending_status_payload is not None
+        assert live.pending_status_payload["at"] == stored["at"]
+
+        monkeypatch.setattr(backend, "publish", real_publish)
+        await _run_pump(
+            manager, live, [{"type": "done"}], until=lambda: live.last_published_status == ("idle", "completed")
+        )
+        idle = [f for f in seen if f["state"] == "idle"]
+        assert len(idle) == 1
+        assert idle[0]["at"] == stored["at"], "the retry re-sent the retained payload, not a re-stamped one"
+        assert live.pending_status_payload is None
 
     asyncio.run(_run())
 

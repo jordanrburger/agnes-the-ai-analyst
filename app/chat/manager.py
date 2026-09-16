@@ -536,6 +536,11 @@ class LiveSession:
     #: follows it both end the turn, and a consumer must see ONE
     #: idle/completed frame, not two.
     last_published_status: tuple[str, str | None] | None = None
+    #: The status payload a coordination outage kept from going out, retried
+    #: verbatim (same ``at``) by the next ``_publish_status`` for the same
+    #: pair — so a frame that did reach a browser before the snapshot write
+    #: failed is re-sent byte-identical, never as a "new" transition.
+    pending_status_payload: dict | None = None
     #: What ended the turn currently in flight (or the last one), when that
     #: cannot be recovered from the state the turn leaves behind: a cancel
     #: (``cancelled``) and a tool-call-budget stall (``budget``) are both
@@ -2290,15 +2295,26 @@ class ChatManager:
             pair = (resolved_state, resolved_outcome)
             if pair == live.last_published_status:
                 return
-            payload = build_status(live, outcome=resolved_outcome, state=resolved_state)
             # Recorded only once the writes landed: a publish dropped by a
             # coordination outage must leave the pair "unsent", so the next
             # call with the same pair — the `done` behind an `assistant_message`
             # — retries it instead of standing behind a stale snapshot for its
-            # whole TTL (Devin review on #2564). After a success the same pair is
-            # suppressed as before, so a retry never doubles a delivered frame.
+            # whole TTL (review finding on #2564). The retry re-sends the SAME
+            # payload, `at` included: a frame that did reach a browser before the
+            # snapshot write failed arrives again byte-identical, which a client
+            # deduping on (state, at) ignores, rather than as a fresh transition
+            # that would re-light a tick the reader had already cleared. After a
+            # success the pair is suppressed as before, so nothing doubles.
+            pending = live.pending_status_payload
+            if pending is not None and (pending.get("state"), pending.get("outcome")) == pair:
+                payload = pending
+            else:
+                payload = build_status(live, outcome=resolved_outcome, state=resolved_state)
             if publish_session_status(live.user_email, payload):
                 live.last_published_status = pair
+                live.pending_status_payload = None
+            else:
+                live.pending_status_payload = payload
         except Exception:
             logger.exception("session status publish failed for %s (non-fatal)", getattr(live, "chat_id", "?"))
 
