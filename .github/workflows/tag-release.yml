@@ -50,6 +50,18 @@ on:
 permissions:
   contents: write # create the tag ref + the Release
 
+# One group for every run, push-triggered or dispatched. While this workflow
+# was dispatch-only, two runs overlapping took a human doing it twice; now it
+# fires on every cut, so a scheduled cut and a hotfix cut (or a repair
+# dispatch racing a fresh cut) genuinely can interleave. That matters because
+# the "Latest" decision compares this tag against the tags present locally:
+# an older run that checked out before a newer tag existed would compute
+# itself as highest and steal the badge. `cancel-in-progress: false` because
+# a half-finished release must finish, never be cancelled.
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+
 jobs:
   # What to tag, and whether to tag at all. A dispatch says so explicitly; a
   # push has to prove the version moved in THIS commit, because pyproject.toml
@@ -197,6 +209,13 @@ jobs:
           # the Latest badge from the real newest release. (sort -V | tail
           # is safe under pipefail — tail reads its whole input, no
           # early-exit SIGPIPE.)
+          #
+          # Re-fetch first: the checkout's tag snapshot is from the start of
+          # the run, and the concurrency group above serializes runs but does
+          # not rewind one that was already queued when another tagged. Belt
+          # and braces — the group orders them, this makes each one's view
+          # current regardless.
+          git fetch --tags --force --quiet origin || true
           HIGHEST=$(printf '%s\n' "$TAG" $(git tag -l 'v[0-9]*') | sort -V | tail -1)
           if [ "$HIGHEST" = "$TAG" ]; then LATEST_FLAG="--latest=true"; else LATEST_FLAG="--latest=false"; fi
           # Three states, three actions. `gh release view` also succeeds for

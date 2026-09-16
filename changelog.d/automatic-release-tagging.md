@@ -12,7 +12,17 @@
   queue the moment its approval lands instead of waiting for a second human
   action. Approving that PR is now the only manual step in the whole release;
   `docs/RELEASING.md` records why it cannot be automated today and the two
-  repository-settings changes that would remove it.
+  repository-settings changes that would remove it. The cut PR's own body, the
+  `release-cut` label description and the release agent's instructions were all
+  rewritten to match, instead of still telling operators to merge by hand and
+  dispatch the tag themselves.
+- **Releases are serialized.** `tag-release.yml` had no concurrency group,
+  which was harmless while it was dispatch-only but not once it fires on every
+  cut: two overlapping runs each decide the "Latest" badge from the tags
+  present in their own checkout, so an older run finishing second would take
+  the badge from a newer release. It now runs under one repository-wide group
+  (`cancel-in-progress: false` — a half-finished release must finish) and
+  re-fetches tags immediately before that comparison.
 
 ### Internal
 - **CLAUDE.md's dev setup installs the extras the test lanes need** —
