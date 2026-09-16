@@ -27,6 +27,7 @@ from src.repositories import (
     session_processor_state_repo,
     users_repo,
 )
+from src.service_accounts import is_system_identity
 
 logger = logging.getLogger(__name__)
 
@@ -59,41 +60,36 @@ def resolve_user_identity(username: str) -> tuple[str | None, str | None]:
     connection) so the lookup hits the active backend — a raw DuckDB
     query here silently returned no rows on Postgres instances.
     """
-    repo = users_repo()
-    row = repo.get_by_id(username)
-    if row:
-        return row["id"], row["email"]
-    row = repo.get_by_email_prefix(username)
+    row = _resolve_user_row(username)
     if row:
         return row["id"], row["email"]
     return None, None
 
 
-def _is_system_identity_dir(resolved_uid: str | None, cache: dict[str, bool]) -> bool:
-    """Whether the user a session directory resolved to is an identity Agnes
-    seeds for itself (``src.service_accounts.is_system_identity``).
+def _resolve_user_row(username: str) -> dict | None:
+    """The ``users`` row a session-directory name maps to -- the lookup
+    behind :func:`resolve_user_identity` (same two directory conventions,
+    same resolution order), returning the whole row.
 
-    Such a directory holds only chat exports written before those sessions
-    were kept out of this store (``app/chat/session_export.py``) -- never an
-    analyst upload, since nobody sits behind the identity to run one. The
-    runner treats every file under it as not an analyst session, so no
-    processor (usage, verification, facets) runs on it, not even after a
-    processor version bump re-offers the whole directory tree. Cached per
-    ``users.id`` for the tick, like the identity resolution itself.
+    The runner reads the row rather than the ``(id, email)`` pair because
+    it also has to classify the owner: a directory owned by an identity
+    Agnes seeds for itself (``src.service_accounts.is_system_identity``)
+    holds only chat exports written before those sessions were kept out of
+    this store (``app/chat/session_export.py``) -- never an analyst upload,
+    since nobody sits behind the identity to run one -- and no processor
+    may run on it. Classifying from the read the runner already pays for
+    means there is no second lookup that could fail on its own and be
+    answered wrongly; a failure here is one failure, handled in one place.
     """
-    if resolved_uid is None:
-        return False
-    if resolved_uid in cache:
-        return cache[resolved_uid]
-    from src.service_accounts import is_system_identity
+    repo = users_repo()
+    row = repo.get_by_id(username)
+    if row:
+        return row
+    return repo.get_by_email_prefix(username)
 
-    try:
-        row = users_repo().get_by_id(resolved_uid)
-    except Exception:  # noqa: BLE001 -- a lookup failure must not stop the tick
-        row = None
-    flag = is_system_identity(row)
-    cache[resolved_uid] = flag
-    return flag
+
+#: Cache marker for a directory whose owner lookup raised this tick.
+_LOOKUP_FAILED = object()
 
 
 def resolve_user_id(username: str) -> str | None:
@@ -186,7 +182,6 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
 
     from app.chat.session_export import export_chat_session_jsonl, is_chat_export_stale
     from src.repositories import chat_session_repo, users_repo
-    from src.service_accounts import is_system_identity
 
     try:
         sessions = chat_session_repo().list_recently_active(limit=limit)
@@ -327,8 +322,7 @@ def run_processor(
     # dropdown surfaces one row per user regardless of whether the
     # session arrived via /api/upload/sessions (UUID dir) or the legacy
     # collector (OS-username dir).
-    _identity_cache: dict[str, tuple[str | None, str | None]] = {}
-    _system_dir_cache: dict[str, bool] = {}
+    _identity_cache: dict[str, Any] = {}
     attempts = 0
     loop_start = time.monotonic()
 
@@ -388,8 +382,26 @@ def run_processor(
             continue
 
         if dir_name not in _identity_cache:
-            _identity_cache[dir_name] = resolve_user_identity(dir_name)
-        resolved_uid, resolved_email = _identity_cache[dir_name]
+            try:
+                _identity_cache[dir_name] = _resolve_user_row(dir_name)
+            except Exception as e:  # noqa: BLE001 -- one directory's lookup must not take the tick down
+                # Remembered for the tick so a failing users store is asked
+                # once per directory, not once per file under it.
+                _identity_cache[dir_name] = _LOOKUP_FAILED
+                logger.warning("Cannot resolve the owner of %s for processor=%s: %s", dir_name, processor.name, e)
+        owner_row = _identity_cache[dir_name]
+        if owner_row is _LOOKUP_FAILED:
+            # Fail closed. Without knowing who owns the directory we cannot
+            # tell an analyst's upload from a system identity's leftover
+            # chat export, and processing it anyway would re-ingest exactly
+            # what the exclusion below exists to keep out. Nothing is
+            # marked, so the file is offered again on a later tick once the
+            # lookup answers; counted as an error so the backlog is visible.
+            stats["errors"] += 1
+            stats["errors_detail"].append({"session": session_key, "error": "owner lookup failed"})
+            continue
+        resolved_uid = owner_row["id"] if owner_row else None
+        resolved_email = owner_row["email"] if owner_row else None
         # Canonical username = email when the user resolves; fall back
         # to the directory name otherwise (orphaned uploads, sessions
         # for deleted users). The directory name remains the filesystem
@@ -397,11 +409,11 @@ def run_processor(
         # is purely the display/grouping identity for telemetry.
         canonical_username = resolved_email or dir_name
 
-        if _is_system_identity_dir(resolved_uid, _system_dir_cache):
-            # Not an analyst session (see `_is_system_identity_dir`).
-            # Recorded as processed with nothing extracted, so the scan
-            # stops re-offering the file every tick; free with respect to
-            # the attempt budget, like any other skip.
+        if is_system_identity(owner_row):
+            # Not an analyst session (see `_resolve_user_row`). Recorded
+            # as processed with nothing extracted, so the scan stops
+            # re-offering the file every tick; free with respect to the
+            # attempt budget, like any other skip.
             logger.debug(
                 "Processor %s: %s is owned by a system identity -- not an analyst session, skipped",
                 processor.name,

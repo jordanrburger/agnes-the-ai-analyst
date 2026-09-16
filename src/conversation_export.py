@@ -138,19 +138,25 @@ def _owned_by_system_identity(bundle: ConversationExportRepoBundle, email: str |
     for the main walk, ``session_ids_updated_between`` for the late-feedback
     sweep); this is the belt for the one builder that takes ids directly,
     :func:`records_for_session_ids`, so no caller can hand it a session the
-    walks would never have produced. A failed lookup falls back to the
-    canonical e-mail list -- the same fallback the predicate itself takes
-    on a row without a ``kind`` column -- rather than to "not system", so
-    a database hiccup can never leak plumbing into a delivery.
+    walks would never have produced.
+
+    Deliberately NOT wrapped in ``try/except`` like :func:`_resolve_user_id`
+    beside it: that one degrades a cosmetic field, this one decides whether
+    a conversation may leave the instance at all, and a guess in either
+    direction is wrong -- "not system" would deliver plumbing, "system"
+    would silently drop a person's late feedback for good (the aux sweep
+    advances past what it scanned). So a lookup failure propagates: the
+    sink marks the run failed and leaves its watermark where it was
+    (``run_conversation_export_once``), and the next run retries. A user
+    row that simply no longer exists is not a failure -- the canonical
+    e-mail list still answers for it, the same fallback the predicate
+    itself takes on a row without a ``kind`` column.
     """
     from src.service_accounts import is_system_identity
 
     if not email:
         return False
-    try:
-        user = bundle.users.get_by_email(email)
-    except Exception:  # noqa: BLE001 — a lookup failure never breaks the export
-        user = None
+    user = bundle.users.get_by_email(email)
     return is_system_identity(user if user else {"email": email})
 
 

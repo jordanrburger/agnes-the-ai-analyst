@@ -25,7 +25,8 @@
   resumable walk can never be handed a page made only of plumbing with nothing to
   advance its watermark past. The push sink's late-feedback sweep carries the same
   predicate in its own query, and the direct-id record builder it hands ids to
-  refuses such a session itself, so a thumbs-up filed against Agnes talking to
+  refuses such a session itself — and fails the run closed rather than guessing
+  when the owner lookup errors — so a thumbs-up filed against Agnes talking to
   itself cannot smuggle the conversation back in. On the Postgres side the test is
   `users.kind = 'system'` or the canonical e-mail list; the frozen DuckDB side
   matches the list. One paid LLM call per drafter session per prompt version stops

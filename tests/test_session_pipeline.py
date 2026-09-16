@@ -434,6 +434,45 @@ class TestRunProcessor:
         assert again["skipped"] == 2
         conn.close()
 
+    def test_an_owner_lookup_failure_leaves_the_file_for_a_later_tick(self, tmp_path, monkeypatch):
+        """Review finding: the classification must not fail open. If the
+        users store cannot say who owns a directory, nothing under it is
+        processed or marked this tick -- counted as an error, offered again
+        once the lookup answers."""
+        import pytest
+
+        import services.session_pipeline.runner as runner_mod
+
+        conn = _fresh_db(tmp_path, monkeypatch)
+        conn.execute(
+            "INSERT INTO users (id, email, updated_at) VALUES (?, ?, ?)",
+            ["alice-uid", "alice@example.com", "2026-01-01"],
+        )
+        sessions = tmp_path / "sessions"
+        _seed_session(sessions, "alice", "s.jsonl")
+        proc = _FakeProcessor(return_value=ProcessorResult(items_count=1))
+
+        class _Down:
+            def get_by_id(self, _uid):
+                raise RuntimeError("users store down")
+
+            def get_by_email_prefix(self, _prefix):
+                raise RuntimeError("users store down")
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(runner_mod, "users_repo", lambda: _Down())
+            stats = run_processor(conn, proc, session_data_dir=sessions)
+
+        assert proc.calls == []
+        assert stats["processed"] == 0
+        assert stats["errors"] == 1
+        assert stats["errors_detail"] == [{"session": "alice/s.jsonl", "error": "owner lookup failed"}]
+
+        healed = run_processor(conn, proc, session_data_dir=sessions)  # the store answers again
+        assert proc.calls == ["alice/s.jsonl"]
+        assert healed["processed"] == 1
+        conn.close()
+
     def test_processed_then_skipped_on_second_call(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)
         sessions = tmp_path / "sessions"

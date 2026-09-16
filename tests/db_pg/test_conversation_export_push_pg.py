@@ -1059,6 +1059,53 @@ class TestLateFeedbackAuxSweep:
 
         assert [r["thread_id"] for r in records] == [person_id]
 
+    def test_an_owner_lookup_failure_fails_the_run_closed_and_the_next_run_delivers(self, pg_client, pg_engine):
+        """Review finding: the direct-id builder must not guess when it
+        cannot classify the owner. A users-store error marks the run failed,
+        leaves the aux watermark where it was, and the next healthy run
+        delivers the late feedback -- nothing leaked, nothing lost."""
+        import app.worker.kinds_conversation_export as mod
+        from app.worker.kinds_conversation_export import run_conversation_export_once
+        from src.repositories import chat_message_feedback_repo, export_watermarks_repo
+
+        session_id = _seed_session(pg_engine, index=0)
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200)
+
+        first = run_conversation_export_once(client=_mock_client(handler), sleep=lambda *_: None)
+        assert first["sent"] == 1
+        chat_message_feedback_repo().upsert(
+            session_id=session_id, turn_id="t0", user_id="analyst-1", verdict="up", comment="late"
+        )
+        aux_before = export_watermarks_repo().get(_feedback_watermark_name_for())
+        assert aux_before is not None
+
+        real_bundle = mod._repo_bundle
+
+        class _Down:
+            def get_by_email(self, _email):
+                raise RuntimeError("users store down")
+
+        def _broken_bundle():
+            repos = real_bundle()
+            repos["users"] = _Down()
+            return repos
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(mod, "_repo_bundle", _broken_bundle)
+            failed = run_conversation_export_once(client=_mock_client(handler), sleep=lambda *_: None)
+
+        assert failed == {"failed": "RuntimeError"}
+        assert len(requests) == 1  # nothing left the instance
+        assert export_watermarks_repo().get(_feedback_watermark_name_for()) == aux_before
+
+        third = run_conversation_export_once(client=_mock_client(handler), sleep=lambda *_: None)
+        assert third["refreshed"] == 1
+        assert len(requests) == 2
+
     def test_with_no_new_feedback_the_next_run_sends_zero_records(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import run_conversation_export_once
 
