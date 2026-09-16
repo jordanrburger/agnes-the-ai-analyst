@@ -36,9 +36,11 @@ ARG AGNES_TAG=unknown
 ARG AGNES_BUILD_TAG=unknown
 # The bare CalVer build id (`YYYY.MM.N`) of this build, used to stamp the
 # package version so `agnes self-upgrade` sees every push to `main` as newer.
-# Empty = do not stamp, which is what an image built outside `release.yml`
-# (a local `docker build`, the rich variant) wants: it must not advertise a
-# CLI version it did not earn. See scripts/ci/stamp_build_version.py.
+# Every workflow that PUBLISHES an image passes one (release.yml, and the
+# variants image-rich.yml / keboola-deploy.yml, which would otherwise freeze
+# their instances' analysts on an old CLI). Empty = do not stamp, which is
+# what a plain local `docker build` wants: it must not advertise a CLI
+# version it did not earn. See scripts/ci/stamp_build_version.py.
 ARG AGNES_BUILD_ID=""
 ENV AGNES_VERSION=${AGNES_VERSION}
 ENV RELEASE_CHANNEL=${RELEASE_CHANNEL}

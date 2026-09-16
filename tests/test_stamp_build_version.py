@@ -133,3 +133,34 @@ class TestItRefusesToStampTheWrongKey:
         p = tmp_path / "pyproject.toml"
         shutil.copy("pyproject.toml", p)
         assert stamp_pyproject(p, "2026.09.123").endswith("+2026.09.123")
+
+
+class TestOrderingAcrossChannels:
+    """An analyst has ONE CLI install and points it at whichever instance they
+    are using. So the versions different channels advertise have to be
+    commensurate: a build id whose magnitude depends on the channel
+    (`release.yml`'s monthly counter vs a variant's Unix timestamp) makes a
+    CLI installed from one channel outrank every later build of another, and
+    it silently stops upgrading. Every workflow therefore derives N from the
+    same source — the built commit's timestamp."""
+
+    STABLE = "2026.09.1789577967"  # release.yml
+    RICH = "2026.09.1789577000"  # image-rich.yml, an earlier commit
+
+    def test_a_later_stable_build_outranks_an_earlier_variant_build(self):
+        assert Version(stamped_version("0.101.0", self.RICH)) < Version(
+            stamped_version("0.101.0", self.STABLE)
+        )
+
+    def test_a_later_variant_build_outranks_an_earlier_stable_build(self):
+        assert Version(stamped_version("0.101.0", "2026.09.1789570000")) < Version(
+            stamped_version("0.101.0", "2026.09.1789580000")
+        )
+
+    def test_a_monthly_counter_would_have_broken_this(self):
+        # The regression guard: N in the hundreds (a monthly counter) against
+        # N in the billions (a timestamp) compares the wrong way round, which
+        # is exactly why no workflow may use a counter for the stamp.
+        counter_style = stamped_version("0.101.0", "2026.09.125")
+        timestamp_style = stamped_version("0.101.0", "2026.09.1789577967")
+        assert Version(timestamp_style) > Version(counter_style)

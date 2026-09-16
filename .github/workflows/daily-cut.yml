@@ -65,8 +65,14 @@ jobs:
           STALE_AFTER_DAYS: "3"
         run: |
           set -euo pipefail
+          # The label alone does not identify a cut — anyone can apply it, and
+          # closing someone's hand-labelled PR after three days would be a
+          # nasty surprise. A cut is additionally this workflow's own output:
+          # authored by github-actions[bot] on the deterministic
+          # `release-cut/vX.Y.Z` branch it force-pushes. Both must match before
+          # anything is closed.
           OPEN=$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open \
-                   --json number,createdAt)
+                   --json number,createdAt,author,headRefName)
           COUNT=$(printf '%s' "$OPEN" | jq 'length')
           if [ "$COUNT" -eq 0 ]; then
             echo "count=0" >> "$GITHUB_OUTPUT"
@@ -74,11 +80,15 @@ jobs:
           fi
 
           CUTOFF=$(date -u -d "-${STALE_AFTER_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
-          STALE=$(printf '%s' "$OPEN" | jq -r --arg cutoff "$CUTOFF" \
-                    '[.[] | select(.createdAt < $cutoff)] | .[].number')
+          STALE=$(printf '%s' "$OPEN" | jq -r --arg cutoff "$CUTOFF" '
+                    [ .[]
+                      | select(.createdAt < $cutoff)
+                      | select(.author.login == "github-actions" or .author.login == "github-actions[bot]")
+                      | select(.headRefName | startswith("release-cut/v"))
+                    ] | .[].number')
           if [ -z "$STALE" ]; then
             echo "count=$COUNT" >> "$GITHUB_OUTPUT"
-            echo "An open release-cut PR already exists and is still fresh — skipping until it is merged or closed."
+            echo "An open release-cut PR already exists (fresh, or not this workflow's own) — skipping until it is merged or closed."
             exit 0
           fi
 

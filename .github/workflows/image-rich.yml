@@ -66,6 +66,13 @@ jobs:
           # failure this stamp exists to prevent, just on another channel.
           BUILD_ID="$(date -u +%Y.%m).$(git show -s --format=%ct HEAD)"
           echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
+          # AGNES_VERSION must be the STAMPED version, not the bare one. The
+          # Dockerfile stamps the wheel from AGNES_BUILD_ID, but AGNES_VERSION
+          # is a separate build arg and feeds /api/version and /cli/install.sh;
+          # passing the bare value would make those disagree with /cli/latest
+          # and with the installed package's own metadata on this image.
+          STAMPED="$(python3 scripts/ci/stamp_build_version.py --build-id "$BUILD_ID" --base "$VERSION")"
+          echo "stamped_version=${STAMPED}" >> "$GITHUB_OUTPUT"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "suffix=${SUFFIX}" >> "$GITHUB_OUTPUT"
@@ -92,7 +99,7 @@ jobs:
         with:
           push: true
           build-args: |
-            AGNES_VERSION=${{ steps.meta.outputs.version }}
+            AGNES_VERSION=${{ steps.meta.outputs.stamped_version }}
             RELEASE_CHANNEL=${{ steps.meta.outputs.channel }}
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.suffix }}

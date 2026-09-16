@@ -194,6 +194,17 @@ jobs:
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "versioned_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          # Build id for the CLI version stamp. Deliberately NOT the CalVer N
+          # above: N restarts at 1 every month and lives in the hundreds, while
+          # the variant workflows (image-rich, keboola-deploy) have no claimed
+          # counter at all and must use the commit timestamp. Mixing the two
+          # magnitudes in a PEP 440 local segment breaks ACROSS channels — a
+          # CLI installed from a rich image (…+2026.09.1789577967) would
+          # outrank every later stable build (…+2026.09.125) and stop
+          # upgrading the moment its owner pointed at a stable instance. One
+          # source of monotonicity for every channel removes that by
+          # construction; the image tag keeps using N.
+          echo "build_id=${YEAR_MONTH}.$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
           # Per-branch slug for dev builds (enables branch-aware dev VMs)
@@ -229,7 +240,7 @@ jobs:
       - name: Resolve the package version for this build
         id: pkgver
         env:
-          BUILD_ID: ${{ steps.meta.outputs.version }}
+          BUILD_ID: ${{ steps.meta.outputs.build_id }}
         run: |
           # The product version a human chooses lives in pyproject.toml's
           # [project] table and moves only when a release cut lands. The
@@ -368,7 +379,7 @@ jobs:
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
-            AGNES_BUILD_ID=${{ steps.meta.outputs.version }}
+            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
           tags: ${{ steps.tags.outputs.list }}
 
       - name: Build and push (retry)
@@ -383,7 +394,7 @@ jobs:
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
-            AGNES_BUILD_ID=${{ steps.meta.outputs.version }}
+            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
           tags: ${{ steps.tags.outputs.list }}
 
       # Without this the job would be green whenever the first attempt was

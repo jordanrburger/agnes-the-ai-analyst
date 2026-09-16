@@ -14,9 +14,11 @@
   and a late cut is only a documentation delay. `pyproject.toml` still owns the
   product version a human chooses, a real cut still outranks every build of the
   previous version, and a server rollback still never prompts a downgrade.
-  The rich and keboola-deploy image workflows stamp too, using the built
-  commit's timestamp, so no published channel is left frozen; a plain local
-  `docker build` still does not stamp.
+  Every workflow that publishes an image stamps — release, rich and
+  keboola-deploy — all deriving the build number from the same source, the
+  built commit's timestamp, so a CLI installed from one channel still sees a
+  later build of another as an upgrade. A plain local `docker build` does not
+  stamp.
 - **The generated CLI installer announces the real version instead of `dev`.**
   `GET /cli/install.sh` validated `AGNES_VERSION` against an allowlist with no
   `+` in it, so every build-stamped version failed it and silently fell back to

@@ -105,16 +105,32 @@ The ordering is what makes this safe, and it is asserted in
 A late cut is now a *documentation* delay and nothing more — analysts keep
 getting CLI updates either way.
 
-**Every workflow that publishes an image stamps.** `image-rich.yml` and
-`keboola-deploy.yml` also build and serve the CLI wheel, and leaving them
-unstamped would freeze their instances' analysts on an old CLI in exactly the
-way described above, just on another channel. Neither has a claimed CalVer
-counter, so both pass the built commit's Unix timestamp as `N`
-(`$(date -u +%Y.%m).$(git show -s --format=%ct HEAD)`) — the same shape, and
-monotonic within that channel, which is the only comparison the upgrade check
-makes. `AGNES_BUILD_ID` is still empty by default, so a plain local
-`docker build` does not stamp and never advertises a CLI version it did not
-earn.
+**Every workflow that publishes an image stamps, from one source of
+monotonicity.** `image-rich.yml` and `keboola-deploy.yml` also build and serve
+the CLI wheel, so leaving them unstamped would freeze their instances'
+analysts on an old CLI in exactly the way described above, just on another
+channel. All three workflows derive `N` from the same place — the built
+commit's Unix timestamp, `$(date -u +%Y.%m).$(git show -s --format=%ct HEAD)`.
+
+That uniformity is load-bearing, not tidiness. An analyst has one CLI install
+and points it at whichever instance they are working against, so the versions
+different channels advertise must be commensurate. Using `release.yml`'s
+CalVer `N` for the stamp would put a number in the hundreds against a variant's
+timestamp in the billions: a CLI installed from a rich image would outrank
+every later stable build of the same base version and silently stop upgrading
+the moment its owner switched instances.
+`tests/test_stamp_build_version.py::TestOrderingAcrossChannels` pins this.
+The image *tag* still uses the CalVer `N`; only the version stamp uses the
+timestamp.
+
+Each variant also passes the **stamped** value as `AGNES_VERSION`, not the
+bare one. The Dockerfile stamps the wheel from `AGNES_BUILD_ID`, but
+`AGNES_VERSION` is a separate build arg feeding `/api/version` and
+`/cli/install.sh`; a bare value there would disagree with `/cli/latest` and
+with the installed package's own metadata on the same image.
+
+`AGNES_BUILD_ID` is still empty by default, so a plain local `docker build`
+does not stamp and never advertises a CLI version it did not earn.
 
 The package is not published to any index, which is what makes a local segment
 free here — PyPI would reject one.
