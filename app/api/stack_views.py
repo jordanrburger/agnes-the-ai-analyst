@@ -14,7 +14,6 @@ Section 9.2 of the design spec.
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -39,7 +38,7 @@ def _emit_view(
     event_type: str,
     user: dict,
     slug: str,
-    source: Optional[str],
+    source: str | None,
 ) -> None:
     try:
         usage_repo().emit_server_event(
@@ -67,7 +66,7 @@ def _require_access(user: dict, rt: ResourceType, resource_id: str, conn) -> Non
 # ---------------------------------------------------------------------------
 
 
-def package_detail_payload(pkg_id: str) -> Optional[dict]:
+def package_detail_payload(pkg_id: str) -> dict | None:
     """The data-package detail hero: name/description/icon/color, its
     tables, and related MCP tools. Extracted from `view_data_package` so a
     second reader (the Library `data_package` kind, `app/api/library.py`)
@@ -102,7 +101,7 @@ def package_detail_payload(pkg_id: str) -> Optional[dict]:
 @router.get("/api/data-packages/{slug}")
 async def view_data_package(
     slug: str,
-    source: Optional[str] = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
+    source: str | None = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -124,7 +123,7 @@ async def view_data_package(
 # ---------------------------------------------------------------------------
 
 
-def domain_detail_payload(domain_id: str) -> Optional[dict]:
+def domain_detail_payload(domain_id: str) -> dict | None:
     """A memory domain's detail: metadata + its tagged items, hydrated
     through the knowledge repo. Extracted from `view_memory_domain` so a
     second reader (the Library `memory_domain` kind, `app/api/library.py`)
@@ -175,15 +174,21 @@ def domain_detail_payload(domain_id: str) -> Optional[dict]:
 @router.get("/api/memory/domains/{slug}")
 async def view_memory_domain(
     slug: str,
-    source: Optional[str] = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
+    source: str | None = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Public-ish detail view of a memory domain with its items.
 
-    Visibility rules for the items list mirror the existing
-    ``/api/memory`` browse endpoint — non-privileged callers see only items
-    they're allowed to see. The metadata is gated by the domain grant.
+    Gated at the DOMAIN level only: `_require_access` below is the whole
+    visibility check, and `domain_detail_payload` (task-13 final-review M-7
+    — this docstring previously and inaccurately claimed the items list
+    itself was filtered per caller, "mirroring `/api/memory` browse"; it
+    takes no `user` and filters nothing) returns every item tagged into the
+    domain to any caller who can see the domain at all. `GET /api/library/
+    memory_domain/{id}` (`app/api/library.py`) is a second caller of the
+    same unfiltered payload, so this is not a per-route regression to fix
+    here — it is the existing, shared contract of `domain_detail_payload`.
     """
     repo = memory_domains_repo()
     dom = repo.get_by_slug(slug)

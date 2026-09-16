@@ -3377,6 +3377,16 @@ credential-provisioning exemption in CONTRIBUTING.md.
 
 ### `/api/chat` — Chat sessions
 
+`GET /api/chat/suggestions` (spec §5.4) returns `{"items": [{"id", "label",
+"icon", "description", "action": {"kind", "text"}, "sources"}]}` — the chat
+empty state's "Suggested for you" starters, computed fresh per caller (never
+cached across users). `sources` is `[]` on every item today: the migration
+off `chat_dashboard.js` (the capture-and-compare contract,
+`tests/test_chat_suggestions_parity.py`) pins the SELECTION exactly, and
+that retired JS never carried per-source items either, so there is nothing
+to populate it from yet — do not key a cache or a refresh trigger on this
+field ever being non-empty.
+
 - /api/chat/citation
 - /api/chat/journey
 - /api/chat/sessions
@@ -4276,7 +4286,13 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   page-only template vocabulary (search blobs, stack endpoints, facet keys)
   `library.html` also carries internally. `load_errors` is additive: a
   non-empty list means one or more sections failed to enumerate and the
-  response is genuinely partial, not wrong.
+  response is genuinely partial, not wrong. `counts.knowledge`/
+  `.capabilities`/`.in_stack` are computed over the caller's WHOLE Library
+  and do not change with `query`/`filter`/`section` — matching the web tab
+  bar's own always-on totals — while each `sections[].total` IS scoped to
+  the current request's filters (authorized matches for that query, not the
+  page). A client building "N results" text should read `total`, never
+  `counts`, for a filtered request.
 - `GET /api/library/{kind}/{item_id}` — one row's detail model plus its
   access block: `{row: <row>, detail: <kind-specific fields>, access:
   <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use

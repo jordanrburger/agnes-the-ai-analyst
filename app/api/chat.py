@@ -34,7 +34,7 @@ from app.chat.turn_context import read_turn
 from app.chat.types import Surface
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
-from app.cursor import decode_cursor, encode_cursor
+from app.cursor import check_limit, decode_cursor, encode_cursor, raise_invalid_cursor
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.observability import otel as _otel
@@ -328,7 +328,15 @@ async def list_sessions(
     request: Request,
     archived: bool = Query(False, description="Only archived conversations"),
     all_: bool = Query(False, alias="all", description="Archived and live together"),
-    limit: int | None = Query(None, ge=1, le=SESSIONS_MAX_PAGE_SIZE),
+    # No `le=` here on purpose (task-13 final-review I-3, mirroring `app/api/
+    # library.py`'s own Finding 9, task-2-review): FastAPI's own range
+    # validation answers a bare `422` with no `{"error", "message"}` body,
+    # which `cli.commands.chat._unwrap_chat_error` cannot parse — it
+    # degrades to `request_failed` and drops the real ceiling. Checked below
+    # instead, via the shared `app.cursor.check_limit`, so this route
+    # answers the identical typed `400 invalid_query` the Library route
+    # does.
+    limit: int | None = Query(None, ge=1),
     cursor: str | None = Query(None),
     user: dict = Depends(require_chat_access),
 ):
@@ -346,6 +354,7 @@ async def list_sessions(
     # whose history this would be, and an agent-session must not enumerate its
     # owner's.
     _reject_restricted_principal(user, "list conversations")
+    check_limit(limit, SESSIONS_MAX_PAGE_SIZE)
     repo = _get_repo(request)
     rows = repo.list_sessions(user["email"], include_archived=archived or all_)
     if archived and not all_:
@@ -357,10 +366,7 @@ async def list_sessions(
     try:
         offset = decode_cursor(cursor)
     except ValueError:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": "invalid_cursor", "message": "Cursor not recognized. Re-run without --cursor."},
-        )
+        raise_invalid_cursor()
     size = limit or SESSIONS_DEFAULT_PAGE_SIZE
     total = len(rows)
     # Slice BEFORE projecting (task-5-review Important 4): `_session_row`
@@ -951,7 +957,11 @@ async def list_messages(
     chat_id: str,
     request: Request,
     after_id: str | None = None,
-    limit: int | None = Query(None, ge=1, le=MESSAGES_MAX_PAGE_SIZE),
+    # No `le=` — same reasoning as `list_sessions` above (task-13
+    # final-review I-3): the ceiling is checked below via the shared
+    # `app.cursor.check_limit` so this route answers the same typed
+    # `400 invalid_query` rather than FastAPI's unparseable bare `422`.
+    limit: int | None = Query(None, ge=1),
     cursor: str | None = Query(None),
     user: dict = Depends(require_chat_access),
 ):
@@ -964,6 +974,7 @@ async def list_messages(
     "next_cursor": ...}` — what `agnes chat transcript` uses to walk the
     whole thread without a cap, never the caller of a single in-memory page.
     """
+    check_limit(limit, MESSAGES_MAX_PAGE_SIZE)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
@@ -975,10 +986,7 @@ async def list_messages(
     try:
         offset = decode_cursor(cursor)
     except ValueError:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": "invalid_cursor", "message": "Cursor not recognized. Re-run without --cursor."},
-        )
+        raise_invalid_cursor()
     size = limit or MESSAGES_DEFAULT_PAGE_SIZE
     total = len(msgs)
     # Slice BEFORE projecting (task-5-review Important 4): `_message_row`

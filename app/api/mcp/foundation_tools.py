@@ -2509,6 +2509,49 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    def _library_path(kind: str, item_id: str) -> str:
+        """Percent-encode `kind`/`item_id` before they reach an f-string URL
+        path (task-13 final-review I-2).
+
+        An f-string interpolation of an LLM-controlled `kind`/`item_id` —
+        the house convention this file otherwise uses everywhere (`_issue_
+        ref` above is the same class of fix for `report_issue`/
+        `issue_comment`) — let `library_show(kind="..", item_id="../api/
+        admin/users")` build `GET /api/library/../../api/admin/users`, which
+        httpx's URL parser collapses to `GET /api/admin/users` with the
+        caller's own bearer token: a tool declared `read_only` and scoped to
+        "the Library" became an arbitrary-path GET.
+
+        Plain `urllib.parse.quote()` alone does not close this: `.` sits in
+        `quote()`'s hardcoded always-safe set (letters, digits, `_.-~` —
+        `safe=` can only ADD allowed characters, never remove one of those),
+        so a segment that is EXACTLY `.` or `..` survives quoting completely
+        unchanged and httpx's dot-segment normalization (RFC 3986 §5.2.4)
+        still collapses it — verified: `quote("..", safe="")` returns `".."`
+        verbatim. Encoding a literal `.` to `%2E` by hand for exactly that
+        case defeats it: FastAPI decodes `%2E` back to `.` when it reads the
+        path parameter, so a legitimate id that happens to be `.`/`..`
+        round-trips to the exact same string, while the wire request itself
+        never contains the reserved dot-segment syntax for httpx (or any
+        intermediate proxy) to normalize.
+
+        `kind` never legitimately contains a `/`; `item_id` does for exactly
+        one kind (a curated plugin's `<marketplace_id>/<plugin_name>`), so
+        each `/`-delimited component is encoded on its own rather than the
+        whole string at once — one dot-segment component must not escape
+        just because its neighbours in the same `item_id` are ordinary text.
+        """
+        from urllib.parse import quote
+
+        def _segment(raw: str) -> str:
+            if raw in (".", ".."):
+                return raw.replace(".", "%2E")
+            return quote(raw, safe="")
+
+        kind_enc = _segment(kind)
+        item_enc = "/".join(_segment(part) for part in item_id.split("/"))
+        return f"{kind_enc}/{item_enc}"
+
     @tool(read_only=True)
     async def library_list(tab: str = "", query: str = "", limit: int = 0, cursor: str = "") -> dict:
         """Everything you can draw on, grouped as the Library groups it.
@@ -2568,7 +2611,7 @@ def register_foundation_tools(
         render.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/library/{kind}/{item_id}", headers=headers_fn(), timeout=30)
+            r = await c.get(f"{base_url}/api/library/{_library_path(kind, item_id)}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -2590,7 +2633,9 @@ def register_foundation_tools(
         the change (or already-unchanged, if it was already a member).
         """
         async with httpx.AsyncClient() as c:
-            r = await c.post(f"{base_url}/api/library/{kind}/{item_id}/membership", headers=headers_fn(), timeout=30)
+            r = await c.post(
+                f"{base_url}/api/library/{_library_path(kind, item_id)}/membership", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -2610,7 +2655,9 @@ def register_foundation_tools(
         the change.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.delete(f"{base_url}/api/library/{kind}/{item_id}/membership", headers=headers_fn(), timeout=30)
+            r = await c.delete(
+                f"{base_url}/api/library/{_library_path(kind, item_id)}/membership", headers=headers_fn(), timeout=30
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

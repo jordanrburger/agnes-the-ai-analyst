@@ -129,3 +129,102 @@ class TestLibraryShowAddRemove:
             MC.return_value.__aenter__.return_value.delete = mock_delete
             _run(tools["library_remove"]("data_package", "pkg1"))
         assert mock_delete.call_args.args[0] == "http://internal/api/library/data_package/pkg1/membership"
+
+    def test_slash_stays_intact_for_a_curated_plugin_id(self, tools):
+        """`item_id` legitimately contains one `/` for exactly one kind — a
+        curated plugin's `<marketplace_id>/<plugin_name>`. It must survive
+        encoding unescaped, or `agnes marketplace`'s own id scheme breaks
+        through this tool."""
+        mock_get = AsyncMock(return_value=_mock_resp({"row": {}, "detail": {}, "access": {}}))
+        with patch("httpx.AsyncClient") as MC:
+            MC.return_value.__aenter__.return_value.get = mock_get
+            _run(tools["library_show"]("plugin", "mp/my-plugin"))
+        assert mock_get.call_args.args[0] == "http://internal/api/library/plugin/mp/my-plugin"
+
+
+class TestLibraryPathTraversalGuard:
+    """final-review I-2: an f-string interpolation of `kind`/`item_id` let
+    `library_show(kind="..", item_id="../api/admin/users")` build a URL
+    httpx's parser collapsed to `/api/admin/users` — an arbitrary-path GET
+    with the caller's own bearer token, through a tool declared `read_only`
+    and scoped to "the Library". This drives the traversal attempt through
+    the SAME `library_show` function `TestLibraryShowAddRemove` exercises,
+    proving both that the outgoing request URL is the ENCODED, harmless one
+    and that a real ASGI app answers a typed 404 rather than 500/200."""
+
+    def test_traversal_attempt_hits_the_encoded_path_not_another_route(self, tools):
+        # No real network call: assert on the URL httpx.AsyncClient.get was
+        # actually invoked with, which is what would go over the wire.
+        mock_get = AsyncMock(return_value=_mock_resp({"detail": {"error": "not_found"}}, status=404))
+        with patch("httpx.AsyncClient") as MC:
+            MC.return_value.__aenter__.return_value.get = mock_get
+            with pytest.raises(Exception):  # noqa: B017 - _raise_for_status_with_detail raises on the 404 mock
+                _run(tools["library_show"]("..", "../api/admin/users"))
+        called_url = mock_get.call_args.args[0]
+        assert called_url == "http://internal/api/library/%2E%2E/%2E%2E/api/admin/users"
+        assert "/api/admin" not in called_url.split("/api/library/", 1)[1].split("%2E")[0]
+
+
+def test_traversal_attempt_answers_a_typed_404_through_a_real_asgi_app(e2e_env, shared_app, monkeypatch):
+    """End-to-end proof (final-review I-2): route the tool's internal
+    `httpx.AsyncClient()` self-call into the REAL app via `ASGITransport`
+    (same idiom as `tests/test_agent_profiles_mcp_parity.py`'s `mcp_env`
+    fixture) and confirm the traversal attempt reaches `/api/library` and
+    gets a typed 404 — never a 500, and never `/api/admin/users`'s own
+    response.
+
+    `e2e_env` redirects `DATA_DIR` to a fresh `tmp_path` (`tests/
+    conftest.py`) — required here: `shared_app` alone does not isolate
+    per-test state, and a fixed user id written straight to `get_system_db()`
+    without it collided with a leftover row from an earlier run against the
+    same on-disk DuckDB."""
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    import hashlib
+    import uuid
+
+    import httpx as httpx_mod
+
+    from app.auth.jwt import create_access_token
+    from src.db import get_system_db
+    from src.repositories.access_tokens import AccessTokenRepository
+    from src.repositories.users import UserRepository
+
+    conn = get_system_db()
+    try:
+        UserRepository(conn).create(id="traversal_user", email="traversal@test.local", name="Traversal")
+        tid = str(uuid.uuid4())
+        pat = create_access_token("traversal_user", "traversal@test.local", token_id=tid, typ="pat")
+        AccessTokenRepository(conn).create(
+            id=tid,
+            user_id="traversal_user",
+            name="traversal-pat",
+            token_hash=hashlib.sha256(pat.encode()).hexdigest(),
+            prefix=tid.replace("-", "")[:8],
+            expires_at=None,
+        )
+    finally:
+        conn.close()
+
+    app = shared_app
+    real_async_client = httpx_mod.AsyncClient
+
+    def _asgi_async_client(*args, **kwargs):
+        return real_async_client(transport=httpx_mod.ASGITransport(app=app), base_url="http://t")
+
+    monkeypatch.setattr(httpx_mod, "AsyncClient", _asgi_async_client)
+
+    import app.api.mcp_http as mcp_mod
+
+    token = mcp_mod._current_token.set(pat)
+    try:
+        with pytest.raises(httpx_mod.HTTPStatusError) as excinfo:
+            _run(mcp_mod.library_show(kind="..", item_id="../api/admin/users"))
+    finally:
+        mcp_mod._current_token.reset(token)
+
+    resp = excinfo.value.response
+    assert resp.status_code == 404, (
+        f"traversal must answer the Library's own typed 404, not another route's response "
+        f"(got {resp.status_code}: {resp.text[:200]})"
+    )
+    assert resp.json()["detail"]["error"] == "not_found"

@@ -2509,7 +2509,13 @@ async def library_page(
     # is what the toggle leaves standing, locked admin-required memberships
     # included: a locked membership IS a membership (its tier is filterable on
     # its own Optional/Required category).
-    library_in_stack_count = sum(1 for c in items if c.get("stack_state") == "in_stack")
+    # Read from the model's own `counts.in_stack` rather than re-deriving it
+    # here (task-13 final-review M-1): `app/library_model.py`'s
+    # `counts["in_stack"]` is already this exact tally (the spec's "Agents
+    # use it" number) — a second, page-local computation of the same figure
+    # is a second source of truth for one number the toolbar and the API
+    # both show.
+    library_in_stack_count = model["counts"]["in_stack"]
     # What the Filter menu's "Not in stack yet" toggle can act on — strictly
     # the rows whose Add control would do something (stack_state 'available');
     # rows with no stack membership at all (files, apps) are neither in nor

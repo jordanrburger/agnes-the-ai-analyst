@@ -238,7 +238,7 @@ def test_credential_kind_is_stack_pat_for_a_stack_surface_pat(client):
     assert r.json()["generated_for"]["credential"] == "stack_pat"
 
 
-def test_agent_pat_is_refused_403_not_a_scoped_read(client):
+def test_agent_pat_is_refused_401_not_a_scoped_read(client):
     """task-2-rereview.md NEW-1 (ruling): an agent PAT (`typ="agent_pat"`)
     never becomes an `AgentPrincipal` — only a live `agent_session` token
     does (`app/auth/pat_resolver.py`) — so a durable agent PAT resolving

@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth_context import AuthContext, build_auth_context
-from app.cursor import decode_cursor
+from app.cursor import check_limit, decode_cursor, raise_invalid_cursor
 from app.instance_config import get_instance_id
 from app.library_model import (
     LIBRARY_DEFAULT_PAGE_SIZE,
@@ -172,9 +172,10 @@ async def get_library(
     # range validation answers a bare `422` with no `{"error", "message"}`
     # body, which `cli.commands.library._render_typed_error` cannot parse —
     # it degrades to `request_failed` and drops the real reason. The
-    # over-ceiling case is checked below instead, alongside every other
-    # query-shape error, so it always answers the same typed
-    # `400 invalid_query` the CLI already renders.
+    # over-ceiling case is checked below instead (`app.cursor.check_limit`
+    # — extracted here into the shared home `app/api/chat.py`'s two paging
+    # routes also call, task-13 final-review I-3), so every paged route in
+    # this family answers the identical typed `400 invalid_query`.
     limit: int = Query(LIBRARY_DEFAULT_PAGE_SIZE, ge=1),
     cursor: str | None = Query(None),
     user: dict = Depends(get_current_user),
@@ -194,18 +195,8 @@ async def get_library(
     try:
         decode_cursor(cursor)
     except ValueError:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": "invalid_cursor", "message": "Cursor not recognized. Re-run without --cursor."},
-        ) from None
-    if limit > LIBRARY_MAX_PAGE_SIZE:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "invalid_query",
-                "message": f"limit must be between 1 and {LIBRARY_MAX_PAGE_SIZE}",
-            },
-        )
+        raise_invalid_cursor()
+    check_limit(limit, LIBRARY_MAX_PAGE_SIZE)
 
     auth = build_auth_context(user, request=request, conn=conn)
     try:

@@ -43665,7 +43665,6 @@
             "schema": {
               "anyOf": [
                 {
-                  "maximum": 200,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -44406,7 +44405,6 @@
             "schema": {
               "anyOf": [
                 {
-                  "maximum": 500,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -56129,7 +56127,7 @@
     },
     "/api/memory/domains/{slug}": {
       "get": {
-        "description": "Public-ish detail view of a memory domain with its items.\n\nVisibility rules for the items list mirror the existing\n``/api/memory`` browse endpoint \u2014 non-privileged callers see only items\nthey're allowed to see. The metadata is gated by the domain grant.",
+        "description": "Public-ish detail view of a memory domain with its items.\n\nGated at the DOMAIN level only: `_require_access` below is the whole\nvisibility check, and `domain_detail_payload` (task-13 final-review M-7\n\u2014 this docstring previously and inaccurately claimed the items list\nitself was filtered per caller, \"mirroring `/api/memory` browse\"; it\ntakes no `user` and filters nothing) returns every item tagged into the\ndomain to any caller who can see the domain at all. `GET /api/library/\nmemory_domain/{id}` (`app/api/library.py`) is a second caller of the\nsame unfiltered payload, so this is not a per-route regression to fix\nhere \u2014 it is the existing, shared contract of `domain_detail_payload`.",
         "operationId": "view_memory_domain_api_memory_domains__slug__get",
         "parameters": [
           {

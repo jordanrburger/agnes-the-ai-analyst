@@ -10,7 +10,50 @@ from __future__ import annotations
 
 import base64
 
+from fastapi import HTTPException
+
 _PREFIX = "o:"
+
+#: The one `400 invalid_cursor` body every paged route in this family
+#: answers with (task-13 final-review I-3) — `agnes library list` and
+#: `agnes chat sessions`/`transcript` both parse THIS shape
+#: (`cli.commands.library._render_typed_error`,
+#: `cli.commands.chat._unwrap_chat_error`); a bare FastAPI `422` has no
+#: `{"error", "message"}` for either to read, and degrades to a generic
+#: `request_failed` with the real reason gone.
+_INVALID_CURSOR_DETAIL = {"error": "invalid_cursor", "message": "Cursor not recognized. Re-run without --cursor."}
+
+
+def raise_invalid_cursor() -> None:
+    """Raise the one typed `400 invalid_cursor` every paged route in this
+    family answers with. Callers still call `decode_cursor` themselves
+    (`try: decode_cursor(cursor) except ValueError: raise_invalid_cursor()`)
+    rather than folding decode + raise into one function, so a caller that
+    needs the offset value keeps a single call site for it."""
+    raise HTTPException(status_code=400, detail=dict(_INVALID_CURSOR_DETAIL)) from None
+
+
+def check_limit(limit: int | None, max_page_size: int) -> None:
+    """Raise the shared typed `400 invalid_query` when `limit` is over
+    `max_page_size` (task-13 final-review I-3).
+
+    Deliberately NOT expressed as FastAPI `Query(..., le=max_page_size)` —
+    that answers a bare `422` with no `{"error", "message"}` body
+    (`app/api/library.py`'s original Finding 9, task-2-review), which every
+    CLI error renderer in this codebase parses for `detail["error"]`/
+    `detail["message"]` and, finding neither, degrades to a generic
+    `request_failed` with the real reason (the ceiling itself) gone. Every
+    route in the paged-reads family (`GET /api/library`, `GET /api/chat/
+    sessions`, `GET /api/chat/sessions/{id}/messages`) validates the range
+    itself instead and calls this, so they all answer identically."""
+    if limit is not None and limit > max_page_size:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "invalid_query",
+                "message": f"limit must be between 1 and {max_page_size}",
+            },
+        )
 
 
 def encode_cursor(offset: int) -> str:

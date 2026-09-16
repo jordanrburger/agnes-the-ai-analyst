@@ -699,6 +699,38 @@ class TestSessionsListing:
         assert body["error"] == "not_found"
         assert "agnes chat sessions" in body["message"]
 
+    def test_limit_over_the_ceiling_renders_the_typed_error_not_a_python_repr(self):
+        """task-13 final-review I-3: before the server route was fixed to
+        answer the shared typed `400 invalid_query`, a bare FastAPI `le=`
+        422 carried a LIST-shaped `detail`
+        (`cli.commands.chat._unwrap_chat_error` sees a `list`, not a dict,
+        and falls through every branch to `("request_failed", str(exc),
+        None)`) — printing a Python repr of the validation-error list with
+        the actual ceiling nowhere in it. This pins the FIXED shape: the
+        server now answers the same `{"error": "invalid_query", "message":
+        "limit must be between 1 and 200"}` `agnes library list` already
+        renders cleanly."""
+        from cli.v2_client import V2ClientError
+
+        def _boom(path, **params):
+            raise V2ClientError(
+                status_code=400,
+                body={"detail": {"error": "invalid_query", "message": "limit must be between 1 and 200"}},
+            )
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_boom):
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "500", "--json"])
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error"] == "invalid_query"
+        assert body["message"] == "limit must be between 1 and 200"
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_boom):
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "500"])
+        assert result.exit_code == 1
+        assert "limit must be between 1 and 200" in result.stdout + result.stderr
+        assert "ValidationError" not in result.stdout + result.stderr
+
 
 class TestSessionsMutations:
     def test_pin_returns_the_updated_row(self):

@@ -268,6 +268,18 @@ def build_suggestions(auth: AuthContext, snapshot: dict[str, Any]) -> dict[str, 
     only reads `snapshot` — a future personalization pass (see the retired
     `TODO(personalization)` in chat_dashboard.js) may need the resolved
     identity without a second signature change.
+
+    Every item's `sources` is `[]` BY CONSTRUCTION today, not a placeholder
+    left unfilled (task-13 final-review M-5): the spec's own example shows a
+    populated `sources` (e.g. `[{"kind": "data_package", "id": "crm"}]`),
+    but the migration contract (spec §5.4 steps 1-3, `tests/
+    test_chat_suggestions_parity.py`'s capture-and-compare) forbids changing
+    the SELECTION while porting it off `chat_dashboard.js`, and that
+    retired JS never carried per-source items either — there is nothing to
+    port `sources` from yet. A caller (desktop or otherwise) must not key a
+    cache, a "refresh after membership change" trigger, or any other
+    behavior on this field being populated; it never is on the current
+    selection rule.
     """
     del auth  # not read by the current selection rule; see docstring above.
     return {

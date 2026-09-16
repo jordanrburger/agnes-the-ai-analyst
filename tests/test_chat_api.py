@@ -878,6 +878,21 @@ def test_sessions_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_i
     assert r.json()["detail"]["error"] == "invalid_cursor"
 
 
+def test_sessions_limit_over_the_ceiling_is_a_typed_400_not_a_bare_422(api_client: TestClient, logged_in_user):
+    """task-13 final-review I-3: a bare FastAPI `le=` range check answers a
+    422 with no `{"error", "message"}` body — `cli.commands.chat._unwrap_
+    chat_error` cannot parse it and degrades to `request_failed`, dropping
+    the actual ceiling. The route must answer the same typed shape
+    `GET /api/library` does."""
+    import app.api.chat as chat_api
+
+    r = api_client.get("/api/chat/sessions", params={"limit": chat_api.SESSIONS_MAX_PAGE_SIZE + 1})
+    assert r.status_code == 400
+    body = r.json()
+    assert body["detail"]["error"] == "invalid_query"
+    assert str(chat_api.SESSIONS_MAX_PAGE_SIZE) in body["detail"]["message"]
+
+
 def test_sessions_archived_only_and_all_are_distinct_views(api_client: TestClient, logged_in_user):
     live_id = _seed_session(api_client, title="live")
     archived_id = _seed_session(api_client, title="archived")
@@ -978,6 +993,19 @@ def test_messages_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_i
     r = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 1, "cursor": "garbage"})
     assert r.status_code == 400
     assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_messages_limit_over_the_ceiling_is_a_typed_400_not_a_bare_422(api_client: TestClient, logged_in_user):
+    """task-13 final-review I-3, same reasoning as the sessions-route sibling
+    above — the Messages ceiling (500, not 200) must answer identically."""
+    import app.api.chat as chat_api
+
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": chat_api.MESSAGES_MAX_PAGE_SIZE + 1})
+    assert r.status_code == 400
+    body = r.json()
+    assert body["detail"]["error"] == "invalid_query"
+    assert str(chat_api.MESSAGES_MAX_PAGE_SIZE) in body["detail"]["message"]
 
 
 def test_messages_page_projects_only_the_returned_rows(api_client: TestClient, logged_in_user, monkeypatch):

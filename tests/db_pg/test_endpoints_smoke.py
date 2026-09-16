@@ -767,6 +767,26 @@ class TestChatCitationSmoke:
 
 
 # ---------------------------------------------------------------------------
+# Chat "Suggested for you" (spec §5.4, desktop-web IA parity Task 6) —
+# final-review C-1: had no smoke/behavioral coverage on either app-state
+# backend.
+# ---------------------------------------------------------------------------
+
+
+class TestChatSuggestionsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/chat/suggestions",
+    }
+
+    def test_suggestions_answer_the_shape_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/chat/suggestions", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        body = r.json()
+        assert "items" in body
+        assert isinstance(body["items"], list)
+
+
+# ---------------------------------------------------------------------------
 # Connectors — on-demand connector setup prompt (seed-backed, no DB reads;
 # smoked on both backends anyway so the auth dependency chain is exercised)
 # ---------------------------------------------------------------------------
@@ -2114,6 +2134,108 @@ class TestMyStackSmoke:
         result = cli_client_both["invoke"](["my-stack", "show"])
         assert result.exit_code == 0
         assert "cli-stack-remove-skill" not in result.output
+
+
+# ---------------------------------------------------------------------------
+# Library (desktop-web IA parity, spec §5.1-§5.2) — final-review C-1: none of
+# the four routes had ANY smoke/behavioral coverage on both app-state
+# backends. `build_library_model` fans out over ~10 repositories, so this is
+# the mechanism that would have caught a new route answering differently on
+# the frozen DuckDB backend than on Postgres.
+# ---------------------------------------------------------------------------
+
+
+class TestLibrarySmoke:
+    COVERED_ROUTES = {
+        "GET /api/library",
+        "GET /api/library/{kind}/{item_id}",
+        "POST /api/library/{kind}/{item_id}/membership",
+        "DELETE /api/library/{kind}/{item_id}/membership",
+    }
+
+    def test_list_answers_the_closed_envelope_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/library", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        body = r.json()
+        assert set(body) == {"generated_for", "definitions", "counts", "tabs", "next_cursor", "load_errors"}
+        assert body["generated_for"]["credential"] == "session"
+
+    def test_show_a_data_package_row_on_both_backends(self, seeded_app_both):
+        """A Library data-package row resolves via `StackResolver.browse` —
+        grant-based, not admin god-mode (same rule `_seed_library_rows` in
+        `tests/test_vocabulary_catalog.py` documents) — so this needs a real
+        grant even for the admin caller, or `_resolve_row` sees no row at
+        all and 404s. `requirement="available"` is passed explicitly
+        (matching every real caller — `POST /api/admin/grants`'s own
+        Pydantic model always supplies one, `app/api/access.py:1209`):
+        leaving it `None` answers `available` on DuckDB (a column DEFAULT)
+        but stores a genuine SQL NULL on Postgres, which
+        `StackResolver._grants`'s `requirement == "required"`/`"available"`
+        split matches neither bucket of — an omitted `requirement` is a
+        fixture bug, not a backend one, so this test does not lean on either
+        column default."""
+        from src.repositories import (
+            data_packages_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+
+        pkg_id = data_packages_repo().create(
+            name="Smoke Test Package",
+            slug="library-smoke-package",
+            description="fixture",
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        everyone = user_groups_repo().get_by_name("Everyone")
+        members = user_group_members_repo()
+        # "Auto-membership" is a UX label, not a seeded row (task-13-review
+        # T12 fixture note, `tests/test_vocabulary_catalog.py`): the admin
+        # caller needs an actual `user_group_members` row here too, same as
+        # any other user, or `StackResolver.browse` sees no grant at all.
+        if not members.has_membership("admin1", everyone["id"]):
+            members.add_member("admin1", everyone["id"], source="test")
+        resource_grants_repo().create(
+            group_id=everyone["id"],
+            resource_type="data_package",
+            resource_id=pkg_id,
+            assigned_by="admin1",
+            requirement="available",
+        )
+        r = seeded_app_both["client"].get(
+            f"/api/library/data_package/{pkg_id}", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["row"]["id"] == pkg_id
+        assert "detail" in body and "access" in body
+
+    def test_show_an_unknown_row_is_a_typed_404_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/library/data_package/does-not-exist", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 404
+        assert r.json()["detail"]["error"] == "not_found"
+
+    def test_membership_add_then_remove_round_trips_on_both_backends(self, seeded_app_both):
+        """`files` (a Collection the caller owns) needs no RBAC grant setup —
+        the smallest fixture that exercises the full dispatch + re-read cycle
+        (`_dispatch_membership` -> `add_artefact`/`remove_artefact`)."""
+        client = seeded_app_both["client"]
+        h = _analyst_headers(seeded_app_both)
+        rc = client.post("/api/collections", json={"name": "Library Smoke Collection"}, headers=h)
+        assert rc.status_code == 201, rc.text
+        corpus_id = rc.json()["id"]
+
+        ra = client.post(f"/api/library/files/{corpus_id}/membership", headers=h)
+        assert ra.status_code in (200, 201)
+        assert ra.json()["row"]["access"]["member"] is True
+
+        rr = client.delete(f"/api/library/files/{corpus_id}/membership", headers=h)
+        assert rr.status_code == 200
+        assert rr.json()["row"]["access"]["member"] is False
 
 
 # ---------------------------------------------------------------------------
