@@ -897,6 +897,13 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertFalse(
       chat.currentState.items.contains { $0.tags.contains("http_error") },
       "the raw protocol string must never reach the transcript (spec §1/§3.2)")
+    // Residual round, N2: the server's 409 rejects the send just as surely
+    // as the CLI's own local `turn_in_flight` refusal does (`failSend`) —
+    // the composer must get its text back exactly the same way, not lose
+    // it silently.
+    XCTAssertEqual(
+      chat.currentState.draft, "hello",
+      "nothing is lost to a refusal — the server-409 path must restore the draft too")
   }
 
   /// Spec 3.9: a turn started on the web surfaces as the server's 409.

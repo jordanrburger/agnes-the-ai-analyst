@@ -1213,10 +1213,25 @@ public final class ChatModel: ObservableObject {
       // rendered row should suppress a tag it can see already shown on its
       // paired bubble is a display decision for Task 7, not a data decision
       // for this model.
-      if !tags.isEmpty {
+      // Residual round, N2: the server's own `turn_in_flight` 409 rejects
+      // the send just as surely as the CLI's local refusal does
+      // (`failSend`, below) — the message never reached anything — so it
+      // gets the composer text back the same way, rather than silently
+      // dropping it as this used to (only `sendTexts[end.opID] = nil`, no
+      // restore). Popped BEFORE the mutate closure so the "nothing is lost
+      // to a refusal" rule applies even if this branch has no other tags
+      // to append (kept for symmetry with `failSend`, though
+      // `isConversationBusy` always adds one today).
+      let restoredDraftText = isConversationBusy ? sendTexts.removeValue(forKey: end.opID) : nil
+      if !tags.isEmpty || restoredDraftText != nil {
         mutate(key) { state in
           if let index = state.items.firstIndex(where: { $0.id == end.opID }) {
             state.items[index].tags.append(contentsOf: tags)
+          }
+          if let restoredDraftText,
+            state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          {
+            state.draft = restoredDraftText
           }
         }
       }
