@@ -1387,6 +1387,9 @@ sessions:
   # transcripts out of the filesystem session store entirely — the prior
   # behavior, where chat_messages was the only copy and had no admin
   # transcript viewer. Env override: AGNES_SESSIONS_INCLUDE_CHAT.
+  # On or off, a session owned by a seeded system identity (the semantic
+  # drafter's headless auto-draft turns) is never exported: Agnes talking
+  # to itself is not an analyst session.
   include_chat: true
 
 # --- Hosted Data Apps (optional) ---
