@@ -96,6 +96,15 @@
     border-radius: var(--radius-sm);
     padding: 2px 6px;
 }
+/* #2534: a pointer from the "Imported … read-only" badge to where the actual
+   write path lives (the model's own detach escape hatch) — inline with the
+   badge, not the block-level `.slb-registry-link` used elsewhere on this
+   page. */
+.slb-model-link {
+    font-size: 12.5px;
+    color: var(--ds-text-secondary);
+}
+.slb-model-link a { color: var(--ds-primary); }
 </style>
 {% endblock %}
 
@@ -110,6 +119,13 @@
 <div class="slb-meta">
     {% if is_imported %}
     <span class="badge">Imported from {{ source_label }} — read-only</span>
+    {# The write path for an imported object lives one level up, on the
+       model itself (the F3 "detach & override" escape hatch — see the
+       router's own note above `semantic_layer_detail`), not here. This
+       object's own page stays a pure read-only rendering either way; the
+       link only points at where that door actually is, reusing the same
+       `slug`/`back_tab` the hero's own back link resolves. #}
+    <span class="slb-model-link">&middot; <a href="/semantic-layer/{{ slug | urlencode }}?tab={{ back_tab }}">see the model</a></span>
     {% else %}
     <span class="badge">Created in Agnes</span>
     {% endif %}

@@ -352,11 +352,11 @@ function fmtOwnedModels(s) {
   // A count with something behind it is a DOOR. The number is exactly where
   // an admin asks "which two?", and the only answer this page offered was the
   // words "Semantic models" in its subtitle — so the cell stating the fact was
-  // the one thing that could not open it (#2200). `/semantic-layer` has no
-  // per-source filter yet, so this lands on every model the caller can read
-  // with the Models tab already selected; the filter is a follow-up.
+  // the one thing that could not open it (#2200). `/semantic-layer?source_ref=`
+  // (#2534) narrows the Models tab to just this source's models, rather than
+  // landing on every model the caller can read.
   if (n > 0) {
-    return `<a class="ss-models ss-models-neutral ss-models-link" href="/semantic-layer?tab=models" title="See the imported models.">${esc(label)}</a>`;
+    return `<a class="ss-models ss-models-neutral ss-models-link" href="/semantic-layer?tab=models&source_ref=${encodeURIComponent(s.id)}" title="See the imported models.">${esc(label)}</a>`;
   }
   return `<span class="ss-models ss-models-neutral" title="Nothing imported yet.">${esc(label)}</span>`;
 }

@@ -84,6 +84,7 @@ from src.repositories import (
     recipes_repo,
     resource_grants_repo,
     semantic_model_repo,
+    semantic_source_repo,
     store_entities_repo,
     store_lint_repo,
     store_submissions_repo,
@@ -4943,8 +4944,14 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # touched by this feature. RBAC tier matches the rest of the read surface in
 # app/api/semantic_models.py: any authenticated user, filtered through
 # `_can_read_model` (a Data Package grant or a direct `semantic_model` grant
-# — never admin-only). Editing is a later increment; nothing on any of the
-# three pages below offers a write affordance.
+# — never admin-only). These three pages still render the stored document
+# read-only, with no INLINE editor anywhere on them — but the model detail
+# page does now offer a real write affordance: the F3 "detach & override"
+# escape hatch (commit 52d52e772), a `Detach to edit` button available to an
+# admin on Postgres (see semantic_layer_detail.html). It detaches the model
+# from its source's provenance and hands it to the manual editor rather than
+# editing in place, which is why the list and object-detail pages below
+# still carry none of it.
 # ---------------------------------------------------------------------------
 
 _SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
@@ -5103,6 +5110,7 @@ def _can_author_semantic_model(user: dict, conn: duckdb.DuckDBPyConnection) -> b
 async def semantic_layer_list(
     request: Request,
     tab: str = Query("models"),
+    source_ref: str | None = Query(None),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5145,6 +5153,32 @@ async def semantic_layer_list(
     # unique-per-row URL, the follow-up noted on `_readable_model_by_slug`.
     readable_rows = readable_semantic_model_rows(user, conn, surface="/semantic-layer")
     newest_by_slug = newest_rows_by_slug(readable_rows)
+
+    # `source_ref` (#2534) narrows the Models tab to one CONFIGURED semantic
+    # source — the admin's `/admin/semantic-sources` "N models" link, which
+    # otherwise lands on every source's models with no way to tell them apart.
+    # Applied strictly on top of the RBAC-filtered rows above: it can only
+    # narrow what the caller could already read, never widen it. An unknown
+    # or empty-provenance value simply matches nothing, rendering the page's
+    # existing empty state rather than erroring.
+    source_ref_filter = (source_ref or "").strip() or None
+    if source_ref_filter:
+        newest_by_slug = {
+            slug: row for slug, row in newest_by_slug.items() if row.get("source_ref") == source_ref_filter
+        }
+
+    #: Resolved once, only when needed, for the banner below — the source's own
+    #: display name when `source_ref` still names a configured source, the raw
+    #: value otherwise (the legacy `config.provenance` override case, where
+    #: `source_ref` is not a source id at all).
+    source_ref_name = source_ref_filter
+    if source_ref_filter:
+        try:
+            src_row = semantic_source_repo().get(source_ref_filter)
+        except Exception:
+            src_row = None
+        if src_row and src_row.get("name"):
+            source_ref_name = str(src_row["name"])
 
     models = []
     for row in newest_by_slug.values():
@@ -5480,6 +5514,8 @@ async def semantic_layer_list(
         glossary_count=glossary_count,
         glossary_count_label=_glossary_count_label(glossary_count),
         can_author_model=_can_author_semantic_model(user, conn),
+        source_ref_filter=source_ref_filter,
+        source_ref_name=source_ref_name,
     )
     return templates.TemplateResponse(request, "semantic_layer_list.html", ctx)
 

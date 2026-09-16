@@ -331,6 +331,74 @@ class TestModelList:
         assert "beta_ds" in d.text  # opens the newer row, matching the single card
 
 
+class TestSourceRefFilter:
+    """#2534: the admin's `/admin/semantic-sources` "N models" link lands on
+    every source's models, not just the one that owns them. A `source_ref`
+    query param on the Models tab narrows to one configured source."""
+
+    def _seed_source(self, source_id: str = "src-a", name: str = "Analytics git repo") -> None:
+        from src.repositories import semantic_source_repo
+
+        semantic_source_repo().create(
+            id=source_id,
+            kind="git",
+            name=name,
+            adapter="native",
+            config={"repo_url": "https://example.com/repo.git"},
+        )
+
+    def test_source_ref_filters_to_the_matching_models_only(self, seeded_app):
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        _seed_model(id="manual/_/b", slug="beta", source="ossie_git", source_ref="src-b")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "alpha" in r.text
+        assert "beta" not in r.text
+
+    def test_rbac_still_applies_underneath_the_source_ref_filter(self, seeded_app):
+        """A non-admin caller who cannot read a model must not see it even
+        when it matches the requested `source_ref`."""
+        row = _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        _seed_model(id="manual/_/c", slug="charlie", source="ossie_git", source_ref="src-a")
+        _grant_model(row["id"])  # analyst can read "alpha" only, not "charlie"
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["analyst_token"]))
+        assert r.status_code == 200
+        assert "alpha" in r.text
+        assert "charlie" not in r.text
+
+    def test_unknown_source_ref_renders_the_empty_state_not_an_error(self, seeded_app):
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=does-not-exist", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "alpha" not in r.text
+
+    def test_banner_shows_resolved_source_name(self, seeded_app):
+        self._seed_source("src-a", name="Analytics git repo")
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "Analytics git repo" in r.text
+        assert 'href="/semantic-layer?tab=models"' in r.text
+
+    def test_banner_falls_back_to_the_raw_source_ref_when_unresolvable(self, seeded_app):
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="legacy-ref-123")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=legacy-ref-123", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "legacy-ref-123" in r.text
+
+    def test_no_banner_when_source_ref_is_absent(self, seeded_app):
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "Showing models from" not in r.text
+
+
 class TestAModelIdPinsWhichSameSlugRowOpens:
     """Devin on #2467: a link that names ONE row cannot be built from its slug
     alone. `_readable_model_by_slug` resolves to the newest same-slug row the
@@ -1005,6 +1073,18 @@ class TestObjectDetail:
         # native.
         for marker in ('method="post"', ">Edit<", ">Save<", ">Delete<", "/api/admin/semantic-models"):
             assert marker not in body, f"unexpected edit affordance: {marker!r}"
+
+    def test_imported_object_points_back_to_the_model_for_the_write_path(self, seeded_app):
+        """#2534: the "Imported … read-only" badge said nothing about where a
+        real write affordance (the model's own detach escape hatch) lives —
+        add a small pointer, not a duplicate explanation."""
+        _seed_model(id="manual/_/kb3", slug="kb_retail3", source="keboola_metastore")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer/kb_retail3/dataset:orders", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        body = r.text
+        assert "see the model" in body
+        assert 'href="/semantic-layer/kb_retail3?tab=datasets"' in body
 
     def test_native_source_has_no_imported_badge(self, seeded_app):
         _seed_model()

@@ -525,6 +525,51 @@
         transition: none;
     }
 }
+
+/* ── Source-ref filter chip (#2534) ──────────────────────────────────────
+   Same shape/tokens as the model detail page's own `.slb-filter-chip` (its
+   `q` filter chip) — kept page-local here too, rather than sharing a
+   stylesheet for one small pill. */
+.slb-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 22rem;
+    height: 28px;
+    padding: 0 5px 0 11px;
+    margin: 0 0 var(--space-4);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ds-primary);
+    background: var(--ds-primary-light);
+    border: 1px solid color-mix(in srgb, var(--ds-primary) 30%, transparent);
+    border-radius: var(--ds-radius-pill);
+}
+.slb-filter-chip__label { flex: none; font-weight: 500; color: var(--ds-text-secondary); }
+.slb-filter-chip__value {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+}
+.slb-filter-chip__x {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 17px;
+    height: 17px;
+    border: none;
+    background: color-mix(in srgb, var(--ds-primary) 14%, transparent);
+    color: var(--ds-primary);
+    border-radius: 50%;
+    font: inherit;
+    font-size: 13px;
+    line-height: 1;
+    text-decoration: none;
+}
+.slb-filter-chip__x:hover { background: var(--ds-primary); color: var(--ds-text-inverse); }
+.slb-filter-chip__x:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
 </style>
 {% endblock %}
 
@@ -576,6 +621,21 @@
    whole (unbounded) list, so what is added is the glossary (capped at 500)
    and the model cards, not three times anything. #}
 <div class="sl-bucket" data-bucket="models"{% if active_tab != 'models' %} hidden{% endif %}>
+{% if source_ref_filter %}
+{# #2534: `/admin/semantic-sources`' "N models" link narrows the tab to one
+   CONFIGURED source (`source_ref`), a dimension the client-side facet engine
+   above cannot express — a source is often the SAME connector type as another
+   (two git sources both show as "ossie_git" in the Source facet), so only the
+   server, which knows the actual source row, can say which one this is. Same
+   removable-chip shape as the model detail page's `q` filter
+   (`.slb-filter-chip`), kept page-local rather than importing that page's
+   styles for one banner. #}
+<div class="slb-filter-chip" data-testid="sl-source-ref-chip">
+    <span class="slb-filter-chip__label">Showing models from</span>
+    <span class="slb-filter-chip__value">{{ source_ref_name }}</span>
+    <a class="slb-filter-chip__x" href="/semantic-layer?tab=models" aria-label="Clear source filter">&times;</a>
+</div>
+{% endif %}
 {% if models %}
 <div class="fbar-grid sl-grid" id="models-list">
     {# The authoring door, first in the grid. `can_author_model` is the server's
