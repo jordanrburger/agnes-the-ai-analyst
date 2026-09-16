@@ -609,7 +609,7 @@ guardrail bullets, example questions, icon, color, and a cover image.
 | `icon` | string | — | Single emoji glyph (e.g. `💰`, `🔍`) |
 | `color` | string | — | 6-digit hex value (e.g. `#10b981`) — other formats return 422 |
 | `cover_image_url` | string | — | URL or **data URI**. Send `""` (empty string) to clear the cover image. |
-| `status` | string | — | One of `prod`, `poc`, `coming-soon`, `draft`. `coming-soon` hides the package from non-admin users. |
+| `status` | string | — | One of `prod`, `poc`, `coming-soon`, `draft`. `draft` hides the package from non-admin users; `coming-soon` stays visible in the Library but is never delivered (no local copy, not in the pull manifest); `poc` is a label with no behaviour. |
 | `category` | string | — | Free-text category label. Send `""` to clear. |
 | `owner_name` | string | — | |
 | `owner_team` | string | — | |

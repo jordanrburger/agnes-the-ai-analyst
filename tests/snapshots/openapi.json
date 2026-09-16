@@ -21158,7 +21158,7 @@
         ]
       },
       "post": {
-        "description": "Create a new Data Package. ``slug`` is the user-visible stable id; the\nUNIQUE constraint in DuckDB raises ``ConstraintException`` on collision and\nwe translate that to ``409 slug_exists`` per spec.",
+        "description": "Create a new Data Package. ``slug`` is the user-visible stable id; the\nUNIQUE constraint on it raises ``ConstraintException`` on DuckDB and\nSQLAlchemy's ``IntegrityError`` on Postgres, and both are translated to\n``409 slug_exists`` per spec \u2014 a collision must never surface as a 500.",
         "operationId": "create_data_package_api_admin_data_packages_post",
         "parameters": [
           {
