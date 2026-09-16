@@ -29,6 +29,17 @@ def test_failed_send_restores_the_composer_text():
 
 
 def test_failed_send_still_reports_the_failure_and_unsettles_the_agent():
+    """It must SAY something and it must unsettle the agent.
+
+    The wording moved: this path used to set the thread's status pill
+    (`Could not start chat: <raw HTTP status>`), which on the landing is a pill
+    ~700px from the composer the reader just used — and since this catch always
+    hands them back to the empty state, it fired alongside the inline failure
+    under the suggestions, giving one failure two wordings. The inline one
+    carries the retry, so it is the only one now; the raw error goes to the
+    console.
+    """
     body = _submit_body()
-    assert "Could not start chat:" in body
+    assert "showSuggestionFailure(" in body, "the failure is not surfaced at all"
+    assert "Agnes couldn't be reached just now" in body
     assert "_markConversationNotStarted();" in body

@@ -86,6 +86,16 @@ is enough.
 
 ## Landing PRs: the merge queue
 
+A finished PR goes **ready** (`gh pr ready <N>`), never draft: Devin reviews
+ready PRs and ignores drafts, and the approval that lets a PR enter the queue
+comes from Devin's verdict. Arm the CI monitor's autofix (Claude Code desktop's
+CI popover, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`) so
+review comments and CI failures wake the session, and arm auto-merge. Draft is
+for work that is actually unfinished or that you deliberately do not want
+merged. **The release-cut PR is the exception:** `agnes-releaser` never runs
+`gh pr merge` in any form — it reports the cut PR as ready and a human reviews,
+queues and merges it.
+
 Since 2026-09-07 a GitHub merge queue on `main` lands ready PRs — the
 hand-driven merge trains are retired. Queue a PR with
 `gh pr merge <N> --merge --auto` (or "Merge when ready"); the
@@ -127,7 +137,8 @@ image and a `smoke-test` job pulls it and runs a docker-compose stack.
 If the smoke test fails:
 
 - `rollback-on-smoke-fail` calls `rollback.yml`, which re-points `:stable`
-  to the previous known-good build.
+  and `:rapid` to the previous known-good build. `:daily` is not touched —
+  roll it back with `promote-daily.yml -f source_tag=stable-YYYY.MM.N`.
 - A tracking issue labeled `bug` is opened with the failing image, the
   commit SHA, the deprecated tag, and the rollback target.
 

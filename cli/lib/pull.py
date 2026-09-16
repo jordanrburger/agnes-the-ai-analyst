@@ -2412,7 +2412,7 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "slice, not the whole table (the server also flags this per-response "
         "as `row_scope`). Before summarizing a result from one of these "
         "tables, state that qualification -- never present a count or "
-        "aggregate over one as an organisation-wide figure.",
+        "aggregate over one as an organization-wide figure.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]

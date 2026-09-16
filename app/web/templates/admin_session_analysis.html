@@ -118,7 +118,7 @@
   </section>
 
   <section class="obs-kpis" aria-label="Session analysis metrics">
-    <div class="obs-kpi"><span class="obs-kpi-label">Analysed</span><span class="obs-kpi-value" id="k-total">—</span><span class="obs-kpi-sub">conversations</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Analyzed</span><span class="obs-kpi-value" id="k-total">—</span><span class="obs-kpi-sub">conversations</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Success rate</span><span class="obs-kpi-value" id="k-rate">—</span><span class="obs-kpi-sub" id="k-rate-sub">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Failures</span><span class="obs-kpi-value" id="k-failed">—</span><span class="obs-kpi-sub" id="k-failed-sub">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Technical</span><span class="obs-kpi-value" id="k-tech">—</span><span class="obs-kpi-sub">our plumbing broke</span></div>
@@ -192,7 +192,7 @@
     const last   = byDay[byDay.length - 1];
     const accent = getComputedStyle(document.documentElement).getPropertyValue('--ds-primary').trim() || '#4f46e5';
     el.innerHTML =
-      chartCard('Conversations analysed / day', fmtN(last.total), 'latest day', totals, accent) +
+      chartCard('Conversations analyzed / day', fmtN(last.total), 'latest day', totals, accent) +
       chartCard('Success rate / day', pct(last.succeeded, last.total) + '%', 'latest day', rates, accent);
   }
 
@@ -240,7 +240,7 @@
     $('k-rate').textContent     = d.total ? pct(d.succeeded, d.total) + '%' : '—';
     $('k-rate-sub').textContent = `${fmtN(d.succeeded)} of ${fmtN(d.total)}`;
     $('k-failed').textContent   = fmtN(failed);
-    $('k-failed-sub').textContent = d.total ? pct(failed, d.total) + '% of analysed' : '—';
+    $('k-failed-sub').textContent = d.total ? pct(failed, d.total) + '% of analyzed' : '—';
     $('k-tech').textContent     = fmtN(tech);
     $('k-behav').textContent    = fmtN(behav);
 

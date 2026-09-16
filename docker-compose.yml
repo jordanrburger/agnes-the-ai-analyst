@@ -17,6 +17,10 @@ services:
     env_file: .env
     environment:
       - DATA_DIR=/data
+      # The tag this deployment follows, exactly as the image reference below
+      # resolves it — including the `stable` default when .env sets no
+      # AGNES_TAG, where the image's own baked AGNES_TAG would name the build.
+      - AGNES_DELIVERY_CHANNEL=${AGNES_TAG:-stable}
       # Steer per-call tempdirs (Snowflake UNLOAD slice staging,
       # CSV→parquet intermediates) onto the data volume. The container
       # default ``/tmp`` lives on overlayfs (boot disk), which fills

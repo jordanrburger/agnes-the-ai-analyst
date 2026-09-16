@@ -114,6 +114,70 @@ def test_render_uses_override_when_set(conn):
     assert "charlie@example.com" in out
 
 
+def test_override_without_the_spelling_rule_gets_it_appended(conn):
+    """#2499: an admin override replaces the shipped template wholesale, and
+    with it the American-English rule the template carries. The rule is a
+    platform convention, so the rendered override carries it regardless."""
+    ClaudeMdTemplateRepository(conn).set(
+        "# {{ instance.name }} Workspace\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "Write American English" in out
+    # Appended AFTER the override's own content, never spliced into it.
+    assert out.index("Hello ") < out.index("Write American English")
+    assert out.count("Write American English") == 1
+
+
+def test_override_carrying_the_marker_is_left_alone(conn):
+    """An admin who started from the shipped template keeps its bullet — and
+    the machine-owned marker inside it — so nothing is appended twice."""
+    from src.claude_md import WRITING_LOCALE_MARKER
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\n- **Write American English** in every reply. "
+        + WRITING_LOCALE_MARKER
+        + "\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert out.count("Write American English") == 1
+    assert "## Spelling convention" not in out
+
+
+def test_a_stale_marker_without_the_rule_still_gets_it(conn):
+    """The admin deleted the bullet and overlooked the HTML comment: the
+    marker alone is a leftover, not a statement of the rule."""
+    from src.claude_md import WRITING_LOCALE_MARKER
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\n" + WRITING_LOCALE_MARKER + "\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "## Spelling convention" in out
+    assert out.count("Write American English") == 1
+
+
+def test_override_that_only_mentions_or_negates_the_rule_still_gets_it(conn):
+    """The phrase in prose is not the rule: an override that quotes or negates
+    it does not carry the marker, so the platform floor is appended anyway."""
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\nDo not Write American English; use British spelling. Hello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "## Spelling convention" in out
+    assert out.index("British spelling") < out.index("## Spelling convention")
+
+
+def test_default_template_states_the_spelling_rule_exactly_once(conn):
+    """The shipped template carries the rule itself; the append path must not
+    fire on the default render (which would say it twice)."""
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert out.count("Write American English") == 1
+
+
 def test_render_override_tables_list(conn):
     # Seed a table registry entry and ensure the test user is an admin so
     # RBAC filtering does not hide the table.

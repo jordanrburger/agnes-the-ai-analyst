@@ -21,7 +21,7 @@ from uuid import uuid4
 # not import back into this module.
 from app.chat import agent_profile, inbound, routing, runner
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig, concurrency_cap
+from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import build_message_parts, parts_to_tool_calls, parts_to_tool_results
@@ -281,23 +281,26 @@ _INBOUND_POLL_INTERVAL_SEC = 2.0
 # restart bug.
 
 
-def agnes_server_url() -> str:
+def agnes_server_url(provider: str = "") -> str:
     """Server URL the chat sandbox and the seeded workspace use to reach Agnes.
 
-    Resolution order — first non-empty wins:
+    Thin alias for :func:`app.chat.config.sandbox_rails_url` — the resolution
+    lives there because ``egress_compose_mismatches`` and the boot gate must
+    judge the URL that actually ships, and config.py is the module both can
+    import (this one imports it, not the other way round). The name stays here
+    because it is the import path every caller, test and infra comment names.
 
-    1. ``SERVER_URL`` — the deployment's public URL.
-    2. ``AGNES_INTERNAL_URL`` — data-rails-only override for deployments that
-       cannot (or don't want to) set ``SERVER_URL``; it feeds only this chain,
-       never OAuth issuers or discovery metadata.
-    3. Loopback — local dev.
+    ``provider`` is the configured ``chat.provider``. It matters: the
+    ``docker`` sandbox is a container on an internal, no-route-out bridge and
+    needs a container-reachable address, while the ``kai-agent`` engine's
+    sandbox is a remote microVM that needs the public origin. Pass it wherever
+    it is known; the default (``""``) keeps the historical public-first order.
 
     Feeds both the sandbox env (``AGNES_SERVER``, read by the agnes CLI) and
     the workspace seed (``WorkdirManager.server_url`` in app/main.py) so the
     two rails can never drift apart again.
     """
-    url = os.environ.get("SERVER_URL") or os.environ.get("AGNES_INTERNAL_URL") or "http://127.0.0.1:8000"
-    return url.rstrip("/")
+    return sandbox_rails_url(provider)
 
 
 def engine_session_id(config) -> str | None:
@@ -466,6 +469,18 @@ class LiveSession:
     #: retirement and unattended-resolution must broadcast/deliver
     #: question-typed frames, not approval-typed ones.
     pending_questions: dict = field(default_factory=dict)
+    #: The most recent ``confirmation_required`` frame (tool-call-budget
+    #: stall) not yet cleared by a resuming user message, or ``None``. Same
+    #: replay/renotify treatment as ``pending_approvals`` — a sink that
+    #: attaches or loses its only capable peer while the turn is still
+    #: parked must see/hear about it — but unkeyed: the runner only ever
+    #: has one turn (and so one budget stall) in flight at a time, unlike
+    #: approval/question cards which can have several outstanding. No
+    #: "resolved" counterpart exists (review on #2460): the stall
+    #: ends when the user's next message reaches the runner, not through a
+    #: decision frame, so this is simply cleared rather than retired with a
+    #: broadcast.
+    pending_confirmation: dict | None = None
     #: ``chat.tool_call`` audit rows waiting for their ``tool_result``, keyed
     #: by ``tool_use_id`` → ``(perf_counter at the call frame's arrival, the
     #: producer's own ``emitted_at`` stamp or None, params)``.
@@ -638,10 +653,12 @@ def _approval_attended(live: LiveSession) -> bool:
 
 #: Push-only sinks (the Slack bridge) advertise a poster method per card
 #: kind; the fan-out looks the right one up by the request frame's type so an
-#: approval nudge and a question nudge each get their own copy.
+#: approval nudge, a question nudge and a tool-call-budget nudge each get
+#: their own copy.
 _CARD_POSTER_ATTR = {
     "approval_request": "_post_approval_request",
     "question_request": "_post_question_request",
+    "confirmation_required": "_post_confirmation_required",
 }
 
 
@@ -2001,7 +2018,7 @@ class ChatManager:
 
     # --- detach / linger / pause --------------------------------------------
 
-    async def _replay_pending_approvals_to(self, live: LiveSession, sink) -> None:
+    async def _replay_pending_approvals_to(self, live: LiveSession, sink, *, include_confirmation: bool = True) -> None:
         """Send every still-unanswered approval card to a newly seated sink.
 
         One rule for all three attach paths — ``_seat_sink``, ``add_sink`` and
@@ -2019,9 +2036,25 @@ class ChatManager:
         Pending question cards ride along for the same reason: a browser
         attaching mid-question must get the card back or the AskUserQuestion
         call stalls until the gate's timeout with nothing on screen.
+
+        A pending ``confirmation_required`` rides too (#2460) — UNLESS
+        ``include_confirmation`` is False. That escape hatch exists for
+        exactly one caller, ``_ensure_slack_sink``: it rebuilds a sink
+        specifically because a forwarded user message is about to be
+        delivered to this same ``live`` right after it returns
+        (``_inbound_consumer_loop``, its only call site), and that message
+        is itself what resolves the stall. Replaying the nudge there would
+        tell the user to "continue" a turn their own message is in the
+        middle of resuming (review on #2460) — a confusion approval
+        and question cards don't share, since neither of THEIR replies
+        resolves the gate that raised them, so they keep riding every
+        attach path unconditionally.
         """
         attended = _approval_attended(live)
-        for frame in list(live.pending_approvals.values()) + list(live.pending_questions.values()):
+        pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
+        if include_confirmation and live.pending_confirmation is not None:
+            pending.append(live.pending_confirmation)
+        for frame in pending:
             with contextlib.suppress(Exception):
                 await sink.send_json({**frame, "attended": attended})
 
@@ -2035,10 +2068,19 @@ class ChatManager:
         same stall this branch exists to prevent, in a wider window
         (Devin Review on #1157). Idempotent: a card already marked unattended
         is not re-posted, and the Slack bridge dedupes by request_id anyway.
+
+        A pending ``confirmation_required`` rides along too (review on
+        #2460): the same "the pump iteration that raised it isn't the only
+        moment a sink can be lost" gap applies to the tool-call-budget stall,
+        which has no ``request_id`` to resolve — ``_resolve_if_unattended``
+        is skipped for it, same as the post-broadcast correction below.
         """
-        if (not live.pending_approvals and not live.pending_questions) or _approval_attended(live):
+        pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
+        if live.pending_confirmation is not None:
+            pending.append(live.pending_confirmation)
+        if not pending or _approval_attended(live):
             return
-        for frame in list(live.pending_approvals.values()) + list(live.pending_questions.values()):
+        for frame in pending:
             if frame.get("attended") is False:
                 continue
             frame["attended"] = False
@@ -2048,7 +2090,8 @@ class ChatManager:
                 if poster is not None:
                     with contextlib.suppress(Exception):
                         await poster(frame)
-            await self._resolve_if_unattended(live, frame)
+            if frame.get("type") != "confirmation_required":
+                await self._resolve_if_unattended(live, frame)
 
     async def detach_sink(self, chat_id: str, ws) -> None:
         """Remove ws from the session's sink list. When the last sink leaves,
@@ -2922,14 +2965,14 @@ class ChatManager:
             # The agnes CLI inside the sandbox reads its server URL from
             # AGNES_SERVER (cli/config.py) — the previous AGNES_API had no
             # consumer, so `agnes catalog`/`query`/… silently fell back to
-            # http://localhost:8000 and could never reach the server. The
-            # sandbox is a remote microVM, so this MUST be a reachable URL:
-            # prefer SERVER_URL (the deployment's public URL, same value
-            # WorkdirManager seeds into the workspace), falling back to
-            # AGNES_INTERNAL_URL then loopback — see agnes_server_url().
-            # Operators running cloud chat must set one of the two for the
-            # data rails to work.
-            "AGNES_SERVER": agnes_server_url(),
+            # http://localhost:8000 and could never reach the server. This
+            # MUST be an address THIS provider's sandbox can reach, which is
+            # not the same address for both: a docker sandbox sits on an
+            # internal bridge and wants AGNES_INTERNAL_URL, the engine's
+            # remote microVM wants the public SERVER_URL. Resolved per
+            # provider — see agnes_server_url(). Operators running cloud chat
+            # must set the one their provider needs for the data rails to work.
+            "AGNES_SERVER": agnes_server_url(getattr(self._config, "provider", "")),
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
             "AGNES_DAILY_BUDGET_USD": str(self._config.daily_anthropic_spend_usd),
@@ -3188,6 +3231,29 @@ class ChatManager:
                 # kind of interactive web card, so a sink that can draw one
                 # can draw the other.
                 frame["attended"] = _approval_attended(live)
+            if frame.get("type") == "confirmation_required":
+                # Same "is a human actually watching" question as the
+                # approval/question gate above: the runner's tool-budget note
+                # only reaches anyone through `chat.js` rendering a visible
+                # system note, so a session whose only sink is a bot/relay
+                # (Slack, or any other non-websocket surface) would otherwise
+                # park forever waiting on a "continue" nobody knows to send.
+                # Stamped BEFORE the fan-out for the same reason as above —
+                # every sink sees the same envelope — so a push-only sink
+                # (the Slack bridge) can decide whether to post its own
+                # actionable nudge.
+                frame["attended"] = _approval_attended(live)
+                # Registered as pending BEFORE the fan-out too, not after
+                # (review on #2460): `_broadcast` below can await a
+                # slow sink for a while, and in that window a user message
+                # arriving through a *different* task (the WS/Slack inbound
+                # handler) reaches `_deliver_local_user_message`, which
+                # un-parks the runner and clears `pending_confirmation`.
+                # Registering only after the fan-out finished would let that
+                # already-resolved stall get written back afterwards — the
+                # correction block below double-checks
+                # ``live.pending_confirmation is frame`` for the same race.
+                live.pending_confirmation = frame
             if frame.get("type") == "assistant_message":
                 # Stamp provenance BEFORE the fan-out, so the live turn and a
                 # later reload of the same thread agree — `GET
@@ -3280,7 +3346,7 @@ class ChatManager:
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
-            if ftype in ("approval_request", "question_request"):
+            if ftype in ("approval_request", "question_request", "confirmation_required"):
                 # `attended` is stamped BEFORE the fan-out (the frame_seq
                 # contract wants one envelope for every sink), but _broadcast
                 # is also where a dead sink is discovered: a browser that
@@ -3290,8 +3356,23 @@ class ChatManager:
                 # quiet, and the very same fan-out then pruned the sink. The
                 # command stalled for the full timeout with nothing said
                 # anywhere. Re-derive afterwards and correct the record
-                # (Devin Review on #1157).
-                if frame.get("attended") and not _approval_attended(live):
+                # (Devin Review on #1157; extended to the tool-call-budget
+                # stall, which has no request_id to key a pending dict by —
+                # `live.pending_confirmation` was registered as this same
+                # frame object above, before the fan-out, so mutating it
+                # here is enough — on review on #2460).
+                #
+                # `live.pending_confirmation is not frame` catches a second,
+                # narrower #2460 race for confirmation_required specifically:
+                # the fan-out just awaited above can take long enough for a
+                # user message arriving on a different task to reach
+                # `_deliver_local_user_message` and clear (resolve) this
+                # exact stall WHILE this broadcast was still in flight for a
+                # slow sink. Correcting or renudging a THIS-frame that the
+                # session has already moved past would tell someone to
+                # "continue" a turn that already has.
+                stale_confirmation = ftype == "confirmation_required" and live.pending_confirmation is not frame
+                if not stale_confirmation and frame.get("attended") and not _approval_attended(live):
                     frame["attended"] = False
                     rid = frame.get("request_id")
                     if rid:
@@ -3302,7 +3383,7 @@ class ChatManager:
                         if poster is not None:
                             with contextlib.suppress(Exception):
                                 await poster(frame)
-                if not frame.get("attended"):
+                if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
             if ftype == "assistant_message":
                 # Broker-observed usage: drain once per turn, hydrate a
@@ -3923,6 +4004,29 @@ class ChatManager:
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                # A pending tool-call-budget stall is what this message most
+                # likely resumes (the "continue" the Slack/web nudge asked
+                # for) — cleared unconditionally rather than only when the
+                # text says "continue": ANY next message reaches the same
+                # waiting runner and un-parks the turn, so an unrelated new
+                # message clears it too, same as the runner's own state.
+                #
+                # Cleared HERE, still inside `_stdin_lock`, rather than after
+                # the lock is released (review on #2460, round 3): the
+                # forwarded-delivery-failure path in `_inbound_consumer_loop`
+                # takes the same lock around its own read of this exact
+                # field, so that read can never observe a half-updated
+                # state. It does NOT fully close the race against that
+                # path's Slack notification — round 4 moved the actual
+                # `send_json` back OUTSIDE the lock (holding a runner's
+                # stdin lock across an external HTTP call blocked every
+                # other write to this session for the length of a Slack
+                # round trip, a worse regression than the rare stale nudge
+                # it prevented) — so a message can still resolve the stall
+                # in the narrow gap between that read and the Slack request
+                # actually landing. Accepted: worst case is one redundant
+                # "continue" reminder, never a missed one.
+                live.pending_confirmation = None
         except Exception:
             # The message never reached the runner. `turn_in_flight` and
             # `turn_buffer` were never touched (they are only set below,
@@ -4064,6 +4168,14 @@ class ChatManager:
                     "reason": "the sandbox restarted before this was answered",
                 },
             )
+        # A pending tool-call-budget stall belongs to the process that
+        # raised it too, same as the two dicts above — but there is no
+        # "resolved" frame type for it to broadcast (#2460): the stall was
+        # never a request with a decision, just a park, and the fresh
+        # runner starts its own turn from zero rather than resuming the old
+        # one's budget count, so there is nothing left for a client to be
+        # told about.
+        live.pending_confirmation = None
 
     async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> None:
         """Answer an ``approval_request`` that nobody can ever answer.
@@ -4445,7 +4557,7 @@ class ChatManager:
             "message": None,
         }
 
-    async def _ensure_slack_sink(self, live: LiveSession, slack_origin: dict) -> None:
+    async def _ensure_slack_sink(self, live: LiveSession, slack_origin: dict) -> object | None:
         """Make sure ``live`` has a ``SlackSinkBridge`` for the Slack
         channel in ``slack_origin`` (``{"channel": ..., "thread_ts": ...}``),
         creating and seating one if missing.
@@ -4469,26 +4581,38 @@ class ChatManager:
         is lazy + guarded so a deployment without the Slack extras
         installed degrades to a logged skip, never a crash in the consumer
         loop. Best-effort by design: idempotent per (session, channel).
+
+        Returns the ``SlackSinkBridge`` this call just built and seated, or
+        ``None`` when one already covered ``channel`` (nothing to do) or
+        seating failed. The caller (``_inbound_consumer_loop``) needs that
+        reference for exactly one thing: this method withholds a pending
+        ``confirmation_required`` replay from a freshly built bridge on the
+        assumption that the forwarded message about to be delivered will
+        resolve the stall (review on #2460) — if that delivery then
+        FAILS, the assumption breaks, and the caller must replay the stall
+        to this specific bridge itself rather than leave it never told at
+        all (review on #2460, round 2).
         """
         from app.instance_config import get_public_url
 
         channel = (slack_origin or {}).get("channel") or ""
         if not channel:
-            return
+            return None
         try:
             from services.slack_bot.sink import SlackSinkBridge
         except Exception:
             logger.warning("cannot import SlackSinkBridge — Slack reply sink not re-established for %s", live.chat_id)
-            return
+            return None
         for entry in live.sinks:
             if isinstance(entry.sink, SlackSinkBridge) and entry.sink._channel == channel:
-                return
+                return None
         sink = SlackSinkBridge(
             channel=channel,
             thread_ts=(slack_origin or {}).get("thread_ts") or "",
             chat_id=live.chat_id,
             owner=live.user_email,
             web_base=(get_public_url() or os.environ.get("SERVER_URL", "").rstrip("/")),
+            is_dm=(live.surface == Surface.SLACK_DM.value),
         )
         live.sinks.append(SinkEntry(participant_email=live.user_email, sink=sink))
         logger.info("re-established Slack sink for %s (channel %s) on forwarded message", live.chat_id, channel)
@@ -4497,7 +4621,17 @@ class ChatManager:
         # not fired off: a bare create_task has no strong reference and a GC
         # cycle can collect it mid-flight — the same latent bug already fixed
         # once in this runner's stdin reader.
-        await self._replay_pending_approvals_to(live, sink)
+        #
+        # include_confirmation=False (review on #2460): this method's
+        # only caller (`_inbound_consumer_loop`) delivers the forwarded
+        # message to THIS SAME `live` immediately after it returns — the
+        # very message that resolves a pending tool-call-budget stall. A
+        # confirmation_required replay here would nudge "continue" right as
+        # that continuation lands. Approval/question cards carry no such
+        # guarantee (their own reply doesn't resolve the gate that raised
+        # them), so they still replay unconditionally.
+        await self._replay_pending_approvals_to(live, sink, include_confirmation=False)
+        return sink
 
     async def _forward_inbound_message(
         self,
@@ -4695,13 +4829,14 @@ class ChatManager:
                         live.inbound_last_seq = seq
                         continue
                     slack_origin = entry.get("slack")
+                    rebuilt_slack_sink = None
                     if slack_origin:
                         # The message entered via a Slack webhook on a
                         # NON-owning replica — make sure the runner's reply
                         # has somewhere to land on Slack (a takeover builds
                         # LiveSession with sinks=[], and the non-owning
                         # webhook handler never attaches one).
-                        await self._ensure_slack_sink(live, slack_origin)
+                        rebuilt_slack_sink = await self._ensure_slack_sink(live, slack_origin)
                     try:
                         # entry["turn_id"] (present since
                         # produce_inbound_user_message started minting it
@@ -4718,6 +4853,42 @@ class ChatManager:
                         )
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
+                        # _ensure_slack_sink withheld a pending
+                        # confirmation_required replay from a freshly built
+                        # bridge above, betting that THIS delivery would
+                        # resolve the stall (review on #2460). It just
+                        # failed instead — _deliver_local_user_message's own
+                        # failure path never clears pending_confirmation, so
+                        # the stall is still real, and this bridge — seated
+                        # only moments ago — never heard about it at all.
+                        # Replay it now rather than leave the thread silent
+                        # (review on #2460, round 2).
+                        #
+                        # The READ is taken under `live._stdin_lock` — the
+                        # same lock `_deliver_local_user_message` clears
+                        # `pending_confirmation` under — so it can never
+                        # observe a half-resolved state. The SEND runs
+                        # outside the lock (review on #2460, round 4):
+                        # round 3 held the lock across this network call too,
+                        # but `send_json` is an external Slack HTTP request,
+                        # and `_stdin_lock` also serializes every OTHER
+                        # write to this session's runner (a legitimate
+                        # "continue" or "cancel" arriving on any path) —
+                        # blocking those for the length of a Slack round trip
+                        # to prevent one rare, low-harm stale nudge trades a
+                        # real availability regression for a cosmetic one.
+                        # The narrow race this reopens (a message resolves
+                        # the stall in the gap between the read below and
+                        # `send_json` actually landing) is accepted: at
+                        # worst it posts one redundant "continue" reminder,
+                        # never a missed one and never a blocked runner.
+                        async with live._stdin_lock:
+                            frame_to_notify = live.pending_confirmation
+                        if rebuilt_slack_sink is not None and frame_to_notify is not None:
+                            with contextlib.suppress(Exception):
+                                await rebuilt_slack_sink.send_json(
+                                    {**frame_to_notify, "attended": _approval_attended(live)}
+                                )
                     live.inbound_last_seq = seq
                 wake.clear()
                 try:
