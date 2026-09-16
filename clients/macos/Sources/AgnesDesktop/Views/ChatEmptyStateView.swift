@@ -126,6 +126,10 @@ struct ChatEmptyStateView: View {
     .buttonStyle(.plain)
     .disabled(blockedReason != nil)
     .help(blockedReason ?? "")
+    // Final review, M2: the server's `description` field, surfaced as
+    // assistive detail — verbatim `chat_dashboard.js`'s own chip
+    // aria-label (`ChatSuggestion.accessibilityValue`).
+    .accessibilityValue(suggestion.accessibilityValue)
   }
 
   /// The two doors (spec 3.2): Library, and the browser jump to the

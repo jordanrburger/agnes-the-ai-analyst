@@ -63,7 +63,7 @@ if !allArguments.isEmpty {
     // `Tests/AgnesDesktopTests/Fixtures/handauthored_whoami.json` field for
     // field.
     printLine(#"""
-      {"account_id": "u_1", "name": "Petr Simecek", "first_name": "Petr", "email": "petr@example.com",
+      {"account_id": "u_1", "name": "Ada Lovelace", "first_name": "Ada", "email": "user@example.com",
        "is_admin": true, "admin_elevated": false, "credential": "stack_pat",
        "features": {"can_chat": true, "can_agent_profiles": true, "can_news": false, "password_auth": false, "data_apps": true},
        "brand": {"name": "Agnes"},
@@ -196,9 +196,13 @@ if !allArguments.isEmpty {
   case ["chat", "suggestions", "--json"]:
     // Verified against `cli/commands/chat.py:162-183` (`chat_suggestions`):
     // server body verbatim, matching `Fixtures/handauthored_chat_suggestions.json`.
+    // Final review, M2: `description` is a real field
+    // (`app/chat/suggestions.py::build_suggestions`), previously omitted here
+    // as "additive" — included now that the desktop decodes it.
     printLine(#"""
       {"items": [
         {"id": "who-has-access:data_package:crm", "label": "Who has access to which data?", "icon": "users",
+         "description": "3 people have access to the CRM package.",
          "action": {"kind": "prompt", "text": "Show me who can reach the CRM package."},
          "sources": [{"kind": "data_package", "id": "crm"}]}
       ]}

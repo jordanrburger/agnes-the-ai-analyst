@@ -93,16 +93,21 @@ final class NavigationTests: XCTestCase {
 
   /// Task 3: the rail's expanded/collapsed widths and the collapse toggle
   /// preference persist across launches (spec 3.1).
+  ///
+  /// Final review, M4: this used to mutate `UserDefaults.standard` — the
+  /// developer's REAL preference domain — rather than an isolated double.
+  /// `DeveloperModeTests` sets the better precedent (`InMemoryAppDefaults`,
+  /// a volatile, dictionary-backed `AppDefaultsProviding`); one shared
+  /// instance across both `AppModel`s is what actually proves persistence,
+  /// without ever touching a real preferences file.
   func testRailCollapsedStatePersistsAcrossModelInstances() {
-    let key = "agnesRailCollapsed"
-    UserDefaults.standard.removeObject(forKey: key)
-    defer { UserDefaults.standard.removeObject(forKey: key) }
+    let sharedDefaults = InMemoryAppDefaults()
 
-    let first = AppModel(cli: ChatTestCLI())
+    let first = AppModel(cli: ChatTestCLI(), defaults: sharedDefaults)
     XCTAssertFalse(first.isRailCollapsed)
     first.isRailCollapsed = true
 
-    let second = AppModel(cli: ChatTestCLI())
+    let second = AppModel(cli: ChatTestCLI(), defaults: sharedDefaults)
     XCTAssertTrue(second.isRailCollapsed)
   }
 }

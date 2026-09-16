@@ -68,6 +68,11 @@ public final class ChatModel: ObservableObject {
 
   @Published public private(set) var capabilities: Set<String> = []
   @Published public internal(set) var sessionFiles: [ConversationFile] = []
+  /// Final review, M5: `SessionFilesResponse.truncated` — the CLI's own
+  /// human renderer prints "listing truncated — not every file is shown"
+  /// for this; the Files drawer says the same rather than reading a
+  /// truncated listing as complete.
+  @Published public internal(set) var sessionFilesTruncated = false
   @Published public internal(set) var filesError: String?
   @Published public internal(set) var isCopyingTranscript = false
   /// Gates the trust line (spec 3.9): only a refresh that actually succeeded
@@ -725,6 +730,7 @@ public final class ChatModel: ObservableObject {
     // unlocked/populated after the process that reported it is gone.
     capabilities = []
     sessionFiles = []
+    sessionFilesTruncated = false
     filesError = nil
   }
 

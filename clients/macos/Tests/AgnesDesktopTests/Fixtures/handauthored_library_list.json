@@ -21,7 +21,7 @@
           "future_field_a_newer_server_adds": 42},
          {"key": "data_package:web", "kind": "data_package", "id": "web",
           "name": "Web sessions",
-          "owner": {"kind": "me", "label": "You", "name": "Petr", "is_me": true},
+          "owner": {"kind": "me", "label": "You", "name": "Ada", "is_me": true},
           "sharing": {"kind": "private", "label": "Private"},
           "access": {"member": false, "requirement": "available", "label": null,
             "actions": {

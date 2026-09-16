@@ -306,6 +306,7 @@ public enum Vocabulary {
   public static let libraryFilterYours = "Yours"
   public static let libraryFilterShared = "Shared"
   public static let desktopAccountOfflineCachedToken = "Offline — showing your last known sign-in."
+  public static let desktopChatFilesTruncated = "Listing truncated — not every file is shown."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -417,5 +418,6 @@ public enum Vocabulary {
     VocabularyException(key: "library.filter_yours", text: "Yours", rationale: "Final review, C2: the single \"Yours or shared\" filter sent a token pair the server can never satisfy (yours + shared intersect to nothing — app/library_model.py). Replaced by the two independent CLI filter tokens the server actually supports; the web has no single verified chrome string for this exact partition (its own ownership facet is Created by you / Shared by you / Shared with you), so this is the CLI tokens own vocabulary word, not a rendered web string."),
     VocabularyException(key: "library.filter_shared", text: "Shared", rationale: "Final review, C2: the counterpart to library.filter_yours — see its rationale."),
     VocabularyException(key: "desktop.account_offline_cached_token", text: "Offline — showing your last known sign-in.", rationale: "Final review, I2: cli/commands/auth.py whoami falls back to decoding the stored JWT locally when the server is totally unreachable (source: cached_token) — the desktop renders this as its own unavailable state rather than crashing on the shape or treating it as a normal, fully-populated signed-in identity. The web has no offline JWT-decode fallback of its own."),
+    VocabularyException(key: "desktop.chat_files_truncated", text: "Listing truncated — not every file is shown.", rationale: "Final review, M5: SessionFilesResponse.truncated (cli/commands/chat.py:1151-1152 prints the same fact to stderr as \"(listing truncated — not every file is shown)\") — the desktop Files drawer says the same rather than reading a truncated listing as complete. No web equivalent (the web Files drawer has no truncation notice of its own)."),
   ]
 }

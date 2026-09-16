@@ -47,6 +47,9 @@ extension AgnesCLIProviding {
   func conversationFiles(executable: URL, conversationID: String) async throws
     -> [ConversationFile]
   { [] }
+  func conversationFilesPage(executable: URL, conversationID: String) async throws
+    -> ConversationFilesPage
+  { ConversationFilesPage(files: [], truncated: false) }
   func downloadConversationFile(
     executable: URL, conversationID: String, fileID: String, to destination: URL
   ) async throws {}

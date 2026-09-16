@@ -22,14 +22,14 @@ final class ChatDashboardModelTests: XCTestCase {
   func testGreetingFollowsTheLocalClock() {
     let calendar = Calendar(identifier: .gregorian)
     XCTAssertEqual(
-      ChatDashboardModel.greeting(for: date(hour: 9), firstName: "Petr", calendar: calendar),
-      Vocabulary.chatGreetingMorning(firstName: "Petr"))
+      ChatDashboardModel.greeting(for: date(hour: 9), firstName: "Ada", calendar: calendar),
+      Vocabulary.chatGreetingMorning(firstName: "Ada"))
     XCTAssertEqual(
-      ChatDashboardModel.greeting(for: date(hour: 14), firstName: "Petr", calendar: calendar),
-      Vocabulary.chatGreetingAfternoon(firstName: "Petr"))
+      ChatDashboardModel.greeting(for: date(hour: 14), firstName: "Ada", calendar: calendar),
+      Vocabulary.chatGreetingAfternoon(firstName: "Ada"))
     XCTAssertEqual(
-      ChatDashboardModel.greeting(for: date(hour: 21), firstName: "Petr", calendar: calendar),
-      Vocabulary.chatGreetingEvening(firstName: "Petr"))
+      ChatDashboardModel.greeting(for: date(hour: 21), firstName: "Ada", calendar: calendar),
+      Vocabulary.chatGreetingEvening(firstName: "Ada"))
   }
 
   /// Task 7 review, Minor 10: `now` is refreshed every time
@@ -49,26 +49,26 @@ final class ChatDashboardModelTests: XCTestCase {
 
     await model.refresh(executable: executable)
     XCTAssertEqual(
-      ChatDashboardModel.greeting(for: model.now, firstName: "Petr", calendar: calendar),
-      Vocabulary.chatGreetingMorning(firstName: "Petr"))
+      ChatDashboardModel.greeting(for: model.now, firstName: "Ada", calendar: calendar),
+      Vocabulary.chatGreetingMorning(firstName: "Ada"))
 
     current = date(hour: 12, minute: 0)
     await model.refresh(executable: executable)
     XCTAssertEqual(
-      ChatDashboardModel.greeting(for: model.now, firstName: "Petr", calendar: calendar),
-      Vocabulary.chatGreetingAfternoon(firstName: "Petr"))
+      ChatDashboardModel.greeting(for: model.now, firstName: "Ada", calendar: calendar),
+      Vocabulary.chatGreetingAfternoon(firstName: "Ada"))
 
     current = date(hour: 17, minute: 59)
     await model.refresh(executable: executable)
     XCTAssertEqual(
-      ChatDashboardModel.greeting(for: model.now, firstName: "Petr", calendar: calendar),
-      Vocabulary.chatGreetingAfternoon(firstName: "Petr"))
+      ChatDashboardModel.greeting(for: model.now, firstName: "Ada", calendar: calendar),
+      Vocabulary.chatGreetingAfternoon(firstName: "Ada"))
 
     current = date(hour: 18, minute: 0)
     await model.refresh(executable: executable)
     XCTAssertEqual(
-      ChatDashboardModel.greeting(for: model.now, firstName: "Petr", calendar: calendar),
-      Vocabulary.chatGreetingEvening(firstName: "Petr"))
+      ChatDashboardModel.greeting(for: model.now, firstName: "Ada", calendar: calendar),
+      Vocabulary.chatGreetingEvening(firstName: "Ada"))
   }
 
   /// Final review, I3: spec 3.8's "typed error from any command maps to

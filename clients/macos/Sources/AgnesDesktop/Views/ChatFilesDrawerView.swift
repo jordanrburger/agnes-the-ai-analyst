@@ -20,6 +20,14 @@ struct ChatFilesDrawerView: View {
           .foregroundStyle(.orange)
       }
 
+      // Final review, M5: `SessionFilesResponse.truncated` — say so rather
+      // than let a truncated listing read as complete.
+      if chat.sessionFilesTruncated {
+        Text(Vocabulary.desktopChatFilesTruncated)
+          .font(.caption)
+          .foregroundStyle(AgnesTheme.textMuted)
+      }
+
       group(title: Vocabulary.chatFilesUploaded, files: chat.uploadedFiles)
 
       VStack(alignment: .leading, spacing: 8) {

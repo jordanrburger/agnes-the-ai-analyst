@@ -251,6 +251,8 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// Task 7: what `conversationFiles(executable:conversationID:)` answers.
   /// `nil` falls back to the shared "empty" default.
   private var _filesResult: Result<[ConversationFile], Error>?
+  /// Final review, M5: what `conversationFilesPage`'s `truncated` answers.
+  private var _filesTruncated = false
   /// Deferred wave, B7: what `downloadConversationFile` throws, if anything.
   private var _downloadConversationFileError: Error?
   /// Every `download(file:to:executable:)` call, in order.
@@ -276,6 +278,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   var filesResult: Result<[ConversationFile], Error>? {
     get { lock.withLock { _filesResult } }
     set { lock.withLock { _filesResult = newValue } }
+  }
+  var filesTruncated: Bool {
+    get { lock.withLock { _filesTruncated } }
+    set { lock.withLock { _filesTruncated = newValue } }
   }
   var downloadConversationFileError: Error? {
     get { lock.withLock { _downloadConversationFileError } }
@@ -633,6 +639,12 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   {
     guard let result = filesResult else { return [] }
     return try result.get()
+  }
+  func conversationFilesPage(executable: URL, conversationID: String) async throws
+    -> ConversationFilesPage
+  {
+    guard let result = filesResult else { return ConversationFilesPage(files: [], truncated: false) }
+    return ConversationFilesPage(files: try result.get(), truncated: filesTruncated)
   }
   /// Deferred wave, B7: what `download(file:to:executable:)` answers, and
   /// every `(conversationID, fileID, destination)` call recorded, in order —

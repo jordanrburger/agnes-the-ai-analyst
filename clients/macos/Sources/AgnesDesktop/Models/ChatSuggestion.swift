@@ -33,11 +33,26 @@ public struct ChatSuggestion: Decodable, Equatable, Sendable, Identifiable {
   public let icon: String?
   public let action: ChatSuggestionAction
   public let sources: [ChatSuggestionSource]
+  /// Final review, M2: `app/chat/suggestions.py` emits a `description` per
+  /// item; the web renders it into the chip's `aria-label`
+  /// (`chat_dashboard.js:144-152`, verified read-only) — this used to be
+  /// dropped, so the desktop chips carried no assistive detail line.
+  public let description: String?
 
   /// Only a `prompt` suggestion with text can be sent by this version.
   public var promptText: String? {
     guard action.kind == "prompt", let text = action.text, !text.isEmpty else { return nil }
     return text
+  }
+
+  /// The chip's accessible name — `"<label> — <description>"`, verbatim
+  /// `chat_dashboard.js`'s own `_renderActionCard` (`aria-label` built from
+  /// `item.label` as `title` and `item.description || ""` as `reason`,
+  /// joined `"${title} — ${reason}"` unconditionally — every suggestion
+  /// item is always `available`, so this build never takes that branch's
+  /// alternate wording).
+  public var accessibilityValue: String {
+    "\(label) — \(description ?? "")"
   }
 
   public init(from decoder: Decoder) throws {
@@ -47,9 +62,10 @@ public struct ChatSuggestion: Decodable, Equatable, Sendable, Identifiable {
     icon = try? c.decodeIfPresent(String.self, forKey: .icon)
     action = c.value(.action, default: .empty)
     sources = c.value(.sources, default: [])
+    description = try? c.decodeIfPresent(String.self, forKey: .description)
   }
 
-  enum CodingKeys: String, CodingKey { case id, label, icon, action, sources }
+  enum CodingKeys: String, CodingKey { case id, label, icon, action, sources, description }
 }
 
 struct ChatSuggestionEnvelope: Decodable {

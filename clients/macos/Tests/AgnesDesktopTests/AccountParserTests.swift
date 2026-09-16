@@ -6,7 +6,7 @@ final class AccountParserTests: XCTestCase {
   func testParsesWhoami() throws {
     let me = try AgnesCLIOutputParser.parseWhoami(CLIFixture.text("handauthored_whoami"))
     XCTAssertEqual(me.accountId, "u_1")
-    XCTAssertEqual(me.firstName, "Petr")
+    XCTAssertEqual(me.firstName, "Ada")
     XCTAssertTrue(me.features.canAgentProfiles)
     XCTAssertFalse(me.features.canNews)
     XCTAssertFalse(me.features.passwordAuth)
@@ -31,11 +31,25 @@ final class AccountParserTests: XCTestCase {
     let me = try AgnesCLIOutputParser.parseWhoami(
       CLIFixture.text("handauthored_whoami_cached_token"))
     XCTAssertTrue(me.isCachedTokenFallback)
-    XCTAssertEqual(me.email, "petr@example.com")
+    XCTAssertEqual(me.email, "user@example.com")
     XCTAssertEqual(me.accountId, "", "the offline shape carries no account id")
     XCTAssertEqual(me.instance, AccountInstance.empty)
     XCTAssertEqual(me.brand, AccountBrand.empty)
     XCTAssertEqual(me.features, AccountFeatures.empty)
+  }
+
+  /// Final review, M3: `parseAgentCards` tolerates both the real bare array
+  /// and a `{"data": [...]}` envelope for `agent list --json` —
+  /// `parseAgents` used to hard-require the bare array for the exact same
+  /// command. Both now share the tolerance.
+  func testParseAgentsToleratesBothTheBareArrayAndTheDataEnvelope() throws {
+    let bare = try AgnesCLIOutputParser.parseAgents(
+      #"[{"id": "a_1", "slug": "revenue", "name": "Revenue"}]"#)
+    XCTAssertEqual(bare.map(\.id), ["a_1"])
+
+    let enveloped = try AgnesCLIOutputParser.parseAgents(
+      #"{"data": [{"id": "a_1", "slug": "revenue", "name": "Revenue"}]}"#)
+    XCTAssertEqual(enveloped.map(\.id), ["a_1"])
   }
 
   func testParsesAuthStatus() throws {
@@ -81,6 +95,12 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(first.label, "Who has access to which data?")
     XCTAssertEqual(first.action.kind, "prompt")
     XCTAssertEqual(first.action.text, "Show me who can reach the CRM package.")
+    // Final review, M2: `description`, decoded and folded into the chip's
+    // accessible name verbatim `chat_dashboard.js`'s own aria-label.
+    XCTAssertEqual(first.description, "3 people have access to the CRM package.")
+    XCTAssertEqual(
+      first.accessibilityValue,
+      "Who has access to which data? — 3 people have access to the CRM package.")
 
     let search = try AgnesCLIOutputParser.parseSearch(CLIFixture.text("handauthored_search"))
     XCTAssertEqual(search.groups.map(\.label), ["Tables", "Plugins", "Documents"])

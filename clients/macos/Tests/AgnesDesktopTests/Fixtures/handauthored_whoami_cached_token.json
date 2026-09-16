@@ -1,1 +1,1 @@
-{"email": "petr@example.com", "server": "https://agnes.example.com", "token": "valid (expires in 3h)", "external_identity": null, "source": "cached_token"}
+{"email": "user@example.com", "server": "https://agnes.example.com", "token": "valid (expires in 3h)", "external_identity": null, "source": "cached_token"}

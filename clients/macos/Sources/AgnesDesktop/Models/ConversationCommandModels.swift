@@ -57,8 +57,33 @@ public struct ConversationFile: Decodable, Equatable, Sendable, Identifiable {
 /// `chat sessions files --json`'s real, flat envelope
 /// (`SessionFilesResponse`): `{"files": [...], "truncated", "source",
 /// "supported"}` — never `{"items": [...]}`.
+///
+/// Final review, M5: `truncated` is real (the CLI's own human renderer
+/// prints "listing truncated — not every file is shown" for it,
+/// `cli/commands/chat.py`) but used to be silently dropped, so a truncated
+/// Files drawer read as complete. Decoded here; see `ConversationFilesPage`
+/// for the caller-facing shape that carries it.
 struct ConversationFileEnvelope: Decodable {
   let files: [ConversationFile]
+  let truncated: Bool
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    files = c.value(.files, default: [])
+    truncated = c.value(.truncated, default: false)
+  }
+
+  enum CodingKeys: String, CodingKey { case files, truncated }
+}
+
+/// Final review, M5: `chat sessions files`'s files plus whether the
+/// listing was truncated server-side — `conversationFiles(executable:
+/// conversationID:)` stays the plain `[ConversationFile]` convenience for
+/// callers that never needed the flag; `ChatModel.refreshFiles` uses this
+/// instead so the Files drawer can say so.
+public struct ConversationFilesPage: Equatable, Sendable {
+  public let files: [ConversationFile]
+  public let truncated: Bool
 }
 
 public struct ChatTranscriptMessage: Decodable, Equatable, Sendable, Identifiable {

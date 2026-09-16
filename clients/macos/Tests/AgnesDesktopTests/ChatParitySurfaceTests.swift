@@ -127,6 +127,21 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(model.generatedFilesNotice, Vocabulary.chatGeneratedFilesUnavailable)
   }
 
+  /// Final review, M5: `SessionFilesResponse.truncated` used to be silently
+  /// dropped by `ConversationFileEnvelope` — a truncated listing read as
+  /// complete.
+  func testFilesDrawerSurfacesATruncatedListing() async throws {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    cli.filesResult = .success(
+      try AgnesCLIOutputParser.parseConversationFiles(
+        CLIFixture.text("handauthored_session_files")))
+    cli.filesTruncated = true
+
+    await model.refreshFiles(executable: executable)
+
+    XCTAssertTrue(model.sessionFilesTruncated)
+  }
+
   /// Deferred wave, B7 (Task 7 review, Minor 15): `download(file:to:
   /// executable:)` had no test at all — not the argument shape, not the
   /// `filesError` path.

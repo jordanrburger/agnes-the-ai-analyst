@@ -1,4 +1,4 @@
-{"account_id": "u_1", "name": "Petr Simecek", "first_name": "Petr", "email": "petr@example.com",
+{"account_id": "u_1", "name": "Ada Lovelace", "first_name": "Ada", "email": "user@example.com",
  "is_admin": true, "admin_elevated": false, "credential": "stack_pat",
  "features": {"can_chat": true, "can_agent_profiles": true, "can_news": false, "password_auth": false, "data_apps": true},
  "brand": {"name": "Agnes"},

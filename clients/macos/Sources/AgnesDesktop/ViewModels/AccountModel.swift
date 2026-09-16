@@ -79,7 +79,18 @@ public final class AccountModel: ObservableObject {
     guard !isBusy else { return }
     isBusy = true
     defer { isBusy = false }
+    await performRefresh(executable: executable)
+  }
 
+  /// The actual `whoami`/`status` work `refresh(executable:)` and
+  /// `signIn(executable:)` share. Final review, M8: `signIn` used to clear
+  /// `isBusy` before its own trailing `refresh(executable:)` call — a
+  /// window in which a second `signIn`/`refresh`/`signOut` call could
+  /// interleave, exactly what `guard !isBusy` exists to close on every
+  /// other method. Factored out so `signIn` can keep `isBusy` set for its
+  /// own whole duration, including this part, without `refresh`'s own
+  /// guard turning that follow-through into a silent no-op.
+  private func performRefresh(executable: URL) async {
     // Unconditional: a repointed or now-broken executable must not leave a
     // stale version from a previous binary published (Minor 3).
     cliVersion = (try? await cli.version(executable: executable)).flatMap(AgnesCLIVersion.init)
@@ -171,15 +182,14 @@ public final class AccountModel: ObservableObject {
   public func signIn(executable: URL) async {
     guard !isBusy else { return }
     isBusy = true
+    defer { isBusy = false }
     do {
       try await cli.authLogin(executable: executable)
     } catch {
-      isBusy = false
       state = .unavailable(error.localizedDescription)
       return
     }
-    isBusy = false
-    await refresh(executable: executable)
+    await performRefresh(executable: executable)
   }
 
   private func announceWorkspaceIfChanged(_ key: WorkspaceKey?) {

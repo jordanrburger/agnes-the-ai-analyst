@@ -1620,6 +1620,11 @@
       "text": "Offline — showing your last known sign-in.",
       "vars": [],
       "rationale": "Final review, I2: cli/commands/auth.py whoami falls back to decoding the stored JWT locally when the server is totally unreachable (source: cached_token) — the desktop renders this as its own unavailable state rather than crashing on the shape or treating it as a normal, fully-populated signed-in identity. The web has no offline JWT-decode fallback of its own."
+    },
+    "desktop.chat_files_truncated": {
+      "text": "Listing truncated — not every file is shown.",
+      "vars": [],
+      "rationale": "Final review, M5: SessionFilesResponse.truncated (cli/commands/chat.py:1151-1152 prints the same fact to stderr as \"(listing truncated — not every file is shown)\") — the desktop Files drawer says the same rather than reading a truncated listing as complete. No web equivalent (the web Files drawer has no truncation notice of its own)."
     }
   }
 }

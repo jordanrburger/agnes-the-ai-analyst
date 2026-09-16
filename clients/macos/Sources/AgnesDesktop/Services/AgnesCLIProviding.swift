@@ -47,6 +47,12 @@ public protocol AgnesCLIProviding: Sendable {
   // Chat surfaces (spec 5.3, 5.4)
   func chatSuggestions(executable: URL) async throws -> [ChatSuggestion]
   func conversationFiles(executable: URL, conversationID: String) async throws -> [ConversationFile]
+  /// Final review, M5: same call, also surfacing whether the listing was
+  /// truncated server-side (`SessionFilesResponse.truncated`) —
+  /// `conversationFiles` above stays the simple form for callers that
+  /// never needed the flag.
+  func conversationFilesPage(executable: URL, conversationID: String) async throws
+    -> ConversationFilesPage
   func downloadConversationFile(
     executable: URL, conversationID: String, fileID: String, to destination: URL
   ) async throws
@@ -354,6 +360,14 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     return try AgnesCLIOutputParser.parseConversationFiles(output.standardOutput)
   }
 
+  public func conversationFilesPage(executable: URL, conversationID: String) async throws
+    -> ConversationFilesPage
+  {
+    let output = try await run(
+      executable: executable, arguments: ["chat", "sessions", "files", conversationID, "--json"])
+    return try AgnesCLIOutputParser.parseConversationFilesPage(output.standardOutput)
+  }
+
   /// Final review, I5: `cli/commands/chat.py::chat_sessions_files_download`
   /// refuses with the typed error `file_exists` when `destination` already
   /// exists and `--force` was not passed. Always sent here — the
@@ -606,6 +620,12 @@ enum AgnesCLIOutputParser {
     try decode(ConversationFileEnvelope.self, from: text).files
   }
 
+  /// Final review, M5: same decode, also surfacing `truncated`.
+  static func parseConversationFilesPage(_ text: String) throws -> ConversationFilesPage {
+    let envelope = try decode(ConversationFileEnvelope.self, from: text)
+    return ConversationFilesPage(files: envelope.files, truncated: envelope.truncated)
+  }
+
   static func parseTranscriptMessages(_ text: String) throws -> [ChatTranscriptMessage] {
     try decode(ChatTranscriptEnvelope.self, from: text).messages
   }
@@ -823,6 +843,11 @@ enum AgnesCLIOutputParser {
   }
 
   /// `agnes agent list --json` prints the `data` array of `GET /api/v1/agents`.
+  /// Final review, M3: `parseAgentCards` (below via `AgentCardEnvelope`)
+  /// tolerates both the real bare array and a `{"data": [...]}` envelope;
+  /// this used to hard-require the bare array for the exact same command
+  /// (`agent list --json`) — one CLI response, two different tolerances
+  /// depending which caller reads it. Now shares the same tolerance.
   static func parseAgents(_ text: String) throws -> [AgentRow] {
     let value: JSONValue
     do {
@@ -830,7 +855,7 @@ enum AgnesCLIOutputParser {
     } catch {
       throw AgnesCLIError.invalidJSON(error.localizedDescription)
     }
-    guard let rows = value.arrayValue else {
+    guard let rows = value.arrayValue ?? value["data"]?.arrayValue else {
       throw AgnesCLIError.invalidJSON("expected an array of agents")
     }
     return rows.compactMap { row in

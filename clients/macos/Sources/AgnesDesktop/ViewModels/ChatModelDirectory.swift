@@ -303,7 +303,9 @@ extension ChatModel {
   public func refreshFiles(executable: URL) async {
     guard !isTerminating, let id = sessionInfo?.sessionID else { return }
     do {
-      sessionFiles = try await cli.conversationFiles(executable: executable, conversationID: id)
+      let page = try await cli.conversationFilesPage(executable: executable, conversationID: id)
+      sessionFiles = page.files
+      sessionFilesTruncated = page.truncated
       filesError = nil
     } catch {
       filesError = (error as? AgnesCLIError)?.isCommandUnavailable == true

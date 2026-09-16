@@ -27,7 +27,7 @@ final class AccountModelTests: XCTestCase {
     guard case .signedIn(let me) = model.state else {
       return XCTFail("expected signedIn, got \(model.state)")
     }
-    XCTAssertEqual(me.firstName, "Petr")
+    XCTAssertEqual(me.firstName, "Ada")
     XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
     XCTAssertEqual(model.cliVersion, AgnesCLIVersion(0, 102, 0))
   }
