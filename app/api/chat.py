@@ -320,7 +320,9 @@ async def list_sessions(
             # run a turn / the snapshot aged out. This is the FIRST-PAINT
             # source for the rail's status icons — the live updates arrive
             # on the status WebSocket below, which the client opens after
-            # this list has already been drawn.
+            # this list has already been drawn. One KV read per row: the
+            # coordination ABC has no multi-get, and the row count here is
+            # the rail's own page of conversations, not the whole history.
             "status": read_session_status(s.id),
         }
         for s in rows
