@@ -285,28 +285,55 @@ jobs:
           fi
           echo "post-check: $TAG verified at $SHA"
 
-          # Now — and only now, with this run's tag provably on the remote —
-          # decide the Latest badge. Every release above was created as
-          # not-latest precisely so this decision is never racing its own
-          # creation.
-          #
-          # Why this converges under any interleaving of two runs A (older)
-          # and B (newer): each run looks only after its own tag exists, and
-          # claims only if nothing higher is visible. If B's tag is already
-          # there, A sees it and stands down. If it is not, A claims — and B,
-          # looking after ITS tag exists, sees both and takes the badge back.
-          # A lower version can never end up holding it.
-          #
-          # (sort -V | tail is safe under pipefail: tail reads its whole
-          # input, so there is no early-exit SIGPIPE.)
-          git fetch --tags --force --quiet origin || true
-          HIGHEST=$(printf '%s\n' "$TAG" $(git tag -l 'v[0-9]*') | sort -V | tail -1)
-          if [ "$HIGHEST" = "$TAG" ]; then
-            gh release edit "$TAG" --latest=true >/dev/null
-            echo "latest: $TAG is the highest release; badge assigned"
-          else
-            echo "latest: $HIGHEST outranks $TAG; leaving the badge alone"
+          # The Latest badge is NOT decided here — see the reconcile-latest
+          # job below. Every release is created as not-latest, and a
+          # separate, serialized job assigns the badge afterwards.
+
+  # Whoever holds the Latest badge is decided ONCE, by a job that asks a
+  # question with a single right answer — "which released tag is highest?" —
+  # rather than each run asking "am I highest?".
+  #
+  # The difference matters because comparing and editing are two operations.
+  # A run could read the tags, pause, watch a newer release publish and claim
+  # the badge, then resume and take it back with a stale answer. Asking the
+  # global question removes the staleness: this job re-reads immediately
+  # before it writes, and whatever it finds is the truth at that moment.
+  #
+  # `concurrency` serializes it across every release, and eviction of a
+  # pending run is harmless here (unlike on the release itself): the run that
+  # evicts it performs the same reconciliation, so the last one to execute
+  # still leaves the badge on the highest release.
+  reconcile-latest:
+    needs: tag-and-release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: tag-release-latest
+      cancel-in-progress: false
+    permissions:
+      contents: write # `gh release edit`
+    steps:
+      - name: Put the Latest badge on the highest published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Read the releases themselves, not local tags: a tag without a
+          # published release cannot hold the badge, and drafts must not.
+          # (sort -V | tail is safe under pipefail — tail reads all input.)
+          HIGHEST=$(gh release list --repo "$REPO" --limit 200 \
+                      --json tagName,isDraft,isPrerelease \
+                      --jq '.[] | select(.isDraft or .isPrerelease | not) | .tagName' \
+                    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          if [ -z "$HIGHEST" ]; then
+            echo "no published vX.Y.Z release to mark latest"; exit 0
           fi
+          CURRENT=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null || true)
+          if [ "$CURRENT" = "$HIGHEST" ]; then
+            echo "latest is already $HIGHEST — nothing to do"; exit 0
+          fi
+          gh release edit "$HIGHEST" --repo "$REPO" --latest=true >/dev/null
+          echo "latest: moved from ${CURRENT:-<none>} to $HIGHEST"
 
   publish-mcp-registry:
     needs: tag-and-release
