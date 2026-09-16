@@ -14,7 +14,7 @@ import duckdb
 from fastapi import Depends, HTTPException, Header, Request, status
 
 from app.auth.jwt import verify_token
-from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.auth_error_literals import AUTH_DETAIL_BY_REASON, MISSING_AUTH_HEADER_DETAIL
 from src.db import get_system_db
 
 logger = logging.getLogger(__name__)
@@ -31,23 +31,12 @@ _LOCAL_DEV_GROUPS_CACHE: tuple[str, list[dict]] | None = None
 # Map pat_resolver.ResolutionReason → HTTP 401 `detail` string. Preserves the
 # specific user-facing messages that existed before the pat_resolver refactor
 # (Account deactivated, Token revoked, ...) so tests and admin UX that grep
-# for these phrases keep working.
-_AUTH_DETAIL_BY_REASON = {
-    "deactivated": "Account deactivated",
-    "user_not_found": "User not found",
-    "pat_unknown": "Token unknown",
-    "pat_revoked": "Token revoked",
-    "pat_expired": "Token expired",
-    "pat_mismatch": "Token mismatch",
-    "pat_scope_forbidden": "git_scope_token_not_allowed",
-    "invalid_token": "Invalid or expired token",
-    "no_token": "Invalid or expired token",
-    "agent_pat_wrong_surface": "Agent token not valid on this surface",
-    "agent_pat_agent_deleted": "Agent deleted",
-    "agent_owner_deactivated": "Agent owner deactivated",
-    "pat_parent_revoked": "Token revoked",
-    "session_revoked": "Session revoked — please sign in again",
-}
+# for these phrases keep working. Canonical definition lives in
+# `src/auth_error_literals.py` — `cli/auth_errors.py` derives its
+# `credential_expired` vs `credential_rejected` split from the SAME dict
+# (task-9 re-review New-2), so a reword here propagates there automatically
+# instead of silently diverging from a second, CLI-side copy.
+_AUTH_DETAIL_BY_REASON = AUTH_DETAIL_BY_REASON
 
 
 def auth_detail_for_reason(reason: str | None) -> str:

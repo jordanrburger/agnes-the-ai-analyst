@@ -19,10 +19,11 @@ vocabulary (`emit`, below) instead of the generic body-dump renderer.
 codes — reused by `cli/v2_client.py::_raise_for_status` (which raises the
 typed error directly for every 401 any `/api/v2/*` or `/api/*` call makes
 through this client). It string-matches against `MISSING_AUTH_HEADER_DETAIL`
-and the `_REAUTH_FIXES_IT` vocabulary — both read from
-`src/auth_error_literals.py` / `app/auth/dependencies.py`'s actual 401
-payloads rather than duplicated as guesses, so the CLI's classification
-cannot silently drift from what the server actually sends.
+and `REAUTH_FIXES_IT_DETAILS`, both imported from `src/auth_error_literals.py`
+— the SAME dict (`AUTH_DETAIL_BY_REASON`) `app/auth/dependencies.py` builds
+its own responses from, not a second, re-typed copy of its values (task-9
+re-review New-2), so the CLI's classification cannot silently drift from
+what the server actually sends.
 """
 
 from __future__ import annotations
@@ -33,28 +34,11 @@ from typing import Any, NoReturn
 import typer
 
 from cli.v2_client import V2ClientError
-from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
+from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL, REAUTH_FIXES_IT_DETAILS
 
 CODE_NOT_SIGNED_IN = "not_signed_in"
 CODE_CREDENTIAL_EXPIRED = "credential_expired"
 CODE_CREDENTIAL_REJECTED = "credential_rejected"
-
-#: 401 `detail` strings (`app/auth/dependencies.py`'s `_AUTH_DETAIL_BY_REASON`)
-#: that mean "a credential WAS sent and it simply no longer works" — signing
-#: in again as the SAME account fixes it. Everything else that is not the
-#: missing-header literal is a STRUCTURAL rejection (wrong surface, wrong
-#: account state, wrong project) that re-running `agnes auth login` will not
-#: fix, and gets `CredentialRejected` instead (task-9 review I-1).
-_REAUTH_FIXES_IT = frozenset(
-    {
-        "Token unknown",
-        "Token revoked",
-        "Token expired",
-        "Token mismatch",
-        "Invalid or expired token",
-        "Session revoked — please sign in again",
-    }
-)
 
 
 class AuthError(V2ClientError):
@@ -97,10 +81,11 @@ class CredentialRejected(AuthError):
     fix — a wrong-surface agent PAT (`agent_pat_wrong_surface`), a
     deactivated account, a project/role mismatch on a Keboola-header
     caller, or an unexpected server-side verification failure (see
-    `app/auth/dependencies.py`'s `_AUTH_DETAIL_BY_REASON` /
-    `_KEBOOLA_HEADER_DETAIL`). The server's own `detail` text IS the
-    message passed to the constructor — never the "run agnes auth login"
-    line, which would send the analyst on a retry that fails identically.
+    `src.auth_error_literals.AUTH_DETAIL_BY_REASON` /
+    `app/auth/dependencies.py`'s `_KEBOOLA_HEADER_DETAIL`). The server's own
+    `detail` text IS the message passed to the constructor when it reads
+    like prose — never the "run agnes auth login" line, which would send
+    the analyst on a retry that fails identically.
     """
 
     code = CODE_CREDENTIAL_REJECTED
@@ -114,6 +99,16 @@ def _detail_of(body: Any) -> Any:
     return body.get("detail") if isinstance(body, dict) else None
 
 
+def _looks_like_prose(detail: str) -> bool:
+    """A human-readable sentence has at least one space; a bare machine
+    code (`git_scope_token_not_allowed`, a broker/runner reason like
+    `bad_runner_token` or `ticket_scope_mismatch`, ...) does not (task-9
+    re-review Minor-3). A code is never the analyst's WHOLE error message —
+    `classify_401` falls back to `CredentialRejected`'s canned prose instead
+    of surfacing the identifier verbatim."""
+    return " " in detail
+
+
 def classify_401(body: Any) -> AuthError:
     """Map a 401 response body to one of the three typed classes.
 
@@ -121,20 +116,25 @@ def classify_401(body: Any) -> AuthError:
       at all (`MISSING_AUTH_HEADER_DETAIL`).
     - `CredentialExpired` when a token WAS sent and the server's reason is
       one where signing in again fixes it (revoked, expired, unrecognized,
-      mismatched, or a revoked session — `_REAUTH_FIXES_IT`).
-    - `CredentialRejected` for every other 401 detail — passed through
-      verbatim as the message, since re-running `agnes auth login` would
-      fail again in exactly the same way. An empty/non-string detail falls
-      back to `CredentialExpired`'s canned message rather than an empty
-      `CredentialRejected` message.
+      mismatched, or a revoked session — `REAUTH_FIXES_IT_DETAILS`).
+    - `CredentialRejected` for every other 401 detail that reads like prose
+      — passed through verbatim as the message, since re-running
+      `agnes auth login` would fail again in exactly the same way. A detail
+      that is a bare machine code (no spaces — `_looks_like_prose` says no)
+      falls back to `CredentialRejected`'s own canned message instead of
+      showing the raw code as the whole explanation. An empty/non-string
+      detail falls back to `CredentialExpired`'s canned message rather than
+      an empty `CredentialRejected` message.
     """
     detail = _detail_of(body)
     if detail == MISSING_AUTH_HEADER_DETAIL:
         return NotSignedIn(body=body)
     if isinstance(detail, str) and detail:
-        if detail in _REAUTH_FIXES_IT:
+        if detail in REAUTH_FIXES_IT_DETAILS:
             return CredentialExpired(body=body)
-        return CredentialRejected(detail, body=body)
+        if _looks_like_prose(detail):
+            return CredentialRejected(detail, body=body)
+        return CredentialRejected(body=body)
     return CredentialExpired(body=body)
 
 

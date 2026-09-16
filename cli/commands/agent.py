@@ -28,8 +28,8 @@ Each subcommand maps 1:1 to one HTTP endpoint:
                        job reaches a terminal status or ``--timeout`` runs out.
 
 ``list``, ``show`` and ``schedule list`` work with an interactive session
-token, a full-surface PAT, or `agnes login`'s / `agnes init`'s
-``surface='stack'`` PAT (the default `agnes login` token) — that surface
+token, a full-surface PAT, or `agnes auth login`'s / `agnes init`'s
+``surface='stack'`` PAT (the default `agnes auth login` token) — that surface
 narrows *data reads* only (`src/rbac.py`), not the caller's own agent
 metadata, so it's accepted here. ``memory list`` is more conservative: it
 needs an interactive session token or a full-surface PAT — a

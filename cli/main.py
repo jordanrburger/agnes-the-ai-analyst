@@ -407,9 +407,32 @@ def main() -> None:
         # AuthError)` — anything outside `agnes auth`/`library`/`chat` — still
         # gets the shared typed rendering here rather than falling through to
         # the generic "internal CLI error" net below (task-9 review C-1): the
-        # same message/exit code `emit` gives every migrated command, printed
-        # to stderr since this wrapper has no `--json` context to honor.
-        emit(exc, as_json=False)
+        # same message/exit code `emit` gives every migrated command.
+        #
+        # `emit()` always ends in `raise typer.Exit(...)` — the SAME contract
+        # every migrated command relies on Click's own standalone-mode
+        # invocation to convert into a clean process exit. This wrapper does
+        # NOT run under that machinery (it calls `app()` directly inside its
+        # own `try`), so a `typer.Exit` raised from INSIDE this `except`
+        # block is not caught by the `except typer.Exit: raise` clause below
+        # (that clause guards the `app()` call, not this one) and would
+        # otherwise propagate out of `main()` as an uncaught exception —
+        # printing the typed message and then a traceback, exactly the
+        # "Pythonist's traceback" this wrapper's whole docstring promises
+        # never to show (task-9 re-review New-1). Catch it here and finish
+        # the process the same way every sibling handler in this function
+        # does: `sys.exit(...)`.
+        #
+        # `--json` context: this wrapper has none from Click (it intercepts
+        # BEFORE any subcommand's own `as_json` option is parsed), so it
+        # reads the raw argv the process was invoked with — every `--json`
+        # flag in this codebase is a bare boolean switch (never `--json=x`),
+        # so a plain membership check is exact, not a heuristic.
+        as_json = "--json" in sys.argv[1:]
+        try:
+            emit(exc, as_json=as_json)
+        except typer.Exit as exit_exc:
+            sys.exit(exit_exc.exit_code)
     except RedirectHardStop as exc:
         # A redirect the CLI will not follow. It used to print here-and-now
         # from inside the response hook and call `sys.exit(2)`; rendering it
