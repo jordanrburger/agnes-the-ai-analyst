@@ -284,6 +284,6 @@ behaviours exist, but read them for what they are:
 | Symptom | Cause | Fix |
 |---|---|---|
 | No "Sign in with Microsoft" button | Provider unavailable (env var missing / tenant refused), or `microsoft` is not in `auth.providers`. | Boot log first — it distinguishes the two. |
-| `AADSTS50011: redirect URI … does not match` | The URI isn't registered, or the app built `http://localhost:8000/...` because `FORWARDED_ALLOW_IPS` isn't set behind the proxy. | Register the URI; set `FORWARDED_ALLOW_IPS=*`; pin `SERVER_URL=https://<your-host>`. |
+| `AADSTS50011: redirect URI … does not match` | The URI isn't registered, or the app built `http://localhost:8000/...` because `FORWARDED_ALLOW_IPS` isn't set behind the proxy. | Register the URI; set `FORWARDED_ALLOW_IPS=*` and check the terminator forwards `X-Forwarded-Proto` / `Host`. `SERVER_URL` does not help here — the redirect URI is built from the request. |
 | Admin page refuses `providers: [microsoft]` with "no usable sign-in method" | The **server** process has no Microsoft env vars (availability is read at process start), or the tenant is invalid. | The 422 detail names the three variables; set them and restart. |
 | Login works but `/admin/*` returns 403 | New user is only in `Everyone`. | `SEED_ADMIN_EMAIL` before first login, or `agnes admin break-glass grant-admin <email>` (see [`auth-google-oauth.md`](auth-google-oauth.md)). |

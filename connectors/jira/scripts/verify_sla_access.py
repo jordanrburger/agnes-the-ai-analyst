@@ -44,7 +44,7 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from connectors.jira.service import refresh_fields  # noqa: E402
+from connectors.jira.service import refresh_fields
 
 
 def classify_field(value: object) -> str:
@@ -166,7 +166,7 @@ def run(issue_key: str | None = None, list_fields: bool = False) -> dict:
     else:
         print(
             "\n✗ FAIL — no field value returned. Check the account's read permission "
-            "(e.g. a JSM Agent licence for SLA fields), the field ids (--list-fields), "
+            "(e.g. a JSM Agent license for SLA fields), the field ids (--list-fields), "
             "or set JIRA_CLOUD_ID for a scoped token."
         )
     return {"ok": any_present, "mode": "verify", "results": results}

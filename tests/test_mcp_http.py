@@ -643,6 +643,10 @@ class TestToolRegistration:
             # on a managed/linked app. Triple-surface with PATCH
             # /api/data-apps/{slug} + `agnes app set-description`.
             "data_app_set_description",
+            # The create path linked apps never had (#2345): catalogue an
+            # externally hosted app as a grantable `linked` row. Triple-surface
+            # with POST /api/data-apps (repo_mode='linked') + `agnes app link`.
+            "data_app_link",
             # Owner-scoped sharing + data-identity for the `data_app` resource
             # type (TCRD-291). Triple-surface with GET/PUT
             # /api/sharing/data_app/{slug} + GET /api/sharing/groups +

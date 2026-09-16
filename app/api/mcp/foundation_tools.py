@@ -744,6 +744,15 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # override on a managed/linked app. Triple-surface with
     # PATCH /api/data-apps/{slug} + `agnes app set-description`.
     "data_app_set_description",
+    # Catalogue an app that runs OUTSIDE Agnes as a grantable `linked` row
+    # (#2345) — the create path the linked mode never had, so an externally
+    # hosted app no longer has to speak MCP to enter the directory.
+    # Triple-surface with POST /api/data-apps (repo_mode='linked') +
+    # `agnes app link`. NOT in DATA_APP_TOOL_NAMES: the stdio surface exists
+    # for the in-chat AUTHORING loop (build/deploy/preview an app Agnes
+    # hosts), and linking someone else's running app is an operator action
+    # with nothing to author.
+    "data_app_link",
     # Owner-scoped sharing for the `data_app` resource type (TCRD-291) —
     # triple-surface with GET/PUT /api/sharing/data_app/{slug} +
     # GET /api/sharing/groups and `agnes app share`.
@@ -1199,7 +1208,7 @@ def register_foundation_tools(
         ``hybrid`` (lexical + semantic) or ``lexical_only`` — the degraded
         mode when the server has no embedding model installed.
 
-        Behaviours that make a reasonable query miss — search the
+        Behaviors that make a reasonable query miss — search the
         document's TEXT first:
 
         * **file names are a fallback, not an index.** The words inside a
@@ -1228,7 +1237,7 @@ def register_foundation_tools(
         Long passages are shortened to fit the tool output budget rather than
         failing the call. When the response carries ``truncated: true``, each hit
         whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarise a prefix as the whole passage. Read the document
+        ``…``) — never summarize a prefix as the whole passage. Read the document
         with ``collection_file_read(collection_id=<corpus_id>,
         file_id=<file_id>)`` (a chunk hit carries both) — that returns the
         document's FIRST page; follow its ``next_offset`` with ``offset=``
@@ -1321,7 +1330,7 @@ def register_foundation_tools(
         Long passages are shortened to fit the tool output budget rather than
         failing the call. When the response carries ``truncated: true``, each hit
         whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarise a prefix as the whole passage. Read the document
+        ``…``) — never summarize a prefix as the whole passage. Read the document
         with ``collection_file_read(collection_id=<corpus_id>,
         file_id=<file_id>)`` (a chunk hit carries both) — that returns the
         document's FIRST page; follow its ``next_offset`` with ``offset=``
@@ -1704,7 +1713,7 @@ def register_foundation_tools(
         """Read one file's text straight, without guessing search terms.
 
         Use this when you know WHICH file you want — "what is in this
-        document?", "summarise this upload". `collections_search` is for
+        document?", "summarize this upload". `collections_search` is for
         when you do not: it needs words that appear in the body, and it
         cannot enumerate a collection (see its own note).
 
@@ -1712,7 +1721,7 @@ def register_foundation_tools(
         ``offset``, ``next_offset`` and ``total_chars``. One call returns
         at most ~20k characters — a page, so a single read can never flood
         the context window. ``truncated: true`` means you are holding a
-        PREFIX: do not summarise it as the whole document. To continue,
+        PREFIX: do not summarize it as the whole document. To continue,
         call again with ``offset=next_offset`` and keep going until
         ``next_offset`` is null; ``total_chars`` says up front how many
         pages that is, so decide whether the whole file is worth reading
@@ -2240,7 +2249,7 @@ def register_foundation_tools(
         is present when this table has an access policy applied — the rows
         are YOUR scoped slice, not the whole table. When present, state that
         qualification in your answer; never present a count or aggregate
-        over the sample as an organisation-wide figure.
+        over the sample as an organization-wide figure.
         """
         rows = min(max(1, rows), 50)
         async with httpx.AsyncClient() as c:
@@ -2277,7 +2286,7 @@ def register_foundation_tools(
         ``row_scope`` is present when a table this query touched has an
         access policy applied — the result is YOUR scoped slice, not the
         whole table. When present, state that qualification in your answer;
-        never present an aggregate over the result as an organisation-wide
+        never present an aggregate over the result as an organization-wide
         figure.
 
         ``semantic_validation`` is present only when the semantic layer has
@@ -2350,7 +2359,7 @@ def register_foundation_tools(
           (e.g. the mapping table's name and last-sync time).
 
         Never present a count or aggregate over a policied table's sample or
-        query result as an organisation-wide figure — qualify it as YOUR
+        query result as an organization-wide figure — qualify it as YOUR
         visible slice whenever ``policy.applies`` is true.
 
         No admin variant: ``GET /api/admin/users/{id}/effective-access``
@@ -5374,6 +5383,43 @@ def register_foundation_tools(
                 json={"description": description},
                 headers=headers_fn(),
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def data_app_link(slug: str, name: str, external_url: str, description: str = "") -> dict:
+        """Catalogue an app that runs OUTSIDE Agnes as a grantable directory entry.
+
+        The opposite of `data_app_create`: nothing is hosted, cloned, built or
+        deployed. The row carries an external URL, a description and RBAC
+        grants — use it for a dashboard, BI report, static site or internal
+        tool that already runs somewhere and should be listed and
+        access-controlled next to the apps Agnes hosts. Every hosted-only
+        call on the result (`data_app_deploy`, `data_app_create_draft`,
+        `data_app_git_credential`, secrets) answers `linked_app_not_hosted`.
+
+        Args:
+            slug:         URL-safe id, unique per instance (`[a-z0-9-]`).
+            name:         Human-readable title shown in the UI.
+            external_url: Absolute `http(s)` URL the app is served at.
+            description:  Optional one-line summary.
+
+        Returns ``{"id", "slug", "kind": "linked", "url"}``. Mirrors ``POST
+        /api/data-apps`` with ``repo_mode='linked'`` and ``agnes app link``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps",
+                headers=headers_fn(),
+                json={
+                    "slug": slug,
+                    "name": name,
+                    "description": description,
+                    "repo_mode": "linked",
+                    "external_url": external_url,
+                },
+                timeout=60,
             )
             _raise_for_status_with_detail(r)
             return r.json()

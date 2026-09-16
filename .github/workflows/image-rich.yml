@@ -87,6 +87,7 @@ jobs:
             RELEASE_CHANNEL=${{ steps.meta.outputs.channel }}
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.suffix }}
+            AGNES_BUILD_TAG=sha-${{ steps.meta.outputs.short_sha }}-${{ steps.meta.outputs.suffix }}
             EXTRA_EXTRAS=,docling,embeddings
           tags: |
             ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.suffix }}

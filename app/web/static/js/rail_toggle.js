@@ -57,6 +57,12 @@
   // Keep this key derivation identical to the bootstrap's — they must agree,
   // or a stored preference would be written under one name and read under
   // another.
+  // Nothing to collapse in the topbar presentation — the toggle is hidden
+  // there and Cmd/Ctrl+\ must not add `rail-icon-mode` to a 56px bar (the
+  // inline bootstrap in _app_rail.html strips a stored one for the same
+  // reason). Bail before wiring anything.
+  if (rail.classList.contains("rail-topbar")) return;
+
   const KEY = "agnes.rail.collapsed." + (rail.getAttribute("data-rail-context") || "app");
   const toggle = document.getElementById("rail-toggle");
 

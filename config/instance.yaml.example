@@ -65,6 +65,12 @@ instance:
                                      # AGNES_UI_LAYOUT) to anything is ignored, with a
                                      # one-time startup warning; kept only so an older
                                      # instance.yaml still boots.
+  # nav_style: "rail"                # Nav-chrome variant: rail (default, fixed left
+                                     # sidebar) | topbar (horizontal bar). Independent of
+                                     # `ui_layout` above (which stays frozen at "rail" and
+                                     # is not reopened by this knob) — a typo or any other
+                                     # unrecognised value falls back to "rail". Env
+                                     # override: AGNES_NAV_STYLE.
   # workspace_dir: "FoundryAI"       # Filesystem-safe folder name for the analyst's local
                                      # workspace (~/<workspace_dir>). When unset, derived from
                                      # `brand` by stripping non-alphanumerics ("Foundry AI" ->
@@ -659,6 +665,16 @@ data_source:
     storage_token: "${KEBOOLA_STORAGE_TOKEN}"
     stack_url: ""                 # e.g., "https://connection.keboola.com"
     project_id: ""
+    # token_env: "KEBOOLA_STORAGE_TOKEN"
+    #                               # Name of the env var holding the Storage token (the NAME,
+    #                               # never the token). Default KEBOOLA_STORAGE_TOKEN. Because
+    #                               # this field is editable in /admin/server-config and its
+    #                               # value is sent to `stack_url`, the name must be on the
+    #                               # config-secret allowlist (KEBOOLA_STORAGE_TOKEN, KBC_TOKEN,
+    #                               # KBC_STORAGE_TOKEN, plus AGNES_CONFIG_SECRET_ENVS /
+    #                               # AGNES_REMOTE_ATTACH_TOKEN_ENVS) — any other name is refused
+    #                               # on save and never read. Falls back to KEBOOLA_STORAGE_TOKEN
+    #                               # and then the datasource-credentials vault.
   bigquery:
     project: "${BIGQUERY_PROJECT}"       # GCP project hosting the data (used in FROM clause)
     location: "${BIGQUERY_LOCATION}"     # BigQuery location (e.g., "us-central1", "US")
@@ -1377,6 +1393,9 @@ sessions:
   # transcripts out of the filesystem session store entirely — the prior
   # behavior, where chat_messages was the only copy and had no admin
   # transcript viewer. Env override: AGNES_SESSIONS_INCLUDE_CHAT.
+  # On or off, a session owned by a seeded system identity (the semantic
+  # drafter's headless auto-draft turns) is never exported: Agnes talking
+  # to itself is not an analyst session.
   include_chat: true
 
 # --- Hosted Data Apps (optional) ---

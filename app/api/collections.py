@@ -290,7 +290,7 @@ async def create_collection(
     Returns the created collection object (id, slug, name, …) plus
     ``visibility`` (``"workspace"`` when auto-shared, else ``"private"``).
     ``slug`` is auto-generated from ``name`` when omitted, and an explicit
-    ``slug`` is normalised to a URL-safe form (``[a-z0-9-]``) so it always
+    ``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always
     resolves via ``/library/{slug}``; a collision on the unique slug index
     returns **409**.
     """
@@ -454,7 +454,7 @@ async def search_collections(
     ways, found nothing, and told the owner of the file "I don't have
     access to your files or collections" — which then became the
     conversation's permanent title. The count is what makes the difference
-    checkable, and the hint names the three engine behaviours that make a
+    checkable, and the hint names the three engine behaviors that make a
     reasonable query miss (see ``src.ingest.retrieval``).
 
     Very large corpora are bounded server-side: candidate selection runs in
@@ -854,7 +854,7 @@ async def update_collection(
     silent 200 — a client that meant to change something and named no known
     field has a bug, and answering "fine" hides it.
 
-    ``slug`` is normalised the same way ``create_collection`` normalises it,
+    ``slug`` is normalized the same way ``create_collection`` normalizes it,
     so a patched slug always resolves via ``/library/{slug}``; a collision on
     the unique index returns **409**. Renaming does NOT move the slug on its
     own: the slug is this collection's URL, and silently re-deriving it from

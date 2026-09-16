@@ -20,7 +20,7 @@ import typer
 from cli.client import api_get
 from cli.error_render import render_error
 
-attachment_app = typer.Typer(help="Fetch connector-catalogued attachment files (e.g. Jira)")
+attachment_app = typer.Typer(help="Fetch connector-cataloged attachment files (e.g. Jira)")
 
 # Starlette's FileResponse emits the RFC 5987 extended form
 # (`filename*=utf-8''bug%20report.pdf`) — and ONLY that form — whenever the
@@ -75,7 +75,7 @@ def _fail(resp) -> None:
 @attachment_app.command("get")
 def get(
     source: str = typer.Argument(..., help="Attachment source, e.g. 'jira'"),
-    attachment_id: str = typer.Argument(..., help="Attachment id from the source's catalogue table"),
+    attachment_id: str = typer.Argument(..., help="Attachment id from the source's catalog table"),
     output: Path | None = typer.Option(
         None,
         "--output",

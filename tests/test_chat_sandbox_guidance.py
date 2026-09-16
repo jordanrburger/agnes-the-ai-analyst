@@ -71,9 +71,44 @@ class TestSandboxRender:
         md = _render(is_sandbox=True)
         assert "Sync data regularly with `agnes pull`" not in md
         assert "## Private sessions" not in md
-        assert "## Corporate Memory" not in md
         assert "server/parquet/*.parquet" not in md
         assert "(if missing locally, run `agnes pull` first)" not in md
+
+    def test_keeps_corporate_memory_without_the_pull_wording(self):
+        """#2293: the `km_*.md` rules reach this sandbox too — materialized by
+        the server at session start rather than fetched by `agnes pull`, which
+        the sandbox is told never to run. The section was dropped wholesale
+        while that delivery did not exist; keeping it dropped now would leave
+        the agent with rule files nothing in its instructions accounts for."""
+        md = _render(is_sandbox=True)
+        assert "## Corporate Memory" in md
+        assert ".claude/rules/km_*.md" in md
+        assert "Run `agnes pull` to refresh" not in md
+        assert "injected by `agnes pull`" not in md
+
+    def test_admin_section_still_names_the_read_only_boundary(self):
+        """Replaces ``test_admin_variant_names_the_read_only_boundary``, which
+        `main` added while this branch was open.
+
+        That test rendered with ``is_admin=True`` and asserted the wording
+        "read-only admin commands work" — prose that lived inside the
+        ``{% if user.is_admin %}`` branch this PR deletes. It could only ever
+        pass because ``_render`` hand-builds a user dict carrying the flag:
+        in production ``user.is_admin`` was falsy for every account (the
+        `users` row has no such column), so the branch it guarded was
+        unreachable and the test was pinning prose nobody was shown.
+
+        The BOUNDARY it was protecting is real and still stated, so it is
+        asserted here instead — without the branch, and therefore identically
+        for every account.
+        """
+        md = " ".join(_render(is_sandbox=True, is_admin=True).split())
+        assert "admin_mutations_require_interactive_auth" in md
+        assert "https://example.com/admin" in md
+        # The old branched wording, and the claim that a non-admin's
+        # `agnes admin …` returns 403, are both gone.
+        assert "read-only admin commands work" not in md
+        assert "not in the Admin group" not in md
 
     def test_admin_section_is_unbranched_and_true_for_both_roles(self):
         """The section must render IDENTICALLY for an admin and a non-admin.
