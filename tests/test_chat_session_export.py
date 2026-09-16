@@ -1672,3 +1672,46 @@ class TestSystemIdentitySessionsAreNotAnalystSessions:
         note = resp.json()["freshness"]
         assert note["verified"] is False
         assert note["reason"] == "chat_transcript_system_identity"
+
+    def test_flag_off_still_names_the_system_identity(self, seeded_app, tmp_path, monkeypatch):
+        """Review finding: with `sessions.include_chat` off the route used to
+        answer `chat_transcript_export_disabled` -- whose hint is "an admin
+        can turn it on", a remedy that does nothing for this session. The
+        owner is classified before the flag is consulted, and still nothing
+        is written."""
+        session_dir = tmp_path / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        monkeypatch.setenv("AGNES_SESSIONS_INCLUDE_CHAT", "false")
+        chat_id = self._seed_drafter_session()
+
+        freshness = ensure_chat_transcript_current(chat_id)
+        assert freshness.owner_is_system is True
+        assert freshness.export_disabled is True
+        assert freshness.path is None
+
+        resp = seeded_app["client"].get(
+            f"/api/admin/sessions/{self._drafter_dir_name()}/chat-{chat_id}.jsonl/transcript",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        assert resp.status_code == 404, resp.text
+        assert resp.json()["detail"]["error"] == "chat_transcript_system_identity"
+        assert not session_dir.exists()
+
+    def test_a_legacy_export_with_the_flag_off_is_labelled_system_not_disabled(self, seeded_app, tmp_path, monkeypatch):
+        session_dir = tmp_path / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        chat_id = self._seed_drafter_session()
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("app.chat.session_export.is_system_identity", lambda _owner: False)
+            assert export_chat_session_jsonl(chat_id) is not None
+        monkeypatch.setenv("AGNES_SESSIONS_INCLUDE_CHAT", "false")
+
+        resp = seeded_app["client"].get(
+            f"/api/admin/sessions/{self._drafter_dir_name()}/chat-{chat_id}.jsonl/transcript",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+
+        assert resp.status_code == 200, resp.text
+        note = resp.json()["freshness"]
+        assert note["verified"] is False
+        assert note["reason"] == "chat_transcript_system_identity"

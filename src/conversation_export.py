@@ -130,6 +130,30 @@ class ConversationExportRepoBundle:
     _user_id_cache: dict[str, str | None] = field(default_factory=dict)
 
 
+def _owned_by_system_identity(bundle: ConversationExportRepoBundle, email: str | None) -> bool:
+    """Whether the session owner behind *email* is an identity Agnes seeds
+    for itself (``src.service_accounts.is_system_identity``).
+
+    The corpus walks exclude such sessions in SQL (``list_completed_between``
+    for the main walk, ``session_ids_updated_between`` for the late-feedback
+    sweep); this is the belt for the one builder that takes ids directly,
+    :func:`records_for_session_ids`, so no caller can hand it a session the
+    walks would never have produced. A failed lookup falls back to the
+    canonical e-mail list -- the same fallback the predicate itself takes
+    on a row without a ``kind`` column -- rather than to "not system", so
+    a database hiccup can never leak plumbing into a delivery.
+    """
+    from src.service_accounts import is_system_identity
+
+    if not email:
+        return False
+    try:
+        user = bundle.users.get_by_email(email)
+    except Exception:  # noqa: BLE001 — a lookup failure never breaks the export
+        user = None
+    return is_system_identity(user if user else {"email": email})
+
+
 def _resolve_user_id(bundle: ConversationExportRepoBundle, email: str | None) -> str | None:
     if not email:
         return None
@@ -721,7 +745,10 @@ def records_for_session_ids(
     A session id no longer resolvable (e.g. hard-deleted between the aux
     sweep's query and this read) is skipped rather than raising -- the
     delivered corpus simply does not carry it, same as it never carried a
-    session deleted before its first export.
+    session deleted before its first export. So is a session owned by a
+    seeded system identity (:func:`_owned_by_system_identity`): the walks
+    that feed this builder already leave those out in SQL, and this keeps
+    the rule intact for any caller that arrives with ids of its own.
     """
     ids = list(dict.fromkeys(session_ids))  # de-dup, keep first-seen order
     if not ids:
@@ -730,8 +757,11 @@ def records_for_session_ids(
     sessions_by_id: dict[str, Any] = {}
     for sid in ids:
         session = repo_bundle.sessions.get_session(sid)
-        if session is not None:
-            sessions_by_id[sid] = session
+        if session is None:
+            continue
+        if _owned_by_system_identity(repo_bundle, getattr(session, "user_email", None)):
+            continue
+        sessions_by_id[sid] = session
     resolved_ids = list(sessions_by_id.keys())
     if not resolved_ids:
         return []

@@ -390,6 +390,50 @@ def _seed_session(sessions_dir: Path, username: str, name: str, content: str = "
 
 
 class TestRunProcessor:
+    def test_a_system_identity_directory_is_never_processed(self, tmp_path, monkeypatch):
+        """A directory owned by an identity Agnes seeds for itself holds only
+        chat exports written before such sessions were kept out of the store
+        -- never an analyst upload. No processor runs on them, and they are
+        recorded as processed so a later tick (or a processor version bump)
+        does not re-offer them either."""
+        conn = _fresh_db(tmp_path, monkeypatch)
+        conn.execute(
+            "INSERT INTO users (id, email, updated_at) VALUES (?, ?, ?), (?, ?, ?)",
+            [
+                "drafter-uid",
+                "semantic-drafter@system.local",
+                "2026-01-01",
+                "alice-uid",
+                "alice@example.com",
+                "2026-01-01",
+            ],
+        )
+        sessions = tmp_path / "sessions"
+        _seed_session(sessions, "drafter-uid", "chat-abc.jsonl")
+        _seed_session(sessions, "alice", "s.jsonl")
+
+        proc = _FakeProcessor(return_value=ProcessorResult(items_count=1))
+        stats = run_processor(conn, proc, session_data_dir=sessions)
+
+        assert proc.calls == ["alice/s.jsonl"]
+        assert stats["scanned"] == 2
+        assert stats["processed"] == 1
+        assert stats["skipped"] == 1
+
+        # Re-offer both files (a bumped mtime is what a processor version
+        # bump or a rewritten file looks like to `scan_unprocessed_for`):
+        # alice's is skipped by the hash check, the drafter's by the guard --
+        # neither reaches the processor.
+        future = time.time() + 60
+        for path in sessions.rglob("*.jsonl"):
+            os.utime(path, (future, future))
+        again = run_processor(conn, proc, session_data_dir=sessions)
+        assert proc.calls == ["alice/s.jsonl"]  # still exactly one real run
+        assert again["scanned"] == 2
+        assert again["processed"] == 0
+        assert again["skipped"] == 2
+        conn.close()
+
     def test_processed_then_skipped_on_second_call(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)
         sessions = tmp_path / "sessions"

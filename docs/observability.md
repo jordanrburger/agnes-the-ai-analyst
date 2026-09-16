@@ -867,7 +867,10 @@ agent API), built on-instance from what the instance already keeps
 by a seeded system identity (the semantic drafter's headless auto-draft turns)
 is not part of the corpus: `list_completed_between` leaves it out in the query
 itself, so neither this export nor the chat-corpus facet extraction that pages
-through the same assembly ever sees Agnes talking to itself.
+through the same assembly ever sees Agnes talking to itself. The push sink's
+late-feedback sweep (`session_ids_updated_between`) carries the same predicate,
+and `records_for_session_ids` refuses such a session on its own, so feedback
+filed against one cannot re-introduce it.
 
 ### Shape
 

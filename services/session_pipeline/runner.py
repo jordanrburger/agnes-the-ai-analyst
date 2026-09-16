@@ -69,6 +69,33 @@ def resolve_user_identity(username: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _is_system_identity_dir(resolved_uid: str | None, cache: dict[str, bool]) -> bool:
+    """Whether the user a session directory resolved to is an identity Agnes
+    seeds for itself (``src.service_accounts.is_system_identity``).
+
+    Such a directory holds only chat exports written before those sessions
+    were kept out of this store (``app/chat/session_export.py``) -- never an
+    analyst upload, since nobody sits behind the identity to run one. The
+    runner treats every file under it as not an analyst session, so no
+    processor (usage, verification, facets) runs on it, not even after a
+    processor version bump re-offers the whole directory tree. Cached per
+    ``users.id`` for the tick, like the identity resolution itself.
+    """
+    if resolved_uid is None:
+        return False
+    if resolved_uid in cache:
+        return cache[resolved_uid]
+    from src.service_accounts import is_system_identity
+
+    try:
+        row = users_repo().get_by_id(resolved_uid)
+    except Exception:  # noqa: BLE001 -- a lookup failure must not stop the tick
+        row = None
+    flag = is_system_identity(row)
+    cache[resolved_uid] = flag
+    return flag
+
+
 def resolve_user_id(username: str) -> str | None:
     """Backward-compatible wrapper returning just the resolved ``users.id``.
 
@@ -301,6 +328,7 @@ def run_processor(
     # session arrived via /api/upload/sessions (UUID dir) or the legacy
     # collector (OS-username dir).
     _identity_cache: dict[str, tuple[str | None, str | None]] = {}
+    _system_dir_cache: dict[str, bool] = {}
     attempts = 0
     loop_start = time.monotonic()
 
@@ -359,8 +387,6 @@ def run_processor(
             stats["skipped"] += 1
             continue
 
-        attempts += 1
-
         if dir_name not in _identity_cache:
             _identity_cache[dir_name] = resolve_user_identity(dir_name)
         resolved_uid, resolved_email = _identity_cache[dir_name]
@@ -370,6 +396,30 @@ def run_processor(
         # lookup key via ``session_key`` (``<dir>/<file>``); ``username``
         # is purely the display/grouping identity for telemetry.
         canonical_username = resolved_email or dir_name
+
+        if _is_system_identity_dir(resolved_uid, _system_dir_cache):
+            # Not an analyst session (see `_is_system_identity_dir`).
+            # Recorded as processed with nothing extracted, so the scan
+            # stops re-offering the file every tick; free with respect to
+            # the attempt budget, like any other skip.
+            logger.debug(
+                "Processor %s: %s is owned by a system identity -- not an analyst session, skipped",
+                processor.name,
+                session_key,
+            )
+            repo.mark_processed(
+                processor_name=processor.name,
+                session_file=session_key,
+                username=canonical_username,
+                items_count=0,
+                file_hash=file_hash,
+                read_at=read_at,
+                version=processor_version,
+            )
+            stats["skipped"] += 1
+            continue
+
+        attempts += 1
 
         try:
             result = processor.process_session(

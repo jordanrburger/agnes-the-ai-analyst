@@ -803,26 +803,31 @@ def ensure_chat_transcript_current(chat_id: str) -> ChatTranscriptFreshness:
         last_message_at=session.last_message_at,
     )
 
-    # Respect the flag even though the session itself resolved fine — an
-    # instance with chat export disabled must never write to disk just
-    # because an admin opened the viewer.
-    if export_disabled:
-        return freshness
-
+    # Who owns the session is settled BEFORE the flag is consulted: a
+    # seeded system identity's session is never exported for a reason the
+    # flag cannot change, and answering `export_disabled` for it would hand
+    # the admin a remedy -- "turn it on" -- that does nothing. The lookup is
+    # a read; nothing below writes until both gates have passed.
     try:
         owner = users_repo().get_by_email(session.user_email)
     except Exception:
         logger.warning("chat transcript freshness: owner lookup failed for %s", chat_id, exc_info=True)
         owner = None
-    if not owner:
-        return freshness
-    if is_system_identity(owner):
+    if owner and is_system_identity(owner):
         # Deliberately never exported (see export_chat_session_jsonl):
-        # say so, rather than "pending", and never write on the viewer's
-        # behalf either. A file that already exists from before the
-        # exclusion is the caller's to serve -- labelled frozen, not
-        # refreshed.
+        # say so, rather than "pending" or "disabled", and never write on
+        # the viewer's behalf either. A file that already exists from
+        # before the exclusion is the caller's to serve -- labelled frozen,
+        # not refreshed.
         freshness.owner_is_system = True
+        return freshness
+
+    # Respect the flag even though the session itself resolved fine — an
+    # instance with chat export disabled must never write to disk just
+    # because an admin opened the viewer.
+    if export_disabled:
+        return freshness
+    if not owner:
         return freshness
 
     existing = _session_data_dir() / owner["id"] / f"chat-{chat_id}.jsonl"
