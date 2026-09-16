@@ -314,10 +314,17 @@ jobs:
           set -euo pipefail
           # Read the releases themselves, not local tags: a tag without a
           # published release cannot hold the badge, and drafts must not.
+          #
+          # FULLY paginated, not capped. A fixed window is a silent wrong
+          # answer the moment the repository outgrows it, and this one already
+          # has: there are 625 published vX.Y.Z releases, so a `--limit 200`
+          # asked about a third of them and would simply not see a higher
+          # version outside the window. `--paginate` costs a handful of
+          # requests and cannot be outgrown.
+          #
           # (sort -V | tail is safe under pipefail — tail reads all input.)
-          HIGHEST=$(gh release list --repo "$REPO" --limit 200 \
-                      --json tagName,isDraft,isPrerelease \
-                      --jq '.[] | select(.isDraft or .isPrerelease | not) | .tagName' \
+          HIGHEST=$(gh api "repos/$REPO/releases" --paginate \
+                      --jq '.[] | select(.draft or .prerelease | not) | .tag_name' \
                     | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
           if [ -z "$HIGHEST" ]; then
             echo "no published vX.Y.Z release to mark latest"; exit 0
