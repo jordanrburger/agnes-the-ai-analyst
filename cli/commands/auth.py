@@ -3,20 +3,19 @@
 import socket
 
 import httpx
-
-from cli.server_moved import is_redirect, moved_server_message
 import typer
 
 from cli.client import api_post
 from cli.config import (
-    save_token,
     clear_token,
-    get_token,
     get_server_url,
+    get_token,
+    load_config,
     resolve_server_url,
     save_config,
-    load_config,
+    save_token,
 )
+from cli.server_moved import is_redirect, moved_server_message
 
 auth_app = typer.Typer(help="Authentication commands")
 
@@ -137,6 +136,117 @@ def _login_with_password() -> None:
     raise typer.Exit(1)
 
 
+class ExchangeCodeError(Exception):
+    """Raised by `exchange_cli_auth_code` when a code can't be traded for a PAT.
+
+    ``status_code`` is ``None`` for a connection-level failure (network
+    error, DNS, refused) and the HTTP status otherwise — ``404`` means the
+    server predates the endpoint, anything else means the code itself was
+    rejected (expired / already used / never existed; the server response is
+    deliberately the same for all three). Callers decide how to phrase that
+    for their own flow (`login`'s browser wording differs from
+    `agnes onboard --setup-code`'s), which is why this carries the code
+    rather than a pre-rendered message.
+    """
+
+    def __init__(self, message: str, *, status_code: int | None):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def exchange_cli_auth_code(code: str, *, server_url: str, token_name: str) -> dict:
+    """POST *code* to ``{server_url}/cli/auth/exchange`` and persist the PAT.
+
+    Shared storage/request logic between the browser-loopback ``agnes auth
+    login`` flow and the single-use setup code minted by the web app for
+    ``agnes onboard --setup-code`` / ``agnes init --setup-code`` — both trade
+    a code for a token the exact same way (``{"code", "name"}`` in, `save_token`
+    out), so this is the ONE place either path calls, never duplicated.
+
+    Raises `ExchangeCodeError` on any non-200 response or connection failure
+    — never a bare unhandled exception. On success the PAT is ALREADY
+    persisted to ``~/.config/agnes/token.json`` (via `save_token`) before
+    this returns; the server URL is NOT persisted here (that policy differs
+    between callers — see `_persist_server`), only the credential is.
+    """
+    # Honour the caller's server, the same way `_require_server` does for
+    # `agnes auth login`: `api_post` resolves its base URL from AGNES_SERVER /
+    # saved config / the localhost:8000 default, so without this export
+    # `agnes onboard --server-url X --setup-code …` on a fresh machine (no
+    # config yet) would send the exchange to the wrong host.
+    import os
+
+    os.environ["AGNES_SERVER"] = server_url.rstrip("/")
+    try:
+        resp = api_post("/cli/auth/exchange", json={"code": code, "name": token_name})
+    except Exception as e:
+        raise ExchangeCodeError(str(e), status_code=None) from e
+
+    if resp.status_code != 200:
+        try:
+            detail = resp.json().get("detail", resp.text)
+        except Exception:
+            detail = resp.text
+        raise ExchangeCodeError(str(detail), status_code=resp.status_code)
+
+    data = resp.json()
+    save_token(data["token"], data["email"])
+    return data
+
+
+def browser_login(server_url: str, *, no_browser: bool = False, token_name: str | None = None) -> dict:
+    """Capture a browser-loopback code and exchange it for a PAT.
+
+    The interactive half of ``agnes auth login``'s default (non-``--password``)
+    flow, factored out so ``agnes onboard`` can fall back to the exact same
+    pairing when no other credential is available (no ``--setup-code``, no
+    bootstrap token file, no saved token). ``server_url`` must already be
+    resolved (see `_require_server`) — this does not invent one.
+
+    Raises `typer.Exit(1)` on any failure — timeout, browser launch failure,
+    an old server without the endpoint, or a rejected exchange — printing the
+    same messages `agnes auth login` has always shown, including the manual
+    ``import-token`` fallback hint.
+    """
+    from cli.lib.loopback import capture_code_via_browser
+
+    name = token_name or f"Agnes CLI ({socket.gethostname()})"[:80]
+
+    if not no_browser:
+        # Deliberately NOT echoing a bare `{server_url}/cli/auth/start` here.
+        # That form is missing the loopback `port` and `state`, so a user who
+        # copied it because no browser appeared would land on a page that
+        # cannot hand the code back. `capture_code_via_browser` prints the
+        # real, complete URL for every run — that is the one to paste.
+        typer.echo("Sign in and approve the request — waiting for it to complete.")
+
+    try:
+        code = capture_code_via_browser(server_url, open_browser=not no_browser)
+    except TimeoutError as e:
+        typer.echo(f"Login timed out: {e}", err=True)
+        _manual_token_hint()
+        raise typer.Exit(1)
+    except Exception as e:
+        typer.echo(f"Browser login failed: {e}", err=True)
+        _manual_token_hint()
+        raise typer.Exit(1)
+
+    try:
+        return exchange_cli_auth_code(code, server_url=server_url, token_name=name)
+    except ExchangeCodeError as e:
+        if e.status_code == 404:
+            typer.echo(
+                "This server doesn't support browser login yet (needs a newer Agnes server).",
+                err=True,
+            )
+            _manual_token_hint()
+        elif e.status_code is None:
+            typer.echo(f"Connection error: {e}", err=True)
+        else:
+            typer.echo(f"Login failed: {e}", err=True)
+        raise typer.Exit(1) from e
+
+
 @auth_app.command()
 def login(
     server: str = typer.Option(
@@ -182,52 +292,7 @@ def login(
         _persist_server(server, server_url)
         return
 
-    from cli.lib.loopback import capture_code_via_browser
-
-    token_name = f"Agnes CLI ({socket.gethostname()})"[:80]
-
-    if not no_browser:
-        # Deliberately NOT echoing a bare `{server_url}/cli/auth/start` here.
-        # That form is missing the loopback `port` and `state`, so a user who
-        # copied it because no browser appeared would land on a page that
-        # cannot hand the code back. `capture_code_via_browser` prints the
-        # real, complete URL for every run — that is the one to paste.
-        typer.echo("Sign in and approve the request — waiting for it to complete.")
-
-    try:
-        code = capture_code_via_browser(server_url, open_browser=not no_browser)
-    except TimeoutError as e:
-        typer.echo(f"Login timed out: {e}", err=True)
-        _manual_token_hint()
-        raise typer.Exit(1)
-    except Exception as e:
-        typer.echo(f"Browser login failed: {e}", err=True)
-        _manual_token_hint()
-        raise typer.Exit(1)
-
-    try:
-        resp = api_post("/cli/auth/exchange", json={"code": code, "name": token_name})
-    except Exception as e:
-        typer.echo(f"Connection error: {e}", err=True)
-        raise typer.Exit(1)
-
-    if resp.status_code == 404:
-        typer.echo(
-            "This server doesn't support browser login yet (needs a newer Agnes server).",
-            err=True,
-        )
-        _manual_token_hint()
-        raise typer.Exit(1)
-    if resp.status_code != 200:
-        try:
-            detail = resp.json().get("detail", resp.text)
-        except Exception:
-            detail = resp.text
-        typer.echo(f"Login failed: {detail}", err=True)
-        raise typer.Exit(1)
-
-    data = resp.json()
-    save_token(data["token"], data["email"])
+    data = browser_login(server_url, no_browser=no_browser)
     _persist_server(server, server_url)
     expires = data.get("expires_at") or "never"
     typer.echo(f"Logged in as {data['email']} (token valid until {expires}).")
@@ -378,6 +443,7 @@ def import_token(
         agnes auth import-token --token "$AGNES_PAT" --server https://agnes.example.com
     """
     import os
+
     import jwt as pyjwt
 
     # 1) Seed server URL so the verify call below uses the right base URL.

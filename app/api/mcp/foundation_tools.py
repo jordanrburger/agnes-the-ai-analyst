@@ -700,9 +700,15 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # Agent profiles (agent-api V1a, Task 12) — triple-surface with
     # /api/v1/agents + `agnes agent list` (management, session-token only)
     # and /api/v1/agents/{slug}/responses + `agnes agent ask` (runtime,
-    # sync-only here — background mode + job polling has no MCP tool).
+    # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    # The non-admin counterpart to `admin_job_get` — reads back the status/
+    # result of the caller's OWN `agent_response` job (owner-scoped, no
+    # admin privilege needed). Mirrors `GET /api/v1/jobs/{job_id}`; was the
+    # actual gap behind a Slack bug report (a non-admin agent-profile caller
+    # had no non-admin way to poll a job they started).
+    "agent_job_get",
     # Agent-as-API monthly usage (agent-api V1b, Task 8) — triple-surface
     # with GET /api/v1/agents/{slug}/usage + `agnes agent usage`.
     "agent_usage",
@@ -893,13 +899,16 @@ FACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
-#: The agent-profile tools. Every ``/api/v1/agents*`` router mounts
+#: The agent-profile tools. Every ``/api/v1/agents*`` (and ``/api/v1/jobs*``)
+#: route lives on the same ``app.api.agent_runtime`` router, which mounts
 #: ``require_agent_profiles_enabled`` at router level, so with
-#: ``agent_profiles.enabled`` off all six 403 with ``agent_profiles_disabled``
+#: ``agent_profiles.enabled`` off all seven 403 with ``agent_profiles_disabled``
 #: — the same shape as the fact tools above, found by the issue-#2475 audit of
 #: which groups still describe a surface their instance does not have.
+#: ``agent_job_get`` self-calls ``GET /api/v1/jobs/{job_id}`` on that same
+#: router, so it is gated exactly like its six siblings.
 AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention"}
+    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention", "agent_job_get"}
 )
 
 
@@ -4907,10 +4916,13 @@ def register_foundation_tools(
         ``timeout_s`` the server degrades to a background job and replies
         with a ``job_id`` instead of an answer — the underlying run keeps
         going server-side, only the wait was bounded. Waiting out a
-        background run (foreground polling to completion) has no MCP tool
-        by design — an MCP tool call blocking on a poll loop is a poor fit
-        for a chat turn; use ``agnes agent ask`` (CLI) or
-        ``POST /api/v1/agents/{slug}/responses`` directly for that.
+        background run IN THIS SAME TOOL CALL (foreground polling to
+        completion) has no MCP tool by design — an MCP tool call blocking on
+        a poll loop is a poor fit for a chat turn; use ``agnes agent ask``
+        (CLI) or ``POST /api/v1/agents/{slug}/responses`` directly for that.
+        To check on (or fetch the result of) the ``job_id`` this call handed
+        back, call ``agent_job_get`` — a single, non-blocking status read,
+        not a loop.
 
         Args:
             slug:      Agent slug (from ``agent_list``).
@@ -4930,6 +4942,38 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 timeout=timeout_s + 10,
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_job_get(job_id: str) -> dict:
+        """Check the status of (or fetch the result from) a background
+        agent-response job you started — a single read, not a poll loop.
+
+        This is the non-admin counterpart to ``admin_job_get``: it reads
+        YOUR OWN ``agent_response`` job (the ``job_id`` an ``agent_ask`` /
+        ``POST /responses`` call handed back on a ``202`` degrade), not the
+        admin-only worker queue — no admin privilege is required. 404 if the
+        job doesn't exist, belongs to a different owner, or (when called
+        with an agent PAT) was created against a different agent than the
+        one the PAT is scoped to — existence is never leaked to a
+        non-owner.
+
+        Args:
+            job_id: The job id from a prior ``agent_ask`` / ``POST
+                    /responses`` ``202`` response.
+
+        Returns ``{"id", "status", "result", "error", "created_at",
+        "finished_at"}``. ``status`` is one of ``queued`` | ``in_progress`` |
+        ``completed`` | ``failed``. ``result`` (populated once ``completed``)
+        carries the same ``{answer, session_id, usage}`` shape the
+        synchronous ``200`` from ``agent_ask`` does. There is no built-in
+        wait here — call this again later if the job isn't terminal yet, or
+        use ``agnes agent ask --timeout <n>`` (CLI) if you want the wait done
+        for you. Mirrors ``GET /api/v1/jobs/{job_id}``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/jobs/{job_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5009,9 +5053,7 @@ def register_foundation_tools(
         if cursor:
             params["cursor"] = cursor
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5031,9 +5073,7 @@ def register_foundation_tools(
         ``agnes agent run show``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 

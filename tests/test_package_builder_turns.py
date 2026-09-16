@@ -308,3 +308,114 @@ class TestGroundingIsBestEffort:
         assert set(pool) == {"tables", "groups"}
         for row in pool["tables"]:
             assert {"id", "name", "description", "query_mode", "distributable"} <= set(row)
+
+
+class TestItCanProposeTheQuestionsToSuggest:
+    """The builder writes the questions the chat landing offers.
+
+    `example_questions` had no authoring surface in the product at all — the
+    only writers were the package REST endpoints — so every instance that had
+    not scripted against the API had none, on every package, and the first
+    screen fell through to questions derived from the metric catalog. There is
+    a field in the drawer now, and this is the half that fills it in: the
+    admin reads what comes back and edits or deletes any line before Save,
+    which is the review step that makes a generated suggestion safe to ship.
+
+    Asserted against the schema and the system text rather than through a
+    turn: `_stub_turn` is scripted and ignores the prompt entirely, so a test
+    that drove a turn would pass with the instruction deleted.
+    """
+
+    IDS = {"table_ids": {"t1", "t2"}, "group_ids": {"g-sales"}}
+
+    def test_the_field_is_patchable_and_in_the_schema(self):
+        from app.api.package_builder import _schema
+
+        assert "example_questions" in PATCHABLE
+        props = _schema([{"id": "t1", "name": "orders"}], [])["properties"]["patch"]["properties"]
+        assert props["example_questions"]["type"] == "array"
+
+    def test_the_schema_states_the_rule_the_landing_page_enforces(self):
+        """A suggestion is only shown if it can be answered — so the model is
+        told that before it writes one, not after."""
+        from app.api.package_builder import _schema
+
+        described = _schema([], [])["properties"]["patch"]["properties"]["example_questions"][
+            "description"
+        ]
+        assert "answerable" in described
+        assert "THESE tables alone" in described
+
+    def test_the_system_prompt_prefers_few_and_real(self):
+        from app.api.package_builder import SYSTEM
+
+        assert "example_questions" in SYSTEM
+        assert "answered from these tables alone" in SYSTEM
+        # "an empty list is a good answer" is the whole difference between a
+        # generator and a plausible-question generator.
+        assert "empty list is a good answer" in SYSTEM
+
+    def test_questions_survive_the_sanitizer(self):
+        out = _sanitize_patch(
+            {"example_questions": ["Which accounts churned last quarter?"]}, **self.IDS
+        )
+        assert out["example_questions"] == ["Which accounts churned last quarter?"]
+
+    def test_blanks_and_duplicates_are_dropped(self):
+        """An empty string would reach the landing as a row with no words."""
+        out = _sanitize_patch(
+            {"example_questions": ["  ", "Q?", "Q?", None, 7, "\t"]}, **self.IDS
+        )
+        assert out["example_questions"] == ["Q?"]
+
+    def test_the_saves_own_caps_are_applied_here(self):
+        """A proposal that the save endpoint would refuse must not reach the
+        drawer looking valid — the admin would press Save and get a 422."""
+        from app.api.package_builder import MAX_QUESTION_CHARS, MAX_QUESTIONS
+
+        out = _sanitize_patch(
+            {"example_questions": [f"Q{i}?" for i in range(30)]}, **self.IDS
+        )
+        assert len(out["example_questions"]) == MAX_QUESTIONS
+        out = _sanitize_patch({"example_questions": ["Q" * 500]}, **self.IDS)
+        assert len(out["example_questions"][0]) == MAX_QUESTION_CHARS
+
+    def test_an_empty_proposal_is_kept_as_an_empty_list(self):
+        """"I cannot write one from these tables" is a real answer, and it has
+        to reach the drawer as one — dropping the key would leave whatever was
+        in the box standing."""
+        out = _sanitize_patch({"example_questions": []}, **self.IDS)
+        assert out["example_questions"] == []
+
+    def test_a_non_list_is_not_coerced(self):
+        assert _sanitize_patch({"example_questions": "Q?"}, **self.IDS) == {}
+
+
+class TestAProposedQuestionIsOneLine:
+    """The drawer joins proposals with "\\n" into a textarea and re-splits on
+    "\\n" to save, so a newline INSIDE a question changes the count.
+
+    Found in review: `.strip()` trims the ends and leaves the middle, so a
+    model proposing 12 questions each containing one newline arrived as 24
+    lines and the admin's Save failed its own 12-question cap with a number
+    matching nothing on screen. That defeats the point of applying the save's
+    caps here at all.
+    """
+
+    IDS = {"table_ids": set(), "group_ids": set()}
+
+    def test_an_embedded_newline_is_collapsed(self):
+        out = _sanitize_patch(
+            {"example_questions": ["Which accounts churned\nlast quarter?"]}, **self.IDS
+        )
+        assert out["example_questions"] == ["Which accounts churned last quarter?"]
+
+    def test_the_count_the_admin_sees_is_the_count_that_saves(self):
+        proposed = [f"Question {i}\nwith a newline?" for i in range(12)]
+        out = _sanitize_patch({"example_questions": proposed}, **self.IDS)
+        assert len(out["example_questions"]) == 12
+        assert not any("\n" in q for q in out["example_questions"])
+
+    def test_tabs_and_runs_of_spaces_go_too(self):
+        out = _sanitize_patch({"example_questions": ["What\t\twas   revenue?"]}, **self.IDS)
+        assert out["example_questions"] == ["What was revenue?"]

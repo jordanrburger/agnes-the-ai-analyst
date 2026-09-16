@@ -58,6 +58,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import itertools
 import json
 import os
 import time
@@ -553,13 +554,49 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\nBoth documents are rendered — open **Files** to download them."),
         {"type": "finish"},
     ],
+    # An answer long enough to clear COLLAPSE_THRESHOLD_PX (chat.js) by a wide
+    # margin — #2497's first complaint was a long answer clipped with no way to
+    # see the rest. Thirty headed sections comfortably exceeds the 2500px cap
+    # at any reasonable viewport width, so this is the fast manual check for
+    # "does the 'Show more' toggle actually reach the end of the answer" —
+    # scripting a real model into writing that much is not the point, only
+    # clearing the threshold is.
+    "longanswer": [
+        *[
+            _text(
+                f"## Section {i}\n\nParagraph {i} of a long answer, written to clear the collapse "
+                "threshold so the clip and its expand control can be checked by eye. Lorem ipsum "
+                "dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt.\n\n"
+            )
+            for i in range(1, 31)
+        ],
+        {"type": "finish"},
+    ],
+    # Twenty-plus consecutive tool calls — #2497's second complaint was that a
+    # long run's tool calls stay expanded and bury the answer under the run
+    # log. A run this long folds into ONE collapsed group (`_buildToolGroup`
+    # in chat.js, #1974) rather than twenty individual cards, so this is the
+    # fast manual check for "is the answer still one screen below the prompt
+    # once the run settles" — a single, undifferentiated run of calls exercises
+    # the folding, not any one tool's rendering.
+    "manysteps": [
+        *itertools.chain.from_iterable(
+            [
+                _tool_call(f"call_m{i}", "Bash", {"command": f"agnes query step {i}"}),
+                _tool_output(f"call_m{i}", f"step {i} ok"),
+            ]
+            for i in range(1, 23)
+        ),
+        _text("All 22 steps ran. Final answer: the number you were looking for is 42."),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `error`, `markdown`, "
-            "`tabular`, `nextactions`, `preview` or `deliverable`."
+            "`tabular`, `nextactions`, `preview`, `deliverable`, `longanswer` or `manysteps`."
         ),
         {"type": "finish"},
     ],

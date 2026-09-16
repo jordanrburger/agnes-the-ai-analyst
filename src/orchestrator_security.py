@@ -384,12 +384,14 @@ def log_effective_policy() -> None:
     ext = get_allowed_extensions()
     envs = get_allowed_token_envs()
     config_envs = get_allowed_config_secret_envs()
+    overlay_refs = get_allowed_config_overlay_env_refs()
     has_ext_override = bool(_parse_csv_env("AGNES_REMOTE_ATTACH_EXTENSIONS"))
     has_env_override = bool(_parse_csv_env("AGNES_REMOTE_ATTACH_TOKEN_ENVS"))
     has_config_override = bool(_parse_csv_env("AGNES_CONFIG_SECRET_ENVS"))
+    has_overlay_override = bool(_parse_csv_env("AGNES_CONFIG_OVERLAY_ENV_REFS"))
     logger.info(
         "remote_attach policy: extensions=%s (override=%s), token_envs=%s (override=%s), "
-        "config_secret_envs=%s (override=%s). "
+        "config_secret_envs=%s (override=%s), config_overlay_env_refs=%s (override=%s). "
         "Note: env-var overrides REPLACE the default — set both yours and the "
         "defaults if you want to add to them.",
         sorted(ext["community"] | ext["builtin"]),
@@ -398,6 +400,8 @@ def log_effective_policy() -> None:
         has_env_override,
         sorted(config_envs),
         has_config_override,
+        sorted(f"{'.'.join(path)}={name}" for path, names in overlay_refs.items() for name in names),
+        has_overlay_override,
     )
 
 
@@ -605,6 +609,105 @@ def semantic_git_scheme_refusal(url: str) -> str:
             "own filesystem."
         )
     return ""
+
+
+# ── Admin-writable instance.yaml overlay references ──────────────────────
+#
+# A FIFTH consumer class: a `${VAR}` written into the writable overlay
+# (`STATE_DIR/instance.yaml`, edited through `/api/admin/server-config`) is
+# substituted with that variable's value by
+# `app.config_env_refs.resolve_overlay_env_refs`, and only in a credential
+# field. The static `CONFIG_DIR/instance.yaml` is operator-authored and keeps
+# resolving every reference.
+#
+#: The env vars each overlay field may reference, keyed by the field's key
+#: path. Bound per field, never global: the same admin chooses where some of
+#: these fields are sent (`ai.base_url`, `auth.keboola.oauth_host`).
+#: Default-CLOSED to what Agnes itself writes into the overlay or recommends
+#: there: the LLM key `/api/admin/configure` seeds into `ai.api_key` (plus the
+#: documented OpenRouter variant and the legacy `ai.anthropic_api_key`) and
+#: the `auth.keboola.client_secret` hint.
+#:
+#: Operators REPLACE these bindings via AGNES_CONFIG_OVERLAY_ENV_REFS, a
+#: comma-separated list of `<dotted.key.path>=<ENV_VAR>` entries (same
+#: semantics as every other override here — it does not add).
+_DEFAULT_CONFIG_OVERLAY_ENV_REFS: dict[tuple[str, ...], frozenset[str]] = {
+    ("ai", "api_key"): frozenset({"ANTHROPIC_API_KEY", "LLM_API_KEY", "OPENROUTER_API_KEY"}),
+    ("ai", "anthropic_api_key"): frozenset({"ANTHROPIC_API_KEY"}),
+    ("auth", "keboola", "client_secret"): frozenset({"KEBOOLA_OAUTH_CLIENT_SECRET"}),
+}
+
+
+def get_allowed_config_overlay_env_refs() -> dict[tuple[str, ...], set[str]]:
+    """Return ``{key path: env var names}`` a `${VAR}` in the instance.yaml
+    overlay may resolve.
+
+    Override AGNES_CONFIG_OVERLAY_ENV_REFS (``ai.api_key=MY_KEY,...``)
+    *replaces* :data:`_DEFAULT_CONFIG_OVERLAY_ENV_REFS`; a malformed entry is
+    ignored with a warning that reports only how many were dropped, since an
+    entry may hold a pasted value. A name another boundary allows — by its
+    default or by its operator's override — is always subtracted: a connector
+    ATTACH token, a config-resolution secret, the anonymization producer key
+    or LLM token, and a semantic git credential must never reach a consumer
+    through an admin-edited config field.
+    """
+    entries = _parse_csv_env("AGNES_CONFIG_OVERLAY_ENV_REFS")
+    bindings: dict[tuple[str, ...], set[str]] = {}
+    if entries:
+        malformed = 0
+        for entry in entries:
+            dotted, _, name = entry.partition("=")
+            path = tuple(part.strip() for part in dotted.split("."))
+            name = name.strip()
+            if len(path) < 2 or not all(path) or not _ENV_NAME_RE.match(name):
+                malformed += 1
+                continue
+            bindings.setdefault(path, set()).add(name)
+        if malformed:
+            logger.warning(
+                "AGNES_CONFIG_OVERLAY_ENV_REFS: ignoring %d malformed entr%s — expected <dotted.key.path>=<ENV_VAR>",
+                malformed,
+                "y" if malformed == 1 else "ies",
+            )
+    else:
+        bindings = {path: set(names) for path, names in _DEFAULT_CONFIG_OVERLAY_ENV_REFS.items()}
+
+    other_boundaries = (
+        set(_DEFAULT_TOKEN_ENVS)
+        | _CONFIG_SECRET_ONLY_ENVS
+        | _PRODUCER_KEY_ENVS
+        | set(_DEFAULT_SEMANTIC_GIT_TOKEN_ENVS)
+        | get_allowed_token_envs()
+        | get_allowed_config_secret_envs()
+        | get_allowed_semantic_git_token_envs()
+    )
+    blocked = {
+        name
+        for names in bindings.values()
+        for name in names
+        if name in other_boundaries or name.startswith(_ANONYMIZATION_LLM_KEY_ENV_PREFIX)
+    }
+    if blocked:
+        logger.warning(
+            "instance.yaml overlay: ignoring name(s) %s from the effective env-reference bindings — "
+            "these belong to another consumer class (connector ATTACH token, config-resolution secret, "
+            "anonymization key, or git credential) and are never resolved from an admin-edited field",
+            sorted(blocked),
+        )
+    return {path: names - blocked for path, names in bindings.items() if names - blocked}
+
+
+def is_config_overlay_env_ref_allowed(path: tuple[str, ...], name: str) -> bool:
+    """Return True if `${name}` may be resolved in the instance.yaml overlay
+    field at ``path`` (its dict-key path, e.g. ``("ai", "api_key")``).
+
+    Same two checks as :func:`is_token_env_allowed` — structural regex, then
+    membership — against the names :func:`get_allowed_config_overlay_env_refs`
+    binds to exactly that path.
+    """
+    if not isinstance(name, str) or not _ENV_NAME_RE.match(name):
+        return False
+    return name in get_allowed_config_overlay_env_refs().get(tuple(path), set())
 
 
 def escape_sql_string_literal(value: str) -> str:
