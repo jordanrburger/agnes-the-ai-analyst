@@ -656,6 +656,71 @@ def test_a_retry_after_a_partial_failure_resends_the_identical_payload(manager, 
     asyncio.run(_run())
 
 
+def test_a_stale_undelivered_idle_never_hides_or_relabels_the_next_turn(manager, monkeypatch):
+    """Turn A's idle snapshot lands but its fan-out drops, so the last DELIVERED
+    pair is still ``running``. Turn B then starts on a healthy backend: its
+    ``running`` equals that pair, yet the snapshot says idle — it must publish
+    (fresh ``turn_id``), not return early; and when B completes, its idle frame
+    must carry B's identity, never A's retained payload."""
+    import asyncio
+
+    from app.chat.types import Surface
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from tests.chat_fakes import FakeWS
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        seen = _subscribe("u@x")
+        live = _attach_live(manager, s.id, "u@x", FakeWS())
+        await manager.send_user_message(s.id, "turn A")
+        turn_a = live.turn_id
+        assert [f["state"] for f in seen] == ["running"]
+
+        backend = coordination()
+        real_publish = backend.publish
+
+        def _boom(*_a, **_kw):
+            raise CoordinationUnavailable("pub/sub blip")
+
+        # A ends during a fan-out outage: snapshot idle, nothing delivered.
+        monkeypatch.setattr(backend, "publish", _boom)
+        await _run_pump(
+            manager,
+            live,
+            [{"type": "assistant_message", "content": "A"}, {"type": "done"}],
+            until=lambda: not live.turn_in_flight,
+        )
+        stale = live.pending_status_payload
+        assert stale is not None and stale["turn_id"] == turn_a
+        assert read_session_status(s.id)["state"] == "idle"
+        assert live.last_published_status == ("running", None)
+
+        # B starts, backend healthy: `running` must go out again (the snapshot
+        # said idle) and carry B's turn, and the stale A payload is dropped.
+        monkeypatch.setattr(backend, "publish", real_publish)
+        await manager.send_user_message(s.id, "turn B")
+        turn_b = live.turn_id
+        assert turn_b != turn_a
+        running = [f for f in seen if f["state"] == "running"]
+        assert len(running) == 2 and running[-1]["turn_id"] == turn_b
+        assert read_session_status(s.id)["state"] == "running"
+        assert live.pending_status_payload is None
+
+        await _run_pump(
+            manager,
+            live,
+            [{"type": "assistant_message", "content": "B"}, {"type": "done"}],
+            until=lambda: live.last_published_status == ("idle", "completed"),
+        )
+        idle = [f for f in seen if f["state"] == "idle"]
+        assert len(idle) == 1
+        assert idle[0]["turn_id"] == turn_b, "B's completion must not reuse A's undelivered payload"
+        assert idle[0]["at"] > stale["at"]
+
+    asyncio.run(_run())
+
+
 def test_publish_never_raises_into_the_caller(manager, monkeypatch):
     """A broken coordination backend costs a rail icon, never the turn."""
     import asyncio

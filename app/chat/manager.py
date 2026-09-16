@@ -2293,7 +2293,12 @@ class ChatManager:
             if resolved_state == "idle":
                 resolved_outcome = outcome if outcome is not None else live.last_turn_outcome
             pair = (resolved_state, resolved_outcome)
-            if pair == live.last_published_status:
+            # "Nothing changed" is only true when nothing is left undelivered: a
+            # partial failure may have stored a NEWER snapshot than the last
+            # delivered pair (snapshot idle, fan-out dropped), and the next
+            # turn's `running` then equals the last delivered pair while the
+            # snapshot still says idle — that must publish, not return.
+            if pair == live.last_published_status and live.pending_status_payload is None:
                 return
             # Recorded only once the writes landed: a publish dropped by a
             # coordination outage must leave the pair "unsent", so the next
@@ -2306,7 +2311,12 @@ class ChatManager:
             # that would re-light a tick the reader had already cleared. After a
             # success the pair is suppressed as before, so nothing doubles.
             pending = live.pending_status_payload
-            if pending is not None and (pending.get("state"), pending.get("outcome")) == pair:
+            if (
+                pending is not None
+                and (pending.get("state"), pending.get("outcome")) == pair
+                and pending.get("turn_id") == live.turn_id
+            ):
+                # Same pair, same turn: the retry IS the earlier attempt.
                 payload = pending
             else:
                 payload = build_status(live, outcome=resolved_outcome, state=resolved_state)
