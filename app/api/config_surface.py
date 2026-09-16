@@ -134,6 +134,18 @@ _KNOB_CATALOGUE: list[dict[str, Any]] = [
         "default": "paper",
     },
     {
+        # Independent of `ui_layout` (frozen at "rail" since Wave 0, 2026-08 —
+        # retired, and deliberately absent from this catalogue). Same shape
+        # as `instance_theme` above: an operator-facing enum knob, env >
+        # yaml > default, with an unrecognised value (including an empty
+        # env var) falling back to this default.
+        "key": "nav_style",
+        "resolver": "get_nav_style",
+        "env_var": "AGNES_NAV_STYLE",
+        "yaml_path": "instance.nav_style",
+        "default": "rail",
+    },
+    {
         "key": "workspace_dir_name",
         "resolver": "get_workspace_dir_name",
         "env_var": "AGNES_WORKSPACE_DIR_NAME",

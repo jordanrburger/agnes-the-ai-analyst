@@ -859,6 +859,26 @@ def get_ui_layout() -> str:
     return "rail"
 
 
+def get_nav_style() -> str:
+    """Navigation placement — ``"rail"`` (default) or ``"topbar"``.
+
+    A separate axis from the retired :func:`get_ui_layout`, which stays
+    hard-wired and inert: this one is live, and nothing here reopens the
+    old ``ui_layout`` knob.
+
+    Resolution: ``AGNES_NAV_STYLE`` env > ``instance.nav_style`` in
+    instance.yaml > ``"rail"`` — delegated to the ``nav_style`` entry in
+    :data:`app.switches.SWITCHES` (kind ``select``, ``on_invalid="default"``),
+    so the knob rides the same registry every operator switch is derived
+    from instead of a hand-rolled ``os.environ.get`` / ``get_value`` pair
+    (the sync-map row for a new user-visible switch). An unrecognised value
+    falls back to ``"rail"`` rather than stripping the navigation.
+    """
+    from app.switches import switch_value
+
+    return switch_value("nav_style")
+
+
 def get_home_automode_visibility() -> bool:
     """Whether /home renders the "Step 3 — turn on auto-accept mode"
     install-block. /home recommends launching with
