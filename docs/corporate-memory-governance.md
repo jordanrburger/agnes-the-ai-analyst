@@ -549,6 +549,14 @@ personal opt-out, `distribution_mode` and the token budget are applied once.
 The `km_*.md` namespace is server-managed on every surface: each run prunes
 what it did not write, which is how a revoked item leaves.
 
+An item leaves that selection when its lifecycle status becomes `revoked`,
+`rejected` or `expired` (`app.api.memory.item_is_withdrawn`) — the required
+*tier* is the separate `is_required` flag, and revocation moves only the
+status, so without that check a revoked rule was redistributed forever.
+`pending` is not withdrawn: a required item ships whatever its live status is,
+which is why the delivered file states the record ("marked *required*") rather
+than claiming an administrator approved it.
+
 Two boundaries worth stating plainly:
 
 - **Co-drive sessions get no `km_*.md`.** They link no personal workspace by

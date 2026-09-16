@@ -31,3 +31,15 @@
   regains its Corporate Memory section, worded for a reader who cannot run
   `agnes pull`. Issue #2293; see `docs/corporate-memory-governance.md` →
   *Where the rules actually land*.
+- **A revoked corporate-memory item stops being delivered.** Required status and
+  the required *tier* are two fields since v49 (`status` and `is_required`), and
+  `POST /api/memory/admin/revoke` moves only the status — so every
+  `is_required=TRUE` selection kept returning a revoked item and `agnes pull`
+  wrote it back into each analyst's `.claude/rules/` on the next sync, against
+  the governance docs' own promise that "revoked items are automatically removed
+  on next sync". One predicate (`item_is_withdrawn`) now gates all three
+  distribution surfaces — the JSON bundle, the per-domain markdown and the
+  manifest md5 they must agree with — so `revoked`, `rejected` and `expired`
+  items leave. `pending` deliberately still ships: "a required item ships
+  whatever its status" was a reviewed decision the provenance header is worded
+  around, and this narrows it only by the three statuses that mean *withdrawn*.

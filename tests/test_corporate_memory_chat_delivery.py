@@ -222,6 +222,37 @@ class TestConcurrentConvergences:
         assert len(set(seen)) == 2
 
 
+def test_a_write_that_runs_out_of_room_leaves_the_previous_set_whole(tmp_path):
+    """The set is staged before anything visible changes, so the likely
+    failure — no room for the new content partway through — cannot leave new
+    `km_a.md` beside stale `km_b.md`, a mix that never existed in the library
+    and would be delivered as standing rules. (Devin Review on this PR.)"""
+    rules = tmp_path / ".claude" / "rules"
+    first = render_rule_files([dict(REQUIRED, id="ki_a"), dict(REQUIRED, id="ki_b")], [], writer=WRITER_SANDBOX)
+    write_rule_files(rules, first)
+    before = {p.name: p.read_text() for p in rules.glob("km_*.md")}
+    assert set(before) == {"km_ki_a.md", "km_ki_b.md"}
+
+    real_write_text = Path.write_text
+    calls = {"n": 0}
+
+    def flaky(self, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError(28, "No space left on device")
+        return real_write_text(self, *args, **kwargs)
+
+    second = render_rule_files(
+        [dict(REQUIRED, id="ki_a", content="NEW"), dict(REQUIRED, id="ki_c")], [], writer=WRITER_SANDBOX
+    )
+    with mock.patch.object(Path, "write_text", flaky):
+        assert write_rule_files(rules, second) == 0
+
+    after = {p.name: p.read_text() for p in rules.glob("km_*.md")}
+    assert after == before, "a failed convergence must leave the previous set exactly as it was"
+    assert not list(rules.glob(".*.tmp")), "a failed write must not leave a temp file behind"
+
+
 def test_a_foreign_file_in_the_directory_survives(tmp_path):
     """`ka_*.md` (maintained digests) and `access_policies.md` share this
     directory and have their own writers — pruning is scoped to `km_*.md`."""
@@ -301,6 +332,56 @@ def test_an_item_addressed_to_another_group_does_not_reach_the_caller(seeded_app
     files = render_memory_rule_files("analyst@test.com")
     assert "km_ki_mine.md" in files
     assert "km_ki_theirs.md" not in files
+
+
+def test_a_revoked_required_item_stops_being_delivered(seeded_app):
+    """`POST /admin/revoke` moves only the lifecycle STATUS, while the required
+    tier rides on an independent `is_required` flag — so every `is_required`
+    selection kept returning a revoked item, and the governance docs' promise
+    ("Revoked items → automatically removed on next sync") was not kept. Once
+    the sandbox materializes the same bundle it would be re-delivered on every
+    spawn. (Devin Review on this PR.)"""
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_live")
+    _seed_required(conn, "ki_dead")
+    KnowledgeRepository(conn).update_status("ki_dead", "revoked")
+    conn.close()
+
+    files = render_memory_rule_files("analyst@test.com")
+    assert "km_ki_live.md" in files
+    assert "km_ki_dead.md" not in files
+
+
+@pytest.mark.parametrize("status", ["revoked", "rejected", "expired"])
+def test_every_withdrawn_status_stops_delivery(seeded_app, status):
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_w")
+    KnowledgeRepository(conn).update_status("ki_w", status)
+    conn.close()
+
+    assert render_memory_rule_files("analyst@test.com") == {}
+
+
+def test_a_required_item_still_ships_while_pending(seeded_app):
+    """`pending` is deliberately not a withdrawn status: "a required item ships
+    whatever its status" is a reviewed decision (#1268) that the provenance
+    header is worded around — this change narrows it only by the three
+    statuses that mean *withdrawn*."""
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_pend")
+    KnowledgeRepository(conn).update_status("ki_pend", "pending")
+    conn.close()
+
+    assert "km_ki_pend.md" in render_memory_rule_files("analyst@test.com")
 
 
 def test_an_unknown_user_is_unknown_not_empty(seeded_app):

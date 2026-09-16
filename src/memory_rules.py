@@ -36,11 +36,12 @@ baseline. So the clause cost trust and bought nothing, while the plain facts
 text themselves. Same lesson as the 0.83.5 CLI-help fix, one file over.
 
 The claim has to be one the file can keep. "Approved by an administrator"
-was not: the bundle's required tier is selected on `is_required` alone
-(`app/api/memory.py`), so a required item ships whatever its status, and an
-instance running the collector in `auto_publish` mode files mined items as
-approved with nobody looking. So state the RECORD — required, or approved —
-and let the reader decide what that is worth on their instance.
+was not: the bundle's required tier is selected on `is_required` plus a
+not-withdrawn check (`app/api/memory.py`), so a required item ships whatever
+its live status is — approved, or still pending review — and an instance
+running the collector in `auto_publish` mode files mined items as approved
+with nobody looking. So state the RECORD — required, or approved — and let
+the reader decide what that is worth on their instance.
 (Devin Review + an adversarial review of #1268.)
 """
 
@@ -270,10 +271,9 @@ def write_rule_files(rules_dir: Path, files: dict[str, str]) -> int:
     order they reach the lock, so a stale-but-whole set can survive until the
     next convergence. That window is inherent to converging per spawn.
 
-    Temp files carry pid + a random suffix rather than a fixed ``.<name>.tmp``:
-    a fixed name is a second shared resource, and on a filesystem where the
-    advisory lock is weak (a network mount) two writers would interleave INTO
-    one temp file and ``os.replace`` a blend of both.
+    The set is STAGED before anything visible changes — see
+    :func:`_write_locked` for the failure that ordering is about, and for the
+    temp-file naming that keeps a weak advisory lock from producing a blend.
     """
     if not files and not rules_dir.is_dir():
         return 0
@@ -300,21 +300,47 @@ def write_rule_files(rules_dir: Path, files: dict[str, str]) -> int:
 
 
 def _write_locked(rules_dir: Path, files: dict[str, str]) -> int:
-    """The critical section of :func:`write_rule_files` — write, then prune.
+    """The critical section of :func:`write_rule_files` — stage, publish, prune.
 
     Separated so the lock's scope is visible at a glance: every mutation of the
     ``km_*.md`` set is inside it, and nothing else is.
+
+    **Staged in two phases.** Every file is written to its own temp path FIRST,
+    and only once all of them are on disk does anything visible change. The
+    failure this orders around is a write that runs out of room (or hits a
+    read-only mount) partway through a set: staged, it fails before the first
+    `os.replace` and the reader keeps the previous set whole; unstaged, the
+    directory was left holding new `km_a.md` beside stale `km_b.md` — a mix
+    that never existed in the library, delivered as standing rules.
+
+    The publish phase is not a transaction, and pretending otherwise would be
+    worse than saying so: `os.replace`/`unlink` on an existing file fails only
+    under conditions (a vanished directory, a dying filesystem) that a rollback
+    path would hit as well. What this buys is that the *likely* failure — no
+    disk space for the new content — cannot produce a mixed set, and that the
+    window where one can is a few metadata operations wide.
     """
     rules_dir.mkdir(parents=True, exist_ok=True)
-    for name, content in files.items():
-        tmp = rules_dir / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-        try:
+
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for name, content in files.items():
+            # pid + a random suffix rather than a fixed `.<name>.tmp`: a fixed
+            # name is a second shared resource, and on a filesystem where the
+            # advisory lock is weak (a network mount) two writers would
+            # interleave INTO one temp file and publish a blend of both.
+            tmp = rules_dir / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
             tmp.write_text(content, encoding="utf-8")
-            os.replace(tmp, rules_dir / name)
-        finally:
-            # A failed write must not leave a temp file behind for the life of
-            # the workspace — nothing else would ever clean it up (the prune
-            # below is scoped to `km_*.md`).
+            staged.append((tmp, rules_dir / name))
+
+        for tmp, target in staged:
+            os.replace(tmp, target)
+        staged.clear()
+    finally:
+        # Whatever never made it to a target must not linger for the life of
+        # the workspace — nothing else would ever collect it (the prune below
+        # is scoped to `km_*.md`, and these are dotfiles).
+        for tmp, _target in staged:
             tmp.unlink(missing_ok=True)
 
     for existing in rules_dir.glob("km_*.md"):

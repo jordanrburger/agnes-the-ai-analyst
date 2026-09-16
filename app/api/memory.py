@@ -1850,6 +1850,33 @@ async def get_tree(
 
 _VALID_DISTRIBUTION_MODES = ("mandatory_only", "admin_curated", "hybrid")
 
+#: Lifecycle statuses that take an item OUT of circulation. ``is_required`` is
+#: an independent flag (v49 split the "mandatory" status into status +
+#: boolean), and ``POST /admin/revoke`` moves only the STATUS — so a required
+#: item that an admin revoked kept satisfying every ``is_required=TRUE``
+#: selection below, and `agnes pull` wrote it back into every analyst's
+#: `.claude/rules/` on the next sync. The governance docs promise the
+#: opposite ("Revoked items → automatically removed on next sync"), and once
+#: the chat sandbox materializes the same bundle (#2293) a revoked rule would
+#: be re-delivered on every session spawn. ``pending`` is deliberately NOT
+#: here: an item marked required before review still ships, which is what
+#: "a required item ships whatever its status" has always meant — this only
+#: excludes the three statuses that mean *withdrawn*.
+#: (Devin Review on #2552.)
+WITHDRAWN_STATUSES = frozenset({"revoked", "rejected", "expired"})
+
+
+def item_is_withdrawn(item) -> bool:
+    """Has this item been taken out of circulation?
+
+    The ONE predicate every distribution surface consults — the JSON bundle
+    (and through it the chat sandbox), the per-domain markdown `agnes pull`
+    downloads, and the manifest md5 those two must byte-for-byte agree with.
+    A missing/NULL status is not withdrawn: it reads as a row predating the
+    lifecycle column rather than as a deletion.
+    """
+    return (item.get("status") or "") in WITHDRAWN_STATUSES
+
 
 def resolve_distribution_mode() -> str:
     """Read + validate ``corporate_memory.distribution_mode``.
@@ -1891,7 +1918,10 @@ def select_distributable_items(items: list, mode: str, upvoted_item_ids: set) ->
     """Filter RBAC-scoped items to the ones a caller should receive under
     ``mode``. Preserves input order.
 
-    - Required (mandatory) items always pass, in every mode.
+    - Required (mandatory) items always pass, in every mode — unless the item
+      has been WITHDRAWN (:func:`item_is_withdrawn`). Revocation moves only
+      the status, so without that check a revoked rule kept being
+      redistributed forever.
     - ``"mandatory_only"`` / ``"admin_curated"``: no optional channel at
       all — approved-but-not-required items stay catalog-only ("Distribution
       is always admin-driven" per the docs); voting in ``admin_curated`` is
@@ -1903,6 +1933,8 @@ def select_distributable_items(items: list, mode: str, upvoted_item_ids: set) ->
     out = []
     for item in items:
         if item.get("is_required"):
+            if item_is_withdrawn(item):
+                continue
             out.append(item)
         elif mode == "hybrid" and item.get("status") == "approved" and item["id"] in upvoted_item_ids:
             out.append(item)
@@ -2041,16 +2073,26 @@ def build_agent_bundle(user, conn=None, *, now=None) -> dict:
     # per-user dismissals).
     dismissed_by_user_id = None if isinstance(user, PRINCIPAL_TYPES) else user["id"]
     # v49: Required tier rides on is_required boolean. Was statuses=['mandatory'].
-    mandatory = repo.list_items(
-        is_required=True,
-        exclude_personal=True,
-        user_groups=effective_groups,
-        granted_domains=granted_domains,
-        dismissed_by_user=dismissed_by_user_id,
-        hide_dismissed=True,
-        limit=1000,
-        offset=0,
-    )
+    #
+    # The withdrawn filter is applied HERE in Python rather than as a
+    # ``statuses=[...]`` SQL filter so it is the same predicate, on the same
+    # rows, that ``select_distributable_items`` applies for the other two
+    # surfaces — an ``IN`` list would additionally drop a NULL-status row,
+    # which that predicate keeps.
+    mandatory = [
+        item
+        for item in repo.list_items(
+            is_required=True,
+            exclude_personal=True,
+            user_groups=effective_groups,
+            granted_domains=granted_domains,
+            dismissed_by_user=dismissed_by_user_id,
+            hide_dismissed=True,
+            limit=1000,
+            offset=0,
+        )
+        if not item_is_withdrawn(item)
+    ]
 
     approved = repo.list_items(
         statuses=["approved"],
