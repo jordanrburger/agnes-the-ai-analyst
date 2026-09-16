@@ -23,6 +23,7 @@ from app.chat.message_parts import parts_to_tool_results
 from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.replay import GapReplayGate, replay_since
+from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
     marketplace_delivery,
@@ -97,6 +98,31 @@ def _consume_ticket(ticket: str) -> tuple[str, str] | None:
     try:
         rec = json.loads(raw)
         return rec["chat_id"], rec["user_email"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+# The per-USER status stream's tickets. Same TTL and same one-shot consume
+# as the per-session ones above, under a DIFFERENT key prefix on purpose: a
+# ticket minted for one socket must never open the other, and the two
+# payloads are not interchangeable (a session ticket names a conversation,
+# this one names the owner whose channel is about to be subscribed to).
+_STATUS_TICKET_KEY_PREFIX = "ws-status-ticket:"
+
+
+def _issue_status_ticket(user_email: str) -> str:
+    ticket = secrets.token_urlsafe(32)
+    payload = json.dumps({"user_email": user_email})
+    coordination().kv_set(f"{_STATUS_TICKET_KEY_PREFIX}{ticket}", payload, ttl_s=_TICKET_TTL_SEC)
+    return ticket
+
+
+def _consume_status_ticket(ticket: str) -> str | None:
+    raw = coordination().kv_delete(f"{_STATUS_TICKET_KEY_PREFIX}{ticket}")
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)["user_email"]
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -289,6 +315,13 @@ async def list_sessions(
             # returns pinned-first, so the flag alone is enough for the rail.
             "pinned": s.pinned_at is not None,
             "pinned_at": s.pinned_at,
+            # The last status the manager published for this conversation
+            # (see app/chat/session_status.py), or None when it has never
+            # run a turn / the snapshot aged out. This is the FIRST-PAINT
+            # source for the rail's status icons — the live updates arrive
+            # on the status WebSocket below, which the client opens after
+            # this list has already been drawn.
+            "status": read_session_status(s.id),
         }
         for s in rows
     ]
@@ -741,6 +774,92 @@ async def reissue_ticket(
         "ws_url": f"/api/chat/sessions/{chat_id}/stream?ticket={ticket}",
         "turn_in_flight": turn_in_flight,
     }
+
+
+@router.post("/status/ticket", status_code=201)
+async def issue_status_ticket(
+    user: dict = Depends(require_chat_access),
+):
+    """Mint a WS ticket for the caller's PER-USER session status stream.
+
+    Separate from the per-session ticket above because the socket it opens
+    is a different thing: the chat stream carries ONE conversation's frames
+    and dies when the user switches rows, while this one carries a state
+    change for ANY of the caller's conversations and stays open for the
+    life of the page. Same one-shot, TTL'd, coordination-backed ticket
+    mechanism, under its own key prefix so a ticket for one can never open
+    the other.
+    """
+    _reject_restricted_principal(user, "open the status stream")
+    ticket = _issue_status_ticket(user["email"])
+    log_safe(user_id=user["id"], action="chat.status.ticket", resource=f"user:{user['email']}")
+    return {
+        "ws_ticket": ticket,
+        "ws_url": f"/api/chat/status/stream?ticket={ticket}",
+    }
+
+
+@router.websocket("/status/stream")
+async def ws_status_stream(ws: WebSocket, ticket: str) -> None:
+    """Forward every ``session_status`` frame published for one user.
+
+    Built exactly like ``ws_stream`` above (consume a one-shot ticket, then
+    accept) and like ``app/api/notifications_ws.py`` on the delivery side:
+    the coordination handler may run on the Redis listener THREAD rather
+    than this socket's event loop, so delivery is bounced onto the loop
+    captured here. Messages are forwarded verbatim — the publisher already
+    wrote the envelope, and re-encoding it here is one more place for the
+    two sides to drift.
+    """
+    try:
+        user_email = _consume_status_ticket(ticket)
+    except CoordinationUnavailable:
+        await ws.close(code=4503, reason="coordination_unavailable")
+        return
+    if user_email is None:
+        await ws.close(code=4401, reason="invalid_or_expired_ticket")
+        return
+
+    await ws.accept()
+    loop = asyncio.get_running_loop()
+
+    async def _deliver(raw: str) -> None:
+        try:
+            await ws.send_text(raw)
+        except Exception:
+            logger.warning("session status delivery failed")
+
+    def _handler(raw: str) -> None:
+        asyncio.run_coroutine_threadsafe(_deliver(raw), loop)
+
+    # Subscribe BEFORE announcing readiness: the client's reaction to
+    # ``ready`` is to fetch `GET /api/chat/sessions` for the snapshot, and a
+    # change published in the gap between the two would otherwise be lost
+    # with nothing to heal it. ``ready`` still arrives first in practice —
+    # nothing can be delivered until this coroutine yields, which the send
+    # below is.
+    unsubscribe = None
+    try:
+        unsubscribe = coordination().subscribe(status_channel(user_email), _handler)
+    except CoordinationUnavailable:
+        await ws.close(code=4503, reason="coordination_unavailable")
+        return
+
+    try:
+        await ws.send_json({"type": "ready"})
+        while True:
+            frame = await ws.receive_json()
+            # The only thing a client says on this socket: a keepalive, so a
+            # proxy between it and here never reaps an idle connection on a
+            # conversation that is quietly waiting for an approval.
+            if isinstance(frame, dict) and frame.get("type") == "ping":
+                await ws.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("error in chat status WS handler")
+    finally:
+        unsubscribe()
 
 
 @router.post("/sessions/{chat_id}/prepare", status_code=202)
