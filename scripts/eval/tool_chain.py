@@ -145,6 +145,23 @@ class ChainResult:
     sequence: tuple[str, ...]
 
 
+def _bare(name: str) -> str:
+    """The tool's own name, with any MCP server namespace stripped.
+
+    A live transcript carries `mcp__<server>__<tool>`, not the bare name the
+    tool is registered under, so matching the raw string reported
+    `entered=False` on a real run that had plainly called
+    `mcp__host__fact_search`. Normalizing for MATCHING only — `ChainResult.
+    sequence` keeps the observed string, so the audit trail still says which
+    server served a tool.
+
+    Splits on the LAST `__` rather than taking a suffix: `mcp__other__catalog`
+    must not match a spec naming `fact_search`, and comparing whole final
+    segments is what keeps an unrelated tool out.
+    """
+    return name.rsplit("__", 1)[-1] if "__" in name else name
+
+
 def _truthy_inline(call: ToolCall, names: frozenset[str]) -> bool:
     args = call.arguments or {}
     return any(bool(args.get(n)) for n in names)
@@ -159,7 +176,7 @@ def grade_chain(calls: Sequence[ToolCall], spec: ChainSpec) -> ChainResult:
     chain.
     """
     sequence = tuple(c.name for c in calls)
-    entry_ordinals = [c.ordinal for c in calls if c.name in spec.entry]
+    entry_ordinals = [c.ordinal for c in calls if _bare(c.name) in spec.entry]
     if not entry_ordinals:
         return ChainResult(
             spec=spec.name,
@@ -176,7 +193,7 @@ def grade_chain(calls: Sequence[ToolCall], spec: ChainSpec) -> ChainResult:
     reached: list[str] = []
     missing: list[str] = []
     for step in spec.steps:
-        satisfied = any(c.name in step.tools for c in in_chain) or any(
+        satisfied = any(_bare(c.name) in step.tools for c in in_chain) or any(
             _truthy_inline(c, step.inline_arguments) for c in in_chain
         )
         (reached if satisfied else missing).append(step.label)

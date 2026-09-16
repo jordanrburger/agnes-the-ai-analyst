@@ -11,3 +11,9 @@
   `ChainSpec`, not another grader. Capture is best-effort and runs after the
   answer: an unreadable transcript records `None` (unobserved), never `[]`,
   which would read as a chain regression that never happened.
+- **Chain matching ignores the MCP server namespace.** A live transcript carries
+  `mcp__<server>__<tool>`, so matching the raw string reported `entered=false`
+  on a real run that had called `mcp__host__fact_search` — a fabricated
+  regression of exactly the kind this grader exists to avoid. Matching now
+  compares the final `__`-delimited segment; `ChainResult.sequence` still
+  records the name as observed.
