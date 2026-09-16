@@ -859,3 +859,65 @@ def test_an_unknown_prompt_kind_still_404s():
     assert exc_info.value.status_code == 404
     # The hint enumerates every kind, including the new one.
     assert "facts-extraction" in str(exc_info.value.detail["hint"])
+
+
+# ---------------------------------------------------------------------------
+# Preview as /llms.txt (surface="llms_txt")
+# ---------------------------------------------------------------------------
+
+
+def test_install_preview_as_llms_txt_renders_the_whole_document(admin_client):
+    """The editor's second preview shows the override exactly as an agent
+    fetches it from GET /llms.txt: fixed preamble + rendered override +
+    the fixed "When it is done" section — for unsaved text."""
+    client, token = admin_client
+    r = client.post(
+        "/api/admin/prompts/install/preview",
+        json={"content": "MARKER-{{ server.url }}", "surface": "llms_txt"},
+        headers=_hdr(token),
+    )
+    assert r.status_code == 200, r.text
+    doc = r.json()["content"]
+    assert "MARKER-http://testserver" in doc
+    assert "## When it is done" in doc
+    # nothing was saved
+    assert client.get("/api/admin/prompts/install", headers=_hdr(token)).json()["content"] in (None, "")
+
+
+def test_llms_txt_preview_is_install_only(admin_client):
+    client, token = admin_client
+    r = client.post(
+        "/api/admin/prompts/workspace/preview",
+        json={"content": "x", "surface": "llms_txt"},
+        headers=_hdr(token),
+    )
+    assert r.status_code == 400
+
+
+def test_llms_txt_preview_reports_a_broken_template(admin_client):
+    client, token = admin_client
+    r = client.post(
+        "/api/admin/prompts/install/preview",
+        json={"content": "{% if %}", "surface": "llms_txt"},
+        headers=_hdr(token),
+    )
+    assert r.status_code == 400
+
+
+def test_setup_preview_is_unchanged_by_default(admin_client):
+    client, token = admin_client
+    r = client.post(
+        "/api/admin/prompts/install/preview",
+        json={"content": "MARKER-{{ server.url }}"},
+        headers=_hdr(token),
+    )
+    assert r.status_code == 200
+    assert r.json()["content"] == "MARKER-http://testserver"
+
+
+def test_admin_prompts_page_offers_the_llms_txt_preview_and_guidance(admin_client):
+    client, token = admin_client
+    body = client.get("/admin/prompts", headers=_hdr(token)).text
+    assert 'data-action="preview-llms"' in body
+    assert "/llms.txt" in body
+    assert "documentation" in body.lower()

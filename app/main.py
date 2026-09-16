@@ -623,6 +623,7 @@ from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
 from app.api.cli_artifacts import router as cli_artifacts_router
+from app.api.llms_txt import router as llms_txt_router
 from app.api.cli_auth import router as cli_auth_router
 from app.api.tokens import router as tokens_router, admin_router as tokens_admin_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
@@ -3182,6 +3183,8 @@ def create_app() -> FastAPI:
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)
     app.include_router(cli_artifacts_router)
+    # /llms.txt: root-level, unauthenticated setup doc — must precede web_router's catch-all.
+    app.include_router(llms_txt_router)
     app.include_router(cli_auth_router)
     app.include_router(tokens_router)
     app.include_router(tokens_admin_router)

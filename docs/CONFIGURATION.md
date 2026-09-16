@@ -19,6 +19,17 @@ Most knobs resolve in this order — **first non-empty wins**:
 2. **`instance.yaml`** — the static base at `config/instance.yaml` deep-merged
    with the admin overlay written to `${DATA_DIR}/state/instance.yaml` by
    `/admin/server-config`. The overlay wins per-leaf.
+   A `${VAR}` reference resolves wherever it appears in the static base. In
+   the overlay it resolves only in a credential field (`api_key`,
+   `client_secret`, `password`, …) outside `connectors`, and only for an env
+   var bound to that exact field. The default bindings are `ai.api_key` →
+   `ANTHROPIC_API_KEY`, `LLM_API_KEY` or `OPENROUTER_API_KEY`;
+   `ai.anthropic_api_key` → `ANTHROPIC_API_KEY`; and
+   `auth.keboola.client_secret` → `KEBOOLA_OAUTH_CLIENT_SECRET`.
+   `AGNES_CONFIG_OVERLAY_ENV_REFS` replaces (not extends) them with
+   comma-separated `<dotted.key.path>=<ENV_VAR>` entries, for example
+   `ai.api_key=MY_PROXY_KEY`. Any other overlay reference stays literal text,
+   and `/admin/server-config` refuses to save it.
 3. **Built-in default** — baked into the resolver in `app/instance_config.py`.
 
 > **Footgun:** because the env var wins over `instance.yaml`, an instance that
@@ -175,7 +186,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show the homepage status frame (sync/sessions/tokens) | `AGNES_HOME_SHOW_STATUS_FRAME` | `instance.home.show_status_frame` | `true` | `get_home_status_frame_visibility()` |
 | Operator-authored Overview HTML on `/home` | `AGNES_INSTANCE_OVERVIEW` | `instance.overview` | `""` (hidden) | `get_instance_overview()` |
 | Operator-authored Support HTML on `/home` | `AGNES_INSTANCE_SUPPORT` | `instance.support` | `""` (hidden) | `get_instance_support()` |
-| Operator-authored preamble injected at the TOP of the `agnes init` install prompt (above `Set up the … CLI`). Empty/unset emits zero lines (default prompt byte-identical). `{instance_brand}` and the other server-side placeholders are substituted, but it must NOT contain a literal `{server_url}` (resolves at click time, not in the preamble) and must NOT reference `{token}` at all (no longer a prompt placeholder — the token is handed off via /home step 4 into `~/.agnes/token`). | `AGNES_INSTANCE_CUSTOM_PREAMBLE` | `instance.custom_preamble` | `""` (no extra lines) | `get_instance_custom_preamble()` |
+| Operator-authored preamble injected at the TOP of the `agnes init` install prompt (above `Set up the … CLI`). Empty/unset emits zero lines (default prompt byte-identical). `{instance_brand}` and the other server-side placeholders are substituted, but it must NOT contain a literal `{server_url}` (resolves at click time, not in the preamble) and must NOT reference `{token}` at all (no longer a prompt placeholder — the token is handed off by the install guide's login-token step into `~/.agnes/token`). | `AGNES_INSTANCE_CUSTOM_PREAMBLE` | `instance.custom_preamble` | `""` (no extra lines) | `get_instance_custom_preamble()` |
 | Admin contact address for user-side "email admin" prompts | `AGNES_INSTANCE_ADMIN_EMAIL` | `instance.admin_email` | `""` | `get_instance_admin_email()` |
 | Infrastructure/provisioning repo URL (used by operator plugin to name the concrete infra repo for this instance; empty = vendor-neutral OSS default) | `AGNES_INFRA_REPO_URL` | `instance.infra_repo_url` | `""` (unset) | `get_infra_repo_url()` |
 | Refresh-cadence string shown in the welcome prompt | — | `instance.sync_interval` | `1 hour` | `get_sync_interval()` |

@@ -508,6 +508,7 @@ def turn_failure(exc: Exception, *, label: str) -> HTTPException:
     from connectors.llm.exceptions import (
         LLMAuthError,
         LLMModelNotFoundError,
+        LLMQuotaExhaustedError,
         LLMRateLimitError,
         LLMTimeoutError,
         LLMUnsupportedError,
@@ -534,6 +535,17 @@ def turn_failure(exc: Exception, *, label: str) -> HTTPException:
         kind, hint = (
             "builder_llm_unreachable",
             "The AI provider did not answer in time. Try again.",
+        )
+    elif isinstance(exc, LLMQuotaExhaustedError):
+        # Its own branch, ahead of nothing in particular but never the generic
+        # fallback: a spend cap clears on a billing boundary, so "Try again."
+        # is the one piece of advice guaranteed not to work (Devin Review on
+        # #2436). The provider's own words ride in `detail` because the reset
+        # instant is usually the only actionable fact in the whole error.
+        kind, hint = (
+            "builder_llm_quota_exhausted",
+            "This instance's AI budget is spent. An admin needs to raise the cap or wait for it to reset — "
+            "retrying will not help.",
         )
     elif isinstance(exc, LLMUnsupportedError):
         kind, hint = (

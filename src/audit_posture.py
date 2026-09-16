@@ -530,6 +530,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/me/display-name": "user_display_name_updated",
     "POST /api/me/elevation": "admin_elevation_paused",
     "POST /api/me/onboarded": "user_onboarded",
+    "POST /api/me/setup-code": "setup_code_minted",
     # -- app.api.memory --------------------------------------------------------
     "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
     "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
@@ -1028,7 +1029,17 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{slug}/runs": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
-    "GET /api/v1/jobs/{job_id}": "exempt:noise",
+    # Not noise like the admin worker-queue read below: a completed read
+    # here hands back `result` -- the agent's actual answer, the owner's own
+    # content, not an ops status blip -- so it is a real, cataloged read
+    # action. Self-audited (not left to AuditFallbackMiddleware): PAT
+    # resolution can write its own `token.first_use_new_ip` row earlier in
+    # the SAME request (MCP transport auth records no client IP, so this
+    # route's localhost self-call from `agent_job_get` looks like a new IP
+    # to the token), which would leave the fallback's zero-counter check
+    # believing this route's own action already fired and skip it --
+    # exactly on the PAT-over-MCP path this route exists for.
+    "GET /api/v1/jobs/{job_id}": "agent.job_read",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     # -- app.api.agent_sessions --
@@ -1240,9 +1251,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/mcp/http": "exempt:noise",
     # -- app.api.mcp_user_secrets --
     "GET /api/mcp/sources/{source_id}/my-secret": "mcp_user_secret.read",
+    # -- app.api.llms_txt --
+    # Public, secret-free setup guide an agent fetches from the two-line
+    # prompt on /home — a served discovery document, like /.well-known/*.
+    "GET /llms.txt": "exempt:static",
     # -- app.api.me --
     "GET /api/me/external-identity": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
+    "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
@@ -1515,6 +1531,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
+    # The Facts section of `GET /library/{slug}`, split into its own HTML
+    # fragment so the page no longer waits on the fact-graph read. Same
+    # collection-access gate and same read as the section it replaced, so it
+    # inherits that route's posture rather than earning a new one.
+    "GET /library/{slug}/facts": "exempt:ui_support",
     # An HTML FRAGMENT of the collection page's own file rows, fetched by the
     # Library's live search (#2141). Same posture as the two pages above and
     # for the same reason — it renders rows the caller can already read on
@@ -1915,6 +1936,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
+    # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
+    # exact action per the "names a more specific action" shape.
+    "agent_job_get": "agent.job_read",
     "agent_usage": "exempt:self",
     # A caller reading their OWN agents' run history / attention feed —
     # `self` for the same reason the REST siblings are (see the

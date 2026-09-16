@@ -71,17 +71,20 @@ def test_variables_tf_validates_the_defer_cap_on_both_instance_types():
     trying to bound, so the refusal belongs at plan time.
     """
     body = (MODULE / "variables.tf").read_text()
-    prod_check = 'can(regex("^[0-9]*$", var.prod_instance.upgrade_max_defer_seconds))'
+    prod_check = (
+        'var.prod_instance.upgrade_max_defer_seconds == "" '
+        '|| can(regex("^[0-9]+$", var.prod_instance.upgrade_max_defer_seconds))'
+    )
     dev_check = (
-        'alltrue([for d in var.dev_instances : '
-        'can(regex("^[0-9]*$", try(d.upgrade_max_defer_seconds, "")))])'
+        'i.upgrade_max_defer_seconds == "" '
+        '|| can(regex("^[0-9]+$", i.upgrade_max_defer_seconds))'
     )
     assert prod_check in body, (
-        "prod_instance needs a digits-or-empty validation on "
+        "prod_instance needs an empty-or-digits validation on "
         f"upgrade_max_defer_seconds; expected the condition {prod_check!r}"
     )
     assert dev_check in body, (
-        "dev_instances needs the same digits-or-empty validation, applied per "
+        "dev_instances needs the same empty-or-digits validation, applied per "
         f"VM; expected the condition {dev_check!r}"
     )
 

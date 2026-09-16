@@ -53,8 +53,9 @@ variable "prod_instance" {
     # apply: the provider's own default is false, and a module that never
     # declares the attribute hands the provider that default every time.
     deletion_protection = optional(bool, false)
-    image_tag           = optional(string, "stable")
-    upgrade_mode        = optional(string, "auto")
+    # "stable" = rapid channel; "standard" = promoted once a day (docs/RELEASING.md).
+    image_tag    = optional(string, "stable")
+    upgrade_mode = optional(string, "auto")
     # Standard 5-field cron expression consumed by startup-script.sh.tpl's
     # crontab install line. Default matches the historical fixed cadence —
     # override to reduce upgrade-triggered blips on a customer-facing
@@ -492,11 +493,6 @@ variable "prod_instance" {
   }
 
   validation {
-    condition     = can(regex("^[0-9]*$", var.prod_instance.upgrade_max_defer_seconds))
-    error_message = "prod_instance.upgrade_max_defer_seconds must be \"\" (unbounded), \"0\" (never defer) or a positive whole number of seconds. agnes-auto-upgrade.sh parses it as digits and treats anything else as unset, so a typo would silently restore the unbounded wait this field exists to cap."
-  }
-
-  validation {
     condition     = var.prod_instance.otlp_headers_secret == "" || var.prod_instance.otlp_endpoint != ""
     error_message = "prod_instance.otlp_headers_secret is set but otlp_endpoint is empty — the headers are the collector's credential and mean nothing without a collector to send to."
   }
@@ -509,6 +505,16 @@ variable "prod_instance" {
   validation {
     condition     = var.prod_instance.extraction_worker_replicas >= 1 && var.prod_instance.extraction_worker_replicas <= 32
     error_message = "prod_instance.extraction_worker_replicas must be between 1 and 32."
+  }
+
+  # The host script writes whatever string is given straight into an env line
+  # (see startup-script.sh.tpl) and treats anything that doesn't parse as a
+  # non-negative integer as "unbounded defer" — the opposite of what a typo
+  # here usually means to convey. Catch it at plan time instead (Devin Review
+  # on #2453).
+  validation {
+    condition     = var.prod_instance.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", var.prod_instance.upgrade_max_defer_seconds))
+    error_message = "prod_instance.upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
   }
 
   validation {
@@ -734,15 +740,19 @@ variable "dev_instances" {
   }
 
   validation {
-    condition     = alltrue([for d in var.dev_instances : can(regex("^[0-9]*$", try(d.upgrade_max_defer_seconds, "")))])
-    error_message = "dev_instances[*].upgrade_max_defer_seconds must be \"\" (unbounded), \"0\" (never defer) or a positive whole number of seconds. agnes-auto-upgrade.sh parses it as digits and treats anything else as unset, so a typo would silently restore the unbounded wait this field exists to cap."
-  }
-
-  validation {
     condition = alltrue([
       for i in var.dev_instances : i.extraction_worker_replicas >= 1 && i.extraction_worker_replicas <= 32
     ])
     error_message = "each dev_instances[].extraction_worker_replicas must be between 1 and 32."
+  }
+
+  # Same plan-time guard as prod_instance.upgrade_max_defer_seconds — see
+  # there.
+  validation {
+    condition = alltrue([
+      for i in var.dev_instances : i.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", i.upgrade_max_defer_seconds))
+    ])
+    error_message = "each dev_instances[].upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
   }
 
   validation {

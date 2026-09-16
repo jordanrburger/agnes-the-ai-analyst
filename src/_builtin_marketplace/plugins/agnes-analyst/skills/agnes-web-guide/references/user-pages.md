@@ -89,7 +89,11 @@ user sees there, and when to send them.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
 - `/how-it-works` — the product explainer; owns the "connect an AI client"
-  walkthrough and links the setup pages.
+  walkthrough and links the setup pages. Its **Terminal & data agent** tab
+  (`#cli`) is where a user gets their login token onto a machine: step 1
+  mints one and copies a line that writes `~/.agnes/token`, step 2 hands the
+  rest to Claude Code. Send anyone asking "how do I set up the CLI / a second
+  machine / where is my token" here — not to `/home`, which no page links to.
 - `/setup-advanced` — advanced install paths for the local `agnes` CLI
   workspace.
 - `/news` — in-app news and announcements. **Hidden by default**

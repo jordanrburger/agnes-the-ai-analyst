@@ -3983,6 +3983,17 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 }
 .cloud-chat-attachments[hidden] { display: none; }
 
+/* Dragging a file over the conversation — chat.js toggles `is-dragover` on
+   the FORM (not the pill) so the cue reads the same in both layouts: under
+   rail the pill is the bordered element, in the default layout the form is.
+   An outline rather than a border: a border would change the pill's box and
+   nudge the send button it is optically aligned against. */
+.cloud-chat-form.is-dragover .cloud-chat-composer {
+  outline: 2px dashed var(--ds-assistant);
+  outline-offset: 3px;
+  background: color-mix(in srgb, var(--ds-assistant) 6%, var(--ds-surface));
+}
+
 .cloud-chat-attachment {
   display: inline-flex;
   align-items: center;

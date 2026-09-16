@@ -59,6 +59,24 @@ class LLMModelNotFoundError(LLMError):
     """
 
 
+class LLMQuotaExhaustedError(LLMError):
+    """The account/workspace budget for this provider is spent.
+
+    Permanent for now and NOT retryable: unlike
+    :class:`LLMRateLimitError`, which clears in seconds, a spend cap
+    clears on a billing boundary — so a backoff loop only burns attempts
+    against a wall. Distinct from :class:`LLMUnsupportedError` because
+    nothing is wrong with the request: Anthropic reports an exhausted
+    workspace budget as a plain ``400 invalid_request_error``, which read
+    as "request rejected by the provider" and sent operators looking for
+    the malformed part of a request that was fine.
+
+    Carries the provider's own words, because the reset instant ("You will
+    regain access on YYYY-MM-DD at HH:MM UTC") is the only actionable fact
+    in the whole error and it exists nowhere else.
+    """
+
+
 class LLMRefusalError(LLMError):
     """Model refused to generate a response.
 
