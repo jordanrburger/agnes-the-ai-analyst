@@ -84,6 +84,21 @@ below for when that is legitimate)
 and its "require branch up to date" rule is off. This is the automated form of the merge train that used to land
 most of `main` as `Train N: #…`; the hand-driven train is retired.
 
+- **Ready is the entry to the whole pipeline, not just to the queue.** Devin
+  reviews ready (non-draft) PRs and ignores drafts, and everything downstream
+  hangs off its verdict: clean verdict → `devin-clean-approves.yml` approves an
+  organization member's PR → armed auto-merge puts it in the queue. A finished
+  PR left in draft gets none of it. So: `gh pr ready <N>`, turn on the CI
+  monitor's autofix (Claude Code desktop's CI popover, or `ccd_pr set_monitor`
+  with `auto_fix` + `address_comments`) so the session is woken on CI failures,
+  merge conflicts and review comments, and arm auto-merge. The only manual step
+  left is addressing what the review finds. Exception: on a PR that already
+  carries an approval from an earlier head (back to draft and out again, or
+  commits pushed after the bridge approved), arm auto-merge only once Devin's
+  status is on the current head — approvals survive a push here
+  (`dismiss_stale_reviews_on_push: false`) and the bridge withdraws one only on
+  a later verdict that lists issues, so arming early can queue an unreviewed
+  head.
 - **Queue a ready PR** with `gh pr merge <N> --merge --auto`
   or "Merge when ready" in the UI (GitHub deletes the head branch after the queue merges it (repo setting *Automatically delete head branches*).) The queue creates a temporary branch with
   `main` + the queued PRs, `ci.yml` runs on that `merge_group` event, and the
@@ -155,6 +170,12 @@ cut" from the diff to avoid tagging every `main` push — more moving parts
 than a copy-pasteable command in a PR body a human is already reading. The
 rest of the post-merge sequence (rollback-on-smoke-fail, manual rollback,
 weekly pruning) is unchanged — see below.
+
+`tag-release.yml`'s last step also publishes `server.json` (if present at the
+target commit) to the community MCP registry via `mcp-publisher`, OIDC-
+authenticated — no secret to manage. It is best-effort and never fails the
+release; see [`docs/mcp-registry-listing.md`](mcp-registry-listing.md) §
+Publishing for what that step does and how to run it by hand if it didn't.
 
 ### Emergency path when Actions dispatch isn't available
 
@@ -496,8 +517,8 @@ the on-VM Postgres side-car.
 published, the `smoke-test` job pulls the just-built image and runs
 `scripts/ops/post-deploy-smoke-test.sh` inside a docker-compose stack. If
 that job fails, the `rollback-on-smoke-fail` job calls the reusable
-`rollback.yml` workflow (see below) which re-points `:stable` to the
-previous known-good build, marks the failed image as `:deprecated-*`,
+`rollback.yml` workflow (see below) which re-points `:stable` and `:rapid`
+to the previous known-good build, marks the failed image as `:deprecated-*`,
 and opens a tracking issue labeled `bug`.
 
 ### `rollback.yml` — reusable + manual rollback
@@ -508,7 +529,7 @@ Two entry points:
 - **`workflow_dispatch`** for manual operator rollback when something
   breaks post-deploy that the auto smoke-test missed.
 
-**Manual rollback** — flip `:stable` back to a previous good build:
+**Manual rollback** — flip `:stable` and `:rapid` back to a previous good build:
 
 ```bash
 gh workflow run rollback.yml \
@@ -519,7 +540,7 @@ gh workflow run rollback.yml \
 By default `target_image_tag` resolves by walking back through `stable-*`
 git tags newest-first and picking the first that does NOT already carry a
 `:deprecated-<stripped>` GHCR alias (i.e. wasn't previously auto-rolled-
-back). That prevents cascading failures from re-pointing `:stable` at a
+back). That prevents cascading failures from re-pointing the rapid channel at a
 known-broken image. To force a specific target:
 
 ```bash
@@ -531,56 +552,85 @@ gh workflow run rollback.yml \
 
 Notes:
 - The workflow does NOT delete the failed git tag (CalVer immutability is
-  preserved) — only the GHCR `:stable` alias is re-pointed and the failed
+  preserved) — only the GHCR `:stable` and `:rapid` aliases are re-pointed
+  (never `:daily`, and never the Artifact Registry mirror) and the failed
   image gains a `:deprecated-*` audit alias.
-- Re-tag order is `:stable` recovery first, then `:deprecated-*` audit, so
+- Re-tag order is `:stable`/`:rapid` recovery first, then `:deprecated-*` audit, so
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
   cancellation policy) so a subsequent push to `main` won't kill a
   rollback mid-flight.
 
-### `promote-standard.yml` — standard release channel
+### `promote-daily.yml` — the daily delivery channel
 
-Two channels share one build pipeline:
+Two delivery channels share one build pipeline. The channel an instance
+follows is the tag its `AGNES_TAG` names — nothing else on the VM records it:
 
 | Channel | Pin (`image_tag`) | Upgrades |
 |---|---|---|
-| rapid | `stable` (default) | every `main` merge, within ~5 min |
-| standard | `standard` | once a day, at 05:00 UTC |
+| rapid | `rapid` | every `main` merge, within ~5 min |
+| daily | `daily` | once a day, at 05:00 UTC |
 
-`promote-standard.yml` runs daily and re-points `:standard` (GHCR, plus the
-Artifact Registry mirror when configured) at the digest `:stable` holds at
+`:stable` is the older name of the rapid channel and still moves with it on
+every `main` merge (both tags are pushed by `release.yml`, and `rollback.yml`
+re-points both). Keep it for instances already pinned to it; pin `rapid` for
+anything new. The `stable-YYYY.MM.N` CalVer tags are unrelated — they name a
+BUILD, not a channel, and keep that prefix.
+
+`:standard` is the older name of the daily channel. `promote-daily.yml`
+re-points it together with `:daily`, both on the schedule and on a
+`source_tag` rollback, in GHCR and in the Artifact Registry mirror. Each tag
+is a carbon copy of the promoted manifest (`--prefer-index=false`), so all of
+them carry the build's own digest, and the workflow verifies every one before
+reporting success. Keep it for instances already pinned to it; pin `daily` for
+anything new.
+
+`:rapid` exists in GHCR only. `rollback.yml` cannot re-point a tag in the
+Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
+older name `standard`) or a CalVer tag, never `rapid`.
+
+`promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
+plus the Artifact Registry mirror when configured) at the digest `:rapid` holds at
 that moment (midnight in New York under EST, 01:00 under EDT). Nothing
 changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
-(self-healing included) and sees a new `:standard` digest once a day. A
-`:stable` build that `rollback.yml` reverts before 05:00 UTC never reaches
-standard instances. A build still in its smoke test at 05:00 UTC can be
-promoted before it is rolled back; revert `:standard` as shown below.
+(self-healing included) and sees a new `:daily` digest once a day. A build
+that `rollback.yml` reverts before 05:00 UTC never reaches daily instances. A
+build still in its smoke test at 05:00 UTC can be promoted before it is
+rolled back; revert `:daily` as shown below.
 
 **Promote now** instead of waiting for 05:00 UTC:
 
 ```bash
-gh workflow run promote-standard.yml \
+gh workflow run promote-daily.yml \
   --repo keboola/agnes-the-ai-analyst
 ```
 
-**Roll `:standard` back** — `rollback.yml` re-points only `:stable`, so a
+**Roll `:daily` back** — `rollback.yml` re-points only the rapid channel, so a
 bad build already promoted is reverted by promoting a known-good CalVer tag:
 
 ```bash
-gh workflow run promote-standard.yml \
+gh workflow run promote-daily.yml \
   --repo keboola/agnes-the-ai-analyst \
   -f source_tag=stable-YYYY.MM.N
 ```
 
-`source_tag` accepts `stable` or `stable-YYYY.MM.N`; a tag carrying a
-`:deprecated-*` alias from a prior rollback is refused.
+`source_tag` accepts `rapid` or `stable-YYYY.MM.N`; a tag carrying a
+`:deprecated-*` alias from a prior rollback is refused, and so is a build the
+registry cannot confirm.
 
-**Moving an instance to standard:** set `image_tag = "standard"`. The startup
-script preserves an existing `AGNES_TAG` in `/opt/agnes/.env`, so on a
-running VM also set `AGNES_TAG=standard` there; the next auto-upgrade tick
-picks it up.
+**Moving an instance between channels:** set `image_tag` to `rapid` or
+`daily`. The startup script preserves an existing `AGNES_TAG` in
+`/opt/agnes/.env`, so on a running VM also set `AGNES_TAG` there; the next
+auto-upgrade tick picks it up.
+
+`GET /api/version` separates the two: `delivery_channel` is the tag the
+instance follows (it equals `image_tag`, because a deployment's `.env` sets
+`AGNES_TAG` to that tag and `env_file` beats the image's own `ENV`),
+`build_tag` is the immutable tag of the build it runs (CalVer, or
+`sha-<commit>-<suffix>` for a rich image), and `channel` is the BUILD
+channel baked in at build time (`stable`/`dev`) — the same on both delivery
+channels.
 
 ### `keboola-deploy.yml` — tag-triggered, explicit deploy only
 
@@ -608,11 +658,11 @@ pushes by other contributors. The infra repo pins
 Cron `0 4 * * 0` (Sundays 04:00 UTC) + `workflow_dispatch`. Prunes legacy
 CalVer git tags (`dev-YYYY.MM.N`, `stable-YYYY.MM.N`) and the matching
 GHCR image versions older than `KEEP_MONTHS` (default `1` → keep current
-+ previous month). Floating aliases (`:stable`, `:standard`, `:dev`, `*-latest`) are
++ previous month). Floating aliases (`:stable`, `:rapid`, `:daily`, `:standard`, `:dev`, `*-latest`) are
 never matched: they are git-tagless, and the GHCR pass explicitly skips
 any version that shares a manifest with a floating alias to avoid
-collateral deletion of `:stable` after a rollback re-tag (or of `:standard`
-while it still points at an old build).
+collateral deletion of `:stable`/`:rapid` after a rollback re-tag (or of
+`:daily` while it still points at an old build).
 
 **Manual preview** (no deletions, lists what would be pruned):
 

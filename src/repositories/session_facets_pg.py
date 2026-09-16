@@ -285,15 +285,35 @@ class SessionFacetsPgRepository:
             )
         )
 
+        # NULL and an empty string are the same thing to a reader — both
+        # render as one `unclassified` row — so they must be ONE group. Left
+        # separate, they produced two identically-labelled rows that each
+        # drilled through to their union, so neither row's count matched the
+        # list it opened.
+        category_key = sa.func.nullif(sa.func.trim(sa.func.coalesce(table.c.task_category, "")), "")
+
         by_category_stmt = (
             _filtered(
                 sa.select(
-                    table.c.task_category,
+                    category_key.label("task_category"),
                     sa.func.count().label("total"),
                     succeeded_sum.label("succeeded"),
+                    # Volume, spend and breakage per category, so the page can
+                    # be re-ranked by what a category COSTS or where it breaks
+                    # rather than only by how often it appears.
+                    #
+                    # Tokens and cost are BOTH reported and are not
+                    # interchangeable: model prices differ, so token volume is
+                    # not a stand-in for spend. Both are nullable (the analyst
+                    # corpus records neither per conversation), so they are
+                    # coalesced rather than dropping the row — a zero here
+                    # means "not recorded", which the page says out loud.
+                    sa.func.coalesce(sa.func.sum(table.c.total_tokens), 0).label("tokens"),
+                    sa.func.coalesce(sa.func.sum(table.c.total_cost), 0.0).label("cost"),
+                    sa.func.coalesce(sa.func.sum(table.c.tool_error_count), 0).label("tool_errors"),
                 )
             )
-            .group_by(table.c.task_category)
+            .group_by(category_key)
             .order_by(sa.desc(sa.func.count()))
         )
 
@@ -330,6 +350,9 @@ class SessionFacetsPgRepository:
                         "task_category": r.task_category,
                         "total": int(r.total),
                         "succeeded": int(r.succeeded or 0),
+                        "tokens": int(r.tokens or 0),
+                        "cost": float(r.cost or 0.0),
+                        "tool_errors": int(r.tool_errors or 0),
                     }
                     for r in conn.execute(by_category_stmt)
                 ],
@@ -385,6 +408,221 @@ class SessionFacetsPgRepository:
                 for r in conn.execute(stmt)
             ]
 
+    #: A verdict the model itself was unsure of. 0.6 is the threshold the
+    #: audit calls "low confidence" — chosen so it flags the bottom of the
+    #: range without flagging ordinary hedging, and surfaced in the API
+    #: response so the page states the number it used rather than implying a
+    #: universal truth.
+    LOW_CONFIDENCE_BELOW = 0.6
+
+    #: `estimated_satisfaction` at or below this reads as dissatisfied on the
+    #: 1-5 scale the extractor is asked for.
+    DISSATISFIED_AT_OR_BELOW = 2
+
+    #: ...and at or above this reads as satisfied. The gap between the two is
+    #: deliberate: 3 is neutral and contradicts nothing.
+    SATISFIED_AT_OR_ABOVE = 4
+
+    #: Sentinel a caller passes as `category` to mean "the rows with no
+    #: category at all". `task_category` is nullable, so the overview renders
+    #: those as one `unclassified` row; without a sentinel that row's filter
+    #: would be an empty string, which every layer treats as "no filter" and
+    #: which therefore returned the WHOLE corpus.
+    UNCLASSIFIED = "__unclassified__"
+
+    def _flag_conditions(self) -> dict[str, Any]:
+        """Every Stage-1 quality check, defined ONCE.
+
+        `audit` counts these and `_facet_filters` selects by them. Two copies
+        would let the number on a card and the rows behind it drift apart,
+        which is the one thing a drill-through must never do.
+        """
+        table = SessionFacet.__table__
+        no_category = sa.or_(
+            table.c.task_category.is_(None),
+            sa.func.trim(table.c.task_category) == "",
+            table.c.task_category == "other",
+        )
+        return {
+            "low_confidence": sa.and_(
+                table.c.task_success_confidence.isnot(None),
+                table.c.task_success_confidence < self.LOW_CONFIDENCE_BELOW,
+            ),
+            # A contradiction is the row disagreeing with ITSELF: the verdict
+            # says one thing while the sentiment and satisfaction the same
+            # extraction produced say the other. Explicit user feedback is
+            # not a contradiction — reconciliation Rule 1 is SUPPOSED to
+            # override the model there, and counting that as a defect would
+            # flag the feature working correctly.
+            "contradiction": sa.and_(
+                table.c.success_signal_source != "explicit_feedback",
+                sa.or_(
+                    sa.and_(
+                        table.c.task_succeeded.is_(True),
+                        sa.or_(
+                            table.c.user_sentiment.in_(("negative", "frustrated")),
+                            table.c.estimated_satisfaction <= self.DISSATISFIED_AT_OR_BELOW,
+                        ),
+                    ),
+                    # Symmetric with the branch above: EITHER opposing signal
+                    # is a contradiction, not both together. Requiring both
+                    # here meant a failed conversation the extraction scored
+                    # 5/5 went uncounted unless it also read as positive —
+                    # the single strongest disagreement a row can carry,
+                    # silently dropped from the count and the drill-through.
+                    sa.and_(
+                        table.c.task_succeeded.is_(False),
+                        sa.or_(
+                            table.c.user_sentiment == "positive",
+                            table.c.estimated_satisfaction >= self.SATISFIED_AT_OR_ABOVE,
+                        ),
+                    ),
+                ),
+            ),
+            # Both "the model picked the catch-all" and "there is no category
+            # at all" mean the taxonomy failed to place the conversation,
+            # which is the question this check exists to answer.
+            "uncategorised": no_category,
+            "unlabelled": sa.or_(
+                table.c.task_label.is_(None),
+                sa.func.trim(table.c.task_label) == "",
+                table.c.task_summary.is_(None),
+                sa.func.trim(table.c.task_summary) == "",
+            ),
+        }
+
+    def audit(self, since: datetime | None, source: str | None) -> dict[str, Any]:
+        """Stage-1 quality checks over the stored facets.
+
+        Answers "can these numbers be trusted", which is a different question
+        from `summary`'s "what are the conversations about". A success rate is
+        only worth reading next to the share of verdicts that are the model's
+        unaided opinion, and a taxonomy is only worth reading next to the
+        share of conversations it could not place.
+
+        Every check is computed from stored columns. None of it re-runs the
+        model, and none of it needs clustering — these are the checks that
+        apply to facet extraction itself.
+        """
+        table = SessionFacet.__table__
+
+        def _filtered(stmt):
+            if since is not None:
+                stmt = stmt.where(table.c.conversation_start >= since)
+            if source:
+                stmt = stmt.where(table.c.source == source)
+            return stmt
+
+        def _count(condition) -> Any:
+            return sa.func.sum(sa.case((condition, 1), else_=0))
+
+        cond = self._flag_conditions()
+        # Not a defect on its own, but it is the difference between a measured
+        # success rate and a guessed one.
+        verdict_only = table.c.success_signal_source == "llm_verdict"
+        any_flag = sa.or_(*cond.values())
+
+        stmt = _filtered(
+            sa.select(
+                sa.func.count().label("total"),
+                _count(cond["low_confidence"]).label("low_confidence"),
+                _count(cond["contradiction"]).label("contradictions"),
+                _count(cond["uncategorised"]).label("uncategorised"),
+                _count(cond["unlabelled"]).label("unlabelled"),
+                _count(verdict_only).label("verdict_only"),
+                # The union, so the page can say how many ROWS sit behind the
+                # cards without summing counts that overlap.
+                _count(any_flag).label("flagged"),
+            )
+        )
+        with self._engine.connect() as conn:
+            r = conn.execute(stmt).one()
+        total = int(r.total or 0)
+        return {
+            "total": total,
+            "low_confidence": int(r.low_confidence or 0),
+            "contradictions": int(r.contradictions or 0),
+            "uncategorised": int(r.uncategorised or 0),
+            "unlabelled": int(r.unlabelled or 0),
+            "verdict_only": int(r.verdict_only or 0),
+            "flagged": int(r.flagged or 0),
+            "low_confidence_below": self.LOW_CONFIDENCE_BELOW,
+        }
+
+    def tool_usage(self, since: datetime | None, source: str | None, limit: int = 12) -> list[dict[str, Any]]:
+        """Most-used tools, summed across conversations.
+
+        `tool_count_by_name` is a JSONB map per row, so this expands it
+        server-side rather than shipping every row to the page to be summed
+        in JavaScript — the page renders a bar chart, not a dataset.
+        """
+        table = SessionFacet.__table__
+        # `json_each_text`, not `jsonb_each_text`: the column is declared JSON
+        # (src/models/session_facets.py), and the jsonb variant does not
+        # accept it — Postgres reports "no function matches" rather than
+        # coercing.
+        pair = sa.func.json_each_text(table.c.tool_count_by_name).table_valued("key", "value").render_derived()
+        stmt = sa.select(
+            pair.c.key.label("tool"),
+            sa.func.sum(sa.cast(pair.c.value, sa.Integer)).label("calls"),
+        ).select_from(table.join(pair, sa.true()))
+        if since is not None:
+            stmt = stmt.where(table.c.conversation_start >= since)
+        if source:
+            stmt = stmt.where(table.c.source == source)
+        stmt = stmt.group_by(pair.c.key).order_by(sa.desc("calls")).limit(max(1, limit))
+        with self._engine.connect() as conn:
+            return [{"tool": r.tool, "calls": int(r.calls or 0)} for r in conn.execute(stmt)]
+
+    def _facet_filters(
+        self,
+        *,
+        source: str | None,
+        category: str | None,
+        succeeded: bool | None,
+        sentiment: str | None,
+        failure_type: str | None,
+        since: datetime | None,
+        flag: str | None,
+    ) -> list[Any]:
+        """The WHERE terms shared by `list_facets` and `count_facets`.
+
+        One definition, because a page whose row count disagrees with its
+        rows is worse than one with no count at all.
+        """
+        table = SessionFacet.__table__
+        terms: list[Any] = []
+        if source:
+            terms.append(table.c.source == source)
+        if category == self.UNCLASSIFIED:
+            # The overview's `unclassified` row. Without this branch the row's
+            # filter was an empty string, which reads as "no filter" and
+            # returned every conversation instead of the three behind it.
+            terms.append(
+                sa.or_(
+                    table.c.task_category.is_(None),
+                    sa.func.trim(table.c.task_category) == "",
+                )
+            )
+        elif category:
+            terms.append(table.c.task_category == category)
+        if succeeded is not None:
+            terms.append(table.c.task_succeeded.is_(succeeded))
+        if sentiment:
+            terms.append(table.c.user_sentiment == sentiment)
+        if failure_type:
+            terms.append(table.c.failure_type == failure_type)
+        if since is not None:
+            terms.append(table.c.conversation_start >= since)
+        if flag:
+            cond = self._flag_conditions()
+            # `any` is the union the audit's own `flagged` count reports; a
+            # named check is the rows behind ONE card. Both come from the same
+            # definitions the audit counts, so a card's number and the table
+            # it opens cannot disagree.
+            terms.append(sa.or_(*cond.values()) if flag == "any" else cond[flag])
+        return terms
+
     def list_facets(
         self,
         *,
@@ -393,20 +631,72 @@ class SessionFacetsPgRepository:
         succeeded: bool | None,
         limit: int,
         offset: int,
+        sentiment: str | None = None,
+        failure_type: str | None = None,
+        since: datetime | None = None,
+        flag: str | None = None,
     ) -> list[dict[str, Any]]:
-        """One page of rows, newest conversation first."""
+        """One page of rows, newest conversation first.
+
+        Each row carries a `flags` list naming the Stage-1 checks it trips,
+        evaluated by the SAME conditions `audit` counts with. The page used to
+        re-derive these in JavaScript, which is a second definition of every
+        check: a row selected by `unlabelled` showed no reason at all, because
+        the client only knew about two of the four. The server is the only
+        thing that can answer "why is this row here" without drifting.
+        """
         table = SessionFacet.__table__
-        stmt = sa.select(table)
-        if source:
-            stmt = stmt.where(table.c.source == source)
-        if category:
-            stmt = stmt.where(table.c.task_category == category)
-        if succeeded is not None:
-            stmt = stmt.where(table.c.task_succeeded.is_(succeeded))
+        cond = self._flag_conditions()
+        stmt = sa.select(table, *(c.label(f"__flag_{name}") for name, c in cond.items()))
+        for term in self._facet_filters(
+            source=source,
+            category=category,
+            succeeded=succeeded,
+            sentiment=sentiment,
+            failure_type=failure_type,
+            since=since,
+            flag=flag,
+        ):
+            stmt = stmt.where(term)
         stmt = (
             stmt.order_by(sa.desc(table.c.conversation_start))
             .limit(max(1, min(limit, MAX_PAGE)))
             .offset(max(0, offset))
         )
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(stmt)]
+            rows = []
+            for r in conn.execute(stmt):
+                row = dict(r._mapping)
+                rows.append(
+                    {
+                        **{k: v for k, v in row.items() if not k.startswith("__flag_")},
+                        "flags": [name for name in cond if row.get(f"__flag_{name}")],
+                    }
+                )
+            return rows
+
+    def count_facets(
+        self,
+        *,
+        source: str | None,
+        category: str | None,
+        succeeded: bool | None,
+        sentiment: str | None = None,
+        failure_type: str | None = None,
+        since: datetime | None = None,
+        flag: str | None = None,
+    ) -> int:
+        """How many rows the same filters match, for paging."""
+        stmt = sa.select(sa.func.count()).select_from(SessionFacet.__table__)
+        for term in self._facet_filters(
+            source=source,
+            category=category,
+            succeeded=succeeded,
+            sentiment=sentiment,
+            failure_type=failure_type,
+            since=since,
+            flag=flag,
+        ):
+            stmt = stmt.where(term)
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar() or 0)

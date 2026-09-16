@@ -83,17 +83,97 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
     repo = _FakeRepo()
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: repo)
-    seeded_app["client"].get(
-        "/api/admin/session-analysis/facets?source=chat&category=data-analysis&succeeded=false",
+    body = seeded_app["client"].get(
+        "/api/admin/session-analysis/facets"
+        "?source=chat&category=data-analysis&succeeded=false"
+        "&sentiment=frustrated&failure_type=tool_error&flag=any&days=7",
         headers=_auth(seeded_app["admin_token"]),
-    )
-    assert repo.last_list == {
+    ).json()
+
+    passed = dict(repo.last_list)
+    since = passed.pop("since")
+    assert passed == {
         "source": "chat",
         "category": "data-analysis",
         "succeeded": False,
+        "sentiment": "frustrated",
+        "failure_type": "tool_error",
+        "flag": "any",
         "limit": 50,
         "offset": 0,
     }
+    # `days` becomes a concrete window at the route, so every route sharing
+    # `_since` agrees on it rather than each computing its own.
+    assert since is not None
+
+    # `total` rides along with the page. Without it the drill-through cannot
+    # tell a full last page from a truncated one, so it cannot page at all.
+    assert body["total"] == 7
+    assert body["limit"] == 50 and body["offset"] == 0
+
+
+def test_facets_defaults_leave_every_filter_unset(seeded_app, monkeypatch):
+    """A bare call must not silently apply a window or the flagged filter.
+
+    The drill-through's default view is "everything analysed"; a default
+    `days` here would make the list disagree with the row count the operator
+    just clicked on the overview.
+    """
+    import app.api.admin_session_analysis as mod
+
+    repo = _FakeRepo()
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: repo)
+    seeded_app["client"].get(
+        "/api/admin/session-analysis/facets",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert repo.last_list["since"] is None
+    assert repo.last_list["flag"] is None
+    assert repo.last_list["sentiment"] is None
+
+
+def test_audit_reports_stage_one_quality(seeded_app, monkeypatch):
+    """The audit answers "can these numbers be trusted", and says which
+    confidence threshold it used rather than leaving the reader to guess."""
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    body = seeded_app["client"].get(
+        "/api/admin/session-analysis/audit?days=30",
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()
+
+    assert body["enabled"] is True
+    assert body["total"] == 10
+    assert body["low_confidence"] == 3
+    assert body["contradictions"] == 1
+    assert body["uncategorised"] == 2
+    assert body["verdict_only"] == 8
+    assert body["low_confidence_below"] == 0.6
+
+
+def test_audit_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/api/admin/session-analysis/audit")
+    assert resp.status_code in (401, 403)
+
+
+def test_tools_reports_most_used(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    body = seeded_app["client"].get(
+        "/api/admin/session-analysis/tools",
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()
+    assert body["rows"][0] == {"tool": "query", "calls": 9}
+
+
+def test_tools_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/api/admin/session-analysis/tools")
+    assert resp.status_code in (401, 403)
 
 
 def test_facets_requires_admin(seeded_app):
@@ -186,15 +266,59 @@ class _FakeRepo:
             {"day": "2026-09-15", "total": 1, "succeeded": 0},
         ]
 
-    def list_facets(self, *, source, category, succeeded, limit, offset):
+    def list_facets(
+        self,
+        *,
+        source,
+        category,
+        succeeded,
+        limit,
+        offset,
+        sentiment=None,
+        failure_type=None,
+        since=None,
+        flag=None,
+    ):
         self.last_list = {
             "source": source,
             "category": category,
             "succeeded": succeeded,
             "limit": limit,
             "offset": offset,
+            "sentiment": sentiment,
+            "failure_type": failure_type,
+            "since": since,
+            "flag": flag,
         }
         return []
+
+    def count_facets(
+        self,
+        *,
+        source,
+        category,
+        succeeded,
+        sentiment=None,
+        failure_type=None,
+        since=None,
+        flag=None,
+    ):
+        return 7
+
+    def audit(self, since, source):
+        return {
+            "total": 10,
+            "low_confidence": 3,
+            "contradictions": 1,
+            "uncategorised": 2,
+            "unlabelled": 0,
+            "verdict_only": 8,
+            "flagged": 5,
+            "low_confidence_below": 0.6,
+        }
+
+    def tool_usage(self, since, source, limit=12):
+        return [{"tool": "query", "calls": 9}, {"tool": "schema", "calls": 2}]
 
     def count_rows(self, source):
         return 2
@@ -275,3 +399,80 @@ def test_run_now_reports_an_unconfigured_llm_instead_of_500ing(seeded_app, monke
     assert body["started"] == []
     reasons = [s.get("reason", "") for s in body["detail"]]
     assert any("LLM not configured" in r for r in reasons), body
+
+
+def test_the_window_is_the_same_instant_for_every_route_in_a_request_cycle():
+    """The page fires summary, audit, facets and tools together.
+
+    Sharing the arithmetic is not enough to make them agree: each call
+    evaluates `now()` at its own instant, so a conversation sitting exactly
+    on the boundary could be inside one response and outside another — the
+    audit disagreeing with the aggregate beside it about a single row.
+    Truncating to the UTC day makes repeated calls return one instant.
+    """
+    from app.api.admin_session_analysis import _since
+
+    assert _since(30) == _since(30)
+    a = _since(7)
+    assert a.hour == a.minute == a.second == a.microsecond == 0
+
+
+def test_a_window_covers_exactly_that_many_calendar_days():
+    """Pin the START DATE, not the gap between two windows.
+
+    The first version of this test asserted only that `_since(7)` and
+    `_since(30)` were 23 days apart — a property that holds whether or not
+    the window is off by one, which is why it passed while "last 7 days"
+    reached back over EIGHT calendar dates. Today counts as one of the days,
+    so a 7-day window starts 6 midnights ago.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from app.api.admin_session_analysis import _since
+
+    today = datetime.now(UTC).date()
+    for days in (1, 7, 30, 90):
+        since = _since(days)
+        assert since.date() == today - timedelta(days=days - 1), f"{days}d window starts on the wrong date"
+        # Inclusive lower bound (`conversation_start >= since`) over whole
+        # days, so the count of dates the window can touch IS `days`.
+        assert (today - since.date()).days + 1 == days
+
+
+def test_the_drill_through_is_audited_not_exempt():
+    """Reading other people's conversations must leave a trail (CWE-778).
+
+    `/facets` returns per-conversation prose ABOUT OTHER USERS — task
+    summaries, failure detail, what the user said. `exempt:ui_support` is
+    defined in `src/audit_posture.py` as "list/lookup backing a page, no
+    sensitive content", which this is not, and the directly comparable route
+    (`GET /api/admin/sessions/list` -> `admin.sessions_browse`) is cataloged.
+
+    Pinned because the exemption was in place and silent: the endpoint
+    predates the drill-through, so nothing rendered this content until the
+    page started to, and a posture guard that only asks "is a value declared"
+    cannot notice a declaration going stale.
+    """
+    from src.audit_events import is_cataloged
+    from src.audit_posture import READ_POSTURE
+
+    declared = READ_POSTURE["GET /api/admin/session-analysis/facets"]
+    assert not declared.startswith("exempt:"), (
+        f"the cross-user drill-through is exempt from auditing ({declared})"
+    )
+    assert is_cataloged(declared)
+
+
+def test_the_aggregate_routes_stay_exempt():
+    """The counterpart: routes that carry NO conversation content should not
+    grow an audit row each time a dashboard polls them. Auditing everything
+    is the same as auditing nothing — the trail has to stay readable."""
+    from src.audit_posture import READ_POSTURE
+
+    for route in (
+        "GET /api/admin/session-analysis/summary",
+        "GET /api/admin/session-analysis/audit",
+        "GET /api/admin/session-analysis/tools",
+        "GET /api/admin/session-analysis/status",
+    ):
+        assert READ_POSTURE[route].startswith("exempt:"), f"{route} carries only aggregates"

@@ -875,7 +875,7 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
-    # Session-facet analysis (design 2026-09-14). All five routes exist to
+    # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
     # else: two aggregate reads whose only consumer is that page's own fetch,
     # a cost estimate that spends nothing and mutates nothing, and the
@@ -904,6 +904,21 @@ _EXEMPT: dict[str, str] = {
         "one-off budgeting click taken while deciding whether to enable the "
         "feature, not a scriptable task, and it exposes no conversation "
         "content for an agent to want"
+    ),
+    "/api/admin/session-analysis/audit": (
+        "admin-console read behind /admin/session-analysis: Stage-1 quality "
+        "checks over the SAME cross-user facet rows as /summary above — how "
+        "many verdicts the model was unsure of, how many contradict "
+        "themselves, how many the vocabulary could not place. Same reasoning "
+        "as the aggregates it sits beside: not a scriptable analyst task, and "
+        "an agent must not hold a lever that reads every user's conversation "
+        "facets, so neither CLI nor MCP"
+    ),
+    "/api/admin/session-analysis/tools": (
+        "admin-console read behind /admin/session-analysis: which tools the "
+        "analysed conversations called, summed across users. `agnes admin "
+        "usage` already covers scriptable tool telemetry; this one exists to "
+        "draw one bar chart beside the facet aggregates"
     ),
     "/api/admin/session-analysis/status": (
         "admin-console read behind /admin/session-analysis: the management "
@@ -2267,6 +2282,22 @@ _EXEMPT: dict[str, str] = {
         "a live agent a tool that reads back the whole corpus (other users' "
         "conversations, tool call bodies) under the content-export policy is a "
         "bulk admin export, not an agent-facing query"
+    ),
+    # Per-user session status stream (2026-09-16). The ticket exists solely to
+    # open the browser's live status socket (WS /api/chat/status/stream) — the
+    # feed behind the rail's per-row status dots and browser notifications.
+    # Structurally the same kind of route as the grandfathered per-session
+    # ticket (POST /api/chat/sessions/{chat_id}/ticket): an ephemeral,
+    # one-shot, 60 s credential for a socket only a page keeps open. No
+    # terminal client holds a status socket, so there is no CLI verb, and an
+    # agent's view of "what are my conversations doing" is already the
+    # `status` field on GET /api/chat/sessions, so no MCP tool either.
+    "/api/chat/status/ticket": (
+        "one-shot 60 s ticket that only opens the browser's per-user status "
+        "WebSocket (WS /api/chat/status/stream); same kind of route as the "
+        "grandfathered POST /api/chat/sessions/{chat_id}/ticket. No terminal "
+        "client keeps a status socket open (no CLI), and the same facts are "
+        "already on GET /api/chat/sessions as `status` (no MCP tool)"
     ),
 }
 

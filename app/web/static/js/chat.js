@@ -7,7 +7,7 @@ import {
   noteTurnStarted as onboardingNoteTurnStarted,
   noteTurnEnded as onboardingNoteTurnEnded,
 } from "./chat_onboarding.js";
-import { initChatDashboard, updateDashboardSuggestions } from "./chat_dashboard.js";
+import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { chatErrorCopy, chatErrorTone, requestErrorCopy, requestErrorTone, SAY } from "./chat_errors.js";
 import {
@@ -99,6 +99,39 @@ function renderMarkdownSafe(text) {
 
 let ws = null;
 let currentChatId = null;
+/** The agent the EMPTY STATE is currently showing, held until the first
+ *  message binds it. Two values because the two consumers differ: the slug is
+ *  what `newChat` posts, and the id is what the panel ticks and
+ *  `_agentById` resolves for the hero. `null` on both means the default agent
+ *  — the plain chat — which posts no `agent_slug` at all. */
+let _pendingAgentSlug = null;
+let _pendingAgentId = null;
+/** Whether a pick was MADE, independent of what it resolved to. Both values
+ *  above are legitimately null for the plain chat, so neither can answer
+ *  "did the reader choose this, or is it just the default?" — and that is the
+ *  question both `_selectedAgent` and `ensureWsReady` actually ask. */
+let _pendingAgentPicked = false;
+
+/** Forget the empty state's uncommitted agent pick.
+ *
+ *  Called when a DIFFERENT session becomes current (`openSession`, gated on
+ *  `_switchingSession` — a reconnect of the session the landing already sits
+ *  on keeps the pick) and when the reader asks for a fresh default chat. The pair is an INTENTION held for one
+ *  landing: once a conversation exists it is either spent (this is the session
+ *  it created) or superseded (the reader went somewhere else).
+ *
+ *  Nothing let it go before. `_selectedAgent` only HIDES it while a session is
+ *  open, so the stale value was invisible right up to the moment the reader
+ *  cleared or archived that session — and then the landing came back showing
+ *  an agent picked some time ago, and `ensureWsReady` bound the next message
+ *  to it (review on #2389). Both halves go: the slug is what gets sent,
+ *  the id is what the hero renders, and leaving either shows one agent while
+ *  starting another. */
+function _clearPendingAgent() {
+  _pendingAgentSlug = null;
+  _pendingAgentId = null;
+  _pendingAgentPicked = false;
+}
 /** Bumped by every `openSession` call. A call whose generation is no longer
  *  the newest one has been superseded — the user clicked another conversation,
  *  or a submit re-opened this one — and must not paint into the transcript or
@@ -1941,12 +1974,13 @@ function renderAnswerMarkdown(content) {
 }
 
 // ---------- Copy transcript ----------------------------------------------
-// A chat session is owner-only by design: GET /api/chat/sessions/{id}/messages
-// 404s for everyone else, admins included, and /admin/sessions browses the
-// JSONLs collected from the CLI, not web chat. So a user who hits a wrong or
-// broken answer has literally nothing to hand to whoever could look at it —
-// "can I report this session?" had no answer. This is that answer: the whole
-// thread on the clipboard as markdown.
+// A chat session is private to its owner and live co-drive participants by
+// design: GET /api/chat/sessions/{id}/messages 404s for anyone else, admins
+// included, and /admin/sessions browses the JSONLs collected from the CLI,
+// not web chat. So a user who hits a wrong or broken answer has literally
+// nothing to hand to whoever could look at it — "can I report this session?"
+// had no answer. This is that answer: the whole thread on the clipboard as
+// markdown.
 //
 // Read back from the API rather than scraped off the DOM. The rendered bubbles
 // have already been through markdown → HTML, and the endpoint's `tool_calls`
@@ -2328,6 +2362,15 @@ function _makeSidebarItem(s) {
   label.textContent = s.title || "Untitled chat";
   li.appendChild(label);
 
+  // Live status dot — running · needs your input · finished while you were
+  // away · failed. Owned by js/chat_session_status.js so this renderer and
+  // rail_history.js's copy show the identical indicator, and so a re-render
+  // (this function runs on every pin/rename/delete) reads the module's cached
+  // status rather than dropping the dot until the next frame. Guarded: the
+  // module is loaded from the rail partial gated on `can_chat`, so a page
+  // without it just renders the row it always did.
+  if (window.agnesSessionStatus) window.agnesSessionStatus.decorateRow(li, s);
+
   // Cross-surface origin pill. Slack-originated sessions (slack_dm /
   // slack_thread) get a small, non-interactive "Slack" text pill so the
   // user can tell at a glance which conversations came in over Slack vs
@@ -2524,6 +2567,9 @@ async function deleteSession(chatId) {
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    // No conversation is open any more — the status module must stop treating
+    // the deleted one as "on screen" (see openSession for the other half).
+    window.agnesSessionStatus?.setCurrent(null);
     // The citation panel is pinned beside ONE answer in this conversation,
     // and the wipe below removes every answer in it. `openSession` closes it
     // on a switch; deletion is the OTHER way an active session ends, and it
@@ -2789,60 +2835,21 @@ function _namedAgentForSession() {
  * The default agent gets NOTHING, in either state. Badging the ordinary case
  * is how a badge stops being read. */
 function _syncAgentIdentity() {
+  // The HERO is the identity now, in every state — see `_renderAgentHero`.
+  // This function used to fill a separate "You're chatting with X agent" block
+  // (`#chat-agent-intro`) that existed only for a non-default agent and only
+  // before the first turn, so the page had two ways to say who was answering
+  // and neither said it in the ordinary case. That block is gone; what is left
+  // here is the THREAD badge, which is a different job: it carries the binding
+  // for the life of a conversation, once the hero is off screen.
+  _renderAgentHero();
+  const badge = $("chat-thread-agent");
+  if (!badge) return;
   const agent = _namedAgentForSession();
-  const name = _agentLabel(agent);
-
-  // 1. The hero, before the first turn. The whole block swaps: `has-agent-intro`
-  //    hides the greeting/heading/lede that would otherwise be making a
-  //    competing claim about what this page is for (rule in chat.css).
-  const intro = $("chat-agent-intro");
-  const aside = $("chat-capabilities");
-  if (intro) {
-    const nameEl = $("chat-agent-intro-name");
-    const roleEl = $("chat-agent-intro-role");
-    if (agent) {
-      if (nameEl) nameEl.textContent = name;
-      if (roleEl) {
-        // The agent's own role line when its owner wrote one. The fallback is
-        // deliberately about the ARRANGEMENT rather than the agent — anything
-        // that guessed at what this particular agent does would be inventing a
-        // description its owner declined to write.
-        roleEl.textContent = agent.role
-          || "One of your agents, with its own knowledge and permissions.";
-        roleEl.hidden = false;
-      }
-    }
-    intro.hidden = !agent;
-    if (aside) aside.classList.toggle("has-agent-intro", !!agent);
-  }
-
-  // The suggested questions go with it. They are INSTANCE-level prompts —
-  // "Who can see what?", "What are we missing definitions for?" — computed
-  // from what this deployment holds and offered to everyone; under a heading
-  // that just said "You're chatting with Delivery Health" they read as that
-  // agent's suggestions, which is a claim nothing behind them supports. An
-  // agent has no suggestions of its own to put here yet (there is no authored
-  // field for them on `agents`), so the honest state is none rather than four
-  // wrong ones. The class rides `.cloud-chat-main` because #chat-suggested is
-  // the intro panel's SIBLING, not its child.
-  const main = document.querySelector(".cloud-chat-main");
-  if (main) main.classList.toggle("has-agent-intro", !!agent);
-
-  // 2. The thread header, for the life of the conversation. The agent is bound
-  //    at session creation and cannot be re-pointed, so this is a fact about
-  //    the thread, which is exactly what the header is for.
-  // The selector's button states the current agent, so it follows the identity
-  // rather than being painted only at boot.
-  _syncAgentSelect();
-
-  const chip = $("chat-thread-agent");
-  if (chip) {
-    chip.textContent = name;
-    chip.title = agent
-      ? `This conversation runs as ${name} — start a new chat to talk to someone else`
-      : "";
-    chip.hidden = !agent;
-  }
+  // Withheld for the default agent: that is the plain chat, and badging the
+  // ordinary case is how a badge stops being read.
+  badge.textContent = agent ? _agentLabel(agent) : "";
+  badge.hidden = !agent;
 }
 
 /** The caller's named agents, most recently talked to first.
@@ -2914,7 +2921,10 @@ function _renderAgentSelectMenu(filter) {
     if (!q) return true;
     return `${a._label} ${a.role || ""}`.toLowerCase().includes(q);
   });
-  const currentId = (_namedAgentForSession() || {}).id || null;
+  // What the landing is SHOWING, which before the first turn is the pick —
+  // `_namedAgentForSession()` here ticked the session's own agent, so an
+  // uncommitted pick left the panel disagreeing with the hero above it.
+  const currentId = (_selectedAgent() || {}).id || null;
   list.innerHTML = "";
   if (!rows.length) {
     const none = document.createElement("li");
@@ -2963,18 +2973,41 @@ function _renderAgentSelectMenu(filter) {
       role.textContent = hint;
       text.appendChild(role);
     }
+    // Whether this agent can answer from data AT ALL, marked before the click.
+    // The panel had name and role only, so picking an agent whose package was
+    // deleted, emptied, un-granted or whose source is down looked identical to
+    // picking a working one, and the reader found out afterwards — from a
+    // recomposed page with no suggestions and a note explaining why. The state
+    // is already embedded per slug for the hero; this reads the same blob.
+    const blocked = AGENT_BLOCKED_STATES[((_reachFor(a.slug) || {}).state) || ""];
+    if (blocked) {
+      const flag = document.createElement("span");
+      flag.className = "cloud-chat-agent-select-item-flag";
+      flag.textContent = blocked;
+      text.appendChild(flag);
+      li.classList.add("is-blocked");
+    }
     li.appendChild(text);
 
     const choose = () => {
       _closeAgentSelect();
-      // `undefined`, not `null`: newChat only sets `agent_slug` on a truthy
-      // value, and the slugless default entry must post the plain create.
-      newChat(a.slug || undefined).catch((err) => {
-        console.error("chat: could not start a session as agent", err);
-        if (!handleExpiredSession(err) && window.appToast) {
-          window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
-        }
-      });
+      // HOLD the choice; do not spend a session on it.
+      //
+      // This used to call `newChat(slug)` — a POST, immediately, per click. So
+      // the one obvious thing to do with an agent picker (try three, see which
+      // fits) cost three sessions in about four seconds and the concurrency cap
+      // refused the third, and that cost is why the control had to be small and
+      // apologetic in the first place. `ensureWsReady` already creates the
+      // session lazily on the first send, so the slug can simply wait there.
+      //
+      // Nothing is bound until a message goes: the empty state recomposes for
+      // the agent, and `chat_sessions.agent_id` is still written exactly once,
+      // at the INSERT the first message triggers.
+      _pendingAgentSlug = a.slug || null;
+      _pendingAgentId = a.is_default ? null : a.id;
+      _pendingAgentPicked = true;
+      _syncAgentSelect();
+      _renderAgentHero({ animate: true });
     };
     li.addEventListener("click", choose);
     li.addEventListener("keydown", (e) => {
@@ -2993,25 +3026,559 @@ function _syncAgentSelect() {
   const wrap = $("chat-agent-select");
   const label = $("chat-agent-select-label");
   if (!wrap || !label) return;
-  // Two or more agents, or no control. One entry is not a choice — and the one
-  // entry a caller with no agents of their own has is the default, which is
-  // what the composer directly above already talks to. Counted on the ROWS the
-  // panel would actually offer, so the rule reads the way it is stated rather
-  // than as a claim about a filtered list somewhere else.
-  wrap.hidden = _agentSelectRows().length < 2;
-  if (wrap.hidden) {
-    _closeAgentSelect();
-    return;
-  }
-  const brand = wrap.dataset.brand || "Agnes";
-  const current = _namedAgentForSession();
-  const name = current ? _agentLabel(current) : brand;
-  label.textContent = name;
+  // ALWAYS rendered — this element is the page's identity as well as its
+  // control, and the identity is true whether or not there is an alternative.
+  // It used to hide itself below two agents, which was right while "who" and
+  // "how do I change it" lived in different elements and this was only the
+  // second; now hiding it would take the heading with it. With nothing to
+  // choose it renders as TEXT (`is-static` drops the caret and the hover), so
+  // it never offers a menu of one.
+  wrap.hidden = false;
+  const rows = _agentSelectRows();
+  const canChoose = rows.length > 1;
+  wrap.classList.toggle("is-static", !canChoose);
   const btn = $("chat-agent-select-btn");
   if (btn) {
-    btn.title = current && current.role
-      ? `${current.role} — choose which agent to chat with`
-      : "Choose which agent to chat with";
+    btn.disabled = !canChoose;
+    if (canChoose) btn.setAttribute("aria-haspopup", "listbox");
+    else btn.removeAttribute("aria-haspopup");
+  }
+  if (!canChoose) _closeAgentSelect();
+  const brand = wrap.dataset.brand || "Agnes";
+  const current = _selectedAgent();
+  label.textContent = current ? _agentLabel(current) : brand;
+  if (btn) {
+    btn.title = canChoose ? "Choose which agent to chat with" : "";
+  }
+}
+
+/** The agent the empty state is showing: the one bound to an open session
+ *  once there is one, otherwise the one the reader picked and has not sent to
+ *  yet. `null` is the default agent — the plain chat.
+ *
+ *  Two sources because the empty state and a live thread answer the question
+ *  differently: mid-conversation the binding is a fact (`_currentAgentId`,
+ *  fixed at session creation), and before it the binding is an intention. */
+function _selectedAgent() {
+  // A pick outranks the session UNTIL the conversation starts.
+  //
+  // "+ New chat" and `/chat?agent=` both spend a session eagerly, so the
+  // landing very often renders over a session row that already exists. Read
+  // naively, `currentChatId` then means "the binding is a fact" and a pick made
+  // on that landing is invisible — the hero kept naming the default agent while
+  // the reader was looking at the one they had just chosen (review on #2389).
+  //
+  // `_sessionHasTurns` is the distinction that was already right everywhere
+  // else in this file: a session ROW is not a conversation. Until it has a
+  // turn, the reader is still on the landing and the binding is an intention.
+  if (!_sessionHasTurns && _pendingAgentPicked) {
+    return _pendingAgentId ? _agentById(_pendingAgentId) : null;
+  }
+  const live = _namedAgentForSession();
+  if (live) return live;
+  if (currentChatId) return null; // a live session on the DEFAULT agent
+  return _pendingAgentId ? _agentById(_pendingAgentId) : null;
+}
+
+/** Would starting from this landing go to a DIFFERENT agent than the session
+ *  already sitting under it?
+ *
+ *  Compared on slug, which is what `newChat` posts, and normalised through the
+ *  agents cache so the default agent compares equal however it was reached. An
+ *  agent the cache cannot resolve reads as "different", which fails towards
+ *  honouring the explicit pick rather than silently sending elsewhere. */
+function _pendingPickChangesAgent() {
+  if (!_pendingAgentPicked) return false;
+  const bound = _agentById(_currentAgentId);
+  return ((bound && bound.slug) || null) !== (_pendingAgentSlug || null);
+}
+
+/** What each agent REACHES, and the starters that follow — embedded at render
+ *  by the /chat route (see `_chat_agent_reach`) so a switch recomposes without
+ *  a round-trip. Read once; a missing slug simply has no scope to name. */
+let _agentReach = null;
+function _reachFor(slug) {
+  if (_agentReach === null) {
+    _agentReach = {};
+    try {
+      const el = document.getElementById("chat-agent-reach-data");
+      if (el) _agentReach = JSON.parse(el.textContent) || {};
+    } catch (_) { /* a bad blob must not take the landing down */ }
+  }
+  return (slug && _agentReach[slug]) || null;
+}
+
+/** Paint the hero for whichever agent is selected: name, description, what it
+ *  can reach, and its own starters.
+ *
+ *  `animate` runs the RECOMPOSE — the orb and the composer never move, and the
+ *  three things that change settle together rather than the page blinking
+ *  between two layouts. The class is removed on the next frame so the
+ *  transition has two states to run between.
+ *
+ *  Everything is written with textContent: names, roles and package names are
+ *  user- and admin-authored. */
+/** The capability snapshot, parsed once. `readCapabilitySnapshot` is called
+ *  from boot and hands its result to the dashboard; the hero needs the same
+ *  blob on every agent switch, and re-parsing it per switch is work with no
+ *  new information in it — the blob is rendered with the page and never
+ *  changes. */
+let _capSnapshot;
+function _capabilitySnapshot() {
+  if (_capSnapshot === undefined) _capSnapshot = readCapabilitySnapshot();
+  return _capSnapshot;
+}
+
+/** The agent states that mean "cannot answer from data right now", and the
+ *  word the switcher marks them with. Short by necessity — it sits in a 272px
+ *  row beside a name and a role — and the reach line says the whole sentence
+ *  once the agent is selected. Keyed so an unknown state marks nothing rather
+ *  than guessing. */
+const AGENT_BLOCKED_STATES = {
+  scope_gone: "no data",
+  scope_empty: "no data",
+  all_blocked: "data unavailable",
+  all_revoked: "no access",
+  // Not blocked — narrowed. The switcher marks it because picking it changes
+  // what can be asked (the row's suggestions go away), and finding that out
+  // by picking is what the marks exist to prevent.
+  //
+  // Which is why this map answers the SWITCHER's question ("is this worth a
+  // mark?") and not the composer's ("can this agent answer from data?"). Read
+  // as the second, a narrowed but perfectly working agent got the can't-reach
+  // placeholder and lost its extras — see `AGENT_CANNOT_REACH_DATA`.
+  scope_opaque: "specific tables",
+};
+
+/** The states in which the agent genuinely cannot answer from data.
+ *
+ *  `AGENT_BLOCKED_STATES` above is a different question wearing a similar
+ *  name: it decides what the switcher MARKS, and marking a narrowed agent is
+ *  right there because picking it changes what can be asked. Telling its
+ *  reader the data is unavailable is not — a `scope_opaque` agent reaches
+ *  tables this surface cannot name, which is a display limit, not an outage. */
+const AGENT_CANNOT_REACH_DATA = new Set(
+  Object.keys(AGENT_BLOCKED_STATES).filter(s => s !== "scope_opaque")
+);
+
+/** The reach line: what this agent can see, or why it can see nothing.
+ *
+ *  Seven outcomes, and they are not interchangeable — an agent nobody
+ *  finished setting up, an agent whose packages were deleted, an agent whose
+ *  credential expired and an agent whose reader lost the grant all show no
+ *  suggestions, and the reader can only tell which from this line.
+ *
+ *  WHICH one it is comes from the server (`block.state`, resolved by
+ *  `_chat_agent_state`); this function only renders it. The condition used to
+ *  be re-derived here from whatever was at hand, which is how the client and
+ *  the server came to disagree about what an empty starter list meant.
+ *
+ *  A blocked package is an infrastructure fact. An admin gets the names,
+ *  because they can go and fix it. A member does not: they cannot act on it,
+ *  and a landing page is not where someone learns that a source they have
+ *  never heard of lost its token. They still get told the agent cannot
+ *  answer, because the alternative — a named agent, a description and a
+ *  silent empty page — reads as broken rather than as temporarily
+ *  unavailable.
+ *
+ *  A REVOKED package is the one exception to that split, and it is the
+ *  reader's own fact rather than the instance's: their grant on data this
+ *  agent was pointed at is gone. Everyone is told, because it is about them
+ *  and because it is the one cause that will not fix itself.
+ *
+ *  Everything is written with textContent: names, roles and package names are
+ *  user- and admin-authored. */
+/** What this instance calls itself, for copy that names the product.
+ *
+ *  Same source as the agent switcher's own label (`#chat-agent-select`'s
+ *  `data-brand`, resolved server-side from `instance.brand`), so a
+ *  white-labelled instance does not say "Agnes" in one sentence and its own
+ *  name in the heading directly above it. "Agnes" when the node is absent,
+ *  which is the topnav chat and every non-branded instance. */
+function _brandName() {
+  const wrap = document.getElementById("chat-agent-select");
+  return (wrap && wrap.dataset && wrap.dataset.brand) || "Agnes";
+}
+
+function _paintReach(reach, block) {
+  reach.textContent = "";
+  reach.classList.remove("is-note");
+  const isAdmin = !!(_capabilitySnapshot() || {}).is_admin;
+  const items = (block && block.reach) || [];
+  const state = (block && block.state) || null;
+  const unreadable = items.filter((i) => i.status === "source_unreadable");
+  const revoked = items.filter((i) => i.status === "not_granted");
+  const empty = items.filter((i) => i.status === "no_tables");
+  const ready = items.filter((i) => i.status === "ready");
+  // How many are withheld in TOTAL — the list of names is capped server-side,
+  // because one dead connection can be pinned behind thirty packages and a
+  // hero line is one sentence.
+  const withheldTotal = (block && typeof block.blocked === "number")
+    ? block.blocked
+    : items.length - ready.length;
+
+  const note = (text, link) => {
+    reach.classList.add("is-note");
+    const s = document.createElement("span");
+    s.className = "cld-reach-note";
+    s.textContent = text;
+    reach.appendChild(s);
+    if (link) {
+      const a = document.createElement("a");
+      a.className = "cld-reach-act";
+      a.href = link.href;
+      a.textContent = link.label;
+      reach.appendChild(a);
+    }
+  };
+  /** A marker beside the ready names: "X unavailable", or the count once
+   *  naming them would be a paragraph. `kind` is the wording, because an
+   *  empty package and an unreadable one are opposite messages — one is
+   *  unfinished authoring, the other an outage. */
+  const mark = (list, total, kind) => {
+    if (!list.length) return;
+    const s = document.createElement("span");
+    s.className = "cld-reach-item is-blocked";
+    const many = total > list.length;
+    if (kind === "revoked") {
+      s.textContent = many
+        ? `${total} no longer shared with you`
+        : `${_listNames(list)} no longer shared with you`;
+    } else if (kind === "empty") {
+      s.textContent = many ? `${total} still empty` : `${_listNames(list)} still empty`;
+    } else {
+      // "can't be read", not "unavailable". The chip sits in a row of things
+      // the agent CAN reach, so a one-word adjective left the reader guessing
+      // which of three unrelated things had happened — the package is gone,
+      // their access is gone, or the source is down — and it is the third.
+      // Same words as the sentence the all-blocked state shows, so the two
+      // readings of one fact match.
+      s.textContent = many
+        // "can't be read" was asked what it meant twice by the person who
+        // commissioned this page, which is the whole evidence needed. The
+        // failure is always the same one — `readable_connection_ids()`
+        // excludes a connection with no stored secret and no `token_env`, so
+        // there is no working credential for it — and "can't sign in to" is
+        // that, in words a business reader already owns. It also points at
+        // the fix: this is a locked door, not an empty room.
+        ? `${_brandName()} can't sign in to ${total} sources right now`
+        : `${_brandName()} can't sign in to ${_listNames(list)} right now`;
+    }
+    reach.appendChild(s);
+  };
+  /** "and N more" — the reachable things the line does not name. One chip,
+   *  because twelve near-identical names is a wall rather than an answer:
+   *  the line exists so a reader can check whether the dataset they have in
+   *  mind is in there, and past a handful the count plus the agent's own page
+   *  serves that better than the whole list. */
+  const more = (n) => {
+    if (!n) return;
+    const s = document.createElement("span");
+    s.className = "cld-reach-item is-more";
+    s.textContent = `and ${n} more`;
+    reach.appendChild(s);
+  };
+
+  // Declares no scope — the plain chat, or an agent pointed at nothing in
+  // particular. Both reach whatever their owner reaches, and saying so beats
+  // a silent gap where the other agents list two package names.
+  if (!block || !block.scoped) {
+    const s = document.createElement("span");
+    s.className = "cld-reach-all";
+    // "Everything you can reach" is a claim about a set, and on an instance
+    // where that set is EMPTY it is the page's most confident lie — it reads
+    // as unrestricted access to data that is not there. The number is the
+    // caller's own RBAC-filtered count, so this is also right for a member on
+    // a loaded instance nobody has granted them anything on. `null` is "the
+    // registry could not be read", which concludes nothing.
+    const caps = _capabilitySnapshot() || {};
+    if (caps.tables_total !== 0) {
+      s.textContent = "Everything you can reach";
+    } else if (caps.is_admin) {
+      s.textContent = "Nothing connected yet";
+    } else {
+      // Not "nothing connected" — that is a claim about the INSTANCE, and a
+      // member with no grants may be looking at a full one. The lede two
+      // lines up already says "connected for you"; this said the opposite of
+      // it in the same breath.
+      s.textContent = "Nothing shared with you yet";
+    }
+    reach.appendChild(s);
+    // DEGRADED, on the caller's own reach: the packages whose source cannot be
+    // read right now — an outage on data that answered yesterday, and the
+    // reason some of the questions they are used to seeing are missing.
+    // Admin-only: it is an infrastructure fact, and nobody else can act on it.
+    if (isAdmin) mark(unreadable, withheldTotal, "unreadable");
+    return;
+  }
+
+  // Scoped. WHICH of the outcomes this is comes from the server
+  // (`_chat_agent_state`) — the client used to re-derive each condition from
+  // whatever was at hand, and on an agent blocked for two different reasons
+  // at once the two disagreed: the server said `all_blocked` while the
+  // client's fallbacks named a revoked grant as an unreadable source.
+  if (state === "scope_gone") {
+    // Declared, and nothing resolves: the packages it was given are gone.
+    // Agents are owner-only today (agents_repo().list_for_user is WHERE
+    // owner_user_id = ?), so the person reading this is the person who built
+    // it and the fix is one click away. Deliberately NOT "nothing was ever
+    // assigned" — that would send them looking for a step they already did.
+    note("The data this agent was given is no longer available.", {
+      href: "/agents",
+      label: "Choose data",
+    });
+    return;
+  }
+  if (state === "all_revoked") {
+    // Two sentences under one state, because there are two grant stories and
+    // only one of them is a loss.
+    //
+    // `not_agent_granted` is the reader still holding the data while their
+    // AGENT cannot inherit it — an agent's authority is its owner's group
+    // grants intersected with their stack, with no admin short-circuit. That
+    // is most admin-built agents on a normal instance, and "you no longer
+    // have access" told those readers they had lost something they can see
+    // working everywhere else in the product.
+    const notInherited = items.filter((i) => i.status === "not_agent_granted");
+    if (notInherited.length) {
+      note(
+        withheldTotal > notInherited.length
+          ? "This agent can't reach its data, though you can — an agent only gets what your groups are granted."
+          : `This agent can't reach ${_listNames(notInherited)}, though you can — an agent only gets what your groups are granted.`,
+        // An admin can end this from the access page (grant the package to a
+        // group they are in). A member's fix is a stack subscription, which
+        // has no web surface, so they get the sentence and no false door.
+        isAdmin ? { href: "/admin/access", label: "Check access" } : null,
+      );
+      return;
+    }
+    // Theirs, not the instance's. Named for everyone: an agent they built
+    // against data they can no longer reach is a thing only they can resolve,
+    // and only by asking.
+    note(
+      withheldTotal > revoked.length
+        ? "You no longer have access to the data this agent uses."
+        : `You no longer have access to the data this agent uses — ${_listNames(revoked)}.`,
+      { href: "/agents", label: "Choose data" },
+    );
+    return;
+  }
+  if (state === "scope_opaque") {
+    // Narrowed to raw tables or connections, which this surface cannot name —
+    // they are not a governed set with a display name here. Saying so beats
+    // the two things the page did before: claiming "Everything you can reach",
+    // and then offering the caller's whole default set of questions under it.
+    note("Narrowed to specific tables.", { href: "/agents", label: "See its data" });
+    return;
+  }
+  if (state === "scope_empty") {
+    // Authored and empty: a plan, not a dataset. The owner's own move.
+    note("The data this agent points at has nothing in it yet.", {
+      href: "/agents",
+      label: "Choose data",
+    });
+    return;
+  }
+  if (state === "all_blocked") {
+    // Everything it has is withheld, for mixed or infrastructure reasons. The
+    // admin gets the source that failed — the only one of these outcomes with
+    // an admin move behind it — and only the UNREADABLE ones are named, since
+    // a revoked grant is not a source anyone can go and check.
+    if (isAdmin && unreadable.length) {
+      note(
+        withheldTotal > unreadable.length
+          ? `${_brandName()} can't sign in to some of its sources right now.`
+          : `${_brandName()} can't sign in to ${_listNames(unreadable)} right now.`,
+        { href: "/admin/data-sources", label: "Check the source" },
+      );
+    } else if (isAdmin) {
+      note("Its data isn't available right now.", {
+        href: "/admin/data-sources",
+        label: "Check the source",
+      });
+    } else {
+      // The only branch that had nothing for the reader to do. They cannot
+      // see WHICH source failed (an infrastructure fact they cannot act on)
+      // but "ask your admin" is the same route the no-reach state already
+      // gives them, and it is the one that ends this.
+      note("Its data isn't available right now. Ask your admin to check the source.");
+    }
+    return;
+  }
+
+  // Ready, or ready-but-unauthored: name what it reaches, then what it does
+  // not. Each kind keeps its own wording — see `mark`.
+  for (const it of ready) {
+    const s = document.createElement("span");
+    s.className = "cld-reach-item";
+    s.textContent = it.name;
+    reach.appendChild(s);
+  }
+  more((block && block.reach_more) || 0);
+  // Their own grant, so it is not admin-gated — an admin cannot be in this
+  // branch anyway, since god mode never loses a grant.
+  mark(revoked, revoked.length, "revoked");
+  if (isAdmin) {
+    // The NAME, not a count with the name hidden in a `title`: a tooltip on a
+    // non-interactive span is unreachable by keyboard, absent on touch and
+    // unreliably announced, so "1 unavailable" was the whole message for most
+    // admins — a number with no referent, about a source they are the only
+    // person who can fix.
+    mark(unreadable, unreadable.length, "unreadable");
+    mark(empty, empty.length, "empty");
+  }
+}
+
+/** The agent's own SKILLS, when it narrows them — the other half of "what can
+ *  this agent access", and the half that was missing: an agent restricted to
+ *  two skills looked identical to one carrying every skill its owner has.
+ *
+ *  Rendered only when the agent declares any. An agent that declares none is
+ *  not narrowed, and "0 skills" would be a claim about a restriction that does
+ *  not exist. */
+function _paintSkills(el, reachData) {
+  if (!el) return;
+  el.textContent = "";
+  const skills = (reachData && reachData.skills) || [];
+  el.hidden = !skills.length;
+  if (!skills.length) return;
+  const label = document.createElement("span");
+  label.className = "cld-skills-label";
+  label.textContent = "Skills";
+  el.appendChild(label);
+  for (const name of skills) {
+    const s = document.createElement("span");
+    s.className = "cld-skills-item";
+    s.textContent = name;
+    el.appendChild(s);
+  }
+  // The remainder comes from the SERVER's count of what the agent declares,
+  // not from this already-capped list — an agent with fifteen skills showed
+  // four and "+8", because the list it counted had been truncated to twelve
+  // two layers up.
+  const rest = (reachData && reachData.skills_more) || 0;
+  if (rest) {
+    const more = document.createElement("span");
+    more.className = "cld-skills-item is-more";
+    more.textContent = `+${rest}`;
+    el.appendChild(more);
+  }
+}
+
+/** "A", "A and B", "A, B and C" — a sentence, not a CSV, because this lands
+ *  inside prose rather than in a chip row. */
+function _listNames(items) {
+  const names = items.map((i) => i.name).filter(Boolean);
+  if (names.length <= 1) return names[0] || "it";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function _renderAgentHero({ animate = false } = {}) {
+  const hero = $("chat-hero");
+  const desc = $("chat-agent-desc");
+  const reach = $("chat-agent-reach");
+  if (!hero) return;
+
+  const agent = _selectedAgent();
+  // The plain chat has an entry too, under a reserved key — its reach is the
+  // caller's own reach, so it takes the same shape as a named agent's and
+  // needs no second code path.
+  const reachData = _reachFor(agent ? agent.slug : "__default__");
+  // An agent that declares no scope reaches whatever its owner reaches, so
+  // the honest set under its name is the owner's own — not an empty list.
+  // Falling through to the dashboard's instance-wide fallback instead put the
+  // admin governance card "Who can see what?" under the name of an agent that
+  // has nothing to do with access control, and left a member with a silently
+  // empty slot under a reach line saying "Everything you can reach".
+  const unscoped = !!agent && !(reachData && reachData.scoped);
+  const source = unscoped ? _reachFor("__default__") : reachData;
+  const starters = (source && source.starters) || [];
+  // WHICH empty, when there is nothing to offer — from whichever block the
+  // starters came from, so an unscoped agent inherits the caller's own state
+  // along with the caller's own questions rather than reporting "unscoped" at
+  // a row that is showing the default set.
+  const state = (source && source.state) || null;
+
+  const paint = () => {
+    _syncAgentSelect();
+    if (desc) {
+      // The default agent keeps the sentence the server rendered — it is the
+      // product's own description and there is no `role` behind it.
+      if (agent) desc.textContent = agent.role || desc.dataset.fallback || "";
+      else if (desc.dataset.fallback) desc.textContent = desc.dataset.fallback;
+    }
+    if (reach) {
+      // `source`, not `reachData`: an unscoped agent reaches whatever its
+      // owner reaches, and `source` is already that block (it is where its
+      // starters come from). Painting its own empty block instead dropped the
+      // degraded notice for exactly that case — the plain chat said "X
+      // unavailable" and an unscoped agent, showing the same questions from
+      // the same packages, said nothing.
+      _paintReach(reach, source);
+    }
+    // What else this agent can access. Named agents only: the plain chat has
+    // its owner's whole skill set by definition, so there is no restriction
+    // to state.
+    _paintSkills($("chat-agent-skills"), agent ? reachData : null);
+    // The one-time "use this same knowledge in your editor" offer is resolved
+    // server-side, per reader, and cannot know which agent is selected — so on
+    // an agent whose data is gone it read "use this same knowledge" directly
+    // under a line saying the data is not available. Withheld while the
+    // selected agent cannot reach anything; it comes back on the next agent,
+    // and nothing about the offer's own lifecycle is touched (it is not
+    // dismissed, just not shown in a state where it contradicts the page).
+    const cannotReach = AGENT_CANNOT_REACH_DATA.has(state || "");
+    const extras = $("chat-empty-extras");
+    if (extras) extras.hidden = cannotReach;
+    // The composer stops promising data this agent cannot reach. Same element,
+    // same behaviour — only the invitation changes, because asking still works
+    // and the answer simply comes from general knowledge.
+    const ta = $("chat-input");
+    if (ta && ta.dataset.placeholderBlocked) {
+      ta.placeholder = cannotReach
+        ? ta.dataset.placeholderBlocked
+        : (ta.dataset.placeholderDefault || ta.placeholder);
+    }
+    // The product line belongs under a NAMED agent's description, which talks
+    // about the agent, and not under the default one's, which is already the
+    // product sentence. Only rendered at all on a first visit.
+    const lede = $("chat-lede");
+    if (lede) lede.hidden = !agent;
+    // Provenance is dropped when the line above already names the one source
+    // everything came from: an agent scoped to a single package printed its
+    // name once in the reach line and then again under every question, three
+    // times on one screen. Only when the reach line is actually SHOWING that
+    // name — a scoped agent with exactly one readable source — so the plain
+    // chat, whose line says "everything you can reach" and names nothing,
+    // keeps it.
+    const readyNames = ((source && source.reach) || []).filter((i) => i.status === "ready");
+    const namesItsSource = !!(source && source.scoped) && readyNames.length === 1;
+    updateDashboardSuggestions(null, starters, {
+      named: !!agent,
+      state,
+      provenance: !namesItsSource,
+    });
+  };
+
+  // Paint FIRST and always, synchronously. An earlier version deferred the
+  // paint into `requestAnimationFrame` so the transition had a start state to
+  // run from — and rAF does not fire in a hidden tab, so a switch made just
+  // before the tab went to the background left the identity saying one thing
+  // and the description another until something forced a frame. The content is
+  // never allowed to depend on the animation.
+  paint();
+  if (!animate) return;
+  // The settle is a one-shot ANIMATION, restarted by a synchronous reflow —
+  // no rAF, no second state to schedule. The orb and the composer are not in
+  // the list: they do not change between agents, and holding them still is
+  // what makes this read as one screen recomposing rather than two screens
+  // swapping.
+  const settling = [$("chat-agent-select-label"), desc, reach, $("chat-agent-skills"), $("rdb-actions-list")];
+  for (const el of settling) {
+    if (!el) continue;
+    el.classList.remove("cld-settle");
+    void el.offsetWidth; // reflow — restarts the animation on the same element
+    el.classList.add("cld-settle");
   }
 }
 
@@ -3041,11 +3608,30 @@ async function initAgentSelect() {
       // rather than assumed: the control's distance to the bottom of the window
       // depends on the empty state's height, which varies with the greeting,
       // the suggestions and whether this instance has any data registered.
+      // Which side, and how tall. The old rule was "flip up if it does not fit
+      // below" — which flips up even when there is LESS room up there, and
+      // that is exactly what happens now that the composer sits high and the
+      // selector with it: the panel opened upward from ~235px and its first
+      // rows, its filter and its note were clipped off the top of the window.
+      //
+      // So: take the roomier side, and never ask for more than that side has.
+      // The list is the flexible part — the note, the filter and the "Manage
+      // agents" foot are fixed — so the budget goes to `--agent-list-max` and
+      // the list scrolls inside whatever is left. A floor keeps a very short
+      // window from collapsing the list to nothing.
       menu.classList.remove("is-up");
-      const room = window.innerHeight - btn.getBoundingClientRect().bottom;
-      if (menu.getBoundingClientRect().height + 12 > room) {
-        menu.classList.add("is-up");
-      }
+      const _r = btn.getBoundingClientRect();
+      const _below = window.innerHeight - _r.bottom - 16;
+      const _above = _r.top - 16;
+      const _wanted = menu.getBoundingClientRect().height;
+      const _side = _wanted > _below && _above > _below ? _above : _below;
+      if (_side === _above) menu.classList.add("is-up");
+      const _list = $("chat-agent-select-list");
+      const _chrome = _wanted - (_list ? _list.getBoundingClientRect().height : 0);
+      menu.style.setProperty(
+        "--agent-list-max",
+        `${Math.max(140, Math.round(_side - _chrome))}px`,
+      );
       if (filter && !filter.hidden) filter.focus();
       _refreshAgents().then(() => {
         if (!menu.hidden) _renderAgentSelectMenu(filter ? filter.value : "");
@@ -3361,6 +3947,7 @@ function scrollToLatestMessage() {
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
+  window.agnesSessionStatus?.setCurrent(null);
   _syncSessionUrl(null);
   markActiveSidebar(null);
   _markConversationNotStarted();
@@ -3504,6 +4091,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
+  if (_switchingSession) _clearPendingAgent();   // a reconnect keeps the pick — see `_clearPendingAgent`
   // The earliest point this page knows WHICH conversation a message would go
   // to — and for a brand-new chat the only one, since the composer was focused
   // before the session existed.
@@ -3521,6 +4109,16 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   document.dispatchEvent(
     new CustomEvent("agnes:session-open", { detail: { chatId, switching: _switchingSession } })
   );
+  // Opening a conversation IS having seen it: name it as the one on screen (so
+  // the status module stops notifying about the very thing you are reading)
+  // and clear whatever finished/failed marker its row was carrying. Sits with
+  // the announcement above rather than up at the assignment, because it says
+  // the same thing to a different listener — "the conversation changed, and
+  // this is the one".
+  if (window.agnesSessionStatus) {
+    window.agnesSessionStatus.setCurrent(chatId);
+    window.agnesSessionStatus.markSeen(chatId);
+  }
   // Sidebar cache holds the title — look it up so the header reads
   // correctly the moment the session opens, before history hydrates.
   const meta = _sessionsCache.find(s => s.id === chatId);
@@ -5662,7 +6260,11 @@ const _TOOL_LABELS = {
   Edit: "Editing a file",
   Glob: "Listing files",
   Grep: "Searching files",
+  // Both names of the SDK's subagent-dispatch tool: `Task` is what the engine
+  // puts in the SDK's tool list, `Agent` what the model emits when it calls it
+  // (seen live on the kai-agent engine). The card headlines whichever arrives.
   Task: "Delegating to a subagent",
+  Agent: "Delegating to a subagent",
   WebSearch: "Searching the web",
   WebFetch: "Fetching a page",
   TodoWrite: "Planning steps",
@@ -7546,6 +8148,37 @@ function renderDataAppCredentials(directive) {
  *
  *  After whichever path runs, poll briefly for ``ws.readyState === 1``
  *  before resolving so callers can ``ws.send`` immediately. */
+/** Put `text` in the composer, size it, and leave the cursor at the end —
+ *  WITHOUT sending.
+ *
+ *  The one definition of "prefill", shared by the `/chat?q=…` deep link (the
+ *  detail pages' "Ask Agnes" links) and the starter cards. A GET must stay
+ *  side-effect free, which is why the deep link never auto-sent; a starter now
+ *  behaves the same way for a different reason — the reader gets to see and
+ *  edit the question before it costs a turn.
+ *
+ *  Cursor at the END, not selecting the text: the common edit is changing a
+ *  clause near the end ("last quarter" → "last month"), and a selection would
+ *  mean the first keystroke silently wipes the question.
+ */
+export function fillComposer(text, opts) {
+  const el = $("chat-input");
+  if (!el) return;
+  el.value = text;
+  autosizeComposer();
+  el.focus();
+  // `select` is the span of a starter's blank — "…in [period]" — so the next
+  // keystroke replaces the placeholder instead of appending to it. Everything
+  // else lands the caret at the end, which is where someone continuing a
+  // prefilled draft expects it.
+  const sel = opts && opts.select;
+  const from = sel ? sel[0] : el.value.length;
+  const to = sel ? sel[1] : el.value.length;
+  try {
+    el.setSelectionRange(from, to);
+  } catch (_) { /* a browser that dislikes setSelectionRange still gets focus */ }
+}
+
 /** Ask the server to build this conversation's sandbox before a message needs it.
  *
  *  On the engine-backed provider the wait before a first answer is mostly work
@@ -7583,12 +8216,78 @@ function prewarmSession(chatId) {
   });
 }
 
-async function ensureWsReady() {
-  if (ws && ws.readyState === 1) return;
-  if (currentChatId) {
+/** The empty session an agent swap abandons.
+ *
+ *  `swapAgent` was decided while `_sessionHasTurns` was still false, and
+ *  `submitUserMessage` flips that flag (for synchronous composer feedback)
+ *  before the socket is awaited — so by the time `newChat` runs,
+ *  `_releaseEmptyCurrentSession` reads "this conversation has turns" and keeps
+ *  a session that has none and never will. The abandoned row stayed live
+ *  against the per-user concurrency cap, and picking a third agent in a row
+ *  was refused (review on #2389). Same PROOF requirement as the general
+ *  helper: only a history fetch that came back empty lets a session be
+ *  archived — but the proof arrives as a PARAMETER, captured by the caller
+ *  together with the swap decision, because `_markConversationStarted`
+ *  resets `_sessionEmptyConfirmed` as well as setting `_sessionHasTurns`, and
+ *  reading the flag here always answered "unproven". */
+async function _releaseSwappedEmptySession(confirmedEmpty) {
+  if (!currentChatId || !confirmedEmpty) return;
+  const leaving = currentChatId;
+  try {
+    await api(`/api/chat/sessions/${leaving}/archived`, {
+      method: "PUT",
+      body: JSON.stringify({ archived: true }),
+    });
+  } catch (err) {
+    console.warn("chat: could not release the empty session the agent swap left", err);
+  }
+}
+
+async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
+  // A pick made on the landing beats an EMPTY session sitting under it.
+  //
+  // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
+  // "was this a landing when the reader hit send", and `submitUserMessage`
+  // calls `_markConversationStarted()` — which sets `_sessionHasTurns` — before
+  // it gets here, for synchronous visual feedback. Asking the question at this
+  // point therefore always answered "live thread, leave the binding alone", so
+  // the pick was silently dropped and the message ran under the session's old
+  // agent (review on #2389). Every other path in is a reconnect, which
+  // must never rebind, so `false` is the right default.
+  //
+  // This case is the common one, not the corner: "+ New chat" and the
+  // `/chat?agent=` deep link both create the session before the landing paints,
+  // so `currentChatId` is usually already set by the time the switcher is
+  // touched. Without this branch the `currentChatId` path below reused that
+  // session, and the first message went to the agent the reader had NOT picked
+  // — no error, no sign, just an answer from the wrong place.
+  //
+  // Only ever an empty session. Once a conversation has a turn the binding is
+  // a fact and a stale pick has no claim on it, and `chat_sessions.agent_id`
+  // is still written exactly once, at the INSERT.
+  //
+  // `newChat` tries to archive the one we leave, but `_releaseEmptyCurrentSession`
+  // now wants PROOF of emptiness (`_sessionEmptyConfirmed`) before it destroys
+  // anything — so a session whose history fetch failed is abandoned rather than
+  // archived. That is the right way round here: the cost is one stranded empty
+  // session against the cap, where the alternative is archiving a conversation
+  // that may have turns nobody managed to load.
+  if (swapAgent) {
+    if (ws) { ws.close(); ws = null; }
+    // Release the session we are leaving BEFORE creating its replacement —
+    // `newChat` would try, but its own helper reads `_sessionHasTurns`,
+    // which the caller has already set (see `_releaseSwappedEmptySession`).
+    await _releaseSwappedEmptySession(releaseLeaving);
+    await newChat(_pendingAgentSlug || undefined);
+  } else if (ws && ws.readyState === 1) {
+    return;
+  } else if (currentChatId) {
     await openSession(currentChatId);
   } else {
-    await newChat();
+    // The agent the empty state was showing when the reader hit send. This is
+    // the ONLY place a picked agent becomes a session — see the switcher's
+    // `choose` above for why it is not bound at pick time.
+    await newChat(_pendingAgentSlug || undefined);
   }
   for (let i = 0; i < 60; i++) {
     if (ws && ws.readyState === 1) return;
@@ -7630,6 +8329,20 @@ async function submitUserMessage(text, { echo = true } = {}) {
   //    capability cards for the ~5 s it takes the runner to boot, then
   //    everything flips at once — feels like the page is frozen.
   hideCapabilities();
+  // WHICH AGENT THIS MESSAGE GOES TO, decided BEFORE the next line says the
+  // conversation has started. `_markConversationStarted` sets
+  // `_sessionHasTurns`, and that flag is the whole of "is this still a
+  // landing" — so asking after it always answers no, and a pick the reader
+  // made on the landing was dropped, the message running under whatever agent
+  // the eagerly-created session already had. Order is the bug; capturing here
+  // is the fix.
+  const swapAgent = !!currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
+  // …and the PROOF that the session a swap abandons is safe to archive,
+  // captured here for the same reason: `_markConversationStarted` resets
+  // `_sessionEmptyConfirmed` along with setting `_sessionHasTurns`, so the
+  // release helper reading the flag later always found it unproven and the
+  // abandoned session stayed live against the concurrency cap.
+  const releaseLeaving = swapAgent && _sessionEmptyConfirmed;
   // The conversation is now under way, so the agent is settled for good: a
   // session's scope/memory/model/budget are fixed at creation and cannot be
   // re-pointed mid-thread. Marking it here rather than at session creation is
@@ -7661,7 +8374,7 @@ async function submitUserMessage(text, { echo = true } = {}) {
   //    undo step 1.
   try {
     _resetWsReconnect();
-    await ensureWsReady();
+    await ensureWsReady(swapAgent, releaseLeaving);
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
@@ -7670,12 +8383,23 @@ async function submitUserMessage(text, { echo = true } = {}) {
     // mid-send. The session is new; the conversation is not.
     _markConversationStarted();
   } catch (err) {
-    // An expired login is not a broken chat — it gets its own sentence and a
-    // way out. The composer restore below still runs either way: the turn
-    // never started, so the text belongs to the reader whichever it was.
-    if (!handleExpiredSession(err)) {
-      setStatus(`Could not start chat: ${err.message}`, "error");
-    }
+    // An expired or refused login is not a broken chat, and it is the one
+    // failure here whose answer is not "try again": 401 shows its own sentence
+    // and redirects to sign-in, 403 says the reader has no chat access at all.
+    // Both own the status pill legitimately, so this stays.
+    const authFailed = handleExpiredSession(err);
+    // For every OTHER failure, no status pill. It is the thread's error
+    // surface — a pill at the top-right of the chat area — and this catch
+    // always hands the reader back to the EMPTY STATE (the calls below), where
+    // that corner is ~700px from the composer they just used. The pill and the
+    // inline failure fired together for one failure, in two different wordings,
+    // both quoting a raw HTTP status at a business reader. The inline one is
+    // the one that gets read, and it is the one that carries the retry.
+    //
+    // The detail is not lost: `err` is still logged, and a reader who needs it
+    // has the console. What the screen owes them is what happened and how to
+    // try again.
+    console.warn("chat: could not start a conversation", err);
     showCapabilities();
     // Step 1 cleared the composer optimistically, but no turn ever started:
     // give the text back rather than destroying what they typed. A chat
@@ -7693,6 +8417,25 @@ async function submitUserMessage(text, { echo = true } = {}) {
     // back with the dashboard. Otherwise a chat backend that is down strands
     // the reader in thread chrome for a conversation that never began.
     _markConversationNotStarted();
+    // …and say so where the reader is actually looking. On the landing the
+    // status bar is a pill in the far top-right corner of the surface, ~700px
+    // from the suggestion they just pressed and the composer they just used,
+    // so on its own it reads as nothing having happened at all. The retry
+    // re-runs this same submit with the same text.
+    //
+    // LAST, deliberately: `_markConversationNotStarted` repaints the hero,
+    // which repaints the suggestion row, which clears any failure showing
+    // under it — so a failure raised before that line is wiped by it.
+    //
+    // Not on the auth paths: 401 is already navigating to sign-in, and 403
+    // means the reader cannot chat at all — a retry under the row is an
+    // invitation to press the same wall twice.
+    if (!authFailed) {
+      showSuggestionFailure(
+        "Agnes couldn't be reached just now. Your question is back in the box.",
+        () => submitUserMessage(text),
+      );
+    }
     return;
   }
   // 3. Now ``#chat-messages`` is stable — render the user bubble and
@@ -7914,6 +8657,10 @@ async function startNewChatFromGesture() {
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
     currentChatId = null;
+    window.agnesSessionStatus?.setCurrent(null);
+    // "New chat" is an explicit ask for the default agent, so a pick from the
+    // previous landing must not survive the failed create either.
+    _clearPendingAgent();
     _syncSessionUrl(null);
     markActiveSidebar(null);
     $("chat-messages").innerHTML = "";
@@ -10312,6 +11059,11 @@ const ChatAttachments = (() => {
   wireSuggestionButtons();
   wireCopyTranscript();
   autosizeComposer();
+  // How a browser notification gets back into the conversation it is about.
+  // chat.js is a module, so nothing it defines is reachable from a classic
+  // script — js/chat_session_status.js falls back to a /chat?session= navigation
+  // when this is absent, which is what happens on every page but this one.
+  window.agnesOpenSession = (id) => openSession(id);
   // The agent selector + the "who you are talking to" identity. Not awaited: the
   // fetch behind it must never delay the composer becoming usable, and every
   // failure path leaves the plain chat exactly as it is. Called BEFORE the
@@ -10336,8 +11088,17 @@ const ChatAttachments = (() => {
   // starters ("Compare revenue trends", …) would every one of them fail.
   initChatDashboard({
     submitPrompt: submitUserMessage,
+    fillComposer,
     openSession,
     capabilities: readCapabilitySnapshot(),
+    // The plain chat's own questions, embedded with the page. Without this
+    // the first paint is the fallback set and the row visibly re-lays out
+    // once the agent list lands.
+    starters: (_reachFor("__default__") || {}).starters,
+    // …and WHICH empty it is, when there are none. The row has to be able to
+    // tell "nobody has authored a question for this data" from the five other
+    // empties, and that is decided server-side.
+    state: (_reachFor("__default__") || {}).state,
   });
   // Pre-seeded question (/chat?q=… — the detail pages' "Ask Agnes" links):
   // prefill the composer and focus, but never auto-send — a GET must stay
@@ -10345,9 +11106,7 @@ const ChatAttachments = (() => {
   const _seededQ = new URLSearchParams(window.location.search).get("q");
   const _composer = $("chat-input");
   if (_seededQ && _composer && !_composer.value) {
-    _composer.value = _seededQ;
-    autosizeComposer();
-    _composer.focus();
+    fillComposer(_seededQ);
   } else if (_composer && $("rdb-actions")) {
     // Dashboard empty state — the Agnes input is the page's main affordance.
     _composer.focus();

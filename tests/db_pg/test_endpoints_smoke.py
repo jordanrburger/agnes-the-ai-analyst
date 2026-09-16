@@ -3618,6 +3618,13 @@ KNOWN_UNTESTED = {
     # tests/db_pg/test_chat_feedback_pg.py (upsert, audit, log, span event).
     "POST /api/chat/sessions/{chat_id}/feedback",
     "POST /api/chat/sessions/{chat_id}/ticket",
+    # Ticket for the caller's OWN per-user session status stream — same
+    # one-shot, coordination-backed ticket mechanism as the session ticket
+    # above, no repo of its own. Covered end to end (201 shape, one-shot
+    # consume, restricted-principal 403, the WS it opens) in
+    # tests/test_chat_session_status.py, audit row in
+    # tests/test_audit_gap_messaging.py.
+    "POST /api/chat/status/ticket",
     "POST /api/chat/{session_id}/fork",
     "POST /api/chat/{session_id}/invite",
     "POST /api/chat/{session_id}/join-ticket",
@@ -4702,8 +4709,8 @@ class TestSemanticLayerSmoke:
 class TestSessionAnalysisSmoke:
     """Session-facet analysis (design 2026-09-14) — PG-only surface.
 
-    ``session_facets`` is Postgres-only under the A3 ratchet, so the three
-    API routes must answer a typed ``501 requires_postgres_backend`` on a
+    ``session_facets`` is Postgres-only under the A3 ratchet, so the API
+    routes must answer a typed ``501 requires_postgres_backend`` on a
     DuckDB app-state instance rather than a raw 500. The page route is
     template-only and renders on both backends — it fetches its data
     client-side, so a DuckDB instance gets the page plus a failing fetch,
@@ -4716,6 +4723,8 @@ class TestSessionAnalysisSmoke:
         "POST /api/admin/session-analysis/backfill/estimate",
         "GET /api/admin/session-analysis/status",
         "POST /api/admin/session-analysis/run",
+        "GET /api/admin/session-analysis/audit",
+        "GET /api/admin/session-analysis/tools",
         "GET /admin/session-analysis",
     }
 
@@ -4741,6 +4750,32 @@ class TestSessionAnalysisSmoke:
     def test_facets_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both
         r = env["client"].get("/api/admin/session-analysis/facets", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["rows"] == []
+
+    def test_audit_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/audit", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # Nothing analysed yet is a state, not an error: every count is zero
+        # and the threshold still travels, so the page can render the cards
+        # rather than an empty region.
+        assert body["total"] == 0
+        assert body["low_confidence"] == 0
+        assert body["low_confidence_below"] > 0
+
+    def test_tools_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/tools", headers=self._headers(env))
         if env["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"

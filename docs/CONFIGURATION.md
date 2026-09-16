@@ -159,6 +159,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Experience preset — retired as a choice (Wave 0, 2026-08): `redesign` is the only valid value and the default; the old `classic` value (or any other unrecognised string) falls back to `redesign`, with a one-time startup warning naming the ignored setting. Historically flipped the DEFAULTS of `instance.theme` and `features.stack_auto_membership`; per-knob settings still win | `AGNES_INSTANCE_EXPERIENCE` | `instance.experience` | `redesign` | `get_experience()` |
 | UI theme/palette (`blue`/`navy`/`dark`/`auto`/`paper`) — still a live, independent axis; an explicit choice always wins | `AGNES_INSTANCE_THEME` | `instance.theme` | `paper` (explicit `blue`/`navy`/`dark`/`auto` still wins) | `get_instance_theme()` |
 | Chrome layout — retired (Wave 0, 2026-08): the rail chrome (fixed left sidebar) is the only chrome; `topnav` no longer exists. A configured value is tolerated but inert — ignored with a one-time startup warning | `AGNES_UI_LAYOUT` (ignored) | `instance.ui_layout` (ignored) | `rail` (always) | `get_ui_layout()` |
+| Nav-chrome variant (`rail`/`topbar`) — a separate, live axis from the retired `ui_layout` above; setting this never reopens `ui_layout`. An unrecognised value falls back to the default | `AGNES_NAV_STYLE` | `instance.nav_style` | `rail` | `get_nav_style()` |
 | Stack membership mode (auto-membership vs. the classic subscribe model); an explicit `false` still wins over the default | `AGNES_STACK_AUTO_MEMBERSHIP` | `features.stack_auto_membership` | `true` (explicit `false` still wins) | `get_stack_auto_membership()` |
 | Analyst workspace folder name (`~/<name>`) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
 | The one word an analyst types to open that workspace — what `agnes init` installs as a launcher and what the install guide tells them to type. Derived, not configurable: the folder name stripped to lowercase alphanumerics, plus an `ai` suffix when the word would shadow a shell built-in or the `agnes`/`claude` binaries. Shared with the CLI via `src/launcher_word.py` | — (derived) | — (derived) | derived from the workspace folder name | `get_workspace_launcher_word()` |
@@ -356,6 +357,7 @@ instance:
   favicon: "img/my-icon.png"     # Favicon href — static path, data: URI, or absolute URL (get_instance_favicon)
   theme: "blue"                  # UI palette (get_instance_theme); default is "paper" since Wave 0 (2026-08); "blue" opts out explicitly
   # ui_layout is retired (Wave 0, 2026-08) — rail is the only chrome; a configured value is ignored
+  nav_style: "topbar"            # Nav-chrome variant (get_nav_style); default "rail"; independent of ui_layout above
   home_route: "/home"            # Landing after auth (get_home_route)
 ```
 
@@ -521,7 +523,7 @@ values. Never commit `.env`.
 | `DOMAIN_ALIAS` | Legacy hostname to keep answering during a domain migration (see [`docs/DEPLOYMENT.md`](DEPLOYMENT.md) → *Migrating to a new domain*). Read by both Caddy (the alias site block: notice page + 308 catch-all + a proxied MCP surface) and the app, which makes the MCP protected-resource metadata and 401 challenge alias-aware for this one hostname — `resource` follows it, the issuer stays canonical. Exactly one hostname, no list (Caddyfile env substitution is token-level). Blank or unset retires it. |
 | `AGNES_BASE_URL` | Operator-pinned public origin (see below). Wins over `SERVER_URL`. |
 | `SERVER_URL` | Deployment's public URL (see below). |
-| `AGNES_INTERNAL_URL` | Data-rails-only server URL for the chat sandbox + workspace seed (see below). |
+| `AGNES_INTERNAL_URL` | Data-rails-only server URL for the chat sandbox + workspace seed (see below). Wins over `SERVER_URL` when `chat.provider` is `docker`. |
 
 ### Public origin & data-rails URLs
 
@@ -532,10 +534,20 @@ Three URL variables with distinct jobs:
   discovery metadata, connector/Cowork bundles, and external links. When both
   are unset, the origin is derived per-request from the incoming host
   (proxy-aware), so most TLS-proxied deployments don't need either.
-- **`SERVER_URL`**, then **`AGNES_INTERNAL_URL`** — the *data rails* chain
-  (`agnes_server_url()` in `app/chat/manager.py`): the URL the cloud-chat
-  sandbox (`AGNES_SERVER` for the agnes CLI) and the seeded analyst workspace
-  use to reach the server. Falls back to loopback for local dev.
+- the *data rails* chain (`sandbox_rails_url()` in `app/chat/config.py`,
+  exposed as `agnes_server_url()` in `app/chat/manager.py`): the URL the
+  cloud-chat sandbox (`AGNES_SERVER` for the agnes CLI) and the seeded analyst
+  workspace use to reach the server. Falls back to loopback for local dev. The
+  order depends on `chat.provider`, because the two sandbox topologies want
+  opposite answers:
+  - **`docker`** — **`AGNES_INTERNAL_URL`**, then **`SERVER_URL`**. The
+    sandbox is a container on this host whose only network (under the default
+    `chat.docker_egress_mode: none`) is an `internal` bridge with no route off
+    the host and no external DNS, so the container-reachable address wins and
+    a domain instance does not have to give up its public origin to fix chat.
+  - **anything else** (the embedded `kai-agent` engine) — **`SERVER_URL`**,
+    then **`AGNES_INTERNAL_URL`**. That sandbox is a remote microVM egressing
+    from the public internet; a compose service name does not resolve there.
 
 > **Plain-HTTP deployments** (`tls_mode=none`, no TLS proxy): an `http://`
 > non-localhost URL cannot serve as an MCP OAuth issuer (RFC 8414 requires
@@ -543,7 +555,9 @@ Three URL variables with distinct jobs:
 > streamable MCP connector at `/api/mcp/http` — the app boots and logs a loud
 > ERROR, everything else keeps working. To get cloud-chat data rails without
 > touching the public origin (and without the ERROR), set `AGNES_INTERNAL_URL`
-> instead — it feeds *only* the rails chain, never OAuth metadata.
+> instead — it feeds *only* the rails chain, never OAuth metadata. On
+> `chat.provider: docker` you do not even need to unset `SERVER_URL`:
+> `AGNES_INTERNAL_URL` takes precedence there.
 
 ---
 

@@ -77,8 +77,14 @@ class DataAppsRepository:
 
     @staticmethod
     def effective_description(row: Dict[str, Any]) -> str:
-        """Admin override wins over the synced description (linked apps)."""
-        return row.get("description_override") or row.get("description") or ""
+        """The description a reader sees — see
+        ``src/data_apps/description.py`` for the rule (an empty override is a
+        deliberate clear, ``None`` means no override). Kept as a staticmethod
+        on both repositories so existing callers are unaffected; the rule has
+        one definition."""
+        from src.data_apps.description import effective_description
+
+        return effective_description(row)
 
     def create(
         self,
@@ -250,22 +256,33 @@ class DataAppsRepository:
         slug: str,
         name: str,
         external_url: str,
-        source_ref: str,
+        source_ref: Optional[str],
         description: str = "",
         owner_user_id: str = "system",
+        managed: bool = True,
     ) -> str:
         """Insert a ``repo_mode='linked'`` row (no git repo / runtime).
 
-        ``managed=TRUE`` marks it sync-owned; ``state='linked'`` is fixed (linked
-        apps have no deploy lifecycle). Returns the generated ``app_<uuid12>`` id.
+        ``state='linked'`` is fixed (linked apps have no deploy lifecycle).
+        Returns the generated ``app_<uuid12>`` id.
+
+        ``managed`` says who owns the row's CONTENT. ``True`` (the ingest
+        reconciler's rows) means a sync refreshes name/description/url and may
+        retire the row when its upstream app disappears. ``False`` (an
+        operator's own ``POST /api/data-apps`` link, #2345) means nobody but
+        the owner/Admin ever writes it — ``soft_delete_missing_linked`` skips
+        it, so a sweep for some connection can never hide an app no sync
+        created. Such a row carries ``source_ref=None``: it has no ingest
+        provenance, and NULL (rather than ``''``) keeps ``get_by_source_ref``
+        from matching an arbitrary operator row once two of them exist.
         """
         app_id = "app_" + uuid4().hex[:12]
         self.conn.execute(
             "INSERT INTO data_apps"
             "(id, slug, name, description, owner_user_id, repo_mode, state, managed,"
             " external_url, source_ref) "
-            "VALUES (?, ?, ?, ?, ?, 'linked', 'linked', TRUE, ?, ?)",
-            [app_id, slug, name, description, owner_user_id, external_url, source_ref],
+            "VALUES (?, ?, ?, ?, ?, 'linked', 'linked', ?, ?, ?)",
+            [app_id, slug, name, description, owner_user_id, managed, external_url, source_ref],
         )
         return app_id
 
@@ -329,9 +346,13 @@ class DataAppsRepository:
         """Hide active linked rows for one connection whose ``source_ref`` is not
         in ``keep_source_refs`` (i.e. the app disappeared upstream). Scoped by
         ``source_ref_prefix`` so one connection's reconcile never touches
-        another's rows. Returns the number hidden."""
+        another's rows, and by ``managed`` so it never touches a row an
+        operator linked by hand (#2345) — that row has no upstream to
+        disappear, and nothing but its owner/Admin may retire it. Returns the
+        number hidden."""
         active = self.conn.execute(
-            "SELECT source_ref FROM data_apps WHERE repo_mode = 'linked' AND state = 'linked' AND source_ref LIKE ?",
+            "SELECT source_ref FROM data_apps WHERE repo_mode = 'linked' AND state = 'linked' "
+            "AND managed = TRUE AND source_ref LIKE ?",
             [source_ref_prefix + "%"],
         ).fetchall()
         keep = set(keep_source_refs)
@@ -344,7 +365,7 @@ class DataAppsRepository:
             placeholders = ",".join("?" for _ in to_hide)
             self.conn.execute(
                 f"UPDATE data_apps SET state = 'linked_hidden', updated_at = now() "
-                f"WHERE source_ref IN ({placeholders})",
+                f"WHERE managed = TRUE AND source_ref IN ({placeholders})",
                 to_hide,
             )
         return len(to_hide)

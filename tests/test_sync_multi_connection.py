@@ -156,6 +156,12 @@ def test_connection_id_token_used_when_present(system_db, stub_bq, tmp_path, mon
         "token_env": "PROJECT_B_TOKEN",
     }
     monkeypatch.setenv("PROJECT_B_TOKEN", "project-b-secret-token")
+    # A row's `token_env` is admin-writable and its value leaves the process as
+    # the Storage token against the row's own stack_url, so `_resolve_keboola_
+    # credentials` reads it only for an allowlisted name (#2514) — the same
+    # use-time check `/test` and `/tables` already apply. A deployment-specific
+    # name like this one is exactly what the operator override is for.
+    monkeypatch.setenv("AGNES_CONFIG_SECRET_ENVS", "PROJECT_B_TOKEN")
 
     mock_sc_repo = MagicMock()
     mock_sc_repo.get.return_value = mock_conn_record

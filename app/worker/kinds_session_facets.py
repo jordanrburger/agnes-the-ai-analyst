@@ -467,7 +467,9 @@ def run_session_facets(payload: dict) -> dict:
     # `contextvars.copy_context()` is deliberate: one Context object cannot be
     # entered by several threads at once (`RuntimeError: cannot enter context:
     # ... is already entered`), and the pool runs `max_concurrent` of them.
-    parent_labels = {f.name: getattr(current_llm_context(), f.name) for f in fields(current_llm_context())}
+    parent_labels = {
+        f.name: getattr(current_llm_context(), f.name) for f in fields(current_llm_context())
+    }
 
     def _one_in_context(record):
         with llm_context(**parent_labels):

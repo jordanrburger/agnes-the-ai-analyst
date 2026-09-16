@@ -476,6 +476,9 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
     ),
+    "chat.status.ticket": AuditEvent(
+        "chat.status.ticket", "mutation", "A WebSocket ticket was issued for a user's own session status stream."
+    ),
     "chat.user_message": AuditEvent(
         "chat.user_message", "read", "A user message reached the chat manager's delivery ingress."
     ),
@@ -1136,6 +1139,12 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.kpis", "read", "An admin viewed the adoption dashboard's global KPI summary."
     ),
     "adoption.user_kpis": AuditEvent("adoption.user_kpis", "read", "An admin viewed one user's adoption KPI summary."),
+    "session_analysis.facets_browse": AuditEvent(
+        "session_analysis.facets_browse",
+        "read",
+        "An admin read the per-conversation session-analysis drill-through "
+        "(cross-user conversation summaries and verdicts).",
+    ),
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
     ),

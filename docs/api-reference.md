@@ -1341,6 +1341,22 @@ plus the management surface that page's strip drives. Postgres-only: on a
 DuckDB app-state instance these answer a typed `501
 requires_postgres_backend`.
 
+`audit` runs the Stage-1 quality checks — the share of verdicts the model
+was unsure of, the share that contradict the sentiment the same extraction
+produced, the share the category vocabulary could not place (both the
+catch-all `other` and the rows carrying no category at all — `task_category`
+is nullable, and either way the taxonomy failed to place the conversation),
+and the share
+resting on the model's unaided opinion rather than user feedback or a
+recorded error. It answers whether the aggregates are worth reading, which
+is a different question from what they say. `tools` sums tool usage across
+analysed conversations.
+
+Each row `facets` returns carries a `flags` list naming the audit checks it
+trips, evaluated by the same conditions `audit` counts with — so a caller
+never has to re-derive them and cannot disagree with the counts. `flag`
+narrows a request to one check, or `any` for the union.
+
 `status` reports whether the feature is on, which model actually resolved
 (a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,
 the cadence, and the current row count. `run` processes one batch now
@@ -1352,6 +1368,8 @@ conversation processed.
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
 - /api/admin/session-analysis/status
+- /api/admin/session-analysis/audit
+- /api/admin/session-analysis/tools
 - /api/admin/session-analysis/backfill/estimate
 - /api/admin/session-analysis/run
 
@@ -3427,6 +3445,8 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/sessions/{chat_id}/title
 - /api/chat/skills
+- /api/chat/status/ticket — `POST`, mints the one-shot ticket for the per-user
+  session status WebSocket (`WS /api/chat/status/stream`, see `docs/architecture.md`)
 - /api/chat/uploads
 - /api/chat/{session_id}/fork
 - /api/chat/{session_id}/invite
@@ -3939,16 +3959,65 @@ message is `Requires the Postgres app-state backend…`. MCP:
 `data_app_set_data_identity(slug, data_identity)`.
 
 **Linked (externally-hosted) apps (v108):** a `repo_mode='linked'` row points at
-an app running elsewhere (e.g. a Keboola-platform data app ingested via an MCP
-source) via an `external_url`, with no git repo/runtime — Agnes only catalogs +
-grants + links it. `GET /api/data-apps?kind=hosted|linked` filters the list;
-each entry carries `kind` + `effective_description` (an admin `description`
-override wins over the synced one). `PATCH /api/data-apps/{slug}` sets that
-override on a managed (linked) app (owner/Admin only; `409 not_managed` for a
-hosted app). Triple-surface: `agnes app list --linked` / `agnes app
-set-description` + MCP `data_app_set_description` and the `kind` arg on
-`data_apps_list`. Soft-deleted linked rows (upstream app gone) 404 on every
-by-slug surface but keep their grants for a lossless re-link.
+an app running elsewhere via an `external_url`, with no git repo/runtime —
+Agnes only catalogs + grants + links it. `GET /api/data-apps?kind=hosted|linked`
+filters the list; each entry carries `kind` + `effective_description` (an admin
+`description` override wins over the synced one). `PATCH /api/data-apps/{slug}`
+sets the description on a linked or a hosted app (owner/Admin only). Triple-
+surface: `agnes app list --linked` / `agnes app set-description` + MCP
+`data_app_set_description` and the `kind` arg on `data_apps_list`.
+Soft-deleted linked rows (upstream app gone) 404 on every by-slug surface but
+keep their grants for a lossless re-link.
+
+Linked rows come from two places, and which one a row came from is the
+`managed` flag:
+
+1. **Operator-created** (`managed=false`, no `source_ref`) — `POST
+   /api/data-apps` with `repo_mode='linked'` and an `external_url`:
+
+   ```http
+   POST /api/data-apps
+   {"slug": "legacy-bi", "name": "Legacy BI", "repo_mode": "linked",
+    "external_url": "https://bi.example.com/", "description": "..."}
+   → 201 {"id": "app_…", "slug": "legacy-bi", "kind": "linked",
+          "url": "https://bi.example.com/"}
+   ```
+
+   This is the path for anything that does not speak MCP — a static site, a
+   dashboard, a BI report, a legacy internal tool. `external_url` is required
+   (`400 external_url_required`) and must be an absolute `http(s)` URL with a
+   host (`400 invalid_external_url`) since it is rendered as a link; every
+   hosted-runtime field is refused by name (`400 linked_app_has_no_runtime`
+   for `repo_url`, `repo_branch`, `idle_timeout_s`, `sleep_mode`) — refused if
+   *supplied at all*, its own default included, since stating `repo_branch`
+   on a linked create is exactly the wrong belief the refusal corrects. On a
+   hosted create a non-empty `external_url` is
+   `400 external_url_requires_linked`.
+   The row has no repo, container, service token, git credential or idle
+   reaping — the hosted-only routes answer `400 linked_app_not_hosted` — and
+   **no sync ever touches it**: the ingest reconciler's retire sweep is scoped
+   to `managed=true`, so an operator's link cannot be soft-deleted by someone
+   else's connection going away. `PATCH` and `DELETE` work as for any app the
+   caller owns (`DELETE` is registry-only). It counts against the caller's
+   `max_apps_per_user` quota like any other app row. Triple-surface: `agnes app
+   link <slug> <name> --url <url>` + MCP `data_app_link`.
+
+2. **Ingested** (`managed=true`, `source_ref="<mcp-source-id>:<external-app-id>"`)
+   — projected from an MCP source, e.g. a Keboola-platform data app. The
+   trigger is not "a source exists and handshakes": the source must have an
+   enabled tool registered with `mode='materialize'` and that tool must be
+   *explicitly designated as the app lister*, and the projection runs from
+   what that run actually wrote. Concretely,
+   `POST /api/admin/mcp/sources/{id}/materialize` with
+   `{"tool_id": "<tool>", "lister": true}` — the `/admin/linked-apps` wizard's
+   path — projects the table that tool materialized; a full-source materialize
+   (no `tool_id`) projects only a table literally named `keboola_data_apps`. A
+   per-tool "Materialize now" without `lister: true` never projects, and
+   `agnes admin mcp source test` passing says nothing about eligibility. `no
+   materialize tools to run` means the source has no enabled `mode='materialize'`
+   tool at all (or the targeted `tool_id` is not one), so there is nothing to
+   project from yet. These rows are refreshed (and retired) by the sync; the
+   admin `description` override is the one field it will not clobber.
 
 - /api/data-apps
 - /api/data-apps/compact-tables

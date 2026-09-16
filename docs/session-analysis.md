@@ -18,7 +18,10 @@ before anything else happens:
 
 - **`chat`** — conversations recorded in Postgres `chat_sessions` /
   `chat_messages`, covering every chat-shaped surface (web chat, Slack,
-  Telegram, the agent API). Walked incrementally by the `session-facets`
+  Telegram, the agent API) — minus sessions owned by a seeded system
+  identity (the semantic drafter's headless auto-draft turns), which
+  `list_completed_between` excludes in SQL so no LLM call is ever spent on
+  Agnes talking to itself. Walked incrementally by the `session-facets`
   worker job (`app/worker/kinds_session_facets.py`), which pages through
   `src.conversation_export.iter_conversations` — the same assembly the
   conversation-export push sink uses — resuming from a durable watermark in

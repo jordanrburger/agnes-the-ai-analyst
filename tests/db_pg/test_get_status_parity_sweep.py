@@ -65,6 +65,14 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
     ),
+    "GET /api/admin/session-analysis/audit": (
+        "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
+    "GET /api/admin/session-analysis/tools": (
+        "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
     "GET /api/admin/session-analysis/facets": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"

@@ -86,6 +86,44 @@ def test_build_profile_appends_data_access_rails():
     assert "agnes skills show agnes-data-querying" in md
 
 
+def test_build_profile_appends_writing_locale_rails(monkeypatch):
+    """#2499: nothing else a persona carries pins a spelling convention, so
+    nothing stopped the model reaching for its own default — sometimes
+    British ("artefact", "organise", "colour") — in a reply or a generated
+    document that leaves the building in the reader's own client's hands."""
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    row = _agent_row(system_prompt="You write poems.")
+    md = agent_profile.build_profile(row).claude_md
+    assert agent_profile.WRITING_LOCALE_RAILS in md
+    assert "## Spelling convention" in md
+    assert "American English" in agent_profile.WRITING_LOCALE_RAILS
+    # Additive, never a replacement, and immediately after the data floor —
+    # nothing between the persona and the convention it must write in.
+    assert agent_profile.DATA_ACCESS_RAILS in md
+    assert md.index(agent_profile.DATA_ACCESS_RAILS) < md.index(agent_profile.WRITING_LOCALE_RAILS)
+
+
+def test_writing_locale_rails_are_not_feature_gated(monkeypatch):
+    """Unlike the facts rails, a spelling convention is not a switch: there
+    is no instance where writing in the model's own default rather than the
+    product's is the honest answer."""
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
+    row = _agent_row(system_prompt="You write poems.")
+    assert agent_profile.WRITING_LOCALE_RAILS in agent_profile.build_profile(row).claude_md
+
+
+def test_workspace_prompt_also_settles_the_spelling_convention():
+    """The default-agent carrier of the same instruction — a persona
+    REPLACES `config/claude_md_template.txt` wholesale, so both must say
+    it or the surface a user is more likely to hit (the default agent)
+    misses it."""
+    from pathlib import Path
+
+    template = Path("config/claude_md_template.txt").read_text(encoding="utf-8")
+    assert "Write American English" in template
+    assert "organize" in template and "artifact" in template
+
+
 def test_build_profile_rails_are_not_added_without_a_persona():
     """No persona -> no materialized CLAUDE.md at all; the workspace rails
     stay symlinked in. The floor must not resurrect a profile here."""

@@ -364,7 +364,7 @@ def test_the_coach_mark_comes_down_on_submit_not_on_a_ready_socket():
     chat = Path("app/web/static/js/chat.js").read_text(encoding="utf-8")
     submit = chat.split("async function submitUserMessage(", 1)[1]
     call = submit.index("onboardingNoteComposerSubmitted()")
-    assert call < submit.index("await ensureWsReady()")
+    assert call < submit.index("await ensureWsReady(")
     assert call < submit.index("onboardingOnUserMessage")
 
 
