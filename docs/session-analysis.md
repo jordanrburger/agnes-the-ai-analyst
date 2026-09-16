@@ -22,7 +22,13 @@ before anything else happens:
   worker job (`app/worker/kinds_session_facets.py`), which pages through
   `src.conversation_export.iter_conversations` — the same assembly the
   conversation-export push sink uses — resuming from a durable watermark in
-  `export_watermarks` under the sink name `session_facets`.
+  `export_watermarks` under the sink name **`session_facets:v{PROMPT_VERSION}`**
+  (today `session_facets:v1`), not a bare `session_facets`. The version
+  suffix is deliberate: a `PROMPT_VERSION` bump must re-walk the corpus from
+  the beginning, and it gets a fresh watermark row rather than rewinding the
+  old one — so a rollback resumes where that generation left off instead of
+  re-paying for the whole backlog. Inspect or reset the row for the version
+  you are actually running.
 - **`analyst`** — Claude Code session JSONL uploaded from analyst laptops
   (`agnes push`). Walked by `FacetsProcessor`
   (`services/session_processors/facets.py`), a `SessionProcessor` on the

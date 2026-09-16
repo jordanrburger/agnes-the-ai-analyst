@@ -457,14 +457,21 @@ def run_session_facets(payload: dict) -> dict:
         # that were already done. Narrow, not airtight — a conditional UPDATE
         # in the repository would close the remaining window, but that repo is
         # shared with the push sink and is not this change's to redefine.
+        # Compare the WHOLE keyset position, never just its timestamp. The
+        # walk is ordered `(last_message_at, id)` ascending, so two pages can
+        # end at the same timestamp with different ids: a timestamp-only test
+        # accepts (10:00, "a") over a stored (10:00, "z") and rewinds the
+        # cursor across everything between them. `export_watermarks_repo.get`
+        # says the same thing from the other side — "a bare timestamp is not
+        # a safe resume point on its own".
         current = watermarks.get(WATERMARK_NAME)
-        if current is None or last_key[0] >= current[0]:
+        if current is None or last_key >= tuple(current):
             watermarks.set(WATERMARK_NAME, last_key[0], last_key[1])
         else:
             logger.info(
                 "session-facets: watermark already at %s, not rewinding to %s",
-                current[0],
-                last_key[0],
+                current,
+                last_key,
             )
 
     return {

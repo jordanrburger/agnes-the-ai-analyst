@@ -597,3 +597,51 @@ def test_the_watermark_name_is_scoped_to_the_prompt_version():
     from src.session_analysis.record import PROMPT_VERSION
 
     assert mod.WATERMARK_NAME == f"session_facets:v{PROMPT_VERSION}"
+
+
+def test_an_equal_timestamp_with_a_lower_id_does_not_rewind_the_watermark(monkeypatch):
+    """The keyset is `(last_message_at, id)`, and the guard must compare BOTH.
+
+    `list_completed_between` orders `last_message_at ASC, id ASC`, so two
+    pages can end at the same timestamp with different ids. A guard that
+    tested only the timestamp accepted `(10:00, "a")` over a stored
+    `(10:00, "z")` — rewinding the cursor across every row between them, which
+    later ticks then re-walk and re-charge for any that fail.
+
+    `export_watermarks_repo.get` states the same rule from the other side: "a
+    bare timestamp is not a safe resume point on its own".
+    """
+    from datetime import datetime
+
+    import app.worker.kinds_session_facets as mod
+
+    _facets, marks = _enable(monkeypatch, mod)
+
+    same_ts = datetime.fromisoformat("2026-09-01T11:00:00+00:00")
+    # Stored cursor is at the HIGH id for that timestamp.
+    marks.value = (same_ts, "zzz")
+    # This page ends at the SAME timestamp but a LOWER id.
+    conv = _convs(1)[0]
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [(conv, (same_ts, "aaa"))])
+
+    run_session_facets({})
+    assert marks.value == (same_ts, "zzz"), "a lower id at an equal timestamp rewound the watermark"
+
+
+def test_an_equal_timestamp_with_a_higher_id_still_advances(monkeypatch):
+    """The mirror of the test above: the guard must not become so strict that
+    it refuses genuine forward progress within one timestamp. A busy instance
+    can legitimately close several conversations in the same second."""
+    from datetime import datetime
+
+    import app.worker.kinds_session_facets as mod
+
+    _facets, marks = _enable(monkeypatch, mod)
+
+    same_ts = datetime.fromisoformat("2026-09-01T11:00:00+00:00")
+    marks.value = (same_ts, "aaa")
+    conv = _convs(1)[0]
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [(conv, (same_ts, "zzz"))])
+
+    run_session_facets({})
+    assert marks.value == (same_ts, "zzz"), "forward progress within one timestamp was refused"

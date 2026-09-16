@@ -44,6 +44,14 @@
 
 ### Fixed
 
+- **Two overlapping chat passes can no longer rewind the facet watermark.**
+  The cursor is a keyset position `(last_message_at, id)`, but the
+  monotonic guard compared only the timestamp, so a slower pass ending at
+  the same second with a lower id overwrote a later cursor — and every row
+  between the two was re-walked (and any failing extraction re-charged) on
+  later ticks. It now compares the whole position, matching the order the
+  walk itself uses.
+
 - **A slower extraction of an older conversation state can no longer
   overwrite a newer one.** Two facet jobs can be in flight over one corpus —
   the queue dedupes a pending key, not a running one — and each reads and
