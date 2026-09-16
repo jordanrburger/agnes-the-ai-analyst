@@ -672,12 +672,12 @@ async def accept_next_action(
     if body.source == "model":
         offered: list[tuple[str | None, str]] = [(None, t) for t in extract_next_actions(message.content or "")]
     else:
-        # What this reader was SHOWN (the recorded offer) comes first; the
-        # live recomputation only backs it up when no offer was recorded.
+        # Both what this reader was SHOWN (the recorded offer — the first
+        # impression, kept as-is on reload) and what memory serves NOW: a
+        # follow-up edited between two reloads is accepted under either text.
         recorded = _recorded_memory_offer(user, chat_id, body.turn_id, body.item_id)
         offered = [(body.item_id, recorded)] if recorded else []
-        if not offered:
-            offered = _memory_offers_for_turn(request, chat_id, message, s, user)
+        offered += _memory_offers_for_turn(request, chat_id, message, s, user)
     for item_id, text in offered:
         if (body.source == "model" or item_id == body.item_id) and normalize_suggestion(text) == key:
             canonical = text

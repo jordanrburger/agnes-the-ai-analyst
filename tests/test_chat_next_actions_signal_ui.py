@@ -39,7 +39,9 @@ def test_only_the_send_path_records_an_accept():
     # …but RECORD only once `user_msg` has gone out: every earlier return
     # (onboarding takeover, runner not ready, dropped socket) is not a send.
     send_at = submit.index('type: "user_msg"')
-    assert submit.index("_recordNextActionAccept(nextActionSeed, text)") > send_at
+    # …compared against the RAW composer text, not the attachment-augmented
+    # message: attaching a file to an unchanged suggestion is not an edit.
+    assert submit.index("_recordNextActionAccept(nextActionSeed, rawText)") > send_at
     assert "_recordNextActionAccept(" not in submit[:send_at]
 
 
@@ -89,3 +91,8 @@ def test_the_badge_is_text_content_only():
     render = _code_only(_fn(_js(), "renderNextActions", "function _clearNextActions"))
     assert "b.textContent = badge" in render
     assert "innerHTML" not in render
+
+
+def test_the_memory_chip_takes_the_third_slot_never_a_fourth():
+    fn = _code_only(_fn(_js(), "_loadMemoryFollowUp", "function renderNextActions"))
+    assert "slice(0, Math.max(0, _NEXT_ACTIONS_MAX - 1))" in fn, "three model chips + memory must not render four"

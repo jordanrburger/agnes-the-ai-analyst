@@ -34,6 +34,9 @@ ACCEPT_EVENT = "chat.next_action.accept"
 SOURCE_TYPE = "chat_follow_up"
 CATEGORY = "workflow"
 TAG = "next-actions"
+#: Set on a proposal the job retracted (its evidence left the window) — the
+#: only ``expired`` proposals the job may reopen when evidence returns.
+RETRACTED_TAG = "retracted"
 
 
 @dataclass
@@ -146,14 +149,16 @@ def run_next_action_mining(payload: dict) -> dict:
     )
     knowledge = knowledge_repo()
     follow_ups = knowledge_follow_ups_repo()
-    created = updated = skipped = 0
+    created = updated = reopened = retracted = skipped = 0
     refs_with_candidates = 0
+    written: set[str] = set()
     for ref, counts in sorted(agg.items()):
         cands = candidates_for(counts, min_distinct_users=min_users)
         if not cands:
             continue
         refs_with_candidates += 1
         item_id = proposal_item_id(ref)
+        written.add(item_id)
         rows = [
             {
                 "text": c.display,
@@ -192,15 +197,47 @@ def run_next_action_mining(payload: dict) -> dict:
             knowledge.update(item_id, content=content)
             follow_ups.replace_for_item(item_id, rows, created_by=None, source="mined")
             updated += 1
+        elif (existing.get("status") or "") == "expired" and RETRACTED_TAG in (existing.get("tags") or []):
+            # A proposal this job retracted earlier: the evidence is back,
+            # so it goes back into the review queue with fresh evidence.
+            knowledge.update(item_id, content=content, tags=[TAG])
+            knowledge.update_status(item_id, "pending")
+            follow_ups.replace_for_item(item_id, rows, created_by=None, source="mined")
+            reopened += 1
         else:
             # Approved is the admin's now; rejected stays rejected. To
             # re-propose, delete the item.
             skipped += 1
+    # Reconcile: a pending proposal whose evidence left the window (or fell
+    # under the bar) must not sit in the review queue claiming readers it no
+    # longer has. Retracted = status `expired` + the tag above; follow-ups
+    # cleared so nothing stale can be served if an admin approves it anyway.
+    try:
+        pending = knowledge.list_items(statuses=["pending"], source_type=SOURCE_TYPE, limit=1000)
+    except Exception:
+        logger.exception("next-action-mining: could not list pending proposals; skipping retraction")
+        pending = []
+    for item in pending:
+        if item.get("id") in written or not str(item.get("source_ref") or "").startswith("next-action-mining:"):
+            continue
+        knowledge.update(
+            item["id"],
+            content=(
+                f"{item.get('content') or ''}\n\nRetracted by the next-action-mining job: no follow-up under this "
+                f"source reached {min_users} distinct readers in the last {window_days} days."
+            ),
+            tags=[TAG, RETRACTED_TAG],
+        )
+        knowledge.update_status(item["id"], "expired")
+        follow_ups.replace_for_item(item["id"], [], created_by=None, source="mined")
+        retracted += 1
     result = {
         "scanned_events": scanned[0],
         "refs_with_candidates": refs_with_candidates,
         "created": created,
         "updated": updated,
+        "reopened": reopened,
+        "retracted": retracted,
         "skipped": skipped,
         "min_distinct_users": min_users,
         "window_days": window_days,

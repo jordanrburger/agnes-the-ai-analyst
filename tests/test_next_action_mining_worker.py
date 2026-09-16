@@ -102,6 +102,17 @@ class _Knowledge:
         self.updated.append((item_id, fields))
         self.items[item_id].update(fields)
 
+    def update_status(self, item_id, status):
+        self.items[item_id]["status"] = status
+
+    def list_items(self, *, statuses=None, source_type=None, limit=100, **_):
+        return [
+            dict(it)
+            for it in self.items.values()
+            if (not statuses or it.get("status") in statuses)
+            and (not source_type or it.get("source_type") == source_type)
+        ][:limit]
+
 
 class _FollowUps:
     def __init__(self):
@@ -214,3 +225,54 @@ def test_aggregate_consumes_a_generator_once_and_the_run_counts_streamed_events(
     knowledge = _Knowledge()
     _wire(monkeypatch, events, knowledge)
     assert mod.run_next_action_mining({})["scanned_events"] == 3
+
+
+def _proposal(ref, status, tags):
+    return {
+        "id": mod.proposal_item_id(ref),
+        "status": status,
+        "source_type": mod.SOURCE_TYPE,
+        "source_ref": f"next-action-mining:{ref}",
+        "content": "old",
+        "tags": tags,
+    }
+
+
+def test_a_pending_proposal_whose_evidence_expired_is_retracted_and_reopened_when_it_returns(monkeypatch):
+    stale = _proposal("table:sales", "pending", [mod.TAG])
+    approved = {
+        "id": "km_keep",
+        "status": "approved",
+        "source_type": mod.SOURCE_TYPE,
+        "source_ref": "next-action-mining:table:x",
+    }
+    knowledge = _Knowledge({stale["id"]: stale, "km_keep": approved})
+    fus = _wire(monkeypatch, [], knowledge)  # no accepts left in the window
+    result = mod.run_next_action_mining({})
+    assert result["retracted"] == 1 and result["created"] == 0
+    assert knowledge.items[stale["id"]]["status"] == "expired"
+    assert (
+        mod.RETRACTED_TAG in knowledge.items[stale["id"]]["tags"]
+        and "Retracted" in knowledge.items[stale["id"]]["content"]
+    )
+    assert fus.replaced == [(stale["id"], [], None, "mined")], "stale follow-ups are cleared"
+    assert knowledge.items["km_keep"]["status"] == "approved", "a decided item is never touched"
+    # The evidence comes back: the retracted proposal returns to the queue.
+    events = [_ev(u, s, "Break it down by country") for u, s in (("u1", "s1"), ("u2", "s2"), ("u3", "s3"))]
+    retracted = _proposal("table:fin_revenue", "expired", [mod.TAG, mod.RETRACTED_TAG])
+    knowledge = _Knowledge({retracted["id"]: retracted})
+    fus = _wire(monkeypatch, events, knowledge)
+    result = mod.run_next_action_mining({})
+    assert result["reopened"] == 1 and result["retracted"] == 0
+    assert knowledge.items[retracted["id"]]["status"] == "pending"
+    assert mod.RETRACTED_TAG not in knowledge.items[retracted["id"]]["tags"]
+    assert fus.replaced[-1][0] == retracted["id"] and fus.replaced[-1][1][0]["text"] == "Break it down by country"
+
+
+def test_an_admin_expired_proposal_without_the_retracted_tag_is_left_alone(monkeypatch):
+    events = [_ev(u, s, "Break it down by country") for u, s in (("u1", "s1"), ("u2", "s2"), ("u3", "s3"))]
+    item = _proposal("table:fin_revenue", "expired", [mod.TAG])
+    knowledge = _Knowledge({item["id"]: item})
+    fus = _wire(monkeypatch, events, knowledge)
+    result = mod.run_next_action_mining({})
+    assert result["skipped"] == 1 and result["reopened"] == 0 and not fus.replaced

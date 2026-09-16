@@ -231,6 +231,16 @@ def test_a_memory_chip_that_changed_after_it_was_shown_is_still_accepted(client,
     assert r.status_code == 200, r.text
     accept = [e for e in pg_faked.events if e["event_type"] == "chat.next_action.accept"][-1]
     assert accept["props"]["text"] == "Compare margin" and accept["props"]["item_id"] == "km_9"
+    # …and the other way round: the item was EDITED after the first offer was
+    # recorded, a reload showed the new text — that chip is clickable too.
+    monkeypatch.setattr(
+        "app.api.chat._memory_offers_for_turn",
+        lambda request, chat_id, message, session, user: [("km_9", "Compare gross margin")],
+    )
+    r = _accept(client, chat_id, source="memory", item_id="km_9", text="Compare gross margin")
+    assert r.status_code == 200, r.text
+    latest = [e for e in pg_faked.events if e["event_type"] == "chat.next_action.accept"][-1]
+    assert latest["props"]["text"] == "Compare gross margin"
     # A text that was never shown under this turn is still refused, and so
     # is another reader's offer: the id is derived from the reader too.
     assert _accept(client, chat_id, source="memory", item_id="km_9", text="Something else").status_code == 400

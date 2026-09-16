@@ -1909,10 +1909,11 @@ async function _loadMemoryFollowUp(article, modelActions) {
   const bubble = article.querySelector(".msg-bubble");
   if (!bubble) return;
   const badgeText = fu.domains && fu.domains.length ? `${fu.domains.join(", ")} memory` : "memory";
-  renderNextActions(bubble, [
-    ...(modelActions || []),
-    { text: fu.text, source: "memory", item_id: fu.item_id, badge: badgeText },
-  ]);
+  // The row holds `_NEXT_ACTIONS_MAX` chips and memory is the third: when the
+  // model wrote three, the last model chip yields its slot rather than the
+  // row growing to four.
+  const kept = (modelActions || []).slice(0, Math.max(0, _NEXT_ACTIONS_MAX - 1));
+  renderNextActions(bubble, [...kept, { text: fu.text, source: "memory", item_id: fu.item_id, badge: badgeText }]);
 }
 
 function renderNextActions(bubble, actions, pending = false) {
@@ -8675,7 +8676,9 @@ async function submitUserMessage(text, { echo = true } = {}) {
   ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));
   // Only now is it an accept: the message left. Every earlier return above
   // (onboarding takeover, runner not ready, socket dropped) records nothing.
-  _recordNextActionAccept(nextActionSeed, text);
+  // Compared against the RAW composer text: an attachment reference the
+  // composer appended is not the reader editing the suggestion.
+  _recordNextActionAccept(nextActionSeed, rawText);
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.

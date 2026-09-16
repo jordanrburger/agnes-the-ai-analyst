@@ -65,3 +65,10 @@ def test_summarise_says_when_the_event_walk_was_capped():
 
     out = summarise_next_actions([], [], [], window="all", capped=False, events_capped=True)
     assert any("events were capped" in n for n in out["notes"])
+
+
+def test_summarise_names_the_units_of_the_two_denominators():
+    from app.api.admin_usage import summarise_next_actions
+
+    out = summarise_next_actions([], [], [], window="7d", capped=False)
+    assert any("offered.memory counts one offer per reader, turn and item" in n for n in out["notes"])
