@@ -154,10 +154,31 @@ row, runs KMeans, writes a new `session_topic_runs` row with its topics and
 assignments, then flips it `active` and marks the previous run `superseded`.
 A completed run is immutable.
 
-**Assign** — incremental, hourly, behind facet extraction. Embeds whatever is
-unembedded or whose `text_sha256` moved, then assigns every row whose embedding
-is newer than its assignment for the active run (including rows with no
-assignment at all) to the nearest centroid. No refit, no renaming, no LLM.
+**Assign** — incremental, hourly, behind facet extraction. Its embedding
+selection is three-part, and all three parts are load-bearing:
+
+```
+embed WHERE  no embedding row
+          OR stored text_sha256      != current text_sha256
+          OR stored embedding_version != EMBEDDING_VERSION
+```
+
+then assign every row whose embedding is newer than its assignment for the
+active run (including rows with no assignment at all) to the nearest centroid.
+No refit, no renaming, no LLM.
+
+**The third clause is not redundant, and omitting it fails silently.**
+`text_sha256` is computed from the composed text alone, so it does *not* move
+when only `EMBEDDING_VERSION` changes — a model swap, a normalization tweak, a
+composition change that happens to produce identical output for a given row. On
+a two-clause predicate, a version bump would leave every row whose facet text
+had not independently changed embedded under the *old* model indefinitely, and
+the next fit would blend old- and new-model vectors in one KMeans run:
+numerically valid floats, semantically incomparable, silently worse clusters
+with no error and no self-correction. The fit additionally filters to rows whose
+`embedding_version` matches the current constant — belt and braces, and
+consistent with the run-level check already treating a version mismatch as fully
+invalid rather than trusting the tier above it to have been cleaned.
 
 A row that had no embedding when the fit ran is simply unassigned until the next
 assign tick picks it up — the fit does not wait for the embedding backlog to
@@ -174,6 +195,16 @@ mean distance" rather than leaving an operator to guess whether the topics are
 still true — and the refit trigger is that measurement rather than a cadence
 picked in advance.
 
+**Drift is not a coverage metric, and must not be read as one.** It is computed
+over rows that *have* an assignment, so a row that never got embedded — because
+the backlog has not drained, or because this worker's embedder degraded (see
+*Degradation* below) — is invisible to it. A growing never-embedded backlog would
+leave drift looking healthy while an increasing share of the corpus silently
+falls out of clustering altogether. **Pending-embedding count is therefore
+reported as its own first-class number** beside drift, not folded into it: one
+answers "are the topics still true", the other answers "are the topics still
+about everything".
+
 **"Drift" means exactly one thing** so the config key is unambiguous: the
 fraction of the active run's assignments carrying `assigned_by='nearest_centroid'`.
 `refit_drift_threshold: 0.20` therefore reads "refit once a fifth of the corpus
@@ -185,17 +216,50 @@ the other explains.
 ## Storage
 
 Four new tables, one Alembic revision (`0123`; head at time of writing is
-`0122_session_facets`). All **Postgres-only** under the A3 PG-first ratchet:
-`*_pg.py` repositories registered `PG`-only in `src.repositories._REGISTRY`, no
-DuckDB siblings, no `src/db.py` `_vN_to_v(N+1)` step. SQLAlchemy models in
-`src/models/`, as always.
+`0122_session_facets`, which no other revision or in-flight branch claims). All
+**Postgres-only** under the A3 PG-first ratchet: `*_pg.py` repositories
+registered `PG`-only in `src.repositories._REGISTRY`, no DuckDB siblings, no
+`src/db.py` `_vN_to_v(N+1)` step. SQLAlchemy models in `src/models/`, as always.
+Multiple related tables in one revision follows `0029_collections_v82.py`, which
+lands `file_corpora` + `corpus_files` + `corpus_chunks` together.
+
+Two guards these tables trip that are easy to discover only via a red CI run, so
+they are stated here rather than left to the implementer:
+
+- **`_PK_COLUMNS` registration.** Three of the four have a composite (non-`id`)
+  primary key, and `tests/db_pg/test_data_migration.py::test_non_id_pk_tables_are_in_pk_columns_map`
+  fails on any `Base.metadata` table with a non-`id` PK missing from
+  `scripts/migrate_duckdb_to_pg/__init__.py`'s `_PK_COLUMNS`. `session_facets`
+  is already registered there; `session_facet_embeddings`, `session_topics` and
+  `session_topic_assignments` must be too. (`docs/migrations.md` → "Adding a
+  PG-only feature".)
+- **`server_default` mirroring.** `tests/db_pg/test_alembic_roundtrip.py` runs
+  with `compare_server_default=True`, so every default on a model column must
+  mirror the migration's literal exactly — a client-side-only `default=` with no
+  `server_default` reads as drift even when type and nullability agree. This
+  bites the boolean and enum-ish columns here (`is_misc`, `status`,
+  `assigned_by`). `src/models/session_facets.py`'s docstring explains the
+  constraint in full.
 
 ### `session_facet_embeddings` — PK `(source, thread_id)`
 
 FK to `session_facets(source, thread_id)` `ON DELETE CASCADE`. Columns:
-`text_sha256`, `embedding_version`, `embedding` (`sa.ARRAY(sa.REAL)`, 384 —
-same shape as `corpus_chunks.embedding`), `embedded_at`. Length is validated
-at write time.
+`text_sha256`, `embedding_version`, `embedding` (`sa.ARRAY(sa.REAL)`, 384),
+`embedded_at`. Length is validated at write time, matching the live check in
+`src/repositories/corpus_chunks_pg.py` (`_EMBED_DIM = 384`, raising
+`ValueError`).
+
+**On the column type.** `corpus_chunks.embedding` is the shape precedent but
+*not* the rationale: that table chose `real[]` over pgvector to match DuckDB's
+`FLOAT[384]` storage precision so embeddings round-trip identically on both
+backends, and it is a frozen pre-A3 pair that still has a DuckDB side. These
+tables are PG-only and have no such sibling, so that reason does not transfer.
+The reason `real[]` is still correct here is simpler: pgvector is not installed
+in this codebase — no migration issues `CREATE EXTENSION vector`, and the only
+mentions of it are comments calling it a future option. Choosing `real[]` avoids
+introducing a new Postgres extension dependency for one feature, which is a
+deployment burden well out of proportion to k=125 centroid comparisons per
+assignment.
 
 **Why this is not a column on `session_facets`.** `SessionFacetsPgRepository.upsert`
 builds its `ON CONFLICT DO UPDATE` set as *every column except the primary key*,
@@ -222,7 +286,8 @@ embedding bill. Roughly 38 MB of Postgres at 25k rows.
 
 ### `session_topics` — PK `(run_id, topic_id)`
 
-`size`, `centroid` (`REAL[]`), `mean_distance`, `medoid_source`,
+`size`, `centroid` (`REAL[]`, 384 — the same vector space as `embedding`, and
+length-validated on the same rule), `mean_distance`, `medoid_source`,
 `medoid_thread_id`, `provisional_name`, `is_misc`. Increment 3 adds `name`,
 `description`, `named_at` here.
 
@@ -341,17 +406,73 @@ Two job kinds:
   `SCHEDULER_SESSION_TOPICS_INTERVAL` (seconds, default `3600`). Embeds
   unembedded rows (bounded by `max_embed_per_run`), assigns unassigned rows to
   the active run's nearest centroid.
-- **`session-topics-fit`** — **EXTRACTION lane**, for exactly the reason that
-  lane exists (`app/worker/registry.py`): minutes of CPU that must not occupy
-  HEAVY's concurrency-1 slot and block every table sync for its duration. No
+- **`session-topics-fit`** — LIGHT lane, `lease_seconds =
+  _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S` (300), `retry_in_seconds = None`. No
   scheduler row of its own.
 
+**Both kinds are LIGHT, and the EXTRACTION lane is deliberately not used** —
+this reverses an earlier draft of this design, for two reasons that only
+surfaced on review:
+
+1. **EXTRACTION is not polled by default.** `app/worker/runtime.py`'s
+   `_DEFAULT_LANES` is `(HEAVY, LIGHT)`; a process polls `extraction` only when
+   `AGNES_WORKER_LANES` names it, which in practice means the profile-gated
+   `extraction-worker` compose service that exists for the SharePoint connector
+   and requires the full role-split (Postgres, Redis coordination, explicit
+   secrets). Worse, no published image is both EXTRACTION-capable and
+   embeddings-capable: `image-rich.yml` builds with no `--target`, so it
+   produces the `app` stage, never `worker`. A fit enqueued onto EXTRACTION on
+   any documented deployment shape would sit `queued` forever, producing no
+   topics and no error.
+2. **The fit is not actually the expensive step.** The earlier draft justified a
+   special lane with "minutes of CPU", which mis-attributed the cost:
+   `MiniBatchKMeans` over 25k×384 at k=125 is seconds. The minutes belong to
+   *embedding*, which lives in the assign job and is already bounded by
+   `max_embed_per_run` per tick. With the cost in the right place, the fit is an
+   ordinary LIGHT job and needs no lane of its own.
+
+`LIGHT` runs at concurrency 2 and already hosts `session-facets` (which holds a
+slot for up to its 240s budget), so a fit taking one slot briefly is the same
+shape as what that lane already carries. Tuning follows `app/worker/kinds.py`'s
+"Lease/retry tuning" note — size the lease to the heartbeat, never to expected
+duration. `retry_in_seconds=None` on the fit is deliberate rather than an
+oversight: a failed fit needs no auto-retry because the next assign tick
+re-enqueues it anyway (there is still no valid active run), and the tested
+invariant that a failed fit leaves the previous active run intact means nothing
+degrades while an operator looks at it.
+
+`session-topics-assign` takes `retry_in_seconds=300`, matching `session-facets`.
+
 **The fit is enqueued by the assign job, not cron'd.** At the end of each assign
-tick: if there is no active run, or the active run is older than
-`refit_interval_days`, or drift exceeds `refit_drift_threshold`, enqueue a fit.
-One scheduler row in total; the first fit happens automatically after the
-feature is enabled; and the refit trigger is measured state rather than a
-cadence guessed in advance.
+tick: if there is no active run, the active run's `embedding_version` no longer
+matches the current constant, the run is older than `refit_interval_days`, or
+drift exceeds `refit_drift_threshold`, enqueue a fit. One scheduler row in
+total; the first fit happens automatically after the feature is enabled; and the
+refit trigger is measured state rather than a cadence guessed in advance.
+
+**The enqueue must use a FIXED idempotency key** —
+`enqueue("session-topics-fit", {}, idempotency_key="session-topics-fit")`,
+mirroring `_maybe_enqueue_distribution_mirror` in `app/worker/kinds.py`. The
+jobs table carries a partial unique index on
+`idempotency_key WHERE status IN ('queued','running')`, so a fixed key dedupes
+against a fit that is *already running*, not merely one still pending. Two
+overlapping assign ticks therefore cannot spawn two concurrent KMeans runs.
+`POST /api/admin/session-analysis/topics/refit` uses the **same key**, so an
+operator clicking "refit" while an automatic fit is in flight joins it instead
+of racing it.
+
+(An adjacent docstring is stale and should be corrected in the implementation
+PR: `src/repositories/session_facets_pg.py` says the queue "dedupes a pending
+key, not a running one", which does not match the index in
+`src/repositories/jobs_pg.py`. One line, in a file this increment touches
+anyway.)
+
+**Ordering inside the fit job matters.** The run row's `status` must flip to
+`active` / `failed` as the *last* step before `jobs_repo().complete()` /
+`.fail()`. Completing the job first would open a window where the idempotency
+key is released but the domain state still reads "no active run", so the next
+assign tick would enqueue a second fit — reopening exactly the race the fixed
+key closes.
 
 Registration follows the same off-by-default discipline as `session-facets`: the
 row is built in `services/scheduler/__main__.py::build_jobs()` only when the
@@ -398,7 +519,7 @@ or defaulted, never raised: this is read on a scheduler tick, and a typo in
 commented block in `config/instance.yaml.example` documents the same keys and
 defaults.
 
-### Availability is a four-way gate with four distinct messages
+### Availability is a five-way gate with five distinct messages
 
 Never one generic "unavailable":
 
@@ -407,10 +528,23 @@ Never one generic "unavailable":
 3. the embeddings extra is absent → requires `agnes[embeddings]` (the `-rich`
    image)
 4. DuckDB app-state backend → typed `501` `requires_postgres_backend`
+5. the extra is installed but this worker's embedder degraded at runtime →
+   restart the worker (see *Degradation* below) — **never** conflated with 3
 
 Check 3 uses `embedding_capability()` on every read/labeling path — the cheap
 import-spec probe that never triggers a model load — and `embedding_available()`
 only inside the job, honoring the split that module's own docstring draws.
+
+**But `embedding_capability()` alone cannot separate 3 from 5, and the page
+could not use it for that even if it could.** The probe returns `False` both
+when the extra is absent and when a load/encode already failed (`_model` is
+`False`, which that function documents as the truth). More decisively, the
+degradation is *per-process* and the page renders in the **api** process, which
+has no visibility into the **worker** process's cached `_model` at all — a probe
+run on the api side would cheerfully report "capable" while every assign tick on
+the worker is silently no-opping. The persisted failure signal written by the
+assign job is therefore not a convenience for a nicer error message; it is the
+only channel through which the api process can learn this happened.
 
 ## API and surface
 
@@ -460,11 +594,54 @@ TDD, with the pure modules carrying the weight exactly as in increment 1.
   cascade delete from `session_facets`
 - **drivers** — fake embedder; assert each of the three cache tiers skips and
   re-does correctly, and the invariant that matters most: **a failed fit leaves
-  the previous active run intact**
+  the previous active run intact**. Three review-driven cases specifically:
+  (a) bumping `EMBEDDING_VERSION` with facet text **unchanged** re-embeds every
+  row and forces a refit — the silent-failure case a two-clause predicate would
+  miss; (b) two overlapping assign ticks, and a manual refit during a running
+  fit, each produce exactly one fit, proving the fixed idempotency key;
+  (c) an embedder that raises on encode leaves a persisted, distinguishable
+  degradation signal, and the fit still completes over the already-stored
+  vectors
 - **API** — `shared_app` fixture, never `create_app()`
 - **guards** — design-system contract; parity sweep `_PG_ONLY_ROUTE_EXEMPTIONS`
   with `assert_pg_only_exemptions_fail_clean` proving a typed `501` rather than
   a raw 500; audit catalog and route posture
+
+## Degradation: an inherited failure mode
+
+`src/ingest/embeddings.py::embed_texts` flips its module-global `_model` to
+`False` on **any** encode failure — a malformed input, or a `MemoryError`
+surfacing from the torch runtime under pressure, both anticipated in that
+module's own docstring — and `_load_model` short-circuits on a non-`None` cached
+value. The degradation is therefore **process-wide and permanent until
+restart**, by design: it exists so a retrieval request that just failed can
+honestly label itself lexical-only rather than repeat an expensive failure.
+
+Increment 1 never touched embeddings, so this risk is new here and is recorded
+rather than inherited silently.
+
+- **The assign job is exposed.** It is the only new caller of `embed_texts`. One
+  bad encode and that worker process stops embedding — every hourly tick,
+  forever, silently — until someone restarts it.
+- **The fit job is not**, because it only reads stored vectors and never calls
+  `embed_texts`. That is a real dividend of the tier separation and is stated
+  here as intentional: on a poisoned process the fit still runs correctly, just
+  over a corpus that has stopped growing.
+- **The availability gate must distinguish this from a missing extra.** Once
+  `_model` is `False`, `embedding_capability()` documents that this *is* the
+  truth and returns `False` — so a naive gate reports "requires
+  `agnes[embeddings]`" on an instance that demonstrably has the right image,
+  sending an operator to rebuild a container when the fix is to restart a
+  worker. The assign job therefore records the encode failure (timestamp and
+  exception class) so the page can say **"embeddings degraded on this worker
+  since <ts> — restart to recover"** as its own fifth state, distinct from the
+  four gates above.
+
+Deciding whether a scheduled batch job *should* inherit an interactive path's
+permanent degradation flag at all — rather than attempting a fresh load on its
+next tick — is out of scope here: it would change `src/ingest/embeddings.py`'s
+contract for retrieval too. The distinguishable signal is the increment-2
+obligation; revisiting the shared flag is a separate, wider change.
 
 ## Security
 
