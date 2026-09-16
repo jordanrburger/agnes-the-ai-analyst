@@ -744,6 +744,15 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # override on a managed/linked app. Triple-surface with
     # PATCH /api/data-apps/{slug} + `agnes app set-description`.
     "data_app_set_description",
+    # Catalogue an app that runs OUTSIDE Agnes as a grantable `linked` row
+    # (#2345) — the create path the linked mode never had, so an externally
+    # hosted app no longer has to speak MCP to enter the directory.
+    # Triple-surface with POST /api/data-apps (repo_mode='linked') +
+    # `agnes app link`. NOT in DATA_APP_TOOL_NAMES: the stdio surface exists
+    # for the in-chat AUTHORING loop (build/deploy/preview an app Agnes
+    # hosts), and linking someone else's running app is an operator action
+    # with nothing to author.
+    "data_app_link",
     # Owner-scoped sharing for the `data_app` resource type (TCRD-291) —
     # triple-surface with GET/PUT /api/sharing/data_app/{slug} +
     # GET /api/sharing/groups and `agnes app share`.
@@ -5358,6 +5367,43 @@ def register_foundation_tools(
                 json={"description": description},
                 headers=headers_fn(),
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def data_app_link(slug: str, name: str, external_url: str, description: str = "") -> dict:
+        """Catalogue an app that runs OUTSIDE Agnes as a grantable directory entry.
+
+        The opposite of `data_app_create`: nothing is hosted, cloned, built or
+        deployed. The row carries an external URL, a description and RBAC
+        grants — use it for a dashboard, BI report, static site or internal
+        tool that already runs somewhere and should be listed and
+        access-controlled next to the apps Agnes hosts. Every hosted-only
+        call on the result (`data_app_deploy`, `data_app_create_draft`,
+        `data_app_git_credential`, secrets) answers `linked_app_not_hosted`.
+
+        Args:
+            slug:         URL-safe id, unique per instance (`[a-z0-9-]`).
+            name:         Human-readable title shown in the UI.
+            external_url: Absolute `http(s)` URL the app is served at.
+            description:  Optional one-line summary.
+
+        Returns ``{"id", "slug", "kind": "linked", "url"}``. Mirrors ``POST
+        /api/data-apps`` with ``repo_mode='linked'`` and ``agnes app link``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps",
+                headers=headers_fn(),
+                json={
+                    "slug": slug,
+                    "name": name,
+                    "description": description,
+                    "repo_mode": "linked",
+                    "external_url": external_url,
+                },
+                timeout=60,
             )
             _raise_for_status_with_detail(r)
             return r.json()

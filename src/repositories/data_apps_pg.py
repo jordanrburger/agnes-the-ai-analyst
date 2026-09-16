@@ -293,13 +293,16 @@ class DataAppsPgRepository:
         slug: str,
         name: str,
         external_url: str,
-        source_ref: str,
+        source_ref: Optional[str],
         description: str = "",
         owner_user_id: str = "system",
+        managed: bool = True,
     ) -> str:
         """Insert a ``repo_mode='linked'`` row (no git repo / runtime).
 
-        Mirrors ``DataAppsRepository.create_linked``.
+        Mirrors ``DataAppsRepository.create_linked``, including the
+        ``managed=False`` / ``source_ref=None`` shape an operator-linked app
+        (#2345) carries.
         """
         app_id = "app_" + uuid4().hex[:12]
         with self._engine.begin() as conn:
@@ -311,7 +314,7 @@ class DataAppsPgRepository:
                        managed, external_url, source_ref)
                     VALUES
                       (:id, :slug, :name, :description, :owner_user_id, 'linked', 'linked',
-                       true, :external_url, :source_ref)
+                       :managed, :external_url, :source_ref)
                     """
                 ),
                 {
@@ -320,6 +323,7 @@ class DataAppsPgRepository:
                     "name": name,
                     "description": description,
                     "owner_user_id": owner_user_id,
+                    "managed": managed,
                     "external_url": external_url,
                     "source_ref": source_ref,
                 },
@@ -395,13 +399,15 @@ class DataAppsPgRepository:
 
     def soft_delete_missing_linked(self, *, source_ref_prefix: str, keep_source_refs: List[str]) -> int:
         """Hide active linked rows for one connection whose ``source_ref`` is not
-        kept. Mirrors ``DataAppsRepository.soft_delete_missing_linked``."""
+        kept. Mirrors ``DataAppsRepository.soft_delete_missing_linked``,
+        ``managed`` scope included — an operator-linked row (#2345) is never
+        swept."""
         with self._engine.connect() as conn:
             active = (
                 conn.execute(
                     sa.text(
                         "SELECT source_ref FROM data_apps WHERE repo_mode = 'linked' "
-                        "AND state = 'linked' AND source_ref LIKE :prefix"
+                        "AND state = 'linked' AND managed = true AND source_ref LIKE :prefix"
                     ),
                     {"prefix": source_ref_prefix + "%"},
                 )
@@ -415,7 +421,8 @@ class DataAppsPgRepository:
                 for sr in to_hide:
                     conn.execute(
                         sa.text(
-                            "UPDATE data_apps SET state = 'linked_hidden', updated_at = now() WHERE source_ref = :sr"
+                            "UPDATE data_apps SET state = 'linked_hidden', updated_at = now() "
+                            "WHERE managed = true AND source_ref = :sr"
                         ),
                         {"sr": sr},
                     )
