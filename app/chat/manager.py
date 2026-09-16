@@ -1733,7 +1733,7 @@ class ChatManager:
         The decision tree itself lives in ``_ensure_live_locked`` — shared
         with ``add_sink(..., ensure_live=True)`` (the co-drive participant
         join path, which needs the exact same "spawn/resume/take-over a cold
-        session" behavior a bare ``add_sink`` never had: Devin Review on
+        session" behavior a bare ``add_sink`` never had: review on
         #2466, a participant opening a shared link before the owner ever
         had, got a 4404 because ``add_sink`` only ever seated a sink onto an
         ALREADY-live session).
@@ -2783,7 +2783,7 @@ class ChatManager:
         ``GET /sessions/{id}/messages`` BEFORE opening the socket (mirroring
         ``attach()``'s own ``_seat_sink``, which never replays persisted
         history for the identical reason), so replaying it again here
-        duplicated every existing message (Devin Review on #2466).
+        duplicated every existing message (review on #2466).
 
         ``ensure_live`` (default False, unchanged existing behavior): when
         True, runs the same spawn/resume/take-over decision tree
@@ -2791,7 +2791,7 @@ class ChatManager:
         chat_id lock) instead of requiring an already-live session. Without
         it, a participant opening a shared session before its owner ever
         had got a bare 404 (``SessionNotFound``) — the WS closes 4404 — even
-        though the co-drive backend fully supports them (Devin Review on
+        though the co-drive backend fully supports them (review on
         #2466). Slack cross-surface attach doesn't need this: it only ever
         joins a session already running for the primary surface.
         """
@@ -2846,7 +2846,7 @@ class ChatManager:
         # joiner whose ticket was minted by an API-role replica with no
         # ChatManager got a `turn_in_flight: false` guess baked into the
         # ticket response, and this frame — from the process that actually
-        # hosts the runner — is what corrects it (Devin Review on #2466;
+        # hosts the runner — is what corrects it (review on #2466;
         # without it a joiner reconnecting mid-answer saw no spinner/Stop
         # control).
         await sink.send_json(stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))

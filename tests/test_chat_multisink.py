@@ -182,7 +182,7 @@ def test_add_sink_replays_history_before_appending(manager: ChatManager):
 
 
 # ---------------------------------------------------------------------------
-# Devin Review on #2466 — add_sink's replay_history / ensure_live kwargs,
+# review on #2466 — add_sink's replay_history / ensure_live kwargs,
 # added so the web client's co-drive join (ws_join in app/api/chat.py) can
 # skip the legacy persisted-history replay (it already loaded history via
 # REST) and can open a session its owner hasn't started yet.
@@ -236,7 +236,7 @@ def test_add_sink_ensure_live_spawns_a_cold_session(manager: ChatManager, tmp_pa
     """A participant may open a shared session before its owner ever has —
     no LiveSession exists yet. Plain add_sink (ensure_live=False, the
     default) still 404s; ensure_live=True must spawn one instead, the same
-    way attach() would for the owner (Devin Review on #2466)."""
+    way attach() would for the owner (review on #2466)."""
 
     async def _run():
         from tests.chat_fakes import FakeHandle

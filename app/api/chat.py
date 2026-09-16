@@ -1114,7 +1114,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
          joiner alongside the primary sink — WITHOUT replaying persisted
          history, since the web client already loaded it via
          ``GET /sessions/{id}/messages`` before opening this socket
-         (Devin Review on #2466: the old unconditional replay duplicated
+         (review on #2466: the old unconditional replay duplicated
          every existing message).
 
     This is the ONLY path that calls add_sink for web co-drive joiners.
@@ -1231,13 +1231,13 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
         # reason attach()'s _seat_sink never replays it either) — add_sink's
         # legacy persisted-history replay is for callers with no such REST
         # step (Slack cross-surface); leaving it on here duplicated every
-        # existing message (Devin Review on #2466).
+        # existing message (review on #2466).
         #
         # ensure_live=True: a participant may open a shared session before its
         # owner ever has, in which case add_sink's ordinary "already live or
         # 404" contract closed the socket 4404 even though the co-drive
         # backend fully supports a cold start here — this runs the same
-        # spawn/resume/take-over decision tree attach() uses (Devin Review on
+        # spawn/resume/take-over decision tree attach() uses (review on
         # #2466).
         await mgr.add_sink(session_id, gate, participant_email, replay_history=False, ensure_live=True)
         await _flush_gap_replay(ws, gate, mgr, session_id, last_seq)
