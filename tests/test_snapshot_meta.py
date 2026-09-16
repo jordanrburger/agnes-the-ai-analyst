@@ -73,31 +73,50 @@ class TestSnapshotLock:
             ["B", "B-done", "A", "A-done"],
         ), f"expected serialized acquisition; got {labels}"
 
-    def test_lock_works_without_fcntl_module(self, snap_dir, monkeypatch):
+    def test_lock_works_without_fcntl_module(self, snap_dir):
         """``cli.snapshot_meta`` must not hard-depend on POSIX ``fcntl``.
 
-        ``sys.modules["fcntl"] = None`` makes any ``import fcntl`` raise
-        ImportError, so reloading the module under that condition proves
-        import-time independence from ``fcntl`` and that the lock is still
-        acquirable and releases cleanly without it. This does NOT exercise
-        the native Windows backend (``msvcrt`` via ``filelock``): ``filelock``
-        picks its backend by platform, so masking ``fcntl`` on a POSIX host
-        never selects it. That backend was verified manually on native
+        Runs in a FRESH interpreter with ``sys.modules["fcntl"] = None``
+        installed before the first import, so every ``import fcntl`` below it
+        raises ImportError: ``cli.snapshot_meta`` must still import, and the
+        lock must still be acquirable and release cleanly. A fresh process
+        rather than ``importlib.reload`` — reloading in-process rebinds
+        ``SnapshotMeta`` to a new class, and dataclass ``__eq__`` compares by
+        class, so other tests holding the old one would start failing under
+        any ordering that put them after this one.
+
+        This does NOT exercise the native Windows backend (``msvcrt`` via
+        ``filelock``). ``filelock`` picks its backend by platform: on a POSIX
+        host with ``fcntl`` masked it falls back to ``SoftFileLock``, never to
+        the Windows one. That backend was verified manually on native
         Windows; no CI job runs it.
+
+        ``-W ignore::UserWarning`` because that POSIX fallback warns ("only
+        soft file lock is available") — expected here, and the child must not
+        turn it into an error under an inherited ``PYTHONWARNINGS``.
         """
-        import importlib
+        import subprocess
         import sys
 
-        import cli.snapshot_meta as snapshot_meta
-
-        monkeypatch.setitem(sys.modules, "fcntl", None)
-        importlib.reload(snapshot_meta)
-        try:
-            with snapshot_meta.snapshot_lock(snap_dir):
-                assert (snap_dir / ".lock").exists()
-        finally:
-            monkeypatch.undo()
-            importlib.reload(snapshot_meta)
+        child = (
+            "import sys; sys.modules['fcntl'] = None; "
+            "from pathlib import Path; "
+            "import cli.snapshot_meta as sm; "
+            "d = Path(sys.argv[1]); "
+            "lock = sm.snapshot_lock(d); lock.__enter__(); "
+            "assert (d / '.lock').exists(); "
+            "lock.__exit__(None, None, None); "
+            "print('ok')"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-W", "ignore::UserWarning", "-c", child, str(snap_dir)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            cwd=str(Path(__file__).resolve().parents[1]),
+        )
+        assert proc.returncode == 0, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
+        assert proc.stdout.strip() == "ok"
 
     def test_lock_is_exclusive_across_processes(self, snap_dir):
         """A second *process* blocks until the first releases (OS-level lock).
