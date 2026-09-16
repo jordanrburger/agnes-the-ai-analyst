@@ -2874,10 +2874,16 @@
         "type": "object"
       },
       "CreateDataAppRequest": {
+        "description": "Body of ``POST /api/data-apps``. Two shapes, selected by ``repo_mode``:\n\n- hosted (``internal``/``external``) \u2014 Agnes hosts the app: a git repo it\n  serves, or one it clones. ``external_url`` does not apply.\n- ``linked`` \u2014 the app runs somewhere else and Agnes only catalogues and\n  governs it (#2345). ``external_url`` is REQUIRED and every hosted-runtime\n  field is refused: there is no repo, no container, no idle timeout.",
         "properties": {
           "description": {
             "default": "",
             "title": "Description",
+            "type": "string"
+          },
+          "external_url": {
+            "default": "",
+            "title": "External Url",
             "type": "string"
           },
           "idle_timeout_s": {
@@ -46951,6 +46957,7 @@
         ]
       },
       "post": {
+        "description": "Create a data app \u2014 one Agnes HOSTS, or one it only links to.\n\n``repo_mode='internal'`` (default) serves the app's git repo itself;\n``'external'`` clones the repo at ``repo_url``. Both end in a container\nAgnes runs.\n\n``repo_mode='linked'`` (#2345) is the third shape: the app already runs\nsomewhere else and Agnes catalogues and governs it \u2014 an ``external_url``,\nRBAC grants, a description, and nothing else. The row is ``managed=false``\nwith no ``source_ref``, which is what separates it from a linked row the\nMCP-source ingest reconciler created: an operator's link has no upstream to\ndisappear, so ``soft_delete_missing_linked`` must never retire it. There is\nno repo, container, service token, git credential or idle reaping \u2014 the\nhosted-only routes answer 400 ``linked_app_not_hosted`` (``_reject_linked``)\nand the hosted-only create fields are refused here by name.",
         "operationId": "create_data_app_api_data_apps_post",
         "parameters": [
           {
