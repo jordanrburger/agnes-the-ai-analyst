@@ -5640,6 +5640,27 @@
         "title": "FileEntry",
         "type": "object"
       },
+      "FollowUpIn": {
+        "description": "One follow-up: the prompt and the typed catalog refs it applies to\n(``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``).",
+        "properties": {
+          "applies_to": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applies To",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "FollowUpIn",
+        "type": "object"
+      },
       "FreezeRequest": {
         "properties": {
           "hours": {
@@ -8028,6 +8049,54 @@
         "title": "NewsBody",
         "type": "object"
       },
+      "NextActionAcceptBody": {
+        "properties": {
+          "edited": {
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "source": {
+            "enum": [
+              "model",
+              "memory"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "turn_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "text",
+          "source",
+          "edited"
+        ],
+        "title": "NextActionAcceptBody",
+        "type": "object"
+      },
       "OAuthClientConfigRequest": {
         "description": "Body for ``PUT \u2026/oauth/client`` \u2014 the manual escape hatch for an AS\nwithout dynamic client registration.\n\n``issuer`` is optional: when omitted it defaults to the\n``authorization_endpoint``'s origin \u2014 the schema's ``issuer`` column is\nNOT NULL but the spec's manual-config shape doesn't call out a separate\nissuer field, so this keeps the escape hatch a 4-field form in the\ncommon case (same-origin AS) while still accepting an explicit value\nwhen the issuer differs from the endpoint host.",
         "properties": {
@@ -8567,6 +8636,20 @@
               }
             ],
             "title": "Domain Ids"
+          },
+          "follow_ups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FollowUpIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Ups"
           },
           "tags": {
             "anyOf": [
@@ -41283,6 +41366,72 @@
         ]
       }
     },
+    "/api/admin/telemetry/next-actions": {
+      "get": {
+        "description": "Offered / accepted / edited suggested-action chips per source (spec\n2026-09-16 \u00a71.4) \u2014 a measurement of whether the chips are any good.\n\nPostgres-only: the accept signal keys on ``turn_id``, which the frozen\nDuckDB backend does not store, so the typed 501 is the honest answer there\n(and it is raised before the window is even validated, as chat-cost does).",
+        "operationId": "next_actions_api_admin_telemetry_next_actions_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d|all",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d|all",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Next Actions",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
     "/api/admin/telemetry/prune": {
       "post": {
         "description": "Delete usage_events older than the configured retention window.\n\nWindow source: ``USAGE_EVENTS_RETENTION_DAYS`` env var (back-compat), or\n``retention.usage_events_days`` in instance.yaml (Track E3 Slice 1) \u2014\nsee ``app.instance_config.get_usage_events_retention_days``. Default\nretention: unset or ``0`` \u2192 no pruning (forever). Daily rollup tables\nuntouched \u2014 they're tiny and lossy-by-design.",
@@ -44924,6 +45073,153 @@
           }
         },
         "summary": "List Messages",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/next-actions/accept": {
+      "post": {
+        "description": "A reader sent a suggested follow-up (spec 2026-09-16 \u00a71.2).\n\nGated like feedback: owner or live participant, 404 for a stranger, and the\nturn must be one of THIS session's. The text is verified against what the\nturn actually offered \u2014 the assistant message's own ``next_actions`` lines,\nor the memory follow-up served under it \u2014 and refused otherwise, so a\nclient cannot feed an arbitrary sentence into the mining job. Records one\n``chat.next_action.accept`` usage event; never audited (telemetry), never\nthe reader's own words (only ``edited``).",
+        "operationId": "accept_next_action_api_chat_sessions__chat_id__next_actions_accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NextActionAcceptBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Next Action",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/next-actions/memory": {
+      "get": {
+        "description": "At most one follow-up corporate memory offers under this turn (spec\n2026-09-16 \u00a72.4): keyed on the answer's ``sources`` refs, filtered by the\nbundle's visibility predicate, the agent's memory scope, the caller's\nquery reach, and deduplicated against the model's own chips. Empty when\nnothing qualifies \u2014 never an error the reader can see.\n\nNo DuckDB connection is taken: the reach gate's ``get_accessible_tables``\nneeds none on Postgres (the only backend past the repo dependency above).",
+        "operationId": "memory_next_actions_api_chat_sessions__chat_id__next_actions_memory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Next Actions",
         "tags": [
           "chat"
         ]
