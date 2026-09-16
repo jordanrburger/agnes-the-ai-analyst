@@ -1272,27 +1272,38 @@ def _agent_workspace_members(session: Any) -> Dict[str, bytes]:
         return {}
 
 
-def _memory_rule_members(session: Any, conn: Any = None) -> Dict[str, bytes]:
-    """The caller's corporate-memory rules for this session's tarball, keyed
-    by arcname — ``.claude/rules/km_*.md``, the directory Claude Code loads as
-    project rules.
+def _memory_rule_members(
+    session: Any,
+    conn: Any = None,
+    owner: Optional[Dict[str, Any]] = None,
+) -> Dict[str, bytes]:
+    """The corporate-memory rules for this session's tarball, keyed by arcname
+    — ``.claude/rules/km_*.md``, the directory Claude Code loads as project
+    rules.
 
-    The native providers get these from the user's chat workspace, which
-    ``WorkdirManager`` converges and then links into the session dir
-    (``app/chat/workdir.py::_reconcile_corporate_memory``). This provider
-    mounts nothing — the tarball IS its project scope — so without this the
-    same admin-granted, *required* item would reach a docker sandbox and not
-    this one. That asymmetry is the bug class #1552 was, and #2293 is the same
-    bug one directory over: before it, the item reached NEITHER chat surface.
+    The native providers get these from the session workdir, which
+    ``ChatManager`` converges before spawn (``app/chat/workdir.py`` for the
+    user's own workspace, ``_narrow_session_memory_rules`` for a session whose
+    identity narrows). This provider mounts nothing — the tarball IS its
+    project scope — so without this the same admin-granted, *required* item
+    would reach a docker sandbox and not this one. That asymmetry is the bug
+    class #1552 was, and #2293 is the same bug one directory over: before it,
+    the item reached NEITHER chat surface.
 
-    Rendered for the session's USER, and for agent sessions too, which is what
-    the native surface does: the workspace carries one server-managed
-    ``km_*.md`` directory per user. Same posture as the rendered Workspace
-    Prompt above — static advisory text is user-scoped, and an agent's
-    declared scope is enforced live at the tool seams (``AgentPrincipal``),
-    including ``knowledge_search``. A co-session gets nothing: it links no
-    personal workspace by design and "the caller's granted memory" has no
-    single answer for a session several people drive.
+    Resolved for the session's EFFECTIVE identity, exactly as the marketplace
+    overlay beside it is (``app.chat.session_identity.content_principal``): a
+    plain solo session gets its user's own grants, while a scoped agent or a
+    co-session resolves through a restricted principal. An agent scoped to one
+    memory domain must not begin its turn holding every rule its caller can
+    reach — the tool seams would still refuse the wider authority at call
+    time, but the rules file IS the delivered content, and text its scope
+    exists to withhold has already been handed over by the time anything is
+    called. (Devin Review on #2552, against a first version that shipped the
+    caller's own set to every session kind.)
+
+    Fail-closed like ``_marketplace_components``: an identity that cannot be
+    resolved (deleted agent, unresolvable owner, a co-session with no live
+    participants) ships NO memory rules, never the un-narrowed caller's.
 
     The clock is PINNED to the session's start for the same reason the prompt
     render is: the approved tier is confidence×recency-ranked, and the engine
@@ -1308,13 +1319,38 @@ def _memory_rule_members(session: Any, conn: Any = None) -> Dict[str, bytes]:
     an empty bundle contributes nothing.
     """
     if session is None or getattr(session, "is_co_session", False):
+        # A co-drive session links no personal workspace on the native side by
+        # design, and "the caller's granted memory" has no single answer for a
+        # session several people drive. Kept OUT here too rather than shipping
+        # the participant intersection, so the two surfaces agree; they reach
+        # the library through the intersection-gated `knowledge_search`.
         return {}
     user_email = getattr(session, "user_email", None)
     if not user_email:
         return {}
-    from app.chat.memory_rules import render_memory_rule_files
 
-    files = render_memory_rule_files(user_email, conn=conn, now=getattr(session, "started_at", None))
+    from app.chat.memory_rules import RULES_SUBDIR, render_memory_rule_files
+    from app.chat.session_identity import content_principal, narrows_the_caller
+
+    principal = None
+    if getattr(session, "agent_id", None):
+        if owner is None:
+            # No identity to narrow AGAINST. Falling back to the session
+            # user's own grants here is the precise shape of the bug this
+            # branch exists to prevent, so ship nothing instead.
+            return {}
+        principal = content_principal(session, owner)
+        if not narrows_the_caller(principal, owner):
+            principal = None  # a passthrough agent of its own owner
+        elif principal is None:
+            return {}  # deleted agent / unresolvable owner — fail closed
+
+    files = render_memory_rule_files(
+        user_email,
+        principal=principal,
+        conn=conn,
+        now=getattr(session, "started_at", None),
+    )
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
@@ -1327,81 +1363,17 @@ _MCP_ARCNAME = ".mcp.json"
 
 
 def _marketplace_identity(session: Any, owner: Optional[Dict[str, Any]]) -> Any:
-    """The identity the marketplace overlay is resolved FOR: the session user,
-    narrowed to a restricted principal when the session is not a plain solo
-    conversation.
+    """The identity the marketplace overlay is resolved FOR — see
+    :func:`app.chat.session_identity.content_principal`, which is the whole of
+    it and is shared with the corporate-memory overlay below (#2293) so two
+    kinds of delivered TEXT cannot disagree about who a session is.
 
-    Mirrors ``_mint_identity_jwt``'s decision exactly. A co-session resolves
-    through a ``SessionPrincipal`` carrying the live participant
-    grant-intersection — the stored owner's full stack must not ship
-    skill/command TEXT into a guest-driven turn, the same reason the prompt
-    renderer downgrades and the MCP mint refuses that session kind. An agent
-    that is not explicitly all-``'all'`` (``agent_is_passthrough``) — or
-    whose session user is not its owner (a Slack channel binding: the
-    mentioner) — resolves through an ``AgentPrincipal``, or the flattened
-    tarball would ship a scoped agent every plugin its caller holds: text
-    the agent's scope deliberately withholds, even though the tool seams
-    would still enforce the narrower authority. Both principal paths land in
-    ``src.marketplace_filter._resolve_principal_marketplace``.
-
-    Fail-closed like its callers: any resolution failure (agent row gone,
-    owner unresolvable, no live participants) answers ``None``, which
-    ``_marketplace_components`` reads as "no marketplace content" — never
-    the un-narrowed caller.
+    Fail-closed like its caller: ``None`` means ``_marketplace_components``
+    ships no marketplace content, never the un-narrowed caller's.
     """
-    if session is None or owner is None:
-        return owner
-    if getattr(session, "is_co_session", False):
-        try:
-            from app.auth.session_principal import SessionPrincipal
-            from src.grant_intersection import compute_grant_intersection
-            from src.repositories import chat_session_participants_repo
+    from app.chat.session_identity import content_principal
 
-            # The same construction the co-session token resolver performs
-            # (`app.auth.pat_resolver`): live participants are the whole
-            # authority, no single owner.
-            participants = chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
-            participants = [p for p in participants if getattr(p, "left_at", None) is None]
-            if not participants:
-                return None
-            emails = [p.user_email for p in participants]
-            return SessionPrincipal(
-                session_id=getattr(session, "id", ""),
-                participant_user_ids=[p.user_id for p in participants],
-                participant_emails=emails,
-                intersection=compute_grant_intersection(emails),
-            )
-        except Exception:
-            logger.warning("kai workspace: co-session marketplace narrowing failed — shipping none", exc_info=True)
-            return None
-    agent_id = getattr(session, "agent_id", None)
-    if not agent_id:
-        return owner
-    try:
-        from app.auth.session_principal import AgentPrincipal
-        from src.agent_scope_intersection import agent_is_passthrough, resolve_agent_authority
-        from src.repositories import agents_repo, users_repo
-
-        agent = agents_repo().get_by_id(agent_id)
-        if agent is None or agent.get("deleted_at") is not None:
-            return None
-        if agent_is_passthrough(agent) and str(owner.get("id")) == str(agent.get("owner_user_id")):
-            return owner
-        agent_owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
-        if agent_owner is None:
-            return None
-        return AgentPrincipal(
-            session_id=getattr(session, "id", ""),
-            agent_id=agent_id,
-            owner_user_id=agent_owner["id"],
-            owner_email=agent_owner["email"],
-            intersection=resolve_agent_authority(agent_id),
-            caller_user_id=owner.get("id"),
-            caller_email=owner.get("email"),
-        )
-    except Exception:
-        logger.warning("kai workspace: agent marketplace narrowing failed — shipping none", exc_info=True)
-        return None
+    return content_principal(session, owner)
 
 
 def _marketplace_components(
@@ -1682,7 +1654,7 @@ def _build_workspace_archive(
     # than shipped alongside: the native surface prunes that namespace on every
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
-    synthesized.update(_memory_rule_members(session, conn))
+    synthesized.update(_memory_rule_members(session, conn, owner))
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: Dict[str, Any] = dict(hooks)

@@ -490,6 +490,101 @@ def test_materialize_writes_the_files_into_a_workspace(seeded_app, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# 2b. agent scope — the rules a session STARTS with are content, and a scoped
+#     agent's declared scope has to narrow them, not just its tool calls
+# ---------------------------------------------------------------------------
+
+
+def _seed_two_domains(conn) -> tuple[str, str]:
+    """A required item in each of two memory domains, audience-gated so the
+    DOMAIN grant is what decides who sees which."""
+    from src.repositories.knowledge import KnowledgeRepository
+    from src.repositories.memory_domains import MemoryDomainsRepository
+
+    knowledge, domains = KnowledgeRepository(conn), MemoryDomainsRepository(conn)
+    ids = []
+    for slug, item_id in (("scope-fin", "ki_fin"), ("ki-scope-hr", "ki_hr")):
+        domain_id = domains.create(name=slug, slug=slug, description=None, icon=None, color=None, created_by="admin1")
+        knowledge.create(
+            id=item_id,
+            title=f"Rule {item_id}",
+            content=f"Body of {item_id}",
+            category="engineering",
+            status="approved",
+            is_required=True,
+        )
+        conn.execute("UPDATE knowledge_items SET audience = 'group:Everyone' WHERE id = ?", [item_id])
+        domains.add_item(domain_id, item_id, added_by="admin1")
+        ids.append(domain_id)
+    return ids[0], ids[1]
+
+
+def _agent_principal(reachable_domains: frozenset) -> object:
+    from app.auth.session_principal import AgentPrincipal
+
+    return AgentPrincipal(
+        session_id="chat-scoped",
+        agent_id="ag_scoped",
+        owner_user_id="admin1",
+        owner_email="admin@test.com",
+        intersection={"memory_domain": reachable_domains},
+        caller_user_id="admin1",
+        caller_email="admin@test.com",
+    )
+
+
+def test_a_scoped_agent_only_gets_the_memory_its_scope_reaches(seeded_app):
+    """The finding this section exists for: the rules file IS delivered
+    content, so an agent scoped to one memory domain that starts its turn
+    holding every rule its caller can reach has already been given what its
+    scope was declared to withhold — whatever the tool seams enforce
+    afterwards. `memory_mode` is a real agent-scope axis
+    (`src/agent_scope_intersection.py`), so the narrowing is expressible and
+    has to be applied. (Devin Review on this PR.)"""
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    finance, _hr = _seed_two_domains(conn)
+    conn.close()
+
+    # The caller themselves reaches both.
+    assert set(render_memory_rule_files("admin@test.com")) == {"km_ki_fin.md", "km_ki_hr.md"}
+
+    # Their agent, scoped to one domain, reaches exactly that one.
+    scoped = render_memory_rule_files("admin@test.com", principal=_agent_principal(frozenset({finance})))
+    assert set(scoped) == {"km_ki_fin.md"}
+    assert "Body of ki_hr" not in "".join(scoped.values())
+
+
+def test_an_item_in_no_domain_is_not_something_memory_scope_can_narrow(seeded_app):
+    """Stated rather than hidden: `memory_mode` scopes an agent by memory
+    DOMAIN, so an item that belongs to no domain and carries no audience has
+    nothing for that scope to gate, and reaches a scoped agent the same way it
+    reaches the agent's own PAT through `GET /api/memory/bundle` today. That is
+    the existing authorization model, not something this delivery path decides
+    — narrowing it here alone would make the sandbox and the agent's own API
+    disagree about what the agent may read."""
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_domainless")  # no domain, no audience
+    conn.close()
+
+    scoped = render_memory_rule_files("admin@test.com", principal=_agent_principal(frozenset()))
+    assert "km_ki_domainless.md" in scoped
+
+
+def test_an_agent_scoped_to_no_memory_gets_none_of_it(seeded_app):
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    _seed_two_domains(conn)
+    conn.close()
+
+    assert render_memory_rule_files("admin@test.com", principal=_agent_principal(frozenset())) == {}
+
+
+# ---------------------------------------------------------------------------
 # 3. the native seam — WorkdirManager converges the workspace
 # ---------------------------------------------------------------------------
 
@@ -600,3 +695,157 @@ def test_the_rules_reach_a_profiled_session_directory(workdir):
     sdir = mgr.prepare_session_dir("u@x", "chat-2", profile=profile)
     assert not (sdir / ".claude").is_symlink()
     assert (sdir / ".claude" / "rules" / "km_ki_a.md").read_text() == "rule A\n"
+
+
+# ---------------------------------------------------------------------------
+# 4. the native seam, narrowed — a scoped agent session must not READ the
+#    caller-wide set the shared workspace holds
+# ---------------------------------------------------------------------------
+
+
+def test_a_narrowed_session_gets_its_own_copy_of_the_rules(workdir):
+    """`override_session_memory_rules` forces `.claude` to a COPY first. In a
+    plain session it is a symlink into the shared workspace, so writing the
+    agent's narrower set through it would replace every OTHER session's rules
+    with this agent's."""
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("u@x")
+    sdir = mgr.prepare_session_dir("u@x", "chat-scoped")
+    assert (sdir / ".claude").is_symlink(), "the plain session starts out linked"
+
+    written = mgr.override_session_memory_rules(sdir, "u@x", {"km_narrow.md": "narrow\n"})
+
+    assert written == 1
+    assert not (sdir / ".claude").is_symlink(), "the session must own its .claude before writing"
+    assert (sdir / ".claude" / "rules" / "km_narrow.md").read_text() == "narrow\n"
+    assert not (sdir / ".claude" / "rules" / "km_ki_a.md").exists(), "the caller-wide rule must be pruned"
+    # The user's own workspace is untouched — their plain sessions still read it.
+    assert (_rules(mgr, "u@x") / "km_ki_a.md").read_text() == "rule A\n"
+
+
+def test_an_empty_narrowed_set_removes_the_callers_rules_from_the_session(workdir):
+    """An agent whose scope reaches no corporate memory is a real answer, and
+    it has to take the copied-in rules with it — otherwise the narrowing is
+    exactly backwards for the agent that was scoped hardest."""
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("u@x")
+    sdir = mgr.prepare_session_dir("u@x", "chat-empty")
+
+    assert mgr.override_session_memory_rules(sdir, "u@x", {}) == 0
+    assert not list((sdir / ".claude" / "rules").glob("km_*.md"))
+    assert (_rules(mgr, "u@x") / "km_ki_a.md").exists(), "the workspace copy survives"
+
+
+def test_a_profiled_session_is_already_a_copy_and_stays_one(workdir):
+    from app.chat.profiles import ChatProfile
+
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("u@x")
+    profile = ChatProfile(slug="p", claude_md="persona", skill_name="agnes-agent-context", skill_body="skill")
+    sdir = mgr.prepare_session_dir("u@x", "chat-prof", profile=profile)
+    assert not (sdir / ".claude").is_symlink()
+
+    mgr.override_session_memory_rules(sdir, "u@x", {"km_narrow.md": "narrow\n"})
+
+    assert (sdir / ".claude" / "rules" / "km_narrow.md").exists()
+    assert not (sdir / ".claude" / "rules" / "km_ki_a.md").exists()
+    assert (_rules(mgr, "u@x") / "km_ki_a.md").exists()
+
+
+def test_the_spawn_seam_narrows_a_scoped_agents_session(workdir, seeded_app, monkeypatch):
+    """`ChatManager._narrow_session_memory_rules` is what connects the two
+    halves: the workspace holds the USER's rules, and a session whose identity
+    narrows gets its own, narrower copy before the sandbox ever reads them.
+
+    Driven unbound against a stub `self` — the method reaches only
+    `self._workdir_mgr`, and building a whole ChatManager would test the
+    fixture rather than the seam."""
+    from types import SimpleNamespace
+
+    import src.repositories as repos
+    from app.chat.manager import ChatManager
+
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("admin@test.com")
+    sdir = mgr.prepare_session_dir("admin@test.com", "chat-agent")
+    assert (sdir / ".claude" / "rules" / "km_ki_a.md").exists(), "the caller-wide set is what it starts from"
+
+    conn_admin = {"id": "admin1", "email": "admin@test.com"}
+    scoped_agent = {
+        "id": "ag_s",
+        "deleted_at": None,
+        "owner_user_id": "admin1",
+        "tables_mode": "all",
+        "plugins_mode": "all",
+        "connections_mode": "all",
+        "memory_mode": "selected",
+    }
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: scoped_agent))
+    monkeypatch.setattr(
+        repos,
+        "users_repo",
+        lambda: SimpleNamespace(get_by_email=lambda _e: conn_admin, get_by_id=lambda _i: conn_admin),
+    )
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.resolve_agent_authority",
+        lambda _a, *_args, **_kw: {"memory_domain": frozenset()},
+    )
+
+    session = SimpleNamespace(
+        id="chat-agent", user_email="admin@test.com", agent_id="ag_s", is_co_session=False, started_at=None
+    )
+    ChatManager._narrow_session_memory_rules(SimpleNamespace(_workdir_mgr=mgr), session, scoped_agent, sdir)
+
+    assert not (sdir / ".claude").is_symlink(), "the narrowed session owns its .claude"
+    assert not list((sdir / ".claude" / "rules").glob("km_*.md")), "the caller-wide rules must be gone"
+    assert (_rules(mgr, "admin@test.com") / "km_ki_a.md").exists(), "the user's own workspace is untouched"
+
+
+def test_a_passthrough_agent_is_left_on_the_shared_workspace_set(workdir, seeded_app, monkeypatch):
+    """Its authority IS the caller's, so the workspace set is already right and
+    copying `.claude` per session would buy nothing."""
+    from types import SimpleNamespace
+
+    import src.repositories as repos
+    from app.chat.manager import ChatManager
+
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("admin@test.com")
+    sdir = mgr.prepare_session_dir("admin@test.com", "chat-pass")
+
+    owner = {"id": "admin1", "email": "admin@test.com"}
+    passthrough = {
+        "id": "ag_p",
+        "deleted_at": None,
+        "owner_user_id": "admin1",
+        "tables_mode": "all",
+        "plugins_mode": "all",
+        "connections_mode": "all",
+        "memory_mode": "all",
+    }
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: passthrough))
+    monkeypatch.setattr(
+        repos, "users_repo", lambda: SimpleNamespace(get_by_email=lambda _e: owner, get_by_id=lambda _i: owner)
+    )
+
+    session = SimpleNamespace(
+        id="chat-pass", user_email="admin@test.com", agent_id="ag_p", is_co_session=False, started_at=None
+    )
+    ChatManager._narrow_session_memory_rules(SimpleNamespace(_workdir_mgr=mgr), session, passthrough, sdir)
+
+    assert (sdir / ".claude").is_symlink(), "an unnarrowed session keeps the shared workspace link"
+    assert (sdir / ".claude" / "rules" / "km_ki_a.md").exists()
+
+
+def test_the_spawn_path_still_calls_the_narrowing_seam():
+    """A source guard, because the two behaviour tests above drive the method
+    directly: dropping its one call site in `_spawn_live` would leave them
+    green while every scoped agent silently read the caller-wide set again."""
+    import inspect
+
+    from app.chat.manager import ChatManager
+
+    body = inspect.getsource(ChatManager._spawn_live)
+    assert "_narrow_session_memory_rules(" in body, (
+        "_spawn_live must still narrow a scoped agent's corporate memory before _spawn_runner uploads the workdir"
+    )

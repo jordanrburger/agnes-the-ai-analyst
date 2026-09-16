@@ -567,10 +567,22 @@ Two boundaries worth stating plainly:
   design, and "the caller's granted memory" has no single answer for a session
   several people drive. They reach the library through `knowledge_search`,
   which is intersection-gated.
-- **The files are user-scoped, agent sessions included.** An agent's declared
-  `memory_mode` scope is enforced live at the tool seams (`AgentPrincipal`,
-  including `knowledge_search`); the static rule text a session starts with is
-  the session user's own, the same rule the rendered workspace prompt follows.
+- **A scoped agent's session is narrowed too.** The rules file is delivered
+  *content*, so it resolves for the session's effective identity
+  (`app.chat.session_identity.content_principal` — the same resolver the
+  marketplace overlay uses), not for the caller's own grants. An agent whose
+  `memory_mode` reaches one domain starts its turn holding that domain's rules
+  and no others; the tool seams would refuse the wider authority at call time,
+  but by then the text has already been handed over. On the native side the
+  workspace keeps the *user's* set (their own sessions read it) and a narrowed
+  session gets its own `.claude` copy; on the engine side the tarball is built
+  per session, so it simply resolves against the principal. Either path fails
+  closed: an identity that cannot be resolved delivers nothing.
+
+  What `memory_mode` cannot narrow is an item in no domain at all — there is
+  nothing for a domain grant to gate, and it reaches a scoped agent exactly as
+  it reaches that agent's own PAT through `GET /api/memory/bundle`. That is the
+  authorization model, not a decision of this delivery path.
 
 Before #2293 only the laptop writer existed: an item an admin approved, marked
 required and granted reached every analyst workspace and no chat session at

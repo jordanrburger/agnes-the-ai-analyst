@@ -615,6 +615,43 @@ class WorkdirManager:
         skill_dir.mkdir(parents=True, exist_ok=True)
         (skill_dir / "SKILL.md").write_text(profile.skill_body, encoding="utf-8")
 
+    def override_session_memory_rules(self, sdir: Path, user_email: str, files: "dict[str, str]") -> int:
+        """Replace the `km_*.md` set inside ONE session's own ``.claude``.
+
+        The workspace-level convergence writes the USER's corporate memory, and
+        every plain session of theirs links it — which is right, because those
+        sessions run with the user's own authority. A session whose identity
+        NARROWS that authority (a scoped agent) must not read the same files:
+        the rules are delivered content, and an agent scoped to one memory
+        domain that starts its turn holding every rule its caller can reach has
+        been handed exactly what its scope was declared to withhold, before any
+        tool seam gets a chance to enforce anything.
+
+        So the narrowed set is written HERE, into the session directory, and
+        ``.claude`` is forced to be a COPY first — in a plain session it is a
+        symlink into the shared workspace, and writing through it would replace
+        every other session's rules with this agent's narrower set. Same
+        containment (and the same idiom) as :meth:`materialize_preview_skill`.
+
+        ``files`` is the narrowed render. An EMPTY dict is a real answer — the
+        agent's scope reaches no corporate memory — and prunes the copied-in
+        rules rather than leaving them, which is the whole point.
+
+        Returns the number of files written.
+        """
+        import shutil
+
+        claude_dst = sdir / ".claude"
+        if claude_dst.is_symlink():
+            claude_dst.unlink()
+            src = self.user_workspace(user_email) / ".claude"
+            if src.exists():
+                shutil.copytree(src, claude_dst)
+        claude_dst.mkdir(parents=True, exist_ok=True)
+        from src.memory_rules import write_rule_files
+
+        return write_rule_files(claude_dst / "rules", files)
+
     #: A draft skill body is a document, but it is also an untrusted string
     #: being written to disk. Bounded here as well as at the API edge.
     MAX_PREVIEW_BODY_CHARS = 40_000

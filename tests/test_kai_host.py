@@ -1241,7 +1241,7 @@ def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_ap
     import app.chat.memory_rules as memrules
 
     seen = {}
-    started = _dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=_dt.timezone.utc)
+    started = _dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=_dt.UTC)
 
     def _spy(user_email, **kwargs):
         seen.update({"user_email": user_email, **kwargs})
@@ -1257,7 +1257,91 @@ def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_ap
     from app.api.kai import _memory_rule_members
 
     assert _memory_rule_members(_Session()) == {}
-    assert seen == {"user_email": "analyst@test.com", "conn": None, "now": started}
+    assert seen == {"user_email": "analyst@test.com", "principal": None, "conn": None, "now": started}
+
+
+def test_workspace_corporate_memory_narrows_a_scoped_agent(seeded_app, kai_env, monkeypatch):
+    """The rules file is delivered CONTENT, so it resolves for the session's
+    EFFECTIVE identity — the same `content_principal` the marketplace overlay
+    beside it uses. A scoped agent that started its turn holding every rule its
+    caller can reach has already been handed what its scope exists to withhold,
+    whatever the tool seams enforce afterwards. (Devin Review on this PR.)"""
+    from types import SimpleNamespace
+
+    import src.repositories as repos
+    from app.api import kai as kai_mod
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+    from src.repositories.memory_domains import MemoryDomainsRepository
+
+    conn = get_system_db()
+    domain_id = MemoryDomainsRepository(conn).create(
+        name="Finance", slug="kai-fin", description=None, icon=None, color=None, created_by="admin1"
+    )
+    KnowledgeRepository(conn).create(
+        id="ki_kai_fin",
+        title="Finance rule",
+        content="Body of ki_kai_fin",
+        category="engineering",
+        status="approved",
+        is_required=True,
+    )
+    # Audience-gated so the DOMAIN grant is what decides who receives it.
+    conn.execute("UPDATE knowledge_items SET audience = 'group:Everyone' WHERE id = 'ki_kai_fin'")
+    MemoryDomainsRepository(conn).add_item(domain_id, "ki_kai_fin", added_by="admin1")
+    conn.close()
+
+    owner = {"id": "admin1", "email": "admin@test.com"}
+    scoped_agent = {
+        "id": "ag_s",
+        "deleted_at": None,
+        "owner_user_id": "admin1",
+        "tables_mode": "all",
+        "plugins_mode": "all",
+        "connections_mode": "all",
+        "memory_mode": "selected",
+    }
+    monkeypatch.setattr(repos, "agents_repo", lambda: SimpleNamespace(get_by_id=lambda _i: scoped_agent))
+    monkeypatch.setattr(repos, "users_repo", lambda: SimpleNamespace(get_by_id=lambda _i: owner, get_by_email=lambda _e: owner))
+
+    def _agent_session():
+        return SimpleNamespace(
+            id="s-scoped", agent_id="ag_s", user_email="admin@test.com", is_co_session=False, started_at=None
+        )
+
+    # Scoped to the domain → the rule rides along.
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.resolve_agent_authority",
+        lambda _a, *_args, **_kw: {"memory_domain": frozenset({domain_id})},
+    )
+    assert ".claude/rules/km_ki_kai_fin.md" in kai_mod._memory_rule_members(_agent_session(), None, owner)
+
+    # Scoped away from it → it does not, even though the CALLER can reach it.
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.resolve_agent_authority",
+        lambda _a, *_args, **_kw: {"memory_domain": frozenset()},
+    )
+    assert kai_mod._memory_rule_members(_agent_session(), None, owner) == {}
+
+    plain = SimpleNamespace(
+        id="s-plain", agent_id=None, user_email="admin@test.com", is_co_session=False, started_at=None
+    )
+    assert ".claude/rules/km_ki_kai_fin.md" in kai_mod._memory_rule_members(plain, None, owner)
+
+
+def test_workspace_corporate_memory_fails_closed_without_an_owner(seeded_app, kai_env):
+    """An agent session whose caller cannot be resolved has no identity to
+    narrow AGAINST. Falling back to the session user's own grants there is the
+    precise shape of the bug, so it ships nothing instead."""
+    from types import SimpleNamespace
+
+    from app.api import kai as kai_mod
+
+    _seed_required_memory("ki_kai_noowner")
+    session = SimpleNamespace(
+        id="s-x", agent_id="ag_x", user_email="analyst@test.com", is_co_session=False, started_at=None
+    )
+    assert kai_mod._memory_rule_members(session, None, None) == {}
 
 
 def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_env):

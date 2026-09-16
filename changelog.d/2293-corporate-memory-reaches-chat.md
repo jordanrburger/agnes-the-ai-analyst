@@ -27,7 +27,13 @@
   prune each other's files. Co-drive sessions are deliberately
   excluded (they link no personal workspace, and "the caller's memory" has no
   single answer for a session several people drive) and reach the library
-  through the intersection-gated `knowledge_search`. The sandbox `CLAUDE.md`
+  through the intersection-gated `knowledge_search`. A **scoped agent's** session
+  is narrowed rather than given its caller's set: the rules file is delivered
+  content, so it resolves for the session's effective identity — the same
+  `content_principal` resolver the marketplace overlay uses, now shared between
+  them — and an agent whose `memory_mode` reaches one memory domain starts its
+  turn holding that domain's rules and no others. Both paths fail closed: an
+  identity that cannot be resolved delivers nothing. The sandbox `CLAUDE.md`
   regains its Corporate Memory section, worded for a reader who cannot run
   `agnes pull`. Issue #2293; see `docs/corporate-memory-governance.md` →
   *Where the rules actually land*.

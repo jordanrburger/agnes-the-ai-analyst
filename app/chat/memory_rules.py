@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from src.memory_rules import WRITER_SANDBOX, render_rule_files, write_rule_files
 
@@ -43,10 +43,11 @@ RULES_SUBDIR = ".claude/rules"
 def render_memory_rule_files(
     user_email: str,
     *,
-    conn: Optional[Any] = None,
-    now: Optional[datetime] = None,
-) -> Optional[dict[str, str]]:
-    """``{filename: content}`` — this user's corporate-memory rule files.
+    principal: Any | None = None,
+    conn: Any | None = None,
+    now: datetime | None = None,
+) -> dict[str, str] | None:
+    """``{filename: content}`` — the corporate-memory rule files for a session.
 
     Filenames only (``km_<id>.md`` / ``km_approved.md``); the caller decides
     whether they become paths under a workspace or arcnames in a tarball.
@@ -56,6 +57,22 @@ def render_memory_rule_files(
     item the caller's own ``agnes pull`` would not: audience groups, domain
     grants, the personal opt-out, ``distribution_mode`` and the token budget
     are applied there, once.
+
+    ``principal`` is the session's effective identity
+    (``app.chat.session_identity.content_principal``) when it NARROWS the
+    caller — a scoped agent, a co-session. Pass it and the bundle is resolved
+    against that authority instead of the user's own grants: an agent scoped
+    to one memory domain must not begin its turn holding every rule its caller
+    can reach, which is text its declared scope exists to withhold. The tool
+    seams enforce the narrower authority at call time either way; the file on
+    disk is the part that has to be narrowed here, and only here.
+    ``build_agent_bundle`` already understands a principal — ``_effective_
+    groups`` and ``_caller_granted_memory_domains`` both branch on it — so this
+    passes it through rather than re-deriving anything.
+
+    Omit it for a plain solo session, where the caller's own grants ARE the
+    answer (and for the workspace convergence, whose files belong to the user,
+    not to any one session).
 
     ``conn`` is optional and stays optional: this module opens no connection
     of its own (on Postgres opening the system DuckDB is a forbidden
@@ -76,12 +93,17 @@ def render_memory_rule_files(
         from app.api.memory import build_agent_bundle
         from src.repositories import users_repo
 
-        # Read via the factory so it honors use_pg() — a direct DuckDB read
-        # would hit the frozen system file on a Postgres instance (#518).
-        user = users_repo().get_by_email(user_email)
-        if not user:
-            return None
-        bundle = build_agent_bundle(dict(user), conn, now=now)
+        subject: Any
+        if principal is not None:
+            subject = principal
+        else:
+            # Read via the factory so it honors use_pg() — a direct DuckDB read
+            # would hit the frozen system file on a Postgres instance (#518).
+            user = users_repo().get_by_email(user_email)
+            if not user:
+                return None
+            subject = dict(user)
+        bundle = build_agent_bundle(subject, conn, now=now)
         return render_rule_files(
             bundle.get("mandatory") or [],
             bundle.get("approved") or [],
@@ -92,7 +114,7 @@ def render_memory_rule_files(
         return None
 
 
-def materialize_memory_rules(user_email: str, workspace: Path, *, conn: Optional[Any] = None) -> int:
+def materialize_memory_rules(user_email: str, workspace: Path, *, conn: Any | None = None) -> int:
     """Write this user's corporate-memory rules into ``workspace``.
 
     Returns the number of files written (``0`` when the caller's bundle is
