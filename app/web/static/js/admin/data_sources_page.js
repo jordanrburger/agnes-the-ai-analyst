@@ -14,8 +14,11 @@ const API_REGISTER_TABLE = "/api/admin/register-table";
 // Server-rendered by the shared icon macro, read once and interpolated into
 // the JS-built cards. Trusted markup by construction — it never touches user
 // input — and it keeps this page from growing a private copy of two glyphs.
-const ICO_CHEVRON = document.getElementById("ds-ico-chevron").innerHTML;
-const ICO_CARET = document.getElementById("ds-ico-caret").innerHTML;
+// The package builder loads this script for the wizard it shares with this
+// page (#2516) but has no connections list of its own, so these two
+// <template> tags don't exist there — guarded rather than assumed present.
+const ICO_CHEVRON = document.getElementById("ds-ico-chevron")?.innerHTML || "";
+const ICO_CARET = document.getElementById("ds-ico-caret")?.innerHTML || "";
 
 function showToast(msg, ok) {
   const el = document.getElementById("ds-toast");
@@ -2001,6 +2004,11 @@ function _connectionCardHtml(row) {
 
 async function loadConnections() {
   const list = document.getElementById("ds-conn-list");
+  // The package builder loads this script for the wizard (#2516) but has no
+  // connections list to populate — every caller below awaits this, so
+  // returning early here (rather than only guarding the call site) is what
+  // keeps all of them from dereferencing a null `list`.
+  if (!list) return;
   try {
     // No `?source_type=` filter. This list is EVERY source — the page used to
     // ask for Keboola alone while its own Add drawer registered BigQuery
@@ -6118,7 +6126,9 @@ function isSourceOpen(id) {
   return !!body && !body.hidden;
 }
 
-document.getElementById("ds-conn-list").addEventListener("click", (e) => {
+// The package builder loads this script for the wizard (#2516) but renders
+// no connections list of its own — guarded rather than assumed present.
+document.getElementById("ds-conn-list")?.addEventListener("click", (e) => {
   const caret = e.target.closest("[data-disclose]");
   if (caret) {
     setSourceOpen(caret.dataset.disclose, !isSourceOpen(caret.dataset.disclose));
@@ -6229,14 +6239,25 @@ window.addEventListener("resize", closeSourceMenu);
 
 /* ── Event wiring ────────────────────────────────────────────────────────── */
 
-document.getElementById("ds-add-btn").addEventListener("click", () => openWizard());
+// "+ Add source" lives on the connections list only — the package builder
+// opens the same wizard overlay from its own button instead (#2516).
+document.getElementById("ds-add-btn")?.addEventListener("click", () => openWizard());
 document.getElementById("ds-wizard-close").addEventListener("click", closeWizard);
 document.getElementById("ds-wizard-cancel").addEventListener("click", closeWizard);
 
 // Step 1: the connector picker swaps the connect form. SharePoint runs its
 // own drawer (own 3-step flow, own endpoints) rather than a form inside this
-// one — picking it closes this wizard and opens that one instead.
+// one — picking it closes this wizard and opens that one instead. That
+// drawer's own markup (`#sp-wizard-overlay` and everything inside it) is
+// only rendered on /admin/data-sources, so the package builder disables the
+// tile instead of opening a wizard `openSpWizard()` cannot initialise (#2516).
+const _spWizardAvailable = !!document.getElementById("sp-wizard-overlay");
 document.querySelectorAll("[data-wsrc]").forEach((opt) => {
+  if (opt.dataset.wsrc === "sharepoint" && !_spWizardAvailable) {
+    opt.disabled = true;
+    opt.title = "Connecting SharePoint from here isn't available yet — use \"+ Add source\" on Data sources.";
+    return;
+  }
   opt.addEventListener("click", () => {
     if (opt.dataset.wsrc === "sharepoint") {
       closeWizard();
