@@ -464,9 +464,35 @@ class ChatSessionPgRepository:
         a resumable walk lets an excluded row's position get skipped
         without ever being reflected in what the caller can safely resume
         from (push-sink defect fix, design 2026-09-08 §3.12).
+
+        A session owned by a seeded system identity is left out here, in
+        the query, for the same keyset reason: the semantic drafter's
+        headless auto-draft turns (``app.auth.system_users``) are Agnes
+        talking to itself, and every consumer of this page -- the
+        conversation-corpus export, the chat-corpus facet extraction --
+        reads it as what people said. Filtering the returned rows instead
+        would let a page consist entirely of plumbing and hand the caller
+        nothing to advance its watermark past. The predicate is
+        ``src.service_accounts.is_system_identity`` in SQL: ``users.kind =
+        'system'`` OR the e-mail on the canonical list, so a row that
+        predates the 0098 backfill is still recognised.
         """
-        clauses = ["last_message_at IS NOT NULL", "last_message_at >= :since", "last_message_at < :until"]
-        params: dict = {"since": since, "until": until, "limit": limit}
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS, SYSTEM_IDENTITY_KIND
+
+        clauses = [
+            "last_message_at IS NOT NULL",
+            "last_message_at >= :since",
+            "last_message_at < :until",
+            "lower(user_email) <> ALL(:system_emails)",
+            "NOT EXISTS (SELECT 1 FROM users u WHERE u.email = chat_sessions.user_email AND u.kind = :system_kind)",
+        ]
+        params: dict = {
+            "since": since,
+            "until": until,
+            "limit": limit,
+            "system_emails": list(SYSTEM_IDENTITY_EMAILS),
+            "system_kind": SYSTEM_IDENTITY_KIND,
+        }
         if surfaces:
             clauses.append("surface = ANY(:surfaces)")
             params["surfaces"] = list(surfaces)

@@ -303,3 +303,47 @@ def test_list_completed_between_after_is_exclusive(repo):
     cursor = (first_page[0]["last_message_at"], first_page[0]["id"])
     rest = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=50, after=cursor)
     assert [r["id"] for r in rest] == [s2.id]  # s1 itself never reappears
+
+
+def test_list_completed_between_leaves_out_a_seeded_system_identity(repo):
+    """A session Agnes runs as itself (the semantic drafter's headless
+    auto-draft turns) is not part of the corpus -- and the exclusion is in
+    the query, not on the returned rows: a ``limit=1`` walk gets the
+    person's session as its first page instead of a page of plumbing with
+    nothing to advance a watermark past. Case-insensitive, like
+    ``is_system_identity``."""
+    drafter = repo.create_session(user_email="semantic-drafter@system.local", surface=Surface.API)
+    shouty = repo.create_session(user_email="Semantic-Drafter@System.Local", surface=Surface.API)
+    person = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    _seed_message(repo, drafter.id, _BASE + timedelta(minutes=1))
+    _seed_message(repo, shouty.id, _BASE + timedelta(minutes=2))
+    _seed_message(repo, person.id, _BASE + timedelta(minutes=3))
+
+    rows = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=50)
+    assert [r["id"] for r in rows] == [person.id]
+
+    first_page = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=1)
+    assert [r["id"] for r in first_page] == [person.id]
+
+
+def test_list_completed_between_leaves_out_a_kind_system_row_not_on_the_list(repo):
+    """The Postgres half of the predicate: a ``users.kind='system'`` row is
+    out even when its address is not on the canonical list. The frozen
+    DuckDB ``users`` table has no ``kind`` column, so there the list IS the
+    predicate (the same fallback ``is_system_identity`` takes)."""
+    if not hasattr(repo, "_engine"):
+        pytest.skip("users.kind is Postgres-only; the DuckDB side matches the e-mail list alone")
+    from src.repositories.users_pg import UsersPgRepository
+
+    users = UsersPgRepository(repo._engine)
+    users.create(id="robot-1", email="robot@internal.example", name="Robot")
+    users.mark_system_identity("robot-1")
+    users.create(id="person-1", email="u@x.com", name="Person")
+
+    robot = repo.create_session(user_email="robot@internal.example", surface=Surface.API)
+    person = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    _seed_message(repo, robot.id, _BASE + timedelta(minutes=1))
+    _seed_message(repo, person.id, _BASE + timedelta(minutes=2))
+
+    rows = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=50)
+    assert [r["id"] for r in rows] == [person.id]

@@ -643,7 +643,11 @@ def iter_conversations(
     filter would let a page come back empty of matches while still
     consuming a keyset position, which is harmless for a one-shot pull but
     wrong for a resumable walk (design 2026-09-08 §3.12, push-sink defect
-    fix). ``surfaces`` wins when both are given.
+    fix). ``surfaces`` wins when both are given. For the same reason a
+    session owned by a seeded system identity (the semantic drafter's
+    headless auto-draft turns) never reaches this function at all --
+    ``list_completed_between`` leaves it out in SQL, so a page is never made
+    of rows nobody is behind.
 
     Returns ``(records, next_cursor, keys)`` — ``keys[i]`` is the
     underlying ``(last_message_at, id)`` keyset position ``records[i]`` was

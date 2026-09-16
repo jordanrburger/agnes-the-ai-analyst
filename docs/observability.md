@@ -863,7 +863,11 @@ this cost and where does it burn". The corpus export is a different product:
 one COMPLETE record per chat session, every surface (web, Slack, Telegram,
 agent API), built on-instance from what the instance already keeps
 (`chat_sessions`, `chat_messages`, `llm_calls`, `chat_message_feedback`,
-`agent_memories`) — for "why are the answers bad, at scale".
+`agent_memories`) — for "why are the answers bad, at scale". A session owned
+by a seeded system identity (the semantic drafter's headless auto-draft turns)
+is not part of the corpus: `list_completed_between` leaves it out in the query
+itself, so neither this export nor the chat-corpus facet extraction that pages
+through the same assembly ever sees Agnes talking to itself.
 
 ### Shape
 

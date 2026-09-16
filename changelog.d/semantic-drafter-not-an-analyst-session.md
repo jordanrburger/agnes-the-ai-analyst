@@ -13,3 +13,12 @@
   instead of "not exported yet, retry shortly". A file exported before this change
   stays readable but is labelled frozen; existing summary rows age out of the
   listing's default 7-day window on their own.
+- **Nor do they reach the two corpora that read `chat_sessions` directly.** The
+  conversation-corpus export (`GET /api/admin/conversations/corpus` and the push
+  sink) and the chat-corpus facet extraction behind `/admin/session-analysis` page
+  through `list_completed_between`; a session owned by a seeded system identity is
+  now left out in that query itself — in SQL, not on the returned rows, so a
+  resumable walk can never be handed a page made only of plumbing with nothing to
+  advance its watermark past. On the Postgres side the test is `users.kind =
+  'system'` or the canonical e-mail list; the frozen DuckDB side matches the list.
+  One paid LLM call per drafter session per prompt version stops with it.
