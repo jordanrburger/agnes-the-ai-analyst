@@ -5662,7 +5662,11 @@ const _TOOL_LABELS = {
   Edit: "Editing a file",
   Glob: "Listing files",
   Grep: "Searching files",
+  // Both names of the SDK's subagent-dispatch tool: `Task` is what the engine
+  // puts in the SDK's tool list, `Agent` what the model emits when it calls it
+  // (seen live on the kai-agent engine). The card headlines whichever arrives.
   Task: "Delegating to a subagent",
+  Agent: "Delegating to a subagent",
   WebSearch: "Searching the web",
   WebFetch: "Fetching a page",
   TodoWrite: "Planning steps",
