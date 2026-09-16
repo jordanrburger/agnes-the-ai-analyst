@@ -575,12 +575,32 @@ def test_the_resolver_probe_classifies_and_never_raises(monkeypatch):
     assert resolved_host_scope("") == "unknown"
 
 
-def test_the_resolver_probe_does_not_hang_the_boot(monkeypatch):
-    """A black-holing resolver must cost the deadline, not the boot."""
+def test_the_resolver_probe_does_not_hang_the_boot_or_the_shutdown(monkeypatch):
+    """A black-holing resolver must cost the deadline — and nothing after it.
+
+    Two halves, and the second is the one that is easy to get wrong (Devin
+    Review on #2548): nothing can interrupt a running `getaddrinfo`, so
+    "we stopped waiting" only holds if the thread still running it is
+    ABANDONED at interpreter exit. A `ThreadPoolExecutor` is not — its
+    workers are joined by `concurrent.futures.thread._python_exit` even
+    after `shutdown(wait=False)` — so a query that is accepted and never
+    answered would hold the process open past its stop grace period on the
+    next rolling deploy. Hence: a daemon thread, asserted as such.
+    """
     import socket
+    import threading
     import time
 
     from app.chat.config import resolved_host_scope
+
+    started_threads: list = []
+    real_start = threading.Thread.start
+
+    def _spy(self):
+        started_threads.append(self)
+        return real_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", _spy)
 
     def _slow(*a, **k):
         time.sleep(5)
@@ -590,6 +610,10 @@ def test_the_resolver_probe_does_not_hang_the_boot(monkeypatch):
     started = time.monotonic()
     assert resolved_host_scope("slow.example.com", timeout=0.2) == "unknown"
     assert time.monotonic() - started < 2.0
+    # The abandoned worker must not be something the interpreter will join.
+    workers = [t for t in started_threads if t.name == "agnes-rails-dns"]
+    assert workers, "the lookup must run on its own named thread"
+    assert all(t.daemon for t in workers), "the resolver thread must be a daemon"
 
 
 @pytest.mark.parametrize("mode", ["open", "allowlist"])

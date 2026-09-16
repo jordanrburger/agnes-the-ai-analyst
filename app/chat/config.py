@@ -667,24 +667,40 @@ def resolved_host_scope(host: str, *, timeout: float = 2.0) -> str:
     ``"unknown"`` — which callers must treat as "cannot tell", never as
     grounds to refuse.
     """
-    import concurrent.futures
     import socket
+    import threading
 
     host = (host or "").strip().strip("[]")
     if not host:
         return "unknown"
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    try:
-        # getaddrinfo takes no timeout of its own and a black-holing resolver
-        # can sit for tens of seconds, so it runs off-thread behind a deadline
-        # rather than stalling the lifespan (the sibling sidecar probe caps
-        # itself the same way, for the same reason).
-        infos = executor.submit(socket.getaddrinfo, host, None, 0, socket.SOCK_STREAM).result(timeout=timeout)
-    except Exception:  # noqa: BLE001 — any failure means "cannot tell"
+
+    # getaddrinfo takes no timeout of its own and a black-holing resolver can
+    # sit for tens of seconds, so it runs off-thread behind a deadline rather
+    # than stalling the lifespan (the sibling sidecar probe caps itself the
+    # same way, for the same reason).
+    #
+    # A bare DAEMON thread, not a ThreadPoolExecutor: neither can interrupt a
+    # running getaddrinfo, but an executor's workers are joined by
+    # `concurrent.futures.thread._python_exit` at interpreter shutdown — so a
+    # query that is accepted and never answered would let the boot continue
+    # and then hold the process open past its stop grace period on the next
+    # rolling deploy, turning a bounded boot check into an unbounded shutdown
+    # one. A daemon thread is abandoned at exit, which is what "we stopped
+    # waiting" has to mean here (Devin Review on #2548).
+    box: list = []
+
+    def _lookup() -> None:
+        try:
+            box.append(socket.getaddrinfo(host, None, 0, socket.SOCK_STREAM))
+        except Exception:  # noqa: BLE001 — any failure means "cannot tell"
+            box.append(None)
+
+    worker = threading.Thread(target=_lookup, name="agnes-rails-dns", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    infos = box[0] if box else None
+    if not infos:
         return "unknown"
-    finally:
-        # wait=False: the point of the deadline is not to inherit the hang.
-        executor.shutdown(wait=False)
     scopes = set()
     for info in infos:
         try:
