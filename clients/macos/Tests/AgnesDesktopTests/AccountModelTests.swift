@@ -74,6 +74,78 @@ final class AccountModelTests: XCTestCase {
       ])
   }
 
+  /// Final review, I1: `cli/commands/status.py` deliberately returns
+  /// `account_id: ""` / `instance_id: ""` when it cannot reach the server —
+  /// an empty id must never become a real workspace key, and must never be
+  /// announced as "the workspace changed to nothing" (which would wipe
+  /// every cache for a workspace that has not actually changed). The last
+  /// KNOWN key survives; only `state` carries the offline signal.
+  func testOfflineStatusWithEmptyIdsNeverFormsAPhantomWorkspaceKeyAndKeepsTheLastKnownOne()
+    async throws
+  {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    var announced: [WorkspaceKey?] = []
+    model.onWorkspaceChanged = { announced.append($0) }
+
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
+    XCTAssertEqual(announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")])
+
+    // The server goes unreachable: whoami fails non-auth, and status falls
+    // back to its offline shape (empty ids).
+    cli.whoamiResult = .failure(AgnesCLIError.commandFailed(exitCode: 1, standardError: "offline"))
+    cli.statusResult = .success(
+      try AgnesCLIOutputParser.parseStatus(
+        #"{"api_url": "https://agnes.example.com", "account_id": "", "instance_id": ""}"#))
+
+    await model.refresh(executable: executable)
+
+    guard case .unavailable = model.state else {
+      return XCTFail("expected .unavailable while offline, got \(model.state)")
+    }
+    XCTAssertEqual(
+      model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"),
+      "the last known key must survive an offline status with empty ids")
+    XCTAssertEqual(
+      announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")],
+      "an empty-id status must never announce a workspace change")
+  }
+
+  /// Final review, I2: `whoami`'s offline cached-token shape must render as
+  /// the unavailable state, not a blank-named "signed in" identity, and
+  /// must never touch the last known workspace key (the shape carries no
+  /// real `account_id`/`instance`, so announcing it would wipe every
+  /// cache — the same failure mode I1 fixed for `status`).
+  func testOfflineCachedTokenWhoamiRendersUnavailableAndKeepsTheLastKnownWorkspaceKey()
+    async throws
+  {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    var announced: [WorkspaceKey?] = []
+    model.onWorkspaceChanged = { announced.append($0) }
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
+
+    cli.whoamiResult = .success(
+      try AgnesCLIOutputParser.parseWhoami(
+        CLIFixture.text("handauthored_whoami_cached_token")))
+    await model.refresh(executable: executable)
+
+    guard case .unavailable(let message) = model.state else {
+      return XCTFail("expected .unavailable, got \(model.state)")
+    }
+    XCTAssertEqual(message, Vocabulary.desktopAccountOfflineCachedToken)
+    XCTAssertEqual(
+      model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"),
+      "the cached-token fallback must never overwrite the last known workspace key")
+    XCTAssertEqual(
+      announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")],
+      "the cached-token fallback must never announce a workspace change")
+  }
+
   func testSignOutRunsLogoutAndLandsInTheSignedOutState() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(try identity())

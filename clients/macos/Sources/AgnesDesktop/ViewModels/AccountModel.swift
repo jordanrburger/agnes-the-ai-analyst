@@ -94,6 +94,17 @@ public final class AccountModel: ObservableObject {
 
     do {
       let me = try await cli.whoami(executable: executable)
+      // Final review, I2: the offline cached-token fallback carries neither
+      // a real `accountId` nor a real `instance` (both decode to their
+      // tolerant "" default) — it must never be announced as a workspace
+      // (that would read as "no workspace" and wipe every cache, exactly
+      // I1's failure mode) and must never be shown as a normal signed-in
+      // identity, which the "" placeholders would render as blank names
+      // and a blank brand.
+      guard !me.isCachedTokenFallback else {
+        state = .unavailable(Vocabulary.desktopAccountOfflineCachedToken)
+        return
+      }
       announceWorkspaceIfChanged(me.workspaceKey)
       let wasSignedIn = isSignedIn
       state = .signedIn(me)
@@ -110,9 +121,17 @@ public final class AccountModel: ObservableObject {
         return
       }
       // `status --json` still keys the cache when `whoami` failed for a
-      // non-auth reason (spec 5.5).
-      if let report = try? await cli.status(executable: executable) {
-        announceWorkspaceIfChanged(report.workspaceKey)
+      // non-auth reason (spec 5.5). Final review, I1: `status`'s own ids
+      // are `""` (→ `workspaceKey == nil`) precisely when the server is
+      // unreachable — the one case this fallback exists for. Announcing
+      // `nil` here would read as "no workspace" and wipe every cache
+      // (`RefreshCoordinator.invalidateCaches()`) for a workspace that has
+      // not actually changed; the caller only lost its answer. Only a
+      // KNOWN key is worth announcing — `lastWorkspaceKey` (and every
+      // cache keyed on it) is left exactly as it was otherwise, and
+      // `state` alone carries the offline signal.
+      if let report = try? await cli.status(executable: executable), let key = report.workspaceKey {
+        announceWorkspaceIfChanged(key)
       }
       state = .unavailable(error.localizedDescription)
     }

@@ -17,6 +17,25 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(journey.completedSteps, 5)
     XCTAssertEqual(journey.totalSteps, 6)
     XCTAssertFalse(journey.isComplete)
+    XCTAssertFalse(me.isCachedTokenFallback)
+  }
+
+  /// Final review, I2: `cli/commands/auth.py::whoami`'s offline fallback —
+  /// the stored JWT decoded locally when the server is totally
+  /// unreachable — prints `{"email","server","token","external_identity",
+  /// "source":"cached_token"}`, none of the online shape's required keys.
+  /// `AccountIdentity` must decode this without throwing, and flag it via
+  /// `isCachedTokenFallback` rather than presenting empty placeholders as a
+  /// real signed-in identity.
+  func testParsesTheOfflineCachedTokenWhoamiShapeWithoutThrowing() throws {
+    let me = try AgnesCLIOutputParser.parseWhoami(
+      CLIFixture.text("handauthored_whoami_cached_token"))
+    XCTAssertTrue(me.isCachedTokenFallback)
+    XCTAssertEqual(me.email, "petr@example.com")
+    XCTAssertEqual(me.accountId, "", "the offline shape carries no account id")
+    XCTAssertEqual(me.instance, AccountInstance.empty)
+    XCTAssertEqual(me.brand, AccountBrand.empty)
+    XCTAssertEqual(me.features, AccountFeatures.empty)
   }
 
   func testParsesAuthStatus() throws {

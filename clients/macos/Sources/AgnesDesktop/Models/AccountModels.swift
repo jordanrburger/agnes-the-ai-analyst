@@ -30,15 +30,52 @@ public struct AccountFeatures: Decodable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey {
     case canChat, canAgentProfiles, canNews, passwordAuth, dataApps
   }
+
+  public static let empty = AccountFeatures(
+    canChat: false, canAgentProfiles: false, canNews: false, passwordAuth: false, dataApps: false)
+
+  init(canChat: Bool, canAgentProfiles: Bool, canNews: Bool, passwordAuth: Bool, dataApps: Bool) {
+    self.canChat = canChat
+    self.canAgentProfiles = canAgentProfiles
+    self.canNews = canNews
+    self.passwordAuth = passwordAuth
+    self.dataApps = dataApps
+  }
 }
 
 public struct AccountBrand: Decodable, Equatable, Sendable {
   public let name: String
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    name = c.value(.name, default: "")
+  }
+
+  enum CodingKeys: String, CodingKey { case name }
+
+  public static let empty = AccountBrand(name: "")
+
+  init(name: String) { self.name = name }
 }
 
 public struct AccountInstance: Decodable, Equatable, Sendable {
   public let id: String
   public let webUrl: String
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = c.value(.id, default: "")
+    webUrl = c.value(.webUrl, default: "")
+  }
+
+  enum CodingKeys: String, CodingKey { case id, webUrl }
+
+  public static let empty = AccountInstance(id: "", webUrl: "")
+
+  init(id: String, webUrl: String) {
+    self.id = id
+    self.webUrl = webUrl
+  }
 }
 
 public struct AccountJourney: Decodable, Equatable, Sendable {
@@ -54,6 +91,17 @@ public struct AccountJourney: Decodable, Equatable, Sendable {
   }
 }
 
+/// Final review, I2: `cli/commands/auth.py::whoami` (verified read-only on
+/// `pd-desktop-web-ia-parity`) has a second real shape — the primary path's
+/// `/api/me` body plus `"source": "server"`, but when the server cannot be
+/// reached at all it falls back to decoding the stored JWT locally and
+/// prints `{"email", "server", "token", "external_identity", "source":
+/// "cached_token"}` instead, exiting 0. `AccountIdentity` used to be the
+/// one model on this branch with no decoding tolerance (every sibling
+/// hand-writes `init(from:)` with `decodeIfPresent` and defaults) — a
+/// required key missing from the cached-token shape raised
+/// `AgnesCLIError.invalidJSON`, and every screen showed "Agnes CLI returned
+/// invalid JSON: …" instead of a usable offline state.
 public struct AccountIdentity: Decodable, Equatable, Sendable {
   public let accountId: String
   public let name: String
@@ -66,6 +114,19 @@ public struct AccountIdentity: Decodable, Equatable, Sendable {
   public let brand: AccountBrand
   public let instance: AccountInstance
   public let journey: AccountJourney?
+  /// The wire value verbatim — `"server"` on the primary path, `"cached_
+  /// token"` on the offline JWT fallback. Defaults to `"server"` when
+  /// absent (a CLI predating this field) rather than treating an unlabeled
+  /// response as suspect.
+  public let source: String
+
+  /// The offline fallback's sentinel `source` value — see this type's own
+  /// doc comment. `AccountModel.refresh` checks this before ever trusting
+  /// `accountId`/`instance`, both of which are meaningless placeholders on
+  /// this path (the cached-token shape carries neither).
+  public static let cachedTokenSource = "cached_token"
+
+  public var isCachedTokenFallback: Bool { source == Self.cachedTokenSource }
 
   public var workspaceKey: WorkspaceKey {
     WorkspaceKey(accountId: accountId, instanceId: instance.id)
@@ -75,6 +136,27 @@ public struct AccountIdentity: Decodable, Equatable, Sendable {
   public var initials: String {
     let parts = name.split(separator: " ").prefix(2)
     return parts.compactMap { $0.first.map(String.init) }.joined().uppercased()
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    accountId = c.value(.accountId, default: "")
+    name = c.value(.name, default: "")
+    firstName = c.value(.firstName, default: "")
+    email = c.value(.email, default: "")
+    isAdmin = c.value(.isAdmin, default: false)
+    adminElevated = c.value(.adminElevated, default: false)
+    credential = c.value(.credential, default: "")
+    features = c.value(.features, default: .empty)
+    brand = c.value(.brand, default: .empty)
+    instance = c.value(.instance, default: .empty)
+    journey = try? c.decodeIfPresent(AccountJourney.self, forKey: .journey)
+    source = c.value(.source, default: "server")
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case accountId, name, firstName, email, isAdmin, adminElevated, credential, features, brand
+    case instance, journey, source
   }
 }
 
@@ -119,8 +201,17 @@ public struct CLIStatusReport: Decodable, Equatable, Sendable {
   public let accountId: String?
   public let instanceId: String?
 
+  /// Final review, I1: `cli/commands/status.py::_identity_for_status`
+  /// deliberately returns `account_id: ""` / `instance_id: ""` when
+  /// `/api/me` cannot be reached (verified read-only on
+  /// `pd-desktop-web-ia-parity`) — its own docstring warns a wrong value
+  /// here "would mix one workspace's cache with another's". An empty
+  /// string is treated the same as absent, so two different accounts each
+  /// offline never both key to `WorkspaceKey("", "")`.
   public var workspaceKey: WorkspaceKey? {
-    guard let accountId, let instanceId else { return nil }
+    guard let accountId, !accountId.isEmpty, let instanceId, !instanceId.isEmpty else {
+      return nil
+    }
     return WorkspaceKey(accountId: accountId, instanceId: instanceId)
   }
 

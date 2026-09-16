@@ -214,6 +214,9 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _deleteCalls: [(id: String, permanent: Bool)] = []
   private var _whoamiResult: Result<AccountIdentity, Error> = .failure(
     AgnesCLIError.invalidJSON("not used"))
+  /// Final review, I1: what `status(executable:)` answers. `nil` falls
+  /// back to the shared "not used" default.
+  private var _statusResult: Result<CLIStatusReport, Error>?
   // Satisfies `CLIRequirements` by default so a test that does not care
   // about the version gate does not have to restate it; the too-old and
   // command-unavailable paths override this explicitly.
@@ -335,6 +338,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   var whoamiResult: Result<AccountIdentity, Error> {
     get { lock.withLock { _whoamiResult } }
     set { lock.withLock { _whoamiResult = newValue } }
+  }
+  var statusResult: Result<CLIStatusReport, Error>? {
+    get { lock.withLock { _statusResult } }
+    set { lock.withLock { _statusResult = newValue } }
   }
   var versionResult: String {
     get { lock.withLock { _versionResult } }
@@ -539,6 +546,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   func version(executable: URL) async throws -> String { versionResult }
   func whoami(executable: URL) async throws -> AccountIdentity {
     try whoamiResult.get()
+  }
+  func status(executable: URL) async throws -> CLIStatusReport {
+    guard let statusResult else { throw AgnesCLIError.invalidJSON("not used") }
+    return try statusResult.get()
   }
   // `authStatus` is unused by any test today and comes from the shared
   // default in `AgnesCLIProvidingTestDefaults.swift` (fix round 1, Minor 8:
