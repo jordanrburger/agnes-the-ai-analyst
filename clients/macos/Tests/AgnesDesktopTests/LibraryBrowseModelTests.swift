@@ -199,10 +199,25 @@ final class LibraryBrowseModelTests: XCTestCase {
     let (model, _) = try await loadedModel()
     model.selectedTabKey = LibraryBrowseModel.capabilitiesTabKey
 
-    await model.reveal(rowKey: "data_package:crm", executable: executable)
+    let found = await model.reveal(rowKey: "data_package:crm", executable: executable)
 
+    XCTAssertTrue(found)
     XCTAssertEqual(model.selectedTabKey, LibraryBrowseModel.knowledgeTabKey)
     XCTAssertEqual(model.presentedRow?.key, "data_package:crm")
+  }
+
+  /// Residual round, N5: a native key naming a row this page never loaded
+  /// (filtered out, or simply absent from the fixture) reports `false`
+  /// rather than silently doing nothing — `LibraryView` reads that to
+  /// decide whether to fall back to the browser destination `AppModel`
+  /// staged for the same hit.
+  func testRevealReportsFalseWhenTheRowIsNotOnTheLoadedPage() async throws {
+    let (model, _) = try await loadedModel()
+
+    let found = await model.reveal(rowKey: "plugin:nowhere/ghost", executable: executable)
+
+    XCTAssertFalse(found)
+    XCTAssertNil(model.presentedRow, "no sheet should present for a row that was never found")
   }
 
   /// Review fix round 1, Critical 1 (ruling): the tab picker is a fixed

@@ -319,21 +319,30 @@ public final class LibraryBrowseModel: ObservableObject {
   /// is decided from the row key's kind, never from which tab the currently
   /// loaded (possibly `--tab`-restricted) page happens to contain, so a
   /// reveal for a row outside today's loaded tab still lands correctly.
-  public func reveal(rowKey key: String, executable: URL) async {
+  ///
+  /// Residual round, N5: returns whether the row was actually found and
+  /// presented. A native hit can name a row this Library page never loaded
+  /// — filtered out by the active filters, or simply not on the fetched
+  /// page/cursor — and the caller (`LibraryView`) falls back to opening the
+  /// browser destination `AppModel` already computed for that hit rather
+  /// than leaving the reveal a silent no-op.
+  @discardableResult
+  public func reveal(rowKey key: String, executable: URL) async -> Bool {
     let kind = String(key.prefix(while: { $0 != ":" }))
     let targetTab = Self.capabilitiesKinds.contains(kind) ? Self.capabilitiesTabKey : Self.knowledgeTabKey
     if selectedTabKey != targetTab {
       selectedTabKey = targetTab
       await refresh(executable: executable)
     }
-    guard let model else { return }
+    guard let model else { return false }
     for tab in model.tabs {
       for section in tab.sections {
         guard let row = section.rows.first(where: { $0.key == key }) else { continue }
         await present(row, executable: executable)
-        return
+        return true
       }
     }
+    return false
   }
 
   /// Fix round 1, Important 6 (Agents task review; same gap here): bumps the

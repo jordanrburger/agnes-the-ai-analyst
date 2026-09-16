@@ -78,6 +78,61 @@ final class SearchModelTests: XCTestCase {
     XCTAssertEqual(app.pendingLibraryRowKey, "plugin:mkt_1/crm-helper")
   }
 
+  /// Residual round, N5: a native hit stages a browser fallback alongside
+  /// its Library key — `LibraryView` opens it only if the row turns out to
+  /// be absent from the loaded page. The plugin hit's own
+  /// `marketplace_id`/`slug` land on the exact curated marketplace page the
+  /// server's `_result_web_path` would compute for the same hit
+  /// (`app/api/knowledge_search.py`, verified read-only), never a guessed
+  /// route — and `openPendingLibraryFallback`/`discardPendingLibraryFallback`
+  /// are the only two ways it is consumed.
+  func testNativeHitStagesAMarketplaceFallbackAndOpensItOnlyWhenAskedTo() async throws {
+    let cli = ChatTestCLI()
+    cli.searchResult = .success(
+      try AgnesCLIOutputParser.parseSearch(CLIFixture.text("handauthored_search")))
+    var openedLinks: [(webUrl: String?, path: String)] = []
+    let app = AppModel(cli: cli, linkOpener: { openedLinks.append(($0, $1)) })
+    app.railSearchTerm = "crm"
+    await app.runSearch(executable: executable)
+
+    let plugin = try XCTUnwrap(app.searchResults?.groups.first { $0.key == "plugin" }?.results.first)
+    app.openSearchResult(plugin, webUrl: "https://agnes.example.com")
+    XCTAssertEqual(app.pendingLibraryRowFallbackPath, "/marketplace/curated/mkt_1/crm-helper")
+    XCTAssertEqual(app.pendingLibraryRowFallbackWebURL, "https://agnes.example.com")
+    XCTAssertTrue(openedLinks.isEmpty, "staging the fallback must not open it")
+
+    // A found reveal discards the fallback unused.
+    app.discardPendingLibraryFallback()
+    XCTAssertNil(app.pendingLibraryRowFallbackPath)
+    XCTAssertTrue(openedLinks.isEmpty)
+
+    // Re-stage and simulate a reveal that came back empty-handed.
+    app.openSearchResult(plugin, webUrl: "https://agnes.example.com")
+    app.openPendingLibraryFallback()
+    XCTAssertEqual(openedLinks.count, 1)
+    XCTAssertEqual(openedLinks.first?.webUrl, "https://agnes.example.com")
+    XCTAssertEqual(openedLinks.first?.path, "/marketplace/curated/mkt_1/crm-helper")
+    XCTAssertNil(app.pendingLibraryRowFallbackPath, "consumed exactly once")
+  }
+
+  /// A native kind with no marketplace identity (hypothetical future kind,
+  /// or a plugin hit somehow missing both `slug` and `name`) falls back to
+  /// the generic section-scoped Library deep link rather than a broken
+  /// marketplace URL.
+  func testNativeHitWithNoMarketplaceIdentityFallsBackToTheLibrarySection() throws {
+    let cli = ChatTestCLI()
+    let app = AppModel(cli: cli, linkOpener: { _, _ in })
+    let row = try AgnesCLIOutputParser.decode(
+      SearchResultRow.self,
+      from: #"""
+        {"type": "plugin", "id": "orphan",
+         "open": {"native": {"destination": "library", "key": "plugin:orphan"}}}
+        """#
+    )
+    app.openSearchResult(row, webUrl: "https://agnes.example.com")
+    XCTAssertEqual(app.pendingLibraryRowFallbackPath, "/library?section=plugin")
+  }
+
   /// `SearchResultRow.displayTitle`/`displaySubtitle` mirror
   /// `global_search.js`'s `titleFor`/`definitionFor` field-for-field per
   /// `type` — every real row shape gets its own title, and only the two

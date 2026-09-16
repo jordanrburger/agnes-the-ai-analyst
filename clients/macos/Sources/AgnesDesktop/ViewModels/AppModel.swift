@@ -143,6 +143,17 @@ final class AppModel: ObservableObject {
   /// Set when a native search result asks Library to reveal a row; Library
   /// consumes and clears it (Task 4).
   @Published var pendingLibraryRowKey: String?
+  /// Residual round, N5: the browser destination to fall back to if
+  /// `pendingLibraryRowKey` turns out to name a row the loaded Library page
+  /// never fetched (filtered out, or simply not on the fetched page) —
+  /// computed alongside the key, from the same hit, in `openSearchResult`.
+  /// `LibraryView` opens it only when `LibraryBrowseModel.reveal` reports
+  /// the row was not found; a successful reveal discards it unused.
+  @Published var pendingLibraryRowFallbackPath: String?
+  /// Paired with `pendingLibraryRowFallbackPath` — the instance web URL the
+  /// path is relative to (`WebLinkOpener.url`'s `webUrl`), captured at the
+  /// same time since `openSearchResult` is the only place that has it.
+  @Published var pendingLibraryRowFallbackWebURL: String?
 
   // MARK: - Developer mode (Task 9, spec 3.6)
 
@@ -385,12 +396,63 @@ final class AppModel: ObservableObject {
     switch result.resolvedAction {
     case .nativeLibrary(let key):
       pendingLibraryRowKey = key
+      pendingLibraryRowFallbackPath = Self.libraryFallbackPath(for: result, key: key)
+      pendingLibraryRowFallbackWebURL = webUrl
       selectedDestination = .library
     case .browser(let path):
       linkOpener(webUrl, path)
     case .none:
       break
     }
+  }
+
+  /// Residual round, N5: the browser destination for a native hit the
+  /// Library page cannot reveal locally — mirrors the server's own
+  /// `_result_web_path` (`app/api/knowledge_search.py`, verified read-only)
+  /// field-for-field rather than inventing a route: a plugin hit reuses its
+  /// own `marketplaceId`/`slug` (or `name`) to land on the exact curated
+  /// marketplace page the server would compute, percent-encoded the same
+  /// way (`quote(..., safe: "")`); any other kind falls back to the
+  /// section-scoped Library deep link (`/library?section=<kind>`,
+  /// `app/web/templates/library.html`'s own `OPEN_SEC` convention). Never
+  /// the server's own `open.path` — that field is never sent alongside
+  /// `open.native` (exactly one of the two is ever present), so this is the
+  /// one case the client must derive itself, from data the server did send.
+  private static let pathSegmentAllowed: CharacterSet = {
+    var set = CharacterSet(charactersIn: "-_.~")
+    set.formUnion(.alphanumerics)
+    return set
+  }()
+
+  private static func libraryFallbackPath(for result: SearchResultRow, key: String) -> String {
+    let kind = String(key.prefix(while: { $0 != ":" }))
+    if kind == "plugin", let marketplaceId = result.marketplaceId,
+      let name = result.slug ?? result.name,
+      let encodedMarketplace = marketplaceId.addingPercentEncoding(
+        withAllowedCharacters: pathSegmentAllowed),
+      let encodedName = name.addingPercentEncoding(withAllowedCharacters: pathSegmentAllowed)
+    {
+      return "/marketplace/curated/\(encodedMarketplace)/\(encodedName)"
+    }
+    return "/library?section=\(kind)"
+  }
+
+  /// Consumed by `LibraryView` only when `LibraryBrowseModel.reveal` reports
+  /// the row was not found on the loaded page (residual round, N5) —
+  /// opens the fallback `openSearchResult` computed for that same hit.
+  func openPendingLibraryFallback() {
+    guard let path = pendingLibraryRowFallbackPath else { return }
+    let webUrl = pendingLibraryRowFallbackWebURL
+    pendingLibraryRowFallbackPath = nil
+    pendingLibraryRowFallbackWebURL = nil
+    linkOpener(webUrl, path)
+  }
+
+  /// Consumed by `LibraryView` when `reveal` DID find the row — discards
+  /// the fallback it never needed.
+  func discardPendingLibraryFallback() {
+    pendingLibraryRowFallbackPath = nil
+    pendingLibraryRowFallbackWebURL = nil
   }
 
   /// Agents "Chat" (Task 5 review, 14c): switches to the chat destination

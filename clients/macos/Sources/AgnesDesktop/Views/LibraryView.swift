@@ -524,11 +524,19 @@ struct LibraryView: View {
   }
 
   /// Consumes `app.pendingLibraryRowKey` exactly once, from whichever of
-  /// `.task`/`.onChange` observes it first.
+  /// `.task`/`.onChange` observes it first. Residual round, N5: when the
+  /// reveal comes back empty-handed — the row was never on the loaded
+  /// page — falls back to the browser destination `AppModel` staged for
+  /// the same hit rather than leaving the search result a dead click.
   private func consumePendingReveal(executable: URL) async {
     guard let key = app.pendingLibraryRowKey else { return }
     app.pendingLibraryRowKey = nil
-    await model.reveal(rowKey: key, executable: executable)
+    let found = await model.reveal(rowKey: key, executable: executable)
+    if found {
+      app.discardPendingLibraryFallback()
+    } else {
+      app.openPendingLibraryFallback()
+    }
   }
 
   private func chooseUpload() {
