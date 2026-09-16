@@ -34,26 +34,35 @@ nothing about the boundary).
 
 from __future__ import annotations
 
-from pathlib import Path
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-
+import pytest
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _pg_env(tmp_path, monkeypatch, pg_engine):
-    """Alembic-upgrade + seed a PG-backed app: an owner, an unrelated
-    second user (a member of `Everyone`, so chat-enabled, but with NO grant
-    on the owner's agent), and an agent only the owner may run."""
-    from alembic import command
-    from alembic.config import Config
+@pytest.fixture
+def pg_bridge_env(tmp_path, monkeypatch, pg_engine_with_schema):
+    """Seed a PG-backed app: an owner, an unrelated second user (a member of
+    `Everyone`, so chat-enabled, but with NO grant on the owner's agent), and
+    an agent only the owner may run.
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    Takes ``pg_engine_with_schema`` — MODULE-scoped, so `alembic upgrade head`
+    runs once for this file rather than once per test (the conftest fixture's
+    own docstring puts that at ~3-5 s per test), with the autouse
+    ``_truncate_pg_user_tables`` clearing rows between tests so each one still
+    seeds from empty. An earlier version of this file ran alembic itself
+    against the per-test ``pg_engine``, which is the waste Devin flagged.
+
+    The per-test ``create_app()`` stays: the Postgres backend has to be
+    selected through ``AGNES_DB_URL`` BEFORE the app is constructed, which is
+    the same reason ``db_pg/conftest.py::seeded_app_both`` is in
+    ``tests/test_shared_app_contract.py``'s ``ALLOWED``. This fixture is
+    listed there too — as a fixture rather than the plain helper it used to
+    be, so the contract guard can actually see it (it only inspects
+    ``@pytest.fixture`` functions, so a helper bypassed the convention
+    invisibly).
+    """
+    pg_engine = pg_engine_with_schema
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
@@ -117,8 +126,8 @@ def _patch_run_one_shot_timeout(monkeypatch):
     monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: object())
 
 
-def test_sync_timeout_degrade_returns_a_run_id_the_owner_can_resolve(tmp_path, monkeypatch, pg_engine):
-    env = _pg_env(tmp_path, monkeypatch, pg_engine)
+def test_sync_timeout_degrade_returns_a_run_id_the_owner_can_resolve(pg_bridge_env):
+    env = pg_bridge_env
     _patch_run_one_shot_timeout(monkeypatch)
 
     r = env["client"].post(
@@ -141,8 +150,8 @@ def test_sync_timeout_degrade_returns_a_run_id_the_owner_can_resolve(tmp_path, m
     assert run_get.json()["job_id"] == body["job_id"]
 
 
-def test_background_true_enqueue_also_returns_a_run_id(tmp_path, monkeypatch, pg_engine):
-    env = _pg_env(tmp_path, monkeypatch, pg_engine)
+def test_background_true_enqueue_also_returns_a_run_id(pg_bridge_env):
+    env = pg_bridge_env
 
     r = env["client"].post(
         "/api/v1/agents/bridge-agent/responses",
@@ -153,12 +162,12 @@ def test_background_true_enqueue_also_returns_a_run_id(tmp_path, monkeypatch, pg
     assert r.json().get("run_id")
 
 
-def test_a_second_user_with_no_grant_on_the_agent_cannot_resolve_someone_elses_run(tmp_path, monkeypatch, pg_engine):
+def test_a_second_user_with_no_grant_on_the_agent_cannot_resolve_someone_elses_run(pg_bridge_env, monkeypatch):
     """The RBAC boundary the fix must not widen: an unrelated caller gets
     the SAME 404 every other run-scoped route gives a non-owner/non-grantee
     today — never the run, never even a distinguishable "exists but
     forbidden" signal."""
-    env = _pg_env(tmp_path, monkeypatch, pg_engine)
+    env = pg_bridge_env
     _patch_run_one_shot_timeout(monkeypatch)
 
     r = env["client"].post(
