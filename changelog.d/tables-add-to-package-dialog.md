@@ -16,3 +16,4 @@
   and REACHES cells are server-rendered, so the client-side repaint after an
   assign kept saying "In no package" until a manual reload; a successful add
   now reloads with its confirmation carried over.
+- **Creating a data package whose slug already exists answers `409 slug_exists` on Postgres too.** The endpoint only translated DuckDB's constraint exception; on Postgres the collision surfaced as a 500 and the dialog showed a generic creation failure instead of the collision sentence.

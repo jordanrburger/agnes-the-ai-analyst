@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_validator
+from sqlalchemy.exc import IntegrityError
 
 # Six-digit hex colors only — the /catalog cards use the value directly as
 # a CSS background, so accepting anything else lets malformed input land in
@@ -431,8 +432,9 @@ async def create_data_package(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Create a new Data Package. ``slug`` is the user-visible stable id; the
-    UNIQUE constraint in DuckDB raises ``ConstraintException`` on collision and
-    we translate that to ``409 slug_exists`` per spec."""
+    UNIQUE constraint on it raises ``ConstraintException`` on DuckDB and
+    SQLAlchemy's ``IntegrityError`` on Postgres, and both are translated to
+    ``409 slug_exists`` per spec — a collision must never surface as a 500."""
     repo = data_packages_repo()
     if not payload.name.strip() or not payload.slug.strip():
         raise HTTPException(status_code=400, detail="name and slug are required")
@@ -462,7 +464,7 @@ async def create_data_package(
             example_questions=payload.example_questions,
             created_by=user.get("email") or user["id"],
         )
-    except duckdb.ConstraintException:
+    except (duckdb.ConstraintException, IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
     _audit(
         conn,
