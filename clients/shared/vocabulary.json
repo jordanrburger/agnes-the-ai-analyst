@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notes": "web.selector is set only where verified by grep against the named web.file at authoring time (null otherwise); the server-side plan's T12 task is responsible for completing null selectors once it builds the rendered-page assertion this field feeds. Every key text is verified against the web's actual source; a string the web does not render moves to desktop_only with a rationale, or is deleted. 'vars' names the required interpolation placeholders.",
+  "notes": "web.selector is set only where verified by grep against the named web.file at authoring time (null otherwise); the server-side plan's T12 task is responsible for completing null selectors once it builds the rendered-page assertion this field feeds. Every key text is verified against the web's actual source; a string the web does not render moves to desktop_only with a rationale, or is deleted. 'vars' names the required interpolation placeholders. Server-side addendum (Task 12, fix round 1): `web.selector` and `web.js` are independent checks, not exclusive modes \u2014 a `null` selector always requires `js: true` (the string exists only inside a <script> block or a standalone .js file, checked as an anchored JS-string-literal match), but a NON-null selector paired with `js: true` means the same text is rendered from BOTH a static Jinja location and a JS fallback literal for the same string, and the web-side test checks both independently so either one drifting fails the guard (equivalent to a `sources: [\"rendered\", \"js\"]` shape without adding a new field).",
   "paths": {
     "profile": "/me/profile",
     "change_password": "/auth/password/change",
@@ -422,7 +422,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null,
+        "selector": "#lib-filter-menu .fbar-menu__opt-text",
         "js": true
       }
     },
@@ -431,7 +431,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null,
+        "selector": "#lib-stack-toggle",
         "js": true
       }
     },
@@ -480,8 +480,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null,
-        "js": true
+        "selector": ".lib-table thead .lib-sort[data-sort-key='name']"
       }
     },
     "library.column_owner": {
@@ -489,8 +488,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null,
-        "js": true
+        "selector": ".lib-table thead .lib-sort[data-sort-key='owner']"
       }
     },
     "library.column_sharing": {
@@ -498,8 +496,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null,
-        "js": true
+        "selector": ".lib-table thead .lib-sort[data-sort-key='sharing']"
       }
     },
     "library.column_access": {
@@ -507,17 +504,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null,
-        "js": true
-      }
-    },
-    "library.access_in_stack": {
-      "text": "Your agents use this",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/library.html",
-        "selector": null,
-        "js": true
+        "selector": ".lib-table thead .lib-cell-actions .lib-sr"
       }
     },
     "library.access_add": {
@@ -525,7 +512,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null,
+        "selector": ".lib-addstack .lib-stackpill__rest",
         "js": true
       }
     },
@@ -534,7 +521,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null,
+        "selector": ".lib-instack .lib-stackpill__alt",
         "js": true
       }
     },
@@ -551,7 +538,7 @@
       "vars": [],
       "web": {
         "file": "app/web/templates/library.html",
-        "selector": null,
+        "selector": "#lib-noresults [data-empty-title]",
         "js": true
       }
     },
@@ -1656,6 +1643,11 @@
         "name"
       ],
       "rationale": "The name and the 'agent' suffix are two separate DOM nodes: chat.js sets #chat-agent-intro-name.textContent = name at runtime, while 'agent' is a static span (.cld-agent-intro-kind) in chat.html. No single literal '{name} agent' string exists anywhere in the web source to be verbatim with; kept as the desktop's own composed heading."
+    },
+    "library.access_in_stack": {
+      "text": "Your agents use this",
+      "vars": [],
+      "rationale": "The catalog text does not match any currently-reachable rendered value. Every in-stack row sets a concrete stack_pill (app/library_model.py: 'Agents can use this' for skills/plugins/artifacts, 'Agents can query this' for data packages \u2014 both from app/web/vocabulary.py's HAS/CAN_QUERY), so the Jinja fallback `{{ c.stack_pill or 'Your agents use this' }}` (library.html:516/578) is dead code, and the JS fallback at library.html:3599 also says 'Agents can use this', not this text. Verified during Task 12 fix round 1 by seeding both an in-stack and an addable data package and reading the rendered pill text directly."
     }
   }
 }
