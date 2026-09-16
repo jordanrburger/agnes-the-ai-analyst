@@ -129,8 +129,27 @@ def test_publish_is_fail_soft_when_coordination_is_down(monkeypatch, caplog):
     monkeypatch.setattr(backend, "publish", _boom)
     monkeypatch.setattr(backend, "kv_set", _boom)
 
-    # Must not raise into the producer.
-    publish_session_status("a@example.com", build_status(_Live(chat_id="chat-a"), outcome="completed"))
+    # Must not raise into the producer — and must SAY it did not deliver, so
+    # the manager's change detection does not retire a pair that never left.
+    assert publish_session_status("a@example.com", build_status(_Live(chat_id="chat-a"), outcome="completed")) is False
+
+
+def test_publish_reports_success_only_when_both_writes_land(monkeypatch):
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    payload = build_status(_Live(chat_id="chat-b"), outcome="completed")
+    assert publish_session_status("b@example.com", payload) is True
+
+    backend = coordination()
+
+    def _boom(*_a, **_kw):
+        raise CoordinationUnavailable("kv down")
+
+    # The live fan-out succeeded but the snapshot did not: still not "delivered"
+    # — a browser that reloads would read the stale KV value until the TTL.
+    monkeypatch.setattr(backend, "kv_set", _boom)
+    assert publish_session_status("b@example.com", payload) is False
 
 
 def test_read_session_status_tolerates_missing_and_garbage():
@@ -519,6 +538,67 @@ def test_a_dead_runner_stops_the_row_pulsing(manager):
         manager._partial_save(live, reason="shutdown")
 
         assert _pairs(seen) == [("idle", "error")]
+
+    asyncio.run(_run())
+
+
+def test_a_dropped_publish_is_retried_by_the_next_frame_with_the_same_pair(manager, monkeypatch):
+    """Devin review on #2564: `last_published_status` used to advance BEFORE the
+    writes, so an idle/completed publish dropped by a coordination outage was
+    treated as delivered and the `done` right behind the `assistant_message`
+    — the same pair — was suppressed. The stale `running` snapshot then stood
+    for its whole TTL and no completion ever reached a browser. Now the pair is
+    recorded only once the writes land, so `done` retries it; and once it has
+    landed, a later call with the same pair is still a no-op (no duplicate)."""
+    import asyncio
+
+    from app.chat.types import Surface
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from tests.chat_fakes import FakeWS
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        seen = _subscribe("u@x")
+        live = _attach_live(manager, s.id, "u@x", FakeWS())
+        await manager.send_user_message(s.id, "hello")
+        assert [f["state"] for f in seen] == ["running"]
+        assert live.last_published_status == ("running", None)
+
+        backend = coordination()
+        real_publish, real_kv_set = backend.publish, backend.kv_set
+
+        def _boom(*_a, **_kw):
+            raise CoordinationUnavailable("redis blip")
+
+        # Outage exactly while the turn ends: the idle/completed publish is lost.
+        monkeypatch.setattr(backend, "publish", _boom)
+        monkeypatch.setattr(backend, "kv_set", _boom)
+        await _run_pump(
+            manager,
+            live,
+            [{"type": "assistant_message", "content": "Hi"}],
+            until=lambda: not live.turn_in_flight,
+        )
+        assert not live.turn_in_flight
+        assert [f["state"] for f in seen] == ["running"], "nothing could be delivered during the outage"
+        assert live.last_published_status == ("running", None), "a dropped publish must not be recorded as sent"
+        assert read_session_status(s.id)["state"] == "running"
+
+        # Backend back: the `done` frame carries the same (idle, completed) pair
+        # and must now get through — exactly once.
+        monkeypatch.setattr(backend, "publish", real_publish)
+        monkeypatch.setattr(backend, "kv_set", real_kv_set)
+        await _run_pump(
+            manager, live, [{"type": "done"}], until=lambda: live.last_published_status == ("idle", "completed")
+        )
+        idle = [f for f in seen if f["state"] == "idle"]
+        assert [f["outcome"] for f in idle] == ["completed"]
+        assert read_session_status(s.id)["state"] == "idle"
+
+        # Delivered pairs stay suppressed: a further no-op frame adds nothing.
+        manager._publish_status(live)
+        assert len([f for f in seen if f["state"] == "idle"]) == 1
 
     asyncio.run(_run())
 

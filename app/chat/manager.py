@@ -2290,9 +2290,15 @@ class ChatManager:
             pair = (resolved_state, resolved_outcome)
             if pair == live.last_published_status:
                 return
-            live.last_published_status = pair
             payload = build_status(live, outcome=resolved_outcome, state=resolved_state)
-            publish_session_status(live.user_email, payload)
+            # Recorded only once the writes landed: a publish dropped by a
+            # coordination outage must leave the pair "unsent", so the next
+            # call with the same pair — the `done` behind an `assistant_message`
+            # — retries it instead of standing behind a stale snapshot for its
+            # whole TTL (Devin review on #2564). After a success the same pair is
+            # suppressed as before, so a retry never doubles a delivered frame.
+            if publish_session_status(live.user_email, payload):
+                live.last_published_status = pair
         except Exception:
             logger.exception("session status publish failed for %s (non-fatal)", getattr(live, "chat_id", "?"))
 

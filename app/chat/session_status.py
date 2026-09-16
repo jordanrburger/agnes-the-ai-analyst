@@ -108,7 +108,7 @@ def build_status(live: Any, *, outcome: str | None, state: str | None = None) ->
     }
 
 
-def publish_session_status(user_email: str, payload: dict) -> None:
+def publish_session_status(user_email: str, payload: dict) -> bool:
     """Fan ``payload`` out to ``user_email``'s status channel + KV snapshot.
 
     Two writes, one meaning: the pub/sub message reaches whatever browsers
@@ -120,26 +120,34 @@ def publish_session_status(user_email: str, payload: dict) -> None:
     not as a frame).
 
     Both calls are wrapped: a coordination outage costs a rail icon, never
-    the turn that produced the change.
+    the turn that produced the change. Returns ``True`` only when BOTH writes
+    landed — the caller's change detection must not treat a dropped update as
+    delivered, or the next frame carrying the same ``(state, outcome)`` (a
+    ``done`` right behind an ``assistant_message``) would be suppressed and
+    the stale snapshot would stand for its whole TTL (Devin review on #2564).
     """
     message = json.dumps({"type": STATUS_FRAME_TYPE, **payload})
+    delivered = True
     try:
         coordination().publish(status_channel(user_email), message)
     except CoordinationUnavailable:
+        delivered = False
         logger.warning(
             "session status dropped for %s: coordination backend unavailable",
             user_email,
         )
     chat_id = payload.get("chat_id")
     if not chat_id:
-        return
+        return delivered
     try:
         coordination().kv_set(f"{STATUS_KV_PREFIX}{chat_id}", json.dumps(payload), ttl_s=STATUS_KV_TTL_S)
     except CoordinationUnavailable:
+        delivered = False
         logger.warning(
             "session status snapshot not stored for %s: coordination backend unavailable",
             chat_id,
         )
+    return delivered
 
 
 def read_session_status(chat_id: str) -> dict | None:
