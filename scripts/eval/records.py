@@ -10,9 +10,10 @@ one in-flight run.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Iterator, Literal
+from typing import Any, Literal
 
 RunSource = Literal["api", "manual"]
 
@@ -27,6 +28,27 @@ class Turn:
     role: str
     content: str
     ts: str | None = None
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """One tool invocation observed in a run, in the order it happened.
+
+    Lives here rather than in `tool_chain` because it is a RECORD field --
+    what the run captured -- while the chain grading that reads it is one
+    consumer among several (a per-tool frequency table needs the calls and no
+    chain at all). `ordinal` counts across the whole run, not per message: a
+    chain routinely spans several assistant turns.
+
+    `arguments` is the call's raw input dict when the transport exposed it,
+    `None` when it did not. The distinction matters -- a step that can be
+    satisfied by an argument (`include_claims`) must not be graded as absent
+    merely because arguments were never captured.
+    """
+
+    name: str
+    ordinal: int
+    arguments: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -73,15 +95,25 @@ class RunRecord:
     answer: str | None = None
     notes: str | None = None
     raw: dict[str, Any] | None = None  # opaque provider payload, for audit
+    #: Ordered tool calls, or `None` when the arm could not observe them.
+    #: `None` and `[]` are different answers and must stay so: `[]` means the
+    #: run was watched and called nothing, `None` means nobody was watching.
+    #: Collapsing them would let an unobserved arm report a chain-completion
+    #: rate of zero and read as a regression.
+    tool_calls: list[ToolCall] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "RunRecord":
+    def from_dict(cls, data: dict[str, Any]) -> RunRecord:
         d = dict(data)
         d["transcript"] = [Turn(**t) for t in d.get("transcript", [])]
         d["tokens"] = TokenCounts(**d.get("tokens", {}))
+        # Absent key -> None (a record written before tool capture existed),
+        # never an empty list. See the field's own note above.
+        raw_calls = d.get("tool_calls")
+        d["tool_calls"] = [ToolCall(**c) for c in raw_calls] if raw_calls is not None else None
         return cls(**d)
 
 
