@@ -138,21 +138,26 @@ enum TranscriptTag {
 /// No inline literals at the call site: `ChatModel.sendBlockedReason` returns
 /// one of these constants, never a string it assembles itself.
 enum SendBlockedReason {
-  static let notConnected = "Not connected to the Agnes CLI."
-  static let sessionNotReady = "The session is not ready to send yet."
-  static let fatal = "The session failed; start a new conversation to keep going."
-  static let readOnly = "This conversation is read-only."
-  static let uncertain = "Resolve the previous request before sending another."
-  static let turnRunning = "A response is still running."
-  static let cancelPending = "Waiting for the cancel to be acknowledged."
-  static let uploadPending = "Waiting for the upload to finish."
-  static let emptyDraft = "Type a message to send."
+  static let notConnected = Vocabulary.desktopSendBlockedNotConnected
+  static let sessionNotReady = Vocabulary.desktopSendBlockedSessionNotReady
+  static let fatal = Vocabulary.desktopSendBlockedFatal
+  static let readOnly = Vocabulary.desktopSendBlockedReadOnly
+  static let uncertain = Vocabulary.desktopSendBlockedUncertain
+  static let turnRunning = Vocabulary.desktopSendBlockedTurnRunning
+  static let cancelPending = Vocabulary.desktopSendBlockedCancelPending
+  static let uploadPending = Vocabulary.desktopSendBlockedUploadPending
+  static let emptyDraft = Vocabulary.desktopSendBlockedEmptyDraft
 }
 
 /// Why a "Suggested for you" chip in the empty state cannot be tapped right
 /// now (Task 7 fix round 1, Critical 1's ruling) — the same "named constant,
 /// never an inline literal" discipline as `SendBlockedReason`.
+///
+/// Deferred wave, B5: both strings now come from the catalog
+/// (`chat.gate_starting_conversation` / `chat.gate_no_default_agent`, both
+/// `desktop_only` — no web equivalent exists for either) instead of being
+/// literals declared here, so `VocabularyTests`'s literal scan can see them.
 enum ChatGateReason {
-  static let startingConversation = "Starting a conversation…"
-  static let noDefaultAgent = "No default agent is available yet."
+  static let startingConversation = Vocabulary.chatGateStartingConversation
+  static let noDefaultAgent = Vocabulary.chatGateNoDefaultAgent
 }

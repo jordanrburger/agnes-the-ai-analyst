@@ -64,11 +64,15 @@ struct ChatTranscriptView: View {
       Text(Vocabulary.chatAgentIntroHeading(name: card.name ?? card.slug ?? card.id))
         .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
         .foregroundStyle(AgnesTheme.text)
-      if let role = card.role, !role.isEmpty {
-        Text(role)
-          .font(.callout)
-          .foregroundStyle(AgnesTheme.textSecondary)
-      }
+      // Deferred wave, B4 (Task 7 rereview N1): the web always renders a
+      // role line, falling back to a sentence about the ARRANGEMENT rather
+      // than the agent (`chat.js:2670-2677`) when its owner wrote none —
+      // an agent with no role would otherwise get an eyebrow and a heading
+      // and nothing explaining what it is.
+      let roleText = card.role?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      Text(roleText.isEmpty ? Vocabulary.chatAgentIntroRoleFallback : roleText)
+        .font(.callout)
+        .foregroundStyle(AgnesTheme.textSecondary)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.bottom, 8)

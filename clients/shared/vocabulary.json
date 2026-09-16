@@ -1070,6 +1070,14 @@
         "file": "app/web/templates/activity_center.html",
         "selector": "#obs-loadmore"
       }
+    },
+    "chat.agent_intro_role_fallback": {
+      "text": "One of your agents, with its own knowledge and permissions.",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/chat.js",
+        "selector": "#chat-agent-intro-role"
+      }
     }
   },
   "desktop_only": {
@@ -1465,6 +1473,61 @@
       "text": "Close",
       "vars": [],
       "rationale": "Fix round 1 (C2): the Library detail sheet's dismiss control is icon-only (xmark.circle.fill); no web equivalent (the web page has no modal sheet for this content)."
+    },
+    "chat.gate_starting_conversation": {
+      "text": "Starting a conversation…",
+      "vars": [],
+      "rationale": "Deferred wave, B5: why a \"Suggested for you\" chip cannot be tapped right now (Task 7 fix round 1, Critical 1) — the desktop-specific moment between tapping a chip and the new conversation actually starting; the web has no equivalent client-side transition state to word."
+    },
+    "chat.gate_no_default_agent": {
+      "text": "No default agent is available yet.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: same gate as chat.gate_starting_conversation, for the case no default agent has resolved yet — a desktop-only precondition on tapping a suggestion chip."
+    },
+    "desktop.send_blocked_not_connected": {
+      "text": "Not connected to the Agnes CLI.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: SendBlockedReason.notConnected — a CLI-subprocess connection state with no web analogue (the web talks to a WebSocket, never a local process)."
+    },
+    "desktop.send_blocked_session_not_ready": {
+      "text": "The session is not ready to send yet.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: SendBlockedReason.sessionNotReady — the protocol handshake window before HELLO, specific to the desktop CLI-subprocess transport."
+    },
+    "desktop.send_blocked_fatal": {
+      "text": "The session failed; start a new conversation to keep going.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: SendBlockedReason.fatal — the desktop protocol session's own fatal-state recovery text (carried from #2488)."
+    },
+    "desktop.send_blocked_read_only": {
+      "text": "This conversation is read-only.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: SendBlockedReason.readOnly — short form of desktop.chat_read_only_notice, shown as the Send button's disabled reason/.help() text rather than the composer banner."
+    },
+    "desktop.send_blocked_uncertain": {
+      "text": "Resolve the previous request before sending another.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: SendBlockedReason.uncertain — the protocol's uncertain-outcome recovery gate (carried from #2488), specific to the desktop CLI-subprocess transport."
+    },
+    "desktop.send_blocked_turn_running": {
+      "text": "A response is still running.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: SendBlockedReason.turnRunning — a protocol-level in-flight-turn state with no web analogue (the web disables its own send button with no reason text)."
+    },
+    "desktop.send_blocked_cancel_pending": {
+      "text": "Waiting for the cancel to be acknowledged.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: SendBlockedReason.cancelPending — the desktop protocol's own cancel-acknowledgement window."
+    },
+    "desktop.send_blocked_upload_pending": {
+      "text": "Waiting for the upload to finish.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: SendBlockedReason.uploadPending — the desktop's own attachment-upload gate on the composer."
+    },
+    "desktop.send_blocked_empty_draft": {
+      "text": "Type a message to send.",
+      "vars": [],
+      "rationale": "Deferred wave, B5: SendBlockedReason.emptyDraft — the ordinary empty-composer disabled reason."
     }
   }
 }

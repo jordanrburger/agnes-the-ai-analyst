@@ -292,6 +292,35 @@ final class VocabularyTests: XCTestCase {
         + "Vocabulary (spec section 4); offenders:\n" + offenders.joined(separator: "\n"))
   }
 
+  /// Deferred wave, B5: the line-pattern scan above only catches a literal
+  /// passed straight to a SwiftUI initializer — it never saw `ChatGateReason`
+  /// (`Models/ChatRendering.swift`), a "shown under a disabled control"
+  /// reason enum whose two `static let`s were plain string literals with no
+  /// SwiftUI call in sight. Named "reason" enums documented as user-facing
+  /// (`ChatGateReason`, `SendBlockedReason` — both say so in their own doc
+  /// comments) must build every member from `Vocabulary.*`, never a raw
+  /// `"…"` literal.
+  func testGateReasonEnumsBuildEveryMemberFromTheCatalog() throws {
+    let url = Self.sourcesRoot.appendingPathComponent("Models/ChatRendering.swift")
+    let source = try String(contentsOf: url, encoding: .utf8)
+    for enumName in ["ChatGateReason", "SendBlockedReason"] {
+      guard let range = source.range(of: "enum \(enumName) {"),
+        let closeRange = source.range(of: "\n}", range: range.upperBound..<source.endIndex)
+      else {
+        XCTFail("could not find `enum \(enumName)` in ChatRendering.swift")
+        continue
+      }
+      let body = source[range.upperBound..<closeRange.lowerBound]
+      for line in body.split(separator: "\n") {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("static let") else { continue }
+        XCTAssertTrue(
+          trimmed.contains("Vocabulary."),
+          "\(enumName) has a raw string literal, not a Vocabulary reference: \(trimmed)")
+      }
+    }
+  }
+
   // MARK: - Generator validation (fix round 1, Important 7)
 
   func testGeneratorRejectsAMissingKey() throws {

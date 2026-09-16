@@ -191,6 +191,7 @@ public enum Vocabulary {
   public static let searchGroupChunk = "Documents"
   public static let libraryLoadMore = "Load more"
   public static let chatsLoadMore = "Load more"
+  public static let chatAgentIntroRoleFallback = "One of your agents, with its own knowledge and permissions."
 
   public static let desktopSettings = "Desktop settings…"
   public static let desktopSettingsHeading = "Desktop settings"
@@ -275,6 +276,17 @@ public enum Vocabulary {
   public static let desktopRowMoreActions = "More actions"
   public static let desktopAttachmentRemove = "Remove attachment"
   public static let desktopSheetClose = "Close"
+  public static let chatGateStartingConversation = "Starting a conversation…"
+  public static let chatGateNoDefaultAgent = "No default agent is available yet."
+  public static let desktopSendBlockedNotConnected = "Not connected to the Agnes CLI."
+  public static let desktopSendBlockedSessionNotReady = "The session is not ready to send yet."
+  public static let desktopSendBlockedFatal = "The session failed; start a new conversation to keep going."
+  public static let desktopSendBlockedReadOnly = "This conversation is read-only."
+  public static let desktopSendBlockedUncertain = "Resolve the previous request before sending another."
+  public static let desktopSendBlockedTurnRunning = "A response is still running."
+  public static let desktopSendBlockedCancelPending = "Waiting for the cancel to be acknowledged."
+  public static let desktopSendBlockedUploadPending = "Waiting for the upload to finish."
+  public static let desktopSendBlockedEmptyDraft = "Type a message to send."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -355,5 +367,16 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.row_more_actions", text: "More actions", rationale: "Fix round 1 (C2): the icon-only overflow menu (ellipsis.circle) on Library and Chats rows, which holds Remove / Rename / Delete / Delete permanently — the review found it announces as an unnamed \"pop up button\" otherwise, indistinguishable from any other row's overflow. One key shared by both rows: the control means the same thing in both places."),
     VocabularyException(key: "desktop.attachment_remove", text: "Remove attachment", rationale: "Fix round 1 (C2): the composer's per-attachment remove control is icon-only (xmark.circle.fill); no web equivalent exists to be verbatim with, so this names the action directly."),
     VocabularyException(key: "desktop.sheet_close", text: "Close", rationale: "Fix round 1 (C2): the Library detail sheet's dismiss control is icon-only (xmark.circle.fill); no web equivalent (the web page has no modal sheet for this content)."),
+    VocabularyException(key: "chat.gate_starting_conversation", text: "Starting a conversation…", rationale: "Deferred wave, B5: why a \"Suggested for you\" chip cannot be tapped right now (Task 7 fix round 1, Critical 1) — the desktop-specific moment between tapping a chip and the new conversation actually starting; the web has no equivalent client-side transition state to word."),
+    VocabularyException(key: "chat.gate_no_default_agent", text: "No default agent is available yet.", rationale: "Deferred wave, B5: same gate as chat.gate_starting_conversation, for the case no default agent has resolved yet — a desktop-only precondition on tapping a suggestion chip."),
+    VocabularyException(key: "desktop.send_blocked_not_connected", text: "Not connected to the Agnes CLI.", rationale: "Deferred wave, B5: SendBlockedReason.notConnected — a CLI-subprocess connection state with no web analogue (the web talks to a WebSocket, never a local process)."),
+    VocabularyException(key: "desktop.send_blocked_session_not_ready", text: "The session is not ready to send yet.", rationale: "Deferred wave, B5: SendBlockedReason.sessionNotReady — the protocol handshake window before HELLO, specific to the desktop CLI-subprocess transport."),
+    VocabularyException(key: "desktop.send_blocked_fatal", text: "The session failed; start a new conversation to keep going.", rationale: "Deferred wave, B5: SendBlockedReason.fatal — the desktop protocol session's own fatal-state recovery text (carried from #2488)."),
+    VocabularyException(key: "desktop.send_blocked_read_only", text: "This conversation is read-only.", rationale: "Deferred wave, B5: SendBlockedReason.readOnly — short form of desktop.chat_read_only_notice, shown as the Send button's disabled reason/.help() text rather than the composer banner."),
+    VocabularyException(key: "desktop.send_blocked_uncertain", text: "Resolve the previous request before sending another.", rationale: "Deferred wave, B5: SendBlockedReason.uncertain — the protocol's uncertain-outcome recovery gate (carried from #2488), specific to the desktop CLI-subprocess transport."),
+    VocabularyException(key: "desktop.send_blocked_turn_running", text: "A response is still running.", rationale: "Deferred wave, B5: SendBlockedReason.turnRunning — a protocol-level in-flight-turn state with no web analogue (the web disables its own send button with no reason text)."),
+    VocabularyException(key: "desktop.send_blocked_cancel_pending", text: "Waiting for the cancel to be acknowledged.", rationale: "Deferred wave, B5: SendBlockedReason.cancelPending — the desktop protocol's own cancel-acknowledgement window."),
+    VocabularyException(key: "desktop.send_blocked_upload_pending", text: "Waiting for the upload to finish.", rationale: "Deferred wave, B5: SendBlockedReason.uploadPending — the desktop's own attachment-upload gate on the composer."),
+    VocabularyException(key: "desktop.send_blocked_empty_draft", text: "Type a message to send.", rationale: "Deferred wave, B5: SendBlockedReason.emptyDraft — the ordinary empty-composer disabled reason."),
   ]
 }
