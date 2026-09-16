@@ -27,12 +27,18 @@ from fastapi.responses import FileResponse, Response
 from app.auth.access import can_access, can_access_session, is_user_admin, require_resource_access
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
-from app.library_model import LIBRARY_DISPATCH
+from app.library_model import LIBRARY_DISPATCH, library_file_href
 from app.resource_types import ResourceType
 from src.audit_helpers import client_kind_from_user
 from src.ingest.retrieval import SearchQueryTooBroad, SearchResults, retrieval_mode, search_with_meta
 from src.rbac import get_accessible_tables
-from src.repositories import audit_repo, resource_grants_repo, table_registry_repo, user_group_members_repo
+from src.repositories import (
+    audit_repo,
+    file_corpora_repo,
+    resource_grants_repo,
+    table_registry_repo,
+    user_group_members_repo,
+)
 from src.search.unified import unified_search
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
@@ -66,38 +72,76 @@ router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 #: never a string transform at the call site.
 _SEARCH_KIND_TO_LIBRARY_KIND: dict[str, str] = {"plugin": "plugin"}
 
-#: The subset of the mapping above whose target is an actual
-#: ``LIBRARY_DISPATCH`` entry — kept as its own guard so a typo in the
-#: mapping (a target kind ``LIBRARY_DISPATCH`` does not carry) fails closed
-#: to the browser path instead of emitting a native key the Library page
-#: cannot resolve.
+#: The subset of the mapping above whose SOURCE (search) kind is what this
+#: guard checks against — the check must compare the same vocabulary the
+#: mapping's keys are drawn from, never the mapping's (Library-side) values,
+#: or a future non-identity entry (``"agent": "agent_template"``) computes a
+#: valid `library_kind` that this frozenset — built from Library-side
+#: values — does not contain, and silently degrades to the browser path
+#: instead of failing on an actual typo. Kept as its own guard (rather than
+#: inlining ``_SEARCH_KIND_TO_LIBRARY_KIND.get(t) in LIBRARY_DISPATCH`` at
+#: the call site) so a target kind ``LIBRARY_DISPATCH`` does not carry still
+#: fails closed to the browser path instead of emitting a native key the
+#: Library page cannot resolve.
 _NATIVE_SEARCH_KINDS = frozenset(k for k, v in _SEARCH_KIND_TO_LIBRARY_KIND.items() if v in LIBRARY_DISPATCH)
 
 
-def _result_web_path(result: dict) -> str:
+def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -> str:
     """The browser destination for a hit with no native Library route.
 
     Mirrors ``global_search.js``'s own ``hrefFor`` field-for-field — the
     rail combobox and this endpoint's ``open.path`` must never disagree
-    about where a hit of the same type lands.
+    about where a hit of the same type lands. ``table_id``/plugin name
+    segments are percent-encoded, matching ``hrefFor``'s
+    ``encodeURIComponent`` calls.
+
+    ``corpus_slugs`` is the caller-scoped ``{corpus_id: slug}`` map the
+    handler resolves ONCE per request (never per hit) via
+    ``file_corpora_repo().slugs_for_ids`` — a chunk hit's own corpus is
+    already in the caller's accessible ``corpus_ids``, so this never widens
+    what a hit can name; a corpus the caller cannot resolve (already
+    filtered out upstream) or that has since been deleted is simply absent
+    from the map and falls back to the Library index.
     """
+    from urllib.parse import quote
+
     result_type = result.get("type")
     if result_type == "table":
         table_id = result.get("table_id")
-        return f"/catalog/t/{table_id}" if table_id else "/catalog"
+        return f"/catalog/t/{quote(str(table_id), safe='')}" if table_id else "/catalog"
     if result_type == "metric":
         return "/semantic-layer?tab=all_metrics"
     if result_type == "glossary":
         return "/semantic-layer?tab=all_glossary"
     if result_type == "knowledge":
         return "/corporate-memory"
-    # "chunk" (a document passage) and any other/future type: the Library is
-    # the closest browsable destination this endpoint knows about — the same
-    # fallback ``hrefFor`` uses for a chunk hit.
+    if result_type == "chunk":
+        # A document passage's own Library file page (spec §5.9 example),
+        # via the ONE shared path builder (`app.library_model`) — never a
+        # second copy of `/library/{slug}/f/{file_id}`.
+        slug = (corpus_slugs or {}).get(result.get("corpus_id") or "")
+        file_id = result.get("file_id")
+        if slug and file_id:
+            return library_file_href(slug, file_id)
+        return "/library"
+    if result_type == "plugin":
+        # Reached only if `plugin` is ever removed from `LIBRARY_DISPATCH`,
+        # or a plugin hit somehow arrives with a falsy `id` — unreachable
+        # today (`src/search/unified.py` skips nameless plugins) but kept
+        # in step with `hrefFor`'s own plugin branch rather than falling
+        # through to the generic Library default.
+        marketplace_id = result.get("marketplace_id")
+        name = result.get("slug") or result.get("name")
+        if marketplace_id and name:
+            return f"/marketplace/curated/{quote(str(marketplace_id), safe='')}/{quote(str(name), safe='')}"
+        return "/library?section=plugin"
+    # Any other/future type: the Library is the closest browsable
+    # destination this endpoint knows about — the same fallback `hrefFor`
+    # uses when nothing more specific applies.
     return "/library"
 
 
-def _open_route(result: dict) -> dict:
+def _open_route(result: dict, corpus_slugs: dict[str, str] | None = None) -> dict:
     """Whether a search hit opens natively (desktop) or in the browser (§5.9).
 
     Exactly one of ``native``/``path`` is ever present. ``native.key`` is the
@@ -107,13 +151,18 @@ def _open_route(result: dict) -> dict:
     ``"<marketplace_id>/<name>"`` path ``LIBRARY_DISPATCH["plugin"]``
     resolves), so a client that already knows how to open a Library row
     knows how to open this hit too — never a second id scheme.
+
+    The native check is against ``result_type`` — the SAME vocabulary
+    ``_NATIVE_SEARCH_KINDS`` is built from — not the mapped `library_kind`;
+    see that frozenset's own docstring for why the two are not
+    interchangeable.
     """
     result_type = result.get("type") or ""
-    library_kind = _SEARCH_KIND_TO_LIBRARY_KIND.get(result_type)
     item_id = result.get("id") or ""
-    if library_kind in _NATIVE_SEARCH_KINDS and item_id:
+    if result_type in _NATIVE_SEARCH_KINDS and item_id:
+        library_kind = _SEARCH_KIND_TO_LIBRARY_KIND[result_type]
         return {"native": {"destination": "library", "key": f"{library_kind}:{item_id}"}}
-    return {"path": _result_web_path(result)}
+    return {"path": _result_web_path(result, corpus_slugs)}
 
 
 def _resolve_knowledge_grants(user) -> tuple[list[str] | None, list[str] | None]:
@@ -375,11 +424,18 @@ async def knowledge_search(
         k=k,
     )
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
-    # in the browser. Mutated in place — `results` may be `SearchResults` (a
-    # list subclass carrying `.capped`), so replacing the list would lose
-    # that flag before `getattr(results, "capped", ...)` below reads it.
+    # in the browser. A chunk hit's browser path needs its corpus's slug —
+    # resolved ONCE per response (never per hit) over `corpus_ids`, which is
+    # already the caller's own accessible set (`_accessible_corpus_ids`
+    # above), so this widens nothing: a corpus the caller cannot reach was
+    # never in `corpus_ids` to begin with, and one that has since been
+    # deleted is simply absent from the map (`_result_web_path` falls back
+    # to `/library`). Mutated in place — `results` may be `SearchResults`
+    # (a list subclass carrying `.capped`), so replacing the list would
+    # lose that flag before `getattr(results, "capped", ...)` below reads it.
+    corpus_slugs = file_corpora_repo().slugs_for_ids(corpus_ids) if corpus_ids else {}
     for hit in results:
-        hit["open"] = _open_route(hit)
+        hit["open"] = _open_route(hit, corpus_slugs)
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.

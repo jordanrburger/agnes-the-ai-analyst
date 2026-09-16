@@ -50,12 +50,16 @@
   (`app.library_model.LIBRARY_DISPATCH`; today only `plugin` hits qualify —
   the same `key` a Library row itself carries, so a client already able to
   open a Library row can open this hit too), or `{"path": "<web path>"}`
-  otherwise (a document, table, metric, glossary term or knowledge note —
-  browser state per the surface matrix, mirroring the rail combobox's own
-  `hrefFor`). The `{query, results, retrieval}` response shape is otherwise
-  unchanged; the `knowledge_search` MCP tool carries `open` for free since
-  it returns the same rows. `agnes search`'s human renderer prints the
-  route inline (`[native: plugin:mp/name]` or `[web: /catalog/t/id]`).
+  otherwise — a document (`chunk`) hit's own Library file page
+  (`/library/{slug}/f/{file_id}`, via the new shared
+  `app.library_model.library_file_href` builder, resolved with one
+  caller-scoped batched corpus-slug lookup per response — never per hit),
+  and every table/metric/glossary/knowledge hit's browser destination,
+  mirroring the rail combobox's own `hrefFor`. The `{query, results,
+  retrieval}` response shape is otherwise unchanged; the `knowledge_search`
+  MCP tool carries `open` for free since it returns the same rows. `agnes
+  search`'s human renderer prints the route inline (`[native:
+  plugin:mp/name]` or `[web: /catalog/t/id]`).
 - **`GET`/`POST`/`PUT /api/v1/agents*` rows gain an additive `card` field**
   (`app.agents_model.build_agent_card`) — the same status/role/counts/
   ownership/management projection the `/agents` web page's cards now render

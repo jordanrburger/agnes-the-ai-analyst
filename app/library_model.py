@@ -300,6 +300,18 @@ def _library_type_map(user: dict) -> list[dict]:
     return [{"type": t, "count": n} for t, n in counts.items()]
 
 
+def library_file_href(slug: str, file_id: str) -> str:
+    """The Library's own per-file detail page path.
+
+    THE one place ``/library/{slug}/f/{file_id}`` is spelled. A file's own
+    row (below, which appends ``?from=library`` for its own back-arrow
+    behavior) and any other caller that needs to link straight to a file's
+    Library page — e.g. a search hit's ``open`` routing, spec §5.9 — build
+    off this, so the path can never drift between the two call sites.
+    """
+    return f"/library/{slug}/f/{file_id}"
+
+
 def _library_child_row(
     f: dict,
     col: dict,
@@ -347,7 +359,7 @@ def _library_child_row(
         # back arrow returns here (with the folder reopened) instead of to the
         # collection page they have never seen — see the crumb block in
         # library_file_detail.html.
-        href=f"/library/{slug}/f/{f['id']}?from=library",
+        href=f"{library_file_href(slug, f['id'])}?from=library",
         glyph="doc",
         type_key="files",
         type_label=ftype_label,

@@ -4197,9 +4197,11 @@ metered server-side.
 ### `/api/knowledge` — Unified knowledge search
 
 - /api/knowledge/search — one query fanned out across document Collections
-  (hybrid lexical+vector), corporate-memory knowledge items (fulltext), and
-  table catalog cards; typed results (`chunk | knowledge | table`) with
-  citations, RBAC fail-closed per source. Params: `q` (required), `k` (1–50,
+  (hybrid lexical+vector), corporate-memory knowledge items (fulltext),
+  table catalog cards, business metrics and the glossary; typed results
+  (`chunk | knowledge | table | metric | glossary | plugin`) with
+  citations, RBAC fail-closed per source (the glossary is public, no RBAC).
+  Params: `q` (required), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The chunk leg is bounded server-side (`collections.search_max_chunks`,
   see `/api/collections` above); a chunk-engine failure or an over-broad
@@ -4209,9 +4211,12 @@ metered server-side.
   carries `open` (spec §5.9): `{"native": {"destination": "library", "key":
   "<kind>:<id>"}}` when the hit's type is a Library kind
   (`app.library_model.LIBRARY_DISPATCH`; today only `plugin` hits qualify),
-  else `{"path": "<web path>"}` (document/table/metric/glossary/knowledge
-  hits, which are all browser state — mirrors the rail combobox's
-  `hrefFor`). Exactly one of `native`/`path` is present.
+  else `{"path": "<web path>"}` — a `chunk` hit's own Library file page
+  (`/library/{slug}/f/{file_id}`, via the shared `app.library_model.
+  library_file_href` builder; falls back to the bare `/library` only when
+  its corpus cannot be resolved) and every table/metric/glossary/knowledge
+  hit's browser destination, mirroring the rail combobox's `hrefFor`.
+  Exactly one of `native`/`path` is present.
 - /api/knowledge/artifacts/{corpus_id}/download — streams the per-collection
   `knowledge.duckdb` artifact (chunks + embeddings) built by the K3 local
   packaging pass; listed in the sync manifest's `knowledge_artifacts` array

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 
+import app.api.knowledge_search as ks
 from app.library_model import LIBRARY_DISPATCH
 
 MARKETPLACE = "open-route-mp"
@@ -109,7 +110,45 @@ def test_a_plugin_hit_opens_natively_with_its_library_row_key(seeded_app, monkey
         assert "path" not in hit["open"]
 
 
-def test_a_chunk_hit_routes_to_the_browser_library_path(seeded_app, monkeypatch, tmp_path):
+def test_a_plugin_hits_native_key_matches_the_same_row_on_get_api_library(seeded_app, monkeypatch, tmp_path):
+    """M3: the invariant the desktop actually depends on is not "the id we
+    happened to seed", but "this `key` is the same `key` the Library row
+    carries" — checked here against the live `GET /api/library` row rather
+    than a literal, so a change to `_wire_kind_for`, `LIBRARY_DISPATCH`'s
+    plugin key, or `granted_plugins`'s id shape would fail this test even if
+    it left the seeded literal technically matching."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _seed_plugin_granted_to_everyone()
+    c = seeded_app["client"]
+    analyst = seeded_app["analyst_token"]
+
+    search_resp = c.get(
+        "/api/knowledge/search",
+        params={"q": "open route probe", "k": 20},
+        headers=_auth(analyst),
+    )
+    assert search_resp.status_code == 200, search_resp.text
+    plugin_hits = [h for h in search_resp.json()["results"] if h["type"] == "plugin"]
+    assert plugin_hits, "the granted plugin should match by name/description"
+
+    library_resp = c.get("/api/library", headers=_auth(analyst))
+    assert library_resp.status_code == 200, library_resp.text
+    library_rows = [
+        row for tab in library_resp.json()["tabs"] for section in tab["sections"] for row in section["rows"]
+    ]
+    plugin_row = next(r for r in library_rows if r["kind"] == "plugin" and r["key"].endswith(PLUGIN))
+
+    for hit in plugin_hits:
+        assert hit["open"]["native"]["key"] == plugin_row["key"]
+
+
+def test_a_chunk_hit_routes_to_its_own_library_file_page(seeded_app, monkeypatch, tmp_path):
+    """I2: a document passage routes to ITS OWN file page
+    (`/library/{slug}/f/{file_id}`, spec §5.9's own example), not the bare
+    Library index — resolved via the ONE shared path builder
+    (`app.library_model.library_file_href`)."""
+    from app.library_model import library_file_href
+
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     c = seeded_app["client"]
     admin = seeded_app["admin_token"]
@@ -133,7 +172,19 @@ def test_a_chunk_hit_routes_to_the_browser_library_path(seeded_app, monkeypatch,
     chunk_hits = [h for h in resp.json()["results"] if h["type"] == "chunk"]
     assert chunk_hits, "expected the uploaded chunk to match"
     for hit in chunk_hits:
-        assert hit["open"] == {"path": "/library"}
+        assert hit["open"] == {"path": library_file_href(col["slug"], hit["file_id"])}
+        assert hit["open"]["path"] != "/library", "must not degrade to the bare Library index"
+
+
+def test_a_chunk_hit_falls_back_to_the_library_index_when_its_corpus_cannot_be_resolved():
+    """A chunk hit whose corpus is missing from the batched slug map (already
+    deleted, or simply absent) falls back to the Library index rather than
+    building a broken `/library/None/f/...` path."""
+    route = ks._open_route(
+        {"type": "chunk", "corpus_id": "col_unresolvable", "file_id": "cf_1"},
+        corpus_slugs={},
+    )
+    assert route == {"path": "/library"}
 
 
 def test_a_table_hit_routes_to_its_catalog_page(seeded_app, monkeypatch, tmp_path):
@@ -234,3 +285,119 @@ def test_a_knowledge_hit_routes_to_corporate_memory(seeded_app, monkeypatch, tmp
     assert knowledge_hits, "expected the created knowledge note to match"
     for hit in knowledge_hits:
         assert hit["open"] == {"path": "/corporate-memory"}
+
+
+# ---------------------------------------------------------------------------
+# Unit-level coverage of `_open_route` / `_result_web_path` directly — cheaper
+# than a full request for the branches below, and the only way to exercise a
+# mapping shape (I1) that has no second member in production today.
+# ---------------------------------------------------------------------------
+
+
+def test_i1_native_check_is_keyed_on_the_search_type_not_the_mapped_library_kind(monkeypatch):
+    """I1: `_NATIVE_SEARCH_KINDS` is built from the mapping's KEYS (search
+    types); `_open_route` must test `result_type` against it, never the
+    mapped `library_kind` (the mapping's VALUE) — the two happen to be equal
+    strings for `plugin` today, which is exactly what let the wrong
+    comparison hide. This monkeypatches in a NON-identity entry (mirroring
+    the docstring's own extension example) and proves the hit still routes
+    native: with the bug, `library_kind = "agent_template"` is not a member
+    of a frozenset built from the search-side key `"agent"`, and the hit
+    would silently degrade to `{"path": "/library"}`.
+    """
+    mapping = dict(ks._SEARCH_KIND_TO_LIBRARY_KIND)
+    mapping["agent"] = "agent_template"
+    monkeypatch.setattr(ks, "_SEARCH_KIND_TO_LIBRARY_KIND", mapping)
+    monkeypatch.setattr(
+        ks,
+        "_NATIVE_SEARCH_KINDS",
+        frozenset(k for k, v in mapping.items() if v in LIBRARY_DISPATCH),
+    )
+    assert "agent_template" in LIBRARY_DISPATCH, "the example kind must be real, or this test proves nothing"
+
+    route = ks._open_route({"type": "agent", "id": "some-agent-template-id"})
+    assert route == {"native": {"destination": "library", "key": "agent_template:some-agent-template-id"}}
+
+
+def test_m1_table_id_is_url_encoded_like_hreffor(seeded_app, monkeypatch, tmp_path):
+    """M1: `hrefFor`'s table branch encodes with `encodeURIComponent`; the
+    Python mirror must do the same so a registered id containing `/`, `?` or
+    `#` cannot produce a path that resolves elsewhere or 404s."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src.repositories import table_registry_repo
+
+    table_id = "open/route#weird?table"
+    table_registry_repo().register(
+        id=table_id,
+        name="open_route_encoded_table",
+        description="table id with characters that must survive encoding",
+        source_type="keboola",
+        query_mode="materialized",
+    )
+
+    c = seeded_app["client"]
+    resp = c.get(
+        "/api/knowledge/search",
+        params={"q": "open_route_encoded_table", "k": 20},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 200, resp.text
+    table_hits = [h for h in resp.json()["results"] if h["type"] == "table"]
+    assert table_hits, "expected the registered table to match by name"
+    from urllib.parse import quote
+
+    for hit in table_hits:
+        assert hit["open"] == {"path": f"/catalog/t/{quote(table_id, safe='')}"}
+
+
+def test_m2_plugin_browser_fallback_matches_hreffor(monkeypatch):
+    """M2: if a plugin hit ever reaches `_result_web_path` (unreachable in
+    production today — `_open_route` routes every plugin hit native — but
+    exercised here directly so the fallback cannot silently drift from
+    `hrefFor`'s own plugin branch), it must resolve the plugin's own
+    marketplace page, or the section-scoped Library fallback when no
+    marketplace/name pair is available — never the bare Library index."""
+    with_marketplace = ks._result_web_path({"type": "plugin", "marketplace_id": "curated-mp", "name": "billing-helper"})
+    assert with_marketplace == "/marketplace/curated/curated-mp/billing-helper"
+
+    without_marketplace = ks._result_web_path({"type": "plugin", "name": "billing-helper"})
+    assert without_marketplace == "/library?section=plugin"
+
+
+def test_m5_open_less_native_fallback_prints_nothing(monkeypatch):
+    """M5: `_open_suffix`'s third branch — `open` present but neither
+    `native` nor `path` — and a malformed `open_route` result stay silent
+    rather than raising or printing garbage."""
+    from cli.commands.search import _open_suffix
+
+    assert _open_suffix({"open": {}}) == ""
+    assert _open_suffix({"open": {"unexpected": "shape"}}) == ""
+
+
+def test_m4_envelope_keys_are_exactly_query_results_retrieval(seeded_app, monkeypatch, tmp_path):
+    """M4: the `{query, results, retrieval}` envelope is unchanged by the
+    `open` field's addition — pinned explicitly so a future change to the
+    in-place mutation loop cannot silently add/drop a top-level key without
+    a test noticing. Seeds a real (public, no-RBAC) glossary hit so this is
+    the NORMAL, non-empty response shape — an empty result additively
+    carries `searched_collections`/`searched_tables`/`hint`, which is a
+    different, already-covered contract."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src.repositories import glossary_repo
+
+    glossary_repo().create(
+        id="open_route_envelope_term",
+        term="OpenRouteEnvelopeTerm",
+        definition="A glossary term used to probe the envelope shape.",
+    )
+
+    c = seeded_app["client"]
+    resp = c.get(
+        "/api/knowledge/search",
+        params={"q": "OpenRouteEnvelopeTerm", "k": 20},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["results"], "expected the seeded glossary term to match"
+    assert set(body) == {"query", "results", "retrieval"}
