@@ -167,6 +167,20 @@ explicitly rather than main's HEAD, so a PR merging seconds after the cut
 cannot make it tag the wrong commit. Manual dispatch still works and is the
 repair path.
 
+**Two releases at once.** Firing automatically makes overlap possible where a
+hand-dispatched workflow made it unlikely, so two details exist for it. The
+concurrency group is keyed **per release** (`inputs.tag || github.sha`), never
+workflow-wide: an Actions group holds one running and one pending run and a
+new run *replaces* the pending one, so a single group would let an unrelated
+`pyproject.toml` push evict a queued release, which would then never be tagged
+at all. And the **Latest** badge is settled by a separate `reconcile-latest`
+job that asks *which published release is highest*, not *am I highest* —
+comparing and editing are two operations, so a run asking about itself can
+read the tags, pause while a newer release claims the badge, and resume with a
+stale answer. The global question re-reads immediately before it writes, so it
+cannot go stale; every release is created as not-latest and that job assigns
+the badge.
+
 **The approval is automatic too, once a bot credential exists.**
 `release-cut-approve.yml` approves the cut, and what makes that safe is that
 a cut is a *generated* diff with an exactly known shape — so it is checked
