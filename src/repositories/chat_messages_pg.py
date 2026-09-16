@@ -419,6 +419,27 @@ class ChatMessagePgRepository:
             created_at=r["created_at"],
         )
 
+    def assistant_contents_since(self, since: datetime | None, *, limit: int) -> list[str]:
+        """``content`` of assistant messages created since ``since`` (all when
+        None), newest first, at most ``limit`` — what the next-actions telemetry
+        read parses "offered" chips out of. Content only: the caller wants the
+        fenced trailer, not the rows."""
+        clauses = ["role = 'assistant'", "content LIKE :needle"]
+        params: dict = {"needle": "%```next_actions%", "limit": limit}
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT content FROM chat_messages WHERE "
+                    + " AND ".join(clauses)
+                    + " ORDER BY created_at DESC, id DESC LIMIT :limit"
+                ),
+                params,
+            ).fetchall()
+        return [r[0] or "" for r in rows]
+
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """Every message for ``session_ids``, grouped by session and ordered
         oldest-first within each -- the conversation-corpus export's bulk

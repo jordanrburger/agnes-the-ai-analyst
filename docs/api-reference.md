@@ -1281,6 +1281,7 @@ authoring-suggestions queue (never an admin-direct write).
 - /api/admin/telemetry/kpis
 - /api/admin/telemetry/llm-calls
 - /api/admin/telemetry/llm-cost
+- /api/admin/telemetry/next-actions
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
 - /api/admin/telemetry/reprocess

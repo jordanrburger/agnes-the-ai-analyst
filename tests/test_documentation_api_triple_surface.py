@@ -1396,6 +1396,11 @@ _EXEMPT: dict[str, str] = {
         "surface over their own data, and an agent has no business reading "
         "every user's spend."
     ),
+    "/api/admin/telemetry/next-actions": (
+        "admin-only telemetry read with a CLI surface (`agnes admin usage "
+        "next-actions`), same reasoning as chat-cost above: no MCP tool, an "
+        "agent has no business reading every user's chips."
+    ),
     "/api/admin/telemetry/llm-cost": (
         "admin-only cross-workload cost telemetry read (LLM observability "
         "design 2026-09-08), same shape as its sibling `/api/admin/"

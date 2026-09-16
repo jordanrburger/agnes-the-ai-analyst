@@ -15,7 +15,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -33,7 +33,9 @@ from connectors.llm.exceptions import (
 from connectors.llm.factory import create_vertex_extractor, vertex_config_or_none
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price
+from src.next_actions import extract_next_actions, normalize_suggestion
 from src.repositories import (
+    RequiresPostgresBackend,
     audit_repo,
     usage_repo,
     use_pg,
@@ -651,6 +653,99 @@ def _feedback_repo() -> Any:
     from src.repositories import chat_message_feedback_repo
 
     return chat_message_feedback_repo()
+
+
+_NEXT_ACTIONS_CONTENT_CAP = 50000
+
+
+def summarise_next_actions(
+    accepts: list[dict], offers: list[dict], contents: list[str], *, window: str, capped: bool
+) -> dict[str, Any]:
+    """The numbers behind GET /api/admin/telemetry/next-actions. Pure: takes the
+    three reads, returns the response body."""
+    offered = {"model": sum(len(extract_next_actions(c)) for c in contents), "memory": len(offers)}
+    accepted = {"model": 0, "memory": 0}
+    edited = {"model": 0, "memory": 0}
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for ev in accepts:
+        p = ev.get("props") or {}
+        source = "memory" if p.get("source") == "memory" else "model"
+        accepted[source] += 1
+        if p.get("edited"):
+            edited[source] += 1
+        text = str(p.get("text") or "").strip()
+        if not text:
+            continue
+        g = groups.setdefault((normalize_suggestion(text), source), {"spellings": {}, "users": set(), "count": 0})
+        g["spellings"][text] = g["spellings"].get(text, 0) + 1
+        g["users"].add(ev.get("user_id") or ev.get("username"))
+        g["count"] += 1
+    top = sorted(
+        (
+            {
+                "text": max(g["spellings"], key=g["spellings"].get),
+                "source": source,
+                "users": len(g["users"]),
+                "count": g["count"],
+            }
+            for (_key, source), g in groups.items()
+        ),
+        key=lambda r: (-r["users"], -r["count"], r["text"]),
+    )[:10]
+    rate = {s: (round(accepted[s] / offered[s], 3) if offered[s] else None) for s in ("model", "memory")}
+    notes = [
+        (
+            "offered.model is derived from the next_actions blocks persisted in assistant messages; "
+            "offered.memory counts chat.next_action.offer events; accepted/edited count "
+            "chat.next_action.accept events (edited = the reader changed the text before sending)."
+        ),
+        "The memory chip always sits third, so its rate is not directly comparable to the first model chip's.",
+    ]
+    if capped:
+        notes.append(
+            f"offered.model was capped at {_NEXT_ACTIONS_CONTENT_CAP} assistant messages; "
+            "narrow the window for an exact count."
+        )
+    return {
+        "window": window,
+        "offered": offered,
+        "accepted": accepted,
+        "edited": edited,
+        "acceptance_rate": rate,
+        "top_accepted": top,
+        "notes": notes,
+    }
+
+
+@router.get("/next-actions")
+def next_actions(
+    request: Request,
+    window: str = Query("7d", description="1d|7d|30d|all"),
+    admin: dict = Depends(require_admin),
+):
+    """Offered / accepted / edited suggested-action chips per source (spec
+    2026-09-16 §1.4) — a measurement of whether the chips are any good.
+
+    Postgres-only: the accept signal keys on ``turn_id``, which the frozen
+    DuckDB backend does not store, so the typed 501 is the honest answer there
+    (and it is raised before the window is even validated, as chat-cost does).
+    """
+    if not use_pg():
+        raise RequiresPostgresBackend("next-action telemetry")
+    if window not in _CHAT_COST_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {sorted(_CHAT_COST_WINDOWS)}")
+    days = _CHAT_COST_WINDOWS[window]
+    since = datetime.now(UTC) - timedelta(days=days) if days else None
+    events_since = since or datetime(1970, 1, 1, tzinfo=UTC)
+    repo = getattr(request.app.state, "chat_repo", None)
+    if repo is None:
+        raise HTTPException(status_code=503, detail="chat_unavailable: this instance has no chat repository")
+    contents = repo.assistant_contents_since(since, limit=_NEXT_ACTIONS_CONTENT_CAP)
+    accepts = usage_repo().list_server_events("chat.next_action.accept", events_since)
+    offers = usage_repo().list_server_events("chat.next_action.offer", events_since)
+    return summarise_next_actions(
+        accepts, offers, contents, window=window, capped=len(contents) >= _NEXT_ACTIONS_CONTENT_CAP
+    )
 
 
 @router.get("/llm-cost")

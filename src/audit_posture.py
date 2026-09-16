@@ -1020,6 +1020,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/llm-cost": "usage.llm_cost",
     "GET /api/admin/telemetry/llm-calls": "usage.llm_calls",
     "GET /api/admin/telemetry/feedback": "usage.feedback_list",
+    # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
+    # aggregate like chat-cost, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/next-actions": "usage.next_actions",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",
