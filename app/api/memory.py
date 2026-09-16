@@ -2113,15 +2113,21 @@ def build_agent_bundle(user, conn=None, *, now=None) -> dict:
     dismissed_by_user_id = None if isinstance(user, PRINCIPAL_TYPES) else user["id"]
     # v49: Required tier rides on is_required boolean. Was statuses=['mandatory'].
     #
-    # The withdrawn filter is applied HERE in Python rather than as a
-    # ``statuses=[...]`` SQL filter so it is the same predicate, on the same
-    # rows, that ``select_distributable_items`` applies for the other two
-    # surfaces — an ``IN`` list would additionally drop a NULL-status row,
-    # which that predicate keeps.
+    # Withdrawn rows are excluded in SQL *and* re-checked in Python, and both
+    # halves earn their place. The SQL exclusion runs before ``ORDER BY …
+    # LIMIT``, so a newer revoked row cannot consume the 1000-row window and
+    # push a live required note out of every bundle (a repo-level
+    # ``exclude_statuses``, mirrored on both backends, rather than a
+    # ``statuses=[...]`` whitelist — an ``IN`` list would also drop a
+    # NULL-status row, which ``item_is_withdrawn`` deliberately keeps). The
+    # Python pass then remains the single definition of "withdrawn" that all
+    # three distribution surfaces share, so a backend that forgets the clause
+    # narrows rather than leaks.
     mandatory = [
         item
         for item in repo.list_items(
             is_required=True,
+            exclude_statuses=sorted(WITHDRAWN_STATUSES),
             exclude_personal=True,
             user_groups=effective_groups,
             granted_domains=granted_domains,
@@ -2186,7 +2192,13 @@ def build_agent_bundle(user, conn=None, *, now=None) -> dict:
     approved_ranked = sorted(approved, key=_rank, reverse=True)
 
     def _token_est(item: dict) -> int:
-        return len(item.get("title", "") + " " + item.get("content", "")) // _CHARS_PER_TOKEN
+        # `or ""` on both, not `.get(k, "")`: the default applies to a MISSING
+        # key, and `knowledge_items.content` is nullable, so a single
+        # contentless row raised here — BEFORE the renderer's own coercion —
+        # and every caller answers a raise by dropping the whole bundle. One
+        # note with no text then cost a chat session all of its corporate
+        # memory and failed this route outright.
+        return len((item.get("title") or "") + " " + (item.get("content") or "")) // _CHARS_PER_TOKEN
 
     budget_remaining = BUNDLE_TOKEN_BUDGET - sum(_token_est(i) for i in mandatory)
     approved_included = []

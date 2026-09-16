@@ -424,6 +424,122 @@ def test_a_status_that_is_not_a_retirement_keeps_delivering(seeded_app, status):
     assert "km_ki_live.md" in render_memory_rule_files("analyst@test.com")
 
 
+def test_a_null_body_does_not_fail_the_bundle_before_the_renderer_sees_it(seeded_app):
+    """The renderer coerces a NULL body, but the token estimator concatenates
+    the RAW content first and raised there — so the coercion never ran and the
+    whole bundle was dropped anyway. Both halves of the path have to hold, and
+    the HTTP route is the same code. (Devin Review on this PR.)"""
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_has_body")
+    KnowledgeRepository(conn).create(
+        id="ki_no_body",
+        title="Policy",
+        content="placeholder",
+        category="engineering",
+        status="approved",
+        is_required=True,
+    )
+    conn.execute("UPDATE knowledge_items SET content = NULL WHERE id = 'ki_no_body'")
+    conn.close()
+
+    files = render_memory_rule_files("admin@test.com")
+    assert set(files) == {"km_ki_has_body.md", "km_ki_no_body.md"}
+    assert "Body of ki_has_body" in files["km_ki_has_body.md"]
+
+
+def test_the_bundle_route_survives_a_null_body_too(seeded_app):
+    """Same code, reached over HTTP — the row broke `GET /api/memory/bundle`
+    for every caller, not only the sandbox."""
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+
+    conn = get_system_db()
+    KnowledgeRepository(conn).create(
+        id="ki_http_null",
+        title="Policy",
+        content="placeholder",
+        category="engineering",
+        status="approved",
+        is_required=True,
+    )
+    conn.execute("UPDATE knowledge_items SET content = NULL WHERE id = 'ki_http_null'")
+    conn.close()
+
+    resp = seeded_app["client"].get(
+        "/api/memory/bundle", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    )
+    assert resp.status_code == 200
+    assert "ki_http_null" in {i["id"] for i in resp.json()["mandatory"]}
+
+
+def test_newer_withdrawn_rows_cannot_push_a_live_rule_out_of_the_window(seeded_app):
+    """The Python `item_is_withdrawn` pass runs AFTER `ORDER BY updated_at DESC
+    LIMIT 1000`, so withdrawn rows that happen to be newer used to consume the
+    window and a live required note fell out of every bundle entirely. The
+    repo-level `exclude_statuses` removes them before the limit.
+    (Devin Review on this PR.)
+
+    Driven at the repository seam with a small limit — the defect is the
+    ordering of filter-vs-limit, not the size of the window."""
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+
+    conn = get_system_db()
+    repo = KnowledgeRepository(conn)
+    repo.create(
+        id="ki_survivor",
+        title="Older live rule",
+        content="Body",
+        category="engineering",
+        status="approved",
+        is_required=True,
+    )
+    for n in range(3):
+        repo.create(
+            id=f"ki_dead_{n}",
+            title=f"Newer revoked {n}",
+            content="Body",
+            category="engineering",
+            status="approved",
+            is_required=True,
+        )
+        repo.update_status(f"ki_dead_{n}", "revoked")
+
+    without = repo.list_items(is_required=True, limit=3)
+    assert "ki_survivor" not in {r["id"] for r in without}, "the premise: newer revoked rows fill the window"
+
+    with_exclusion = repo.list_items(is_required=True, exclude_statuses=["revoked", "rejected"], limit=3)
+    conn.close()
+    assert "ki_survivor" in {r["id"] for r in with_exclusion}
+
+
+def test_the_status_exclusion_keeps_a_null_status_row(seeded_app):
+    """Exact parity with `item_is_withdrawn`, which treats a missing status as
+    a row predating the lifecycle column rather than as a deletion — a bare
+    `status NOT IN (...)` would have dropped it, since NULL comparisons are
+    never true."""
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+
+    conn = get_system_db()
+    repo = KnowledgeRepository(conn)
+    repo.create(
+        id="ki_nullstatus",
+        title="Ancient",
+        content="Body",
+        category="engineering",
+        status="approved",
+        is_required=True,
+    )
+    conn.execute("UPDATE knowledge_items SET status = NULL WHERE id = 'ki_nullstatus'")
+    rows = repo.list_items(is_required=True, exclude_statuses=["revoked", "rejected"], limit=50)
+    conn.close()
+    assert "ki_nullstatus" in {r["id"] for r in rows}
+
+
 def test_an_unknown_user_is_unknown_not_empty(seeded_app):
     """``None`` (unknown), never ``{}`` (genuinely no memory) — the empty dict
     is what prunes the files on disk."""

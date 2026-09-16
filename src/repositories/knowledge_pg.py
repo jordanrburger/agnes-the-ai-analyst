@@ -276,6 +276,7 @@ class KnowledgePgRepository:
     def list_items(
         self,
         statuses: Optional[List[str]] = None,
+        exclude_statuses: Optional[List[str]] = None,
         category: Optional[str] = None,
         domain: Optional[str] = None,
         source_type: Optional[str] = None,
@@ -302,6 +303,18 @@ class KnowledgePgRepository:
                 keys.append(f":{k}")
                 params[k] = s
             sql_parts.append(f" AND status IN ({','.join(keys)})")
+        if exclude_statuses:
+            # Excluded BEFORE ORDER BY … LIMIT — see the DuckDB sibling's
+            # docstring: a newer withdrawn row must not consume the window and
+            # push a live one out of it. NULL is never excluded (a row
+            # predating the lifecycle column), matching
+            # ``app.api.memory.item_is_withdrawn``.
+            keys = []
+            for i, st in enumerate(exclude_statuses):
+                k = f"xst_{i}"
+                keys.append(f":{k}")
+                params[k] = st
+            sql_parts.append(f" AND (status IS NULL OR status NOT IN ({','.join(keys)}))")
         if category:
             sql_parts.append(" AND category = :category")
             params["category"] = category

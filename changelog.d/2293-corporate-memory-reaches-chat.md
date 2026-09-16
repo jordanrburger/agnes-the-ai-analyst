@@ -55,8 +55,16 @@
   with it.** `knowledge_items.content` is nullable (only `title` is NOT NULL),
   and `item.get("content", "")` does not defend against that — the default
   applies to a missing key, not to a key holding NULL — so one contentless note
-  made the renderer raise. Every caller answers a raise by dropping the whole
-  bundle, which meant a chat session silently got none of its corporate memory
-  and `agnes pull` reported its memory-bundle stage failed. The note now renders
-  with an empty body under its heading, which is the honest rendering of a note
-  with no text.
+  raised in BOTH the bundle's token estimator and the renderer. Every caller
+  answers a raise by dropping the whole bundle, which meant `GET
+  /api/memory/bundle` failed outright, a chat session silently got none of its
+  corporate memory, and `agnes pull` reported its memory-bundle stage failed.
+  The note now renders with an empty body under its heading, which is the honest
+  rendering of a note with no text.
+- **A revoked item can no longer hide a live one.** The withdrawn-status filter
+  ran in Python, after the repository's `ORDER BY updated_at DESC LIMIT 1000`,
+  so withdrawn rows that happened to be newer consumed the window and an older
+  live required note fell out of every bundle. `list_items` grows an
+  `exclude_statuses` parameter (both backends, with cross-engine contract
+  coverage) that removes them before the ordering and the limit; a NULL status
+  is never excluded, matching the predicate it is paired with.
