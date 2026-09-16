@@ -45,7 +45,7 @@ struct ContentView: View {
 
   var body: some View {
     HStack(spacing: 0) {
-      RailView(app: model, chat: chat, account: account)
+      RailView(app: model, chat: chat, account: account, coordinator: coordinator)
       Divider().overlay(AgnesTheme.border)
 
       Group {
@@ -81,6 +81,7 @@ struct ContentView: View {
     // keep sweeping while the app is inactive, minimized or occluded).
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) {
       _ in
+      coordinator.setVisible(true)
       Task {
         await coordinator.refreshAll(reason: .foreground, executable: model.executableURL)
         coordinator.startTimer(executableProvider: { model.executableURL })
@@ -88,7 +89,7 @@ struct ContentView: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) {
       _ in
-      coordinator.stopTimer()
+      coordinator.setVisible(false)
     }
     // Fix round 2, N3(c): scoped to `mainWindow` — these notifications fire
     // for ANY window, so without the check minimizing the separate Settings
@@ -96,11 +97,12 @@ struct ContentView: View {
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) {
       notification in
       guard isMainWindow(notification) else { return }
-      coordinator.stopTimer()
+      coordinator.setVisible(false)
     }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification)) {
       notification in
       guard isMainWindow(notification) else { return }
+      coordinator.setVisible(true)
       coordinator.startTimer(executableProvider: { model.executableURL })
     }
   }

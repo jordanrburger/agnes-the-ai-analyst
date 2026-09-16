@@ -62,6 +62,27 @@ public final class RefreshCoordinator: ObservableObject {
   private var sweepTask: Task<Void, Never>?
   private var pendingSweep: (reason: Reason, executable: URL?)?
 
+  /// Deferred wave, B2: whether the app is currently active/visible —
+  /// `ContentView`'s become-active/resign-active/miniaturize/deminiaturize
+  /// handlers report it here via `setVisible(_:)` instead of each one
+  /// separately deciding whether to start or stop the timer. `startTimer`
+  /// checks this explicitly, so a caller that starts the timer for an
+  /// unrelated reason (`onSignedIn`, below) cannot accidentally start a
+  /// loop that keeps ticking while the window is backgrounded or
+  /// minimized — the guard lives with the timer, not with every call site
+  /// that might invoke it.
+  private var isVisible = true
+
+  /// Updates the visible/active flag `startTimer` guards on, and stops an
+  /// already-running timer the moment visibility is lost (mirrors the
+  /// signed-out guard's own immediate-stop behavior in `attach()`).
+  public func setVisible(_ visible: Bool) {
+    isVisible = visible
+    if !visible {
+      stopTimer()
+    }
+  }
+
   /// Test seam: the reason a not-yet-started sweep will run with next, if
   /// one has been recorded while another sweep is in flight.
   var pendingSweepReasonForTesting: Reason? { pendingSweep?.reason }
@@ -165,7 +186,10 @@ public final class RefreshCoordinator: ObservableObject {
     // happens; this guard is what also keeps `ContentView`'s own launch
     // `.task` (which calls this unconditionally) from starting one in the
     // first place when the credential is already missing at launch.
-    guard account.state != .signedOut else { return }
+    // Deferred wave, B2: an explicit guard here, not just at every call
+    // site — `onSignedIn` (below) calls this too, and must not start a
+    // loop the app is not currently visible for.
+    guard account.state != .signedOut, isVisible else { return }
     timerTask = Task { [weak self] in
       while !Task.isCancelled {
         guard let self else { return }

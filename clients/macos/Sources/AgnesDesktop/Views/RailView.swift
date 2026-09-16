@@ -41,6 +41,7 @@ struct RailView: View {
   @ObservedObject var app: AppModel
   @ObservedObject var chat: ChatModel
   @ObservedObject var account: AccountModel
+  @ObservedObject var coordinator: RefreshCoordinator
   @State private var isSearchPresented = false
 
   private var identity: AccountIdentity? { account.identity }
@@ -86,7 +87,14 @@ struct RailView: View {
       // Review round 1, Minor 9: the rail renders no agent data (that moved
       // to the chat screen's own picker with finding 3) — refreshing it here
       // was a leftover from when the rail raised the agent-picker popover.
-      await chat.refreshConversations()
+      //
+      // Deferred wave, B2: this used to call `chat.refreshConversations()`
+      // directly, bypassing `RefreshCoordinator`'s coalescing entirely — a
+      // duplicate fetch on top of `ContentView`'s own launch sweep, and one
+      // that skipped the signed-out guard and `lastExecutable` bookkeeping
+      // every other refresh path gets. Routed through the same coordinator
+      // `ContentView` already owns.
+      await coordinator.refreshAll(reason: .foreground, executable: app.executableURL)
     }
   }
 

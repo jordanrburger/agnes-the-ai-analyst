@@ -661,6 +661,71 @@ final class RefreshCoordinatorTests: XCTestCase {
       "signing back in must resume the 60s cadence on its own, with no focus change")
   }
 
+  /// Deferred wave, B2: `onSignedIn` calling `startTimer` used to rely
+  /// entirely on the call site never firing while the app is backgrounded
+  /// — but sign-in can complete from a background state (e.g. a magic-link
+  /// callback finishing while another app is frontmost). `startTimer` now
+  /// guards on `isVisible` explicitly, so `onSignedIn`'s restart is a no-op
+  /// until the app is actually visible again.
+  func testSignInWhileNotVisibleDoesNotStartTheTimer() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    cli.versionResult = "agnes, version 0.102.0"
+    let scheduler = TestRefreshScheduler()
+    let account = AccountModel(cli: cli)
+    let coordinator = RefreshCoordinator(
+      account: account, library: LibraryBrowseModel(cli: cli), agents: AgentsBrowseModel(cli: cli),
+      chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli),
+      chat: ChatModel(cli: cli, executableLocator: { .success(self.executable) }),
+      scheduler: scheduler)
+    coordinator.attach()
+
+    await account.refresh(executable: executable)
+    coordinator.startTimer(executableProvider: { self.executable })
+    coordinator.setVisible(false)
+
+    cli.whoamiResult = .success(try signedInIdentity())
+    await account.refresh(executable: executable)
+
+    XCTAssertEqual(
+      scheduler.sleepCallCount, 0,
+      "onSignedIn must not start a loop while the app is not visible")
+
+    // Becoming visible again and starting the timer (what
+    // `ContentView`'s become-active handler does) resumes it normally.
+    coordinator.setVisible(true)
+    coordinator.startTimer(executableProvider: { self.executable })
+    await scheduler.waitUntilSleeping()
+    XCTAssertEqual(scheduler.sleepCallCount, 1)
+  }
+
+  /// Deferred wave, B2: `setVisible(false)` stops an already-running timer
+  /// immediately, the same way `onSignedOut` does — this is what lets
+  /// `ContentView` route its resign-active/miniaturize handlers through one
+  /// method instead of each calling `stopTimer()` directly.
+  func testSetVisibleFalseStopsARunningTimer() async {
+    let cli = ChatTestCLI()
+    let scheduler = TestRefreshScheduler()
+    let coordinator = RefreshCoordinator(
+      account: AccountModel(cli: cli), library: LibraryBrowseModel(cli: cli),
+      agents: AgentsBrowseModel(cli: cli), chats: ChatsBrowseModel(cli: cli),
+      dashboard: ChatDashboardModel(cli: cli),
+      chat: ChatModel(cli: cli, executableLocator: { .success(self.executable) }),
+      scheduler: scheduler)
+    var sweepReasons: [RefreshCoordinator.Reason] = []
+    coordinator.onSweepForTesting = { sweepReasons.append($0) }
+
+    coordinator.startTimer(executableProvider: { self.executable })
+    await scheduler.waitUntilSleeping()
+    coordinator.setVisible(false)
+    scheduler.tick()
+
+    // Bounded negative wait, same convention as `testStopTimerEndsTheLoop`.
+    try? await Task.sleep(nanoseconds: 50_000_000)
+    XCTAssertEqual(sweepReasons, [], "a tick after setVisible(false) must not fire a sweep")
+  }
+
   /// Fix round 3, R2-D2 (negative half): a refresh that was ALREADY signed
   /// in must never restart the timer — `onSignedIn` only fires on a
   /// transition INTO `.signedIn`, not on every successful sweep (which
