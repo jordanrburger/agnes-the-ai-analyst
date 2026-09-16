@@ -144,8 +144,8 @@ class TestOrderingAcrossChannels:
     it silently stops upgrading. Every workflow therefore derives N from the
     same source — the built commit's timestamp."""
 
-    STABLE = "2026.09.1789577967"  # release.yml
-    RICH = "2026.09.1789577000"  # image-rich.yml, an earlier commit
+    STABLE = "2026.09.48123456789"  # release.yml, a later run
+    RICH = "2026.09.48123456000"  # image-rich.yml, an earlier run
 
     def test_a_later_stable_build_outranks_an_earlier_variant_build(self):
         assert Version(stamped_version("0.101.0", self.RICH)) < Version(
@@ -162,5 +162,34 @@ class TestOrderingAcrossChannels:
         # N in the billions (a timestamp) compares the wrong way round, which
         # is exactly why no workflow may use a counter for the stamp.
         counter_style = stamped_version("0.101.0", "2026.09.125")
-        timestamp_style = stamped_version("0.101.0", "2026.09.1789577967")
+        timestamp_style = stamped_version("0.101.0", "2026.09.48123456789")
         assert Version(timestamp_style) > Version(counter_style)
+
+
+class TestWhyNotTheCommitTimestamp:
+    """An earlier version of this used the built commit's Unix timestamp as N.
+    It is author-controlled metadata with one-second resolution, so it is
+    neither unique nor monotonic — and this repository's own first-parent
+    history contains both failure modes. Both make a NEWER build advertise a
+    version that is not strictly greater, which is precisely the condition
+    under which `agnes self-upgrade` does nothing (`cli/update_check.py`)."""
+
+    def test_two_commits_sharing_a_timestamp_produce_no_upgrade(self):
+        # Real: two first-parent commits on main both carry 1788873905.
+        same = stamped_version("0.101.0", "2026.09.1788873905")
+        assert not Version(same) < Version(same)
+
+    def test_a_commit_older_than_its_parent_produces_a_downgrade(self):
+        # Real: ebfb8d690 (1789478468) is 237s EARLIER than its parent
+        # 19fcbabb6 (1789478705). The child is the newer build.
+        parent = stamped_version("0.101.0", "2026.09.1789478705")
+        child = stamped_version("0.101.0", "2026.09.1789478468")
+        assert not Version(parent) < Version(child), (
+            "the newer build must not advertise an older version — this is why "
+            "the build id is the Actions run id, not the commit timestamp"
+        )
+
+    def test_run_ids_do_not_have_either_problem(self):
+        earlier = stamped_version("0.101.0", "2026.09.48123456000")
+        later = stamped_version("0.101.0", "2026.09.48123456001")
+        assert Version(earlier) < Version(later)

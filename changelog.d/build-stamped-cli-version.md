@@ -16,8 +16,10 @@
   previous version, and a server rollback still never prompts a downgrade.
   Every workflow that publishes an image stamps — release, rich and
   keboola-deploy — all deriving the build number from the same source, the
-  built commit's timestamp, so a CLI installed from one channel still sees a
-  later build of another as an upgrade. A plain local `docker build` does not
+  Actions run id, so a CLI installed from one channel still sees a later build
+  of another as an upgrade. (Not the commit timestamp: it is author-controlled
+  and this repository's history already contains both a duplicate and a
+  decrease along first-parent, either of which would freeze the upgrade.) A plain local `docker build` does not
   stamp.
 - **The generated CLI installer announces the real version instead of `dev`.**
   `GET /cli/install.sh` validated `AGNES_VERSION` against an allowlist with no

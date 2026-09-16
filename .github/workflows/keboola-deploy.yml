@@ -94,7 +94,10 @@ jobs:
           # all the upgrade check compares. Without it this image's wheel
           # keeps the bare base version and analysts on a keboola-deploy
           # instance stop receiving CLI updates entirely.
-          BUILD_ID="$(date -u +%Y.%m).$(git show -s --format=%ct HEAD)"
+          # Run id, not the commit timestamp: commit time is author-controlled
+          # and neither unique nor monotonic in this repository's own history.
+          # Same source in every publishing workflow — see release.yml.
+          BUILD_ID="$(date -u +%Y.%m).${GITHUB_RUN_ID}"
           echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
           # AGNES_VERSION must be the STAMPED version: the Dockerfile stamps
           # the wheel from AGNES_BUILD_ID, but AGNES_VERSION is a separate

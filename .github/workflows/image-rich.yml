@@ -64,7 +64,12 @@ jobs:
           # variant image's wheel keeps the bare base version and analysts on
           # a variant instance stop receiving CLI updates entirely — the very
           # failure this stamp exists to prevent, just on another channel.
-          BUILD_ID="$(date -u +%Y.%m).$(git show -s --format=%ct HEAD)"
+          # Run id, not the commit timestamp: commit time is author-controlled
+          # and this repository's history contains both a duplicate and a
+          # decrease along first-parent, either of which stops the CLI
+          # upgrading. Same source in every publishing workflow so the channels
+          # stay comparable — see release.yml for the full note.
+          BUILD_ID="$(date -u +%Y.%m).${GITHUB_RUN_ID}"
           echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
           # AGNES_VERSION must be the STAMPED version, not the bare one. The
           # Dockerfile stamps the wheel from AGNES_BUILD_ID, but AGNES_VERSION

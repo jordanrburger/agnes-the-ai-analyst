@@ -197,14 +197,20 @@ jobs:
           # Build id for the CLI version stamp. Deliberately NOT the CalVer N
           # above: N restarts at 1 every month and lives in the hundreds, while
           # the variant workflows (image-rich, keboola-deploy) have no claimed
-          # counter at all and must use the commit timestamp. Mixing the two
-          # magnitudes in a PEP 440 local segment breaks ACROSS channels — a
-          # CLI installed from a rich image (…+2026.09.1789577967) would
-          # outrank every later stable build (…+2026.09.125) and stop
-          # upgrading the moment its owner pointed at a stable instance. One
-          # source of monotonicity for every channel removes that by
-          # construction; the image tag keeps using N.
-          echo "build_id=${YEAR_MONTH}.$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+          # counter at all. Mixing magnitudes in a PEP 440 local segment breaks
+          # ACROSS channels — a CLI installed from one would outrank every
+          # later build of another and stop upgrading when its owner switched
+          # instances — so every publishing workflow uses the SAME source.
+          #
+          # That source is the Actions run id, not the commit timestamp: commit
+          # time is author-controlled, second-resolution, and neither unique
+          # nor monotonic. This repository's own history proves it — two
+          # first-parent commits share 1788873905, and ebfb8d690 is 237s
+          # EARLIER than its parent 19fcbabb6. Either case makes a newer build
+          # advertise a version that is not strictly greater, and
+          # `agnes self-upgrade` then never installs it. Run ids are assigned
+          # by GitHub, increase repository-wide and are never reused.
+          echo "build_id=${YEAR_MONTH}.${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
           # Per-branch slug for dev builds (enables branch-aware dev VMs)

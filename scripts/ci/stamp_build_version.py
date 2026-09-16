@@ -41,10 +41,20 @@ import sys
 import tomllib
 from pathlib import Path
 
-# YYYY.MM.N exactly, as `release.yml` claims it. The variant workflows
-# (`image-rich.yml`, `keboola-deploy.yml`) have no claimed counter, so they
-# pass the built commit's Unix timestamp as N — same shape, monotonic within
-# their own channel, which is the only comparison the upgrade check makes.
+# YYYY.MM.N. Every publishing workflow (release, image-rich, keboola-deploy)
+# passes the Actions RUN ID as N, from `date -u +%Y.%m`'s month. One source for
+# all of them, because the comparison is not confined to a channel: an analyst
+# has one CLI install and points it at whichever instance they are using, so a
+# channel-dependent magnitude would let one channel's build outrank every later
+# build of another and freeze the upgrade.
+#
+# Not the commit timestamp, which an earlier version of this used: commit time
+# is author-controlled, second-resolution, and neither unique nor monotonic.
+# This repository's own history proves both failure modes — two first-parent
+# commits share 1788873905, and ebfb8d690 is 237 seconds EARLIER than its
+# parent 19fcbabb6. Run ids are assigned by GitHub, increase repository-wide,
+# and are never reused.
+#
 # Anything else is refused rather than stamped: a malformed id would still
 # *build*, but could order wrongly against the next one, and a CLI that
 # silently stops upgrading is the failure this script exists to prevent.

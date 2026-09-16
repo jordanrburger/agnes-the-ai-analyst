@@ -109,8 +109,8 @@ getting CLI updates either way.
 monotonicity.** `image-rich.yml` and `keboola-deploy.yml` also build and serve
 the CLI wheel, so leaving them unstamped would freeze their instances'
 analysts on an old CLI in exactly the way described above, just on another
-channel. All three workflows derive `N` from the same place — the built
-commit's Unix timestamp, `$(date -u +%Y.%m).$(git show -s --format=%ct HEAD)`.
+channel. All three workflows derive `N` from the same place — the Actions run id,
+`$(date -u +%Y.%m).${GITHUB_RUN_ID}`.
 
 That uniformity is load-bearing, not tidiness. An analyst has one CLI install
 and points it at whichever instance they are working against, so the versions
@@ -121,7 +121,17 @@ every later stable build of the same base version and silently stop upgrading
 the moment its owner switched instances.
 `tests/test_stamp_build_version.py::TestOrderingAcrossChannels` pins this.
 The image *tag* still uses the CalVer `N`; only the version stamp uses the
-timestamp.
+run id.
+
+**Not the commit timestamp**, which the first version of this used. Commit
+time is author-controlled, has one-second resolution, and is neither unique
+nor monotonic — this repository's own first-parent history contains both
+failure modes: two commits share `1788873905`, and `ebfb8d690` is 237 seconds
+*earlier* than its parent `19fcbabb6`. Either makes a newer build advertise a
+version that is not strictly greater, which is exactly the condition under
+which `agnes self-upgrade` does nothing. Run ids are assigned by GitHub,
+increase repository-wide and are never reused;
+`TestWhyNotTheCommitTimestamp` keeps the reasoning attached to the code.
 
 Each variant also passes the **stamped** value as `AGNES_VERSION`, not the
 bare one. The Dockerfile stamps the wheel from `AGNES_BUILD_ID`, but
