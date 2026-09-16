@@ -31,6 +31,7 @@ _SLICES = (
     "function _namedAgentForSession() {",
     "function _selectedAgent() {",
     "function _pendingPickChangesAgent() {",
+    "async function _releaseSwappedEmptySession() {",
     "async function ensureWsReady(swapAgent = false) {",
 )
 
@@ -60,7 +61,10 @@ def _run(state: dict) -> dict:
     src = CHAT.read_text(encoding="utf-8")
     script = "\n".join(
         [
-            "const calls = {newChat: [], openSession: []};",
+            "const calls = {newChat: [], openSession: [], released: []};",
+            # The only network call the sliced functions make is the archive
+            # PUT that releases the session a swap abandons.
+            "async function api(path, opts) { calls.released.push(path); }",
             f"const _agentsCache = {json.dumps(AGENTS)};",
             *[f"let {k} = {json.dumps(v)};" for k, v in state.items()],
             # A socket exists exactly when a session does — `openSession` is the
@@ -107,6 +111,9 @@ def _landing(**over) -> dict:
     state = {
         "currentChatId": "session-eager",
         "_sessionHasTurns": False,
+        # "+ New chat" opens the session and its history fetch comes back
+        # empty, which is the PROOF the release helpers require.
+        "_sessionEmptyConfirmed": True,
         "_currentAgentId": "a-default",
         "_pendingAgentSlug": None,
         "_pendingAgentId": None,
@@ -231,3 +238,29 @@ class TestTheOrderIsTheContract:
         passing = [ln for ln in calls if "ensureWsReady()" not in ln]
         assert len(passing) == 1, f"expected exactly one caller to request a swap, got {calls}"
         assert "swapAgent" in passing[0]
+
+
+class TestTheSwapReleasesTheSessionItLeaves:
+    """`submitUserMessage` sets `_sessionHasTurns` before the socket is awaited,
+    so `newChat`'s own release helper — which reads that flag — kept the empty
+    session a swap abandons. It stayed live against the concurrency cap, and
+    the third agent picked in a row was refused for a slot the reader was
+    holding themselves."""
+
+    def test_a_swap_archives_the_empty_session_it_abandons(self):
+        out = _run(_landing(**_picked("revenue", "a-rev")))
+        assert out["newChat"] == ["revenue"]
+        assert out["released"] == ["/api/chat/sessions/session-eager/archived"]
+
+    def test_but_only_a_confirmed_empty_one(self):
+        """A history fetch that failed or was superseded leaves the same
+        absence of turns; that is not proof, and a real conversation must
+        never be archived on it."""
+        out = _run(_landing(_sessionEmptyConfirmed=False, **_picked("revenue", "a-rev")))
+        assert out["newChat"] == ["revenue"], "the swap itself still happens"
+        assert out["released"] == []
+
+    def test_no_swap_releases_nothing(self):
+        out = _run(_landing())
+        assert out["newChat"] == []
+        assert out["released"] == []

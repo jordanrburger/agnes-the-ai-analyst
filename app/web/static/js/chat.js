@@ -8192,6 +8192,30 @@ function prewarmSession(chatId) {
   });
 }
 
+/** The empty session an agent swap abandons.
+ *
+ *  `swapAgent` was decided while `_sessionHasTurns` was still false, and
+ *  `submitUserMessage` flips that flag (for synchronous composer feedback)
+ *  before the socket is awaited — so by the time `newChat` runs,
+ *  `_releaseEmptyCurrentSession` reads "this conversation has turns" and keeps
+ *  a session that has none and never will. The abandoned row stayed live
+ *  against the per-user concurrency cap, and picking a third agent in a row
+ *  was refused (review on #2389). Same PROOF requirement as the general
+ *  helper: only a history fetch that came back empty
+ *  (`_sessionEmptyConfirmed`) lets a session be archived. */
+async function _releaseSwappedEmptySession() {
+  if (!currentChatId || !_sessionEmptyConfirmed) return;
+  const leaving = currentChatId;
+  try {
+    await api(`/api/chat/sessions/${leaving}/archived`, {
+      method: "PUT",
+      body: JSON.stringify({ archived: true }),
+    });
+  } catch (err) {
+    console.warn("chat: could not release the empty session the agent swap left", err);
+  }
+}
+
 async function ensureWsReady(swapAgent = false) {
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
@@ -8223,6 +8247,10 @@ async function ensureWsReady(swapAgent = false) {
   // that may have turns nobody managed to load.
   if (swapAgent) {
     if (ws) { ws.close(); ws = null; }
+    // Release the session we are leaving BEFORE creating its replacement —
+    // `newChat` would try, but its own helper reads `_sessionHasTurns`,
+    // which the caller has already set (see `_releaseSwappedEmptySession`).
+    await _releaseSwappedEmptySession();
     await newChat(_pendingAgentSlug || undefined);
   } else if (ws && ws.readyState === 1) {
     return;
