@@ -145,6 +145,132 @@ does not stamp and never advertises a CLI version it did not earn.
 The package is not published to any index, which is what makes a local segment
 free here — PyPI would reject one.
 
+### What is automatic, and the one step that is not
+
+The release runs itself end to end. Nothing below needs a person once the
+bot credential in *The approval is automatic too* is configured:
+
+| Step | Who |
+|---|---|
+| Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
+| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists |
+| Approve the cut PR | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
+| Merge it | the merge queue, as soon as the approval lands |
+| Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
+
+`tag-release.yml` used to be dispatch-only, and at this repo's throughput
+nobody ran it: tags, Releases and registry publishes simply did not happen. It
+now also triggers on a push to `main` that touches `pyproject.toml`, and its
+`detect` job proceeds only when that push actually **changed** the version, so
+a dependency bump or a tool-table edit is a no-op. It tags `github.sha`
+explicitly rather than main's HEAD, so a PR merging seconds after the cut
+cannot make it tag the wrong commit. Manual dispatch still works and is the
+repair path.
+
+**Two releases at once.** Firing automatically makes overlap possible where a
+hand-dispatched workflow made it unlikely, so two details exist for it. The
+concurrency group is keyed **per release** (`inputs.tag || github.sha`), never
+workflow-wide: an Actions group holds one running and one pending run and a
+new run *replaces* the pending one, so a single group would let an unrelated
+`pyproject.toml` push evict a queued release, which would then never be tagged
+at all. And the **Latest** badge is settled by a separate `reconcile-latest`
+job that asks *which published release is highest*, not *am I highest* —
+comparing and editing are two operations, so a run asking about itself can
+read the tags, pause while a newer release claims the badge, and resume with a
+stale answer. The global question re-reads immediately before it writes, so it
+cannot go stale; every release is created as not-latest and that job assigns
+the badge.
+
+**The approval is automatic too, once a bot credential exists.**
+`release-cut-approve.yml` approves the cut, and what makes that safe is that
+a cut is a *generated* diff with an exactly known shape — so it is checked
+structurally rather than trusted. It approves only a PR that is open, not a
+draft, labelled `release-cut`, authored by `github-actions[bot]`, on a
+`release-cut/vX.Y.Z` branch in this repository, **and whose content
+`scripts/ci/verify_release_cut.py` confirms is a cut**.
+
+That last check is about content, not paths, and the difference is the whole
+security property. A path allowlist looks sufficient and is not:
+`pyproject.toml` and `uv.lock` have to be on it, because a cut bumps the
+version in them — so a writer who force-pushed the open cut branch could keep
+the PR bot-authored, keep every path allowed, and add a dependency or repoint
+a locked package. The verifier instead asserts what a cut may *do*:
+
+| File | What a cut may change |
+|---|---|
+| `pyproject.toml` | the `[project] version`, strictly upward, plus the re-stamped `released_changelog_sha256`. Nothing else. |
+| `server.json` | `version` only, and it must equal pyproject's new one. |
+| `uv.lock` | this project's own version entry only — no package, hash or URL. |
+| `changelog.d/` | deletions only. |
+| `CHANGELOG.md` | content not asserted here; `released_changelog_sha256` and `tests/test_changelog_integrity.py` already pin it, and the queue runs them on the cut. |
+
+An attacker would have to produce files differing from the base in nothing but
+the version, which is the same thing as not attacking.
+`tests/test_verify_release_cut.py` exercises each attack directly. Approval is not merge: the PR
+still goes through the merge queue, which builds `main` + the PR and runs the
+required checks.
+
+**The approval covers a commit, not a pull request.** `main`'s ruleset has
+`dismiss_stale_reviews_on_push: false`, so a review outlives any push to the
+branch it approved. Polling alone cannot fix that — between an approval and
+the next poll there is a window in which a force-push inherits it. Three
+things close it together:
+
+- the approval is granted through the reviews API with an explicit
+  `commit_id`, so it *records* which commit was verified;
+- every poll compares that commit against the current head and **withdraws**
+  the approval the moment they differ, rather than re-deriving anything;
+- the cut is **queued in the same run that verified it**, and a merge-queue
+  entry is pinned to its commit — so a branch that moves is dropped from the
+  queue instead of riding a check it never had.
+
+That last point is why `daily-cut.yml` deliberately does **not** arm
+auto-merge. Auto-merge is a standing instruction to merge whenever the gates
+pass, and a later force-push inherits it along with the approval.
+
+**Every failure is fatal, on purpose.** A poller that shrugs off a failed
+review lookup, a verifier that could not run, or a failed dismissal leaves a
+live approval on content nothing checked — and does it silently. Each of those
+marks the run red and stops touching that PR. A red scheduled run is a signal;
+an approval nobody verified is not.
+
+**Optional hardening.** None of this stops a writer from force-pushing the cut
+branch in the first place; it only stops the result being approved. A ruleset
+restricting pushes to `release-cut/*` to the Actions app would remove the
+attempt as well as its payoff, and is worth doing if the release ever becomes
+a higher-value target.
+
+It needs a *second* identity, because GitHub refuses to let an account approve
+its own pull request and the cut is authored by the Actions token. That
+identity is the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`. **Until
+that secret exists the workflow does nothing and says so** — it never falls
+back to the Actions token — and the cut needs one human approval as before.
+
+To enable it:
+
+1. Create (or reuse) a machine user in the organization and give it **write**
+   access to this repository. A human's PAT works but ties the release to one
+   person's account; a machine user is the point.
+2. As that user, create a fine-grained PAT scoped to this repository with
+   **Pull requests: read and write**. Nothing else is needed — the token
+   approves, it never pushes.
+3. Add it as `RELEASE_CUT_APPROVE_TOKEN` under *Settings → Environments →
+   `devin-bridge` → Environment secrets*, and set that environment's
+   deployment-branch policy to **main only**. The policy is what stops a
+   workflow copy on any other branch from ever reading the token.
+4. `gh workflow run release-cut-approve.yml` to confirm — the log names the
+   identity it approves as.
+
+**Do not point `devin-clean-approves.yml` at this token, or any person's.**
+The two approvers need opposite identities. The bridge approves *humans'* PRs,
+so it must not be a human — `github-actions[bot]`, which it falls back to, is
+exactly right. This workflow approves the *bot's* PR, so it must not be that
+bot. They therefore read different secrets, and sharing one breaks whichever
+it does not suit: setting `DEVIN_BRIDGE_TOKEN` to a person's PAT made the
+bridge approve as that person, which then failed on that person's own PRs with
+"Can not approve your own pull request" — and because the failure was fatal,
+every PR after it in that run went unprocessed too.
+
 ### The three version segments
 
 - **Minor (`X.Y+1.0`) — the daily batch.** `daily-cut.yml`'s default and its

@@ -56,8 +56,13 @@ name: Devin clean verdict approves org members' PRs
 # collaborators (`GET /repos/{repo}/collaborators?affiliation=outside`) is
 # exactly the organization members — both facts come from repo-scoped API
 # calls the Actions token can make. Bots (Devin, Copilot, the release-cut
-# author github-actions[bot]) are excluded by type; the cut PR needs a human
-# approval, one click by whoever merges it.
+# author github-actions[bot]) are excluded by type. The release cut is handled
+# by its own workflow instead, `release-cut-approve.yml`: a generated diff can
+# be checked structurally (it may touch nothing outside CHANGELOG.md,
+# pyproject.toml, server.json, uv.lock and changelog.d/), which is a stronger
+# gate than any judgement about whether a bot is trustworthy, and it approves
+# with a separate identity because GitHub will not let an account approve its
+# own pull request.
 #
 # The approval persists across later pushes, like a human's under this
 # ruleset, and falls to a later Devin review that lists issues (including the

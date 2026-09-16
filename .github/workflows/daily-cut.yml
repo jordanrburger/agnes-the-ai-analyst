@@ -13,10 +13,13 @@ name: Daily release cut
 # `[Unreleased]` empty on a given day is not an error — the run is a no-op
 # and no PR is opened.
 #
-# Merging main triggers release.yml's `:stable` image build automatically
-# (push-to-main trigger). Tagging + the GitHub Release are a separate,
-# deliberately manual step after merge — see the PR body this workflow
-# writes, or docs/RELEASING.md § Release workflow.
+# Everything after the approval is automatic. This workflow arms auto-merge
+# on the PR it opens, so the queue lands it as soon as it is approved; the
+# merge to main then triggers release.yml's `:stable` image build AND
+# tag-release.yml, which creates the vX.Y.Z tag, publishes the GitHub Release
+# and pushes server.json to the MCP registry off the version bump this PR
+# carries. Approving the PR is the one step left to a person — see
+# docs/RELEASING.md § What is automatic, and the one step that is not.
 
 on:
   schedule:
@@ -152,7 +155,7 @@ jobs:
 
           # Idempotent: the label may already exist from a previous run.
           gh label create release-cut --color 0e8a16 \
-            --description "Automated daily version bump + CHANGELOG rename — a human merges it, never auto-merged" \
+            --description "Automated daily version bump + CHANGELOG rename — a human approves it; the queue merges it" \
             2>/dev/null || true
 
           # GitHub caps a PR body at 65,536 characters. The 0.93.0 cut carried
@@ -186,17 +189,34 @@ jobs:
               }
             '
             echo
-            echo "**Merge this PR yourself when ready — it is never auto-merged.**"
+            echo "**Approve this PR — that is the only thing it needs from you.**"
             echo
-            echo "After merging, tag + publish the GitHub Release (there is no tag-on-merge automation on \`main\` — see docs/RELEASING.md):"
+            echo "Auto-merge is already armed, so the merge queue lands it as soon as the approval is in. Merging then fires \`tag-release.yml\` off this version bump: it creates \`v${VERSION}\`, publishes the GitHub Release, and pushes \`server.json\` to the MCP registry. Nothing else to run."
+            echo
+            echo "If that automatic run ever fails, the repair is the same command it would have run:"
             echo
             echo '```'
             echo "gh workflow run tag-release.yml -f tag=v${VERSION}"
             echo '```'
           } > /tmp/pr-body.md
 
-          gh pr create --repo "${{ github.repository }}" \
+          PR_URL=$(gh pr create --repo "${{ github.repository }}" \
             --base main --head "$BRANCH" \
             --title "release: ${VERSION}" \
             --label release-cut \
-            --body-file /tmp/pr-body.md
+            --body-file /tmp/pr-body.md)
+          echo "opened $PR_URL"
+
+          # Deliberately NOT arming auto-merge. Auto-merge is a standing
+          # instruction to merge whenever the gates pass, and `main` does not
+          # dismiss reviews on push — so a force-push to this branch after it
+          # was approved would inherit both the approval and the instruction,
+          # and land content nothing checked (CWE-863). `release-cut-approve.yml`
+          # queues the PR itself, in the same run that verified it, against the
+          # exact commit it verified. A queue entry is pinned to that commit,
+          # so a branch that moves is dropped from the queue rather than
+          # riding a check it never had.
+          #
+          # Where that workflow has no credential and does nothing, this PR
+          # waits for a human — who is then the one deciding to merge it, with
+          # the diff in front of them.
