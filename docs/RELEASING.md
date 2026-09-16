@@ -210,14 +210,29 @@ the version, which is the same thing as not attacking.
 still goes through the merge queue, which builds `main` + the PR and runs the
 required checks.
 
-The check runs on **every poll, not once**. `main`'s ruleset has
-`dismiss_stale_reviews_on_push: false`, so an approval outlives any push to
-the branch it approved — a one-off content check would be worth nothing the
-moment someone with write access pushed to `release-cut/vX.Y.Z` after it
-passed. So the workflow re-verifies every open cut each run and **dismisses
-its own approval** as soon as one stops qualifying. The invariant is "our
-approval means the content passed at the last poll", which bounds the exposure
-to one poll interval rather than to the life of the PR.
+**The approval covers a commit, not a pull request.** `main`'s ruleset has
+`dismiss_stale_reviews_on_push: false`, so a review outlives any push to the
+branch it approved. Polling alone cannot fix that — between an approval and
+the next poll there is a window in which a force-push inherits it. Three
+things close it together:
+
+- the approval is granted through the reviews API with an explicit
+  `commit_id`, so it *records* which commit was verified;
+- every poll compares that commit against the current head and **withdraws**
+  the approval the moment they differ, rather than re-deriving anything;
+- the cut is **queued in the same run that verified it**, and a merge-queue
+  entry is pinned to its commit — so a branch that moves is dropped from the
+  queue instead of riding a check it never had.
+
+That last point is why `daily-cut.yml` deliberately does **not** arm
+auto-merge. Auto-merge is a standing instruction to merge whenever the gates
+pass, and a later force-push inherits it along with the approval.
+
+**Every failure is fatal, on purpose.** A poller that shrugs off a failed
+review lookup, a verifier that could not run, or a failed dismissal leaves a
+live approval on content nothing checked — and does it silently. Each of those
+marks the run red and stops touching that PR. A red scheduled run is a signal;
+an approval nobody verified is not.
 
 **Optional hardening.** None of this stops a writer from force-pushing the cut
 branch in the first place; it only stops the result being approved. A ruleset

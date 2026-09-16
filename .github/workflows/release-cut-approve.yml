@@ -121,21 +121,29 @@ jobs:
             echo "input 'pr' must be a pull request number, got '$ONLY_PR'"; exit 1
           fi
 
-          me=$(gh api user --jq '.login' 2>/dev/null || true)
-          if [ -z "$me" ]; then
-            echo "::error::could not resolve the approving identity — DEVIN_BRIDGE_TOKEN cannot call /user."
-            echo "Refusing to continue: without it, an approval of ours cannot be found again and therefore never dismissed."
+          # Fail CLOSED, everywhere. A poller that shrugs off a failed
+          # lookup, a failed verification or a failed dismissal leaves a
+          # standing approval on content nothing checked — the worst state
+          # this workflow can produce, and a silent one (Devin finding,
+          # CWE-754). Every unexpected failure below marks the run red and
+          # stops touching that PR; a red scheduled run is a signal, an
+          # approval nobody verified is not.
+          me=$(gh api user --jq '.login') || {
+            echo "::error::DEVIN_BRIDGE_TOKEN cannot call /user — cannot identify our own reviews, so they could never be withdrawn."
             exit 1
-          fi
+          }
           echo "approving as: $me"
 
           prs=$(gh pr list --repo "$REPO" --label release-cut --state open \
                   --json number,isDraft,author,headRefName,headRepository,baseRefName \
                   --jq '.[] | @json')
-
           [ -n "$prs" ] || { echo "no open release-cut PR."; exit 0; }
 
-          printf '%s\n' "$prs" | while read -r pr; do
+          failed=0
+          # Process substitution, not a pipe: a `while` on the right of a pipe
+          # runs in a subshell, where `failed` would be discarded and the run
+          # would report success no matter what happened inside.
+          while read -r pr; do
             [ -n "$pr" ] || continue
             n=$(jq -r '.number' <<<"$pr")
             if [ -n "$ONLY_PR" ] && [ "$n" != "$ONLY_PR" ]; then continue; fi
@@ -147,58 +155,124 @@ jobs:
             if [ "$author" != "github-actions" ] && [ "$author" != "github-actions[bot]" ]; then
               echo "#$n: author $author is not the cut workflow; skip"; continue
             fi
-            head=$(jq -r '.headRefName' <<<"$pr")
-            case "$head" in
+            case "$(jq -r '.headRefName' <<<"$pr")" in
               release-cut/v*) ;;
-              *) echo "#$n: head '$head' is not a cut branch; skip"; continue ;;
+              *) echo "#$n: head is not a cut branch; skip"; continue ;;
             esac
             head_repo=$(jq -r '.headRepository.name // ""' <<<"$pr")
             if [ -n "$head_repo" ] && [ "$head_repo" != "${REPO#*/}" ]; then
               echo "#$n: head in another repository; skip"; continue
             fi
 
-            # Our own standing approval, if any. Needed both to skip
-            # re-approving and to withdraw it when the PR drifts.
-            ours=$(gh api "repos/$REPO/pulls/$n/reviews" --paginate \
-                     --jq "[.[] | select(.user.login == \"$me\" and .state == \"APPROVED\")] | last | .id // empty" \
-                   2>/dev/null || true)
+            # Our standing approval AND the commit it was granted against.
+            # Pinning to a SHA is what makes drift detection exact: the
+            # ruleset does not dismiss reviews on push, so an approval whose
+            # commit_id is no longer the head is an approval of content that
+            # no longer exists.
+            if ! ours=$(gh api "repos/$REPO/pulls/$n/reviews" --paginate \
+                          --jq "[.[] | select(.user.login == \"$me\" and .state == \"APPROVED\")] | last | \"\(.id // \"\")|\(.commit_id // \"\")\""); then
+              echo "::error::#$n: could not read reviews — refusing to act blind."
+              failed=1; continue
+            fi
+            ours_id=${ours%%|*}; ours_sha=${ours##*|}
 
-            # The gate that actually matters: is the CONTENT a cut? Fetch
-            # both sides by SHA and let the verifier (this repository's
-            # default-branch copy) decide.
+            if ! head_sha=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha'); then
+              echo "::error::#$n: could not read the head SHA."
+              failed=1; continue
+            fi
+
+            # An approval pinned to a commit that is no longer the head means
+            # the branch moved under it. Withdraw before doing anything else —
+            # and if the withdrawal fails, say so loudly rather than carrying
+            # on with a live approval on unchecked content.
+            dismiss() {
+              gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours_id/dismissals" \
+                -f message="$1" -f event=DISMISS >/dev/null
+            }
+            if [ -n "$ours_id" ] && [ "$ours_sha" != "$head_sha" ]; then
+              echo "::error::#$n: approved $ours_sha but head is now $head_sha — the branch moved under our approval."
+              if dismiss "Withdrawn: this PR was approved at $ours_sha and its head is now $head_sha. Automatic approval covers the exact commit it verified, never whatever the branch becomes afterwards."; then
+                echo "#$n: dismissed review $ours_id"
+                ours_id=""
+              else
+                echo "::error::#$n: COULD NOT dismiss review $ours_id — a live approval stands on unverified content."
+                failed=1; continue
+              fi
+            fi
+
             base_ref=$(jq -r '.baseRefName' <<<"$pr")
-            head_sha=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha')
-            git fetch --quiet origin "$base_ref" "$head_sha" 2>/dev/null || true
-            base_sha=$(git merge-base FETCH_HEAD "$head_sha" 2>/dev/null \
-                       || gh api "repos/$REPO/pulls/$n" --jq '.base.sha')
+            git fetch --quiet origin "$base_ref" "$head_sha" || {
+              echo "::error::#$n: could not fetch $base_ref / $head_sha."
+              failed=1; continue
+            }
+            if ! base_sha=$(git merge-base FETCH_HEAD "$head_sha"); then
+              echo "::error::#$n: no merge base between $base_ref and $head_sha."
+              failed=1; continue
+            fi
 
-            if verdict=$(python3 scripts/ci/verify_release_cut.py \
-                           --base "$base_sha" --head "$head_sha" 2>&1); then
-              echo "#$n: $verdict"
-            else
+            # Distinguish "ran and said no" (exit 1) from "could not run"
+            # (exit 2 or a crash): only the first is a verdict.
+            verdict=$(python3 scripts/ci/verify_release_cut.py \
+                        --base "$base_sha" --head "$head_sha" 2>&1); rc=$?
+            if [ "$rc" -gt 1 ]; then
+              echo "::error::#$n: the verifier could not run (exit $rc):"
+              printf '%s\n' "$verdict"
+              failed=1; continue
+            fi
+            if [ "$rc" -eq 1 ]; then
               echo "::error::#$n is labelled release-cut but its content is not one:"
               printf '%s\n' "$verdict"
-              if [ -n "$ours" ]; then
-                # It passed when we approved it and does not now — someone
-                # pushed after the fact. The ruleset does not dismiss on push,
-                # so withdrawing it is the only thing that stops this merging.
-                echo "::error::#$n drifted after we approved it; dismissing review $ours"
-                gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
-                  -f message="Withdrawn: this PR no longer looks like a release cut. A cut may only move the version in pyproject.toml/server.json/uv.lock and delete changelog.d/ fragments; this one does more. Re-approved automatically if it goes back to being a cut." \
-                  -f event=DISMISS >/dev/null \
-                  || echo "::warning::could not dismiss review $ours on #$n"
-              else
-                echo "::error::refusing to approve #$n — inspect it by hand."
+              if [ -n "$ours_id" ]; then
+                if dismiss "Withdrawn: this PR is no longer a release cut. A cut may only move the version in pyproject.toml/server.json/uv.lock and delete changelog.d/ fragments."; then
+                  echo "#$n: dismissed review $ours_id"
+                else
+                  echo "::error::#$n: COULD NOT dismiss review $ours_id."
+                  failed=1
+                fi
               fi
               continue
             fi
+            echo "#$n: $verdict"
 
-            if [ -n "$ours" ]; then
-              echo "#$n: still exactly a release cut, our approval stands"; continue
+            if [ -n "$ours_id" ]; then
+              echo "#$n: approval already stands at the verified commit $head_sha"; continue
             fi
 
-            echo "#$n: content is exactly a release cut; approving"
-            gh pr review "$n" --repo "$REPO" --approve \
-              --body "Approved automatically: this PR is \`daily-cut.yml\`'s own output on a \`release-cut/v*\` branch, and \`scripts/ci/verify_release_cut.py\` confirms its CONTENT is a cut — the version moves upward and nothing else differs, in pyproject.toml, server.json or uv.lock, with changelog.d/ deletions only. Re-checked every poll; withdrawn if it stops being true. The merge queue still builds and tests \`main\` + this PR before it lands." \
-              || echo "::warning::could not approve #$n"
-          done
+            # Last-moment re-read: everything above took seconds, and the
+            # approval must name the commit that was actually verified.
+            if ! now_sha=$(gh api "repos/$REPO/pulls/$n" --jq '.head.sha'); then
+              echo "::error::#$n: could not re-read the head SHA before approving."
+              failed=1; continue
+            fi
+            if [ "$now_sha" != "$head_sha" ]; then
+              echo "#$n: head moved to $now_sha while verifying $head_sha; leaving it for the next poll"
+              continue
+            fi
+
+            # Approve the COMMIT, not the PR: commit_id is what the next poll
+            # compares against, and it is the only record of what was checked.
+            if ! gh api -X POST "repos/$REPO/pulls/$n/reviews" \
+                   -f commit_id="$head_sha" -f event=APPROVE \
+                   -f body="Approved automatically at \`$head_sha\`: this is \`daily-cut.yml\`'s own output on a \`release-cut/v*\` branch, and \`scripts/ci/verify_release_cut.py\` confirms its content is a cut — the version moves upward and nothing else differs in pyproject.toml, server.json or uv.lock, with changelog.d/ deletions only. This approval covers that commit; if the branch moves, it is withdrawn." \
+                   >/dev/null; then
+              echo "::error::#$n: could not approve."
+              failed=1; continue
+            fi
+            echo "#$n: approved at $head_sha"
+
+            # Queue it NOW rather than arming auto-merge. Auto-merge is a
+            # standing instruction to merge whenever the gates pass, which a
+            # later force-push inherits along with the approval; a queue entry
+            # is pinned to this commit, so a branch that moves is dropped from
+            # the queue instead of riding a check it never had.
+            if gh pr merge "$n" --repo "$REPO" --merge >/dev/null 2>&1; then
+              echo "#$n: queued at $head_sha"
+            else
+              echo "::warning::#$n: approved but could not queue — merge it once checks pass."
+            fi
+          done < <(printf '%s\n' "$prs")
+
+          [ "$failed" -eq 0 ] || {
+            echo "::error::one or more release-cut PRs could not be checked safely; see above."
+            exit 1
+          }

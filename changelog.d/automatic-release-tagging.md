@@ -27,11 +27,14 @@
   environment's `DEVIN_BRIDGE_TOKEN`, because GitHub will not let an account
   approve its own pull request; **without that secret it does nothing and says
   so**, and the cut needs one human approval exactly as before. Approval is
-  not merge: the queue still builds and tests `main` + the PR. The check runs
-  on every poll and the workflow **dismisses its own approval** as soon as a
-  PR stops qualifying — `main` does not dismiss reviews on push, so a one-off
-  check would be worthless the moment someone pushed to the cut branch after
-  it passed. `docs/RELEASING.md` carries the four-step setup.
+  not merge: the queue still builds and tests `main` + the PR. The approval covers a
+  **commit**, not a pull request: it is granted with an explicit `commit_id`,
+  every poll withdraws it the moment the head differs, and the cut is queued
+  in the same run that verified it so the queue entry pins that commit.
+  `daily-cut.yml` therefore does not arm auto-merge, which would be a standing
+  instruction a later force-push inherits along with the approval. Every
+  failure — a review lookup, the verifier, a dismissal — fails the run rather
+  than leaving a live approval on content nothing checked. `docs/RELEASING.md` carries the four-step setup.
 - **Releases are serialized.** `tag-release.yml` had no concurrency group,
   which was harmless while it was dispatch-only but not once it fires on every
   cut: two overlapping runs each decide the "Latest" badge from the tags

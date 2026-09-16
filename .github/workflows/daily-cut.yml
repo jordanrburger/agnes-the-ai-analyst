@@ -207,13 +207,16 @@ jobs:
             --body-file /tmp/pr-body.md)
           echo "opened $PR_URL"
 
-          # Arm auto-merge so the cut enters the merge queue the moment its
-          # approval lands, instead of waiting for a second human action.
-          # Everything else in the release is now automatic — tag-release.yml
-          # fires itself on the version bump this PR carries — so the approval
-          # is the single remaining manual step, and it should not also cost a
-          # merge click. A failure here must not fail the cut: the PR exists
-          # and is mergeable by hand, which is strictly better than a run that
-          # reads as broken.
-          gh pr merge "$PR_URL" --repo "${{ github.repository }}" --merge --auto \
-            || echo "::warning::could not arm auto-merge on $PR_URL — merge it by hand once approved"
+          # Deliberately NOT arming auto-merge. Auto-merge is a standing
+          # instruction to merge whenever the gates pass, and `main` does not
+          # dismiss reviews on push — so a force-push to this branch after it
+          # was approved would inherit both the approval and the instruction,
+          # and land content nothing checked (CWE-863). `release-cut-approve.yml`
+          # queues the PR itself, in the same run that verified it, against the
+          # exact commit it verified. A queue entry is pinned to that commit,
+          # so a branch that moves is dropped from the queue rather than
+          # riding a check it never had.
+          #
+          # Where that workflow has no credential and does nothing, this PR
+          # waits for a human — who is then the one deciding to merge it, with
+          # the diff in front of them.
