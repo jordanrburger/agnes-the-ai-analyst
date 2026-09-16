@@ -31,7 +31,7 @@
   or `any` for the union, computed from the same conditions the audit counts
   with, so a card and the table it opens cannot disagree.
 
-### Security
+### Fixed
 
 - **Reading the per-conversation drill-through is now audited.**
   `GET /api/admin/session-analysis/facets` was declared `exempt:ui_support`
