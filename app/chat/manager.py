@@ -1577,13 +1577,9 @@ class ChatManager:
         # task that swallows `CancelledError` would hold the shutdown open
         # through the very bound meant to stop it. `wait` just returns what is
         # still pending and leaves it to the dying process.
-        _done, pending = await asyncio.wait(
-            prewarms, timeout=None if remaining is None else max(remaining, 0.0)
-        )
+        _done, pending = await asyncio.wait(prewarms, timeout=None if remaining is None else max(remaining, 0.0))
         if pending:
-            logger.warning(
-                "chat shutdown: %d pre-warm(s) did not settle within the drain budget", len(pending)
-            )
+            logger.warning("chat shutdown: %d pre-warm(s) did not settle within the drain budget", len(pending))
 
     async def _await_inflight_activation(self, remaining: float | None) -> bool:
         """Wait for ONE in-flight session activation to settle.
@@ -1750,64 +1746,93 @@ class ChatManager:
         seating the sink. The pump/wait tasks run independently — attach no
         longer awaits them. The caller is responsible for keeping ws reading
         until it wants to disconnect, then calling detach_sink().
+
+        The decision tree itself lives in ``_ensure_live_locked`` — shared
+        with ``add_sink(..., ensure_live=True)`` (the co-drive participant
+        join path, which needs the exact same "spawn/resume/take-over a cold
+        session" behavior a bare ``add_sink`` never had: review on
+        #2466, a participant opening a shared link before the owner ever
+        had, got a 4404 because ``add_sink`` only ever seated a sink onto an
+        ALREADY-live session).
         """
         async with self._get_session_lock(chat_id):
-            # Inside the lock, so an attach that wins the lock just as the
-            # drain arms the gate still sees it: every branch below either
-            # spawns/resumes a sandbox or seats a sink on one the drain is
-            # about to tear down.
-            self._refuse_if_shutting_down("attach to a session")
-            live = self._live.get(chat_id)
-            if live is not None and live.state == SessionState.ACTIVE:
-                self._cancel_linger(live)
-                await self._seat_sink(live, ws, is_primary=is_primary)
-                return
-            if live is not None and live.state == SessionState.PAUSED:
-                await self._resume_live(live)
-                await self._seat_sink(live, ws, is_primary=is_primary)
-                return
+            live = await self._ensure_live_locked(chat_id)
+            await self._seat_sink(live, ws, is_primary=is_primary)
+
+    async def _ensure_live_locked(self, chat_id: str) -> LiveSession:
+        """Return a usable, running ``LiveSession`` for ``chat_id`` —
+        resuming, taking over, or spawning one if none exists yet.
+
+        Caller MUST already hold ``self._get_session_lock(chat_id)`` — see
+        ``attach()``'s docstring (Critical-1 fix) for why the ENTIRE
+        decision tree below, not just the branch check, must be serialized
+        per chat_id: a second caller reading ``self._live``/``routing.owner_of``
+        mid-decision could see a half-settled stub and independently spawn a
+        second runner for the same session.
+
+        Decision tree (Task 8, extended by wave-2F task 5):
+        1. Live ACTIVE  → cancel any linger task, return it.
+        2. Live PAUSED  → resume provider, restart tasks, return it.
+        3. No live entry, but another gateway's routing lease owns this
+           chat_id → cross-gateway claim-then-respawn takeover
+           (_takeover_foreign_session).
+        4. No live entry but repo row has sandbox refs → _resume_from_row (post-restart).
+        5. Otherwise    → _spawn_live (today's spawn body).
+
+        Inside the lock, so a caller that wins the lock just as the drain
+        arms the gate still sees it: every branch below either spawns/
+        resumes a sandbox or hands back one the drain is about to tear
+        down. Shared by both callers that can make a session live — a
+        primary ``attach()`` and a participant ``add_sink(...,
+        ensure_live=True)`` — so the refusal covers both, not just the
+        owner path.
+        """
+        self._refuse_if_shutting_down("attach to a session")
+        live = self._live.get(chat_id)
+        if live is not None and live.state == SessionState.ACTIVE:
+            self._cancel_linger(live)
+            return live
+        if live is not None and live.state == SessionState.PAUSED:
+            await self._resume_live(live)
+            return live
+        if live is not None:
+            # A stub LiveSession (state NEW/DEAD) left behind by a PRIOR
+            # call that was interrupted before it could settle (e.g. a
+            # takeover/spawn that raised mid-flight). Since this whole
+            # method now serializes on one lock per chat_id, no other
+            # concurrent attach() could have produced this — it can only
+            # be a genuinely abandoned entry from an earlier failure.
+            # Drop it and fall through to decide afresh below rather
+            # than seating a sink on a session with no usable handle.
+            self._live.pop(chat_id, None)
+        # wave-2F task 5: no LiveSession here. Before touching the repo row's
+        # sandbox refs (which _resume_from_row would try to *reconnect* via
+        # provider.resume() — unsafe for a runner this process never itself
+        # pushed a broker ticket to, see _takeover_foreign_session's
+        # docstring), find out whether a DIFFERENT gateway currently owns
+        # this session's routing lease. `owner is None` (unclaimed/expired)
+        # or `owner == this_gw` (stale self-claim, e.g. a lease that outlived
+        # a local kill()) both fall through to the existing
+        # resume-from-row/spawn story below, unchanged. Under the default
+        # `memory` backend `owner` can never differ from `this_gw` (single
+        # process — see app.chat.routing's module docstring), so this branch
+        # is simply never taken there.
+        this_gw = routing.this_gateway_id()
+        owner = await asyncio.to_thread(routing.owner_of, chat_id)
+        if owner is not None and owner != this_gw:
+            return await self._takeover_foreign_session(chat_id, owner)
+        session = self._repo.get_session(chat_id)
+        if session is None:
+            raise SessionNotFound(chat_id)
+        if session.sandbox_id is not None and session.runner_pid is not None:
+            live = await self._resume_from_row(session)
             if live is not None:
-                # A stub LiveSession (state NEW/DEAD) left behind by a PRIOR
-                # call that was interrupted before it could settle (e.g. a
-                # takeover/spawn that raised mid-flight). Since this whole
-                # method now serializes on one lock per chat_id, no other
-                # concurrent attach() could have produced this — it can only
-                # be a genuinely abandoned entry from an earlier failure.
-                # Drop it and fall through to decide afresh below rather
-                # than seating a sink on a session with no usable handle.
-                self._live.pop(chat_id, None)
-            # wave-2F task 5: no LiveSession here. Before touching the repo row's
-            # sandbox refs (which _resume_from_row would try to *reconnect* via
-            # provider.resume() — unsafe for a runner this process never itself
-            # pushed a broker ticket to, see _takeover_foreign_session's
-            # docstring), find out whether a DIFFERENT gateway currently owns
-            # this session's routing lease. `owner is None` (unclaimed/expired)
-            # or `owner == this_gw` (stale self-claim, e.g. a lease that outlived
-            # a local kill()) both fall through to the existing
-            # resume-from-row/spawn story below, unchanged. Under the default
-            # `memory` backend `owner` can never differ from `this_gw` (single
-            # process — see app.chat.routing's module docstring), so this branch
-            # is simply never taken there.
-            this_gw = routing.this_gateway_id()
-            owner = await asyncio.to_thread(routing.owner_of, chat_id)
-            if owner is not None and owner != this_gw:
-                live = await self._takeover_foreign_session(chat_id, owner)
-                await self._seat_sink(live, ws, is_primary=is_primary)
-                return
+                return live
+            # resume failed → refs cleared by _resume_from_row, fall through
             session = self._repo.get_session(chat_id)
             if session is None:
                 raise SessionNotFound(chat_id)
-            if session.sandbox_id is not None and session.runner_pid is not None:
-                live = await self._resume_from_row(session)
-                if live is not None:
-                    await self._seat_sink(live, ws, is_primary=is_primary)
-                    return
-                # resume failed → refs cleared by _resume_from_row, fall through
-                session = self._repo.get_session(chat_id)
-                if session is None:
-                    raise SessionNotFound(chat_id)
-            live = await self._spawn_live(session)
-            await self._seat_sink(live, ws, is_primary=is_primary)
+        return await self._spawn_live(session)
 
     async def _seat_sink(self, live: LiveSession, ws, *, is_primary: bool) -> None:
         """Replay the in-progress turn buffer to ws, append to sinks, send ready.
@@ -2772,22 +2797,64 @@ class ChatManager:
             asyncio.create_task(self._safe_close(entry.sink))
         live.sinks = []
 
-    async def add_sink(self, chat_id: str, sink, participant_email: str) -> None:
-        """Attach an additional output sink to an already-live session.
+    async def add_sink(
+        self,
+        chat_id: str,
+        sink,
+        participant_email: str,
+        *,
+        replay_history: bool = True,
+        ensure_live: bool = False,
+    ) -> None:
+        """Attach an additional output sink to a live session.
 
         SR-9: re-verifies that the participant is still a live (left_at IS NULL)
         member before appending; raises PermissionError otherwise so a
         post-leave join attempt is rejected at the door.
 
-        Replays persisted history to the new sink BEFORE appending it to the
+        ``replay_history`` (default True, unchanged existing behavior):
+        replays persisted history to the new sink BEFORE appending it to the
         broadcast list, so a late joiner never misses in-flight frames and
         never double-receives one (replay + append are serialized here; the
-        pump only ever sees the sink once it's in live.sinks). Sends ``ready``
-        last. Used by single-principal Slack cross-surface attach and (5b)
-        co-drive join."""
-        live = self._live.get(chat_id)
-        if live is None or live.state == SessionState.DEAD:
+        pump only ever sees the sink once it's in live.sinks). Sends
+        ``ready`` last. This is what single-principal Slack cross-surface
+        attach needs — Slack has no separate REST history-load step, so
+        this replay is the ONLY way it ever sees prior messages.
+
+        The web client's co-drive join (``ws_join`` in app/api/chat.py) must
+        pass ``replay_history=False``: it always loads history via
+        ``GET /sessions/{id}/messages`` BEFORE opening the socket (mirroring
+        ``attach()``'s own ``_seat_sink``, which never replays persisted
+        history for the identical reason), so replaying it again here
+        duplicated every existing message (review on #2466).
+
+        ``ensure_live`` (default False, unchanged existing behavior): when
+        True, runs the same spawn/resume/take-over decision tree
+        ``attach()`` uses (``_ensure_live_locked``, under the same per-
+        chat_id lock) instead of requiring an already-live session. Without
+        it, a participant opening a shared session before its owner ever
+        had got a bare 404 (``SessionNotFound``) — the WS closes 4404 — even
+        though the co-drive backend fully supports them (review on
+        #2466). Slack cross-surface attach doesn't need this: it only ever
+        joins a session already running for the primary surface.
+        """
+        if ensure_live:
+            async with self._get_session_lock(chat_id):
+                live = await self._ensure_live_locked(chat_id)
+                await self._seat_participant_sink(live, sink, participant_email, replay_history=replay_history)
+            return
+        maybe_live = self._live.get(chat_id)
+        if maybe_live is None or maybe_live.state == SessionState.DEAD:
             raise SessionNotFound(chat_id)
+        await self._seat_participant_sink(maybe_live, sink, participant_email, replay_history=replay_history)
+
+    async def _seat_participant_sink(
+        self, live: LiveSession, sink, participant_email: str, *, replay_history: bool
+    ) -> None:
+        """The actual seating logic shared by both ``add_sink`` branches
+        above — split out only so ``ensure_live=True`` can run it under the
+        same lock ``_ensure_live_locked`` already holds."""
+        chat_id = live.chat_id
         # SR-9: for co-sessions, membership re-verify — only live participants
         # may join. Non-co-session add_sink (e.g. Slack cross-surface) bypasses
         # this check because participant rows don't exist for single-user sessions.
@@ -2795,14 +2862,15 @@ class ChatManager:
             parts = self._repo.get_session_participants(chat_id)
             if not any(p.user_email == participant_email and p.left_at is None for p in parts):
                 raise PermissionError(f"{participant_email} is not a live participant of {chat_id}")
-        for msg in self._repo.list_messages(chat_id):
-            await sink.send_json(
-                {
-                    "type": "assistant_message" if msg.role == "assistant" else "user_msg",
-                    "content": msg.content,
-                    "sender_email": msg.sender_email,
-                }
-            )
+        if replay_history:
+            for msg in self._repo.list_messages(chat_id):
+                await sink.send_json(
+                    {
+                        "type": "assistant_message" if msg.role == "assistant" else "user_msg",
+                        "content": msg.content,
+                        "sender_email": msg.sender_email,
+                    }
+                )
         # Replay the in-progress turn buffer so a mid-turn reconnect/join
         # picks up exactly the frames the runner has already emitted.
         # Snapshot first to avoid racing the pump task.
@@ -2816,7 +2884,15 @@ class ChatManager:
         # own stamp (wave-2F task 2). The history-replay frames above are
         # reconstructed from persisted chat_messages, which predates seq
         # entirely — left unstamped, per the additive/back-compat contract.
-        await sink.send_json(stamp_frame(chat_id, {"type": "ready"}))
+        #
+        # `turn_in_flight` mirrors `_seat_sink`'s ready frame (#1973): a
+        # joiner whose ticket was minted by an API-role replica with no
+        # ChatManager got a `turn_in_flight: false` guess baked into the
+        # ticket response, and this frame — from the process that actually
+        # hosts the runner — is what corrects it (review on #2466;
+        # without it a joiner reconnecting mid-answer saw no spinner/Stop
+        # control).
+        await sink.send_json(stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
 
     # Per-message and total character budgets for the restored-conversation
     # transcript. Generous enough to carry a real working session, bounded so
