@@ -8,6 +8,10 @@ name: Promote :daily
 #
 # Manual dispatch promotes on demand, or rolls `:daily` back by passing a
 # specific `stable-YYYY.MM.N` as source_tag.
+#
+# `:standard` is the older name of this channel and moves with `:daily` on
+# every run, scheduled or `source_tag` rollback, for instances already pinned
+# to it.
 
 on:
   schedule:
@@ -15,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       source_tag:
-        description: 'Image tag to promote to :daily — `rapid` or a specific stable-YYYY.MM.N (rollback)'
+        description: 'Image tag to promote to :daily and :standard — `rapid` or a specific stable-YYYY.MM.N (rollback)'
         type: string
         default: 'rapid'
 
@@ -127,12 +131,35 @@ jobs:
           # get the same digest; the mirror is fed from GHCR, not from its own
           # :rapid, because rollback.yml re-points only the GHCR tags.
           docker buildx imagetools create -t "$REPO:daily" "$REPO@$DIGEST"
+          docker buildx imagetools create -t "$REPO:standard" "$REPO@$DIGEST"
           if [ "$AR_ENABLED" = "true" ]; then
             docker buildx imagetools create -t "$AR_REPO:daily" "$REPO@$DIGEST"
+            docker buildx imagetools create -t "$AR_REPO:standard" "$REPO@$DIGEST"
           fi
 
+          # `:standard` is the older name of this channel. A split between the
+          # two names would leave one set of instances on a different build,
+          # so verify both aliases before reporting success.
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
+          ALIASES=("$REPO:daily" "$REPO:standard")
+          if [ "$AR_ENABLED" = "true" ]; then
+            ALIASES+=("$AR_REPO:daily" "$AR_REPO:standard")
+          fi
+          MISMATCH=0
+          for alias in "${ALIASES[@]}"; do
+            GOT=$(digest_of "$alias" || echo "unresolved")
+            if [ "$GOT" != "$DIGEST" ]; then
+              echo "::error::$alias is $GOT, not the promoted $DIGEST — re-run this workflow with the same source_tag"
+              MISMATCH=1
+            fi
+          done
+          [ "$MISMATCH" = "0" ] || exit 1
+
           {
-            echo "### :daily promoted"
+            echo "### :daily and :standard promoted"
             echo "- source: \`$SOURCE\`"
             echo "- digest: \`$DIGEST\`"
+            echo "- tags: \`daily\`, \`standard\`"
           } >> "$GITHUB_STEP_SUMMARY"

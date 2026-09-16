@@ -1,7 +1,7 @@
 """Behavioural guard for scripts/ops/prune-dev-tags.sh.
 
 GHCR deletes a whole manifest, so a version carrying a floating alias
-(`stable`, `rapid`, `daily`, `dev`, `*-latest`) must be skipped — and so must its
+(`stable`, `rapid`, `daily`, `standard`, `dev`, `*-latest`) must be skipped — and so must its
 CalVer git tag, because the next run rebuilds its candidate list from git
 tags only: deleting the tag would leave the image unprunable once the alias
 moves on. Runs the real script against a local bare remote with `gh` stubbed.
@@ -36,7 +36,7 @@ def repo(tmp_path: Path) -> tuple[Path, Path, Path]:
     _git(tmp_path, "init", "-q", "--bare", str(origin))
     _git(tmp_path, "clone", "-q", str(origin), str(work))
     _git(work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
-    for tag in ("stable-2020.01.1", "stable-2020.01.2", "stable-2020.01.3"):
+    for tag in ("stable-2020.01.1", "stable-2020.01.2", "stable-2020.01.3", "stable-2020.01.4"):
         _git(work, "tag", tag)
     _git(work, "push", "-q", "origin", "--tags")
 
@@ -44,6 +44,7 @@ def repo(tmp_path: Path) -> tuple[Path, Path, Path]:
         {"id": 101, "metadata": {"container": {"tags": ["stable-2020.01.1", "daily"]}}},
         {"id": 102, "metadata": {"container": {"tags": ["stable-2020.01.2"]}}},
         {"id": 103, "metadata": {"container": {"tags": ["stable-2020.01.3", "stable"]}}},
+        {"id": 104, "metadata": {"container": {"tags": ["stable-2020.01.4", "standard"]}}},
     ]
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -74,6 +75,7 @@ def test_alias_protected_versions_keep_git_tag_and_image(repo: tuple[Path, Path,
     remote_tags = set(_git(work, "ls-remote", "--tags", "origin").split())
     assert "refs/tags/stable-2020.01.1" in remote_tags  # carries :daily
     assert "refs/tags/stable-2020.01.3" in remote_tags  # carries :stable
+    assert "refs/tags/stable-2020.01.4" in remote_tags  # carries :standard
     assert "refs/tags/stable-2020.01.2" not in remote_tags
 
     deleted = (tmp_path / "deleted").read_text().split()
