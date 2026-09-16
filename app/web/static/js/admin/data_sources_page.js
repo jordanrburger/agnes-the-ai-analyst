@@ -2004,6 +2004,11 @@ function _connectionCardHtml(row) {
 
 async function loadConnections() {
   const list = document.getElementById("ds-conn-list");
+  // The package builder loads this script for the wizard (#2516) but has no
+  // connections list to populate — every caller below awaits this, so
+  // returning early here (rather than only guarding the call site) is what
+  // keeps all of them from dereferencing a null `list`.
+  if (!list) return;
   try {
     // No `?source_type=` filter. This list is EVERY source — the page used to
     // ask for Keboola alone while its own Add drawer registered BigQuery
@@ -6242,8 +6247,17 @@ document.getElementById("ds-wizard-cancel").addEventListener("click", closeWizar
 
 // Step 1: the connector picker swaps the connect form. SharePoint runs its
 // own drawer (own 3-step flow, own endpoints) rather than a form inside this
-// one — picking it closes this wizard and opens that one instead.
+// one — picking it closes this wizard and opens that one instead. That
+// drawer's own markup (`#sp-wizard-overlay` and everything inside it) is
+// only rendered on /admin/data-sources, so the package builder disables the
+// tile instead of opening a wizard `openSpWizard()` cannot initialise (#2516).
+const _spWizardAvailable = !!document.getElementById("sp-wizard-overlay");
 document.querySelectorAll("[data-wsrc]").forEach((opt) => {
+  if (opt.dataset.wsrc === "sharepoint" && !_spWizardAvailable) {
+    opt.disabled = true;
+    opt.title = "Connecting SharePoint from here isn't available yet — use \"+ Add source\" on Data sources.";
+    return;
+  }
   opt.addEventListener("click", () => {
     if (opt.dataset.wsrc === "sharepoint") {
       closeWizard();

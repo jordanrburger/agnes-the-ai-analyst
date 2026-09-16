@@ -1258,5 +1258,7 @@ document.querySelectorAll("#sp-wizard-overlay [data-spw-step]").forEach((b) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (document.getElementById("sp-wizard-overlay").classList.contains("show")) closeSpWizard();
+  // This listener is document-level, so it fires on every Escape press on
+  // the package builder too, which has no `#sp-wizard-overlay` of its own.
+  if (document.getElementById("sp-wizard-overlay")?.classList.contains("show")) closeSpWizard();
 });
