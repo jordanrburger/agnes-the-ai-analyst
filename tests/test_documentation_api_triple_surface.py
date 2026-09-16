@@ -2091,6 +2091,15 @@ _EXEMPT: dict[str, str] = {
         "next-actions with `agnes admin usage next-actions`; an agent "
         "accepting its own suggestions is not a signal"
     ),
+    # The memory follow-up chip under an answer (spec 2026-09-16 §2.4): a
+    # web-chat UI affordance keyed on the live turn id; the follow-ups it
+    # serves are authored through the memory item PATCH.
+    "/api/chat/sessions/{chat_id}/next-actions/memory": (
+        "web-chat UI affordance keyed on the live turn id: the memory "
+        "follow-up drawn under an answer; the same follow-ups are authored "
+        "through PATCH /api/memory/admin/{item_id} with `agnes admin memory "
+        "edit --follow-up`"
+    ),
     # Chats page (/chats) archive lifecycle. Same class as pin/title: these
     # manage how the WEB inventory presents the caller's own conversations.
     # Archived is the name the plain DELETE's long-standing soft-archive state

@@ -1110,6 +1110,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
+    # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
+    # UI affordance over the caller's own turn, no sensitive content.
+    "GET /api/chat/sessions/{chat_id}/next-actions/memory": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
     # -- app.api.chat_copresence --
     "GET /api/chat/{session_id}/messages": "exempt:self",

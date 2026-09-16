@@ -14191,34 +14191,15 @@ def _chat_metric_questions(m: dict) -> list[str]:
 def _chat_queryable_tables(*, user: dict, conn: duckdb.DuckDBPyConnection | None) -> set[str] | None:
     """Table ids this caller can actually QUERY, readiness included.
 
-    Two things a data-package grant does not tell you: whether the reader has
-    the package in their effective stack (a classic-membership grant is only
-    "available" until they subscribe), and whether the source behind it can
-    authenticate. `get_accessible_tables` answers the first, the connection
-    readiness map the second, and every suggestion on this page owes both —
-    the promise is a question that can be completed right now, not one the
-    reader is merely entitled to ask.
-
-    ``None`` means "could not tell", and gates nothing: an empty row is the
-    right answer to a broken read, but only when the read actually said so.
+    See ``app.services.chat_reach.queryable_tables`` — the rule moved there
+    so the memory follow-up chip under a chat answer (spec 2026-09-16 §2.3)
+    applies the same reach gate as this landing: the promise is a question
+    that can be completed right now, not one the reader is merely entitled
+    to ask. ``None`` means "could not tell", and gates nothing.
     """
-    try:
-        from app.services.admin_dashboard import readable_connection_ids
-        from src.rbac import get_accessible_tables
-        from src.repositories import table_registry_repo
+    from app.services.chat_reach import queryable_tables
 
-        accessible = get_accessible_tables(user, conn)
-        rows = table_registry_repo().list_all() or []
-        readable = readable_connection_ids()
-        ids = {r["id"] for r in rows} if accessible is None else set(accessible)
-        unreadable = {
-            r["id"] for r in rows
-            if (r.get("connection_id") or "") and r["connection_id"] not in readable
-        }
-        return ids - unreadable
-    except Exception:
-        logger.exception("chat empty state: queryable-table lookup failed")
-        return None
+    return queryable_tables(user=user, conn=conn)
 
 
 def _chat_agent_metric_starters(

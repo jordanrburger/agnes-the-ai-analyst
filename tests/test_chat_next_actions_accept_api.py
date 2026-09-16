@@ -150,3 +150,46 @@ def test_stranger_gets_404_never_403(client, pg_faked, monkeypatch):
 def test_text_length_is_capped(client, pg_faked):
     chat_id = _create_session(client)
     assert _accept(client, chat_id, text="x" * 201).status_code == 422
+
+
+def test_memory_source_is_verified_against_what_memory_would_serve(client, pg_faked, monkeypatch):
+    chat_id = _create_session(client)
+    monkeypatch.setattr(
+        "app.api.chat._memory_offers_for_turn",
+        lambda request, chat_id, message, session, user: [("km_9", "Compare margin")],
+    )
+    assert _accept(client, chat_id, source="memory", item_id="km_9", text="compare margin").status_code == 200
+    assert pg_faked.events[-1]["props"]["item_id"] == "km_9"
+    assert _accept(client, chat_id, source="memory", item_id="km_8", text="Compare margin").status_code == 400
+
+
+def test_memory_endpoint_is_501_on_duckdb_and_serves_past_the_gate(client, pg_faked, monkeypatch):
+    chat_id = _create_session(client)
+    r = client.get(f"/api/chat/sessions/{chat_id}/next-actions/memory", params={"turn_id": "t1"})
+    assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+    import app.api.chat as chat_api
+
+    client.app.dependency_overrides[chat_api._follow_ups_repo] = lambda: object()
+    monkeypatch.setattr(
+        "app.api.chat.follow_ups_for_turn",
+        lambda **kw: [
+            {
+                "text": "Compare margin",
+                "item_id": "km_9",
+                "item_title": "T",
+                "domains": ["Finance"],
+                "applies_to": ["table:fin_revenue"],
+            }
+        ],
+    )
+    r = client.get(f"/api/chat/sessions/{chat_id}/next-actions/memory", params={"turn_id": "t1"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "follow_ups": [{"text": "Compare margin", "item_id": "km_9", "item_title": "T", "domains": ["Finance"]}]
+    }
+    offer = [e for e in pg_faked.events if e["event_type"] == "chat.next_action.offer"]
+    assert len(offer) == 1 and offer[0]["props"]["item_id"] == "km_9" and offer[0]["props"]["source"] == "memory"
+    assert (
+        client.get(f"/api/chat/sessions/{chat_id}/next-actions/memory", params={"turn_id": "elsewhere"}).status_code
+        == 404
+    )

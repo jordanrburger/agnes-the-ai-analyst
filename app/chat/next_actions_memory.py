@@ -1,0 +1,123 @@
+"""Which memory follow-up, if any, to offer under a finished chat turn
+(spec 2026-09-16 §2.3). Pure over its injected collaborators so the rule is
+testable without Postgres; the endpoint in app/api/chat.py wires the real
+ones."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from app.api.knowledge_search import _resolve_knowledge_grants
+from app.chat.sources import extract_block, parse_claims
+from src.next_actions import claims_to_refs, extract_next_actions, normalize_suggestion, parse_ref
+from src.repositories import agents_repo
+
+logger = logging.getLogger(__name__)
+
+ScopeResolver = Callable[[dict, Any], "tuple[list[str] | None, list[str] | None] | None"]
+ReachResolver = Callable[[dict, Any], "set[str] | None"]
+
+#: How many candidates to pull before the reach and repeat filters run.
+_CANDIDATE_LIMIT = 10
+
+
+def default_scope_resolver(user: dict, session: Any) -> tuple[list[str] | None, list[str] | None] | None:
+    """``(user_groups, granted_domains)`` for the memory read — the bundle's
+    own predicate, narrowed to the agent's memory scope when the session runs
+    an agent with ``memory_mode == "selected"``. ``None`` = could not resolve
+    → the caller offers nothing (fail closed)."""
+    groups, domains = _resolve_knowledge_grants(user)
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
+        return groups, domains
+    agent = agents_repo().get_by_id(agent_id)
+    if not agent:
+        return None
+    if (agent.get("memory_mode") or "all") != "selected":
+        return groups, domains
+    scoped = sorted({r["item_id"] for r in agents_repo().get_scope(agent_id) if r.get("item_type") == "memory_domain"})
+    if domains is None:
+        # An admin owner is not god-mode inside the agent: audience visibility
+        # collapses to "everyone" and the domains are the agent's, no more.
+        return [], scoped
+    return groups, sorted(set(domains) & set(scoped))
+
+
+def default_reach_resolver(user: dict, conn: Any) -> set[str] | None:
+    from app.services.chat_reach import queryable_tables
+
+    return queryable_tables(user=user, conn=conn)
+
+
+def follow_ups_for_turn(
+    *,
+    message: Any,
+    session: Any,
+    user: dict,
+    conn: Any,
+    repo: Any,
+    limit: int = 1,
+    scope_resolver: ScopeResolver | None = None,
+    reach_resolver: ReachResolver | None = None,
+) -> list[dict]:
+    """At most ``limit`` follow-ups memory offers under ``message``'s turn:
+    applies (a ``sources`` ref overlaps), served (the bundle's visibility
+    predicate, agent scope), completable (every ``table:`` ref is queryable
+    now), and not a repeat of the model's own chips."""
+    content = getattr(message, "content", None) or ""
+    body = extract_block(content)
+    if body is None:
+        return []
+    refs = claims_to_refs(parse_claims(body))
+    if not refs:
+        return []
+    try:
+        scope = (scope_resolver or default_scope_resolver)(user, session)
+    except Exception:
+        logger.exception("memory follow-up: scope resolution failed; offering nothing")
+        return []
+    if scope is None:
+        return []
+    user_groups, granted_domains = scope
+    try:
+        candidates = repo.match(refs, user_groups=user_groups, granted_domains=granted_domains, limit=_CANDIDATE_LIMIT)
+    except Exception:
+        logger.exception("memory follow-up: match failed; offering nothing")
+        return []
+    if not candidates:
+        return []
+    model_chips = {normalize_suggestion(t) for t in extract_next_actions(content)}
+    reach: set[str] | None = None
+    reach_known = False
+    out: list[dict] = []
+    for c in candidates:
+        if normalize_suggestion(c["text"]) in model_chips:
+            continue
+        tables = []
+        for ref in c.get("applies_to") or []:
+            try:
+                kind, value = parse_ref(ref)
+            except ValueError:
+                continue
+            if kind == "table":
+                tables.append(value)
+        if tables:
+            if not reach_known:
+                reach = (reach_resolver or default_reach_resolver)(user, conn)
+                reach_known = True
+            if reach is not None and not set(tables) <= reach:
+                continue
+        out.append(
+            {
+                "text": c["text"],
+                "item_id": c["item_id"],
+                "item_title": c.get("item_title") or "",
+                "domains": list(c.get("domains") or []),
+                "applies_to": list(c.get("applies_to") or []),
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out

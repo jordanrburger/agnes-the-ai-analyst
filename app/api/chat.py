@@ -9,7 +9,7 @@ import secrets
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
@@ -20,6 +20,7 @@ from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.manager import SENDER_LIMIT_REASONS, ChatManager, ConcurrencyCapHit, SessionNotFound
 from app.chat.message_parts import parts_to_tool_results
+from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.replay import GapReplayGate, replay_since
@@ -38,7 +39,14 @@ from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
-from src.repositories import RequiresPostgresBackend, agents_repo, usage_repo, use_pg, user_journey_repo
+from src.repositories import (
+    RequiresPostgresBackend,
+    agents_repo,
+    knowledge_follow_ups_repo,
+    usage_repo,
+    use_pg,
+    user_journey_repo,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -538,10 +546,19 @@ def _offered_by_model(message) -> set[str]:
 def _memory_offers_for_turn(
     request: Request, chat_id: str, message, session, user: dict
 ) -> list[tuple[str | None, str]]:
-    """``(item_id, text)`` pairs memory would serve under this turn. Wired by
-    the serving slice (spec §2.4); until then memory offers nothing, so a
-    memory-sourced accept is refused rather than trusted."""
-    return []
+    """``(item_id, text)`` pairs memory would serve under this turn — what a
+    memory-sourced accept is verified against. Recomputed rather than stored:
+    memory may have moved since the chip was drawn, so a few candidates are
+    accepted, not only the single one served. The reach gate runs with no
+    connection: ``get_accessible_tables`` opens its own on DuckDB and needs
+    none on Postgres, the only backend that can serve a follow-up."""
+    try:
+        repo = knowledge_follow_ups_repo()
+    except RequiresPostgresBackend:
+        return []
+    conn = getattr(request.state, "db", None)
+    rows = follow_ups_for_turn(message=message, session=session, user=user, conn=conn, repo=repo, limit=5)
+    return [(r["item_id"], r["text"]) for r in rows]
 
 
 @router.post("/sessions/{chat_id}/next-actions/accept")
@@ -598,6 +615,61 @@ async def accept_next_action(
         logger.warning("usage_events emit failed for chat.next_action.accept (session %s)", chat_id)
         return {"recorded": False}
     return {"recorded": True}
+
+
+def _follow_ups_repo() -> Any:
+    """Resolved as a dependency: a DuckDB-backed instance answers the typed
+    501 before the turn is even looked up (A3 PG-first ratchet)."""
+    return knowledge_follow_ups_repo()
+
+
+@router.get("/sessions/{chat_id}/next-actions/memory")
+async def memory_next_actions(
+    chat_id: str,
+    request: Request,
+    turn_id: str = Query(min_length=1, max_length=64),
+    user: dict = Depends(require_chat_access),
+    follow_ups_repo: Any = Depends(_follow_ups_repo),
+):
+    """At most one follow-up corporate memory offers under this turn (spec
+    2026-09-16 §2.4): keyed on the answer's ``sources`` refs, filtered by the
+    bundle's visibility predicate, the agent's memory scope, the caller's
+    query reach, and deduplicated against the model's own chips. Empty when
+    nothing qualifies — never an error the reader can see.
+
+    No DuckDB connection is taken: the reach gate's ``get_accessible_tables``
+    needs none on Postgres (the only backend past the repo dependency above).
+    """
+    _reject_restricted_principal(user, "read memory suggestions")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or not _can_rate(repo, s, user):
+        raise HTTPException(404)
+    message = _assistant_message_for_turn_or_404(repo, chat_id, turn_id)
+    conn = getattr(request.state, "db", None)
+    rows = follow_ups_for_turn(message=message, session=s, user=user, conn=conn, repo=follow_ups_repo, limit=1)
+    for r in rows:
+        try:
+            usage_repo().emit_server_event(
+                event_type="chat.next_action.offer",
+                user_id=user.get("id"),
+                username=user.get("email") or "",
+                props={
+                    "session_id": chat_id,
+                    "turn_id": turn_id,
+                    "text": r["text"],
+                    "source": "memory",
+                    "item_id": r["item_id"],
+                },
+            )
+        except Exception:  # noqa: BLE001 - telemetry never breaks the read
+            logger.warning("usage_events emit failed for chat.next_action.offer (session %s)", chat_id)
+    return {
+        "follow_ups": [
+            {"text": r["text"], "item_id": r["item_id"], "item_title": r["item_title"], "domains": r["domains"]}
+            for r in rows
+        ]
+    }
 
 
 async def _kill_quietly(request: Request, chat_id: str, *, reason: str) -> None:

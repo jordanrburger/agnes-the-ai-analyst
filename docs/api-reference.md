@@ -3417,6 +3417,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/chat/sessions/{chat_id}/archived
 - /api/chat/sessions/{chat_id}/feedback
 - /api/chat/sessions/{chat_id}/next-actions/accept
+- /api/chat/sessions/{chat_id}/next-actions/memory
 - /api/chat/sessions/{chat_id}/files
 - /api/chat/sessions/{chat_id}/files/download
 - /api/chat/sessions/{chat_id}/files/preview
@@ -4479,6 +4480,14 @@ offered — the answer's own `next_actions` lines, or the memory follow-up serve
 under it — else `400 next_action_unknown`; the reader's own words never travel,
 only the `edited` boolean. Writes one `chat.next_action.accept` usage event.
 Postgres-only (typed `501` on DuckDB: the signal keys on `turn_id`).
+
+`GET /api/chat/sessions/{chat_id}/next-actions/memory?turn_id=` returns at most
+one follow-up corporate memory offers under that turn, as `{follow_ups: [{text,
+item_id, item_title, domains}]}` — keyed on the answer's `sources` refs and
+gated by the memory bundle's own visibility predicate, the session agent's
+memory scope, the caller's query reach, and deduplicated against the answer's
+own chips. Empty when nothing qualifies. Writes one `chat.next_action.offer`
+usage event per offered follow-up. Postgres-only (typed `501` on DuckDB).
 
 `POST /api/store/entities/builder/preview-agent` backs that builder's Preview
 tab for agent TEMPLATES. A template is a system prompt, so trying one means
