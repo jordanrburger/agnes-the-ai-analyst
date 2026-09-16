@@ -333,9 +333,22 @@ agnes admin checks batches
 ```
 
 `--agent` takes a slug for the human typing it and stores the `agent_id` the
-schema keys on (above). Since a slug is unique only per owner, an admin's slug
-that matches more than one agent is an error naming the candidates and their
-owners, never a silent pick — the same reason the column is an id.
+schema keys on (above), with the resolution order spelled out because
+accepting two kinds of value in one flag is otherwise ambiguous:
+
+1. **An exact `agent_id` match wins.** Checked first, so a value that is an
+   id is never reinterpreted as a slug.
+2. **Otherwise it is a slug**, resolved across the agents the admin can see.
+3. **A value matching an id AND a different agent's slug is an error** naming
+   both candidates and their owners, never a silent pick — an id-shaped slug
+   is legal today, so this collision has to be an error rather than a
+   precedence rule nobody would remember.
+
+Since a slug is unique only per owner, a slug matching more than one agent is
+the same error for the same reason. That is why the column is an id: every
+ambiguity is forced to the surface at authoring time, when a person is there
+to resolve it, instead of at run time when the runner has no owner namespace
+to disambiguate in.
 
 MCP parity per `app/api/mcp/foundation_tools.py` is a read-only
 `knowledge_check_status` tool — an agent may ask how the suite is doing, never
@@ -437,6 +450,34 @@ caveat:
   proposal is **stored in its domain's non-live state first**, `input_ref`
   names that revision, and the batch evaluates it there. This is the
   regression evidence the gate actually has.
+
+  **Those states are the admin's queue, not a private staging area, and that
+  costs the gate one of its promises.** `POST /api/semantic-models/apply` from
+  a non-admin creates the `authoring_suggestions` row immediately
+  (`app/api/semantic_models.py`, the `submitted_for_review` outcome); the
+  store's `pending` and the memory queue are likewise what an admin is shown.
+  So "a proposal does not reach the admin's queue until its targeted batch has
+  run" is not true under this ordering — the row is visible, and approvable,
+  while its evidence is still being produced.
+
+  The requirement that survives is narrower than the original promise, and it
+  is the one the gate actually exists for: **an admin must not be able to
+  ACT on a candidate before its evidence exists.** Visibility is not the
+  hazard — work in flight being visible is good — premature approval is. So a
+  candidate carries an `evaluating` marker, and the **approve handler** of
+  each domain refuses while it is set, with the queue row saying why. Three
+  enforcement points, named because "enforced everywhere" is the kind of
+  invariant that rots: the `authoring_suggestions` approve path, the store's
+  promote-on-approved path, and the memory queue's approve path. Lists need no
+  change.
+
+  This is the weaker of the two designs and the spec should say so. The
+  alternative — a separate pre-queue candidate store that no moderation list
+  can read, promoted atomically once the batch finishes — keeps the original
+  promise intact and costs a second store plus a promotion path per domain.
+  W2 picks the marker; the choice is recorded as an open question below
+  rather than presented as settled, because it is the kind of decision a
+  reviewer should be able to reverse cheaply.
 - **`question` checks are replayed against the baseline, and reported as
   exactly that.** The replay's job pre-landing is to establish that the
   reported failure is real and reproducible under a pinned identity — worth
@@ -888,7 +929,16 @@ budget and cadence, and "Variance is a result" for quarantine). What remains:
    outcome now produces one, but "who would know" is not something the system
    currently models. Domain ownership on `memory_domains` is the obvious
    candidate and does not exist yet.
-3. **How is a `reasoning_gap` fix scored at all?** A skill edit changes
+3. **Marker or separate store for a candidate under evaluation?** W2 uses an
+   `evaluating` marker on the row in its domain's existing review state, with
+   three named approve handlers refusing while it is set. That keeps one store
+   per domain and makes work-in-flight visible, at the cost of an invariant
+   spread over three call sites. A separate pre-queue store that no moderation
+   list can read would keep the gate's original "not in the queue until
+   evaluated" promise structurally rather than by convention, and cost a
+   second store and a promotion path per domain. Worth settling before W2 is
+   implemented rather than during.
+4. **How is a `reasoning_gap` fix scored at all?** A skill edit changes
    behaviour across every question, not one; the affected subset derived from
    retrieval history is weakest exactly here, and the honest answer may be that
    reasoning changes always trigger a full run (as Part 5 already does for the
