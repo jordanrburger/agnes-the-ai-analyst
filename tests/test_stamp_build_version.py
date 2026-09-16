@@ -1,0 +1,105 @@
+"""The build-time version stamp must order correctly, or the CLI stops upgrading.
+
+`agnes self-upgrade` installs only when the server's wheel version is strictly
+newer than the installed one. Every assertion here is about that comparison
+holding for the versions this stamper produces — a stamp that orders wrongly
+does not fail a build, it silently freezes every analyst's CLI (#2330).
+"""
+
+from __future__ import annotations
+
+import pytest
+from packaging.version import Version
+
+from scripts.ci.stamp_build_version import StampError, stamp_pyproject, stamped_version
+
+
+class TestOrdering:
+    """The properties `cli/update_check.py::_version_lt` relies on."""
+
+    def test_a_later_build_in_the_same_month_is_newer(self):
+        assert Version(stamped_version("0.101.0", "2026.09.123")) < Version(stamped_version("0.101.0", "2026.09.124"))
+
+    def test_the_month_outranks_a_reset_build_number(self):
+        # release.yml derives N from tags matching the current YYYY.MM, so N
+        # restarts at 1 every month. Without the month in the id, build 1 of
+        # October would look older than build 500 of September.
+        assert Version(stamped_version("0.101.0", "2026.09.500")) < Version(stamped_version("0.101.0", "2026.10.1"))
+
+    def test_a_release_cut_outranks_every_build_of_the_previous_version(self):
+        assert Version(stamped_version("0.101.0", "2026.09.999")) < Version("0.102.0")
+
+    def test_the_first_stamped_build_is_newer_than_the_bare_base(self):
+        # An analyst installed from a pre-stamp wheel; the next build must
+        # still read as an upgrade.
+        assert Version("0.101.0") < Version(stamped_version("0.101.0", "2026.09.1"))
+
+    def test_a_server_rollback_never_reads_as_an_upgrade(self):
+        # Directionality matters: `!=` here would prompt a downgrade.
+        assert not Version(stamped_version("0.101.0", "2026.09.124")) < Version(
+            stamped_version("0.101.0", "2026.09.123")
+        )
+
+    def test_the_same_build_is_not_an_upgrade(self):
+        v = stamped_version("0.101.0", "2026.09.123")
+        assert not Version(v) < Version(v)
+
+
+class TestRefusals:
+    def test_a_malformed_build_id_is_refused_rather_than_stamped(self):
+        # A stamp that builds but orders wrongly is worse than a failed build:
+        # it fails silently, months later, on someone else's laptop.
+        for bad in ["2026.09", "abc", "", "2026-09-123", "v2026.09.1", "2026.9.1"]:
+            with pytest.raises(StampError):
+                stamped_version("0.101.0", bad)
+
+    def test_stamping_twice_is_refused(self):
+        once = stamped_version("0.101.0", "2026.09.123")
+        with pytest.raises(StampError):
+            stamped_version(once, "2026.09.124")
+
+
+class TestPyprojectRewrite:
+    def _write(self, tmp_path, body):
+        p = tmp_path / "pyproject.toml"
+        p.write_text(body, encoding="utf-8")
+        return p
+
+    def test_it_rewrites_the_project_version_in_place(self, tmp_path):
+        p = self._write(tmp_path, '[project]\nname = "agnes"\nversion = "0.101.0"\n')
+        assert stamp_pyproject(p, "2026.09.123") == "0.101.0+2026.09.123"
+        assert 'version = "0.101.0+2026.09.123"' in p.read_text(encoding="utf-8")
+
+    def test_it_touches_only_the_first_version_key(self, tmp_path):
+        # A dependency pin or a tool table further down must survive untouched.
+        p = self._write(
+            tmp_path,
+            '[project]\nversion = "0.101.0"\n\n[tool.thing]\nversion = "1.2.3"\n',
+        )
+        stamp_pyproject(p, "2026.09.123")
+        text = p.read_text(encoding="utf-8")
+        assert 'version = "0.101.0+2026.09.123"' in text
+        assert 'version = "1.2.3"' in text
+
+    def test_a_file_without_a_version_key_is_refused(self, tmp_path):
+        p = self._write(tmp_path, '[project]\nname = "agnes"\n')
+        with pytest.raises(StampError):
+            stamp_pyproject(p, "2026.09.123")
+
+
+class TestCli:
+    def test_base_prints_without_writing(self, tmp_path, capsys):
+        from scripts.ci.stamp_build_version import main
+
+        untouched = tmp_path / "pyproject.toml"
+        untouched.write_text('[project]\nversion = "0.101.0"\n', encoding="utf-8")
+        assert main(["--build-id", "2026.09.123", "--base", "0.9.0", "--pyproject", str(untouched)]) == 0
+        assert capsys.readouterr().out.strip() == "0.9.0+2026.09.123"
+        # CI labels the image from this; it must never rewrite the tree it reads.
+        assert 'version = "0.101.0"' in untouched.read_text(encoding="utf-8")
+
+    def test_a_bad_build_id_exits_nonzero(self, tmp_path, capsys):
+        from scripts.ci.stamp_build_version import main
+
+        assert main(["--build-id", "nope", "--base", "0.9.0"]) == 1
+        assert "error:" in capsys.readouterr().err

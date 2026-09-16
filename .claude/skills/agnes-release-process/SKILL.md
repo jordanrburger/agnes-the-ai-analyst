@@ -52,7 +52,19 @@ The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
 folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
 `server.json`, deletes the shipped fragments, and opens a PR
 labeled `release-cut`. A human reviews and merges it — the workflow never
-merges or tags anything itself. The cut arithmetic is pure functions in
+merges or tags anything itself. It cuts one at a time, but an open cut older
+than three days is closed by the next run and re-cut on current `main`: a
+bot-authored PR can never clear `main`'s approval rule on its own, and one
+unnoticed cut used to freeze every following one (#2330).
+
+**The cut does not gate CLI upgrades.** `release.yml` stamps the CalVer build
+id onto the version as a PEP 440 local segment before `uv build`
+(`scripts/ci/stamp_build_version.py`), so the wheel is strictly newer on every
+push to `main` whether or not a cut has landed. Never "fix" a stalled release
+by hand-bumping `pyproject.toml` in a feature PR — that is still forbidden,
+and it is no longer what unblocks anyone.
+
+The cut arithmetic is pure functions in
 `scripts/release_cut.py`; use it directly for a manual/emergency cut instead
 of hand-editing:
 

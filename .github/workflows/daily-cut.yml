@@ -49,17 +49,48 @@ jobs:
         with:
           ref: main
 
-      - name: Skip if an open release-cut PR already exists
+      # Two open cut PRs would fight over the same CHANGELOG rename, so one at
+      # a time is right — but "skip while one is open" on its own has no way
+      # out. A cut PR is authored by github-actions[bot]; the Devin bridge
+      # excludes bots by design and `main` requires an approving review, so an
+      # unnoticed cut waits for a human click forever and takes every
+      # following cut with it (#2330 sat 9 days and froze 137 fragments behind
+      # it). A cut is disposable and regenerable — 8 of the 15 before it were
+      # closed and re-cut — so past STALE_AFTER_DAYS we close it and cut fresh
+      # on current `main` rather than wait indefinitely.
+      - name: Skip, or replace a stale one, if an open release-cut PR exists
         id: existing
         env:
           GH_TOKEN: ${{ github.token }}
+          STALE_AFTER_DAYS: "3"
         run: |
           set -euo pipefail
-          COUNT=$(gh pr list --repo "${{ github.repository }}" --label release-cut --state open --json number --jq 'length')
-          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
-          if [ "$COUNT" -gt 0 ]; then
-            echo "An open release-cut PR already exists — skipping until it is merged or closed."
+          OPEN=$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open \
+                   --json number,createdAt)
+          COUNT=$(printf '%s' "$OPEN" | jq 'length')
+          if [ "$COUNT" -eq 0 ]; then
+            echo "count=0" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          CUTOFF=$(date -u -d "-${STALE_AFTER_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
+          STALE=$(printf '%s' "$OPEN" | jq -r --arg cutoff "$CUTOFF" \
+                    '[.[] | select(.createdAt < $cutoff)] | .[].number')
+          if [ -z "$STALE" ]; then
+            echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+            echo "An open release-cut PR already exists and is still fresh — skipping until it is merged or closed."
+            exit 0
+          fi
+
+          for N in $STALE; do
+            echo "Retiring #$N: open longer than ${STALE_AFTER_DAYS} days, re-cutting on current main."
+            gh pr close "$N" --repo "$GITHUB_REPOSITORY" --comment \
+              "Retired by the daily cut after more than ${STALE_AFTER_DAYS} days open: its fold is stale against current \`main\`. A fresh cut follows in this run, and nothing is lost — every fragment this one carried is still in \`changelog.d/\` and rides the new one."
+          done
+
+          # Whatever is still open after the sweep is fresh and keeps the lock.
+          REMAINING=$(gh pr list --repo "$GITHUB_REPOSITORY" --label release-cut --state open --json number --jq 'length')
+          echo "count=$REMAINING" >> "$GITHUB_OUTPUT"
 
       - name: Compute the cut
         if: steps.existing.outputs.count == '0'
