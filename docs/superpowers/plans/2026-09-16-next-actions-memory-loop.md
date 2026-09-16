@@ -2730,6 +2730,7 @@ git push origin zs/suggested-actions-corporate-memory-33a97e
 - Modify: `app/worker/kinds.py` (shim next to `_run_session_facets` ~line 1603; registration next to `session-facets` ~line 1999)
 - Modify: `services/scheduler/__main__.py` (interval defaults dict ~line 179; `_ENQUEUE_BODIES` ~line 738; a `_next_action_mining_schedule()` next to `_session_facets_schedule`; the row in `build_jobs` after the facets rows ~line 1195)
 - Modify: `services/corporate_memory/confidence.py` (`_BASE_CONFIDENCE` + the `configure()` docstring)
+- Modify: `src/audit_posture.py` (`JOB_POSTURE`: `"next-action-mining": "job.run"` — every worker job kind must declare its audit posture; `tests/test_audit_nonhttp_posture.py` enforces it and CI caught the omission)
 - Test: `tests/test_next_action_mining_worker.py`, `tests/test_scheduler_next_action_mining_row.py`, `tests/test_worker_kinds.py` (add the name to `_ALWAYS_REGISTERED`)
 
 **Interfaces:**
