@@ -54,7 +54,7 @@ folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
 labeled `release-cut`. It does not arm auto-merge — `release-cut-approve.yml`
 approves the PR once its content verifies and queues it in the same run, so
 the queue entry is pinned to the verified commit. A human touches it only when
-that workflow is not configured (no `DEVIN_BRIDGE_TOKEN`). It cuts one at a time, but an open cut older
+that workflow is not configured (no `RELEASE_CUT_APPROVE_TOKEN`). It cuts one at a time, but an open cut older
 than three days is closed by the next run and re-cut on current `main`: a
 bot-authored PR can never clear `main`'s approval rule on its own, and one
 unnoticed cut used to freeze every following one (#2330).
@@ -64,7 +64,7 @@ and queues it (only when its diff touches nothing
 outside `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and
 `changelog.d/`), and `tag-release.yml` triggers on the version bump landing on
 `main` — tag, GitHub Release, MCP-registry publish, no dispatch. The approval
-step needs the `devin-bridge` environment's `DEVIN_BRIDGE_TOKEN`; without it
+step needs the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`; without it
 that workflow no-ops and the cut waits for a human. Never hand-run
 `tag-release.yml` unless the automatic run failed.
 

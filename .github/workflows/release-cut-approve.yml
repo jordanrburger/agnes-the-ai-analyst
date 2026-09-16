@@ -12,9 +12,19 @@ name: Approve the release cut
 # published release.
 #
 # This workflow approves it with a SECOND identity — the `devin-bridge`
-# environment's `DEVIN_BRIDGE_TOKEN`, a bot account's PAT with write access.
-# Without that secret the job does nothing and says so; it never falls back to
-# the Actions token, which could not approve anyway and would fail obscurely.
+# environment's `RELEASE_CUT_APPROVE_TOKEN`, a PAT with pull-request write
+# access. Without that secret the job does nothing and says so; it never falls
+# back to the Actions token, which could not approve anyway and would fail
+# obscurely.
+#
+# Its own secret, deliberately NOT `devin-clean-approves.yml`'s
+# DEVIN_BRIDGE_TOKEN, even though both approve PRs. The two need OPPOSITE
+# identities: the bridge approves humans' PRs, so it must not be a human, and
+# `github-actions[bot]` is fine; this one approves the bot's PR, so it must not
+# be that bot. Sharing one secret makes satisfying one break the other — and
+# did: pointing DEVIN_BRIDGE_TOKEN at a person made the bridge approve as that
+# person, and it then crashed on their own PRs ("Can not approve your own pull
+# request"), taking every PR after it in the run with it.
 #
 # What makes this safe is not trust in the author, it is that the DIFF IS
 # CHECKED. A cut is a generated change with an exactly known shape, so this
@@ -91,7 +101,7 @@ jobs:
 
       - name: Approve the cut when its content is exactly a cut
         env:
-          GH_TOKEN: ${{ secrets.DEVIN_BRIDGE_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_CUT_APPROVE_TOKEN }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -108,7 +118,7 @@ jobs:
           fi
 
           if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::notice::DEVIN_BRIDGE_TOKEN is not set on the devin-bridge environment — nothing to do."
+            echo "::notice::RELEASE_CUT_APPROVE_TOKEN is not set on the devin-bridge environment — nothing to do."
             echo "Until it is, the release cut needs one human approval; see docs/RELEASING.md."
             exit 0
           fi
@@ -129,7 +139,7 @@ jobs:
           # stops touching that PR; a red scheduled run is a signal, an
           # approval nobody verified is not.
           me=$(gh api user --jq '.login') || {
-            echo "::error::DEVIN_BRIDGE_TOKEN cannot call /user — cannot identify our own reviews, so they could never be withdrawn."
+            echo "::error::RELEASE_CUT_APPROVE_TOKEN cannot call /user — cannot identify our own reviews, so they could never be withdrawn."
             exit 1
           }
           echo "approving as: $me"

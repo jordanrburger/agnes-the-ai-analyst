@@ -25,8 +25,10 @@
   `uv.lock`, with `changelog.d/` deletions only. A path allowlist alone was
   the first version's flaw: `pyproject.toml` and `uv.lock` have to be on it,
   so a writer force-pushing the open cut branch could keep every path allowed
-  and still add a dependency or repoint a locked package. It approves with the `devin-bridge`
-  environment's `DEVIN_BRIDGE_TOKEN`, because GitHub will not let an account
+  and still add a dependency or repoint a locked package. It approves with its own secret, the `devin-bridge`
+  environment's `RELEASE_CUT_APPROVE_TOKEN` (deliberately not the Devin
+  bridge's — the two approvers need opposite identities, so sharing one breaks
+  whichever it does not suit), because GitHub will not let an account
   approve its own pull request; **without that secret it does nothing and says
   so**, and the cut needs one human approval exactly as before. Approval is
   not merge: the queue still builds and tests `main` + the PR. The approval covers a

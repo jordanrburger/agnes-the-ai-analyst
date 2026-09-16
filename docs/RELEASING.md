@@ -153,8 +153,8 @@ bot credential in *The approval is automatic too* is configured:
 | Step | Who |
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
-| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `DEVIN_BRIDGE_TOKEN` exists |
-| Approve the cut PR | `release-cut-approve.yml`, once `DEVIN_BRIDGE_TOKEN` exists — a human until then |
+| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists |
+| Approve the cut PR | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
 | Merge it | the merge queue, as soon as the approval lands |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
 
@@ -242,7 +242,7 @@ a higher-value target.
 
 It needs a *second* identity, because GitHub refuses to let an account approve
 its own pull request and the cut is authored by the Actions token. That
-identity is the `devin-bridge` environment's `DEVIN_BRIDGE_TOKEN`. **Until
+identity is the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`. **Until
 that secret exists the workflow does nothing and says so** — it never falls
 back to the Actions token — and the cut needs one human approval as before.
 
@@ -254,17 +254,22 @@ To enable it:
 2. As that user, create a fine-grained PAT scoped to this repository with
    **Pull requests: read and write**. Nothing else is needed — the token
    approves, it never pushes.
-3. Add it as `DEVIN_BRIDGE_TOKEN` under *Settings → Environments →
+3. Add it as `RELEASE_CUT_APPROVE_TOKEN` under *Settings → Environments →
    `devin-bridge` → Environment secrets*, and set that environment's
    deployment-branch policy to **main only**. The policy is what stops a
    workflow copy on any other branch from ever reading the token.
 4. `gh workflow run release-cut-approve.yml` to confirm — the log names the
    identity it approves as.
 
-The same secret also upgrades `devin-clean-approves.yml`, which currently
-falls back to the Actions token; with it configured, turn OFF the repository
-setting *Allow GitHub Actions to create and approve pull requests*, which is
-what lets any same-repository workflow approve today.
+**Do not point `devin-clean-approves.yml` at this token, or any person's.**
+The two approvers need opposite identities. The bridge approves *humans'* PRs,
+so it must not be a human — `github-actions[bot]`, which it falls back to, is
+exactly right. This workflow approves the *bot's* PR, so it must not be that
+bot. They therefore read different secrets, and sharing one breaks whichever
+it does not suit: setting `DEVIN_BRIDGE_TOKEN` to a person's PAT made the
+bridge approve as that person, which then failed on that person's own PRs with
+"Can not approve your own pull request" — and because the failure was fatal,
+every PR after it in that run went unprocessed too.
 
 ### The three version segments
 
