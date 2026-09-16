@@ -97,6 +97,17 @@ def verify(
             "does not change pyproject.toml: a cut is a version bump, "
             f"and this only touches {', '.join(sorted(changed))}"
         )
+    elif "CHANGELOG.md" not in changed:
+        # A cut renames `## [Unreleased]` to the new version, so CHANGELOG.md
+        # always moves. Without this, a metadata-only diff — the three version
+        # fields and nothing else — is approved as a release, which is broader
+        # than what this gate claims to allow. Fragment deletions are NOT
+        # required: a cut whose content came from inline `[Unreleased]`
+        # bullets legitimately deletes none.
+        problems.append(
+            "does not change CHANGELOG.md: a cut always renames [Unreleased] "
+            "to the new version, so a version-only diff is not one"
+        )
 
     # --- changelog.d/: deletions only -------------------------------------
     for path in changed:

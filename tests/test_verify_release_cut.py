@@ -174,3 +174,21 @@ class TestItMustActuallyBeACut:
         head = {k: v for k, v in BASE.items() if k != "changelog.d/a.md"}
         problems = check(BASE, head, ["changelog.d/a.md"])
         assert any("does not change pyproject.toml" in p for p in problems), problems
+
+    def test_a_version_only_diff_is_refused(self):
+        """Bumping the three version fields and nothing else is not a cut: a
+        cut always renames `## [Unreleased]`, so CHANGELOG.md always moves."""
+        head = dict(BASE)
+        head["pyproject.toml"] = CUT_PYPROJECT
+        head["server.json"] = CUT_SERVER
+        head["uv.lock"] = CUT_LOCK
+        problems = check(BASE, head, ["pyproject.toml", "server.json", "uv.lock"])
+        assert any("does not change CHANGELOG.md" in p for p in problems), problems
+
+    def test_a_cut_with_no_fragments_to_delete_is_still_accepted(self):
+        """Fragment deletions are expected but not required — content that
+        came from inline `[Unreleased]` bullets leaves none to delete."""
+        base = {k: v for k, v in BASE.items() if k != "changelog.d/a.md"}
+        head = {k: v for k, v in CUT.items()}
+        problems = check(base, head, ["CHANGELOG.md", "pyproject.toml", "server.json", "uv.lock"])
+        assert problems == [], problems

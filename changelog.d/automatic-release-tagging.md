@@ -38,9 +38,12 @@
   `daily-cut.yml` therefore does not arm auto-merge, which would be a standing
   instruction a later force-push inherits along with the approval. Every
   failure — a review lookup, the verifier, a dismissal — fails the run rather
-  than leaving a live approval on content nothing checked. The gate also requires the diff to BE a bump — an empty or
-  CHANGELOG-only diff used to pass every per-file rule by vacuity, since each
-  rule only fires when that file changed. `docs/RELEASING.md` carries the
+  than leaving a live approval on content nothing checked. The gate also requires the diff to BE a cut: `pyproject.toml` and
+  `CHANGELOG.md` must both move, so neither an empty diff, a CHANGELOG-only
+  one, nor a version-fields-only one passes by vacuity (each per-file rule
+  fires only when that file changed). The identity checks match the
+  documentation rather than approximating it — the author'"'"'s `__typename` must
+  be `Bot`, and the branch must be `release-cut/vX.Y.Z` exactly. `docs/RELEASING.md` carries the
   four-step setup.
 - **Releases are serialized.** `tag-release.yml` had no concurrency group,
   which was harmless while it was dispatch-only but not once it fires on every

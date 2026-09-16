@@ -144,9 +144,23 @@ jobs:
           }
           echo "approving as: $me"
 
-          prs=$(gh pr list --repo "$REPO" --label release-cut --state open \
-                  --json number,isDraft,author,headRefName,headRepository,baseRefName \
-                  --jq '.[] | @json')
+          # GraphQL, not `gh pr list`: the REST/CLI author object carries no
+          # `__typename`, and the type is what proves this came from an app
+          # rather than a person with a similar login. One compact JSON object
+          # per line; `--jq` prints strings raw.
+          owner=${REPO%/*}; name=${REPO#*/}
+          prs=$(gh api graphql --paginate -f owner="$owner" -f name="$name" -f query='
+            query($owner: String!, $name: String!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                pullRequests(states: OPEN, first: 100, after: $endCursor,
+                             labels: ["release-cut"]) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    number isDraft baseRefName headRefName
+                    author { login __typename }
+                    headRepository { name }
+                  } } } }' \
+                  --jq '.data.repository.pullRequests.nodes[] | @json')
           [ -n "$prs" ] || { echo "no open release-cut PR."; exit 0; }
 
           failed=0
@@ -161,14 +175,24 @@ jobs:
             if [ "$(jq -r '.isDraft' <<<"$pr")" = "true" ]; then
               echo "#$n: draft; skip"; continue
             fi
+            # The TYPE, not just the login. A login comparison alone trusts a
+            # name; `__typename` is what actually says this came from an app
+            # rather than a person who happens to be called something similar.
             author=$(jq -r '.author.login' <<<"$pr")
+            author_type=$(jq -r '.author.__typename // ""' <<<"$pr")
+            if [ "$author_type" != "Bot" ]; then
+              echo "#$n: author $author is a ${author_type:-unknown}, not a Bot; skip"; continue
+            fi
             if [ "$author" != "github-actions" ] && [ "$author" != "github-actions[bot]" ]; then
               echo "#$n: author $author is not the cut workflow; skip"; continue
             fi
-            case "$(jq -r '.headRefName' <<<"$pr")" in
-              release-cut/v*) ;;
-              *) echo "#$n: head is not a cut branch; skip"; continue ;;
-            esac
+            # `release-cut/vX.Y.Z` exactly, not any `v`-something. The branch
+            # name is the cut workflow's own construction, so anything else on
+            # a `release-cut/` prefix was made by hand.
+            head_ref=$(jq -r '.headRefName' <<<"$pr")
+            if ! [[ "$head_ref" =~ ^release-cut/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "#$n: head '$head_ref' is not a release-cut/vX.Y.Z branch; skip"; continue
+            fi
             head_repo=$(jq -r '.headRepository.name // ""' <<<"$pr")
             if [ -n "$head_repo" ] && [ "$head_repo" != "${REPO#*/}" ]; then
               echo "#$n: head in another repository; skip"; continue
@@ -270,7 +294,7 @@ jobs:
             # compares against, and it is the only record of what was checked.
             if ! gh api -X POST "repos/$REPO/pulls/$n/reviews" \
                    -f commit_id="$head_sha" -f event=APPROVE \
-                   -f body="Approved automatically at \`$head_sha\`: this is \`daily-cut.yml\`'s own output on a \`release-cut/v*\` branch, and \`scripts/ci/verify_release_cut.py\` confirms its content is a cut — the version moves upward and nothing else differs in pyproject.toml, server.json or uv.lock, with changelog.d/ deletions only. This approval covers that commit; if the branch moves, it is withdrawn." \
+                   -f body="Approved automatically at \`$head_sha\`: this is \`daily-cut.yml\`'s own output on a \`release-cut/v*\` branch, and \`scripts/ci/verify_release_cut.py\` confirms its content is a cut — the version moves upward and nothing else differs in pyproject.toml, server.json or uv.lock, and CHANGELOG.md renames [Unreleased], with changelog.d/ carrying deletions only. This approval covers that commit; if the branch moves, it is withdrawn." \
                    >/dev/null; then
               echo "::error::#$n: could not approve."
               failed=1; continue
