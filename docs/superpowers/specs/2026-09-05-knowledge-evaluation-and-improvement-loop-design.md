@@ -325,17 +325,36 @@ term, `--limit`, `--json`, "not found" hints the next step.
 
 ```
 agnes admin checks list [--kind question|fixture] [--status active]
-agnes admin checks add --question "..." --agent <slug> --expect-metric revenue/mrr
+agnes admin checks add --question "..." --agent <slug|id> --expect-metric revenue/mrr
 agnes admin checks add --fixture access_policy --table orders --as-group sales \
     --expect-rows-where "region = 'EU'" --expect-masked email
 agnes admin checks run [<id>...] [--all] [--kind fixture]
 agnes admin checks batches
 ```
 
+`--agent` takes a slug for the human typing it and stores the `agent_id` the
+schema keys on (above). Since a slug is unique only per owner, an admin's slug
+that matches more than one agent is an error naming the candidates and their
+owners, never a silent pick — the same reason the column is an id.
+
 MCP parity per `app/api/mcp/foundation_tools.py` is a read-only
 `knowledge_check_status` tool — an agent may ask how the suite is doing, never
 run or edit it (an agent that can run the suite that grades it is an obvious
 incentive problem).
+
+`tests/test_documentation_api_triple_surface.py` wants that stated per
+operation rather than as one sentence, so: `GET /knowledge-checks` and
+`GET /knowledge-checks/batches[/{id}]` are the two the `knowledge_check_status`
+tool covers. The remaining four are deliberately REST + CLI only, and the
+reason is the same for each, which is why it is written once here and cited
+four times in the exemption table: **an agent must not be able to edit or
+trigger the suite that grades it.** `POST` and `PATCH` author the standard the
+agent is measured against; `DELETE` removes an inconvenient one; `POST /run`
+spends tokens unattended and would let an agent re-roll a batch until variance
+gave it a pass. None of them is a shape problem (no binary upload, no
+credential provisioning) — the exemption is the incentive, and an exemption
+whose reason is "we do not want an agent doing this" has to name that rather
+than borrow a standing one.
 
 Execution splits by kind, which is the point of the split. A `question` batch
 is one new `agent_response`-adjacent job kind, `knowledge_check_run`, on
@@ -391,11 +410,49 @@ replay of the originating scenario, and the regression verdict, together. A
 proposal whose batch regresses is shown as such and defaults to rejected.
 
 The originating scenario is replayed as a **candidate check** — the exact
-question that produced the complaint, scored against the fix. On approve it is
-promoted into the golden set with `origin='from_feedback'`. This is the
-ratchet: every resolved complaint permanently becomes a thing that can never
-silently break again, and the suite grows out of real failures rather than out
-of someone's imagination of what might fail.
+question that produced the complaint. On approve it is promoted into the
+golden set with `origin='from_feedback'`. This is the ratchet: every resolved
+complaint permanently becomes a thing that can never silently break again, and
+the suite grows out of real failures rather than out of someone's imagination
+of what might fail.
+
+**What that replay can and cannot establish, pre-landing.** An earlier draft
+said the candidate check is "scored against the fix". It cannot be, for a
+`question` check: the ordinary agent runtime resolves knowledge from the LIVE
+repositories, and nothing scopes a turn to a proposed revision, so a batch run
+before the proposal lands measures the unchanged baseline and would attribute
+that verdict to the fix. Naming a proposal's owner, or holding it out of the
+queue, does not change which knowledge the turn reads.
+
+So the gate is split by check kind, and it is a real split rather than a
+caveat:
+
+- **`fixture` checks evaluate the proposed revision directly.** A fixture has
+  no agent turn — it executes the knowledge layer against a frozen input — so
+  it can be pointed at a specific stored revision instead of at live state.
+  Every proposal domain already HAS a non-live state to point at: a store
+  entity lands `visibility_status='pending'` with the live version still
+  served, a semantic model lands `submitted_for_review`, a memory item sits in
+  the review queue. The order therefore inverts from the earlier draft: the
+  proposal is **stored in its domain's non-live state first**, `input_ref`
+  names that revision, and the batch evaluates it there. This is the
+  regression evidence the gate actually has.
+- **`question` checks are replayed against the baseline, and reported as
+  exactly that.** The replay's job pre-landing is to establish that the
+  reported failure is real and reproducible under a pinned identity — worth
+  having, and not the same claim as "the proposal fixes it". The admin's queue
+  entry says which of the two it is showing; a proposal whose only available
+  evidence is a `question` check gets the adversary's verdict and a reproduced
+  failure, never a regression verdict it did not earn.
+
+A scoped-knowledge overlay that would let a `question` check run against a
+candidate revision is a genuine design question — it has to narrow retrieval,
+the semantic projection and the memory bundle together, per turn, without
+widening what the tested identity may reach — and it belongs in its own change
+rather than being assumed here. Until it exists, the post-landing replay
+(which does see the change, because the change has landed) is where a
+`question` check's regression verdict comes from, and the human-admin path
+above already works that way by design.
 
 **Prerequisite, and it is a schema change this spec owes W2.**
 `semantic_feedback` today stores the question, the SQL, `metric_id`,
@@ -416,7 +473,10 @@ and the UI says which it is.
 Config: one switch in `app/switches.py`, `knowledge_evaluation.enabled`,
 `kind="bool"`, effect `live`, default **off** in v1. It gates the routes, the
 job kind and the seeded schedules. A feature that spends tokens unattended
-needs an off switch; this is the only one it gets.
+needs an off switch; this is the only one it gets. Registering it means the
+row in `docs/feature-flags.md` too — that doc is the canonical registry every
+flag is listed in (#1022), and a flag that exists only in code is the
+heterogeneity it was written to end.
 
 ---
 
@@ -554,17 +614,37 @@ already exist for exactly this purpose:
 - MCP / marketplace → `POST /api/studio/suggestions`
   (`app/api/authoring_suggestions.py`) — already an admin-moderated queue that
   re-validates the payload through each domain's own request models on approve
-- skills / agents → `POST /api/store/entities/from-markdown`, **not** the
+- marketplace skills / agents → the store submission pipeline, **not** the
   suggestions queue. `app/web/studio.py` marks both domains `submit_directly=True`
   and `submit_suggestion` refuses such a domain outright (`400
   domain_submits_directly`), so routing a reasoning-gap proposal there would
-  produce a 400 and no queue entry at all. The store submission path is the
-  review pipeline that owns these two: an entity lands `visibility_status=
-  'pending'`, pays the same LLM guardrail review and naming/versioning rules
-  every human submission does, and is blocked from publishing while pending —
-  which is the property the editor needs. Extending the suggestions queue with
-  replay handlers for `skill`/`agent` would be a second moderation queue for
-  the same objects, and the wrong one to build
+  produce a 400 and no queue entry at all. The store path is the review
+  pipeline that owns these two: an entity lands `visibility_status='pending'`,
+  pays the same LLM guardrail review and naming/versioning rules every human
+  submission does, and is blocked from publishing while pending — which is the
+  property the editor needs. **Create and update are different endpoints and
+  the editor needs both:** `POST /api/store/entities/from-markdown` creates,
+  while revising an EXISTING skill or agent goes through
+  `PUT /api/store/entities/{id}/from-markdown` (`update_entity_from_markdown`),
+  which synthesizes the document and delegates so versioning, guardrails and
+  the block-while-pending rule apply identically. A reasoning gap in an
+  existing procedure is the normal case rather than the edge — the
+  diagnostician's own definition of `reasoning_gap` is a procedure that did
+  not use facts it had — so an editor that knew only the create path could not
+  queue the common fix at all. Extending the suggestions queue with replay
+  handlers for `skill`/`agent` would be a second moderation queue for the same
+  objects, and the wrong one to build
+- **runtime agent-profile `instructions` have no moderated path today, and W3
+  owes one before claiming otherwise.** A named agent profile is not a store
+  entity: `PUT /api/v1/agents/{agent_id}` (`agents_admin.update_agent`) is an
+  owner-direct write gated `require_owner=True`, with no pending state and no
+  review step. So "the editor writes nothing directly" does not hold for this
+  domain by reusing what exists. Either the loop's profile proposals go through
+  a queue built for them — the smallest honest version being a
+  proposed-revision row the owner approves, mirroring the memory queue — or the
+  loop does not propose profile edits and says so. What it must not do is route
+  them through the owner-direct PUT, which would make an agent the writer of
+  its own instructions
 - semantic models → `POST /api/semantic-models/apply` as a non-admin identity
   → `submitted_for_review`
 - memory items → the existing corporate-memory review queue
@@ -670,9 +750,21 @@ override:
 - **Only the check-runner dispatch path may set it.** It is server-set from the
   batch's own runner identity; a request that arrives carrying one is refused,
   not honoured.
-- **The tested agent's own usage still shows the tokens** — `by_caller` already
-  records who ran it (C2.4), so a batch does not go invisible in the agent's
-  usage view. What moves is which budget it can *exhaust*.
+- **The tested agent's own usage still shows the tokens**, and this is what
+  decides HOW the field is added. `by_caller` does not preserve it:
+  `GET /api/v1/agents/{slug}/usage` selects rows by the agent's own id
+  (`usage_breakdown_for_month(agent["id"], …)`) and `by_caller` only
+  subdivides rows already selected that way, so moving ledger attribution to
+  the runner would drop the batch out of the tested agent's usage view
+  entirely. So attribution does NOT move: `llm_usage.agent_id` stays the
+  TESTED agent, and the billing principal is a second, distinct dimension that
+  only the budget aggregation reads. Concretely — the budget gate and its cache
+  key (`budget_cache_key`, `cached_month_total`) sum over the billing
+  dimension; every display and telemetry read keeps summing over `agent_id`;
+  and a row with no billing principal bills to `agent_id`, so nothing outside
+  the check-runner path changes meaning. W1 owes the column, the gate change
+  and the cache-key change together — changing one without the others is how a
+  budget silently stops being enforced.
 
 If that field is judged too much for W1, the fallback is the honest version of
 the alternative rather than a silent one: charge the agent under test, refuse
