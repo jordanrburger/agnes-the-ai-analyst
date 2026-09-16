@@ -62,6 +62,35 @@ def test_approved_items_roll_up_into_one_file():
     assert "Prefix staging tables with stg_." in files["km_approved.md"]
 
 
+@pytest.mark.parametrize("tier", ["required", "approved"])
+def test_a_note_with_no_body_does_not_take_the_whole_bundle_down(tier):
+    """`knowledge_items.content` is nullable — only `title` is NOT NULL — and
+    `item.get("content", "")` does not defend against that: the default applies
+    to a MISSING key, not to a key holding None. One such row made the renderer
+    raise, and every caller answers a raise by dropping the bundle, so a single
+    contentless note silently cost a chat session every rule it had and failed
+    `agnes pull`'s memory-bundle stage. (Devin Review on this PR.)"""
+    item = {"id": "ki_empty", "title": "Has no body", "content": None}
+    args = ([item], []) if tier == "required" else ([], [item])
+
+    files = render_rule_files(*args, writer=WRITER_SANDBOX)
+
+    assert files, "a contentless note must not take the other notes with it"
+    text = next(iter(files.values()))
+    assert "Has no body" in text, "the heading still names the note"
+
+
+def test_a_contentless_note_does_not_hide_the_notes_beside_it():
+    files = render_rule_files(
+        [{"id": "ki_empty", "title": "No body", "content": None}, REQUIRED],
+        [{"id": "ki_e2", "title": "Also none", "content": None}, APPROVED],
+        writer=WRITER_SANDBOX,
+    )
+    assert set(files) == {"km_ki_empty.md", "km_ki_req1.md", "km_approved.md"}
+    assert "Exclude test accounts." in files["km_ki_req1.md"]
+    assert "Prefix staging tables with stg_." in files["km_approved.md"]
+
+
 def test_an_unsafe_item_id_is_skipped_rather_than_sanitized():
     """The id is a filename on one surface and a tar arcname on the other;
     an escaping scheme is a thing to get subtly wrong, so a bad id contributes

@@ -45,3 +45,12 @@
   decision the provenance header is worded around, and passing a `review_by`
   date queues an item for re-review, where the governance docs promise a
   mandatory item "stay[s] distributed until admin acts (no surprise removals)".
+- **A corporate-memory note with no body no longer takes every other rule down
+  with it.** `knowledge_items.content` is nullable (only `title` is NOT NULL),
+  and `item.get("content", "")` does not defend against that — the default
+  applies to a missing key, not to a key holding NULL — so one contentless note
+  made the renderer raise. Every caller answers a raise by dropping the whole
+  bundle, which meant a chat session silently got none of its corporate memory
+  and `agnes pull` reported its memory-bundle stage failed. The note now renders
+  with an empty body under its heading, which is the honest rendering of a note
+  with no text.

@@ -171,6 +171,24 @@ def provenance(items: list, *, writer: str, required: bool = False) -> str:
     return lead + (credit if credited else "") + count + _PROVENANCE_TAIL.format(writer=writer)
 
 
+def _body(item: dict) -> str:
+    """A note's text, verbatim — and never ``None``.
+
+    ``knowledge_items.content`` is nullable (only ``title`` is NOT NULL), and
+    ``item.get("content", "")`` does NOT defend against that: the default
+    applies to a MISSING key, not to a key holding ``None``. One such row made
+    the renderer raise, which the callers answer by dropping the bundle — so a
+    single contentless note silently cost a chat session every corporate-memory
+    rule it had, and failed the CLI's memory-bundle stage. An empty body under
+    its heading is the honest rendering of a note with no text.
+    (Devin Review on #2552.)
+
+    Only the BODY is coerced here; titles, domains and categories go through
+    :func:`one_line`, which already flattens ``None`` to an empty string.
+    """
+    return item.get("content") or ""
+
+
 def render_item(item: dict, *, writer: str) -> str:
     """Render one required knowledge item as its own rule file."""
     lines = [
@@ -186,7 +204,7 @@ def render_item(item: dict, *, writer: str) -> str:
     if credit := attribution(item):
         lines.append(credit)
     lines.append("")
-    lines.append(item.get("content", ""))
+    lines.append(_body(item))
     return "\n".join(lines) + "\n"
 
 
@@ -203,7 +221,7 @@ def render_rollup(items: list, *, writer: str) -> str:
         lines.append(f"## {one_line(item.get('title')) or 'Untitled'}\n")
         if credit := attribution(item):
             lines.append(credit + "\n")
-        lines.append(item.get("content", "") + "\n")
+        lines.append(_body(item) + "\n")
     return "\n".join(lines)
 
 
