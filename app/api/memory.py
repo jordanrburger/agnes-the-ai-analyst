@@ -1850,24 +1850,33 @@ async def get_tree(
 
 _VALID_DISTRIBUTION_MODES = ("mandatory_only", "admin_curated", "hybrid")
 
-#: Lifecycle statuses that take an item OUT of circulation. ``is_required`` is
-#: an independent flag (v49 split the "mandatory" status into status +
-#: boolean), and ``POST /admin/revoke`` moves only the STATUS — so a required
-#: item that an admin revoked kept satisfying every ``is_required=TRUE``
-#: selection below, and `agnes pull` wrote it back into every analyst's
-#: `.claude/rules/` on the next sync. The governance docs promise the
-#: opposite ("Revoked items → automatically removed on next sync"), and once
-#: the chat sandbox materializes the same bundle (#2293) a revoked rule would
-#: be re-delivered on every session spawn. ``pending`` is deliberately NOT
-#: here: an item marked required before review still ships, which is what
-#: "a required item ships whatever its status" has always meant — this only
-#: excludes the three statuses that mean *withdrawn*.
-#: (Devin Review on #2552.)
-WITHDRAWN_STATUSES = frozenset({"revoked", "rejected", "expired"})
+#: Lifecycle statuses that take an item OUT of circulation — an ADMIN DECIDED
+#: to retire it. ``is_required`` is an independent flag (v49 split the
+#: "mandatory" status into status + boolean), and ``POST /admin/revoke`` moves
+#: only the STATUS — so a required item an admin revoked kept satisfying every
+#: ``is_required=TRUE`` selection below, and `agnes pull` wrote it back into
+#: every analyst's `.claude/rules/` on the next sync. The governance docs
+#: promise the opposite ("Revoked items → automatically removed on next
+#: sync"), and once the chat sandbox materializes the same bundle (#2293) a
+#: revoked rule would be re-delivered on every session spawn.
+#:
+#: Two statuses are deliberately NOT here, and for the same reason: neither is
+#: a decision to retire the item.
+#:
+#: - ``pending`` — an item marked required before review still ships, which is
+#:   what "a required item ships whatever its status" has always meant.
+#: - ``expired`` — passing a ``review_by`` date queues the item for
+#:   re-review, it does not retire it. The governance docs are explicit that a
+#:   mandatory item then "stay[s] distributed until admin acts (no surprise
+#:   removals)", and the admin's move from there is re-confirm or reject. A
+#:   rule vanishing from every analyst's workspace because a date passed is
+#:   exactly the surprise removal that rule exists to prevent.
+#:   (Both Devin Review, on #2552.)
+WITHDRAWN_STATUSES = frozenset({"revoked", "rejected"})
 
 
 def item_is_withdrawn(item) -> bool:
-    """Has this item been taken out of circulation?
+    """Has an admin taken this item out of circulation?
 
     The ONE predicate every distribution surface consults — the JSON bundle
     (and through it the chat sandbox), the per-domain markdown `agnes pull`

@@ -39,7 +39,9 @@
   the governance docs' own promise that "revoked items are automatically removed
   on next sync". One predicate (`item_is_withdrawn`) now gates all three
   distribution surfaces — the JSON bundle, the per-domain markdown and the
-  manifest md5 they must agree with — so `revoked`, `rejected` and `expired`
-  items leave. `pending` deliberately still ships: "a required item ships
-  whatever its status" was a reviewed decision the provenance header is worded
-  around, and this narrows it only by the three statuses that mean *withdrawn*.
+  manifest md5 they must agree with — so an item an admin retired (`revoked` or
+  `rejected`) leaves. `pending` and `expired` deliberately still ship: neither
+  is a retirement. "A required item ships whatever its status" was a reviewed
+  decision the provenance header is worded around, and passing a `review_by`
+  date queues an item for re-review, where the governance docs promise a
+  mandatory item "stay[s] distributed until admin acts (no surprise removals)".

@@ -355,8 +355,9 @@ def test_a_revoked_required_item_stops_being_delivered(seeded_app):
     assert "km_ki_dead.md" not in files
 
 
-@pytest.mark.parametrize("status", ["revoked", "rejected", "expired"])
-def test_every_withdrawn_status_stops_delivery(seeded_app, status):
+@pytest.mark.parametrize("status", ["revoked", "rejected"])
+def test_an_admin_retiring_an_item_stops_delivery(seeded_app, status):
+    """Both statuses that mean an admin decided to retire the item."""
     from src.db import get_system_db
     from src.repositories.knowledge import KnowledgeRepository
 
@@ -368,20 +369,30 @@ def test_every_withdrawn_status_stops_delivery(seeded_app, status):
     assert render_memory_rule_files("analyst@test.com") == {}
 
 
-def test_a_required_item_still_ships_while_pending(seeded_app):
-    """`pending` is deliberately not a withdrawn status: "a required item ships
-    whatever its status" is a reviewed decision (#1268) that the provenance
-    header is worded around — this change narrows it only by the three
-    statuses that mean *withdrawn*."""
+@pytest.mark.parametrize("status", ["pending", "expired"])
+def test_a_status_that_is_not_a_retirement_keeps_delivering(seeded_app, status):
+    """Neither status is an admin's decision to retire the item, and the
+    difference matters in opposite directions:
+
+    `pending` — "a required item ships whatever its status" is a reviewed
+    decision (#1268) the provenance header is worded around.
+
+    `expired` — passing a `review_by` date queues the item for re-review. The
+    governance docs are explicit that a mandatory item then "stay[s]
+    distributed until admin acts (no surprise removals)"; a rule vanishing
+    from every analyst's workspace because a date passed is exactly the
+    surprise removal that rule exists to prevent. (Devin Review on this PR,
+    against a first version of the fix that swept `expired` in with the
+    retirements.)"""
     from src.db import get_system_db
     from src.repositories.knowledge import KnowledgeRepository
 
     conn = get_system_db()
-    _seed_required(conn, "ki_pend")
-    KnowledgeRepository(conn).update_status("ki_pend", "pending")
+    _seed_required(conn, "ki_live")
+    KnowledgeRepository(conn).update_status("ki_live", status)
     conn.close()
 
-    assert "km_ki_pend.md" in render_memory_rule_files("analyst@test.com")
+    assert "km_ki_live.md" in render_memory_rule_files("analyst@test.com")
 
 
 def test_an_unknown_user_is_unknown_not_empty(seeded_app):

@@ -549,13 +549,17 @@ personal opt-out, `distribution_mode` and the token budget are applied once.
 The `km_*.md` namespace is server-managed on every surface: each run prunes
 what it did not write, which is how a revoked item leaves.
 
-An item leaves that selection when its lifecycle status becomes `revoked`,
-`rejected` or `expired` (`app.api.memory.item_is_withdrawn`) — the required
-*tier* is the separate `is_required` flag, and revocation moves only the
-status, so without that check a revoked rule was redistributed forever.
-`pending` is not withdrawn: a required item ships whatever its live status is,
-which is why the delivered file states the record ("marked *required*") rather
-than claiming an administrator approved it.
+An item leaves that selection when an admin retires it — status `revoked` or
+`rejected` (`app.api.memory.item_is_withdrawn`). The required *tier* is the
+separate `is_required` flag and revocation moves only the status, so without
+that check a revoked rule was redistributed forever.
+
+`pending` and `expired` deliberately keep shipping, because neither is a
+retirement: a required item ships whatever its live status is (which is why the
+delivered file states the record, "marked *required*", rather than claiming an
+administrator approved it), and passing a `review_by` date queues an item for
+re-review rather than removing it — see *Knowledge Freshness & Expiry* below,
+where a mandatory item stays distributed until an admin acts.
 
 Two boundaries worth stating plainly:
 
