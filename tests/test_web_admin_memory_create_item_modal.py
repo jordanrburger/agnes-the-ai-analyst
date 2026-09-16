@@ -1,6 +1,6 @@
 """/admin/corporate-memory — Create Memory Item modal, duplicate handling.
 
-Devin Review on the PR that taught ``POST /api/memory`` to return an
+The review of the PR that taught ``POST /api/memory`` to return an
 existing item's id on a near-duplicate match (``{"duplicate": true}``)
 flagged that this modal's submit handler never checked for it: it patched
 domain/audience metadata and pushed an approve/mandate governance action
