@@ -702,8 +702,7 @@ def _validate_vertex_region_model_matrix(region: str, model_in_patch: Any) -> No
 
 
 def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Field-level constraints + the env-lock refusal for `extraction.*`
-    (T3: admin-editable producer config).
+    """Field-level constraints + the env-lock refusal for `extraction.*`.
 
     Two independent checks, both BEFORE the deep-merge, mirroring
     `_validate_materialize_section`'s shape:
