@@ -67,27 +67,56 @@ prioritisation signal in the batch that is not someone's opinion.
 **Before filing anything, establish whether it still reproduces on current
 `main`.**
 
+Verify in a tree that IS `main`, not in whatever branch you happen to have
+checked out — `git fetch` alone updates `origin/main` and leaves your working
+tree where it was, so a grep or a local run there tests your branch, and a
+report can be closed against a fix that is not on `main` at all.
+
 ```bash
 git fetch origin main
-git merge-base --is-ancestor <suspected-fix-sha> origin/main && echo "already on main"
+git worktree add --detach /tmp/triage-main origin/main   # a clean tree at main, whatever you have checked out
+cd /tmp/triage-main
+git rev-parse --short HEAD                               # goes into the evidence: "checked against main @ <sha>"
+git merge-base --is-ancestor <suspected-fix-sha> HEAD && echo "already on main"
 grep -rn "<the function the fix touched>" app/ src/
+# when the batch is done: git worktree remove /tmp/triage-main
 ```
 
-Then, for anything UI-shaped, run it: `.claude/skills/local-chat-ui/SKILL.md`
-brings the server up without real auth or LLM credentials. A live run finds
-what a code read misses, in both directions — it catches fixes you would have
-missed, and it catches "fixed" code that does not actually work.
+Then, for anything UI-shaped, run it from that worktree:
+`.claude/skills/local-chat-ui/SKILL.md` brings the server up without real
+auth or LLM credentials. A live run finds what a code read misses, in both
+directions — it catches fixes you would have missed, and it catches "fixed"
+code that does not actually work.
 
-**If it does not reproduce**: find the commit, comment on the report with the
-evidence — PR, SHA, how you checked — and close it. *That is a complete
-outcome, not a failure to deliver.* The repo's issue-economy rule wants exactly
-this. Do not invent a fix for a problem that is already gone.
+Know what that harness can and cannot show you. It signs every request in as
+one admin user and has no working turn engine (the stub engine speaks the SSE
+contract, it does not answer questions). So it verifies **page rendering and
+request handling as an admin** — nothing else:
 
-**If it does reproduce**: file it, and say in the body what you verified, so
-the next person does not redo it.
+| The report is about… | Verify it with… |
+|---|---|
+| a page, a form, a 4xx/5xx, a rendering defect | the local harness |
+| what a non-admin sees or is refused | view-as at `/admin/access?user=<id>`, or a second user with that role, on a real instance |
+| an answer's content, a tool call, a model's behavior | an instance with real LLM credentials — the stub cannot reproduce it |
+| Slack, Telegram, CLI, MCP, a scheduled job | that surface's own test harness or a real instance; the web harness never exercises them |
+
+Write down which path you used. "Verified locally" without the path is the
+kind of evidence that closed reports wrongly on 15 Sep.
+
+**If it does not reproduce on `main`**: find the commit, comment on the report
+with the evidence — PR, SHA, how you checked — and do **not** open a GitHub
+issue. *That is a complete outcome, not a failure to deliver.* The repo's
+issue-economy rule wants exactly this. Do not invent a fix for a problem that
+is already gone. What the report still needs is a **Linear** record in the
+`Deploy` lane (the fix exists, the client does not have it yet) — see Step 5
+— because Step 6 is still owed: the fix has to reach the reporter, and they
+have to be told.
+
+**If it does reproduce**: file the GitHub issue, and say in the body what you
+verified, so the next person does not redo it.
 
 Never open a second issue for a problem that already has one. Add the client
-label to the existing issue instead.
+and the batch label to the existing issue instead (Step 5).
 
 ---
 
@@ -118,10 +147,17 @@ yet" gets a decider and a date, never an assignee who will "look into it".
 **Everything a client says lands in Linear. Nothing else does.**
 
 1. **A client reports something → a Linear issue.** Always, whatever it turns
-   out to be — a defect, a setting, a definition, a misunderstanding.
-2. **If it needs code, spawn a GitHub issue from it and link the two.** The
-   Linear ID goes in the GitHub issue, the GitHub link goes in the Linear
-   issue. That is where the work happens — the branch, the PR, the agent.
+   out to be — a defect, a setting, a definition, a misunderstanding. This
+   does **not** contradict Step 3: the Linear issue is the client-side record,
+   and it is what carries the loop-closing in Step 6. A report that no longer
+   reproduces on `main` still gets one — in the `Deploy` lane (fixed, not yet
+   shipped to them), or `Enablement` (it always worked) — it just never gets a
+   GitHub issue.
+2. **If it needs code — it still reproduces on `main` — spawn a GitHub issue
+   from it and link the two.** The Linear ID goes in the GitHub issue, the
+   GitHub link goes in the Linear issue. That is where the work happens — the
+   branch, the PR, the agent. Nothing already fixed on `main` gets a GitHub
+   issue; that is the ticket Step 3 exists to prevent.
 3. **Engineering work nobody outside asked for never enters Linear.** An
    internal bug, a refactor, cleanup you found in passing: GitHub only.
 
@@ -141,6 +177,12 @@ Write the Linear issue with:
 - `Client: <name>` — one per client that hit it. Several allowed; that is what
   keeps one problem as one issue.
 - `Lane: <kind>` — single-select, per the table above.
+- the **batch label** — one label per sweep, named for the channel and the
+  month (`feedback-sep26`, following the existing `feedback-jun26`), on every
+  issue the sweep produced or touched. It is how the batch is found again as
+  a whole: "what came out of the September sweep, and how much of it reached
+  them" is a filter on that label, not a memory. An existing issue you
+  attached a new client to gets the new batch's label as well.
 - The repro, what you verified and how, and the failing path with file and
   line. Say what you deliberately left out.
 - GitHub references as **full links**, never a bare `#1234`. Linear resolves a
@@ -190,7 +232,10 @@ A batch is well triaged when:
 
 - every item names the build it was observed on;
 - duplicates are collapsed and carry a count of who hit them;
-- items that no longer reproduce are **closed with evidence**, not filed;
+- items that no longer reproduce are **closed with evidence** (which `main`
+  SHA, which path), not filed as GitHub issues — they sit in Linear's `Deploy`
+  lane until they ship;
+- every issue the sweep produced carries the batch label;
 - every `Fix` issue has a linked GitHub issue, and its PR carries the Linear ID;
 - nothing a client never mentioned is sitting on the client board;
 - every open item has a lane, and the lane names someone who can actually
@@ -204,7 +249,8 @@ A batch is well triaged when:
 | file 10 issues from one channel sweep | you have not checked `main` yet |
 | write "seems to still be broken" | run it, then write what you saw |
 | open a PR with no Linear ID in the branch or body | it will never link back — 0 of the last 50 PRs did |
-| open a second issue for a known problem | add a client label to the first |
+| open a second issue for a known problem | add the client and this batch's label to the first |
+| write "verified locally" | name the path — the local harness is one admin with no turn engine |
 | put an internal bug on the client board | nobody outside asked for it — GitHub only |
 | report a count you did not recount | the count drifts upward every time |
 | call something delivered because it merged | those are different things — that is the whole point |
