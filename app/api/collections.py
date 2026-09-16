@@ -64,7 +64,7 @@ from app.auth.access import (
 from app.auth.dependencies import get_current_user
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
-from src.collection_sources import collection_source, collection_sources
+from src.collection_sources import collection_source, collection_sources, connections_for_collection
 from src.corpus_allowlist import classify
 from src.file_storage import delete_corpus_file, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
@@ -74,7 +74,6 @@ from src.repositories import (
     corpus_file_sources_repo,
     corpus_files_repo,
     file_corpora_repo,
-    source_connections_repo,
     table_registry_repo,
 )
 from src.sql_ident import quote_ident
@@ -1567,12 +1566,16 @@ def source_managing_connection(collection_id: str) -> dict | None:
     gets the protection with no schema change, and a collection orphaned by
     unticking its scope reverts to an ordinary editable collection, which is
     what makes the 409's "unselect the scope first" hint honest.
+
+    The scan itself lives in ``src/collection_sources.py`` — the SAME
+    interpreter that labels a collection's ``source`` on every read surface,
+    so a scope shape one tolerates the other tolerates too, and the
+    connection named in this 409 is the one the label names first. Several
+    connections may feed one collection (a site split's siblings); the
+    first in repository order is the one reported here.
     """
-    for row in source_connections_repo().list():
-        for scope in (row.get("config") or {}).get("scopes") or []:
-            if scope.get("collection_id") == collection_id:
-                return row
-    return None
+    feeding = connections_for_collection(collection_id)
+    return feeding[0] if feeding else None
 
 
 def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> None:

@@ -185,6 +185,7 @@ from pydantic import BaseModel, Field
 from app.auth.access import require_admin, require_facts_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
+from src.collection_sources import SPLIT_PART_NAME_RE
 from src.audit_helpers import log_safe
 from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind, aggregate_acl_snapshot, zone_rows
 from connectors.sharepoint.graph_client import (
@@ -3413,7 +3414,7 @@ async def apply_split(
         shared_collection_id = shared_collection_ref["id"]
         if shared_collection_id is None:
             shared_collection_id = _create_named_collection(
-                name=shared_collection_ref["name"], created_by=user.get("id")
+                name=shared_collection_ref["name"], created_by=user.get("id"), connection_name=row.get("name")
             )
             minted = file_corpora_repo().get(shared_collection_id)
             if minted is not None:
@@ -3536,7 +3537,7 @@ async def apply_split(
 #: `all_split_siblings` uses to find a target's siblings. A manually split
 #: site whose connections were never named this way needs the explicit
 #: `sibling_ids` form instead (see `SplitMergeBody`'s own docstring).
-_PART_NAME_RE = re.compile(r"^(?P<base>.+) — part \d+/\d+$")
+_PART_NAME_RE = SPLIT_PART_NAME_RE
 
 
 def _split_base_name(name: str) -> str:

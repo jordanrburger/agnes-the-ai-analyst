@@ -3,25 +3,42 @@
 A collection fed by a file connector (SharePoint today) is referenced from
 that connection's ``source_connections.config.scopes[].collection_id``.
 That reverse pointer is the ONLY record of the relationship — the
-``file_corpora`` row itself carries no source column, on purpose (see
-``app/api/collections.py::source_managing_connection``: a collection
-orphaned by unticking its scope must revert to an ordinary collection with
-no schema step, and any future file connector that writes
-``scopes[].collection_id`` joins for free).
+``file_corpora`` row itself carries no source column, on purpose: a
+collection orphaned by unticking its scope must revert to an ordinary
+collection with no schema step, and any future file connector that writes
+``scopes[].collection_id`` joins for free.
 
-This module turns that pointer into a small, stable **source descriptor**
-every read surface shows the same way — the REST projection, the MCP
-``collections_list`` / ``collection_get`` results, ``agnes collections``, the
-Library page and the agent's Workspace Prompt::
+This module is the ONE interpreter of that pointer. Two readers share it:
+
+- :func:`connections_for_collection` — "which connection(s) feed this
+  collection" — is what ``app/api/collections.py::source_managing_connection``
+  answers the 409 ``collection_source_managed`` write protection from, so a
+  scope shape this module tolerates (or refuses) is tolerated (or refused)
+  identically for the label and for the write guard.
+- :func:`collection_sources_from_connections` turns the same index into a
+  small, stable **source descriptor** every read surface shows the same
+  way — the REST projection, the MCP ``collections_list`` /
+  ``collection_get`` results, ``agnes collections``, the Library page and
+  the agent's Workspace Prompt::
 
     {
         "type": "sharepoint",                # source_connections.source_type
         "type_label": "SharePoint",          # the name a person uses
-        "connection_id": "conn-1",
+        "connection_id": "conn-1",           # the FIRST feeding connection
         "connection_name": "Corp SharePoint",
-        "paths": ["Shared Documents/00_Customers"],   # scope display paths
+        "connections": [{"id": "conn-1", "name": "Corp SharePoint"}],
+        "paths": ["Shared Documents/00_Customers"],   # scope display paths, all connections
         "label": "SharePoint · Corp SharePoint · Shared Documents/00_Customers",
     }
+
+Several connections may legitimately feed ONE collection: a site split
+(``app/api/admin_sharepoint.py::apply_split``) routes the folders of every
+``"<name> — part i/n"`` sibling into one shared collection. The descriptor
+therefore aggregates paths across every feeding connection and names the
+family once (``"Corp (2 parts)"``); only connections that are NOT one
+split family sharing a collection are logged as a configuration clash —
+still aggregated, because the label must stay honest about where files
+come from, but flagged.
 
 Why it exists (TEAG-21): a chat agent asked for a document "in SharePoint"
 looked for a mount, a connector CLI and a Microsoft 365 MCP server, found
@@ -34,6 +51,7 @@ tool results or prompt tied the two together. This descriptor is that tie.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -49,6 +67,13 @@ SOURCE_TYPE_LABELS: dict[str, str] = {
     "confluence": "Confluence",
 }
 
+#: The name a site split gives each sibling connection —
+#: ``"<source name> — part i/n"`` (``app/api/admin_sharepoint.py::apply_split``,
+#: which imports THIS pattern as its own ``_PART_NAME_RE`` so the two never
+#: drift). Parsed backwards: the base is everything before the last
+#: ``" — part i/n"``.
+SPLIT_PART_NAME_RE = re.compile(r"^(?P<base>.+) — part \d+/\d+$")
+
 _LABEL_SEP = " · "
 
 
@@ -59,44 +84,22 @@ def source_type_label(source_type: str | None) -> str:
     return SOURCE_TYPE_LABELS.get(raw, raw.replace("_", " ").replace("-", " ").title())
 
 
-def _describe(connection: dict[str, Any], paths: Iterable[str]) -> dict[str, Any]:
-    source_type = (connection.get("source_type") or "").strip()
-    type_label = source_type_label(source_type)
-    connection_name = (connection.get("name") or connection.get("id") or "").strip()
-    clean_paths = sorted({(p or "").strip().strip("/") for p in paths if (p or "").strip().strip("/")})
-    parts = [type_label]
-    if connection_name:
-        parts.append(connection_name)
-    if clean_paths:
-        # One path reads as the folder; several read as a list — the label
-        # is a one-liner for a card, a table cell and a prompt bullet, so it
-        # names at most two and counts the rest.
-        shown = clean_paths[:2]
-        more = len(clean_paths) - len(shown)
-        parts.append(", ".join(shown) + (f" (+{more} more)" if more else ""))
-    return {
-        "type": source_type or None,
-        "type_label": type_label,
-        "connection_id": connection.get("id"),
-        "connection_name": connection_name or None,
-        "paths": clean_paths,
-        "label": _LABEL_SEP.join(parts),
-    }
+# ---------------------------------------------------------------------------
+# The one scan
+# ---------------------------------------------------------------------------
 
 
-def collection_sources_from_connections(connections: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """``collection_id -> source descriptor`` for every collection some
-    connection's scope references. Pure: takes the connection rows, so a
-    caller that already holds them (or a test) never touches a repository.
+def scope_index(connections: Iterable[Any]) -> dict[str, list[tuple[dict[str, Any], dict[str, Any]]]]:
+    """``collection_id -> [(connection, scope), ...]`` for every scope that
+    names a collection, in the connections' iteration order. Pure — takes
+    the rows, touches no repository.
 
-    Two scopes of one connection pointing at one collection (bulk-add routes
-    many folders into one shared collection) merge into one descriptor with
-    every path. Two DIFFERENT connections claiming one collection is a
-    configuration error nobody enforces against; the first in iteration
-    order wins and the clash is logged rather than raised — this runs on
-    read paths that must never fail because of it.
+    Tolerance is defined HERE and nowhere else: a non-dict row, a ``config``
+    that is not a dict, a non-dict scope or a scope with no ``collection_id``
+    is skipped. Both readers of the pointer (the write guard and the source
+    label) inherit exactly this behaviour.
     """
-    grouped: dict[str, tuple[dict[str, Any], list[str]]] = {}
+    index: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
     for connection in connections:
         if not isinstance(connection, dict):
             continue
@@ -108,36 +111,161 @@ def collection_sources_from_connections(connections: Iterable[dict[str, Any]]) -
             collection_id = scope.get("collection_id")
             if not collection_id:
                 continue
-            held = grouped.get(collection_id)
-            if held is None:
-                grouped[collection_id] = (connection, [scope.get("display_path") or ""])
-            elif held[0] is connection:
-                held[1].append(scope.get("display_path") or "")
-            else:
-                logger.warning(
-                    "collection %s is referenced by two source connections (%s, %s); keeping the first",
-                    collection_id,
-                    held[0].get("id"),
-                    connection.get("id"),
-                )
-    return {cid: _describe(conn, paths) for cid, (conn, paths) in grouped.items()}
+            index.setdefault(collection_id, []).append((connection, scope))
+    return index
 
 
-def collection_sources() -> dict[str, dict[str, Any]]:
-    """Every sourced collection on this instance, one repository read.
+def _read_connections() -> list[dict[str, Any]]:
+    """Every source connection, or ``[]`` when the table cannot be read.
 
-    Fails EMPTY, never loud: this is consulted while rendering a list, a
-    detail page or the Workspace Prompt, none of which may break because the
-    connections table is missing on a half-migrated instance.
+    Fails EMPTY, never loud: consulted while rendering a list, a detail
+    page, the Workspace Prompt or answering a write, none of which may
+    break because the connections table is missing on a half-migrated
+    instance.
     """
     from src.repositories import source_connections_repo
 
     try:
-        rows = source_connections_repo().list()
+        return list(source_connections_repo().list())
     except Exception:
         logger.exception("collection_sources: could not read source connections")
-        return {}
-    return collection_sources_from_connections(rows)
+        return []
+
+
+def connections_for_collection(collection_id: str, connections: Iterable[Any] | None = None) -> list[dict[str, Any]]:
+    """The distinct connections whose scopes feed ``collection_id``, in the
+    connections' order (the repository lists by name) — ``[]`` for an
+    ordinary collection. The FIRST entry is what
+    ``source_managing_connection`` reports as the managing connection.
+
+    ``connections`` lets a caller that already holds the rows (or a test)
+    skip the repository read.
+    """
+    if not collection_id:
+        return []
+    rows = _read_connections() if connections is None else connections
+    seen: set[Any] = set()
+    out: list[dict[str, Any]] = []
+    for connection, _scope in scope_index(rows).get(collection_id, []):
+        key = connection.get("id") or id(connection)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(connection)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The descriptor
+# ---------------------------------------------------------------------------
+
+
+def _split_family_key(connection: dict[str, Any]) -> Any:
+    """What makes two connections siblings of ONE site split: the parent
+    id every part records in ``config.split.parent_connection_id`` (the
+    parent itself has none and stands under its own id) — the same key
+    ``app/api/admin_sharepoint.py::_split_family_connection_ids`` uses."""
+    config = connection.get("config") or {}
+    split = config.get("split") if isinstance(config, dict) else None
+    parent = (split or {}).get("parent_connection_id") if isinstance(split, dict) else None
+    return parent or connection.get("id")
+
+
+def _connection_display(names: list[str]) -> str:
+    """One connection reads as its name. Every sibling of one split shares a
+    base (``"Corp — part 1/2"``, ``"Corp — part 2/2"``) and reads as
+    ``"Corp (2 parts)"``. Anything else names two and counts the rest — the
+    label is a one-liner for a card, a table cell and a prompt bullet."""
+    if not names:
+        return ""
+    if len(names) == 1:
+        return names[0]
+    bases = {(m.group("base") if (m := SPLIT_PART_NAME_RE.match(n)) else None) for n in names}
+    if len(bases) == 1 and None not in bases:
+        return f"{next(iter(bases))} ({len(names)} parts)"
+    shown = names[:2]
+    more = len(names) - len(shown)
+    return ", ".join(shown) + (f" (+{more} more)" if more else "")
+
+
+def _describe(collection_id: str, members: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any]:
+    connections: list[dict[str, Any]] = []
+    seen: set[Any] = set()
+    paths: set[str] = set()
+    for connection, scope in members:
+        key = connection.get("id") or id(connection)
+        if key not in seen:
+            seen.add(key)
+            connections.append(connection)
+        path = (scope.get("display_path") or "").strip().strip("/")
+        if path:
+            paths.add(path)
+
+    first = connections[0]
+    source_type = (first.get("source_type") or "").strip()
+    if len(connections) > 1:
+        families = {_split_family_key(c) for c in connections}
+        if len(families) > 1:
+            # Aggregated all the same — the label must say where files
+            # really come from — but this is not a shape anything writes on
+            # purpose, so it is worth an operator's attention.
+            logger.warning(
+                "collection %s is fed by %d source connections that are not one split family (%s)",
+                collection_id,
+                len(connections),
+                ", ".join(str(c.get("id")) for c in connections),
+            )
+        types = {(c.get("source_type") or "").strip() for c in connections}
+        if len(types) > 1:
+            logger.warning(
+                "collection %s is fed by connections of different types %s; labelling it as %r",
+                collection_id,
+                sorted(types),
+                source_type,
+            )
+
+    names = [(c.get("name") or c.get("id") or "").strip() for c in connections]
+    names = [n for n in names if n]
+    type_label = source_type_label(source_type)
+    clean_paths = sorted(paths)
+    parts = [type_label]
+    display = _connection_display(names)
+    if display:
+        parts.append(display)
+    if clean_paths:
+        shown = clean_paths[:2]
+        more = len(clean_paths) - len(shown)
+        parts.append(", ".join(shown) + (f" (+{more} more)" if more else ""))
+    return {
+        "type": source_type or None,
+        "type_label": type_label,
+        "connection_id": first.get("id"),
+        "connection_name": names[0] if names else None,
+        "connections": [{"id": c.get("id"), "name": c.get("name") or c.get("id")} for c in connections],
+        "paths": clean_paths,
+        "label": _LABEL_SEP.join(parts),
+    }
+
+
+def collection_sources_from_connections(connections: Iterable[Any]) -> dict[str, dict[str, Any]]:
+    """``collection_id -> source descriptor`` for every collection some
+    connection's scope references. Pure: takes the connection rows, so a
+    caller that already holds them (or a test) never touches a repository.
+
+    Every connection feeding a collection contributes its paths and its
+    name (see the module docstring on split siblings); the FIRST one in
+    iteration order supplies ``type`` / ``connection_id`` /
+    ``connection_name``, which is also the connection the write guard
+    reports. Runs on read paths that must never fail because of an odd
+    configuration: clashes are logged, never raised.
+    """
+    return {cid: _describe(cid, members) for cid, members in scope_index(connections).items()}
+
+
+def collection_sources() -> dict[str, dict[str, Any]]:
+    """Every sourced collection on this instance, one repository read;
+    ``{}`` when the connections table cannot be read."""
+    return collection_sources_from_connections(_read_connections())
 
 
 def collection_source(collection_id: str) -> dict[str, Any] | None:
