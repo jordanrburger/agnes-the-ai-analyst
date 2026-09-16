@@ -25,18 +25,171 @@ from __future__ import annotations
 
 import json
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG = REPO_ROOT / "clients" / "shared" / "vocabulary.json"
 
 _VAR_RE = re.compile(r"\{([a-z_]+)\}")
+
+
+# ── A minimal stdlib-only HTML tree + CSS-subset selector engine ──────────
+#
+# The repo has no HTML-parsing library as a DECLARED dependency (bs4/lxml are
+# present in this venv only transitively, via the optional `extraction`
+# extra's `markitdown[all]` — not installed by the documented `uv pip install
+# ".[dev,server]"` setup). Rather than depend on that accident, parse with
+# `html.parser` (stdlib) and implement just enough of CSS selectors to cover
+# what the catalog actually uses: `#id`, `.class`, `tag`, attribute matches
+# (`[attr='value']` / `[attr="value"]` / `[attr=value]`), compounds of those
+# (`tag.class`, `tag[attr='v']`), and the descendant combinator (space).
+
+_VOID_TAGS = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
+
+
+class _Node:
+    __slots__ = ("attrs", "children", "parent", "tag")
+
+    def __init__(self, tag: str, attrs: dict[str, str], parent: _Node | None):
+        self.tag = tag
+        self.attrs = attrs
+        self.parent = parent
+        self.children: list[_Node | str] = []
+
+    def get_text(self) -> str:
+        out = []
+        for child in self.children:
+            out.append(child if isinstance(child, str) else child.get_text())
+        return "".join(out)
+
+    def iter_elements(self):
+        yield self
+        for child in self.children:
+            if isinstance(child, _Node):
+                yield from child.iter_elements()
+
+
+class _TreeBuilder(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = _Node("[document]", {}, None)
+        self._stack = [self.root]
+
+    def handle_starttag(self, tag, attrs_list):
+        attrs = {k: (v if v is not None else "") for k, v in attrs_list}
+        node = _Node(tag, attrs, self._stack[-1])
+        self._stack[-1].children.append(node)
+        if tag not in _VOID_TAGS:
+            self._stack.append(node)
+
+    def handle_startendtag(self, tag, attrs_list):
+        attrs = {k: (v if v is not None else "") for k, v in attrs_list}
+        node = _Node(tag, attrs, self._stack[-1])
+        self._stack[-1].children.append(node)
+
+    def handle_endtag(self, tag):
+        # Tolerate mismatched/unclosed tags (real HTML, not XML): pop back to
+        # the nearest matching open tag if one exists, else ignore.
+        for i in range(len(self._stack) - 1, 0, -1):
+            if self._stack[i].tag == tag:
+                del self._stack[i:]
+                return
+
+    def handle_data(self, data):
+        self._stack[-1].children.append(data)
+
+
+def _parse_html(html: str) -> _Node:
+    builder = _TreeBuilder()
+    builder.feed(html)
+    return builder.root
+
+
+_ATTR_RE = re.compile(r"\[([a-zA-Z_:-]+)(?:=(\"[^\"]*\"|'[^']*'|[^\]]*))?\]")
+_ID_RE = re.compile(r"#([a-zA-Z0-9_-]+)")
+_CLASS_RE = re.compile(r"\.([a-zA-Z0-9_-]+)")
+
+
+def _parse_compound(compound: str):
+    """One non-whitespace selector segment -> a predicate over `_Node`."""
+    rest = compound
+    tag = None
+    m = re.match(r"^[a-zA-Z][a-zA-Z0-9]*", rest)
+    if m:
+        tag = m.group(0)
+        rest = rest[m.end() :]
+    attrs = []
+    for name, value in _ATTR_RE.findall(rest):
+        if value == "":
+            attrs.append((name, None))
+        else:
+            attrs.append((name, value.strip("\"'")))
+    # Scan `#id`/`.class` only OUTSIDE `[...]` — an attribute value can
+    # itself contain `#` or `.` (e.g. `a[href='/how-it-works#connect']`),
+    # which must not be mistaken for an id/class token.
+    rest_sans_attrs = _ATTR_RE.sub("", rest)
+    ids = _ID_RE.findall(rest_sans_attrs)
+    classes = _CLASS_RE.findall(rest_sans_attrs)
+
+    def predicate(node: _Node) -> bool:
+        if tag and node.tag != tag:
+            return False
+        if ids and node.attrs.get("id") not in ids:
+            return False
+        if classes:
+            node_classes = set(node.attrs.get("class", "").split())
+            if not set(classes).issubset(node_classes):
+                return False
+        for name, value in attrs:
+            if name not in node.attrs:
+                return False
+            if value is not None and node.attrs[name] != value:
+                return False
+        return True
+
+    return predicate
+
+
+def _select(root: _Node, selector: str) -> list[_Node]:
+    compounds = [_parse_compound(c) for c in selector.split()]
+    if not compounds:
+        return []
+    last = compounds[-1]
+    ancestors_needed = compounds[:-1]
+    matches = []
+    for node in root.iter_elements():
+        if node is root or not last(node):
+            continue
+        idx = len(ancestors_needed) - 1
+        cur = node.parent
+        while cur is not None and idx >= 0:
+            if ancestors_needed[idx](cur):
+                idx -= 1
+            cur = cur.parent
+        if idx < 0:
+            matches.append(node)
+    return matches
 
 
 @pytest.fixture(scope="module")
@@ -186,9 +339,8 @@ def _seed_a_metric() -> None:
 @pytest.fixture
 def rendered(tmp_path, monkeypatch, seeded_app):
     """Render every Jinja template the catalog names, once, and hand back a
-    {file: BeautifulSoup} map plus the raw HTML strings (for the greeting
-    special case, which needs three separate renders of the same template).
-    """
+    {file: [parsed tree, ...]} map (the greeting special case renders the
+    same template three times, once per time-of-day salutation)."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     app = seeded_app["client"].app
     client: TestClient = seeded_app["client"]
@@ -282,7 +434,7 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     assert r.status_code == 200, r.text
     _add("app/web/templates/marketplace_plugin_detail.html", r.text)
 
-    trees = {f: [BeautifulSoup(html, "html.parser") for html in htmls] for f, htmls in pages.items()}
+    trees = {f: [_parse_html(html) for html in htmls] for f, htmls in pages.items()}
 
     # The three time-of-day greetings (chat.greeting_morning/afternoon/evening):
     # `_time_of_day_greeting` reads the real server clock, so the only way to
@@ -292,7 +444,7 @@ def rendered(tmp_path, monkeypatch, seeded_app):
         with patch("app.web.router._time_of_day_greeting", return_value=label):
             r = client.get("/chat", headers=member)
             assert r.status_code == 200, r.text
-            greeting_trees[label] = [BeautifulSoup(r.text, "html.parser")]
+            greeting_trees[label] = [_parse_html(r.text)]
 
     return SimpleNamespace(trees=trees, greeting_trees=greeting_trees)
 
@@ -307,9 +459,9 @@ def _escape_collapsing_whitespace(literal: str) -> str:
     """`re.escape`, but any run of whitespace in the literal becomes `\\s+`.
 
     A catalog string is authored as one line; the same text server-rendered
-    can wrap across several lines of Jinja source, and `BeautifulSoup.
-    get_text()` preserves that as embedded newlines/indentation. Matching
-    literal spaces would fail on nothing but formatting."""
+    can wrap across several lines of Jinja source, and `_Node.get_text()`
+    preserves that as embedded newlines/indentation. Matching literal
+    spaces would fail on nothing but formatting."""
     tokens = re.split(r"(\s+)", literal)
     return "".join(r"\s+" if re.fullmatch(r"\s+", t) else re.escape(t) for t in tokens if t)
 
@@ -333,20 +485,13 @@ def _pattern(text: str) -> re.Pattern:
     return re.compile("".join(out), re.DOTALL)
 
 
-def _node_haystack(node) -> str:
-    text = node.get_text()
-    attr_bits = []
-    for value in node.attrs.values():
-        if isinstance(value, list):
-            attr_bits.extend(value)
-        else:
-            attr_bits.append(str(value))
-    return text + " " + " ".join(attr_bits)
+def _node_haystack(node: _Node) -> str:
+    return node.get_text() + " " + " ".join(node.attrs.values())
 
 
-def _selector_matches(trees: list[BeautifulSoup], selector: str, pattern: re.Pattern) -> bool:
+def _selector_matches(trees: list[_Node], selector: str, pattern: re.Pattern) -> bool:
     for tree in trees:
-        nodes = tree.select(selector)
+        nodes = _select(tree, selector)
         if any(pattern.search(_node_haystack(n)) for n in nodes):
             return True
     return False
