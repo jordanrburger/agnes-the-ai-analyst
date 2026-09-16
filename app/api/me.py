@@ -1,5 +1,7 @@
 """Self-scoped user endpoints for the /home onboarding flow.
 
+``GET /api/me/onboarding-status`` is the matching read.
+
 POST /api/me/onboarded toggles ``users.onboarded`` for the calling user
 and writes an audit_log row distinguishing the trigger source:
 
@@ -22,13 +24,16 @@ origin: docs/brainstorms/home-page-requirements.md §2 + §6.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from src.repositories import audit_repo, usage_repo, users_repo
 
 router = APIRouter(prefix="/api/me", tags=["me"])
@@ -53,6 +58,95 @@ async def post_onboarded(
         result="success",
     )
     return {"status": "ok", "onboarded": target}
+
+
+class OnboardingStatusResponse(BaseModel):
+    onboarded: bool
+    last_pull_at: str | None = None
+
+
+@router.get("/onboarding-status", response_model=OnboardingStatusResponse)
+async def get_onboarding_status(user: dict = Depends(get_current_user)):
+    """Self-scoped onboarding state — the read half of ``POST /api/me/onboarded``.
+
+    Two clients: the not-yet-onboarded ``/home`` page polls it so the page can
+    switch to the installed view the moment ``agnes onboard`` flips the flag
+    (no reload by the person), and ``agnes onboarded status`` prints it. A
+    pure read: no audit row, no side effect. Any authenticated principal —
+    the CLI calls it with a PAT.
+    """
+    urow = users_repo().get_by_id(user["id"])
+    last_pull_at = urow.get("last_pull_at") if urow else None
+    return {
+        "onboarded": bool(urow.get("onboarded")) if urow else False,
+        "last_pull_at": last_pull_at.isoformat() if last_pull_at else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# POST /api/me/setup-code — one-time code for the "universal setup prompt"
+# ---------------------------------------------------------------------------
+
+# The /home "paste this into your agent" flow hands the user a two-line
+# prompt: fetch the public GET /llms.txt document, then run
+# `agnes onboard --setup-code <CODE>`. That CODE is minted here and
+# exchanged for a real PAT through the EXISTING POST /cli/auth/exchange —
+# same single-use, sha256-hashed, user-bound store as the browser-loopback
+# CLI login (`app/api/cli_auth.py`'s `cli_auth_codes`), just a longer TTL
+# (15 min, vs. the loopback flow's ~2 min) since a human has to read the
+# code out of a chat message and paste it into an onboard command rather
+# than have a listening localhost port catch a redirect instantly. No new
+# schema: PG-first ratchet (A3) needs none here since this reuses the
+# already-frozen cli_auth_codes store as-is.
+_SETUP_CODE_TTL = timedelta(minutes=15)
+
+
+class SetupCodeResponse(BaseModel):
+    code: str
+    expires_at: str
+    server_url: str
+
+
+@router.post("/setup-code", response_model=SetupCodeResponse)
+async def post_setup_code(
+    request: Request,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Mint a one-time setup code for the universal setup prompt (/llms.txt).
+
+    Session-only, like ``POST /auth/tokens`` (``require_session_token``
+    rejects PATs, agent PATs, the scheduler secret, and the
+    ``X-StorageApi-Token`` service-credential path) — a long-lived
+    credential must never be usable to mint a fresh one. Same CSRF posture
+    as that endpoint too: no double-submit token, riding the platform-wide
+    SameSite=Lax cookie + JSON-body protection (a cross-site form POST can
+    neither carry the Lax session cookie nor produce this JSON body).
+
+    The raw code is returned to the caller exactly once and is never
+    logged — only its sha256 hash is persisted (mirroring
+    ``cli_auth.py``'s own exchange codes), so the audit trail below records
+    that a code was minted and its TTL, nothing that could itself be
+    replayed.
+    """
+    from app.api.cli_auth import _create_cli_auth_code
+
+    raw_code = secrets.token_urlsafe(32)
+    code_hash = hashlib.sha256(raw_code.encode()).hexdigest()
+    _create_cli_auth_code(conn, code_hash, user["id"], user["email"], ttl=_SETUP_CODE_TTL)
+    expires_at = datetime.now(UTC) + _SETUP_CODE_TTL
+    audit_repo().log(
+        user_id=user["id"],
+        action="setup_code_minted",
+        params={"ttl_seconds": int(_SETUP_CODE_TTL.total_seconds())},
+        result="success",
+    )
+    server_url = str(request.base_url).rstrip("/")
+    return SetupCodeResponse(
+        code=raw_code,
+        expires_at=expires_at.isoformat(),
+        server_url=server_url,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +288,7 @@ def compute_home_stats(user: dict, window: str = "24h") -> dict:
 
     username = _username_for_stats(user)
     uid = user.get("id") or ""
-    since = datetime.now(timezone.utc) - delta
+    since = datetime.now(UTC) - delta
 
     stats = usage_repo().home_stats(uid, username, since)
     user_row = users_repo().get_by_id(uid) if uid else None

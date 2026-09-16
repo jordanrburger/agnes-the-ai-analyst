@@ -39,8 +39,10 @@ permissions:
 jobs:
   tag-and-release:
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.validate.outputs.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # ancestry check needs history
           fetch-tags: true # the existing-tag guard must see server-side tags
@@ -192,3 +194,85 @@ jobs:
             exit 1
           fi
           echo "post-check: $TAG verified at $SHA"
+
+  publish-mcp-registry:
+    needs: tag-and-release
+    runs-on: ubuntu-latest
+    # A completely separate job (not a step on tag-and-release) for two
+    # reasons: `id-token: write` here is scoped to only the one job that
+    # needs an OIDC token, not every step that creates the tag + Release —
+    # and `continue-on-error: true` on the job means even an unexpected
+    # crash here (not just the handled cases below) can never turn a
+    # completed release red. The registry listing is a discoverability
+    # nicety (docs/mcp-registry-listing.md), never a release gate.
+    continue-on-error: true
+    permissions:
+      contents: read
+      id-token: write # OIDC handshake for `mcp-publisher login github-oidc` below — no stored secret
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Publish server.json to the MCP registry
+        # A version once published is immutable, so re-running this
+        # workflow for the same tag is expected to hit "already published"
+        # every time after the first — that is success, not a retry target,
+        # and is deliberately quiet. Any OTHER failure (download, checksum,
+        # login, or an actual publish rejection) is a real problem — it is
+        # reported with ::error:: and a $GITHUB_STEP_SUMMARY line so it is
+        # visible even though the job itself stays green (continue-on-error
+        # above), rather than repeating the silent-failure bug this PR
+        # exists to fix.
+        #
+        # mcp-publisher is pinned to an exact release and checksum-verified
+        # before extraction — this step runs with `id-token: write` (the
+        # OIDC login below), so an unpinned `releases/latest` fetch piped
+        # straight into `tar` would hand a compromised upstream release
+        # code execution with that token. Bump MCP_PUBLISHER_VERSION and its
+        # sha256 together, from the checksum published on the release page
+        # (https://github.com/modelcontextprotocol/registry/releases) — this
+        # only targets linux/amd64 because that's what ubuntu-latest is.
+        #
+        # Runs after the tag + Release are created and verified, so a version
+        # that later fails smoke-test/rollback can end up listed here first —
+        # accepted, since the registry only carries metadata (clients read
+        # `remotes[].url`, not a build artifact) and rollback re-points a
+        # mutable `:stable` tag, not this immutable registry version.
+        env:
+          SHA: ${{ needs.tag-and-release.outputs.sha }}
+          MCP_PUBLISHER_VERSION: "1.8.1"
+          MCP_PUBLISHER_SHA256: "a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc"
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1"
+            echo "mcp-publisher: $1" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+
+          if ! git cat-file -e "$SHA:server.json" 2>/dev/null; then
+            echo "no server.json at $SHA — nothing to publish"
+            exit 0
+          fi
+          git show "$SHA:server.json" > server.json
+
+          curl -fsSL -o mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz" \
+            || fail "download of mcp-publisher v${MCP_PUBLISHER_VERSION} failed"
+          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c - \
+            || fail "mcp-publisher checksum verification failed"
+          tar xzf mcp-publisher.tar.gz mcp-publisher \
+            || fail "mcp-publisher extraction failed"
+
+          ./mcp-publisher login github-oidc \
+            || fail "mcp-publisher login github-oidc failed"
+
+          if ! PUBLISH_OUTPUT=$(./mcp-publisher publish 2>&1); then
+            echo "$PUBLISH_OUTPUT"
+            if echo "$PUBLISH_OUTPUT" | grep -qi "already published\|already exists"; then
+              echo "server.json's version is already live in the registry — nothing to do."
+            else
+              fail "mcp-publisher publish failed: $PUBLISH_OUTPUT"
+            fi
+          fi

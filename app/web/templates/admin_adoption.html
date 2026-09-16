@@ -18,7 +18,7 @@
 .adopt{ font: 14px/1.5 var(--ds-font); color: var(--ds-text-primary); }
 
 
-.obs-kpis{ display:grid; grid-template-columns:repeat(6,1fr); gap:12px; margin-bottom:8px; }
+.obs-kpis{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:8px; }
 @media(max-width:1100px){ .obs-kpis{ grid-template-columns:repeat(3,1fr); } }
 @media(max-width:620px){ .obs-kpis{ grid-template-columns:repeat(2,1fr); } }
 .obs-kpi{ padding:14px 16px; border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
@@ -100,6 +100,7 @@
     <div class="obs-kpi"><span class="obs-kpi-label">Sessions</span><span class="obs-kpi-value" id="k-sessions">—</span><span class="obs-kpi-sub">Claude Code</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Skill usage</span><span class="obs-kpi-value" id="k-skills">—</span><span class="obs-kpi-sub" id="k-skills-sub">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Tokens</span><span class="obs-kpi-value" id="k-tokens">—</span><span class="obs-kpi-sub">in + out + cache</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Cost</span><span class="obs-kpi-value" id="k-cost">—</span><span class="obs-kpi-sub">those tokens, priced</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Prompts</span><span class="obs-kpi-value" id="k-prompts">—</span><span class="obs-kpi-sub">user messages</span></div>
   </section>
 
@@ -119,8 +120,8 @@
   </div>
   <div class="obs-table-wrap">
     <table class="obs-table">
-      <thead><tr><th>#</th><th>User</th><th class="obs-num">Time spent</th><th class="obs-num">Sessions</th><th class="obs-num">Prompts</th><th class="obs-num">Tokens</th><th class="obs-num">Last active</th></tr></thead>
-      <tbody id="users-body"><tr><td colspan="7" class="obs-empty">Loading…</td></tr></tbody>
+      <thead><tr><th>#</th><th>User</th><th class="obs-num">Time spent</th><th class="obs-num">Sessions</th><th class="obs-num">Prompts</th><th class="obs-num">Tokens</th><th class="obs-num">Cost</th><th class="obs-num">Last active</th></tr></thead>
+      <tbody id="users-body"><tr><td colspan="8" class="obs-empty">Loading…</td></tr></tbody>
     </table>
   </div>
 
@@ -132,6 +133,16 @@
   const $ = id => document.getElementById(id);
 
   // ── formatting ─────────────────────────────────────────────
+  // Dollars, the way /me/activity already renders them: `null` means "could
+  // not be computed", which is NOT the same as free, and anything under a
+  // cent says so instead of rounding down to $0.00.
+  function fmtUsd(v){
+    if (v == null) return '\u2014';
+    if (v === 0) return '$0.00';
+    if (v < 0.01) return '<$0.01';
+    return '$' + v.toFixed(2);
+  }
+
   function fmtN(n){
     n = Number(n) || 0;
     if (n >= 1e6) return (n/1e6).toFixed(1) + 'M';
@@ -183,6 +194,7 @@
     $('k-skills').textContent   = fmtN(d.skill_invocations);
     $('k-skills-sub').textContent = d.distinct_skills + ' distinct skills';
     $('k-tokens').textContent   = fmtN(d.tokens);
+    $('k-cost').textContent     = fmtUsd(d.cost_usd);
     $('k-prompts').textContent  = fmtN(d.prompts);
   }
 
@@ -220,7 +232,7 @@
   // per keystroke.
   function renderUsers(rows){
     const b = $('users-body');
-    if(!rows.length){ b.innerHTML='<tr><td colspan="7" class="obs-empty">No users match.</td></tr>'; return; }
+    if(!rows.length){ b.innerHTML='<tr><td colspan="8" class="obs-empty">No users match.</td></tr>'; return; }
     b.innerHTML = rows.map((u,i)=>{
       // Identity is enriched server-side from the users table, so the circle
       // (initials + stable color via AgnesIdentity) and name match
@@ -251,6 +263,7 @@
         <td class="obs-num">${fmtN(u.sessions)}</td>
         <td class="obs-num">${fmtN(u.prompts)}</td>
         <td class="obs-num">${fmtN(u.tokens)}</td>
+        <td class="obs-num">${fmtUsd(u.cost_usd)}</td>
         <td class="obs-num">${relTime(u.last_active)}</td>
       </tr>`;
     }).join('');
