@@ -65,6 +65,8 @@ struct ContentView: View {
       library.onAuthenticationFailure = { error in account.handle(error) }
       agents.onAuthenticationFailure = { error in account.handle(error) }
       chats.onAuthenticationFailure = { error in account.handle(error) }
+      // Final review, I3: the fourth browse model gets the same wiring.
+      chatDashboard.onAuthenticationFailure = { error in account.handle(error) }
       coordinator.attach()
       await model.bootstrap()
       await account.bootstrap(executable: model.executableURL)

@@ -72,6 +72,15 @@ public final class ChatDashboardModel: ObservableObject {
     return Vocabulary.chatGreetingEvening(firstName: firstName)
   }
 
+  /// Final review, I3: spec 3.8's "a typed error from ANY command maps to
+  /// the signed-out state" — `LibraryBrowseModel`/`AgentsBrowseModel`/
+  /// `ChatsBrowseModel` all forward `isAuthenticationFailure` here;
+  /// `ChatDashboardModel` had no such callback at all and swallowed every
+  /// error into `loadState = .failed`, so an expired credential showed
+  /// "Couldn't load suggestions" with a Retry that would fail forever
+  /// instead of the sign-in state.
+  public var onAuthenticationFailure: (@MainActor (Error) -> Void)?
+
   public func refresh(executable: URL) async {
     now = clock()
     do {
@@ -82,6 +91,9 @@ public final class ChatDashboardModel: ObservableObject {
       needsCLIUpdate = (error as? AgnesCLIError)?.isCommandUnavailable == true
       suggestions = []
       loadState = .failed
+      if (error as? AgnesCLIError)?.isAuthenticationFailure == true {
+        onAuthenticationFailure?(error)
+      }
     }
   }
 

@@ -46,6 +46,28 @@ public struct ConversationRow: Identifiable, Equatable, Sendable {
   /// A web conversation without an agent cannot be resumed through `--jsonl`.
   public var isResumable: Bool { agentID != nil }
 
+  /// Final review, I4: `chat sessions pin|unpin|rename|archive|unarchive
+  /// --json` return only the fields the real route actually changed (e.g.
+  /// `{"id","pinned"}` — verified read-only against `pd-desktop-web-ia-
+  /// parity`'s `app/api/chat.py`), never the whole row. Splicing that
+  /// minimal answer into `ChatModel.conversations` by wholesale REPLACING
+  /// the existing entry would blank every field the mutation's own route
+  /// does not return — a rename's `{id,title}` would silently drop
+  /// `pinned`, unpinning a row's visible rail placement as a side effect of
+  /// renaming it. This keeps every field `other` did not carry, applying
+  /// only the ones it did.
+  public func merging(_ other: ConversationRow) -> ConversationRow {
+    ConversationRow(
+      id: id,
+      title: other.title ?? title,
+      agentID: other.agentID ?? agentID,
+      surface: other.surface ?? surface,
+      lastMessageAt: other.lastMessageAt ?? lastMessageAt,
+      messageCount: other.messageCount ?? messageCount,
+      pinned: other.pinned ?? pinned,
+      archived: other.archived ?? archived)
+  }
+
   public var displayTitle: String {
     if let title, !title.isEmpty { return title }
     return "Untitled conversation"

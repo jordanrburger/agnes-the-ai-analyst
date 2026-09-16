@@ -160,15 +160,29 @@ public final class RefreshCoordinator: ObservableObject {
       self?.chat.reconcileLocallyDeletedConversation(id)
     }
     chats.onConversationRenamed = { [weak self] row in
-      guard let self else { return }
-      guard let index = self.chat.conversations.firstIndex(where: { $0.id == row.id }) else {
-        return
-      }
-      var updated = self.chat.conversations
-      updated[index] = row
-      self.chat.conversations = updated
-      self.chat.reconcileSelectedConversation(with: updated)
+      self?.spliceConversationUpdate(row)
     }
+    // Final review, I4: pin/unpin and archive/unarchive from the Chats page
+    // used to fire nothing at all, so the rail's Pinned/Recent sections
+    // (which read this exact array) went stale until the next timer tick —
+    // the same wiring `onConversationRenamed` already gets.
+    chats.onConversationPinnedOrArchived = { [weak self] row in
+      self?.spliceConversationUpdate(row)
+    }
+  }
+
+  /// Merges a mutation's real, minimal server row (final review, I4 —
+  /// see `ConversationRow.merging(_:)`) into `chat.conversations` in place,
+  /// then reconciles the currently open conversation against it. Shared by
+  /// every `ChatsBrowseModel` mutation callback so a future one (there are
+  /// only four verbs total) gets this splicing for free instead of a fifth
+  /// copy of the same three lines.
+  private func spliceConversationUpdate(_ row: ConversationRow) {
+    guard let index = chat.conversations.firstIndex(where: { $0.id == row.id }) else { return }
+    var updated = chat.conversations
+    updated[index] = updated[index].merging(row)
+    chat.conversations = updated
+    chat.reconcileSelectedConversation(with: updated)
   }
 
   /// Starts the visible-while-active timer. Always stops any previous loop

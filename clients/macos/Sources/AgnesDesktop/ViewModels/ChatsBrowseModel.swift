@@ -25,6 +25,13 @@ public final class ChatsBrowseModel: ObservableObject {
   /// Fired after a rename so Task 8 can update the currently open
   /// conversation's displayed title without waiting for its own refresh.
   public var onConversationRenamed: (@MainActor (ConversationRow) -> Void)?
+  /// Final review, I4: the counterpart to `onConversationRenamed` for
+  /// `setPinned`/`setArchived` — those two mutations fired nothing at all,
+  /// so pinning or archiving from the Chats page updated this page's own
+  /// table but left the rail's Pinned/Recent sections (which read
+  /// `ChatModel.conversations`) stale for up to 60 s (the next timer
+  /// tick). Fired with the server's updated row, same as rename.
+  public var onConversationPinnedOrArchived: (@MainActor (ConversationRow) -> Void)?
   /// Fired when a typed authentication error came back, so `AccountModel`
   /// can move every screen to the signed-out state (spec 3.8).
   public var onAuthenticationFailure: (@MainActor (Error) -> Void)?
@@ -141,8 +148,10 @@ public final class ChatsBrowseModel: ObservableObject {
   public func setPinned(_ row: ConversationRow, on pinned: Bool, executable: URL) async {
     guard Self.canPin(row) else { return }
     await mutate {
-      try await self.cli.pinConversation(
+      let updated = try await self.cli.pinConversation(
         executable: executable, conversationID: row.id, pinned: pinned)
+      self.onConversationPinnedOrArchived?(updated)
+      return updated
     }
   }
 
@@ -173,6 +182,7 @@ public final class ChatsBrowseModel: ObservableObject {
           executable: executable, conversationID: row.id, archived: archived)
       })
     else { return }
+    onConversationPinnedOrArchived?(updated)
     // Fix round 1, Important 4: mirrors `chats_page.js:131` — archiving a
     // pinned row unpins it. The server's own answer to the archive call is
     // trusted first (a server that already clears `pinned` on archive
@@ -181,8 +191,10 @@ public final class ChatsBrowseModel: ObservableObject {
     // correctly costs nothing extra.
     if archived, updated.pinned == true {
       await mutate {
-        try await self.cli.pinConversation(
+        let unpinned = try await self.cli.pinConversation(
           executable: executable, conversationID: row.id, pinned: false)
+        self.onConversationPinnedOrArchived?(unpinned)
+        return unpinned
       }
     }
     // A row that just left this view's filter (unarchiving while viewing

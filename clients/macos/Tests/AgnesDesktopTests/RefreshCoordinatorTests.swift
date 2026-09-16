@@ -161,6 +161,40 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertFalse(chat.isConnected, "the open conversation still disconnects")
   }
 
+  /// Final review, I4: pin and archive from the Chats page now propagate to
+  /// the rail exactly as rename/delete already do — previously they fired
+  /// nothing at all, so the rail's Pinned/Recent sections went stale for up
+  /// to 60 s.
+  func testAChatsPagePinAndArchiveReconcileTheRailThroughTheCoordinator() {
+    let cli = ChatTestCLI()
+    let chat = ChatModel(cli: cli, executableLocator: { .success(self.executable) })
+    chat.conversations = [
+      ConversationRow(id: "s1", title: "Weekly sync", pinned: false, archived: false)
+    ]
+    let chats = ChatsBrowseModel(cli: cli)
+    let coordinator = RefreshCoordinator(
+      account: AccountModel(cli: cli), library: LibraryBrowseModel(cli: cli),
+      agents: AgentsBrowseModel(cli: cli), chats: chats, dashboard: ChatDashboardModel(cli: cli),
+      chat: chat)
+    coordinator.attach()
+
+    // The real route's own minimal shape (final review, I4 / D2): only
+    // {"id","pinned"} — never the whole row.
+    chats.onConversationPinnedOrArchived?(ConversationRow(id: "s1", pinned: true))
+    let afterPin = chat.conversations.first { $0.id == "s1" }
+    XCTAssertEqual(afterPin?.pinned, true)
+    XCTAssertEqual(
+      afterPin?.title, "Weekly sync",
+      "a minimal {id,pinned} answer must not blank fields it did not carry")
+
+    chats.onConversationPinnedOrArchived?(ConversationRow(id: "s1", archived: true))
+    let afterArchive = chat.conversations.first { $0.id == "s1" }
+    XCTAssertEqual(afterArchive?.archived, true)
+    XCTAssertEqual(
+      afterArchive?.pinned, true,
+      "a minimal {id,archived} answer must not blank a field it did not carry")
+  }
+
   /// Fix round 1, Minor 8: a rename arriving for a row `chat.conversations`
   /// does not know about (e.g. one only ever seen through the Chats page's
   /// archived filter) must not be inserted, newly, at the head of the

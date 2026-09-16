@@ -71,6 +71,37 @@ final class ChatDashboardModelTests: XCTestCase {
       Vocabulary.chatGreetingEvening(firstName: "Petr"))
   }
 
+  /// Final review, I3: spec 3.8's "typed error from any command maps to
+  /// the signed-out state" — `LibraryBrowseModel`/`AgentsBrowseModel`/
+  /// `ChatsBrowseModel` all forward this; `ChatDashboardModel` had no such
+  /// callback at all.
+  func testAuthenticationFailureFromSuggestionsIsForwarded() async {
+    let cli = ChatTestCLI()
+    cli.suggestionsResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    let model = ChatDashboardModel(cli: cli)
+    var forwarded: [Error] = []
+    model.onAuthenticationFailure = { forwarded.append($0) }
+
+    await model.refresh(executable: executable)
+
+    XCTAssertEqual(forwarded.count, 1)
+    XCTAssertTrue((forwarded.first as? AgnesCLIError)?.isAuthenticationFailure == true)
+  }
+
+  /// A non-authentication failure must not fire the callback.
+  func testNonAuthenticationFailureDoesNotFireTheCallback() async {
+    let cli = ChatTestCLI()
+    cli.suggestionsResult = .failure(AgnesCLIError.invalidJSON("boom"))
+    let model = ChatDashboardModel(cli: cli)
+    var forwarded: [Error] = []
+    model.onAuthenticationFailure = { forwarded.append($0) }
+
+    await model.refresh(executable: executable)
+
+    XCTAssertTrue(forwarded.isEmpty)
+  }
+
   /// Spec 3.2: "a failed fetch shows "Couldn't load suggestions" and a retry,
   /// never the empty state."
   func testAFailedFetchIsNotTheEmptyState() async throws {
