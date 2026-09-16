@@ -245,8 +245,16 @@ public final class ChatsBrowseModel: ObservableObject {
     defer { isMutating = false }
     do {
       let updated = try await body()
+      // Residual round, N4: the real mutation routes return only the
+      // fields they changed (`{"id","pinned"}` / `{"id","archived"}` /
+      // `{"id","title"}` — `app/api/chat.py:415/473/654`, verified
+      // read-only) — the same minimal-answer trap `RefreshCoordinator`'s
+      // rail splicing already guards against with `ConversationRow.
+      // merging(_:)`. Replacing the row outright here blanked this
+      // table's own Title/Agent/Last message/Messages columns for the row
+      // just mutated, until the next full refresh.
       if let index = rows.firstIndex(where: { $0.id == updated.id }) {
-        rows[index] = updated
+        rows[index] = rows[index].merging(updated)
       }
       errorMessage = nil
       needsCLIUpdate = false

@@ -80,6 +80,30 @@ final class ChatsBrowseModelTests: XCTestCase {
     XCTAssertTrue(cli.renameCalls.isEmpty)
   }
 
+  /// Residual round, N4: the real mutation routes return only the fields
+  /// they changed (`{"id","pinned"}` — `app/api/chat.py:415`, verified
+  /// read-only) — replacing the row outright used to blank this table's
+  /// own Title/Agent/Last message/Messages columns for the row just
+  /// pinned. `mutate` now merges (`ConversationRow.merging(_:)`, the same
+  /// helper `RefreshCoordinator`'s rail splicing uses) instead of
+  /// replacing.
+  func testPinMergesTheMinimalAnswerAndTheOtherColumnsSurvive() async throws {
+    let (model, cli) = await loaded()
+    // The real wire shape: only id and pinned, nothing else.
+    cli.conversationRowResult = .success(ConversationRow(id: "s2", pinned: true))
+    let row = try XCTUnwrap(model.rows.first { $0.id == "s2" })
+    XCTAssertEqual(row.title, "Live")
+    XCTAssertEqual(row.messageCount, 2)
+
+    await model.setPinned(row, on: true, executable: executable)
+
+    let updated = try XCTUnwrap(model.rows.first { $0.id == "s2" })
+    XCTAssertEqual(updated.pinned, true)
+    XCTAssertEqual(updated.title, "Live", "the title must survive a minimal {id,pinned} answer")
+    XCTAssertEqual(
+      updated.messageCount, 2, "the message count must survive a minimal {id,pinned} answer")
+  }
+
   /// Pin/unpin reaches `pinConversation` with the requested target state.
   func testSetPinnedSendsTheRequestedState() async throws {
     let (model, cli) = await loaded()
