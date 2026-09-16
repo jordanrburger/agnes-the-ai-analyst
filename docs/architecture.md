@@ -541,6 +541,40 @@ condition, and why N single-worker replicas beat `UVICORN_WORKERS > 1` on
 a gateway — lives in [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Multi-process →
 Multi-replica chat HA*.
 
+### Per-user session status stream
+
+The chat WebSocket above is per-CONVERSATION: the browser holds exactly
+one, to the session it has open, and closes it on every switch. A session
+left behind keeps running, and an approval or question card raised on it
+stays pending for the gate's whole timeout — so a second, per-USER channel
+carries the one thing a browser needs to know about conversations it is
+not watching: what state each of them is in.
+
+- **Derivation** (`app/chat/session_status.py`): a live session is
+  `awaiting_approval` (a pending approval card), else `awaiting_answer` (a
+  pending question card), else `running` (a turn in flight), else `idle`.
+  An `idle` status also names what ended the last turn — `completed`,
+  `error`, `cancelled` or `budget` (a tool-call-budget stall) — and that
+  `outcome` is `null` for every other state.
+- **Publication**: `ChatManager._publish_status` runs at every site where
+  a turn starts or ends and wherever a pending card appears or clears. It
+  publishes only on a CHANGE of `(state, outcome)`, so the
+  `assistant_message` and the `done` behind it — which both end the same
+  turn — produce one frame, not two. Publishing is best-effort: a
+  coordination outage is logged and the turn continues.
+- **Transport**: pub/sub channel `chat-status:{user_email}` carries
+  `{"type": "session_status", "chat_id", "state", "outcome", "turn_id",
+  "at"}`; the same payload (minus the envelope type) is written to the
+  coordination KV under `chat-status:{chat_id}` with a 7-day TTL as a
+  snapshot. `GET /api/chat/sessions` returns that snapshot per row as
+  `status` (first paint), and `POST /api/chat/status/ticket` →
+  `WS /api/chat/status/stream?ticket=…` streams the live changes (the
+  same one-shot, 60 s, coordination-backed ticket the chat socket uses,
+  under its own key prefix; `{"type": "ping"}` → `{"type": "pong"}` keeps
+  proxies from reaping an idle socket). Delivery is bounced onto the
+  socket's own event loop, because the redis backend's listener runs on
+  its own thread.
+
 ### Corporate-memory privacy boundary
 
 `is_personal` on `knowledge_items` is enforced as an authorization rule at every read site, not a UI hint:
