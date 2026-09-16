@@ -50,7 +50,8 @@ class TestDatasourceCredentialsPageAuth:
         # configured. Asserted as strings because the trap is the wording.
         assert "Google Drive, Gmail &amp; Calendar" in body
         assert "analysts in Claude Code" in body
-        assert "auth.google_client_id" in body
+        assert "GOOGLE_CLIENT_ID" in body
+        assert "auth.google_client_id" not in body
 
         # Keboola project management fully removed — ported to /admin/data-sources.
         assert "kbc-add-btn" not in body
