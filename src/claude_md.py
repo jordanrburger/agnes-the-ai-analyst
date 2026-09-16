@@ -414,28 +414,36 @@ def compute_default_claude_md(
 #: /admin/workspace-prompt REPLACES that template wholesale, so on every
 #: instance that customized its prompt the rule would silently vanish — and
 #: those are the instances most likely to also generate documents. The
-#: rendered override therefore gets this section appended unless it already
-#: states the rule itself (an admin may word it their own way; the marker is
-#: the phrase, not the section). Same wording as
-#: ``app/chat/agent_profile.WRITING_LOCALE_RAILS``, which does the same job
-#: for a persona that replaces the workspace prompt.
-WRITING_LOCALE_RULE = """
+#: rendered override therefore gets this section appended unless the
+#: override carries the machine-owned marker below — which the shipped
+#: template's own bullet does, so an admin who started from the default keeps
+#: one statement of the rule, while prose that merely mentions the phrase
+#: (a quote, a negation, "do not write American English") never counts as
+#: stating it: the marker is the only thing that suppresses the floor. Same
+#: wording as ``app/chat/agent_profile.WRITING_LOCALE_RAILS``, which does the
+#: same job for a persona that replaces the workspace prompt.
+WRITING_LOCALE_MARKER = "<!-- agnes:spelling-convention -->"
+
+WRITING_LOCALE_RULE = f"""
 ---
 
-## Spelling convention
+## Spelling convention {WRITING_LOCALE_MARKER}
 
 Write American English in every reply and every document you produce —
 "organize", "color", "behavior", "artifact" — regardless of your own
 default. This is a platform convention, not a per-answer choice.
 """
 
-#: The phrase that marks the rule as present, whichever template stated it.
-_WRITING_LOCALE_MARKER = "Write American English"
-
 
 def _with_locale_rule(rendered: str) -> str:
-    """Append :data:`WRITING_LOCALE_RULE` unless ``rendered`` already states it."""
-    if _WRITING_LOCALE_MARKER in rendered:
+    """Append :data:`WRITING_LOCALE_RULE` unless ``rendered`` carries the marker.
+
+    Deliberately NOT a check for the rule's prose: an override can quote or
+    negate the sentence, and only the marker (an HTML comment, invisible to
+    the reader, present in the shipped template's bullet and in the appended
+    section) says the platform floor is already stated.
+    """
+    if WRITING_LOCALE_MARKER in rendered:
         return rendered
     return rendered.rstrip("\n") + "\n" + WRITING_LOCALE_RULE
 
@@ -473,7 +481,7 @@ def render_claude_md(
     chat sandbox must pass ``True``; the default (``False``) matches the
     laptop-workspace / ``GET /api/welcome`` path.
 
-    An override that does not state the American-English spelling rule gets
+    An override that does not carry :data:`WRITING_LOCALE_MARKER` gets
     :data:`WRITING_LOCALE_RULE` appended after rendering (#2499) — the rule
     is a platform convention the shipped template carries and an override
     would otherwise drop.

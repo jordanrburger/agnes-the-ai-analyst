@@ -59,6 +59,7 @@ This workspace is connected to {{ server.url }}.
 - **Write American English** — "organize", "color", "behavior", "artifact" —
   in every reply and every document you produce, regardless of your own
   default. This is a platform convention, not a per-answer choice.
+  <!-- agnes:spelling-convention -->
 
 {% if is_sandbox %}
 ## This sandbox — how you run and authenticate
