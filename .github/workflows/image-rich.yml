@@ -57,6 +57,15 @@ jobs:
           VERSION="$(grep -m1 '^version' pyproject.toml | sed 's/.*"\(.*\)".*/\1/')"
           SUFFIX="${{ inputs.tag_suffix }}"
           SUFFIX="${SUFFIX:-rich}"
+          # Build id for the CLI version stamp. This workflow has no claimed
+          # CalVer counter (it builds an arbitrary ref on demand), so the
+          # built commit's timestamp stands in for N: monotonic for this
+          # channel, which is all the upgrade check compares. Without it a
+          # variant image's wheel keeps the bare base version and analysts on
+          # a variant instance stop receiving CLI updates entirely — the very
+          # failure this stamp exists to prevent, just on another channel.
+          BUILD_ID="$(date -u +%Y.%m).$(git show -s --format=%ct HEAD)"
+          echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "suffix=${SUFFIX}" >> "$GITHUB_OUTPUT"
@@ -88,6 +97,7 @@ jobs:
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.suffix }}
             AGNES_BUILD_TAG=sha-${{ steps.meta.outputs.short_sha }}-${{ steps.meta.outputs.suffix }}
+            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
             EXTRA_EXTRAS=,docling,embeddings
           tags: |
             ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}-${{ steps.meta.outputs.suffix }}

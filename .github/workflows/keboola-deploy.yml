@@ -88,6 +88,14 @@ jobs:
           if [ -z "$PKG_VERSION" ]; then
             echo "::error::Could not extract version from pyproject.toml"; exit 1
           fi
+          # Build id for the CLI version stamp. This workflow builds a tagged
+          # ref and has no claimed CalVer counter, so the built commit's
+          # timestamp stands in for N: monotonic for this channel, which is
+          # all the upgrade check compares. Without it this image's wheel
+          # keeps the bare base version and analysts on a keboola-deploy
+          # instance stop receiving CLI updates entirely.
+          BUILD_ID="$(date -u +%Y.%m).$(git show -s --format=%ct HEAD)"
+          echo "build_id=${BUILD_ID}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "pkg_version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Building image for git tag: ${TAG} (package version ${PKG_VERSION})"
@@ -109,6 +117,7 @@ jobs:
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.tag }}
+            AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
           tags: |
             ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.tag }}
             ghcr.io/${{ github.repository }}:keboola-deploy-latest

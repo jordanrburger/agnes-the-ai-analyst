@@ -102,11 +102,19 @@ The ordering is what makes this safe, and it is asserted in
 | `0.101.0+2026.9.999 < 0.102.0` | a real cut still outranks every build |
 | `0.101.0+2026.9.124 < 0.101.0+2026.9.123` is **false** | a rollback never prompts a downgrade |
 
-Two consequences worth holding on to. A late cut is now a *documentation*
-delay and nothing more — analysts keep getting CLI updates either way. And
-`AGNES_BUILD_ID` is empty by default, so a local `docker build` or a variant
-image (`image-rich.yml`) does **not** stamp: an image built outside
-`release.yml` never advertises a CLI version it did not earn.
+A late cut is now a *documentation* delay and nothing more — analysts keep
+getting CLI updates either way.
+
+**Every workflow that publishes an image stamps.** `image-rich.yml` and
+`keboola-deploy.yml` also build and serve the CLI wheel, and leaving them
+unstamped would freeze their instances' analysts on an old CLI in exactly the
+way described above, just on another channel. Neither has a claimed CalVer
+counter, so both pass the built commit's Unix timestamp as `N`
+(`$(date -u +%Y.%m).$(git show -s --format=%ct HEAD)`) — the same shape, and
+monotonic within that channel, which is the only comparison the upgrade check
+makes. `AGNES_BUILD_ID` is still empty by default, so a plain local
+`docker build` does not stamp and never advertises a CLI version it did not
+earn.
 
 The package is not published to any index, which is what makes a local segment
 free here — PyPI would reject one.

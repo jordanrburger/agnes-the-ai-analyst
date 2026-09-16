@@ -103,3 +103,33 @@ class TestCli:
 
         assert main(["--build-id", "nope", "--base", "0.9.0"]) == 1
         assert "error:" in capsys.readouterr().err
+
+
+class TestItRefusesToStampTheWrongKey:
+    """The rewrite is textual and assumes `[project]` comes first. It must
+    verify that assumption against a real parser rather than trust it — a
+    wrong stamp ships a version that has nothing to do with the wheel."""
+
+    def test_a_table_moved_above_project_is_refused(self, tmp_path):
+        p = tmp_path / "pyproject.toml"
+        p.write_text(
+            '[tool.other]\nversion = "9.9.9"\n\n[project]\nversion = "0.101.0"\n',
+            encoding="utf-8",
+        )
+        with pytest.raises(StampError, match="refusing to stamp the wrong key"):
+            stamp_pyproject(p, "2026.09.123")
+        assert 'version = "9.9.9"' in p.read_text(encoding="utf-8")
+
+    def test_a_file_with_no_project_table_is_refused(self, tmp_path):
+        p = tmp_path / "pyproject.toml"
+        p.write_text('[tool.other]\nversion = "9.9.9"\n', encoding="utf-8")
+        with pytest.raises(StampError, match=r"no \[project\].version"):
+            stamp_pyproject(p, "2026.09.123")
+
+    def test_the_real_repo_pyproject_still_satisfies_the_assumption(self, tmp_path):
+        # Guards the ordering assumption against a future edit to the real file.
+        import shutil
+
+        p = tmp_path / "pyproject.toml"
+        shutil.copy("pyproject.toml", p)
+        assert stamp_pyproject(p, "2026.09.123").endswith("+2026.09.123")

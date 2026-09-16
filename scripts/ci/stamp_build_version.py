@@ -38,12 +38,16 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tomllib
 from pathlib import Path
 
-# YYYY.MM.N exactly, as `release.yml` claims it. Anything else is refused
-# rather than stamped: a malformed id would still *build*, but could order
-# wrongly against the next one, and a CLI that silently stops upgrading is
-# the failure this script exists to prevent.
+# YYYY.MM.N exactly, as `release.yml` claims it. The variant workflows
+# (`image-rich.yml`, `keboola-deploy.yml`) have no claimed counter, so they
+# pass the built commit's Unix timestamp as N — same shape, monotonic within
+# their own channel, which is the only comparison the upgrade check makes.
+# Anything else is refused rather than stamped: a malformed id would still
+# *build*, but could order wrongly against the next one, and a CLI that
+# silently stops upgrading is the failure this script exists to prevent.
 _BUILD_ID_RE = re.compile(r"^[0-9]{4}\.[0-9]{2}\.[0-9]+$")
 
 _VERSION_LINE_RE = re.compile(r'^version\s*=\s*"(?P<version>[^"]+)"', re.MULTILINE)
@@ -69,15 +73,32 @@ def stamped_version(base: str, build_id: str) -> str:
 def stamp_pyproject(path: Path, build_id: str) -> str:
     """Rewrite `path`'s `[project] version` in place. Returns the new version.
 
-    Only the first `version = "..."` line is touched — that is the `[project]`
-    table's, which `uv build` reads. Later `version =` keys (a dependency pin,
-    a tool table) keep their values.
+    The rewrite is textual — a TOML round-trip would reformat the whole file —
+    so it edits the FIRST `version = "..."` line. That is true today because
+    `[project]` is the first table, but it is an assumption about file order,
+    not a fact about TOML: move another table above `[project]` and this would
+    silently stamp the wrong key, detaching the advertised version from the
+    wheel. So the line is checked against what a real parser reads at
+    `[project].version`, and a disagreement refuses the build rather than
+    shipping a version that means nothing. Later `version =` keys (a
+    dependency pin, a tool table) keep their values either way.
     """
     text = path.read_text(encoding="utf-8")
     match = _VERSION_LINE_RE.search(text)
     if match is None:
         raise StampError(f'no `version = "..."` line found in {path}')
-    new_version = stamped_version(match.group("version"), build_id)
+
+    declared = tomllib.loads(text).get("project", {}).get("version")
+    if declared is None:
+        raise StampError(f"{path} has no [project].version")
+    if declared != match.group("version"):
+        raise StampError(
+            f"the first `version =` line in {path} is {match.group('version')!r} but "
+            f"[project].version is {declared!r} — refusing to stamp the wrong key "
+            "(has a table been moved above [project]?)"
+        )
+
+    new_version = stamped_version(declared, build_id)
     start, end = match.span("version")
     path.write_text(text[:start] + new_version + text[end:], encoding="utf-8")
     return new_version
