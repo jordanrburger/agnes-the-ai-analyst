@@ -323,37 +323,70 @@ def _validate_env_refs_in_patch(sections: dict[str, dict[str, Any]]) -> None:
 #: three names because they answer three questions about this section, not one.
 _FREE_FORM_ENV_NAME_SECTIONS: frozenset[str] = frozenset({"connectors"})
 
+def _verbatim(value: str) -> str:
+    """Identity — for a field whose reader resolves the stored string as-is."""
+    return value
+
+
+def _stripped(value: str) -> str:
+    """For a field whose reader trims before it checks the allowlist."""
+    return value.strip()
+
+
+class _SecretEnvNameRule(NamedTuple):
+    """How to judge one ``*_env`` leaf, mirroring its own use-time reader.
+
+    ``normalize`` is not cosmetic: the validator must apply the SAME transform
+    the reader applies, or it answers a different question. Verbatim where the
+    reader resolves the stored string as-is (a padded name saved there would
+    resolve nowhere — a silently dead config); ``_stripped`` where the reader
+    trims first (refusing a padded name there would reject a config that
+    works).
+    """
+
+    is_allowed: Callable[[str], bool]
+    remedy: str
+    normalize: Callable[[str], str]
+
+
 #: Per-path override for a ``*_env`` leaf whose value is gated by a NARROWER
 #: allowlist than the config-secret one — the whole point of the per-consumer
 #: split in ``src/orchestrator_security.py`` is that a name legal for one
 #: consumer must not become legal for another, so this validator asks the same
 #: question the field's own use-time reader asks, never a single merged one.
-#: ``(dotted path) -> (that reader's predicate, remedy sentence)``.
-_SECRET_ENV_NAME_RULES: dict[tuple[str, ...], tuple[Callable[[str], bool], str]] = {
-    # src/anonymization_key.py::_hmac_key_env_name — _PRODUCER_KEY_ENVS
-    ("extraction", "anonymization", "hmac_key_env"): (
+_SECRET_ENV_NAME_RULES: dict[tuple[str, ...], _SecretEnvNameRule] = {
+    # src/anonymization_key.py::_hmac_key_env_name — _PRODUCER_KEY_ENVS, and it
+    # `.strip()`s the configured value before the allowlist check.
+    ("extraction", "anonymization", "hmac_key_env"): _SecretEnvNameRule(
         is_producer_key_env_allowed,
         "use AGNES_ANONYMIZATION_HMAC_KEY, or leave the field empty for that default",
+        _stripped,
     ),
-    # src/anonymization_ner.py::build_detector_client — the AGNES_ANONYMIZATION_LLM_ prefix
-    ("extraction", "anonymization", "llm", "api_key_env"): (
+    # src/anonymization_ner.py::self_hosted_endpoint — the AGNES_ANONYMIZATION_LLM_
+    # prefix; its `_cfg` helper `.strip()`s every leaf it reads.
+    ("extraction", "anonymization", "llm", "api_key_env"): _SecretEnvNameRule(
         is_anonymization_llm_key_env_allowed,
         (
             "use a name under the AGNES_ANONYMIZATION_LLM_ prefix, or leave the field empty for "
             "AGNES_ANONYMIZATION_LLM_API_KEY"
         ),
+        _stripped,
     ),
 }
 
 #: Every other ``*_env`` leaf: the settings-resolver class (a data-source
-#: credential handed to that source's own client).
-_DEFAULT_SECRET_ENV_NAME_RULE: tuple[Callable[[str], bool], str] = (
+#: credential handed to that source's own client). Verbatim — those readers
+#: hand the stored string straight to `os.environ.get`
+#: (``app.datasource_secrets.keboola_instance_token``,
+#: ``connectors.databricks.semantic_layer``, ``connectors.snowflake.settings``).
+_DEFAULT_SECRET_ENV_NAME_RULE = _SecretEnvNameRule(
     is_config_secret_env_allowed,
     (
         "use a data-source credential env var, add the name to AGNES_CONFIG_SECRET_ENVS "
         "(or AGNES_REMOTE_ATTACH_TOKEN_ENVS if it must also serve as a remote-attach token_env), "
         "or store the credential in the vault instead"
     ),
+    _verbatim,
 )
 
 
@@ -392,16 +425,13 @@ def _collect_secret_env_name_refusals(
         # validators' problem, not a credential-egress one.
         if not isinstance(value, str) or not value.strip():
             return
-        # Judge the value EXACTLY as it will be stored, never a trimmed copy:
-        # the readers resolve the stored string, and every `is_*_env_allowed`
-        # predicate requires a bare POSIX env-var name. Accepting
-        # `" KEBOOLA_STORAGE_TOKEN"` here would save a name that then resolves
-        # nowhere — a silently dead config, which is the exact failure this
-        # save-time gate exists to turn into an error (Devin review).
-        is_allowed, remedy = _SECRET_ENV_NAME_RULES.get(path, _DEFAULT_SECRET_ENV_NAME_RULE)
-        if is_allowed(value):
+        # Judge the value the way this field's own reader will — see
+        # `_SecretEnvNameRule.normalize`. The refusal quotes what was TYPED, so
+        # padding the reader would not tolerate is visible in the message.
+        rule = _SECRET_ENV_NAME_RULES.get(path, _DEFAULT_SECRET_ENV_NAME_RULE)
+        if rule.is_allowed(rule.normalize(value)):
             return
-        refusals.append((".".join(path), value, remedy))
+        refusals.append((".".join(path), value, rule.remedy))
 
     for section, patch in sections.items():
         if section in _FREE_FORM_ENV_NAME_SECTIONS:

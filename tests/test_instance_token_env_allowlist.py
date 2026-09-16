@@ -442,11 +442,11 @@ class TestServerConfigRefusesOffAllowlistEnvNames:
         assert saved["data_source"]["keboola"]["token_env"] == "KEBOOLA_STORAGE_TOKEN"
 
     def test_a_padded_allowlisted_name_is_refused_rather_than_saved_dead(self, seeded_app):
-        """The gate judges the value as it will be STORED, not a trimmed copy.
-        Every reader resolves the stored string and every `is_*_env_allowed`
-        predicate wants a bare POSIX name, so accepting the padding here would
-        save a `token_env` that then resolves nowhere — the silently dead
-        config this save-time gate exists to turn into an error."""
+        """`token_env`'s readers resolve the STORED string
+        (`keboola_instance_token` hands it straight to `os.environ.get`), so
+        accepting the padding here would save a name that then resolves
+        nowhere — the silently dead config this gate exists to turn into an
+        error."""
         resp = self._post(
             seeded_app,
             {"data_source": {"keboola": {"token_env": " KEBOOLA_STORAGE_TOKEN "}}},
@@ -461,6 +461,37 @@ class TestServerConfigRefusesOffAllowlistEnvNames:
         resp = self._post(seeded_app, {"data_source": {"keboola": {"token_env": "   "}}})
 
         assert resp.status_code == 200, resp.text
+
+    def test_a_padded_anonymization_name_is_accepted_because_its_reader_trims(self, seeded_app):
+        """The mirror of the test above, and the reason normalization belongs to
+        the per-field rule rather than the walk: `_hmac_key_env_name` and
+        `self_hosted_endpoint`'s `_cfg` both `.strip()` before their allowlist
+        check, so a padded name there is a working config — refusing it would
+        reject something the runtime accepts."""
+        resp = self._post(
+            seeded_app,
+            {
+                "extraction": {
+                    "anonymization": {
+                        "hmac_key_env": " AGNES_ANONYMIZATION_HMAC_KEY ",
+                        "llm": {"api_key_env": " AGNES_ANONYMIZATION_LLM_HOUSE_KEY "},
+                    }
+                }
+            },
+        )
+
+        assert resp.status_code == 200, resp.text
+
+    def test_a_padded_anonymization_name_is_still_held_to_its_own_allowlist(self, seeded_app):
+        """Trimming is not a bypass — the name still has to clear the narrower
+        producer-key allowlist after the strip."""
+        resp = self._post(
+            seeded_app,
+            {"extraction": {"anonymization": {"hmac_key_env": " KEBOOLA_STORAGE_TOKEN "}}},
+        )
+
+        assert resp.status_code == 422, resp.text
+        assert "extraction.anonymization.hmac_key_env" in resp.json()["detail"]
 
     def test_a_non_string_value_is_left_to_the_shape_validators(self, seeded_app):
         resp = self._post(seeded_app, {"data_source": {"keboola": {"token_env": None}}})
