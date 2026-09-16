@@ -387,14 +387,21 @@ def _collect_secret_env_name_refusals(
             return
         if not path or not _is_env_name_key(path[-1]):
             return
-        # Not a string, or empty: "unset / use the default". Malformed types
-        # are the shape validators' problem, not a credential-egress one.
+        # Not a string, or blank: "unset / use the default" — every reader
+        # treats a blank name that way. Malformed types are the shape
+        # validators' problem, not a credential-egress one.
         if not isinstance(value, str) or not value.strip():
             return
+        # Judge the value EXACTLY as it will be stored, never a trimmed copy:
+        # the readers resolve the stored string, and every `is_*_env_allowed`
+        # predicate requires a bare POSIX env-var name. Accepting
+        # `" KEBOOLA_STORAGE_TOKEN"` here would save a name that then resolves
+        # nowhere — a silently dead config, which is the exact failure this
+        # save-time gate exists to turn into an error (Devin review).
         is_allowed, remedy = _SECRET_ENV_NAME_RULES.get(path, _DEFAULT_SECRET_ENV_NAME_RULE)
-        if is_allowed(value.strip()):
+        if is_allowed(value):
             return
-        refusals.append((".".join(path), value.strip(), remedy))
+        refusals.append((".".join(path), value, remedy))
 
     for section, patch in sections.items():
         if section in _FREE_FORM_ENV_NAME_SECTIONS:

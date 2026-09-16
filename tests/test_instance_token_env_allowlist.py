@@ -441,6 +441,27 @@ class TestServerConfigRefusesOffAllowlistEnvNames:
         saved = yaml.safe_load(self._overlay_path(seeded_app).read_text())
         assert saved["data_source"]["keboola"]["token_env"] == "KEBOOLA_STORAGE_TOKEN"
 
+    def test_a_padded_allowlisted_name_is_refused_rather_than_saved_dead(self, seeded_app):
+        """The gate judges the value as it will be STORED, not a trimmed copy.
+        Every reader resolves the stored string and every `is_*_env_allowed`
+        predicate wants a bare POSIX name, so accepting the padding here would
+        save a `token_env` that then resolves nowhere — the silently dead
+        config this save-time gate exists to turn into an error."""
+        resp = self._post(
+            seeded_app,
+            {"data_source": {"keboola": {"token_env": " KEBOOLA_STORAGE_TOKEN "}}},
+        )
+
+        assert resp.status_code == 422, resp.text
+        assert "data_source.keboola.token_env" in resp.json()["detail"]
+        assert not self._overlay_path(seeded_app).exists()
+
+    def test_a_whitespace_only_name_reads_as_unset(self, seeded_app):
+        """Blank is "use the default" to every reader, so it is not a refusal."""
+        resp = self._post(seeded_app, {"data_source": {"keboola": {"token_env": "   "}}})
+
+        assert resp.status_code == 200, resp.text
+
     def test_a_non_string_value_is_left_to_the_shape_validators(self, seeded_app):
         resp = self._post(seeded_app, {"data_source": {"keboola": {"token_env": None}}})
 
