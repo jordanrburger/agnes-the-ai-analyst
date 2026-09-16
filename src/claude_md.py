@@ -409,6 +409,37 @@ def compute_default_claude_md(
     )
 
 
+#: The spelling convention (#2499). The shipped template carries it as one
+#: bullet of the analyst rails; an admin override saved at
+#: /admin/workspace-prompt REPLACES that template wholesale, so on every
+#: instance that customized its prompt the rule would silently vanish — and
+#: those are the instances most likely to also generate documents. The
+#: rendered override therefore gets this section appended unless it already
+#: states the rule itself (an admin may word it their own way; the marker is
+#: the phrase, not the section). Same wording as
+#: ``app/chat/agent_profile.WRITING_LOCALE_RAILS``, which does the same job
+#: for a persona that replaces the workspace prompt.
+WRITING_LOCALE_RULE = """
+---
+
+## Spelling convention
+
+Write American English in every reply and every document you produce —
+"organize", "color", "behavior", "artifact" — regardless of your own
+default. This is a platform convention, not a per-answer choice.
+"""
+
+#: The phrase that marks the rule as present, whichever template stated it.
+_WRITING_LOCALE_MARKER = "Write American English"
+
+
+def _with_locale_rule(rendered: str) -> str:
+    """Append :data:`WRITING_LOCALE_RULE` unless ``rendered`` already states it."""
+    if _WRITING_LOCALE_MARKER in rendered:
+        return rendered
+    return rendered.rstrip("\n") + "\n" + WRITING_LOCALE_RULE
+
+
 def render_claude_md(
     # Optional because Postgres instances pass ``None``: the function routes
     # its own state reads through the repository factory, so on PG there is no
@@ -441,6 +472,11 @@ def render_claude_md(
     ``is_sandbox``: see ``build_claude_md_context``. Callers rendering for the
     chat sandbox must pass ``True``; the default (``False``) matches the
     laptop-workspace / ``GET /api/welcome`` path.
+
+    An override that does not state the American-English spelling rule gets
+    :data:`WRITING_LOCALE_RULE` appended after rendering (#2499) — the rule
+    is a platform convention the shipped template carries and an override
+    would otherwise drop.
     """
     from src.initial_workspace import resolve_prompt
 
@@ -448,8 +484,12 @@ def render_claude_md(
     source = content if content else _load_default_template()
     env = make_prompt_env()
     template = env.from_string(source)
-    return template.render(
+    rendered = template.render(
         **build_claude_md_context(
             conn, user=user, server_url=server_url, is_sandbox=is_sandbox, has_cli=has_cli, now=now
         )
     )
+    # An override replaced the shipped template, and with it the spelling
+    # rule the template carries; the rule is a platform convention, not part
+    # of what an admin customizes — see WRITING_LOCALE_RULE.
+    return _with_locale_rule(rendered) if content else rendered

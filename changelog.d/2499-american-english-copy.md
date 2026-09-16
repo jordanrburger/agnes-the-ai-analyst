@@ -18,4 +18,9 @@
   carriers state it: the default workspace prompt
   (`config/claude_md_template.txt`, a new "## Rules" bullet) and every named
   agent persona (`app/chat/agent_profile.py`'s new `WRITING_LOCALE_RAILS`,
-  appended unconditionally alongside the existing data-access floor).
+  appended unconditionally alongside the existing data-access floor). An
+  admin override of the workspace prompt (`/admin/workspace-prompt`)
+  replaces the shipped template wholesale, so the rendered override gets the
+  same rule appended unless it already states it (`src/claude_md.py`'s
+  `WRITING_LOCALE_RULE`) — a customized prompt no longer drops the
+  convention.

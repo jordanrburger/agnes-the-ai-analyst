@@ -114,6 +114,40 @@ def test_render_uses_override_when_set(conn):
     assert "charlie@example.com" in out
 
 
+def test_override_without_the_spelling_rule_gets_it_appended(conn):
+    """#2499: an admin override replaces the shipped template wholesale, and
+    with it the American-English rule the template carries. The rule is a
+    platform convention, so the rendered override carries it regardless."""
+    ClaudeMdTemplateRepository(conn).set(
+        "# {{ instance.name }} Workspace\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "Write American English" in out
+    # Appended AFTER the override's own content, never spliced into it.
+    assert out.index("Hello ") < out.index("Write American English")
+    assert out.count("Write American English") == 1
+
+
+def test_override_stating_the_spelling_rule_is_left_alone(conn):
+    """An admin may word the rule themselves; the phrase is the marker and
+    nothing is appended twice."""
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\nWrite American English, always. Hello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert out.count("Write American English") == 1
+    assert "## Spelling convention" not in out
+
+
+def test_default_template_states_the_spelling_rule_exactly_once(conn):
+    """The shipped template carries the rule itself; the append path must not
+    fire on the default render (which would say it twice)."""
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert out.count("Write American English") == 1
+
+
 def test_render_override_tables_list(conn):
     # Seed a table registry entry and ensure the test user is an admin so
     # RBAC filtering does not hide the table.
