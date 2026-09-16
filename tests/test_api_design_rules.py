@@ -86,6 +86,10 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/scripts/{script_id}/run",
         "/api/marketplaces/{marketplace_id}/sync",
         "/api/marketplaces/sync-all",
+        # Process a facet-extraction batch now. Same command-bus shape as
+        # /api/sync/trigger above: it dispatches the scheduled work early, it
+        # owns no resource, and there is no row whose state "ran" would be.
+        "/api/admin/session-analysis/run",
         # State transitions on governance resources
         "/api/memory/admin/approve",
         "/api/memory/admin/reject",

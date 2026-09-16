@@ -647,12 +647,12 @@
            row is for. #}
     </div>
 
-    {# `dev_preview != 'member'` is the local-dev audience switch: previewing
+    {# `'member' not in dev_preview_on` is the local-dev audience switch: previewing
        as a member has to take the Admin destination away, or the preview shows
        an admin rail beside a member page and answers the wrong question. It
        changes the RENDER only — the caller keeps every permission they had,
        and /admin still answers if they type it. See _dev_preview.html. #}
-    {% if session.user.is_admin and dev_preview != 'member' %}
+    {% if session.user.is_admin and 'member' not in dev_preview_on %}
     {# Admin — the last thing in the bottom zone, behind the nav's only divider
        (rail.css): a different KIND of destination from Library/Agents
        (operating the instance vs. using it).
@@ -894,7 +894,7 @@
        what keep that script off the chain: every lookup there is guarded
        (`if (count)`, `if (ringFill)`), so it finds nothing and leaves this
        row alone rather than writing analyst numbers over admin ones. #}
-    {% set _setup_chain = admin_setup_rail() if session.user.is_admin and dev_preview != 'member' else None %}
+    {% set _setup_chain = admin_setup_rail() if session.user.is_admin and 'member' not in dev_preview_on else None %}
     {% if _setup_chain and not _setup_chain.complete %}
     {% set _pct = (_setup_chain.done / _setup_chain.total * 94.248) if _setup_chain.total else 0 %}
     {# Skipped-state suppression, BEFORE the card paints ──────────────────
@@ -1168,7 +1168,7 @@
                 {% endif %}
                 <span class="rail-user-txt">
                     <b>{{ session.user.name or session.user.email }}</b>
-                    {% if session.user.is_admin and dev_preview != 'member' %}<span class="rail-user-role">Admin</span>{% endif %}
+                    {% if session.user.is_admin and 'member' not in dev_preview_on %}<span class="rail-user-role">Admin</span>{% endif %}
                 </span>
             </button>
             <div class="app-user-menu-panel" id="userMenuPanel" role="menu" hidden>

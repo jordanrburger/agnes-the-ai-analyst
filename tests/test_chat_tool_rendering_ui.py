@@ -218,6 +218,9 @@ def test_tool_label_executable():
         # Track C7 (@delegation MVP) — the in-sandbox SDK tool
         # (app/chat/runner.py::_delegation_mcp_server) names itself this way.
         ["mcp__agnes-delegation__delegate_to_agent", {"agent_slug": "b-agent", "message": "hi"}],
+        # The engine's subagent dispatch arrives under either spelling.
+        ["Task", {"subagent_type": "kbc-sql-reviewer"}],
+        ["Agent", {"subagent_type": "kbc-sql-reviewer"}],
         ["totally_unknown_tool", {}],
         [None, None],
     ]
@@ -229,8 +232,10 @@ def test_tool_label_executable():
     assert res[3] == "Reading a file"
     assert res[4] == "Crm search accounts", "mcp prefix stripped, words humanized"
     assert res[5] == "Delegating to another agent"
-    assert res[6] == "Totally unknown tool"
-    assert res[7] == "tool"
+    assert res[6] == "Delegating to a subagent"
+    assert res[7] == "Delegating to a subagent", "the `Agent` spelling must not fall through to the humanizer"
+    assert res[8] == "Totally unknown tool"
+    assert res[9] == "tool"
     assert not any("mcp__" in r for r in res)
 
 

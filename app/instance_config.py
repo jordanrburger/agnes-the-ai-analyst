@@ -309,10 +309,11 @@ def load_instance_config(*, strict: bool = False) -> dict:
     # the static base through ``_resolve_env_refs`` already, but raw
     # ``yaml.safe_load`` here would leave overlay strings like
     # ``${ANTHROPIC_API_KEY}`` as literal placeholders. /api/admin/configure
-    # writes exactly that string into the seeded ai: block (#176), so we
-    # mirror the resolver here before the deep-merge — without it, the
-    # LLM factory receives the literal placeholder and rejects it as an
-    # invalid api key (#179 review fix).
+    # writes exactly that string into the seeded ai: block (#176), so the
+    # overlay is resolved before the deep-merge too (#179 review fix) — but
+    # through ``resolve_overlay_env_refs``, which resolves a reference only in
+    # a credential field and only for an allowlisted env var, because this
+    # file is written through the admin API (see ``app.config_env_refs``).
     #
     # `overlay_degraded` tracks whether THIS read/parse attempt failed for
     # any reason short of the fail-closed OSError-unreadable case below
@@ -431,9 +432,9 @@ def load_instance_config(*, strict: bool = False) -> dict:
             overlay_degraded = True
         try:
             overlay = yaml.safe_load(raw or "") or {}
-            from config.loader import _resolve_env_refs
+            from app.config_env_refs import resolve_overlay_env_refs
 
-            overlay = _resolve_env_refs(overlay)
+            overlay = resolve_overlay_env_refs(overlay)
             base = _deep_merge(base, overlay)
             logger.info("Merged overlay from %s", overlay_path)
         except Exception:
@@ -2563,4 +2564,80 @@ def get_conversation_export_config() -> Optional[dict]:
         "headers_secret_env": headers_secret_env,
         "interval_minutes": interval_minutes,
         "surfaces": surfaces,
+    }
+
+
+def _clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
+    """Coerce ``raw`` to an ``int`` clamped to ``[lo, hi]``, or ``default``
+    when it can't be parsed as one. Shared by :func:`get_session_analysis_config`
+    for its two bounded-int knobs, mirroring the inline try/except idiom
+    :func:`get_conversation_export_config` uses for ``interval_minutes``
+    above, plus clamping instead of a bare positivity check.
+    """
+    try:
+        value = int(raw)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, value))
+
+
+#: Corpora the facet pipeline knows how to read.
+_SESSION_ANALYSIS_CORPORA = ("chat", "analyst")
+
+#: Defaults and clamp bounds for the numeric `session_analysis` knobs, named
+#: once so the server-config panel cannot document a default the resolver
+#: below does not actually apply. `_flag_default`'s docstring records what
+#: hand-copying one costs: `chat.approvals_enabled` shipped documented as
+#: off-by-default while the registry and the runtime had it on.
+SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
+    # key: (default, lo, hi)
+    "max_conversations_per_run": (500, 1, 10000),
+    "interval_minutes": (60, 5, 1440),
+    "max_concurrent": (8, 1, 32),
+}
+
+
+def get_session_analysis_config() -> Optional[dict]:
+    """Resolved ``session_analysis`` block, or ``None`` when the feature is off.
+
+    Returns ``None`` rather than a dict carrying ``enabled: False`` so every
+    caller guards with a single ``if cfg is None: return`` — same shape as
+    :func:`get_conversation_export_config` directly above.
+
+    A malformed value is clamped or defaulted, never raised: this is read on
+    a scheduler tick, and a typo in ``instance.yaml`` should degrade the
+    feature, not take the tick down with it.
+    """
+    if not feature_enabled(
+        "session_analysis", "enabled", env_var="AGNES_SESSION_ANALYSIS_ENABLED", default=False
+    ):
+        return None
+
+    model = str(get_value("session_analysis", "model", default="") or "").strip()
+
+    raw_corpora = get_value("session_analysis", "corpora", default=None)
+    if isinstance(raw_corpora, (list, tuple)) and raw_corpora:
+        corpora = tuple(c for c in raw_corpora if c in _SESSION_ANALYSIS_CORPORA)
+    else:
+        corpora = ()
+    if not corpora:
+        # Empty, absent or fully-invalid = every corpus.
+        corpora = _SESSION_ANALYSIS_CORPORA
+
+    def _bounded(key: str) -> int:
+        default, lo, hi = SESSION_ANALYSIS_BOUNDS[key]
+        return _clamped_int(
+            get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi
+        )
+
+    max_per_run = _bounded("max_conversations_per_run")
+    interval_minutes = _bounded("interval_minutes")
+    max_concurrent = _bounded("max_concurrent")
+
+    return {
+        "model": model,
+        "corpora": corpora,
+        "interval_minutes": interval_minutes,
+        "max_conversations_per_run": max_per_run,
+        "max_concurrent": max_concurrent,
     }

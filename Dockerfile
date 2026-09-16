@@ -163,7 +163,10 @@ ARG EXTRA_EXTRAS=""
 # release used to reach the image untested. The lock is kept in step with
 # pyproject.toml by CI's blocking `lock-check` job. The comma-list ARG is
 # spliced in as extra positional extras; the script skips empty tokens.
-RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
+# `session-analysis` carries only langdetect — pure Python, no torch — so the
+# conversation_language facet works on the shipped image instead of being
+# permanently "und".
+RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction session-analysis $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
 
 # Run as non-root user for container hardening (C13).
 # uid/gid pinned to 999 so host-side chown in startup-script.sh.tpl can match

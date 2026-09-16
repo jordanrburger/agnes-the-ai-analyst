@@ -741,6 +741,17 @@ Sections `auth` and `server` are "danger zones" — mutating them requires sendi
 `confirm_danger: true` in the request body, since incorrect values can lock
 administrators out of the instance.
 
+An env-var reference (`${VAR}`) is accepted only in a credential field (a key
+such as `api_key`, `client_secret` or `password`) outside `connectors`, and only
+for an env var bound to that exact field: `ai.api_key` → `ANTHROPIC_API_KEY`,
+`LLM_API_KEY` or `OPENROUTER_API_KEY`, `ai.anthropic_api_key` →
+`ANTHROPIC_API_KEY`, `auth.keboola.client_secret` →
+`KEBOOLA_OAUTH_CLIENT_SECRET`, unless the operator replaces these bindings with
+`AGNES_CONFIG_OVERLAY_ENV_REFS` (`<dotted.key.path>=<ENV_VAR>` entries). Any
+other reference is rejected with 422 naming its path. The config loader applies
+the same rule to the overlay file itself, so a reference it would reject is
+served as literal text, never as the variable's value.
+
 ### 5.2 Export/apply the overlay as reviewable YAML
 
 `GET /api/admin/server-config/overlay` returns the raw on-disk overlay
@@ -1322,6 +1333,27 @@ the owner route does.
 - /api/admin/sessions/list
 - /api/admin/sessions/{username}/{session_file}/download
 - /api/admin/sessions/{username}/{session_file}/transcript
+
+### `/api/admin/session-analysis` — Conversation facet analysis (admin)
+
+Aggregates over `session_facets` for the `/admin/session-analysis` page,
+plus the management surface that page's strip drives. Postgres-only: on a
+DuckDB app-state instance these answer a typed `501
+requires_postgres_backend`.
+
+`status` reports whether the feature is on, which model actually resolved
+(a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,
+the cadence, and the current row count. `run` processes one batch now
+instead of waiting for the schedule — it takes the same per-processor lock
+as the scheduled pass and honours the same batch caps, so it cannot
+double-spend against a tick already in flight. It costs one LLM call per
+conversation processed.
+
+- /api/admin/session-analysis/summary
+- /api/admin/session-analysis/facets
+- /api/admin/session-analysis/status
+- /api/admin/session-analysis/backfill/estimate
+- /api/admin/session-analysis/run
 
 ### `/api/admin/activity` — Activity feed
 
@@ -4292,7 +4324,9 @@ interactive OAuth browser flow. The token is returned once and must be saved by 
 - /api/me/elevation
 - /api/me/external-identity
 - /api/me/home-stats
+- /api/me/onboarding-status
 - /api/me/onboarded
+- /api/me/setup-code
 - /api/me/stats/queries
 - /api/me/stats/sessions
 - /api/me/stats/sync

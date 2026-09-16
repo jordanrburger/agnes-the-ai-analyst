@@ -182,6 +182,13 @@ CATALOG: dict[str, AuditEvent] = {
     "reports.marketplace_digest": AuditEvent(
         "reports.marketplace_digest", "system", "The scheduled marketplace digest report ran."
     ),
+    "session_analysis.run": AuditEvent(
+        "session_analysis.run",
+        "system",
+        "An admin triggered a conversation-facet pass from /admin/session-analysis. "
+        "Cataloged rather than exempt because it spends money — one LLM call per "
+        "conversation in the batch — so who started it and when is worth keeping.",
+    ),
     "run_audit_prune": AuditEvent("run_audit_prune", "system", "The scheduled audit-log retention prune ran."),
     "run_blocked_purge": AuditEvent("run_blocked_purge", "system", "The scheduled blocked-content purge ran."),
     "run_corporate_memory": AuditEvent(
@@ -316,6 +323,12 @@ CATALOG: dict[str, AuditEvent] = {
         "user_display_name_updated", "mutation", "A user's display name was updated."
     ),
     "user_onboarded": AuditEvent("user_onboarded", "mutation", "A new user completed onboarding."),
+    "setup_code_minted": AuditEvent(
+        "setup_code_minted",
+        "mutation",
+        "A signed-in user minted a single-use setup code for the universal setup "
+        "prompt on /home (the row records the TTL only, never the code).",
+    ),
     # --- entries below appended by later audit-coverage tasks ---
     # Task 2 (F1 — fallback middleware + route-posture ratchet)
     "http.request": AuditEvent(

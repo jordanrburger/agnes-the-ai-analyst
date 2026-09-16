@@ -21,6 +21,7 @@ import pytest
 
 from app.chat import agent_profile
 from app.chat.profiles import ChatProfile
+from src.chat_upload_types import accepted_extensions
 
 # ---------------------------------------------------------------------------
 # build_profile
@@ -243,6 +244,26 @@ def test_build_profile_file_delivery_rails_are_not_feature_gated(monkeypatch):
     monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
     assert agent_profile.FILE_DELIVERY_RAILS in agent_profile.build_profile(row).claude_md
+
+
+def test_build_profile_file_delivery_rails_name_uploadable_document_types(monkeypatch):
+    """#2492: a persona'd agent has no OTHER text mentioning `uploads/` at
+    all — the default Workspace Prompt's "Directory Structure" section
+    (`config/claude_md_template.txt`) is part of what a persona replaces,
+    the same gap #1975 fixed for `outputs/` one section over. So its only
+    source for "what can the user hand me" was its own general knowledge,
+    which is how a user was told a `.pptx` was fine to attach while the
+    upload endpoint's allowlist did not yet accept it.
+
+    The list here is computed from `src/chat_upload_types.py` — the SAME
+    allowlist `POST /api/chat/uploads` validates against — so the prompt and
+    the endpoint cannot drift silently apart again."""
+    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    row = _agent_row(system_prompt="You write poems.")
+    md = agent_profile.build_profile(row).claude_md
+    assert "uploads/" in md
+    for ext in accepted_extensions("document"):
+        assert ext in md, f"accepted document extension {ext!r} missing from the agent prompt"
 
 
 def test_build_profile_appends_provenance_rails(monkeypatch):
@@ -807,3 +828,93 @@ def test_workspace_prompt_teaches_folder_scoping_before_searching():
     assert "path_prefix" in template
     assert "Never offer scope you have not verified" in template
     assert "capped_no_match" in template
+
+
+# ---------------------------------------------------------------------------
+# The picker is a THIRD copy of the allowlist, and it is the one a user meets
+# first. Devin Review on #2505: the endpoint began accepting .pptx/.rtf while
+# the browse dialog still listed PDF, images, TXT and MD — so the format the
+# agent said it could take was one the user could not select. Drag-and-drop
+# bypassed the hint and worked, which made the file look like the problem.
+# ---------------------------------------------------------------------------
+
+
+def test_the_picker_offers_every_document_and_image_type_the_endpoint_takes():
+    from src.chat_upload_types import ALLOWED_CONTENT_TYPES, picker_accept
+
+    accept = picker_accept("image", "document")
+    for ct in ALLOWED_CONTENT_TYPES["document"] | ALLOWED_CONTENT_TYPES["image"]:
+        assert ct in accept, f"{ct} is accepted by the endpoint but hidden from the picker"
+    for ext in (".pptx", ".rtf", ".docx", ".doc", ".pdf", ".png", ".md"):
+        assert ext in accept, f"{ext} missing from the picker"
+
+
+def test_the_picker_does_not_offer_what_the_endpoint_refuses():
+    """The other direction: an `accept` wider than the allowlist invites a file
+    that is then rejected after the upload, which is a worse failure than not
+    offering it."""
+    from src.chat_upload_types import ALLOWED_CONTENT_TYPES, picker_accept
+
+    accept = picker_accept("image", "document")
+    allowed = ALLOWED_CONTENT_TYPES["document"] | ALLOWED_CONTENT_TYPES["image"]
+    for entry in accept.split(","):
+        if "/" in entry:  # a Content-Type, not an extension
+            assert entry in allowed, f"picker offers {entry}, which the endpoint refuses"
+
+
+def test_accepted_extensions_returns_extensions_not_mime_strings():
+    """The helper's whole contract. `application/octet-stream` used to fall
+    through as a raw MIME label into both the picker and the agent prompt."""
+    from src.chat_upload_types import ALLOWED_CONTENT_TYPES, accepted_extensions
+
+    for kind in ALLOWED_CONTENT_TYPES:
+        for ext in accepted_extensions(kind):
+            assert "/" not in ext, f"{kind}: {ext!r} is a Content-Type, not an extension"
+
+
+def test_the_visible_hint_names_the_same_formats():
+    from src.chat_upload_types import picker_hint
+
+    hint = picker_hint("image", "document")
+    for label in ("PPTX", "RTF", "PDF", "PNG", "MD"):
+        assert label in hint, f"{label} accepted but not named under the drop zone"
+
+
+def test_the_chat_template_derives_the_picker_instead_of_listing_it():
+    """The drift Devin found was a hard-coded `accept` list in the template
+    going stale against the endpoint's allowlist. Rendering `/chat` here is not
+    possible (the route needs `app.state.chat_config`, which the test app does
+    not set up), so this pins the wiring that makes the drift impossible: the
+    template must read the server-derived values, and must not carry its own
+    list of formats."""
+    from pathlib import Path
+
+    html = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "chat.html").read_text()
+    assert "{{ upload_accept }}" in html, "the picker must take its accept list from the allowlist"
+    assert "{{ upload_hint }}" in html, "the visible hint must come from the same place"
+    assert 'accept=".pdf' not in html, "a hand-written accept list is what went stale before"
+
+
+
+def test_a_jpeg_is_never_described_as_unsupported():
+    """`image/jpeg` is accepted, so a file named `.jpeg` is as accepted as one
+    named `.jpg`. The label map keeps one canonical label per type, which made
+    the alias look unsupported on every surface that lists labels — and the
+    agent prompt tells the model to REFUSE what is not listed (Devin Review on
+    #2505). Covers all three surfaces that tell a person what they may attach.
+    """
+    from src.chat_upload_types import accepted_extensions, picker_accept
+
+    assert "jpeg" in accepted_extensions("image"), "the prompt would refuse a .jpeg"
+    assert "markdown" in accepted_extensions("document"), "same for the .markdown alias"
+    assert ".jpeg" in picker_accept("image", "document"), "the picker would hide a .jpeg"
+
+
+def test_the_visible_hint_stays_compact():
+    """The hint is the one surface where completeness is NOT the goal: a reader
+    skimming a drop zone does not need JPG and JPEG side by side."""
+    from src.chat_upload_types import picker_hint
+
+    hint = picker_hint("image", "document")
+    assert "JPG" in hint and "JPEG" not in hint
+    assert "MD" in hint and "MARKDOWN" not in hint

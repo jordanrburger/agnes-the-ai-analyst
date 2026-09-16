@@ -128,6 +128,53 @@ def test_upload_document_pdf(client: TestClient, data_dir: Path) -> None:
     assert body["filename"] == "report.pdf"
 
 
+def test_upload_document_pptx(client: TestClient, data_dir: Path) -> None:
+    """PPTX uploaded with kind=document lands in uploads/ (#2492).
+
+    ``.pptx`` was missing from the ``document`` content-type allowlist even
+    though it is a first-class artifact everywhere else in the product
+    (``src/office_preview.py`` renders decks slide by slide, the agent
+    profile prompt names ``.pptx`` as a document type) and the ingest
+    pipeline already converts it (``src/ingest/convert.py``'s
+    ``DOCLING_SUFFIXES``).
+    """
+    pptx_content = b"PK\x03\x04" + b"\x00" * 16  # minimal fake OOXML zip header
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={
+            "file": (
+                "deck.pptx",
+                io.BytesIO(pptx_content),
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            )
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["kind"] == "document"
+    assert body["filename"] == "deck.pptx"
+
+
+@pytest.mark.parametrize("content_type", ["application/rtf", "text/rtf"])
+def test_upload_document_rtf(client: TestClient, data_dir: Path, content_type: str) -> None:
+    """RTF uploaded with kind=document lands in uploads/ (#2492).
+
+    Both MIME types browsers use for ``.rtf`` (``application/rtf`` and
+    ``text/rtf``) are accepted — ``src/corpus_allowlist.py`` already treats
+    ``rtf`` as a tier1 (text-extractable) extension for the same reason.
+    """
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("notes.rtf", io.BytesIO(b"{\\rtf1 hello}"), content_type)},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["kind"] == "document"
+    assert body["filename"] == "notes.rtf"
+
+
 # ---------------------------------------------------------------------------
 # register_as_table
 # ---------------------------------------------------------------------------
@@ -339,6 +386,34 @@ def test_unsupported_content_type_rejected(client: TestClient) -> None:
         files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
     )
     assert resp.status_code == 415
+
+
+def test_content_type_rejection_names_reason_and_accepted_list(client: TestClient) -> None:
+    """The 415 detail must name the ACTUAL reason and what IS accepted (#2492).
+
+    Before this, a wrong content type, an oversized file, and a bad filename
+    all read alike to a caller that only sees the status code — and the raw
+    ``detail`` buried the offending MIME type in a wall of other MIME
+    strings. It must name the rejected type in plain terms and enumerate
+    accepted extensions (not raw ``application/vnd...`` strings) for the
+    kind that was requested.
+    """
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "document"},
+        files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/x-msdownload")},
+    )
+    assert resp.status_code == 415
+    detail = resp.json()["detail"]
+    # Names the actual rejected type.
+    assert "application/x-msdownload" in detail
+    # Lists what IS accepted, in human terms — an extension, not a bare MIME
+    # string nobody types by hand.
+    assert "pptx" in detail
+    assert "rtf" in detail
+    assert "pdf" in detail
+    # Never a raw document MIME string leaking into the "accepted" list.
+    assert "application/vnd.openxmlformats" not in detail
 
 
 # ---------------------------------------------------------------------------
