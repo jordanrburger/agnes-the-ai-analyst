@@ -26,6 +26,17 @@
   `+` in it, so every build-stamped version failed it and silently fell back to
   the literal string `dev`.
 
+- **`agnes self-upgrade` compares stamped versions correctly even where
+  `packaging` is not installed.** The comparison prefers
+  `packaging.version.Version` and fell back to splitting on `.` and `int()`-ing
+  every part — which raises on the `+` of a stamped version and returned
+  "not newer". `packaging` was not a core dependency of the CLI wheel, so an
+  isolated `uv tool install` hit that fallback and would have stopped
+  upgrading forever: the exact failure the stamp exists to prevent, through a
+  different door. The fallback now understands the local segment, and
+  `packaging` is a core dependency so the precise PEP 440 path is the one that
+  normally runs.
+
 ### Changed
 - **A release cut can no longer be frozen by one nobody approved.**
   `daily-cut.yml` skips while any open PR carries the `release-cut` label, so a

@@ -101,6 +101,12 @@ dependencies = [
     # and `src/images/`. Pillow was marked test-only when the vision ingest
     # path never imported PIL; it now generates production assets.
     "pillow>=10.0.0",
+    # PEP 440 comparison for `agnes self-upgrade`. The CLI compares the
+    # server's wheel version against its own, and CI stamps a LOCAL segment
+    # onto every published wheel — so this is core, not optional: without it
+    # an isolated `uv tool install` falls back to a hand-rolled comparison
+    # for the one decision that controls whether anyone ever upgrades.
+    "packaging>=23.0",
 ]
 
 [project.optional-dependencies]
