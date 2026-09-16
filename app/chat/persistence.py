@@ -477,12 +477,23 @@ class ChatRepository:
         (``services/session_pipeline/runner.py``, F4 — audit-full-coverage
         plan) to find export candidates without an O(users) fan-out over
         every registered user.
+
+        A seeded system identity's sessions are left out before the cap,
+        like the Postgres sibling does (see its docstring for why) -- on
+        the canonical e-mail list alone, the frozen DuckDB ``users`` table
+        having no ``kind`` column.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.list_recently_active(limit=limit)
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        placeholders = ",".join("?" for _ in SYSTEM_IDENTITY_EMAILS)
         rows = self._conn.execute(
-            _SESSION_SELECT + _SESSION_GROUP + " HAVING COUNT(m.id) > 0 ORDER BY last_message_at DESC LIMIT ?",
-            [limit],
+            _SESSION_SELECT
+            + f" WHERE lower(s.user_email) NOT IN ({placeholders})"
+            + _SESSION_GROUP
+            + " HAVING COUNT(m.id) > 0 ORDER BY last_message_at DESC LIMIT ?",
+            [*SYSTEM_IDENTITY_EMAILS, limit],
         ).fetchall()
         return [_row_to_session(r) for r in rows]
 
@@ -506,13 +517,27 @@ class ChatRepository:
         CTE derives it the same way ``_SESSION_SELECT`` does, and every
         filter/keyset clause below reads that derived column rather than a
         table one.
+
+        A seeded system identity's sessions are left out in the query, like
+        the Postgres sibling does (see its docstring for the keyset reason).
+        The frozen DuckDB ``users`` table has no ``kind`` column, so this
+        side matches on the canonical e-mail list alone -- exactly the
+        fallback ``src.service_accounts.is_system_identity`` itself takes on
+        a DuckDB row.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.list_completed_between(
                 since, until, surfaces=surfaces, agent_id=agent_id, limit=limit, after=after
             )
-        clauses = ["last_message_at IS NOT NULL", "last_message_at >= ?", "last_message_at < ?"]
-        params: list = [since, until]
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        clauses = [
+            "last_message_at IS NOT NULL",
+            "last_message_at >= ?",
+            "last_message_at < ?",
+            f"lower(user_email) NOT IN ({','.join('?' for _ in SYSTEM_IDENTITY_EMAILS)})",
+        ]
+        params: list = [since, until, *SYSTEM_IDENTITY_EMAILS]
         if surfaces:
             clauses.append("surface = ANY(?)")
             params.append(list(surfaces))

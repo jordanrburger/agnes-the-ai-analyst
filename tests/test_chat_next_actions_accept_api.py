@@ -143,7 +143,7 @@ def test_unknown_turn_is_404_and_writes_nothing(client, pg_faked):
 
 def test_stranger_gets_404_never_403(client, pg_faked, monkeypatch):
     chat_id = _create_session(client)
-    monkeypatch.setattr("app.api.chat._can_rate", lambda repo, s, user: False)
+    monkeypatch.setattr("app.api.chat._is_owner_or_live_participant", lambda repo, s, user: False)
     assert _accept(client, chat_id).status_code == 404
 
 

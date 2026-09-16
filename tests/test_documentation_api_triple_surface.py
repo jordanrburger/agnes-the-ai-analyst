@@ -2290,6 +2290,22 @@ _EXEMPT: dict[str, str] = {
         "conversations, tool call bodies) under the content-export policy is a "
         "bulk admin export, not an agent-facing query"
     ),
+    # Per-user session status stream (2026-09-16). The ticket exists solely to
+    # open the browser's live status socket (WS /api/chat/status/stream) — the
+    # feed behind the rail's per-row status dots and browser notifications.
+    # Structurally the same kind of route as the grandfathered per-session
+    # ticket (POST /api/chat/sessions/{chat_id}/ticket): an ephemeral,
+    # one-shot, 60 s credential for a socket only a page keeps open. No
+    # terminal client holds a status socket, so there is no CLI verb, and an
+    # agent's view of "what are my conversations doing" is already the
+    # `status` field on GET /api/chat/sessions, so no MCP tool either.
+    "/api/chat/status/ticket": (
+        "one-shot 60 s ticket that only opens the browser's per-user status "
+        "WebSocket (WS /api/chat/status/stream); same kind of route as the "
+        "grandfathered POST /api/chat/sessions/{chat_id}/ticket. No terminal "
+        "client keeps a status socket open (no CLI), and the same facts are "
+        "already on GET /api/chat/sessions as `status` (no MCP tool)"
+    ),
 }
 
 

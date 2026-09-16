@@ -160,6 +160,46 @@ class TestManifestExtensions:
         assert dom["requirement"] == "required"
         assert "md5" in dom and "bundle_url" in dom
 
+    def test_required_count_agrees_with_what_the_domain_actually_ships(self, seeded_app):
+        """The md5 and the bundle are computed over `select_distributable_items`,
+        which delivers a required item in any status but `revoked`/`rejected`.
+        `required_count` used to be derived separately, with its own
+        `status == "approved"` test, so an `expired` required rule shipped to
+        every analyst while the manifest reported 0 required for its domain — a
+        count that disagrees with the bundle it describes. (Devin Review on
+        this PR.)"""
+        from src.repositories.knowledge import KnowledgeRepository
+        from src.repositories.memory_domains import MemoryDomainsRepository
+
+        gid = _create_group_with_analyst("MCount")
+        did = _create_memory_domain("count-dom", "CountDom")
+        _grant(gid, "memory_domain", did, "required")
+
+        conn = get_system_db()
+        knowledge, domains = KnowledgeRepository(conn), MemoryDomainsRepository(conn)
+        for item_id, status in (("ki_c_ok", "approved"), ("ki_c_exp", "expired"), ("ki_c_rev", "revoked")):
+            knowledge.create(
+                id=item_id,
+                title=f"Rule {item_id}",
+                content="body",
+                category="engineering",
+                status="approved",
+                is_required=True,
+            )
+            if status != "approved":
+                knowledge.update_status(item_id, status)
+            domains.add_item(did, item_id, added_by="test")
+        conn.close()
+
+        body = (
+            seeded_app["client"]
+            .get("/api/sync/manifest", headers=_auth(seeded_app["analyst_token"]))
+            .json()
+        )
+        dom = next(d for d in body["memory_domains"] if d["slug"] == "count-dom")
+        # approved + expired ship; revoked does not.
+        assert dom["required_count"] == 2
+
     def test_manifest_emits_sync_pull_started(self, seeded_app):
         before = _telemetry_count("sync.pull_started", "analyst1")
         seeded_app["client"].get(

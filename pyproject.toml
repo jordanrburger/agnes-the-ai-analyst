@@ -62,7 +62,9 @@ dependencies = [
     # Cross-platform advisory file locking for the `agnes push` single-instance
     # guard. Wraps fcntl.flock on POSIX and msvcrt.locking on Windows behind
     # a uniform API; OS releases the lock automatically on process exit (no
-    # stale-lock detection required). Used by cli/lib/push_lock.py.
+    # stale-lock detection required). Used by cli/lib/push_lock.py and by
+    # src/memory_rules.py, which serializes the corporate-memory rule
+    # write+prune against concurrent chat-workspace convergences.
     "filelock>=3.13,<4",
     # MCP (Model Context Protocol) server for Claude Desktop Cowork integration.
     # `agnes mcp` starts a stdio subprocess that Claude Desktop connects to;

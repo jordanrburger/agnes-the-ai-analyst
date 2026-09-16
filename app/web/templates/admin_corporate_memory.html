@@ -2203,6 +2203,21 @@
           const created = await cr.json();
           const itemId = created.id;
 
+          // The create endpoint matches near-duplicate content in the same
+          // category and returns the EXISTING item's id instead of making a
+          // new one (see PR that added this). Steps 2-3 below patch/approve
+          // whatever id they're handed — safe only when that id is the row
+          // just inserted. On a duplicate match, stop here: continuing would
+          // silently overwrite an unrelated existing item's domains/audience
+          // and force it through approve/mandate just because this submission
+          // happened to read as a near-duplicate of it.
+          if (created.duplicate) {
+            showToast('Matched an existing item in this category (id ' + itemId + ') — nothing created or changed.', 'warning');
+            closeCreateMemoryItemModal();
+            refreshCurrentTab();
+            return;
+          }
+
           // Step 2 — if multi-domain or audience set, PATCH.
           const patchBody = {};
           if (domainIds.length > 1) patchBody.domain_ids = domainIds;

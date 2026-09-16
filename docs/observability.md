@@ -23,6 +23,19 @@ the usage rollups exactly like a CLI session. Controlled by
 restore the old no-materialized-copy behavior (`chat_messages` stays the
 only copy, no admin transcript viewer).
 
+One kind of chat session never enters that store, flag or no flag: a session
+owned by a seeded system identity (`scheduler@`, `semantic-drafter@`,
+`memory-curator@system.local` — `src.service_accounts.is_system_identity`).
+The semantic-layer auto-draft sweep runs up to three headless
+`semantic-model-builder` sessions as the semantic drafter every 55 minutes;
+those are Agnes talking to itself, not an analyst's conversation, so they are
+neither listed at `/admin/sessions` nor counted in its KPIs, users dropdown
+or usage rollups, and never reach the corporate-memory verification detector.
+The transcript route answers a typed `chat_transcript_system_identity` for
+such a session instead of "not exported yet". The outcome of an auto-draft is
+the `authoring_suggestions` row it filed, reviewable at its own surface
+([`docs/semantic-layer.md`](semantic-layer.md) → *Auto-draft sweep*).
+
 `/admin/activity` (`GET /api/admin/activity`, `agnes admin activity`, and the
 `activity` MCP tool) is a **unified, read-side projection** over the first
 four of those — `audit_log` + `sync_history` + `llm_usage` +
@@ -864,7 +877,14 @@ this cost and where does it burn". The corpus export is a different product:
 one COMPLETE record per chat session, every surface (web, Slack, Telegram,
 agent API), built on-instance from what the instance already keeps
 (`chat_sessions`, `chat_messages`, `llm_calls`, `chat_message_feedback`,
-`agent_memories`) — for "why are the answers bad, at scale".
+`agent_memories`) — for "why are the answers bad, at scale". A session owned
+by a seeded system identity (the semantic drafter's headless auto-draft turns)
+is not part of the corpus: `list_completed_between` leaves it out in the query
+itself, so neither this export nor the chat-corpus facet extraction that pages
+through the same assembly ever sees Agnes talking to itself. The push sink's
+late-feedback sweep (`session_ids_updated_between`) carries the same predicate,
+and `records_for_session_ids` refuses such a session on its own, so feedback
+filed against one cannot re-introduce it.
 
 ### Shape
 

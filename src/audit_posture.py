@@ -380,6 +380,7 @@ POSTURE: dict[str, str] = {
     "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
     "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
+    "POST /api/chat/status/ticket": "chat.status.ticket",
     "PUT /api/chat/journey": "chat.journey_update",
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
@@ -421,6 +422,11 @@ POSTURE: dict[str, str] = {
     # (owner|viewer — app/api/data_apps.py::patch_data_app); the handler
     # always writes its own row(s), so the fallback here is never used.
     "PATCH /api/data-apps/{slug}": "data_app.set_description",
+    # The primary/success action. The `repo_mode='linked'` branch (#2345)
+    # writes its own cataloged `data_app.link_create` row instead — a
+    # different domain effect (a catalogue entry for an app running
+    # elsewhere, no repo and no container), and the posture contract names
+    # one action per route, not one per branch.
     "POST /api/data-apps": "data_app.create",
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
@@ -1696,6 +1702,9 @@ WS_POSTURE: dict[str, str] = {
     # wave 2 plan's self-review notes); both streams are owner/participant-scoped.
     "WS /api/chat/sessions/{chat_id}/stream": "exempt:self",
     "WS /api/chat/sessions/{session_id}/join": "exempt:self",
+    # The caller's OWN conversations' status changes (running / awaiting input /
+    # idle) — no content, no other user's data; its ticket issuance is audited.
+    "WS /api/chat/status/stream": "exempt:self",
     # -- app.api.mcp_streamable / app.api.mcp_sse --------------------------------
     # Transport-level mounts; the actual tool invocations they carry are audited
     # per-call elsewhere (`mcp.tool_call`, `mcp.passthrough_call`).
@@ -1981,6 +1990,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
     "data_app_set_description": "data_app.set_description",
+    # Catalogue an externally hosted app as a grantable linked row (#2345) —
+    # the same REST route as `data_app_create`, different domain effect and so
+    # a different action (see the POST /api/data-apps comment above).
+    "data_app_link": "data_app.link_create",
     # Owner-scoped sharing for the `data_app` resource type (TCRD-291) — same
     # posture as the underlying REST routes (`GET/PUT /api/sharing/...` in
     # HTTP_POSTURE above): the read is UI-support (no content, just group
