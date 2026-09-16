@@ -1042,6 +1042,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
+    "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
@@ -1144,6 +1145,18 @@ def _flag_default_path(config_keys: tuple[str, ...], fallback: bool) -> bool:
         if s.config_keys == config_keys:
             return bool(s.default)
     return fallback
+
+
+def _session_analysis_default(key: str) -> int:
+    """The default `get_session_analysis_config()` actually applies.
+
+    Same no-second-copy rationale as `_flag_default` above: read from the one
+    table the resolver clamps against, so the panel cannot advertise a default
+    the runtime does not use.
+    """
+    from app.instance_config import SESSION_ANALYSIS_BOUNDS
+
+    return SESSION_ANALYSIS_BOUNDS[key][0]
 
 
 def _switch_default_path(config_keys: tuple[str, ...], fallback: Any) -> Any:
@@ -1337,6 +1350,86 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a table that already carries one stays protected — and the "
                 "distribution interlock stays enforced — regardless of this "
                 "flag's later state. New feature — off by default."
+            ),
+        },
+    },
+    "session_analysis": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("session_analysis", "enabled", False),
+            "hint": (
+                "Conversation facet extraction — distills every conversation, chat "
+                "and uploaded analyst session alike, into PII-free facets (task "
+                "category, outcome, success verdict) aggregated at "
+                "/admin/session-analysis. OFF by default because it COSTS ONE LLM "
+                "CALL PER CONVERSATION: turning it on starts a pass over existing "
+                "history, so price it first at POST "
+                "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
+                "Requires a process restart to (de)register the scheduler rows; "
+                "the page's \"Run now\" button processes a batch immediately "
+                "without one."
+            ),
+        },
+        # The four knobs below are declared for a reason beyond completeness:
+        # registering ANY known field for a section suppresses the generic
+        # JSON-bootstrap textarea the panel offers an all-unset section. With
+        # `enabled` alone declared, the toggle would have been the only thing
+        # an admin could reach — so the one field the help text calls the cost
+        # control would have had no UI at all, on exactly the fresh instance
+        # where pinning it before the first (charged) pass matters most.
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model for facet extraction. BLANK INHERITS `ai.model` above, "
+                "which may be a frontier model — it is not a cheap default. "
+                "This feature makes one call per conversation, so pinning a "
+                "small structured-extraction model here is the cost control. "
+                "Only applies when an `ai:` block exists; built from env "
+                "credentials alone the extractor keeps its own default and "
+                "logs that the pin could not be applied. "
+                "/admin/session-analysis shows the model that actually "
+                "resolved."
+            ),
+        },
+        "corpora": {
+            "kind": "array",
+            "item_kind": "string",
+            "hint": (
+                "Which conversation corpora to analyse: `chat` (web chat, "
+                "Slack, Telegram, the agent API) and/or `analyst` (uploaded "
+                "Claude Code session JSONL). Empty or absent means BOTH. Each "
+                "enabled corpus registers its own scheduler row."
+            ),
+        },
+        "interval_minutes": {
+            "kind": "int",
+            "default": _session_analysis_default("interval_minutes"),
+            "hint": (
+                "How often each enabled corpus is swept, in minutes. "
+                "Clamped 5-1440; the default is hourly. Read at scheduler "
+                "start, so a change needs a scheduler restart to take effect."
+            ),
+        },
+        "max_conversations_per_run": {
+            "kind": "int",
+            "default": _session_analysis_default("max_conversations_per_run"),
+            "hint": (
+                "Ceiling on conversations processed in ONE pass, per corpus — "
+                "the spend limit on a single tick, since each conversation is "
+                "one LLM call. Clamped 1-10000. The platform-wide "
+                "SESSION_PROCESSOR_MAX_PER_RUN still applies to the analyst "
+                "corpus; the tighter of the two wins."
+            ),
+        },
+        "max_concurrent": {
+            "kind": "int",
+            "default": _session_analysis_default("max_concurrent"),
+            "hint": (
+                "Extractions in flight at once within a pass. Clamped 1-32. "
+                "Raising it shortens a tick but concentrates load on the LLM "
+                "provider, where the rate limit is shared with every other "
+                "workload on this instance."
             ),
         },
     },
@@ -11136,6 +11229,21 @@ def run_session_processor(
     # without being unbounded in wall-clock terms. Do not re-exempt usage
     # from the time budget too.
     session_processor_cap = None if processor == "usage" else _session_processor_max_per_run()
+    # A processor may declare its own, config-driven per-run cap as a
+    # `max_sessions_per_run` attribute (read via getattr, so no existing
+    # processor has to change). `facets` sets it from
+    # `session_analysis.max_conversations_per_run`, which instance.yaml
+    # documents as "per scheduler tick, per corpus" — without this the
+    # analyst corpus was bounded only by the env default above and lowering
+    # that YAML knob to cap a backfill did nothing at all. The TIGHTER of
+    # the two wins: the env var is the platform-wide protective ceiling, the
+    # processor's own value is the operator's explicit cost control for that
+    # corpus, and neither should be able to loosen the other.
+    declared_cap = getattr(proc, "max_sessions_per_run", None)
+    if isinstance(declared_cap, int) and declared_cap > 0:
+        session_processor_cap = (
+            declared_cap if session_processor_cap is None else min(session_processor_cap, declared_cap)
+        )
     stats: dict = {}
     job_error: Exception | None = None
     try:

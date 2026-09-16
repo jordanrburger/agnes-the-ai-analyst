@@ -11781,6 +11781,19 @@ async def admin_sessions_page(
     return templates.TemplateResponse(request, "admin_sessions.html", ctx)
 
 
+@router.get("/admin/session-analysis", response_class=HTMLResponse)
+async def admin_session_analysis_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    """Aggregate view of conversation facets — task categories, failure
+    types, sentiment, by-corpus split. A shell; data loads client-side from
+    /api/admin/session-analysis/summary, same as the sessions page next
+    door."""
+    ctx = _build_context(request, user=user)
+    return templates.TemplateResponse(request, "admin_session_analysis.html", ctx)
+
+
 @router.get("/admin/adoption", response_class=HTMLResponse)
 async def admin_adoption_page(
     request: Request,

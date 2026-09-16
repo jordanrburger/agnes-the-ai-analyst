@@ -132,6 +132,9 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 - `/admin/sessions` — analyst (CLI) session transcripts.
 - `/admin/chat` — web-chat session transcripts.
 - `/admin/adoption` — adoption overview per user.
+- `/admin/session-analysis` — conversation facet analysis: task categories,
+  why conversations failed, sentiment, and success rate across both the
+  chat and analyst corpora. Off by default (`session_analysis.enabled`).
 
 ## API documentation (sidebar footer)
 

@@ -1334,6 +1334,27 @@ the owner route does.
 - /api/admin/sessions/{username}/{session_file}/download
 - /api/admin/sessions/{username}/{session_file}/transcript
 
+### `/api/admin/session-analysis` — Conversation facet analysis (admin)
+
+Aggregates over `session_facets` for the `/admin/session-analysis` page,
+plus the management surface that page's strip drives. Postgres-only: on a
+DuckDB app-state instance these answer a typed `501
+requires_postgres_backend`.
+
+`status` reports whether the feature is on, which model actually resolved
+(a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,
+the cadence, and the current row count. `run` processes one batch now
+instead of waiting for the schedule — it takes the same per-processor lock
+as the scheduled pass and honours the same batch caps, so it cannot
+double-spend against a tick already in flight. It costs one LLM call per
+conversation processed.
+
+- /api/admin/session-analysis/summary
+- /api/admin/session-analysis/facets
+- /api/admin/session-analysis/status
+- /api/admin/session-analysis/backfill/estimate
+- /api/admin/session-analysis/run
+
 ### `/api/admin/activity` — Activity feed
 
 - /api/admin/activity

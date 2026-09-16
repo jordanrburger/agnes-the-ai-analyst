@@ -312,6 +312,31 @@ surface). Same `observability.content_export` policy gate as the pull
 endpoint — refuses with no outbound request at all, and never advances the
 watermark, when that policy is off or excludes workload `chat`.
 
+### Session analysis (conversation facet extraction)
+
+See [`session-analysis.md`](session-analysis.md) for the full reference —
+the two corpora, incremental caching, the reconciliation rules, and cost.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Facet-extraction config block (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_config()` |
+
+Off by default. Setting `enabled: true` turns it on; `model` (blank = the
+instance's own `ai.model`, which may be a frontier model — one call per
+conversation, so pinning a small model here is the cost control) pins a
+specific model; `corpora`
+(empty = both) narrows to a subset of `[chat, analyst]`;
+`max_conversations_per_run` (default `500`, clamped `1`-`10000`) and
+`max_concurrent` (default `8`, clamped `1`-`32`) bound one scheduler tick.
+Turning it on is what registers the scheduler rows for the enabled corpora
+(`SCHEDULER_SESSION_FACETS_INTERVAL`, default hourly, drives both);
+Postgres-only — a DuckDB-backed instance's drivers no-op cleanly rather than
+erroring. The `conversation_language` facet additionally needs the optional
+`agnes[session-analysis]` extra (just `langdetect` — pure Python, no torch).
+The published image installs it. On a build that does not, that one field is
+always `"und"` and every other facet is unaffected — the import is lazy and
+its absence is a clean fallback, not an error.
+
 ---
 
 ## Annotated `instance.yaml` examples
