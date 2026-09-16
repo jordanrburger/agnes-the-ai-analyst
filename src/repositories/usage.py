@@ -1367,6 +1367,28 @@ class UsageRepository:
         )
         return event_id
 
+    def list_server_events(self, event_type: str, since: datetime, *, limit: int = 20000) -> list[dict]:
+        """Server-emitted events of one type since ``since``, oldest first.
+        ``props`` is the decoded ``friction_tags`` payload ``emit_server_event``
+        wrote (``{}`` when NULL). Mirrors ``UsagePgRepository.list_server_events``."""
+        rows = self.conn.execute(
+            """SELECT id, user_id, username, occurred_at, friction_tags
+               FROM usage_events
+               WHERE event_type = ? AND source = 'server' AND occurred_at >= ?
+               ORDER BY occurred_at ASC, id ASC LIMIT ?""",
+            [event_type, since, limit],
+        ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "user_id": r[1],
+                "username": r[2],
+                "occurred_at": r[3],
+                "props": _decode_props(r[4]),
+            }
+            for r in rows
+        ]
+
     def delete_older_than(self, days: int) -> int:
         """Retention prune — DELETE events older than now - days."""
         # DuckDB DELETE without RETURNING reports rowcount = -1, so count the
@@ -1724,6 +1746,20 @@ class UsageRepository:
             except Exception:
                 pass
             raise
+
+
+def _decode_props(raw) -> dict:
+    """``friction_tags`` → the ``props`` dict ``emit_server_event`` wrote (``{}``
+    when NULL or not an object). One copy per module, matching the pair's style."""
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _percentile(values: list[float], p: float) -> float:

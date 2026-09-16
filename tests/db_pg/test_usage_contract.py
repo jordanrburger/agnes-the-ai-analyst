@@ -1799,3 +1799,22 @@ def test_query_telemetry_still_flags_a_genuinely_unregistered_qualified_path(usa
     assert by_id["ledger"]["registered"] is True
     assert by_id["other-project.finance.gl_entries"]["registered"] is False
     assert by_id["not_a_table"]["registered"] is False
+
+
+def test_list_server_events_reads_back_what_emit_wrote(usage_repo):
+    repo, _raw, _backend = usage_repo
+    since = datetime.now(timezone.utc) - timedelta(minutes=1)
+    repo.emit_server_event(
+        event_type="chat.next_action.accept", user_id="u1", username="a@x", props={"turn_id": "t1", "edited": False}
+    )
+    repo.emit_server_event(
+        event_type="chat.next_action.accept", user_id="u2", username="b@x", props={"turn_id": "t2", "edited": True}
+    )
+    repo.emit_server_event(event_type="chat.message", user_id="u1", username="a@x", props={"surface": "web"})
+    rows = repo.list_server_events("chat.next_action.accept", since)
+    assert [r["user_id"] for r in rows] == ["u1", "u2"]
+    assert rows[0]["props"] == {"turn_id": "t1", "edited": False}
+    assert rows[1]["props"]["edited"] is True
+    assert rows[0]["username"] == "a@x"
+    assert repo.list_server_events("chat.next_action.accept", datetime.now(timezone.utc) + timedelta(days=1)) == []
+    assert len(repo.list_server_events("chat.next_action.accept", since, limit=1)) == 1

@@ -1319,6 +1319,23 @@ class UsagePgRepository:
             )
         return event_id
 
+    def list_server_events(self, event_type: str, since: datetime, *, limit: int = 20000) -> list[dict]:
+        """See ``UsageRepository.list_server_events`` (DuckDB)."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT id, user_id, username, occurred_at, friction_tags
+                       FROM usage_events
+                       WHERE event_type = :event_type AND source = 'server' AND occurred_at >= :since
+                       ORDER BY occurred_at ASC, id ASC LIMIT :lim"""
+                ),
+                {"event_type": event_type, "since": since, "lim": limit},
+            ).fetchall()
+        return [
+            {"id": r[0], "user_id": r[1], "username": r[2], "occurred_at": r[3], "props": _decode_props(r[4])}
+            for r in rows
+        ]
+
     def upsert_summary(self, summary: dict, *, processor_version: int) -> None:
         """Upsert on session_file PK.
 
@@ -1665,3 +1682,17 @@ class UsagePgRepository:
                 cutoff_30d = (datetime.now(timezone.utc) - timedelta(days=30)).date()
                 self._rebuild_window(conn, "last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins)
                 self._mark_last_30d_refreshed(conn)
+
+
+def _decode_props(raw) -> dict:
+    """``friction_tags`` → the ``props`` dict ``emit_server_event`` wrote (``{}``
+    when NULL or not an object). One copy per module, matching the pair's style."""
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
