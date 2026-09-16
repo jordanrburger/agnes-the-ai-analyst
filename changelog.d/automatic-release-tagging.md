@@ -33,9 +33,12 @@
   which was harmless while it was dispatch-only but not once it fires on every
   cut: two overlapping runs each decide the "Latest" badge from the tags
   present in their own checkout, so an older run finishing second would take
-  the badge from a newer release. The badge decision now re-fetches tags
-  immediately before comparing, so a run started earlier still sees a tag
-  published meanwhile. Its concurrency group is keyed per release rather than
+  the badge from a newer release. Deciding it before creating the release is
+  not atomic with creating it — two runs can both look before either tag
+  exists and both conclude they are highest — so every release is now created
+  as not-latest and the badge is assigned in a second pass, after that run's
+  own tag is provably on the remote. Every interleaving then converges on the
+  higher version. Its concurrency group is keyed per release rather than
   workflow-wide: an Actions group holds one running and one pending run and a
   new run REPLACES the pending one, so a single group would have let an
   unrelated `pyproject.toml` push evict a queued release, which would then

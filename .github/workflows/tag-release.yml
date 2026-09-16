@@ -215,18 +215,18 @@ jobs:
           set -euo pipefail
           # "Latest" must follow version order, not dispatch order: gh's
           # make_latest default would let a backfilled older version steal
-          # the Latest badge from the real newest release. (sort -V | tail
-          # is safe under pipefail — tail reads its whole input, no
-          # early-exit SIGPIPE.)
+          # the Latest badge from the real newest release.
           #
-          # Re-fetch first: the checkout's tag snapshot is from the start of
-          # the run, and the concurrency group above serializes runs but does
-          # not rewind one that was already queued when another tagged. Belt
-          # and braces — the group orders them, this makes each one's view
-          # current regardless.
-          git fetch --tags --force --quiet origin || true
-          HIGHEST=$(printf '%s\n' "$TAG" $(git tag -l 'v[0-9]*') | sort -V | tail -1)
-          if [ "$HIGHEST" = "$TAG" ]; then LATEST_FLAG="--latest=true"; else LATEST_FLAG="--latest=false"; fi
+          # It is decided AFTER this run's tag exists, never before. Deciding
+          # first and passing the answer to `gh release create` is not atomic
+          # with it: two runs for different versions can both look before
+          # either tag exists, both conclude they are highest, and whichever
+          # publishes second wins — so an older release takes the badge. By
+          # creating every release as not-latest and assigning the badge in a
+          # second pass, every interleaving converges, because by then the
+          # run's own tag is visible to everyone and a higher version always
+          # overrides a lower one.
+          LATEST_FLAG="--latest=false"
           # Three states, three actions. `gh release view` also succeeds for
           # DRAFTS — and GitHub demotes a published release to a draft when
           # its tag is deleted, which is exactly the docs/RELEASING.md
@@ -284,6 +284,29 @@ jobs:
             exit 1
           fi
           echo "post-check: $TAG verified at $SHA"
+
+          # Now — and only now, with this run's tag provably on the remote —
+          # decide the Latest badge. Every release above was created as
+          # not-latest precisely so this decision is never racing its own
+          # creation.
+          #
+          # Why this converges under any interleaving of two runs A (older)
+          # and B (newer): each run looks only after its own tag exists, and
+          # claims only if nothing higher is visible. If B's tag is already
+          # there, A sees it and stands down. If it is not, A claims — and B,
+          # looking after ITS tag exists, sees both and takes the badge back.
+          # A lower version can never end up holding it.
+          #
+          # (sort -V | tail is safe under pipefail: tail reads its whole
+          # input, so there is no early-exit SIGPIPE.)
+          git fetch --tags --force --quiet origin || true
+          HIGHEST=$(printf '%s\n' "$TAG" $(git tag -l 'v[0-9]*') | sort -V | tail -1)
+          if [ "$HIGHEST" = "$TAG" ]; then
+            gh release edit "$TAG" --latest=true >/dev/null
+            echo "latest: $TAG is the highest release; badge assigned"
+          else
+            echo "latest: $HIGHEST outranks $TAG; leaving the badge alone"
+          fi
 
   publish-mcp-registry:
     needs: tag-and-release
