@@ -224,14 +224,17 @@ def adoption_top_users(
     """Most active users in the window, ranked by active time.
 
     ``cost_usd`` prices each row's tokens through the SAME read model the KPI
-    cards use (`usage_stats.cost_usd_for_user`), rather than a second pricing
-    path that could disagree with the card above the table. It is `None` when
-    the cost cannot be computed — which the UI must render as "unknown", never
-    as zero.
+    cards use, rather than a second pricing path that could disagree with the
+    card above the table. It is `None` when the cost cannot be computed —
+    which the UI must render as "unknown", never as zero.
 
-    One call per row: `usage_stats` has no bulk variant, and this endpoint
-    returns 10 rows by default (100 at most). Worth revisiting if the limit
-    ever grows or the table gains an auto-refresh."""
+    The whole page is priced in ONE read (`usage_stats.costs_for_users`). It
+    used to call `cost_usd_for_user` per row, and each of those did three
+    reads — one a Python fold over that user's entire session list — so a
+    `limit=100` page issued hundreds of sequential queries. It also prices at
+    the same grain the drill-down does: the turn-level split where it
+    reconciles with the user's session totals, the session summaries'
+    `primary_model` where it does not."""
     window = _norm_window(window)
     cutoff = _cutoff(window)
     rows = usage_repo().adoption_top_users(cutoff, limit=limit, q=q)

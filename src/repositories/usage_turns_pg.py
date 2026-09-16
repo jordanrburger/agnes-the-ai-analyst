@@ -13,7 +13,7 @@ feature (post-A3)". Reach it only through
 
 This repository is deliberately narrow: it stores turns and answers three
 questions about them (one session's rows, one session's cache totals, one
-user's per-model totals). Cost is NOT computed here — pricing is a read-time
+user's per-model totals, and that same split for a page of users). Cost is NOT computed here — pricing is a read-time
 concern (``src/pricing.py``), so a price change re-prices history instead of
 freezing yesterday's rate into a stored column.
 
@@ -253,3 +253,48 @@ class UsageTurnsPgRepository:
         totals["turns"] = sum(m["turns"] for m in by_model)
         totals["by_model"] = by_model
         return totals
+
+    def totals_by_model_for_users(self, user_ids: List[str], since: datetime) -> Dict[str, List[dict]]:
+        """:meth:`totals_for_user`'s per-model split, for a whole PAGE of users
+        in ONE query.
+
+        Exists so the adoption leaderboard can price at the same grain its own
+        drill-down does. The drill-down (``app/services/usage_stats.token_totals``)
+        prefers this turn-level split over the session summaries' one
+        ``primary_model`` per session, but only the per-user read existed, so
+        the leaderboard priced every session at its primary model and could
+        disagree with the drill-down for any session that spanned two models.
+
+        Returns ``{user_id: [{"model": …, <the four token sums>, "turns": …}]}``
+        — a mapping rather than a flat list, because the caller reconciles and
+        prices per user, and a user with no turns in the window is simply
+        absent. Windowed on ``occurred_at`` like :meth:`totals_for_user`: a
+        turn with no timestamp cannot be placed in time, so a windowed read
+        drops it rather than counting it as "now".
+        """
+        if not user_ids:
+            return {}
+        sums = ", ".join(f"COALESCE(SUM({c}), 0) AS {c}" for c in _TOKEN_COLUMNS)
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT user_id, model, {sums}, COUNT(*) AS turns FROM usage_turns "
+                        "WHERE user_id IN :uids AND occurred_at >= :since "
+                        "GROUP BY user_id, model"
+                    ).bindparams(sa.bindparam("uids", expanding=True)),
+                    {"uids": list(user_ids), "since": since},
+                )
+                .mappings()
+                .all()
+            )
+
+        out: Dict[str, List[dict]] = {}
+        for r in rows:
+            uid = r["user_id"]
+            if not uid:
+                continue
+            out.setdefault(uid, []).append(
+                {"model": r["model"], **{c: int(r[c]) for c in _TOKEN_COLUMNS}, "turns": int(r["turns"])}
+            )
+        return out

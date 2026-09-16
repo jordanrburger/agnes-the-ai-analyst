@@ -365,9 +365,15 @@ def costs_for_users(user_ids: List[str], since: datetime) -> Dict[str, float]:
     aggregate. At ``limit=100`` that was hundreds of sequential queries and a
     hundred unpaginated history reads for one page (Devin Review on #2375).
 
-    Priced the same way :func:`token_totals` prices: per ``(user, model)``
-    group, summed — never by pricing a lump token total, because prices differ
-    per model and a column has to add up to the figure above it.
+    Priced the same way :func:`token_totals` prices, and that now includes the
+    GRAIN: per ``(user, model)`` group, summed — never by pricing a lump token
+    total, because prices differ per model and a column has to add up to the
+    figure above it — and from the turn-level split when it reconciles with
+    the user's own session totals, falling back to the summaries' one
+    ``primary_model`` per session when it does not. Until that reconciliation
+    existed the leaderboard always priced at the session grain while the
+    drill-down preferred the turn grain, so the two disagreed for any user
+    with a session spanning two models (Devin Review on #2375).
 
     Never raises: a dashboard must not 500 because pricing or telemetry is
     unavailable. A user with no priceable rows is simply absent from the
@@ -381,14 +387,67 @@ def costs_for_users(user_ids: List[str], since: datetime) -> Dict[str, float]:
         logger.exception("bulk cost computation failed for %d users", len(user_ids))
         return {}
 
-    out: Dict[str, float] = {}
+    # The session summaries' split: one `primary_model` per session.
+    summary_groups: Dict[str, List[Dict[str, int]]] = {}
     for row in rows:
         uid = row.get("user_id")
         if not uid:
             continue
         tokens = {key: int(row.get(key) or 0) for key in TOKEN_KEYS}
-        out[uid] = out.get(uid, 0.0) + price(row.get("model"), tokens)
-    return {uid: round(value, _COST_PLACES) for uid, value in out.items()}
+        summary_groups.setdefault(uid, []).append({"model": row.get("model"), **tokens})
+
+    turn_groups = _turn_groups_for_users(list(summary_groups), since)
+
+    out: Dict[str, float] = {}
+    for uid, groups in summary_groups.items():
+        priced = _reconciled_groups(groups, turn_groups.get(uid))
+        out[uid] = round(sum(price(g.get("model"), _tokens(g)) for g in priced), _COST_PLACES)
+    return out
+
+
+def _turn_groups_for_users(user_ids: List[str], since: datetime) -> Dict[str, List[Dict[str, Any]]]:
+    """The turn-grain per-model split for a page of users, or ``{}``.
+
+    ``usage_turns`` is Postgres-only (A3), so a DuckDB-backed instance has no
+    finer split to offer and every user falls back to the session summaries —
+    which is the behaviour this function replaced, unchanged. Mirrors
+    :func:`_turns_by_model`'s handling for the single-user read.
+    """
+    if not user_ids:
+        return {}
+    try:
+        return usage_turns_repo().totals_by_model_for_users(user_ids, since)
+    except RequiresPostgresBackend:
+        return {}
+    except Exception:  # pragma: no cover - telemetry must never break a read
+        logger.exception("bulk usage_turns read failed; pricing from session summaries")
+        return {}
+
+
+def _reconciled_groups(
+    summary_groups: List[Dict[str, Any]], turn_groups: Optional[List[Dict[str, Any]]]
+) -> List[Dict[str, Any]]:
+    """Prefer the turn-grain split, but ONLY when it accounts for exactly the
+    tokens the summaries report for that user.
+
+    The same rule :func:`token_totals` applies per user, for the same reason:
+    the headline figure comes from the session aggregates, so a finer split
+    that does not add up to it would re-price a different quantity than the
+    one being reported. Applied per user rather than per page — one user whose
+    turns are incomplete must not push the whole leaderboard back to the
+    coarser split.
+    """
+    if not turn_groups:
+        return summary_groups
+    summary_totals = _zero()
+    for group in summary_groups:
+        _add(summary_totals, _tokens(group))
+    turn_totals = _zero()
+    for group in turn_groups:
+        _add(turn_totals, _tokens(group))
+    if all(turn_totals[key] == summary_totals[key] for key in TOKEN_KEYS):
+        return turn_groups
+    return summary_groups
 
 
 def cost_usd_for_user(user_id: Optional[str], since_days: Optional[int] = None) -> Optional[float]:

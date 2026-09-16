@@ -19504,7 +19504,7 @@
     },
     "/api/admin/adoption/top-users": {
       "get": {
-        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use (`usage_stats.cost_usd_for_user`), rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero.\n\nOne call per row: `usage_stats` has no bulk variant, and this endpoint\nreturns 10 rows by default (100 at most). Worth revisiting if the limit\never grows or the table gains an auto-refresh.",
+        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use, rather than a second pricing path that could disagree with the\ncard above the table. It is `None` when the cost cannot be computed \u2014\nwhich the UI must render as \"unknown\", never as zero.\n\nThe whole page is priced in ONE read (`usage_stats.costs_for_users`). It\nused to call `cost_usd_for_user` per row, and each of those did three\nreads \u2014 one a Python fold over that user's entire session list \u2014 so a\n`limit=100` page issued hundreds of sequential queries. It also prices at\nthe same grain the drill-down does: the turn-level split where it\nreconciles with the user's session totals, the session summaries'\n`primary_model` where it does not.",
         "operationId": "adoption_top_users_api_admin_adoption_top_users_get",
         "parameters": [
           {
