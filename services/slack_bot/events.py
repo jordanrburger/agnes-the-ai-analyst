@@ -154,50 +154,36 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
     or post failure here must never block or fail the turn it decorates.
     """
     try:
-        from app.api.agents_builder_shared import _KNOWLEDGE_ITEM_TYPES, _decode
+        from app.resource_types import ResourceType
         from app.services.agent_ingredients import policy_disclosure_for_knowledge
-        from src.repositories import agents_repo
+        from src.agent_scope_intersection import resolve_agent_authority
+        from src.repositories import table_registry_repo
 
-        # The `agent_scope` ROWS, not the `knowledge` JSON column. The runtime
-        # resolves authority from the rows alone (`_resolve_selected`), the
-        # builder writes both, and `/api/v1/agents` and `agnes agent scope set`
-        # write only the rows — so the column is empty for a governance-created
-        # agent (the notice was silently dropped for exactly the agents an
-        # administrator set up deliberately) and STALE for a builder-created
-        # agent later rescoped through `PUT /scope`. Either way the rows are
-        # what the answer will actually be computed over.
-        #
-        # The column is the fallback for the two cases the rows cannot answer:
-        # the scope read failed, or the agent predates the builder mirroring
-        # its declaration into rows at all (a channel-bound agent always has at
-        # least its `slack_channel` row, so "no rows" means legacy, not
-        # "scope cleared").
-        agent_id = bound_agent.get("id")
-        try:
-            rows = agents_repo().get_scope(agent_id) or []
-        except Exception:  # noqa: BLE001 — a scope read must never fail the turn it decorates
-            logger.warning("slack: could not read the scope of agent %s for the policy notice", agent_id)
-            rows = []
-        if (bound_agent.get("tables_mode") or "selected") == "all":
-            # `tables_mode: all` is the passthrough agent: the runtime hands it
-            # every table its OWNER reaches (`resolve_agent_authority`), and
-            # the scope rows narrow nothing on the table axis. So the set to
-            # disclose is the owner's reach, not the rows — an agent bound to
-            # a channel with selected plugins and `all` tables answers over
-            # every policied table its owner can open.
-            knowledge = []
-            table_ids = _owner_policied_table_ids(owner)
-        elif rows:
-            knowledge = [r["item_id"] for r in rows if r.get("item_type") in _KNOWLEDGE_ITEM_TYPES]
-            # A bare `--table` row is valid runtime scope too, and a policied
-            # table reached that way deserves the same sentence.
-            table_ids = [r["item_id"] for r in rows if r.get("item_type") == "table"]
-        else:
-            knowledge = _decode(bound_agent.get("knowledge"), [])
-            table_ids = []
-        if not knowledge and not table_ids:
+        # WHAT THE RUNTIME ENFORCES, read the way the runtime reads it. The
+        # broker fences a routed thread with `resolve_agent_authority(agent)`,
+        # and its TABLE set already encodes every rule this notice would
+        # otherwise have to re-derive: `tables_mode: selected` expands the
+        # `agent_scope` rows (declared packages to their member tables, bare
+        # `--table` rows as themselves) against each row's granter;
+        # `tables_mode: all` is the owner's EXPLICIT grants — no admin
+        # short-circuit (SR-1), so an admin's passthrough agent with no
+        # grants reaches nothing and is told nothing. The builder's `knowledge`
+        # JSON column is never consulted: `PUT /scope` replaces the rows
+        # without touching it, so it is stale exactly when it matters, and it
+        # was empty for every governance-created agent — which is how this
+        # notice went missing for the agents an administrator set up
+        # deliberately.
+        reach = resolve_agent_authority(bound_agent.get("id")).get(ResourceType.TABLE.value, frozenset())
+        if not reach:
             return
-        policied = policy_disclosure_for_knowledge(knowledge, owner, table_ids=table_ids)
+        # Only policied tables are diagnosed, so a wide reach is one registry
+        # read and a handful of diagnoses rather than one per table.
+        policied_ids = [
+            r["id"] for r in table_registry_repo().list_all() if r.get("access_policy_sql") and r["id"] in reach
+        ]
+        if not policied_ids:
+            return
+        policied = policy_disclosure_for_knowledge([], owner, table_ids=policied_ids)
         if not policied:
             return
         names = ", ".join(t.get("name") or t["table_id"] for t in policied)
@@ -209,26 +195,6 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         )
     except Exception:
         logger.exception("slack: could not post the policied-scope notice for channel %s", channel)
-
-
-def _owner_policied_table_ids(owner: dict) -> list[str]:
-    """Every registered table that carries an access policy AND is in
-    ``owner``'s reach — the table set a `tables_mode: all` agent answers over.
-
-    ``get_accessible_tables`` is the same stack-gated set the query path
-    authorizes against; ``None`` is the admin's "all". Only policied tables
-    are kept, so on a large registry this is a filter over one read rather
-    than a diagnosis per table.
-    """
-    from src.rbac import get_accessible_tables
-    from src.repositories import table_registry_repo
-
-    allowed = get_accessible_tables(owner)
-    policied = [r["id"] for r in table_registry_repo().list_all() if r.get("access_policy_sql")]
-    if allowed is None:
-        return policied
-    reach = set(allowed)
-    return [t for t in policied if t in reach]
 
 
 def _is_attached(mgr, chat_id: str) -> bool:
