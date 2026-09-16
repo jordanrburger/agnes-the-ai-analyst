@@ -3968,8 +3968,11 @@ Linked rows come from two places, and which one a row came from is the
    (`400 external_url_required`) and must be an absolute `http(s)` URL with a
    host (`400 invalid_external_url`) since it is rendered as a link; every
    hosted-runtime field is refused by name (`400 linked_app_has_no_runtime`
-   for `repo_url`, `repo_branch`, `idle_timeout_s`, `sleep_mode`), and
-   `external_url` on a hosted create is `400 external_url_requires_linked`.
+   for `repo_url`, `repo_branch`, `idle_timeout_s`, `sleep_mode`) — refused if
+   *supplied at all*, its own default included, since stating `repo_branch`
+   on a linked create is exactly the wrong belief the refusal corrects. On a
+   hosted create a non-empty `external_url` is
+   `400 external_url_requires_linked`.
    The row has no repo, container, service token, git credential or idle
    reaping — the hosted-only routes answer `400 linked_app_not_hosted` — and
    **no sync ever touches it**: the ingest reconciler's retire sweep is scoped

@@ -442,6 +442,38 @@ def test_link_refuses_hosted_runtime_fields_by_name(linked_env, field, value):
     assert _get_row("legacy-bi") is None
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        # Each field's own DEFAULT, supplied explicitly. A value comparison
+        # cannot tell these from an omitted field and let them through.
+        ("repo_url", ""),
+        ("repo_branch", "main"),
+        ("idle_timeout_s", None),
+        ("sleep_mode", None),
+    ],
+)
+def test_link_refuses_a_hosted_field_supplied_at_its_default(linked_env, field, value):
+    """Refusal keys on what the request CARRIED, not on the parsed value.
+    `{"repo_mode": "linked", "repo_branch": "main"}` states a branch — exactly
+    the wrong belief the refusal exists to correct — and a default-comparison
+    silently agreed with the caller (Devin Review on #2549)."""
+    c, pats = linked_env["client"], linked_env["pats"]
+    r = _link(c, pats["admin1"], **{field: value})
+    assert r.status_code == 400, (field, r.text)
+    detail = r.json()["detail"]
+    assert detail.startswith("linked_app_has_no_runtime")
+    assert field in detail
+    assert _get_row("legacy-bi") is None
+
+
+def test_link_still_succeeds_when_no_hosted_field_is_mentioned(linked_env):
+    """The other side of the stricter check: omitting them is the normal
+    path and must stay a 201, not become collateral damage."""
+    c, pats = linked_env["client"], linked_env["pats"]
+    assert _link(c, pats["admin1"]).status_code == 201
+
+
 def test_external_url_on_a_hosted_create_is_refused(linked_env):
     """A hosted app's URL is the one Agnes serves it at, so an `external_url`
     here means the caller wanted a link and would otherwise get a hosted row
@@ -455,6 +487,20 @@ def test_external_url_on_a_hosted_create_is_refused(linked_env):
     assert r.status_code == 400, r.text
     assert r.json()["detail"] == "external_url_requires_linked"
     assert _get_row("hosted-y") is None
+
+
+def test_an_empty_external_url_on_a_hosted_create_is_not_an_error(linked_env):
+    """Deliberate asymmetry with the linked side's `model_fields_set` check:
+    `""` is this field's spelling of "absent", so a client posting a full body
+    of empty defaults states no intent to link and must not be refused."""
+    c, pats = linked_env["client"], linked_env["pats"]
+    r = c.post(
+        "/api/data-apps",
+        json={"slug": "hosted-z", "name": "Hosted Z", "external_url": ""},
+        headers=_auth(pats["admin1"]),
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["kind"] == "hosted"
 
 
 def test_an_unknown_repo_mode_is_still_refused(linked_env):

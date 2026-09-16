@@ -15,7 +15,8 @@
   (`400 external_url_required`), must be an absolute `http(s)` URL with a host
   (`400 invalid_external_url`), and is refused on a hosted create
   (`400 external_url_requires_linked`); the hosted-runtime fields are refused
-  by name on a linked create (`400 linked_app_has_no_runtime`).
+  by name on a linked create (`400 linked_app_has_no_runtime`) — refused when
+  supplied at all, their own defaults included.
 
 ### Fixed
 - **Documented what actually turns an MCP source into a linked-app row.** A

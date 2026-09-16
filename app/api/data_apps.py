@@ -587,16 +587,16 @@ def _serialize(row: dict, cfg: Optional[dict] = None) -> dict:
 
 
 #: Fields on ``CreateDataAppRequest`` that only mean something for an app
-#: Agnes HOSTS, mapped to the value that means "not supplied". A
-#: ``repo_mode='linked'`` create that sets any of them is refused rather than
-#: silently dropped: a caller who passed ``repo_url`` believes Agnes will
-#: clone and serve that repo, and the row it would get back does none of that.
-_HOSTED_ONLY_CREATE_FIELDS: dict[str, Any] = {
-    "repo_url": "",
-    "repo_branch": "main",
-    "idle_timeout_s": None,
-    "sleep_mode": None,
-}
+#: Agnes HOSTS. A ``repo_mode='linked'`` create that SUPPLIES any of them is
+#: refused rather than silently dropped: a caller who passed ``repo_url``
+#: believes Agnes will clone and serve that repo, and the row it would get
+#: back does none of that.
+_HOSTED_ONLY_CREATE_FIELDS: tuple[str, ...] = (
+    "repo_url",
+    "repo_branch",
+    "idle_timeout_s",
+    "sleep_mode",
+)
 
 
 def _validate_linked_create(payload: "CreateDataAppRequest") -> str:
@@ -607,9 +607,19 @@ def _validate_linked_create(payload: "CreateDataAppRequest") -> str:
     it must be an ``http(s)`` URL with a host — it is rendered as a raw href,
     see ``src/data_apps/external_url.py`` — and every hosted-runtime field is
     refused by name.
+
+    Refusal keys on ``model_fields_set`` — what the request actually carried —
+    not on comparing the parsed value against the field's default. Comparing
+    values cannot tell an omitted field from one supplied with its default, so
+    ``{"repo_mode": "linked", "repo_branch": "main"}`` slipped through: the
+    caller stated a branch, which is precisely the wrong belief this refusal
+    exists to correct, and the value check silently agreed with them (Devin
+    Review on #2549). It is also the fragile spelling — changing a default
+    would quietly stop rejecting the old one.
     """
-    for field, unset in _HOSTED_ONLY_CREATE_FIELDS.items():
-        if getattr(payload, field) != unset:
+    supplied = payload.model_fields_set
+    for field in _HOSTED_ONLY_CREATE_FIELDS:
+        if field in supplied:
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -1613,6 +1623,11 @@ async def create_data_app(
         # Not a silent drop: a hosted app's URL is the one Agnes serves it at,
         # so a caller who passed external_url meant a linked app and would
         # otherwise get a hosted row whose URL is not the one they gave.
+        #
+        # Value-based on purpose, unlike the linked side's `model_fields_set`
+        # check above: `""` is this field's spelling of "absent", so a client
+        # that posts a full body with empty strings states no intent to link —
+        # whereas `repo_branch: "main"` on a linked create states a branch.
         raise HTTPException(status_code=400, detail="external_url_requires_linked")
     idle_timeout_s = _clamp_idle_timeout(payload.idle_timeout_s)
 
