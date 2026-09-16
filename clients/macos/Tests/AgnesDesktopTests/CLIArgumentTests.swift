@@ -42,6 +42,10 @@ final class RecordingProcessRunner: AgnesCLIProcessRunning, @unchecked Sendable 
 final class CLIArgumentTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
 
+  /// Final review, C3: `--filter` is repeatable, never comma-joined — a
+  /// joined value like `"kind=data_package,not_added"` reads its kind as
+  /// the whole `"data_package,not_added"` string server-side, which the
+  /// closed vocabulary does not recognize.
   func testLibraryListBuildsEveryFlag() async throws {
     let runner = RecordingProcessRunner()
     runner.stdout = try CLIFixture.text("handauthored_library_list")
@@ -58,9 +62,27 @@ final class CLIArgumentTests: XCTestCase {
       try XCTUnwrap(runner.invocations.first),
       [
         "library", "list", "--tab", "knowledge", "--section", "data_package",
-        "--query", "crm", "--filter", "kind=data_package,not_added",
+        "--query", "crm", "--filter", "kind=data_package", "--filter", "not_added",
         "--sort", "name_asc", "--in-stack", "--limit", "50", "--cursor", "c1", "--json",
       ])
+  }
+
+  /// Final review, C2: `.yours`/`.shared` are two independent tokens, each
+  /// its own `--filter` pair — never joined, and never the old combined
+  /// `.yoursOrShared` (which the server's `all(...)` intersection could
+  /// never satisfy: `yours` and `shared` partition a disjoint ownership
+  /// set).
+  func testLibraryListSendsYoursAndSharedAsSeparateRepeatedFilters() async throws {
+    let runner = RecordingProcessRunner()
+    runner.stdout = try CLIFixture.text("handauthored_library_list")
+    let client = AgnesCLIClient(runner: runner)
+
+    _ = try await client.libraryList(
+      executable: executable, query: LibraryQuery(filters: [.yours, .shared]))
+
+    XCTAssertEqual(
+      try XCTUnwrap(runner.invocations.first),
+      ["library", "list", "--filter", "shared", "--filter", "yours", "--json"])
   }
 
   func testConversationCommandsBuildTheirArguments() async throws {

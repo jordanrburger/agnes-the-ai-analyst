@@ -101,7 +101,6 @@ public enum Vocabulary {
   public static let librarySearchPlaceholder = "Search library…"
   public static let libraryFilter = "Filter"
   public static let libraryFilterNotAdded = "Not added yet"
-  public static let libraryFilterYoursOrShared = "Yours or shared"
   public static let libraryAgentsUseIt = "Agents use it"
   public static let libraryAddMenu = "+ Add"
   public static let libraryUploadFile = "Upload a file"
@@ -304,6 +303,8 @@ public enum Vocabulary {
   public static let desktopInspectorStderrTail = "stderr tail"
   public static let desktopInspectorNoRawTitle = "No raw records yet"
   public static let desktopInspectorNoRawMessage = "Tool calls, unknown events and refused commands appear here."
+  public static let libraryFilterYours = "Yours"
+  public static let libraryFilterShared = "Shared"
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -412,5 +413,7 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.inspector_stderr_tail", text: "stderr tail", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
     VocabularyException(key: "desktop.inspector_no_raw_title", text: "No raw records yet", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
     VocabularyException(key: "desktop.inspector_no_raw_message", text: "Tool calls, unknown events and refused commands appear here.", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "library.filter_yours", text: "Yours", rationale: "Final review, C2: the single \"Yours or shared\" filter sent a token pair the server can never satisfy (yours + shared intersect to nothing — app/library_model.py). Replaced by the two independent CLI filter tokens the server actually supports; the web has no single verified chrome string for this exact partition (its own ownership facet is Created by you / Shared by you / Shared with you), so this is the CLI tokens own vocabulary word, not a rendered web string."),
+    VocabularyException(key: "library.filter_shared", text: "Shared", rationale: "Final review, C2: the counterpart to library.filter_yours — see its rationale."),
   ]
 }

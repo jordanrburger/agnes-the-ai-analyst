@@ -294,8 +294,16 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     if let term = query.query?.trimmingCharacters(in: .whitespacesAndNewlines), !term.isEmpty {
       arguments += ["--query", term]
     }
-    if !query.filters.isEmpty {
-      arguments += ["--filter", query.filters.map(\.cliValue).joined(separator: ",")]
+    // Final review, C3: `cli/commands/library.py`'s `--filter` is a
+    // repeatable `list[str]` option, forwarded verbatim as repeated query
+    // params — never comma-separated. A joined value like
+    // `"kind=plugin,not_added"` is read whole as the kind
+    // (`"plugin,not_added"`), which `_validate_filter_token` does not
+    // recognize, so ticking a kind AND "Not added yet" together turned a
+    // working list into a hard error. One `--filter <token>` pair per
+    // filter, sorted for a deterministic argument array.
+    for filter in query.filters.sorted(by: { $0.cliValue < $1.cliValue }) {
+      arguments += ["--filter", filter.cliValue]
     }
     if let sort = query.sort { arguments += ["--sort", sort.rawValue] }
     if query.inStack { arguments.append("--in-stack") }

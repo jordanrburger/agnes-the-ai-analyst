@@ -414,16 +414,32 @@ public struct LibraryDetail: Decodable, Equatable, Sendable {
 
 /// The v1 filter subset (spec 3.3: kind, "Not added yet", "Yours or shared";
 /// every other web facet is deferred).
+///
+/// Final review, C2: the spec's `[--filter kind=<k>,not_added,yours|shared]`
+/// is notation for an alternation, not a single wire token — the real CLI
+/// contract has `yours` and `shared` as two separate tokens
+/// (`app/library_model.py::_FIXED_FILTER_TOKENS`, verified read-only on
+/// `pd-desktop-web-ia-parity`). Sending both together does not union them
+/// either: `build_library_model`'s per-row predicate is
+/// `all(_row_matches_filter(c, tok) for tok in query.filters)` — an
+/// intersection — and `yours` (`ownership in (mine, shared_by_me)`) and
+/// `shared` (`ownership in (shared_with_me, admin_visible)`) partition a
+/// disjoint set, so `--filter yours --filter shared` together can never
+/// match any row. There is no combined "Yours or shared" the server can
+/// answer, so the single menu item is gone; `.yours` and `.shared` are the
+/// two independent filters the web's own ownership facet offers.
 public enum LibraryFilter: Equatable, Hashable, Sendable {
   case kind(String)
   case notAdded
-  case yoursOrShared
+  case yours
+  case shared
 
   public var cliValue: String {
     switch self {
     case .kind(let value): "kind=\(value)"
     case .notAdded: "not_added"
-    case .yoursOrShared: "yours|shared"
+    case .yours: "yours"
+    case .shared: "shared"
     }
   }
 }

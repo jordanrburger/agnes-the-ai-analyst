@@ -148,13 +148,27 @@ struct LibraryView: View {
             Task { await model.toggle(.notAdded, executable: executable) }
           })
       )
+      // Final review, C2: the combined "Yours or shared" toggle sent a
+      // token pair the server can never satisfy (its `all(...)` filter
+      // predicate intersects, and `yours`/`shared` partition a disjoint
+      // set) — two independent toggles instead, matching the two tokens
+      // the server actually supports.
       Toggle(
-        Vocabulary.libraryFilterYoursOrShared,
+        Vocabulary.libraryFilterYours,
         isOn: Binding(
-          get: { model.filters.contains(.yoursOrShared) },
+          get: { model.filters.contains(.yours) },
           set: { _ in
             guard let executable else { return }
-            Task { await model.toggle(.yoursOrShared, executable: executable) }
+            Task { await model.toggle(.yours, executable: executable) }
+          })
+      )
+      Toggle(
+        Vocabulary.libraryFilterShared,
+        isOn: Binding(
+          get: { model.filters.contains(.shared) },
+          set: { _ in
+            guard let executable else { return }
+            Task { await model.toggle(.shared, executable: executable) }
           })
       )
       Divider()
