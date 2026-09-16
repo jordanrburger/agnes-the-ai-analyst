@@ -50,27 +50,6 @@ on:
 permissions:
   contents: write # create the tag ref + the Release
 
-# Per RELEASE, never one group for the whole workflow. An Actions concurrency
-# group holds at most one running and one pending run, and a newly queued run
-# REPLACES the pending one — `cancel-in-progress: false` protects only the
-# running one. A single group here would therefore let an unrelated
-# pyproject.toml push (a dependency bump, which this workflow no-ops on)
-# evict a queued release, and that release would never be tagged, published
-# or pushed to the registry. Losing a release outright is far worse than the
-# race the group was added for.
-#
-# Keying on the commit (or the dispatched tag) means two different releases
-# never share a group, so neither can evict the other, while a re-run of the
-# same one still serializes — which is what idempotent repair needs.
-#
-# The "Latest" race that motivated serialization is handled where it actually
-# lives: the badge decision re-fetches tags immediately before comparing, so
-# a run started earlier still sees a newer tag published meanwhile and marks
-# itself not-latest.
-concurrency:
-  group: tag-release-${{ github.event.inputs.tag || github.sha }}
-  cancel-in-progress: false
-
 jobs:
   # What to tag, and whether to tag at all. A dispatch says so explicitly; a
   # push has to prove the version moved in THIS commit, because pyproject.toml
@@ -122,6 +101,21 @@ jobs:
     runs-on: ubuntu-latest
     needs: detect
     if: needs.detect.outputs.run == 'true'
+    # Keyed on the VERSION, which is why this lives on the job and not on the
+    # workflow: `needs` is unavailable at workflow level, so a workflow-level
+    # group had to key on `github.sha` for a push and `inputs.tag` for a
+    # dispatch — two different groups for the SAME release, letting a repair
+    # dispatch and the automatic run create one release at once and one of
+    # them fail. Keyed here, they share a group and serialize.
+    #
+    # Still never one group for everything: an Actions group holds one running
+    # and one pending run and a new run REPLACES the pending one, so a shared
+    # group would let an unrelated pyproject.toml push evict a queued release,
+    # which would then never be tagged at all. Different versions, different
+    # groups, no eviction.
+    concurrency:
+      group: tag-release-${{ needs.detect.outputs.tag }}
+      cancel-in-progress: false
     outputs:
       sha: ${{ steps.validate.outputs.sha }}
     steps:

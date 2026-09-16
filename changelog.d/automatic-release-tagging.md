@@ -8,9 +8,11 @@
   or tool-table edit is a no-op. It tags `github.sha` rather than main's HEAD,
   so a PR merging seconds after the cut cannot make it tag the wrong commit.
   Manual dispatch still works and stays the repair path.
-- **The daily cut arms auto-merge on its own PR**, so the cut enters the merge
-  queue the moment its approval lands instead of waiting for a second human
-  action. The cut PR's own body, the `release-cut` label description and the
+- **The daily cut deliberately does NOT arm auto-merge.** Auto-merge is a
+  standing instruction to merge whenever the gates pass, and `main` does not
+  dismiss reviews on push, so a force-push after approval would inherit both.
+  `release-cut-approve.yml` queues the PR itself, in the run that verified it,
+  against the commit it verified. The cut PR's own body, the `release-cut` label description and the
   release agent's instructions were all rewritten to match, instead of still
   telling operators to merge by hand and dispatch the tag themselves.
 - **A new `release-cut-approve.yml` approves the cut**, so the release needs
@@ -34,7 +36,10 @@
   `daily-cut.yml` therefore does not arm auto-merge, which would be a standing
   instruction a later force-push inherits along with the approval. Every
   failure — a review lookup, the verifier, a dismissal — fails the run rather
-  than leaving a live approval on content nothing checked. `docs/RELEASING.md` carries the four-step setup.
+  than leaving a live approval on content nothing checked. The gate also requires the diff to BE a bump — an empty or
+  CHANGELOG-only diff used to pass every per-file rule by vacuity, since each
+  rule only fires when that file changed. `docs/RELEASING.md` carries the
+  four-step setup.
 - **Releases are serialized.** `tag-release.yml` had no concurrency group,
   which was harmless while it was dispatch-only but not once it fires on every
   cut: two overlapping runs each decide the "Latest" badge from the tags

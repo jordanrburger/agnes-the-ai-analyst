@@ -153,3 +153,24 @@ class TestVersionTransition:
         head["server.json"] = '{"name": "agnes", "version": "9.9.9", "remotes": []}'
         problems = check(BASE, head, CHANGED)
         assert any("does not match pyproject" in p for p in problems), problems
+
+
+class TestItMustActuallyBeACut:
+    """The per-file rules only fire when that file changed, so without an
+    explicit shape requirement a diff that touches nothing dangerous passes by
+    vacuity — and gets approved as a release cut."""
+
+    def test_an_empty_diff_is_refused(self):
+        problems = check(BASE, BASE, [])
+        assert any("empty diff" in p for p in problems), problems
+
+    def test_a_changelog_only_diff_is_refused(self):
+        head = dict(BASE)
+        head["CHANGELOG.md"] = "# Changelog\n\nanything at all\n"
+        problems = check(BASE, head, ["CHANGELOG.md"])
+        assert any("does not change pyproject.toml" in p for p in problems), problems
+
+    def test_deleting_fragments_without_a_bump_is_refused(self):
+        head = {k: v for k, v in BASE.items() if k != "changelog.d/a.md"}
+        problems = check(BASE, head, ["changelog.d/a.md"])
+        assert any("does not change pyproject.toml" in p for p in problems), problems

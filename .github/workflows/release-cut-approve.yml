@@ -234,9 +234,16 @@ jobs:
             fi
             echo "#$n: $verdict"
 
+            # NOT `continue` — the queue attempt below has to run on every
+            # poll where the content verifies. Approving and queueing are two
+            # steps, and the queue one fails while required checks are still
+            # running: a poll that approved a fresh cut, failed to queue it,
+            # and then skipped on later polls because its own approval was
+            # already there would leave the cut open forever, blocking every
+            # following cut. Retrying is what makes it eventually land.
             if [ -n "$ours_id" ]; then
-              echo "#$n: approval already stands at the verified commit $head_sha"; continue
-            fi
+              echo "#$n: approval already stands at the verified commit $head_sha"
+            else
 
             # Last-moment re-read: everything above took seconds, and the
             # approval must name the commit that was actually verified.
@@ -259,16 +266,21 @@ jobs:
               failed=1; continue
             fi
             echo "#$n: approved at $head_sha"
+            fi
 
-            # Queue it NOW rather than arming auto-merge. Auto-merge is a
-            # standing instruction to merge whenever the gates pass, which a
-            # later force-push inherits along with the approval; a queue entry
-            # is pinned to this commit, so a branch that moves is dropped from
-            # the queue instead of riding a check it never had.
+            # Queue it rather than arming auto-merge. Auto-merge is a standing
+            # instruction to merge whenever the gates pass, which a later
+            # force-push inherits along with the approval; a queue entry is
+            # pinned to THIS commit, so a branch that moves is dropped from the
+            # queue instead of riding a check it never had.
+            #
+            # A failure here is a warning, never fatal, and never terminal:
+            # the usual cause is that required checks are still running, and
+            # the next poll simply tries again.
             if gh pr merge "$n" --repo "$REPO" --merge >/dev/null 2>&1; then
               echo "#$n: queued at $head_sha"
             else
-              echo "::warning::#$n: approved but could not queue — merge it once checks pass."
+              echo "#$n: not queued yet (checks likely still running) — will retry next poll"
             fi
           done < <(printf '%s\n' "$prs")
 

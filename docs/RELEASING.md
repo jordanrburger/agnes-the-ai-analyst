@@ -153,7 +153,7 @@ bot credential in *The approval is automatic too* is configured:
 | Step | Who |
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
-| Arm auto-merge on that PR | `daily-cut.yml`, immediately after opening it |
+| Approve it and queue it, against the commit verified | `release-cut-approve.yml`, once `DEVIN_BRIDGE_TOKEN` exists |
 | Approve the cut PR | `release-cut-approve.yml`, once `DEVIN_BRIDGE_TOKEN` exists — a human until then |
 | Merge it | the merge queue, as soon as the approval lands |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |

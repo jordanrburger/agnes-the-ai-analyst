@@ -86,6 +86,18 @@ def verify(
     if outside:
         problems.append(f"changes files a cut never touches: {', '.join(sorted(outside))}")
 
+    # A cut is not merely "nothing forbidden" — it must BE a version bump.
+    # Without this, an empty diff, or one touching only CHANGELOG.md, passes
+    # every check below by vacuity (the per-file rules only run when that file
+    # changed) and gets approved as a release cut.
+    if not changed:
+        problems.append("empty diff: a cut always bumps the version")
+    elif "pyproject.toml" not in changed:
+        problems.append(
+            "does not change pyproject.toml: a cut is a version bump, "
+            f"and this only touches {', '.join(sorted(changed))}"
+        )
+
     # --- changelog.d/: deletions only -------------------------------------
     for path in changed:
         if not path.startswith(FRAGMENT_DIR):

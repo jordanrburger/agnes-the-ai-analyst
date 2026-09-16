@@ -51,16 +51,16 @@ The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
 (and on manual dispatch), computes the next version from `pyproject.toml`,
 folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
 `server.json`, deletes the shipped fragments, and opens a PR
-labeled `release-cut` with auto-merge already armed. `release-cut-approve.yml`
-approves it once its content verifies, and the queue merges it; a human
-touches it only when that workflow is not configured (no
-`DEVIN_BRIDGE_TOKEN`). It cuts one at a time, but an open cut older
+labeled `release-cut`. It does not arm auto-merge — `release-cut-approve.yml`
+approves the PR once its content verifies and queues it in the same run, so
+the queue entry is pinned to the verified commit. A human touches it only when
+that workflow is not configured (no `DEVIN_BRIDGE_TOKEN`). It cuts one at a time, but an open cut older
 than three days is closed by the next run and re-cut on current `main`: a
 bot-authored PR can never clear `main`'s approval rule on its own, and one
 unnoticed cut used to freeze every following one (#2330).
 
-**The whole release is automatic.** The cut PR arms its own auto-merge,
-`release-cut-approve.yml` approves it (only when its diff touches nothing
+**The whole release is automatic.** `release-cut-approve.yml` approves the cut
+and queues it (only when its diff touches nothing
 outside `CHANGELOG.md`, `pyproject.toml`, `server.json`, `uv.lock` and
 `changelog.d/`), and `tag-release.yml` triggers on the version bump landing on
 `main` — tag, GitHub Release, MCP-registry publish, no dispatch. The approval
