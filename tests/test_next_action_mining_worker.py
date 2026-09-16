@@ -116,9 +116,10 @@ class _Usage:
     def __init__(self, events):
         self.events = events
 
-    def list_server_events(self, event_type, since, *, limit=20000):
+    def list_server_events(self, event_type, since, *, limit=20000, after=None):
         assert event_type == "chat.next_action.accept"
-        return self.events
+        # One page holds everything here; a second ask (after the cursor) is empty.
+        return [] if after is not None else self.events[:limit]
 
 
 class _Messages:
@@ -178,3 +179,29 @@ def test_payload_can_lower_the_bar_for_a_manual_run(monkeypatch):
 def test_run_is_a_noop_on_duckdb(monkeypatch):
     monkeypatch.setattr(mod, "use_pg", lambda: False)
     assert mod.run_next_action_mining({}) == {"skipped": "requires_postgres"}
+
+
+def test_the_manual_bar_is_bounded_and_tolerant():
+    assert mod.min_distinct_users_from({}) == mod.MIN_DISTINCT_USERS
+    assert mod.min_distinct_users_from(None) == mod.MIN_DISTINCT_USERS
+    assert mod.min_distinct_users_from({"min_distinct_users": 1}) == 1
+    assert mod.min_distinct_users_from({"min_distinct_users": "2"}) == 2
+    assert mod.min_distinct_users_from({"min_distinct_users": 0}) == 1, "zero would qualify every suggestion"
+    assert mod.min_distinct_users_from({"min_distinct_users": -5}) == 1
+    assert mod.min_distinct_users_from({"min_distinct_users": "abc"}) == mod.MIN_DISTINCT_USERS
+    assert mod.min_distinct_users_from({"min_distinct_users": True}) == mod.MIN_DISTINCT_USERS
+
+
+def test_run_reads_the_whole_window_through_the_cursor(monkeypatch):
+    calls = []
+
+    class _PagedUsage:
+        def list_server_events(self, event_type, since, *, limit=20000, after=None):
+            calls.append((limit, after))
+            return []
+
+    knowledge = _Knowledge()
+    _wire(monkeypatch, [], knowledge)
+    monkeypatch.setattr(mod, "usage_repo", lambda: _PagedUsage())
+    assert mod.run_next_action_mining({})["scanned_events"] == 0
+    assert calls == [(5000, None)], "paged through src.usage_events, not a single capped read"

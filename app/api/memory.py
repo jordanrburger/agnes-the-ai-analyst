@@ -1510,7 +1510,9 @@ async def admin_get_item(
     item = repo.get_by_id(item_id)
     if not item:
         raise HTTPException(status_code=404, detail="item_not_found")
-    return _with_delivery_warnings(item)
+    # The edit modal reads this row: without the follow-ups it would show an
+    # empty field and a save would replace the stored list with nothing.
+    return _attach_follow_ups([_with_delivery_warnings(item)], include_evidence=True)[0]
 
 
 @router.patch("/admin/{item_id}")

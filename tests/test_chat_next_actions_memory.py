@@ -39,11 +39,17 @@ class _Repo:
         self.rows = rows
         self.calls = []
 
-    def match(self, refs, *, user_groups, granted_domains, limit):
+    def match(self, refs, *, user_groups, granted_domains, limit, offset=0):
         self.calls.append(
-            {"refs": refs, "user_groups": user_groups, "granted_domains": granted_domains, "limit": limit}
+            {
+                "refs": refs,
+                "user_groups": user_groups,
+                "granted_domains": granted_domains,
+                "limit": limit,
+                "offset": offset,
+            }
         )
-        return list(self.rows)
+        return list(self.rows)[offset : offset + limit]
 
 
 def _row(text, applies_to, item_id="km_1", domains=("Finance",)):
@@ -227,7 +233,9 @@ def test_a_shared_agents_authority_is_the_agents_not_the_callers(monkeypatch):
     assert mod.default_scope_resolver({"id": "u"}, _S()) == (["group:x"], [])
     monkeypatch.setattr(mod, "resolve_agent_authority", lambda agent_id: {})
     assert mod.default_scope_resolver({"id": "u"}, _S()) == (["group:x"], [])
-    monkeypatch.setattr(mod, "resolve_agent_authority", lambda agent_id: {"memory_domain": frozenset({"dom_b", "dom_z"})})
+    monkeypatch.setattr(
+        mod, "resolve_agent_authority", lambda agent_id: {"memory_domain": frozenset({"dom_b", "dom_z"})}
+    )
     assert mod.default_scope_resolver({"id": "u"}, _S()) == (["group:x"], ["dom_b"])
 
 
@@ -244,3 +252,39 @@ def test_a_deleted_agent_fails_closed(monkeypatch):
     monkeypatch.setattr(mod, "agents_repo", lambda: _Agents())
     monkeypatch.setattr(mod, "_resolve_knowledge_grants", lambda user: (["group:x"], ["dom_a"]))
     assert mod.default_scope_resolver({"id": "u"}, _S()) is None
+
+
+def test_the_walk_continues_past_a_full_page_of_rejected_leaders():
+    """Ranking knows confidence and overlap, not the caller's reach: when the
+    ten best follow-ups all name a table this reader cannot query, the
+    eleventh — a metric-only prompt — must still be offered."""
+    leaders = [_row(f"Join margin {i}", ["table:fin_margin"], item_id=f"km_lead{i}") for i in range(10)]
+    repo = _Repo(leaders + [_row("Trend", ["metric:revenue/mrr"], item_id="km_11")])
+    got = follow_ups_for_turn(
+        message=_msg(),
+        session=_Session(),
+        user={},
+        conn=None,
+        repo=repo,
+        scope_resolver=lambda u, s: (None, None),
+        reach_resolver=lambda u, c: {"fin_revenue"},
+    )
+    assert [g["item_id"] for g in got] == ["km_11"]
+    assert [c["offset"] for c in repo.calls] == [0, 10], "page two was fetched with an offset, not re-read"
+
+
+def test_the_walk_is_bounded():
+    from app.chat import next_actions_memory as mod
+
+    repo = _Repo([_row(f"Join {i}", ["table:fin_margin"], item_id=f"km_{i}") for i in range(200)])
+    got = follow_ups_for_turn(
+        message=_msg(),
+        session=_Session(),
+        user={},
+        conn=None,
+        repo=repo,
+        scope_resolver=lambda u, s: (None, None),
+        reach_resolver=lambda u, c: {"fin_revenue"},
+    )
+    assert got == []
+    assert max(c["offset"] for c in repo.calls) < mod._CANDIDATE_MAX

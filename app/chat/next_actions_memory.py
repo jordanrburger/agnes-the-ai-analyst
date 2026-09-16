@@ -21,8 +21,12 @@ logger = logging.getLogger(__name__)
 ScopeResolver = Callable[[dict, Any], "tuple[list[str] | None, list[str] | None] | None"]
 ReachResolver = Callable[[dict, Any], "set[str] | None"]
 
-#: How many candidates to pull before the reach and repeat filters run.
+#: Page size of the ranked candidate walk, and how far it goes at most. The
+#: repository ranks on confidence and overlap; reach and repeats are known only
+#: here, so the walk continues past rejected leaders until ``limit`` survivors
+#: are found, the ranking ends, or ``_CANDIDATE_MAX`` rows have been looked at.
 _CANDIDATE_LIMIT = 10
+_CANDIDATE_MAX = 50
 
 
 def default_scope_resolver(user: dict, session: Any) -> tuple[list[str] | None, list[str] | None] | None:
@@ -90,43 +94,50 @@ def follow_ups_for_turn(
     if scope is None:
         return []
     user_groups, granted_domains = scope
-    try:
-        candidates = repo.match(refs, user_groups=user_groups, granted_domains=granted_domains, limit=_CANDIDATE_LIMIT)
-    except Exception:
-        logger.exception("memory follow-up: match failed; offering nothing")
-        return []
-    if not candidates:
-        return []
     model_chips = {normalize_suggestion(t) for t in extract_next_actions(content)}
     reach: set[str] | None = None
     reach_known = False
     out: list[dict] = []
-    for c in candidates:
-        if normalize_suggestion(c["text"]) in model_chips:
-            continue
-        tables = []
-        for ref in c.get("applies_to") or []:
-            try:
-                kind, value = parse_ref(ref)
-            except ValueError:
-                continue
-            if kind == "table":
-                tables.append(value)
-        if tables:
-            if not reach_known:
-                reach = (reach_resolver or default_reach_resolver)(user, conn)
-                reach_known = True
-            if reach is not None and not set(tables) <= reach:
-                continue
-        out.append(
-            {
-                "text": c["text"],
-                "item_id": c["item_id"],
-                "item_title": c.get("item_title") or "",
-                "domains": list(c.get("domains") or []),
-                "applies_to": list(c.get("applies_to") or []),
-            }
-        )
-        if len(out) >= limit:
+    offset = 0
+    while len(out) < limit and offset < _CANDIDATE_MAX:
+        try:
+            page = repo.match(
+                refs, user_groups=user_groups, granted_domains=granted_domains, limit=_CANDIDATE_LIMIT, offset=offset
+            )
+        except Exception:
+            logger.exception("memory follow-up: match failed; offering nothing")
+            return []
+        if not page:
             break
+        for c in page:
+            if normalize_suggestion(c["text"]) in model_chips:
+                continue
+            tables = []
+            for ref in c.get("applies_to") or []:
+                try:
+                    kind, value = parse_ref(ref)
+                except ValueError:
+                    continue
+                if kind == "table":
+                    tables.append(value)
+            if tables:
+                if not reach_known:
+                    reach = (reach_resolver or default_reach_resolver)(user, conn)
+                    reach_known = True
+                if reach is not None and not set(tables) <= reach:
+                    continue
+            out.append(
+                {
+                    "text": c["text"],
+                    "item_id": c["item_id"],
+                    "item_title": c.get("item_title") or "",
+                    "domains": list(c.get("domains") or []),
+                    "applies_to": list(c.get("applies_to") or []),
+                }
+            )
+            if len(out) >= limit:
+                break
+        if len(page) < _CANDIDATE_LIMIT:
+            break
+        offset += len(page)
     return out

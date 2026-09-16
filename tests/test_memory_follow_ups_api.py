@@ -76,7 +76,11 @@ def test_evidence_counts_ride_only_for_privileged_viewers(monkeypatch):
 
     class _Repo:
         def list_for_items(self, ids):
-            return {"km_1": [{"text": "T", "applies_to": ["table:x"], "source": "mined", "evidence": {"users": 3, "count": 9}}]}
+            return {
+                "km_1": [
+                    {"text": "T", "applies_to": ["table:x"], "source": "mined", "evidence": {"users": 3, "count": 9}}
+                ]
+            }
 
     monkeypatch.setattr(mod, "knowledge_follow_ups_repo", lambda: _Repo())
     public = mod._attach_follow_ups([{"id": "km_1"}])
@@ -84,3 +88,13 @@ def test_evidence_counts_ride_only_for_privileged_viewers(monkeypatch):
     assert public[0]["follow_ups"][0]["text"] == "T"
     admin = mod._attach_follow_ups([{"id": "km_1"}], include_evidence=True)
     assert admin[0]["follow_ups"][0]["evidence"] == {"users": 3, "count": 9}
+
+
+def test_the_deep_link_row_carries_follow_ups(seeded_app):
+    """The edit modal reads GET /api/memory/admin/{id}; a row without the key
+    would show an empty field and a save would wipe the stored list."""
+    c: TestClient = seeded_app["client"]
+    item_id = _create_item(c, seeded_app["admin_token"])
+    r = c.get(f"/api/memory/admin/{item_id}", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["follow_ups"] == []

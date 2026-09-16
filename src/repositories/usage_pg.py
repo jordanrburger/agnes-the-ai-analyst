@@ -1284,8 +1284,12 @@ class UsagePgRepository:
         user_id: Optional[str],
         username: str = "",
         props: Optional[Dict[str, Any]] = None,
+        event_id: str | None = None,
     ) -> str:
         """Insert one synthetic usage_events row for a server-side product event.
+
+        ``event_id`` makes the write idempotent (``ON CONFLICT (id) DO
+        NOTHING``) — see the DuckDB sibling for why.
 
         Mirrors ``UsageRepository.emit_server_event`` (DuckDB). ``props`` is
         serialized into the ``friction_tags`` JSONB column via
@@ -1293,7 +1297,7 @@ class UsagePgRepository:
         convention); ``session_id`` / ``session_file`` are server-synthetic so
         the NOT NULL constraints stay satisfied.
         """
-        event_id = str(uuid.uuid4())
+        event_id = event_id or str(uuid.uuid4())
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
@@ -1304,7 +1308,8 @@ class UsagePgRepository:
                         friction_tags, user_id)
                        VALUES (:id, :session_id, :session_file, :username, :event_type,
                                FALSE, 'server', :occurred_at, 1,
-                               CAST(:friction_tags AS JSONB), :user_id)"""
+                               CAST(:friction_tags AS JSONB), :user_id)
+                       ON CONFLICT (id) DO NOTHING"""
                 ),
                 {
                     "id": event_id,
@@ -1319,18 +1324,25 @@ class UsagePgRepository:
             )
         return event_id
 
-    def list_server_events(self, event_type: str, since: datetime, *, limit: int = 20000) -> list[dict]:
+    def list_server_events(
+        self,
+        event_type: str,
+        since: datetime,
+        *,
+        limit: int = 20000,
+        after: tuple[datetime, str] | None = None,
+    ) -> list[dict]:
         """See ``UsageRepository.list_server_events`` (DuckDB)."""
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(
-                    """SELECT id, user_id, username, occurred_at, friction_tags
+        sql = """SELECT id, user_id, username, occurred_at, friction_tags
                        FROM usage_events
-                       WHERE event_type = :event_type AND source = 'server' AND occurred_at >= :since
-                       ORDER BY occurred_at ASC, id ASC LIMIT :lim"""
-                ),
-                {"event_type": event_type, "since": since, "lim": limit},
-            ).fetchall()
+                       WHERE event_type = :event_type AND source = 'server' AND occurred_at >= :since"""
+        params: dict = {"event_type": event_type, "since": since, "lim": limit}
+        if after is not None:
+            sql += " AND (occurred_at, id) > (:after_ts, :after_id)"
+            params["after_ts"], params["after_id"] = after
+        sql += " ORDER BY occurred_at ASC, id ASC LIMIT :lim"
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).fetchall()
         return [
             {"id": r[0], "user_id": r[1], "username": r[2], "occurred_at": r[3], "props": _decode_props(r[4])}
             for r in rows

@@ -34,6 +34,7 @@ from connectors.llm.factory import create_vertex_extractor, vertex_config_or_non
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd, resolve_price
 from src.next_actions import extract_next_actions, normalize_suggestion
+from src.usage_events import collect_server_events
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -656,10 +657,18 @@ def _feedback_repo() -> Any:
 
 
 _NEXT_ACTIONS_CONTENT_CAP = 50000
+#: Most accept/offer events one read walks (keyset-paged, newest included).
+_NEXT_ACTIONS_EVENT_CAP = 200000
 
 
 def summarise_next_actions(
-    accepts: list[dict], offers: list[dict], contents: list[str], *, window: str, capped: bool
+    accepts: list[dict],
+    offers: list[dict],
+    contents: list[str],
+    *,
+    window: str,
+    capped: bool,
+    events_capped: bool = False,
 ) -> dict[str, Any]:
     """The numbers behind GET /api/admin/telemetry/next-actions. Pure: takes the
     three reads, returns the response body."""
@@ -706,6 +715,11 @@ def summarise_next_actions(
             f"offered.model was capped at {_NEXT_ACTIONS_CONTENT_CAP} assistant messages; "
             "narrow the window for an exact count."
         )
+    if events_capped:
+        notes.append(
+            f"accept/offer events were capped at {_NEXT_ACTIONS_EVENT_CAP}; the counts above are a floor — "
+            "narrow the window for an exact count."
+        )
     return {
         "window": window,
         "offered": offered,
@@ -740,11 +754,22 @@ def next_actions(
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:
         raise HTTPException(status_code=503, detail="chat_unavailable: this instance has no chat repository")
-    contents = repo.assistant_contents_since(since, limit=_NEXT_ACTIONS_CONTENT_CAP)
-    accepts = usage_repo().list_server_events("chat.next_action.accept", events_since)
-    offers = usage_repo().list_server_events("chat.next_action.offer", events_since)
+    # Web answers only: the accept endpoint is a web-chat affordance, so a
+    # Slack or API answer's chips are offers nobody could have taken.
+    contents = repo.assistant_contents_since(since, limit=_NEXT_ACTIONS_CONTENT_CAP, surface="web")
+    accepts, a_capped = collect_server_events(
+        usage_repo(), "chat.next_action.accept", events_since, max_events=_NEXT_ACTIONS_EVENT_CAP
+    )
+    offers, o_capped = collect_server_events(
+        usage_repo(), "chat.next_action.offer", events_since, max_events=_NEXT_ACTIONS_EVENT_CAP
+    )
     return summarise_next_actions(
-        accepts, offers, contents, window=window, capped=len(contents) >= _NEXT_ACTIONS_CONTENT_CAP
+        accepts,
+        offers,
+        contents,
+        window=window,
+        capped=len(contents) >= _NEXT_ACTIONS_CONTENT_CAP,
+        events_capped=a_capped or o_capped,
     )
 
 

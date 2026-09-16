@@ -107,7 +107,16 @@ def test_match_applies_visibility_offerability_and_ranking(pg_engine, monkeypatc
     _item(engine, "km_req", status="pending", required=True, confidence=0.7)
     _item(engine, "km_revoked_req", status="revoked", required=True, confidence=0.99)
     _item(engine, "km_rejected_req", status="rejected", required=True, confidence=0.99)
-    for iid in ("km_pub", "km_grp", "km_dom", "km_pending", "km_personal", "km_req", "km_revoked_req", "km_rejected_req"):
+    for iid in (
+        "km_pub",
+        "km_grp",
+        "km_dom",
+        "km_pending",
+        "km_personal",
+        "km_req",
+        "km_revoked_req",
+        "km_rejected_req",
+    ):
         repo.replace_for_item(
             iid, [{"text": f"fu {iid}", "applies_to": ["table:fin_revenue", "metric:revenue/mrr"]}], created_by=None
         )
@@ -140,6 +149,12 @@ def test_match_applies_visibility_offerability_and_ranking(pg_engine, monkeypatc
     two = repo.match(["table:fin_revenue", "metric:revenue/mrr"], user_groups=[], granted_domains=[])
     assert two[0]["overlap"] == 2
     assert repo.match(["table:fin_revenue"], user_groups=None, granted_domains=None, limit=1)[0]["item_id"] == "km_dom"
+    # Offset pages the same ranking: page two starts where page one stopped.
+    first = repo.match(["table:fin_revenue"], user_groups=None, granted_domains=None, limit=2)
+    second = repo.match(["table:fin_revenue"], user_groups=None, granted_domains=None, limit=2, offset=2)
+    assert [r["item_id"] for r in first] == ["km_dom", "km_grp"]
+    assert [r["item_id"] for r in second] == ["km_req", "km_pub"]
+    assert repo.match(["table:fin_revenue"], user_groups=None, granted_domains=None, limit=2, offset=99) == []
     # A withdrawn item is invisible to everyone, privileged viewers included,
     # however high its confidence — the bundle's own rule.
     served = {r["item_id"] for r in repo.match(["table:fin_revenue"], user_groups=None, granted_domains=None)}

@@ -419,22 +419,30 @@ class ChatMessagePgRepository:
             created_at=r["created_at"],
         )
 
-    def assistant_contents_since(self, since: datetime | None, *, limit: int) -> list[str]:
+    def assistant_contents_since(
+        self, since: datetime | None, *, limit: int, surface: str | None = None
+    ) -> list[str]:
         """``content`` of assistant messages created since ``since`` (all when
         None), newest first, at most ``limit`` — what the next-actions telemetry
-        read parses "offered" chips out of. Content only: the caller wants the
-        fenced trailer, not the rows."""
-        clauses = ["role = 'assistant'", "content LIKE :needle"]
+        read parses "offered" chips out of. ``surface`` narrows to sessions of
+        one surface (``"web"`` for the chips a reader could actually click —
+        a Slack or API answer carries the trailer too, but nobody can accept
+        it there). Content only: the caller wants the fenced trailer, not the
+        rows."""
+        clauses = ["m.role = 'assistant'", "m.content LIKE :needle"]
         params: dict = {"needle": "%```next_actions%", "limit": limit}
         if since is not None:
-            clauses.append("created_at >= :since")
+            clauses.append("m.created_at >= :since")
             params["since"] = since
+        if surface is not None:
+            clauses.append("s.surface = :surface")
+            params["surface"] = surface
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT content FROM chat_messages WHERE "
+                    "SELECT m.content FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id WHERE "
                     + " AND ".join(clauses)
-                    + " ORDER BY created_at DESC, id DESC LIMIT :limit"
+                    + " ORDER BY m.created_at DESC, m.id DESC LIMIT :limit"
                 ),
                 params,
             ).fetchall()

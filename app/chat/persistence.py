@@ -850,7 +850,9 @@ class ChatRepository:
             return self._messages_pg.assistant_message_for_turn(session_id, turn_id)
         return None
 
-    def assistant_contents_since(self, since: datetime | None, *, limit: int = 50000) -> list[str]:
+    def assistant_contents_since(
+        self, since: datetime | None, *, limit: int = 50000, surface: str | None = None
+    ) -> list[str]:
         """See ``ChatMessagePgRepository.assistant_contents_since``. Postgres-only
         like ``cost_breakdown``: the read exists for a telemetry surface whose
         accept events cannot exist on the frozen backend, so answering zeros
@@ -859,7 +861,7 @@ class ChatRepository:
             from src.repositories import RequiresPostgresBackend
 
             raise RequiresPostgresBackend("next-action telemetry")
-        return self._messages_pg.assistant_contents_since(since, limit=limit)
+        return self._messages_pg.assistant_contents_since(since, limit=limit, surface=surface)
 
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --

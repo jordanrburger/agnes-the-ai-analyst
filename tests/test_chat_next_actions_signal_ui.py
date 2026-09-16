@@ -33,10 +33,14 @@ def test_only_the_send_path_records_an_accept():
     record = _code_only(_fn(js, "_recordNextActionAccept", "function submitUserMessage"))
     assert "/next-actions/accept" in record
     submit = _fn(js, "submitUserMessage", _AFTER_SUBMIT)
-    assert "_recordNextActionAccept(text)" in submit
-    assert submit.index("_recordNextActionAccept(text)") < submit.index("hideCapabilities()"), (
-        "record before the composer is cleared"
+    assert submit.index("_takeComposerSeed()") < submit.index("hideCapabilities()"), (
+        "take the seed before the composer is cleared"
     )
+    # …but RECORD only once `user_msg` has gone out: every earlier return
+    # (onboarding takeover, runner not ready, dropped socket) is not a send.
+    send_at = submit.index('type: "user_msg"')
+    assert submit.index("_recordNextActionAccept(nextActionSeed, text)") > send_at
+    assert "_recordNextActionAccept(" not in submit[:send_at]
 
 
 def test_the_readers_own_text_never_travels():

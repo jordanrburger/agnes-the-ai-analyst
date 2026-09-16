@@ -8382,13 +8382,23 @@ function _newSubmitId() {
   return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** Record that the message about to be sent came from a suggestion chip
- *  (spec 2026-09-16 §1.1). Reads and clears `_composerSeed`. The body carries
- *  the CHIP's text and whether the reader changed it — never the sentence they
- *  actually sent. Fire-and-forget: telemetry must never delay or fail a send. */
-function _recordNextActionAccept(sentText) {
+/** Take the suggestion seed the composer holds (spec 2026-09-16 §1.1) —
+ *  read once and cleared, BEFORE the composer is emptied, so the send path
+ *  still knows where the sentence came from. Recording waits for the actual
+ *  send (`_recordNextActionAccept`): an onboarding takeover, a runner that
+ *  never becomes ready or a dropped socket ends the submit without a
+ *  `user_msg`, and a message that never left must not count as an accept. */
+function _takeComposerSeed() {
   const seed = _composerSeed;
   _composerSeed = null;
+  return seed;
+}
+
+/** Record that the message just sent came from a suggestion chip. The body
+ *  carries the CHIP's text and whether the reader changed it — never the
+ *  sentence they actually sent. Fire-and-forget: telemetry must never delay
+ *  or fail a send. */
+function _recordNextActionAccept(seed, sentText) {
   if (!seed || !seed.turnId || !currentChatId) return;
   const body = {
     turn_id: seed.turnId,
@@ -8415,10 +8425,10 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // implied by sending it), so an empty box is only empty when nothing came
   // with it.
   if (!text && !pendingAttachments.length) return;
-  // The sentence may have come from a suggestion chip — record that (the
-  // chip's text and an edited flag, never the sentence) before the composer
-  // is cleared below.
-  _recordNextActionAccept(text);
+  // The sentence may have come from a suggestion chip — take the seed before
+  // the composer is cleared below; it is recorded only once `user_msg` has
+  // actually gone out (see `_takeComposerSeed`).
+  const nextActionSeed = _takeComposerSeed();
   // 1. Clear the composer + hide the dashboard SYNCHRONOUSLY so the user
   //    gets immediate visual feedback that their submit was accepted.
   //    Without this they sit watching their typed "ahoj" + the
@@ -8663,6 +8673,9 @@ async function submitUserMessage(text, { echo = true } = {}) {
     return;
   }
   ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));
+  // Only now is it an accept: the message left. Every earlier return above
+  // (onboarding takeover, runner not ready, socket dropped) records nothing.
+  _recordNextActionAccept(nextActionSeed, text);
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.

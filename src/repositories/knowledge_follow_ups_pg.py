@@ -134,10 +134,13 @@ class KnowledgeFollowUpsPgRepository:
         user_groups: list[str] | None,
         granted_domains: list[str] | None,
         limit: int = 10,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         """Offerable follow-ups whose ``applies_to`` overlaps ``refs``, best first:
         item confidence, then overlap count, then item recency. Offerable means
         the item is approved or required AND not withdrawn (revoked/rejected).
+        ``offset`` pages the ranking so a caller whose own filters (reach,
+        repeats) reject the leaders can keep walking instead of giving up.
 
         ``user_groups``/``granted_domains`` of ``None`` means a privileged
         viewer (no visibility filter); a list — even an empty one — applies
@@ -145,7 +148,7 @@ class KnowledgeFollowUpsPgRepository:
         """
         if not refs:
             return []
-        ref_keys, params = [], {"limit": limit}
+        ref_keys, params = [], {"limit": limit, "offset": max(0, int(offset))}
         for i, ref in enumerate(refs):
             ref_keys.append(f":r{i}")
             params[f"r{i}"] = ref
@@ -190,8 +193,8 @@ class KnowledgeFollowUpsPgRepository:
             "JOIN memory_domains md ON md.id = kid.domain_id WHERE kid.item_id = k.id), '') AS domain_names "
             "FROM knowledge_item_follow_ups f JOIN knowledge_items k ON k.id = f.item_id "
             "WHERE " + " AND ".join(where) + " "
-            "ORDER BY k.confidence DESC NULLS LAST, overlap DESC, k.updated_at DESC NULLS LAST, f.position ASC "
-            "LIMIT :limit"
+            "ORDER BY k.confidence DESC NULLS LAST, overlap DESC, k.updated_at DESC NULLS LAST, f.position ASC, f.id ASC "
+            "LIMIT :limit OFFSET :offset"
         )
         params["sep"] = _DOMAIN_SEP
         with self._engine.connect() as conn:

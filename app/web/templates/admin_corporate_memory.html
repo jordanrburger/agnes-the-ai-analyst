@@ -3146,6 +3146,11 @@
     // ─────────────────────────────────────────────────────────────
 
     let _editingItemId = null;
+    // Whether the row the modal opened on CARRIED its follow-ups. A row read
+    // from a list or from GET /api/memory/admin/{id} does; a row from any
+    // other source may not, and an empty field then means "not loaded", not
+    // "none" — saving must not turn that into a replace-all with [].
+    let _editingItemFollowUpsLoaded = false;
 
     function openEditItemModal(itemId) {
         const item = _itemsById.get(itemId);
@@ -3175,6 +3180,7 @@
         // (legacy editItemDomain <select> removed — chip-input is the only
         //  domain control now; PATCH accepts domain_ids list.)
         document.getElementById('editItemAudience').value = item.audience || '';
+        _editingItemFollowUpsLoaded = Array.isArray(item.follow_ups);
         document.getElementById('editItemFollowUps').value = formatFollowUpLines(item.follow_ups);
         const tagsArr = parseJsonField(item.tags);
         tagWidgetInit(tagsArr);
@@ -3454,14 +3460,17 @@
         }
         // Follow-ups: replace-all, parsed here so a bad line stops the save
         // with the line named rather than a server-side 422.
-        let followUps;
-        try {
-            followUps = parseFollowUpLines(document.getElementById('editItemFollowUps').value);
-        } catch (e) {
-            showToast(e.message, 'error');
-            return;
+        const followUpsRaw = document.getElementById('editItemFollowUps').value;
+        if (_editingItemFollowUpsLoaded || followUpsRaw.trim()) {
+            let followUps;
+            try {
+                followUps = parseFollowUpLines(followUpsRaw);
+            } catch (e) {
+                showToast(e.message, 'error');
+                return;
+            }
+            body.follow_ups = followUps;
         }
-        body.follow_ups = followUps;
         try {
             const resp = await fetch(`/api/memory/admin/${encodeURIComponent(_editingItemId)}`, {
                 method: 'PATCH',

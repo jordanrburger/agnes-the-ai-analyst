@@ -192,6 +192,12 @@ def test_memory_endpoint_is_501_on_duckdb_and_serves_past_the_gate(client, pg_fa
     }
     offer = [e for e in pg_faked.events if e["event_type"] == "chat.next_action.offer"]
     assert len(offer) == 1 and offer[0]["props"]["item_id"] == "km_9" and offer[0]["props"]["source"] == "memory"
+    # A reload re-fetches the same chip: the event carries the SAME identity
+    # (reader, session, turn, item), so the store keeps one row, not two.
+    assert offer[0]["event_id"].startswith("nao_")
+    assert client.get(f"/api/chat/sessions/{chat_id}/next-actions/memory", params={"turn_id": "t1"}).status_code == 200
+    offers = [e for e in pg_faked.events if e["event_type"] == "chat.next_action.offer"]
+    assert len(offers) == 2 and offers[0]["event_id"] == offers[1]["event_id"]
     assert (
         client.get(f"/api/chat/sessions/{chat_id}/next-actions/memory", params={"turn_id": "elsewhere"}).status_code
         == 404

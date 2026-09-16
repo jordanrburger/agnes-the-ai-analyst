@@ -14,6 +14,10 @@ def test_edit_modal_has_a_follow_ups_field_round_tripped_by_open_and_save():
     assert "formatFollowUpLines(item.follow_ups" in open_fn
     save_fn = html[html.index("async function submitEditItem") : html.index("async function loadReviewQueue")]
     assert "parseFollowUpLines(" in save_fn and "body.follow_ups" in save_fn
+    # A row that arrived WITHOUT its follow-ups must not be saved as "no
+    # follow-ups": the field is sent only when it was loaded or was typed in.
+    assert "_editingItemFollowUpsLoaded = Array.isArray(item.follow_ups)" in open_fn
+    assert "if (_editingItemFollowUpsLoaded || followUpsRaw.trim())" in save_fn
 
 
 def test_source_type_labels_and_filters_know_chat_follow_ups():

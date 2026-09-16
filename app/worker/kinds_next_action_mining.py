@@ -23,6 +23,7 @@ from app.chat.sources import extract_block, parse_claims
 from services.corporate_memory.confidence import compute_confidence
 from src.next_actions import TEXT_MAX_CHARS, claims_to_refs, normalize_suggestion, parse_ref
 from src.repositories import chat_message_repo, knowledge_follow_ups_repo, knowledge_repo, usage_repo, use_pg
+from src.usage_events import iter_server_events
 
 logger = logging.getLogger(__name__)
 
@@ -104,16 +105,32 @@ def _content_for(ref: str, cands: list[Candidate], *, window_days: int) -> str:
     return "\n".join(lines)
 
 
+def min_distinct_users_from(payload: dict | None) -> int:
+    """The bar a manual enqueue may lower — never below one reader, never a
+    value that is not a whole number (those fall back to the default rather
+    than failing the job or qualifying every suggestion)."""
+    raw = (payload or {}).get("min_distinct_users")
+    if raw is None or isinstance(raw, bool):
+        return MIN_DISTINCT_USERS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return MIN_DISTINCT_USERS
+    return max(1, value)
+
+
 def run_next_action_mining(payload: dict) -> dict:
     """The job body. ``payload["min_distinct_users"]`` lowers the bar for a
     manual run on a small instance; the value is echoed in the result and in
     every row's evidence, so a proposal always says what bar it cleared."""
     if not use_pg():
         return {"skipped": "requires_postgres"}
-    min_users = int((payload or {}).get("min_distinct_users") or MIN_DISTINCT_USERS)
+    min_users = min_distinct_users_from(payload)
     window_days = WINDOW_DAYS
     since = datetime.now(UTC) - timedelta(days=window_days)
-    events = usage_repo().list_server_events(ACCEPT_EVENT, since)
+    # Keyset-paged: the whole window, newest included — one page would drop
+    # exactly the recent accepts a newly popular follow-up needs.
+    events = list(iter_server_events(usage_repo(), ACCEPT_EVENT, since))
     messages = chat_message_repo()
     agg = aggregate(events, messages.assistant_message_for_turn)
     knowledge = knowledge_repo()

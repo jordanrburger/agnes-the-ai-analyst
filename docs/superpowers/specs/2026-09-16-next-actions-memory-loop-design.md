@@ -108,8 +108,11 @@ slice 2 lets you compare between the model's chips and memory's.
   pre-fill. The seed is cleared when the composer becomes empty — a reader who
   clears the box and types something fresh is not "editing a suggestion" —
   and on send.
-- On send (`submitUserMessage`), if a seed is present and carries a
-  `turn_id`, the client fires and forgets
+- On send (`submitUserMessage`), the seed is taken before the composer is
+  cleared but recorded only once the `user_msg` frame has actually gone out —
+  an onboarding takeover, a runner that never becomes ready or a dropped
+  socket ends the submit without a send, and a message that never left is
+  not an accept. If the seed carries a `turn_id`, the client fires and forgets
   `POST /api/chat/sessions/{chat_id}/next-actions/accept` with
   `{turn_id, text: seed.text, source, item_id, edited}` where
   `edited = sentText.trim() !== seed.text.trim()`. **The sent text never
@@ -166,10 +169,13 @@ reader's.
 
 Model chips offered need no new write: the fenced block is persisted in
 `chat_messages.content` (the client re-extracts it on every history reload),
-so "offered" is derived by parsing assistant rows in the window. Memory chips
-are computed on read (§2.4) and would otherwise be invisible, so the serve
-endpoint emits `chat.next_action.offer` with `props = {session_id, turn_id,
-text, source: "memory", item_id}` once per turn it returns a follow-up for.
+so "offered" is derived by parsing assistant rows of **web** sessions in the
+window — a Slack or API answer carries the trailer too, but nobody can accept
+it there. Memory chips are computed on read (§2.4) and would otherwise be
+invisible, so the serve endpoint emits `chat.next_action.offer` with `props =
+{session_id, turn_id, text, source: "memory", item_id}` — idempotently per
+(reader, session, turn, item), so a history reload is not a second
+impression.
 
 ### 1.4 The read: `GET /api/admin/telemetry/next-actions?window=7d|30d|all`
 
@@ -189,8 +195,11 @@ Admin-only, sibling of `chat-cost` in `app/api/admin_usage.py`; read posture
 ```
 
 `offered.model` = number of `- ` lines inside `next_actions` blocks of
-assistant messages created in the window; `offered.memory` = count of
-`chat.next_action.offer` events; accepted/edited from `chat.next_action.accept`.
+assistant messages of web sessions created in the window; `offered.memory` =
+count of `chat.next_action.offer` events; accepted/edited from
+`chat.next_action.accept`. Events are read through a keyset cursor over the
+whole window (`src/usage_events.py`), capped at 200 000 with a note when the
+cap was hit — never the oldest page alone.
 Raises `RequiresPostgresBackend` (typed 501) on a DuckDB instance: `turn_id`
 is a Postgres-only column, so no accept event can exist there and a row of
 zeros would be a lie.
@@ -302,7 +311,10 @@ A follow-up is offered under a turn only when all of the following hold:
    the model's own chips for the turn is dropped — the reader already has it.
 
 Ranking among survivors: item confidence desc, number of overlapping refs
-desc, item `updated_at` desc. At most one is returned. (`chat.js` caps chips
+desc, item `updated_at` desc, walked in pages of ten (at most fifty rows)
+until one survivor is found — the repository cannot know the caller's reach
+or the model's chips, so a page of rejected leaders must not hide an
+eligible lower-ranked prompt. At most one is returned. (`chat.js` caps chips
 at three: the model's two plus this one.)
 
 ### 2.4 Endpoint: `GET /api/chat/sessions/{chat_id}/next-actions/memory?turn_id=`

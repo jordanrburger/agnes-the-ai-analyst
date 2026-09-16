@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import secrets
@@ -702,6 +703,9 @@ async def memory_next_actions(
     rows = follow_ups_for_turn(message=message, session=s, user=user, conn=conn, repo=follow_ups_repo, limit=1)
     for r in rows:
         try:
+            # One offer per reader, turn and item: the client re-fetches on
+            # every history reload, and a reload is not a new impression.
+            identity = f"{user.get('id')}|{chat_id}|{turn_id}|{r['item_id']}"
             usage_repo().emit_server_event(
                 event_type="chat.next_action.offer",
                 user_id=user.get("id"),
@@ -713,6 +717,7 @@ async def memory_next_actions(
                     "source": "memory",
                     "item_id": r["item_id"],
                 },
+                event_id="nao_" + hashlib.sha1(identity.encode()).hexdigest()[:32],
             )
         except Exception:  # noqa: BLE001 - telemetry never breaks the read
             logger.warning("usage_events emit failed for chat.next_action.offer (session %s)", chat_id)
