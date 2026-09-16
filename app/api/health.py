@@ -557,6 +557,8 @@ async def health_check_detailed(
             "version": os.environ.get("AGNES_VERSION", "dev"),
             "channel": os.environ.get("RELEASE_CHANNEL", "dev"),
             "image_tag": os.environ.get("AGNES_TAG", "unknown"),
+            "delivery_channel": os.environ.get("AGNES_TAG", "unknown"),
+            "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
             "commit_sha": os.environ.get("AGNES_COMMIT_SHA", "unknown"),
         }
     else:
@@ -624,7 +626,12 @@ async def version_info():
     """Lightweight version info — cacheable, no DB touch. Used by UI footer badge."""
     return {
         "version": os.environ.get("AGNES_VERSION", "dev"),
+        # Build channel baked at build time (stable/dev) — the same on every
+        # delivery channel. `delivery_channel` is the tag this instance follows
+        # (rapid/daily/a CalVer pin); `build_tag` names the build it runs.
         "channel": os.environ.get("RELEASE_CHANNEL", "dev"),
         "image_tag": os.environ.get("AGNES_TAG", "unknown"),
+        "delivery_channel": os.environ.get("AGNES_TAG", "unknown"),
+        "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
         "deployed_at": _DEPLOYED_AT,
     }

@@ -540,47 +540,62 @@ Notes:
   cancellation policy) so a subsequent push to `main` won't kill a
   rollback mid-flight.
 
-### `promote-standard.yml` — standard release channel
+### `promote-daily.yml` — the daily delivery channel
 
-Two channels share one build pipeline:
+Two delivery channels share one build pipeline. The channel an instance
+follows is the tag its `AGNES_TAG` names — nothing else on the VM records it:
 
 | Channel | Pin (`image_tag`) | Upgrades |
 |---|---|---|
-| rapid | `stable` (default) | every `main` merge, within ~5 min |
-| standard | `standard` | once a day, at 05:00 UTC |
+| rapid | `rapid` | every `main` merge, within ~5 min |
+| daily | `daily` | once a day, at 05:00 UTC |
 
-`promote-standard.yml` runs daily and re-points `:standard` (GHCR, plus the
-Artifact Registry mirror when configured) at the digest `:stable` holds at
+`:stable` is the older name of the rapid channel and still moves with it on
+every `main` merge (both tags are pushed by `release.yml`, and `rollback.yml`
+re-points both). Keep it for instances already pinned to it; pin `rapid` for
+anything new. The `stable-YYYY.MM.N` CalVer tags are unrelated — they name a
+BUILD, not a channel, and keep that prefix.
+
+`promote-daily.yml` runs daily and re-points `:daily` (GHCR, plus the
+Artifact Registry mirror when configured) at the digest `:rapid` holds at
 that moment (midnight in New York under EST, 01:00 under EDT). Nothing
 changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
-(self-healing included) and sees a new `:standard` digest once a day. A
-`:stable` build that `rollback.yml` reverts before 05:00 UTC never reaches
-standard instances. A build still in its smoke test at 05:00 UTC can be
-promoted before it is rolled back; revert `:standard` as shown below.
+(self-healing included) and sees a new `:daily` digest once a day. A build
+that `rollback.yml` reverts before 05:00 UTC never reaches daily instances. A
+build still in its smoke test at 05:00 UTC can be promoted before it is
+rolled back; revert `:daily` as shown below.
 
 **Promote now** instead of waiting for 05:00 UTC:
 
 ```bash
-gh workflow run promote-standard.yml \
+gh workflow run promote-daily.yml \
   --repo keboola/agnes-the-ai-analyst
 ```
 
-**Roll `:standard` back** — `rollback.yml` re-points only `:stable`, so a
+**Roll `:daily` back** — `rollback.yml` re-points only the rapid channel, so a
 bad build already promoted is reverted by promoting a known-good CalVer tag:
 
 ```bash
-gh workflow run promote-standard.yml \
+gh workflow run promote-daily.yml \
   --repo keboola/agnes-the-ai-analyst \
   -f source_tag=stable-YYYY.MM.N
 ```
 
-`source_tag` accepts `stable` or `stable-YYYY.MM.N`; a tag carrying a
-`:deprecated-*` alias from a prior rollback is refused.
+`source_tag` accepts `rapid` or `stable-YYYY.MM.N`; a tag carrying a
+`:deprecated-*` alias from a prior rollback is refused, and so is a build the
+registry cannot confirm.
 
-**Moving an instance to standard:** set `image_tag = "standard"`. The startup
-script preserves an existing `AGNES_TAG` in `/opt/agnes/.env`, so on a
-running VM also set `AGNES_TAG=standard` there; the next auto-upgrade tick
-picks it up.
+**Moving an instance between channels:** set `image_tag` to `rapid` or
+`daily`. The startup script preserves an existing `AGNES_TAG` in
+`/opt/agnes/.env`, so on a running VM also set `AGNES_TAG` there; the next
+auto-upgrade tick picks it up.
+
+`GET /api/version` separates the two: `delivery_channel` is the tag the
+instance follows (it equals `image_tag`, because a deployment's `.env` sets
+`AGNES_TAG` to that tag and `env_file` beats the image's own `ENV`),
+`build_tag` is the CalVer tag of the build it runs, and `channel` is the BUILD
+channel baked in at build time (`stable`/`dev`) — the same on both delivery
+channels.
 
 ### `keboola-deploy.yml` — tag-triggered, explicit deploy only
 
@@ -608,11 +623,11 @@ pushes by other contributors. The infra repo pins
 Cron `0 4 * * 0` (Sundays 04:00 UTC) + `workflow_dispatch`. Prunes legacy
 CalVer git tags (`dev-YYYY.MM.N`, `stable-YYYY.MM.N`) and the matching
 GHCR image versions older than `KEEP_MONTHS` (default `1` → keep current
-+ previous month). Floating aliases (`:stable`, `:standard`, `:dev`, `*-latest`) are
++ previous month). Floating aliases (`:stable`, `:rapid`, `:daily`, `:dev`, `*-latest`) are
 never matched: they are git-tagless, and the GHCR pass explicitly skips
 any version that shares a manifest with a floating alias to avoid
-collateral deletion of `:stable` after a rollback re-tag (or of `:standard`
-while it still points at an old build).
+collateral deletion of `:stable`/`:rapid` after a rollback re-tag (or of
+`:daily` while it still points at an old build).
 
 **Manual preview** (no deletions, lists what would be pruned):
 

@@ -286,19 +286,24 @@ jobs:
         id: tags
         env:
           GHCR_CHANNEL: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.channel }}
+          # `rapid` is the delivery-channel name for what `stable` has always
+          # been — every main build, live within one auto-upgrade tick. Both
+          # tags move together; `stable` stays for instances still pinned to it.
+          GHCR_RAPID: ${{ steps.meta.outputs.channel == 'stable' && format('ghcr.io/{0}:rapid', github.repository) || '' }}
           GHCR_VERSIONED: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.versioned_tag }}
           GHCR_SHA: ghcr.io/${{ github.repository }}:sha-${{ steps.meta.outputs.short_sha }}
           GHCR_DEV_SLUG: ${{ steps.meta.outputs.channel == 'dev' && format('ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
           GHCR_DEV_PREFIX_LATEST: ${{ steps.meta.outputs.channel == 'dev' && steps.meta.outputs.user_prefix != '' && format('ghcr.io/{0}:dev-{1}-latest', github.repository, steps.meta.outputs.user_prefix) || '' }}
           AR_CHANNEL: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.channel) || '' }}
+          AR_RAPID: ${{ steps.armirror.outputs.enabled == 'true' && steps.meta.outputs.channel == 'stable' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:rapid', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO) || '' }}
           AR_VERSIONED: ${{ steps.armirror.outputs.enabled == 'true' && format('{0}-docker.pkg.dev/{1}/{2}/agnes:{3}', vars.AR_LOCATION, vars.AR_PROJECT, vars.AR_REPO, steps.meta.outputs.versioned_tag) || '' }}
         run: |
           set -euo pipefail
           {
             echo "list<<TAGS_EOF"
-            for t in "$GHCR_CHANNEL" "$GHCR_VERSIONED" "$GHCR_SHA" \
+            for t in "$GHCR_CHANNEL" "$GHCR_RAPID" "$GHCR_VERSIONED" "$GHCR_SHA" \
                      "$GHCR_DEV_SLUG" "$GHCR_DEV_PREFIX_LATEST" \
-                     "$AR_CHANNEL" "$AR_VERSIONED"; do
+                     "$AR_CHANNEL" "$AR_RAPID" "$AR_VERSIONED"; do
               if [ -n "$t" ]; then echo "$t"; fi
             done
             echo "TAGS_EOF"
@@ -351,6 +356,7 @@ jobs:
             RELEASE_CHANNEL=${{ steps.meta.outputs.channel }}
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
+            AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
           tags: ${{ steps.tags.outputs.list }}
 
       - name: Build and push (retry)
@@ -364,6 +370,7 @@ jobs:
             RELEASE_CHANNEL=${{ steps.meta.outputs.channel }}
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
+            AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
           tags: ${{ steps.tags.outputs.list }}
 
       # Without this the job would be green whenever the first attempt was

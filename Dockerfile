@@ -28,10 +28,16 @@ ARG AGNES_VERSION=dev
 ARG RELEASE_CHANNEL=dev
 ARG AGNES_COMMIT_SHA=unknown
 ARG AGNES_TAG=unknown
+# The CalVer tag of THIS build. AGNES_TAG above carries the same value at build
+# time, but a deployment's .env sets AGNES_TAG to the tag the instance follows
+# (a channel like `rapid`), and env_file wins over a Dockerfile ENV — so this
+# is the only build identity that survives into a running container.
+ARG AGNES_BUILD_TAG=unknown
 ENV AGNES_VERSION=${AGNES_VERSION}
 ENV RELEASE_CHANNEL=${RELEASE_CHANNEL}
 ENV AGNES_COMMIT_SHA=${AGNES_COMMIT_SHA}
 ENV AGNES_TAG=${AGNES_TAG}
+ENV AGNES_BUILD_TAG=${AGNES_BUILD_TAG}
 
 # Memory-allocator tuning. BigQuery/DuckDB query churn produces large transient
 # native allocations; glibc's default per-CPU arenas (≈8×cores) retain freed

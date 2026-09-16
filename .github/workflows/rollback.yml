@@ -1,6 +1,6 @@
 name: Rollback :stable
 
-# Re-tag :stable to a previous known-good build, deprecate the failing
+# Re-tag :stable and :rapid to a previous known-good build, deprecate the failing
 # image, and open a tracking issue. Callable from release.yml on
 # smoke-test failure (workflow_call) or manually by an operator
 # (workflow_dispatch) when something breaks post-deploy.
@@ -121,7 +121,7 @@ jobs:
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
           echo "Rollback target: $TARGET"
 
-      - name: Re-tag :stable to target + mark failed image deprecated
+      - name: Re-tag :stable + :rapid to target, mark failed image deprecated
         env:
           FAILED: ${{ inputs.failed_image_tag }}
           TARGET: ${{ steps.target.outputs.target }}
@@ -134,7 +134,7 @@ jobs:
           DEPRECATED="deprecated-${FAILED#stable-}"
 
           # Order matters: push :stable recovery FIRST, then the
-          # :deprecated-* audit tag. If something interrupts mid-step
+          # :rapid recovery, then the :deprecated-* audit tag. If something interrupts mid-step
           # (concurrency block above SHOULD prevent it, but defense in
           # depth), the worst case is missing audit metadata — production
           # is already healthy. The reverse order risked :stable stuck on
@@ -142,6 +142,11 @@ jobs:
           docker pull "$REPO:$TARGET"
           docker tag "$REPO:$TARGET" "$REPO:stable"
           docker push "$REPO:stable"
+          # :rapid is the same channel under its delivery-channel name, so it
+          # must land on the recovered build too — an instance following it
+          # would otherwise stay on the broken image.
+          docker tag "$REPO:$TARGET" "$REPO:rapid"
+          docker push "$REPO:rapid"
 
           docker pull "$REPO:$FAILED"
           docker tag "$REPO:$FAILED" "$REPO:$DEPRECATED"
