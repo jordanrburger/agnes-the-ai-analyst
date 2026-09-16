@@ -191,6 +191,8 @@ public enum Vocabulary {
   public static let libraryLoadMore = "Load more"
   public static let chatsLoadMore = "Load more"
   public static let chatAgentIntroRoleFallback = "One of your agents, with its own knowledge and permissions."
+  public static let libraryFilterYours = "Created by you"
+  public static let libraryFilterShared = "Shared with you"
 
   public static let desktopSettings = "Desktop settings…"
   public static let desktopSettingsHeading = "Desktop settings"
@@ -303,8 +305,6 @@ public enum Vocabulary {
   public static let desktopInspectorStderrTail = "stderr tail"
   public static let desktopInspectorNoRawTitle = "No raw records yet"
   public static let desktopInspectorNoRawMessage = "Tool calls, unknown events and refused commands appear here."
-  public static let libraryFilterYours = "Yours"
-  public static let libraryFilterShared = "Shared"
   public static let desktopAccountOfflineCachedToken = "Offline — showing your last known sign-in."
   public static let desktopChatFilesTruncated = "Listing truncated — not every file is shown."
   public static let desktopAccountIdentityIncomplete = "Couldn't confirm your account — showing your last known sign-in."
@@ -416,8 +416,6 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.inspector_stderr_tail", text: "stderr tail", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
     VocabularyException(key: "desktop.inspector_no_raw_title", text: "No raw records yet", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
     VocabularyException(key: "desktop.inspector_no_raw_message", text: "Tool calls, unknown events and refused commands appear here.", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
-    VocabularyException(key: "library.filter_yours", text: "Yours", rationale: "Final review, C2: the single \"Yours or shared\" filter sent a token pair the server can never satisfy (yours + shared intersect to nothing — app/library_model.py). Replaced by the two independent CLI filter tokens the server actually supports; the web has no single verified chrome string for this exact partition (its own ownership facet is Created by you / Shared by you / Shared with you), so this is the CLI tokens own vocabulary word, not a rendered web string."),
-    VocabularyException(key: "library.filter_shared", text: "Shared", rationale: "Final review, C2: the counterpart to library.filter_yours — see its rationale."),
     VocabularyException(key: "desktop.account_offline_cached_token", text: "Offline — showing your last known sign-in.", rationale: "Final review, I2: cli/commands/auth.py whoami falls back to decoding the stored JWT locally when the server is totally unreachable (source: cached_token) — the desktop renders this as its own unavailable state rather than crashing on the shape or treating it as a normal, fully-populated signed-in identity. The web has no offline JWT-decode fallback of its own."),
     VocabularyException(key: "desktop.chat_files_truncated", text: "Listing truncated — not every file is shown.", rationale: "Final review, M5: SessionFilesResponse.truncated (cli/commands/chat.py:1151-1152 prints the same fact to stderr as \"(listing truncated — not every file is shown)\") — the desktop Files drawer says the same rather than reading a truncated listing as complete. No web equivalent (the web Files drawer has no truncation notice of its own)."),
     VocabularyException(key: "desktop.account_identity_incomplete", text: "Couldn't confirm your account — showing your last known sign-in.", rationale: "Residual round, N1: a whoami body that decodes (I2s tolerant init(from:)) but is missing account_id/instance (not the labelled cached_token fallback, just a degenerate or truncated 200 body) must not be announced as a workspace (the I1 phantom-key failure mode) or rendered as a blank-named signed-in identity. No web equivalent — the web trusts /api/me unconditionally."),

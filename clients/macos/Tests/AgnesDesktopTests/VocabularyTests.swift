@@ -161,6 +161,12 @@ final class VocabularyTests: XCTestCase {
       // any relationship between the two surfaces.
       ["desktop_only:chats.column_agent", "desktop_only:desktop.inspector_agent"],
       ["desktop_only:desktop.inspector_state", "desktop_only:desktop.library_detail_state"],
+      // Residual round, N6: the Library ownership facet's "Shared with you"
+      // option (`library.html`'s `[data-cat="ownership"]` checkbox for
+      // `shared_with_me`) is the same plain English phrase the Agents
+      // screen already uses for its own sharing state — two different
+      // surfaces, one correct phrase each.
+      ["agents.shared_with_you", "library.filter_shared"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {
