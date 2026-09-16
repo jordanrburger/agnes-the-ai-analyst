@@ -1550,7 +1550,7 @@ def _preflight_source_anchored_batch(
             seen_targets[target] = idx
 
 
-def source_managing_connection(collection_id: str) -> dict | None:
+def source_managing_connection(collection_id: str, *, fail_soft: bool = False) -> dict | None:
     """The source connection whose confirmed scope feeds ``collection_id``,
     or ``None`` for an ordinary collection.
 
@@ -1581,10 +1581,21 @@ def source_managing_connection(collection_id: str) -> dict | None:
     anonymize-marked) corpus for hand uploads. The display side
     (``collection_source`` / ``collection_sources``) fails soft on purpose;
     this side must not (CWE-703; Devin Review on #2577).
+
+    ``fail_soft=True`` is for a GET page that consults this only to choose
+    which controls to draw (the Library's collection and file pages): there
+    a repository failure answers ``None`` — the page renders without its
+    source notice, and any write the user then attempts still meets the
+    fail-closed default on the API. A mutation caller never passes it.
     """
     try:
         feeding = connections_for_collection(collection_id)
     except Exception as exc:  # any repository failure: refuse, never wave through
+        if fail_soft:
+            logger.warning(
+                "source_managing_connection: could not read source connections for %s: %s", collection_id, exc
+            )
+            return None
         logger.exception("source_managing_connection: could not read source connections for %s", collection_id)
         raise HTTPException(
             status_code=503,

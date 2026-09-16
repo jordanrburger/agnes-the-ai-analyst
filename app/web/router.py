@@ -6020,7 +6020,9 @@ async def library_file_detail(
     # says who manages it instead of offering a control that cannot stick.
     from app.api.collections import source_managing_connection
 
-    managing = source_managing_connection(col["id"])
+    # A GET page: choose controls, never refuse the page — the API keeps
+    # the fail-closed default for the write itself.
+    managing = source_managing_connection(col["id"], fail_soft=True)
     managing_name = (managing.get("name") or managing.get("id")) if managing else None
     ctx = _build_context(
         request,
@@ -6493,7 +6495,9 @@ def library_detail(
     from app.api.collections import source_managing_connection
     from src.collection_sources import collection_source
 
-    managing = source_managing_connection(col["id"])
+    # A GET page: choose controls, never refuse the page — the API keeps
+    # the fail-closed default for the write itself.
+    managing = source_managing_connection(col["id"], fail_soft=True)
 
     # SharePoint permissions captured as METADATA (TCRD-296 gap #79) — "in
     # SharePoint, this folder is visible to: <names>", admin-only (Agnes's

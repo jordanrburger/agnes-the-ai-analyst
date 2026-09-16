@@ -345,3 +345,26 @@ def test_a_split_collection_page_names_every_sibling_part(seeded_app, tmp_path):
     r = seeded_app["client"].get("/library/split-shared-ui", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200, r.text
     assert "SharePoint · Corp (2 parts) · Clients/Acme, Clients/Beta" in r.text
+
+
+def test_library_pages_still_render_when_the_connections_table_is_unreadable(seeded_app, tmp_path, monkeypatch):
+    """The collection and file pages consult the managing connection only
+    to pick controls. A repository failure must cost them the source notice,
+    not the page — the API's fail-closed 503 guards the write itself
+    (Devin Review on #2577)."""
+    doc = tmp_path / "g.csv"
+    doc.write_text("g\n")
+    corpus_id = _new_corpus("unreadable-conns-ui")
+    file_id = _add_file(corpus_id, "g.csv", "csv", str(doc))
+
+    class _BrokenRepo:
+        def list(self, *a, **k):
+            raise RuntimeError("relation source_connections does not exist")
+
+    monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _BrokenRepo())
+    headers = _auth(seeded_app["admin_token"])
+    page = seeded_app["client"].get("/library/unreadable-conns-ui", headers=headers)
+    assert page.status_code == 200, page.text
+    assert "SharePoint ·" not in page.text
+    file_page = seeded_app["client"].get(f"/library/unreadable-conns-ui/f/{file_id}", headers=headers)
+    assert file_page.status_code == 200, file_page.text
