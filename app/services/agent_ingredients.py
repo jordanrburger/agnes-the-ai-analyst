@@ -17,12 +17,14 @@ declared scope conveys nothing on its own.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
 
-def policy_disclosure_for_knowledge(item_ids: List[str], owner: Dict[str, Any]) -> List[Dict[str, Any]]:
+def policy_disclosure_for_knowledge(
+    item_ids: List[str], owner: Dict[str, Any], *, table_ids: Optional[List[str]] = None
+) -> List[Dict[str, Any]]:
     """Tables reachable through ``item_ids`` (an agent's declared/candidate
     ``knowledge`` ids) that carry an access policy, each diagnosed for
     ``owner`` — the same self-audit machinery ``/api/me/effective-access``
@@ -43,13 +45,19 @@ def policy_disclosure_for_knowledge(item_ids: List[str], owner: Dict[str, Any]) 
     (``list_tables`` returns an empty join), so passing every ``knowledge``
     id through unconditionally is correct and needs no extra branching.
 
+    ``table_ids`` are BARE table ids — the governance API and ``agnes agent
+    scope set --table`` write ``('table', <id>)`` scope rows the runtime
+    enforces directly, with no package around them. They are diagnosed the
+    same way and deduplicated against the package expansion, so a caller
+    that reads an agent's rows can hand both kinds over in one call.
+
     Each output row is ``{table_id, name, access_policy: True, policy: {...}}``
     — only policied tables appear, matching the "always applies=True" shape
     of :class:`app.api.access.TablePolicyDiagnosis` at the entry level (an
     unpolicied table is simply absent rather than reported with
     ``access_policy=False``).
     """
-    if not item_ids:
+    if not item_ids and not table_ids:
         return []
 
     from app.api.access import table_policy_diagnosis
@@ -59,6 +67,27 @@ def policy_disclosure_for_knowledge(item_ids: List[str], owner: Dict[str, Any]) 
     tr_repo = table_registry_repo()
     seen: set = set()
     out: List[Dict[str, Any]] = []
+
+    def _consider(table_id: str) -> None:
+        if not table_id or table_id in seen:
+            return
+        seen.add(table_id)
+        try:
+            row = tr_repo.get(table_id)
+        except Exception as e:
+            logger.warning("agent ingredients: could not load table %s: %s", table_id, e)
+            return
+        if not row or not row.get("access_policy_sql"):
+            return
+        out.append(
+            {
+                "table_id": table_id,
+                "name": row.get("name") or table_id,
+                "access_policy": True,
+                "policy": table_policy_diagnosis(row, owner),
+            }
+        )
+
     for raw_id in item_ids or []:
         item_id = (raw_id or "").strip()
         if not item_id:
@@ -69,25 +98,9 @@ def policy_disclosure_for_knowledge(item_ids: List[str], owner: Dict[str, Any]) 
             logger.warning("agent ingredients: could not list tables for %s: %s", item_id, e)
             continue
         for member in member_tables:
-            table_id = member["id"]
-            if table_id in seen:
-                continue
-            seen.add(table_id)
-            try:
-                row = tr_repo.get(table_id)
-            except Exception as e:
-                logger.warning("agent ingredients: could not load table %s: %s", table_id, e)
-                continue
-            if not row or not row.get("access_policy_sql"):
-                continue
-            out.append(
-                {
-                    "table_id": table_id,
-                    "name": row.get("name") or table_id,
-                    "access_policy": True,
-                    "policy": table_policy_diagnosis(row, owner),
-                }
-            )
+            _consider(member["id"])
+    for raw_id in table_ids or []:
+        _consider((raw_id or "").strip())
     return out
 
 

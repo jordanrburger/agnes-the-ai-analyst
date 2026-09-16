@@ -89,6 +89,28 @@ class TestPolicyDisclosureForKnowledge:
         assert policy_disclosure_for_knowledge([], _OWNER) == []
         assert calls == [], "must not touch the repo factory at all for an empty declaration"
 
+    def test_a_bare_table_id_is_diagnosed_directly(self, monkeypatch):
+        """A governance `('table', id)` scope row has no package around it;
+        `table_ids` hands it over and it is diagnosed like a member table."""
+        _patch_repos(
+            monkeypatch,
+            tables_by_pkg={},
+            rows_by_id={"t9": {"id": "t9", "name": "Invoices", "access_policy_sql": "SELECT 1"}},
+            diagnosis={"applies": True, "rows_visible": 2, "reason": "ok", "note": None},
+        )
+        out = policy_disclosure_for_knowledge([], _OWNER, table_ids=["t9"])
+        assert [t["table_id"] for t in out] == ["t9"]
+
+    def test_a_bare_table_id_dedupes_against_the_package_expansion(self, monkeypatch):
+        _patch_repos(
+            monkeypatch,
+            tables_by_pkg={"pkg1": [{"id": "t1", "name": "Orders"}]},
+            rows_by_id={"t1": {"id": "t1", "name": "Orders", "access_policy_sql": "SELECT 1"}},
+            diagnosis={"applies": True, "rows_visible": 1, "reason": "ok", "note": None},
+        )
+        out = policy_disclosure_for_knowledge(["pkg1"], _OWNER, table_ids=["t1"])
+        assert [t["table_id"] for t in out] == ["t1"]
+
     def test_dedupes_the_same_table_reached_via_two_packages(self, monkeypatch):
         _patch_repos(
             monkeypatch,

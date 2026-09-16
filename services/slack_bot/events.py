@@ -154,28 +154,41 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
     or post failure here must never block or fail the turn it decorates.
     """
     try:
-        from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
+        from app.api.agents_builder_shared import _KNOWLEDGE_ITEM_TYPES, _decode
         from app.services.agent_ingredients import policy_disclosure_for_knowledge
+        from src.repositories import agents_repo
 
-        # HYDRATED, not read raw. `agent_for_scope_item` returns the agents row
-        # as stored (`SELECT a.*`), and the two writers disagree about where a
-        # scope lives: the builder writes the `knowledge` JSON column, while
-        # `/api/v1/agents` and `agnes agent scope set` write `agent_scope` rows
-        # and never touch it. So for a governance-created agent this column is
-        # empty, the early return fired, and the thread lost the disclosure
-        # notice telling people the answer used the agent OWNER's data access
-        # rather than their own — silently, for exactly the agents an
-        # administrator set up deliberately.
+        # The `agent_scope` ROWS, not the `knowledge` JSON column. The runtime
+        # resolves authority from the rows alone (`_resolve_selected`), the
+        # builder writes both, and `/api/v1/agents` and `agnes agent scope set`
+        # write only the rows — so the column is empty for a governance-created
+        # agent (the notice was silently dropped for exactly the agents an
+        # administrator set up deliberately) and STALE for a builder-created
+        # agent later rescoped through `PUT /scope`. Either way the rows are
+        # what the answer will actually be computed over.
         #
-        # Only read when the column is empty: once the builder has written a
-        # declaration it is the truth, and this saves a scope read on the
-        # common path.
-        knowledge = _decode(bound_agent.get("knowledge"), [])
-        if not knowledge:
-            knowledge, _ = _hydrate_builder_axes(bound_agent.get("id"), knowledge, [])
-        if not knowledge:
+        # The column is the fallback for the two cases the rows cannot answer:
+        # the scope read failed, or the agent predates the builder mirroring
+        # its declaration into rows at all (a channel-bound agent always has at
+        # least its `slack_channel` row, so "no rows" means legacy, not
+        # "scope cleared").
+        agent_id = bound_agent.get("id")
+        try:
+            rows = agents_repo().get_scope(agent_id) or []
+        except Exception:  # noqa: BLE001 — a scope read must never fail the turn it decorates
+            logger.warning("slack: could not read the scope of agent %s for the policy notice", agent_id)
+            rows = []
+        if rows:
+            knowledge = [r["item_id"] for r in rows if r.get("item_type") in _KNOWLEDGE_ITEM_TYPES]
+            # A bare `--table` row is valid runtime scope too, and a policied
+            # table reached that way deserves the same sentence.
+            table_ids = [r["item_id"] for r in rows if r.get("item_type") == "table"]
+        else:
+            knowledge = _decode(bound_agent.get("knowledge"), [])
+            table_ids = []
+        if not knowledge and not table_ids:
             return
-        policied = policy_disclosure_for_knowledge(knowledge, owner)
+        policied = policy_disclosure_for_knowledge(knowledge, owner, table_ids=table_ids)
         if not policied:
             return
         names = ", ".join(t.get("name") or t["table_id"] for t in policied)
