@@ -348,8 +348,11 @@ def _write_locked(rules_dir: Path, files: dict[str, str]) -> int:
             # advisory lock is weak (a network mount) two writers would
             # interleave INTO one temp file and publish a blend of both.
             tmp = rules_dir / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-            tmp.write_text(content, encoding="utf-8")
+            # Recorded BEFORE the write, not after: a write that fails partway
+            # has already created the file, and a path the cleanup below never
+            # learned about is one that survives every future convergence.
             staged.append((tmp, rules_dir / name))
+            tmp.write_text(content, encoding="utf-8")
 
         for tmp, target in staged:
             os.replace(tmp, target)

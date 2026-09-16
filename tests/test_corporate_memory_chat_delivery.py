@@ -282,6 +282,25 @@ def test_a_write_that_runs_out_of_room_leaves_the_previous_set_whole(tmp_path):
     assert not list(rules.glob(".*.tmp")), "a failed write must not leave a temp file behind"
 
 
+def test_a_write_that_fails_midway_leaves_no_temp_file(tmp_path):
+    """`write_text` can create the file and THEN raise (no space left), so the
+    temp path has to be recorded before the write — one the cleanup never
+    learned about survives every future convergence. (Devin Review on this
+    PR.)"""
+    rules = tmp_path / ".claude" / "rules"
+    real_write_text = Path.write_text
+
+    def partial_then_fail(self, *args, **kwargs):
+        real_write_text(self, "half a file", encoding="utf-8")
+        raise OSError(28, "No space left on device")
+
+    with mock.patch.object(Path, "write_text", partial_then_fail):
+        assert write_rule_files(rules, render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX)) == 0
+
+    assert not list(rules.glob(".*.tmp")), "the partially-written temp file must be cleaned up"
+    assert not list(rules.glob("km_*.md"))
+
+
 def test_a_foreign_file_in_the_directory_survives(tmp_path):
     """`ka_*.md` (maintained digests) and `access_policies.md` share this
     directory and have their own writers — pruning is scoped to `km_*.md`."""

@@ -67,4 +67,7 @@
   live required note fell out of every bundle. `list_items` grows an
   `exclude_statuses` parameter (both backends, with cross-engine contract
   coverage) that removes them before the ordering and the limit; a NULL status
-  is never excluded, matching the predicate it is paired with.
+  is never excluded, matching the predicate it is paired with. The manifest's
+  per-domain `required_count` is now derived from that same delivered set
+  rather than from a second, independently-written status test — it reported
+  `0` for a domain whose `pending` or `expired` required rule was shipping.

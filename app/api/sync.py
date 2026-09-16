@@ -2276,7 +2276,15 @@ def _build_memory_domains_section(conn, user) -> list:
                 f"{it['id']}|{it.get('title', '')}|{it.get('status', '')}|"
                 f"{it.get('is_required', False)}|{it.get('content', '')}|".encode()
             )
-        required_count = sum(1 for it in items if (it.get("status") == "approved" and it.get("is_required")))
+        # Counted over the SAME set the md5 covers and the bundle renders
+        # (`renderable`), not over the raw domain rows with a second,
+        # independently-written status test. The two answers had already
+        # drifted: `select_distributable_items` delivers a required item in any
+        # status but `revoked`/`rejected`, so a `pending` or `expired` required
+        # rule shipped to every analyst while the manifest reported
+        # `required_count: 0` for its domain. A count that disagrees with the
+        # bundle it describes is worse than no count. (Devin Review on #2552.)
+        required_count = sum(1 for it in renderable if it.get("is_required"))
         out.append(
             {
                 "id": dom["id"],
