@@ -1,4 +1,0 @@
-### Changed
-
-- The Library builder's assistant now writes a real first draft of the body *and* fills the name and the description on its first substantive turn, instead of writing the body and then spending two more turns collecting them. Both are derivable from what the author has just said. Measured against the live provider on an empty panel: all three present 5/5, where before the first turn produced only a body and no identity.
-- Discarding a builder draft now leaves for the Library instead of re-rendering the builder over a blank draft. An empty form looks like a builder that failed to load and answers none of "so what now"; the author has just said they do not want this thing. The Library is where the choice already belongs — this page answers a bare `/skills` the same way, and it carries the three options next to whatever drafts remain.
