@@ -8,14 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-# `fcntl` is POSIX-only. The CLI is primarily targeted at Mac/Linux laptops, but
-# import-time failure on Windows would make the whole module (incl. read_meta /
-# list_snapshots) unusable. Make the import lazy so non-locking helpers still
-# work; `snapshot_lock` raises a clear error if anything tries to acquire it.
-try:
-    import fcntl as _fcntl  # type: ignore[import-not-found]
-except ImportError:  # pragma: no cover — exercised only on Windows
-    _fcntl = None  # type: ignore[assignment]
+from filelock import FileLock
 
 
 @dataclass
@@ -169,22 +162,16 @@ def sweep_expired_snapshots(snap_dir: Path) -> list[str]:
 
 @contextlib.contextmanager
 def snapshot_lock(snap_dir: Path):
-    """Exclusive flock on snap_dir/.lock — serializes snapshot installs.
+    """Exclusive lock on ``snap_dir/.lock`` — serializes snapshot installs.
 
-    Concurrent `agnes snapshot create` invocations queue here.
+    Concurrent ``agnes snapshot create`` invocations (and the
+    ``agnes query --auto-snapshot`` fallback) queue here. Backed by
+    :class:`filelock.FileLock` — ``fcntl.flock`` on POSIX, ``msvcrt.locking``
+    on Windows — the same cross-platform primitive ``cli/lib/push_lock.py``
+    uses, so the CLI has no POSIX-only lock left. Blocking, no timeout: the
+    OS releases the lock when the holder exits, crashes included, so there
+    is no stale-lock handling to do.
     """
-    if _fcntl is None:
-        raise RuntimeError(
-            "snapshot_lock requires POSIX fcntl — Windows is not supported. "
-            "Run `agnes` from a Mac or Linux machine, or use a WSL shell."
-        )
     snap_dir.mkdir(parents=True, exist_ok=True)
-    lock_file = snap_dir / ".lock"
-    lock_file.touch(exist_ok=True)
-    fd = open(lock_file, "r+")
-    try:
-        _fcntl.flock(fd.fileno(), _fcntl.LOCK_EX)
+    with FileLock(str(snap_dir / ".lock")):
         yield
-    finally:
-        _fcntl.flock(fd.fileno(), _fcntl.LOCK_UN)
-        fd.close()
