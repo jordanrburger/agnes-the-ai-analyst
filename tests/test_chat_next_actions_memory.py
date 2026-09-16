@@ -288,3 +288,71 @@ def test_the_walk_is_bounded():
     )
     assert got == []
     assert max(c["offset"] for c in repo.calls) < mod._CANDIDATE_MAX
+
+
+def test_a_scoped_agents_table_authority_narrows_the_reach():
+    """The reader can query finance_detail, but the session's selected agent
+    only finance_summary: a follow-up naming finance_detail is withheld, one
+    naming finance_summary is offered."""
+    repo = _Repo(
+        [
+            _row("Deep dive", ["table:finance_detail"], item_id="km_detail"),
+            _row("Summary trend", ["table:finance_summary"], item_id="km_summary"),
+        ]
+    )
+
+    class _AgentSession(_Session):
+        agent_id = "ag1"
+
+    got = follow_ups_for_turn(
+        message=_msg(),
+        session=_AgentSession(),
+        user={},
+        conn=None,
+        repo=repo,
+        scope_resolver=lambda u, s: (None, None),
+        reach_resolver=lambda u, c: {"finance_detail", "finance_summary", "fin_revenue"},
+        agent_tables_resolver=lambda s: frozenset({"finance_summary", "fin_revenue"}),
+        limit=2,
+    )
+    assert [g["item_id"] for g in got] == ["km_summary"]
+    # No agent on the session: the reader's own reach decides, as before.
+    got = follow_ups_for_turn(
+        message=_msg(),
+        session=_Session(),
+        user={},
+        conn=None,
+        repo=repo,
+        scope_resolver=lambda u, s: (None, None),
+        reach_resolver=lambda u, c: {"finance_detail", "finance_summary"},
+        agent_tables_resolver=lambda s: None,
+        limit=2,
+    )
+    assert [g["item_id"] for g in got] == ["km_detail", "km_summary"]
+    # Reader reach unknown + an agent: the agent's set alone decides.
+    got = follow_ups_for_turn(
+        message=_msg(),
+        session=_AgentSession(),
+        user={},
+        conn=None,
+        repo=repo,
+        scope_resolver=lambda u, s: (None, None),
+        reach_resolver=lambda u, c: None,
+        agent_tables_resolver=lambda s: frozenset({"finance_summary"}),
+        limit=2,
+    )
+    assert [g["item_id"] for g in got] == ["km_summary"]
+
+
+def test_default_agent_tables_resolver_reads_the_agents_authority(monkeypatch):
+    from app.chat import next_actions_memory as mod
+
+    monkeypatch.setattr(mod, "resolve_agent_authority", lambda agent_id: {"table": frozenset({"t1"})})
+
+    class _S(_Session):
+        agent_id = "ag1"
+
+    assert mod.default_agent_tables_resolver(_S()) == frozenset({"t1"})
+    assert mod.default_agent_tables_resolver(_Session()) is None
+    monkeypatch.setattr(mod, "resolve_agent_authority", lambda agent_id: {})
+    assert mod.default_agent_tables_resolver(_S()) == frozenset(), "no table authority = no table follow-ups"

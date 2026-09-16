@@ -64,6 +64,17 @@ def default_reach_resolver(user: dict, conn: Any) -> set[str] | None:
     return queryable_tables(user=user, conn=conn)
 
 
+def default_agent_tables_resolver(session: Any) -> frozenset[str] | None:
+    """The tables the session's AGENT may query (its resolved authority), or
+    None when the session runs no agent. A ``selected``-scoped agent's next
+    turn runs with this narrower set, not the reader's own stack, so a chip
+    naming a table outside it would promise work the turn cannot do."""
+    agent_id = getattr(session, "agent_id", None)
+    if not agent_id:
+        return None
+    return resolve_agent_authority(agent_id).get(ResourceType.TABLE.value, frozenset())
+
+
 def follow_ups_for_turn(
     *,
     message: Any,
@@ -74,6 +85,7 @@ def follow_ups_for_turn(
     limit: int = 1,
     scope_resolver: ScopeResolver | None = None,
     reach_resolver: ReachResolver | None = None,
+    agent_tables_resolver: Callable[[Any], frozenset[str] | None] | None = None,
 ) -> list[dict]:
     """At most ``limit`` follow-ups memory offers under ``message``'s turn:
     applies (a ``sources`` ref overlaps), served (the bundle's visibility
@@ -123,6 +135,16 @@ def follow_ups_for_turn(
             if tables:
                 if not reach_known:
                     reach = (reach_resolver or default_reach_resolver)(user, conn)
+                    try:
+                        agent_tables = (agent_tables_resolver or default_agent_tables_resolver)(session)
+                    except Exception:
+                        logger.exception("memory follow-up: agent authority failed; withholding table follow-ups")
+                        agent_tables = frozenset()
+                    if agent_tables is not None:
+                        # The turn runs with the agent's authority: the reach
+                        # is the reader's AND the agent's, and an unknown
+                        # reader reach collapses to the agent's alone.
+                        reach = set(agent_tables) if reach is None else reach & set(agent_tables)
                     reach_known = True
                 if reach is not None and not set(tables) <= reach:
                     continue

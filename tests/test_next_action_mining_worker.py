@@ -105,13 +105,14 @@ class _Knowledge:
     def update_status(self, item_id, status):
         self.items[item_id]["status"] = status
 
-    def list_items(self, *, statuses=None, source_type=None, limit=100, **_):
-        return [
+    def list_items(self, *, statuses=None, source_type=None, limit=100, offset=0, **_):
+        rows = [
             dict(it)
             for it in self.items.values()
             if (not statuses or it.get("status") in statuses)
             and (not source_type or it.get("source_type") == source_type)
-        ][:limit]
+        ]
+        return rows[offset : offset + limit]
 
 
 class _FollowUps:
@@ -276,3 +277,21 @@ def test_an_admin_expired_proposal_without_the_retracted_tag_is_left_alone(monke
     fus = _wire(monkeypatch, events, knowledge)
     result = mod.run_next_action_mining({})
     assert result["skipped"] == 1 and result["reopened"] == 0 and not fus.replaced
+
+
+def test_retraction_walks_every_pending_proposal_not_one_page(monkeypatch):
+    stale = {}
+    for i in range(mod._PENDING_PAGE + 7):
+        item = _proposal(f"table:t{i}", "pending", [mod.TAG])
+        stale[item["id"]] = item
+    knowledge = _Knowledge(stale)
+    _wire(monkeypatch, [], knowledge)
+    result = mod.run_next_action_mining({})
+    assert result["retracted"] == mod._PENDING_PAGE + 7
+    assert all(it["status"] == "expired" for it in knowledge.items.values())
+
+
+def test_fractional_thresholds_are_refused_not_truncated():
+    assert mod.min_distinct_users_from({"min_distinct_users": 1.9}) == mod.MIN_DISTINCT_USERS
+    assert mod.min_distinct_users_from({"min_distinct_users": 2.0}) == 2
+    assert mod.min_distinct_users_from({"min_distinct_users": "1.9"}) == mod.MIN_DISTINCT_USERS

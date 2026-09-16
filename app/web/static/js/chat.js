@@ -1888,6 +1888,15 @@ function renderFactsScopeLine(bubble) {
 //: suggestion.
 let _composerSeed = null;
 
+/** Replace the composer's text programmatically — history recall, a slash
+ *  pick, a landing starter. None of these came from a suggestion chip, so
+ *  whatever seed the composer held is dropped: sending the recalled prompt
+ *  must not record an accept for a chip the reader did not send. */
+function _setComposerText(ta, value) {
+  ta.value = value;
+  _composerSeed = null;
+}
+
 /** Ask memory for a follow-up under the turn `article` carries and, if one
  *  comes back, redraw the chips with it appended as a third, badged chip
  *  (spec 2026-09-16 §2.5). Silent on every failure: a suggestion that could
@@ -2240,7 +2249,7 @@ function wireSuggestionButtons() {
       if (!text) return;
       const ta = $("chat-input");
       if (!ta) return;
-      ta.value = text;
+      _setComposerText(ta, text);
       ta.focus();
       // Auto-submit on click to keep the empty-state flow fast.
       const form = $("chat-form");
@@ -8843,7 +8852,7 @@ $("chat-input").addEventListener("keydown", (e) => {
       if (_historyPos === _promptHistory.length) _historyDraft = ta.value;
       _historyPos -= 1;
       _historyBrowsing = true;
-      ta.value = _promptHistory[_historyPos];
+      _setComposerText(ta, _promptHistory[_historyPos]);
       // Caret to the END, matching the ArrowDown branch below and the shell
       // history this is modelled on. Caret-at-0 would put it in the one place
       // a reader recalling a prompt to tweak its tail has to navigate away
@@ -8856,7 +8865,7 @@ $("chat-input").addEventListener("keydown", (e) => {
     } else if (e.key === "ArrowDown" && _historyBrowsing && _historyPos < _promptHistory.length) {
       e.preventDefault();
       _historyPos += 1;
-      ta.value = _historyPos === _promptHistory.length ? _historyDraft : _promptHistory[_historyPos];
+      _setComposerText(ta, _historyPos === _promptHistory.length ? _historyDraft : _promptHistory[_historyPos]);
       if (_historyPos === _promptHistory.length) _historyBrowsing = false;
       const pos = ta.value.length;
       ta.setSelectionRange(pos, pos);
@@ -9014,7 +9023,7 @@ function _slashMenu_selectCurrent() {
   if (!it) return;
   const ta = $("chat-input");
   if (ta) {
-    ta.value = `/${it.name} `;
+    _setComposerText(ta, `/${it.name} `);
     autosizeComposer();
     ta.focus();
     ta.setSelectionRange(ta.value.length, ta.value.length);

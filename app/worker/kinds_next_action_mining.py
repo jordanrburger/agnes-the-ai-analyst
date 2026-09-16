@@ -117,11 +117,30 @@ def min_distinct_users_from(payload: dict | None) -> int:
     raw = (payload or {}).get("min_distinct_users")
     if raw is None or isinstance(raw, bool):
         return MIN_DISTINCT_USERS
+    if isinstance(raw, float) and not raw.is_integer():
+        return MIN_DISTINCT_USERS
     try:
         value = int(raw)
     except (TypeError, ValueError):
         return MIN_DISTINCT_USERS
     return max(1, value)
+
+
+_PENDING_PAGE = 500
+
+
+def _all_pending_proposals(knowledge: Any) -> list[dict]:
+    """Every pending ``chat_follow_up`` item, collected BEFORE any mutation:
+    ``list_items`` orders by ``updated_at`` and retracting an item moves it,
+    so paging while writing would skip rows."""
+    out: list[dict] = []
+    offset = 0
+    while True:
+        page = knowledge.list_items(statuses=["pending"], source_type=SOURCE_TYPE, limit=_PENDING_PAGE, offset=offset)
+        out.extend(page)
+        if len(page) < _PENDING_PAGE:
+            return out
+        offset += len(page)
 
 
 def run_next_action_mining(payload: dict) -> dict:
@@ -213,7 +232,7 @@ def run_next_action_mining(payload: dict) -> dict:
     # longer has. Retracted = status `expired` + the tag above; follow-ups
     # cleared so nothing stale can be served if an admin approves it anyway.
     try:
-        pending = knowledge.list_items(statuses=["pending"], source_type=SOURCE_TYPE, limit=1000)
+        pending = _all_pending_proposals(knowledge)
     except Exception:
         logger.exception("next-action-mining: could not list pending proposals; skipping retraction")
         pending = []

@@ -96,3 +96,20 @@ def test_the_badge_is_text_content_only():
 def test_the_memory_chip_takes_the_third_slot_never_a_fourth():
     fn = _code_only(_fn(_js(), "_loadMemoryFollowUp", "function renderNextActions"))
     assert "slice(0, Math.max(0, _NEXT_ACTIONS_MAX - 1))" in fn, "three model chips + memory must not render four"
+
+
+def test_programmatic_composer_replacements_drop_the_seed():
+    """History recall, a slash pick and a landing starter replace the composer
+    without an `input` event; each goes through `_setComposerText`, which
+    drops the chip seed so the recalled prompt is not recorded as an accept."""
+    js = _js()
+    helper = _code_only(js[js.index("function _setComposerText") : js.index("async function _loadMemoryFollowUp")])
+    assert "ta.value = value" in helper and "_composerSeed = null" in helper
+    keydown = js[js.index('$("chat-input").addEventListener("keydown"') :]
+    keydown = keydown[: keydown.index('$("chat-input").addEventListener("input"')]
+    assert keydown.count("_setComposerText(ta, ") == 2, "both ArrowUp and ArrowDown recalls"
+    assert "ta.value = _promptHistory" not in keydown
+    slash = js[js.index("function _slashMenu_selectCurrent") :][:1200]
+    assert "_setComposerText(ta, `/${it.name} `)" in slash
+    starters = js[js.index("function wireSuggestionButtons") :][:900]
+    assert "_setComposerText(ta, text)" in starters
