@@ -15,13 +15,20 @@ click.
 ## 1. Collect
 
 ```bash
-gh pr list --state open --limit 500 \
+gh pr list --state open --limit 1000 \
   --json number,title,author,isDraft,body,labels,createdAt,updatedAt,mergeable,mergeStateStatus,reviewDecision,autoMergeRequest \
   --jq 'sort_by(.updatedAt)[]'
 ```
 
 The limit must exceed the open-PR count or the sweep silently misses the
-oldest; check it with `gh pr list --state open --json number --jq length`.
+oldest. Prove it at the same limit — a bare `gh pr list --json number --jq
+length` caps at 30 and can never vouch for a larger fetch:
+
+```bash
+gh pr list --state open --limit 1000 --json number --jq length
+```
+
+A result equal to the limit means the list was truncated; raise both.
 `body` and `labels` are not optional: step 3 reads the body to tell an
 explained draft from an abandoned one, and `daily-cut.yml` keys on the
 `release-cut` label, never on the title.
@@ -47,14 +54,34 @@ Do not re-derive why a PR was not approved. `.github/workflows/devin-clean-appro
 logs one line per PR every 10 minutes:
 
 ```bash
-gh run list --workflow=devin-clean-approves.yml --event schedule --status success \
-  --limit 1 --json databaseId --jq '.[0].databaseId' \
-  | xargs -I{} gh run view {} --log | grep -E '#[0-9]+:'
+gh run list --workflow=devin-clean-approves.yml --event schedule --limit 1 \
+  --json databaseId,createdAt,status,conclusion --jq '.[0]'
 ```
 
-`--event schedule` matters. The workflow takes an optional `pr` input on manual
-dispatch, so the newest run overall can cover a single PR; only a scheduled run
-walks every open PR. If a stale PR still has no line in that log, its state is
+Check that run before trusting it, on three axes:
+
+- **`--event schedule`.** The workflow takes an optional `pr` input on manual
+  dispatch, so the newest run overall can cover a single PR; only a scheduled
+  run walks every open PR.
+- **`conclusion == "success"` and `status == "completed"`.** Ask for the newest
+  scheduled run and then test its conclusion — do **not** filter with
+  `--status success`, which silently hands back an older passing run and hides
+  the failure.
+- **Age.** The schedule is every 10 minutes, so a newest scheduled run older
+  than about half an hour means the bridge is stalled, not quiet.
+
+If the run is missing, red or stale, the bridge's view is **unknown for every
+PR**: report that the bridge itself is down, and skip verdict-based
+classification rather than commenting from an obsolete snapshot. A stalled
+bridge is its own answer to "why is nothing merging".
+
+Then read the log:
+
+```bash
+gh run view <databaseId> --log | grep -E '#[0-9]+:'
+```
+
+If a stale PR has no line in a log that passed all three checks, its state is
 **unknown** — say so and look at the PR directly. Never infer a verdict from
 the log's silence.
 
