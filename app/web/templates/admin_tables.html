@@ -6085,16 +6085,18 @@
 
     async function deleteTable(tableId) {
         // Name the real consequence — unregister cascades: the DELETE removes
-        // the table's data-package memberships and revokes the grants that rode
-        // on them, atomically with the registry row (see
-        // `TableRegistryRepository.unregister`). A packaged table says so, so
-        // the admin sees the access it takes down rather than a bare "remove
-        // from sync". `packaged` is read from the freshly-loaded registry row.
+        // the table's data-package memberships AND revokes its direct table
+        // grants (`resource_grants` for the table), atomically with the
+        // registry row (`TableRegistryRepository.unregister` ->
+        // `_delete_dependants`). Both branches name the grant revocation
+        // because it happens whether or not the table is in a package; the
+        // packaged branch also names the package removal. `packaged` is read
+        // from the freshly-loaded registry row.
         var _row = (typeof _ADMIN_TABLES_BY_ID === 'object' && _ADMIN_TABLES_BY_ID) ? _ADMIN_TABLES_BY_ID[tableId] : null;
         var _msg = 'Unregister "' + tableId + '"?\n\n'
             + (_row && _row.packaged
-                ? 'It is in a data package. Unregistering removes it from sync, takes it out of every data package that includes it, and revokes the access granted through those packages.'
-                : 'This removes it from sync and cleans up user subscriptions.')
+                ? 'It is in a data package. Unregistering removes it from sync and from every data package that includes it, and revokes any direct access grants on it.'
+                : 'This removes it from sync, revokes any direct access grants on it, and cleans up user subscriptions.')
             + '\n\nThis cannot be undone.';
         if (!(await confirmModal(_msg))) {
             return;
@@ -8872,8 +8874,8 @@
             // set rather than blocking it.
             if (!(await confirmModal('Unregister ' + delIds.length + ' table' +
                     (delIds.length === 1 ? '' : 's') + '?\n\nThis removes them from sync, takes any that '
-                    + 'are in a data package out of it, and revokes the access granted through those '
-                    + 'packages. This cannot be undone.'))) return;
+                    + 'are in a data package out of it, and revokes any direct access grants on them. '
+                    + 'This cannot be undone.'))) return;
             for (var j = 0; j < delIds.length; j++) {
                 try {
                     await fetch('/api/admin/registry/' + encodeURIComponent(delIds[j]),

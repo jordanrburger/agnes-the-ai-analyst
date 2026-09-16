@@ -586,14 +586,21 @@ def test_unregister_is_offered_regardless_of_package_membership(seeded_app):
 
 def test_unregister_confirm_names_the_package_and_access_consequence(seeded_app):
     """Because unregister cascades, the confirm dialog spells out what it takes
-    down — removal from every data package that includes the table and
-    revocation of the access granted through them — instead of blocking a
-    packaged table or claiming a bare "removed from sync"."""
+    down instead of blocking a packaged table or claiming a bare "removed from
+    sync". Direct table grants are revoked whether or not the table is in a
+    package (`_delete_dependants` deletes `resource_grants` unconditionally), so
+    BOTH branches — packaged and unpackaged — must name that revocation; the
+    packaged branch additionally names the package removal."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     html = c.get("/admin/tables", headers=_auth(token)).text
-    # Both the single-row and the bulk confirm name the real consequence.
-    assert html.lower().count("revokes the access granted through") >= 2
+    # Grant revocation is named in the single-row (both branches) and bulk
+    # confirms — never hidden behind the generic "cleans up subscriptions".
+    assert html.lower().count("revokes any direct access grants") >= 3
+    # The unpackaged branch does not omit it.
+    assert "revokes any direct access grants on it, and cleans up user subscriptions" in html
+    # The packaged branch names the package removal too.
+    assert "from every data package that includes it" in html
     # The single-row confirm keys the package sentence on the fresh registry
     # `packaged` flag, not a stale delivery snapshot.
     assert "_row && _row.packaged" in html
