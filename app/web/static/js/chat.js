@@ -1881,6 +1881,13 @@ function renderFactsScopeLine(bubble) {
   _resetFactsTurnEvidence();
 }
 
+//: The suggestion the composer currently holds because a chip put it there —
+//: `{text, source, itemId, turnId}` — or null. Read once by the send path to
+//: record the accept (spec 2026-09-16 §1.1), dropped when the composer is
+//: emptied: a reader who cleared the box and typed afresh is not editing a
+//: suggestion.
+let _composerSeed = null;
+
 function renderNextActions(bubble, actions, pending = false) {
   _clearNextActions();
   if (!bubble || !actions || actions.length === 0) return;
@@ -1894,7 +1901,16 @@ function renderNextActions(bubble, actions, pending = false) {
   heading.className = "rdb-actions-hd cloud-chat-next-actions-hd";
   heading.textContent = "Suggested actions";
   row.appendChild(heading);
-  for (const action of actions) {
+  for (const entry of actions) {
+    // A model chip arrives as a plain string; a follow-up served from
+    // corporate memory (spec 2026-09-16 §2.5) as `{text, source: "memory",
+    // item_id, badge}`. The provenance rides on the button's dataset so the
+    // send path can say which chip — and whose — the reader took.
+    const action = typeof entry === "string" ? entry : String(entry.text || "");
+    if (!action) continue;
+    const source = typeof entry === "string" ? "model" : entry.source || "model";
+    const itemId = typeof entry === "string" ? null : entry.item_id || null;
+    const badge = typeof entry === "string" ? "" : entry.badge || "";
     // Built as the landing screen's own suggestion chip (`.rdb-action`, see
     // chat_dashboard.css) rather than as a lookalike: these are the same
     // offer — a question you can ask next — and they were reading as two
@@ -1905,6 +1921,8 @@ function renderNextActions(bubble, actions, pending = false) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "rdb-action cloud-chat-next-action";
+    btn.dataset.source = source;
+    if (itemId) btn.dataset.itemId = itemId;
     const icon = document.createElement("span");
     icon.className = "rdb-action-icon";
     icon.setAttribute("aria-hidden", "true");
@@ -1923,6 +1941,15 @@ function renderNextActions(bubble, actions, pending = false) {
     label.className = "rdb-action-title";
     label.textContent = action;
     text.appendChild(label);
+    if (badge) {
+      // Provenance for a memory chip — the item's domain names, or plain
+      // "memory" — as text only, under the title (the wrapper is a column).
+      const b = document.createElement("span");
+      b.className = "rdb-action-badge";
+      b.textContent = badge;
+      text.appendChild(b);
+      btn.setAttribute("aria-label", `${action} — from ${badge}`);
+    }
     btn.appendChild(text);
     // `pending` is the mid-stream draw: the trailer has closed but the turn
     // has not. Showing the row there is the point — the reader learns the
@@ -1939,6 +1966,12 @@ function renderNextActions(bubble, actions, pending = false) {
       if (btn.disabled) return;
       const ta = $("chat-input");
       if (!ta) return;
+      // Remember where the composer's text came from, so that IF the reader
+      // sends it the send path can record the accept — which chip, under
+      // which turn, edited or not. A chip with no turn id (a DuckDB-backed
+      // instance, a synthetic row) records nothing, like it gets no thumbs.
+      const article = bubble.closest("article");
+      _composerSeed = { text: action, source, itemId, turnId: (article && article.dataset.turnId) || null };
       // Pre-fill and stop. NEVER submit from here — see the note above
       // `extractNextActions` for the two live incidents that bought this rule.
       // The reader sees the sentence in their own composer and presses Enter,
@@ -8287,6 +8320,27 @@ function _newSubmitId() {
   return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** Record that the message about to be sent came from a suggestion chip
+ *  (spec 2026-09-16 §1.1). Reads and clears `_composerSeed`. The body carries
+ *  the CHIP's text and whether the reader changed it — never the sentence they
+ *  actually sent. Fire-and-forget: telemetry must never delay or fail a send. */
+function _recordNextActionAccept(sentText) {
+  const seed = _composerSeed;
+  _composerSeed = null;
+  if (!seed || !seed.turnId || !currentChatId) return;
+  const body = {
+    turn_id: seed.turnId,
+    text: seed.text,
+    source: seed.source || "model",
+    item_id: seed.itemId || null,
+    edited: (sentText || "").trim() !== seed.text.trim(),
+  };
+  api(`/api/chat/sessions/${encodeURIComponent(currentChatId)}/next-actions/accept`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
 async function submitUserMessage(text, { echo = true } = {}) {
   const submitId = _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
@@ -8299,6 +8353,10 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // implied by sending it), so an empty box is only empty when nothing came
   // with it.
   if (!text && !pendingAttachments.length) return;
+  // The sentence may have come from a suggestion chip — record that (the
+  // chip's text and an edited flag, never the sentence) before the composer
+  // is cleared below.
+  _recordNextActionAccept(text);
   // 1. Clear the composer + hide the dashboard SYNCHRONOUSLY so the user
   //    gets immediate visual feedback that their submit was accepted.
   //    Without this they sit watching their typed "ahoj" + the
@@ -8737,6 +8795,9 @@ $("chat-input").addEventListener("keydown", (e) => {
   }
 });
 $("chat-input").addEventListener("input", () => {
+  // A composer emptied by hand no longer holds a suggestion: whatever the
+  // reader types next is theirs, not an edit of a chip (spec 2026-09-16 §1.1).
+  if (_composerSeed && !$("chat-input").value.trim()) _composerSeed = null;
   // A manual edit ends history browsing — it becomes the new draft, so the
   // next ArrowUp starts over from the newest entry rather than resuming
   // mid-history with a value that no longer matches what's stored there.
