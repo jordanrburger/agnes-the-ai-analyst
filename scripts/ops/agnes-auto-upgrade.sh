@@ -1056,5 +1056,15 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # (The image this recreate just superseded is collected by the GC at the
     # top of the next tick — 5 minutes, versus never on a box that stops
     # drifting. See the prune block above the pull.)
+else
+    # No pending drift on this tick, so any deferral clock belongs to a drift
+    # that is gone — a stable tag rolled back onto the running image, or a
+    # config file reverted to the applied hash. DEFER_MARKER timestamps the
+    # first deferred tick FOR ONE pending drift; left behind, the NEXT,
+    # unrelated drift would inherit this one's start time and could blow
+    # through the cap on its very first tick, interrupting a sync it should
+    # have deferred. Clearing it here is the only other way out besides a
+    # successful recreate.
+    rm -f "$DEFER_MARKER"
 fi
 

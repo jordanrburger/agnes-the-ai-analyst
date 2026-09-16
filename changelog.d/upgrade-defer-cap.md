@@ -13,4 +13,10 @@
   upgrade actually waited, so an interrupted sync is never silent.
   `upgrade_max_defer_seconds` now also rejects a non-numeric value at
   `terraform plan` time instead of silently falling back to an unbounded
-  defer on the VM.
+  defer on the VM. The clock is cleared both by a successful recreate and by
+  any tick that finds no pending drift, so an upgrade that appears after a
+  rollback starts its own wait instead of inheriting the previous one's.
+  **The cap reaches an existing VM only when that VM is replaced:** the value
+  is rendered into `metadata_startup_script`, and the instance's `lifecycle`
+  block ignores changes to that attribute, so a running box keeps its current
+  `/opt/agnes/.env` and its unbounded wait until it is recreated.

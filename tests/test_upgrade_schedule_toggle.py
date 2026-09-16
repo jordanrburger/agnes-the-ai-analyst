@@ -61,6 +61,34 @@ def test_variables_tf_declares_upgrade_max_defer_seconds_on_both_instance_types(
     )
 
 
+def test_variables_tf_validates_the_defer_cap_on_both_instance_types():
+    """A cap the host script cannot parse must fail `terraform plan`, not boot.
+
+    ``agnes-auto-upgrade.sh`` reads the value with a digits-only ``case`` and
+    treats anything else as unset — which is the UNBOUNDED wait this field
+    exists to cap. Without a validation block a typo (``"10m"``, ``"600 "``)
+    would apply cleanly and silently restore the behaviour the operator was
+    trying to bound, so the refusal belongs at plan time.
+    """
+    body = (MODULE / "variables.tf").read_text()
+    prod_check = (
+        'var.prod_instance.upgrade_max_defer_seconds == "" '
+        '|| can(regex("^[0-9]+$", var.prod_instance.upgrade_max_defer_seconds))'
+    )
+    dev_check = (
+        'i.upgrade_max_defer_seconds == "" '
+        '|| can(regex("^[0-9]+$", i.upgrade_max_defer_seconds))'
+    )
+    assert prod_check in body, (
+        "prod_instance needs an empty-or-digits validation on "
+        f"upgrade_max_defer_seconds; expected the condition {prod_check!r}"
+    )
+    assert dev_check in body, (
+        "dev_instances needs the same empty-or-digits validation, applied per "
+        f"VM; expected the condition {dev_check!r}"
+    )
+
+
 def test_main_tf_forwards_upgrade_max_defer_seconds():
     body = (MODULE / "main.tf").read_text()
     assert re.search(
