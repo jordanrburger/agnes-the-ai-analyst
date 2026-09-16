@@ -17,3 +17,12 @@
   recognised filter (the Marketplace and Data Packages entry points, which
   redirect here) now names that view in the heading instead of always reading
   "Library". Arriving without a filter is unchanged.
+
+### Fixed
+- **Page-level sticky elements no longer pin under a header that is not there.**
+  `--app-header-height` was still the retired topnav's 57px everywhere, so the
+  access page's group headers and the server-config side navigation stuck that
+  far below the top of a column-rail page for nothing. The column rail now
+  publishes 0px and the topbar its own 56px, and every page-level sticky
+  offset — Library bands and column headers, the admin navigation, table
+  headers, the profile and detail asides — reads that one variable.

@@ -75,6 +75,13 @@
 html[data-ui-layout="rail"] body:has(.rail) {
     padding-left: 240px;
     --rail-clearance: 240px;
+    /* The column rail has no top chrome. `--app-header-height` is still
+       57px at `:root` (style-custom.css, the retired topnav's height) and
+       every page-level sticky offsets off it, so without this the Library's
+       bands and the admin group headers pinned 57px below a header that is
+       not there. Published beside `--rail-clearance` for the same reason:
+       one edge, one variable, declared where the chrome that defines it is. */
+    --app-header-height: 0px;
 }
 
 html[data-ui-layout="rail"] .rail {
@@ -2695,6 +2702,11 @@ html[data-ui-layout="rail"] .rail-overflow {
         padding-left: 0;
         padding-top: 56px;
         --rail-clearance: 0px;
+        /* Body padding clears the bar for normal flow only; a `position:
+           sticky` element pins against the VIEWPORT and slid under the bar
+           on scroll (Devin Review on #2524). Every page-level sticky reads
+           this, so the bar's height is stated once, here. */
+        --app-header-height: 56px;
     }
 
     html[data-ui-layout="rail"] .rail.rail-topbar {
@@ -2711,7 +2723,13 @@ html[data-ui-layout="rail"] .rail-overflow {
         padding: 0 18px;
         border-right: 0;
         border-bottom: 1px solid var(--ds-border);
-        overflow: hidden;
+        /* NOT `overflow: hidden`. The search results, the onboarding panel
+           and the profile menu are absolutely positioned descendants that
+           open BELOW the bar; a clipping bar removed all three from view
+           while every existence test still passed (Devin Review on
+           #2524). Horizontal containment comes from `flex-wrap: nowrap`
+           and `min-width: 0` on the collapsible, not from clipping. */
+        overflow: visible;
     }
 
     /* See the section header above — these two are the rail's own inline
@@ -2904,12 +2922,10 @@ html[data-ui-layout="rail"] .rail-overflow {
        them is new.
 
        `position: fixed`, and js/rail_topbar_overflow.js sets top/right from
-       the trigger's rectangle: the bar itself is `overflow: hidden`, so an
-       absolutely-positioned panel inside a 56px-tall box is clipped out of
-       sight — which is exactly the constraint that pushed the first draft
-       into floating each ROW separately. One panel still needs the escape
-       hatch; it just needs it once, instead of three coordinates that drift
-       apart. */
+       the trigger's rectangle. The bar no longer clips (see its own rule),
+       so `absolute` would work too; fixed is kept because the panel's
+       anchor is the trigger, whose x shifts with which rows are gated in,
+       and one measured corner is simpler than a positioned wrapper. */
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow-panel {
         display: none;
         position: fixed;

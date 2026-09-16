@@ -228,12 +228,12 @@ class TestTriggerPresentOnlyInTopbarMode:
 
 
 class TestActiveStateSurvivesHiding:
-    """Requirement 3: the trigger must show "you are here" for /chats and
-    /agents once the real rows are tucked away — rendered server-side from
+    """Requirement 3: the trigger must show "you are here" for /chats,
+    /agents and /how-it-works once the real rows are tucked away — rendered server-side from
     the same `_path` / `_on_agents` checks those rows already use, pinned
     against the REAL template expression so the two cannot drift apart."""
 
-    EXPECTED_EXPR = "{% if _path.startswith('/chats') or _on_agents %} on{% endif %}"
+    EXPECTED_EXPR = "{% if _path.startswith('/chats') or _on_agents or _path == '/how-it-works' %} on{% endif %}"
 
     def test_template_uses_this_exact_expression(self):
         src = RAIL_TEMPLATE.read_text()
@@ -257,6 +257,13 @@ class TestActiveStateSurvivesHiding:
 
     def test_active_on_agents(self):
         cls = self._render_class(_path="/agents", _on_agents=True)
+        assert "on" in cls.split()
+
+    def test_active_on_connect(self):
+        """`#nav-connect` ("Take <brand> to your tools", /how-it-works) is the
+        third row in the menu; without this the page showed no current
+        destination anywhere in the bar (Devin Review on #2524)."""
+        cls = self._render_class(_path="/how-it-works", _on_agents=False)
         assert "on" in cls.split()
 
     def test_not_active_elsewhere(self):
@@ -352,28 +359,22 @@ class TestOverflowIsOnePanel:
             "nothing reveals the panel when the trigger is open"
         )
 
-    def test_panel_escapes_the_bars_clipping(self):
-        """`.rail.rail-topbar` is `overflow: hidden`, so a panel positioned
-        inside it is clipped away — invisible while every test still passed.
-        Found in the browser, pinned here."""
+    def test_the_bar_does_not_clip_its_panels(self):
+        """`.rail.rail-topbar` must not be `overflow: hidden`.
+
+        It was, and three absolutely-positioned descendants that open BELOW
+        the bar — the search results, the onboarding panel, the profile
+        menu — were clipped out of sight while every existence test passed
+        (Devin Review on #2524). The first version of THIS test pinned the
+        clipping as a premise and demanded the "…" panel escape it with
+        `position: fixed`; that treated the defect as a constraint. The
+        invariant now is the other way round.
+        """
         block = _topbar_block(RAIL_CSS.read_text())
-        bar_clips = any(
-            re.search(r"overflow\s*:\s*hidden", body)
-            for sel, body in _rule_pairs(block)
-            if sel.strip().endswith(".rail.rail-topbar")
-        )
-        assert bar_clips, (
-            "the bar no longer clips its overflow — which may well be an "
-            "improvement, but this test then guards nothing, so decide what "
-            "the panel's positioning should be and rewrite it rather than "
-            "letting it pass on an absent premise"
-        )
-        panel = [
-            body
-            for sel, body in _rule_pairs(block)
-            if "rail-overflow-panel" in sel and "is-open" not in sel and "#nav-" not in sel
-        ]
-        assert any(re.search(r"position\s*:\s*fixed", b) for b in panel), (
-            "the bar clips its overflow, so the panel must be `position: fixed` "
-            "to be visible at all — `absolute` renders it inside a 56px box"
-        )
+        bar = [body for sel, body in _rule_pairs(block) if sel.strip().endswith(".rail.rail-topbar")]
+        assert bar, "no `.rail.rail-topbar` rule in the topbar block"
+        for body in bar:
+            assert not re.search(r"overflow(?:-x|-y)?\s*:\s*(hidden|clip)", body), (
+                "the bar clips its overflow again — the search results, the onboarding "
+                "panel and the profile menu open below it and would vanish"
+            )

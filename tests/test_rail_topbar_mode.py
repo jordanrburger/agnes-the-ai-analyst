@@ -21,6 +21,8 @@ topbar rule — positioning or hiding, either counts — in rail.css.
 """
 
 import re
+
+import pytest
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -188,6 +190,17 @@ def _block_span(css_src: str, header_literal: str) -> str:
     start = css_src.index(header_literal)
     brace_start = css_src.index("{", start)
     return _span_from_brace(css_src, brace_start)
+
+
+def _topbar_block_src() -> str:
+    """The `@media (min-width: 1025px)` block that holds the topbar rules."""
+    css = RAIL_CSS.read_text()
+    # Anchor on the body rule, not the first mention of the class — that is
+    # a comment further up, inside the icon-mode block, and pulled in the
+    # wrong `@media` the first time round.
+    i = css.index("body:has(.rail.rail-topbar)")
+    start = css.rfind("@media (min-width: 1025px) {", 0, i)
+    return _span_from_brace(css, css.index("{", start))
 
 
 class TestTopbarZoneCoverage:
@@ -492,3 +505,59 @@ class TestTopbarControlCoverage:
             "an invented, never-styled control nested in a placed zone was "
             "reported as placed — the sweep still does not descend"
         )
+
+
+# ── Review findings pinned (Devin on #2524) ───────────────────────────────
+
+
+class TestTopbarPublishesTheTopChromeHeight:
+    """Body padding clears the bar for normal flow only; a `position: sticky`
+    element pins against the viewport and slid under the bar on scroll. The
+    bar's height is published once as `--app-header-height` — the variable
+    page-level sticky offsets already read — and the column rail publishes
+    0px so nothing pins under a header that is not there."""
+
+    def test_column_rail_publishes_zero(self):
+        css = RAIL_CSS.read_text()
+        base = [body for sel, body in _rule_pairs(css) if sel.strip() == 'html[data-ui-layout="rail"] body:has(.rail)']
+        assert base, "base rail body rule not found"
+        assert any(re.search(r"--app-header-height\s*:\s*0px", b) for b in base)
+
+    def test_topbar_publishes_its_height(self):
+        block = _topbar_block_src()
+        body = [b for sel, b in _rule_pairs(block) if "body:has(.rail.rail-topbar)" in sel]
+        assert body, "topbar body rule not found"
+        assert any(re.search(r"--app-header-height\s*:\s*56px", b) for b in body)
+        assert any(re.search(r"padding-top\s*:\s*56px", b) for b in body), (
+            "the published height and the body padding must be the same number"
+        )
+
+    @pytest.mark.parametrize(
+        ("path", "needle"),
+        [
+            ("app/web/templates/library.html", r"\.lib-band \{[^}]*top:\s*var\(--app-header-height"),
+            ("app/web/templates/library.html", r"\.lib-table thead th \{[^}]*top:\s*calc\(var\(--app-header-height"),
+            ("app/web/static/css/admin-nav.css", r"--admin-nav-top:\s*calc\(var\(--app-header-height"),
+        ],
+    )
+    def test_flagged_sticky_sites_read_the_variable(self, path, needle):
+        assert re.search(needle, (ROOT / path).read_text()), f"{path} no longer offsets off --app-header-height"
+
+
+class TestStoredCollapseCannotReachTheBar:
+    """`rail-icon-mode` squeezes a COLUMN to a strip; layered on the bar it
+    hid the labels and the search box. A preference saved under the column
+    presentation is neither restored nor toggled while the bar is up."""
+
+    def test_bootstrap_bails_and_strips_stale_classes(self):
+        src = RAIL_TEMPLATE.read_text()
+        boot = src[src.index("var KEY = 'agnes.rail.collapsed.'") - 900 : src.index("var KEY = 'agnes.rail.collapsed.'")]
+        assert "classList.contains('rail-topbar')" in boot, "bootstrap restores a stored collapse in topbar mode"
+        assert "classList.remove('rail-icon-mode', 'rail-strip-only', 'rail-no-peek')" in boot
+        assert boot.index("classList.contains('rail-topbar')") < len(boot), "guard must run before the stored read"
+
+    def test_toggle_module_bails_in_topbar(self):
+        js = (ROOT / "app/web/static/js/rail_toggle.js").read_text()
+        guard = js.index('classList.contains("rail-topbar")')
+        wiring = js.index('const KEY = "agnes.rail.collapsed."')
+        assert guard < wiring, "rail_toggle.js wires the collapse (and Cmd+\\) before checking for the bar"

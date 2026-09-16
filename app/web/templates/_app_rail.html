@@ -153,6 +153,15 @@
         // manually" is per context: collapsing or expanding on /chat says
         // nothing about /admin, and vice versa.
         var nav = document.currentScript.parentNode;
+        // The topbar has nothing to collapse: `rail-icon-mode` squeezes a
+        // COLUMN to a strip, and layered on the bar it hid the labels and
+        // the search box (Devin Review on #2524). A preference saved under
+        // the column presentation must not leak into this one, so it is
+        // neither restored here nor left behind from the server class.
+        if (nav.classList.contains('rail-topbar')) {
+          nav.classList.remove('rail-icon-mode', 'rail-strip-only', 'rail-no-peek');
+          return;
+        }
         var KEY = 'agnes.rail.collapsed.' + (nav.getAttribute('data-rail-context') || 'app');
         var stored = null;
         try { stored = localStorage.getItem(KEY); } catch (e) { /* storage disabled */ }
@@ -750,7 +759,7 @@
            and this trigger renders in the DOM on every page regardless of
            `nav_style`, hidden by rail.css alone outside topbar mode). #}
         <button type="button"
-                class="rail-i rail-overflow-toggle{% if _path.startswith('/chats') or _on_agents %} on{% endif %}"
+                class="rail-i rail-overflow-toggle{% if _path.startswith('/chats') or _on_agents or _path == '/how-it-works' %} on{% endif %}"
                 id="rail-overflow-toggle"
                 aria-expanded="false"
                 aria-label="More navigation items">
