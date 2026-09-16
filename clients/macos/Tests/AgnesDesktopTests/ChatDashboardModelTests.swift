@@ -94,6 +94,31 @@ final class ChatDashboardModelTests: XCTestCase {
     XCTAssertEqual(model.statusLede(brand: "Agnes"), Vocabulary.chatSuggestionsEmptyLede(brand: "Agnes"))
   }
 
+  /// Deferred wave, B7 (Task 7 review, Minor 15): `statusText`'s
+  /// `needsCLIUpdate` branch, and `invalidate()` resetting every published
+  /// field back to its idle state.
+  func testNeedsCLIUpdateBranchAndInvalidate() async throws {
+    let cli = ChatTestCLI()
+    cli.suggestionsResult = .failure(
+      AgnesCLIError.typed(code: "command_unavailable", message: "no such command"))
+    let model = ChatDashboardModel(cli: cli)
+
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.statusText, Vocabulary.desktopUpdateCLI)
+
+    cli.suggestionsResult = .success(
+      try AgnesCLIOutputParser.parseChatSuggestions(
+        CLIFixture.text("handauthored_chat_suggestions")))
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.loadState, .loaded)
+    XCTAssertFalse(model.suggestions.isEmpty)
+
+    model.invalidate()
+    XCTAssertEqual(model.loadState, .idle)
+    XCTAssertTrue(model.suggestions.isEmpty)
+    XCTAssertNil(model.statusText)
+  }
+
   /// Fix round 1, Minor 13: a fetch that succeeds but returns only
   /// suggestions this build cannot send (an unrecognised `action.kind`) must
   /// still read as "no suggested actions yet" — never a bare "Suggested for

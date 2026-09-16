@@ -191,13 +191,23 @@ final class RefreshCoordinatorTests: XCTestCase {
       .success(try AgnesCLIOutputParser.parseLibraryList(CLIFixture.text("handauthored_library_list")))
     ]
     let library = LibraryBrowseModel(cli: cli)
+    let dashboard = ChatDashboardModel(cli: cli)
     let coordinator = RefreshCoordinator(
       account: AccountModel(cli: cli), library: library, agents: AgentsBrowseModel(cli: cli),
-      chats: ChatsBrowseModel(cli: cli), dashboard: ChatDashboardModel(cli: cli),
+      chats: ChatsBrowseModel(cli: cli), dashboard: dashboard,
       chat: ChatModel(cli: cli, executableLocator: { .success(self.executable) }))
     coordinator.attach()
     await coordinator.refreshAll(reason: .foreground, executable: executable)
     let queriesBeforeMutation = cli.libraryQueries.count
+    // Deferred wave, B7 (Task 7 review, Minor 15): the `onMembershipChanged`
+    // -> suggestions-refresh wiring, asserted by a test instead of only by
+    // reading `RefreshCoordinator.runSweep`'s `.mutation` branch — a
+    // membership change can affect which suggestions the server offers
+    // (spec 5.4), so the dashboard must actually re-fetch, not merely be
+    // eligible to.
+    cli.suggestionsResult = .success(
+      try AgnesCLIOutputParser.parseChatSuggestions(
+        CLIFixture.text("handauthored_chat_suggestions")))
     // Fix round 2: the negative half of Important 3's narrowing — a
     // `.mutation` sweep must touch ONLY Library and the dashboard, never
     // re-list sessions/agents/chats. `listChatSessionsCallCount` covers
@@ -230,6 +240,10 @@ final class RefreshCoordinatorTests: XCTestCase {
     XCTAssertEqual(
       cli.listAgentsCallCount, agentListCallsBeforeMutation,
       "a mutation sweep must never re-list agents")
+    await waitUntil { dashboard.loadState == .loaded }
+    XCTAssertFalse(
+      dashboard.suggestions.isEmpty,
+      "a membership mutation must also refresh the dashboard's suggestions")
   }
 
   /// Spec 3.9: a conversation renamed on the web updates the open title; one

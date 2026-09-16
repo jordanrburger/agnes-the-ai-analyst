@@ -127,6 +127,83 @@ final class ChatParitySurfaceTests: XCTestCase {
     XCTAssertEqual(model.generatedFilesNotice, Vocabulary.chatGeneratedFilesUnavailable)
   }
 
+  /// Deferred wave, B7 (Task 7 review, Minor 15): `download(file:to:
+  /// executable:)` had no test at all — not the argument shape, not the
+  /// `filesError` path.
+  func testDownloadPassesTheConversationAndFileIDAndDestinationThrough() async throws {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    let destination = URL(fileURLWithPath: "/tmp/orders.csv")
+    let conversationFile = try AgnesCLIOutputParser.decode(
+      ConversationFile.self, from: #"{"path": "workspace/orders.csv", "name": "orders.csv"}"#)
+
+    await model.download(file: conversationFile, to: destination, executable: executable)
+
+    XCTAssertEqual(cli.downloadCalls.count, 1)
+    XCTAssertEqual(cli.downloadCalls.first?.conversationID, "s1")
+    XCTAssertEqual(cli.downloadCalls.first?.fileID, "workspace/orders.csv")
+    XCTAssertEqual(cli.downloadCalls.first?.destination, destination)
+    XCTAssertNil(model.filesError)
+  }
+
+  /// A failed download surfaces the error rather than being swallowed.
+  func testDownloadFailurePopulatesFilesError() async throws {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    cli.downloadConversationFileError = AgnesCLIError.commandFailed(
+      exitCode: 1, standardError: "disk full")
+    let conversationFile = try AgnesCLIOutputParser.decode(
+      ConversationFile.self, from: #"{"path": "workspace/orders.csv", "name": "orders.csv"}"#)
+
+    await model.download(
+      file: conversationFile, to: URL(fileURLWithPath: "/tmp/orders.csv"), executable: executable)
+
+    XCTAssertNotNil(model.filesError)
+  }
+
+  /// `refreshFiles`'s failure path: a `command_unavailable` typed error maps
+  /// to the shared "update the CLI" message rather than its raw text.
+  func testRefreshFilesMapsCommandUnavailableToTheUpdateCLIMessage() async {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    cli.filesResult = .failure(
+      AgnesCLIError.typed(code: "command_unavailable", message: "no such command"))
+
+    await model.refreshFiles(executable: executable)
+
+    XCTAssertEqual(model.filesError, Vocabulary.desktopUpdateCLI)
+  }
+
+  /// `copyTranscript`'s failure path returns `nil` and surfaces the error;
+  /// the re-entrancy guard refuses a second call while one is already
+  /// running.
+  func testCopyTranscriptFailurePathAndReentrancyGuard() async throws {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
+    cli.transcriptMarkdownResult = .failure(AgnesCLIError.invalidJSON("boom"))
+
+    let result = await model.copyTranscript(executable: executable)
+
+    XCTAssertNil(result)
+    XCTAssertNotNil(model.filesError)
+    XCTAssertFalse(model.isCopyingTranscript, "the guard must clear even on failure")
+  }
+
+  /// `clearLiveState` (run on disconnect) drops `capabilities` and
+  /// `sessionFiles` — a surface gated on a capability, or a file listing,
+  /// must never stay unlocked/populated after the process that reported it
+  /// is gone.
+  func testDisconnectClearsCapabilitiesAndSessionFiles() async throws {
+    await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit", "artifacts"])
+    cli.filesResult = .success(
+      try AgnesCLIOutputParser.parseConversationFiles(
+        CLIFixture.text("handauthored_session_files")))
+    await model.refreshFiles(executable: executable)
+    XCTAssertFalse(model.sessionFiles.isEmpty)
+    XCTAssertTrue(model.supports(.artifacts))
+
+    _ = await model.disconnect(cancelRunningTurn: false)
+
+    XCTAssertTrue(model.sessionFiles.isEmpty)
+    XCTAssertFalse(model.supports(.artifacts))
+  }
+
   /// Spec 3.9: "Always in sync" is shown only after a successful refresh.
   func testTrustLineIsGatedOnTheLastRefresh() async {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])

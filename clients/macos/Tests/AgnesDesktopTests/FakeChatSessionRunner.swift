@@ -248,6 +248,10 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   /// Task 7: what `conversationFiles(executable:conversationID:)` answers.
   /// `nil` falls back to the shared "empty" default.
   private var _filesResult: Result<[ConversationFile], Error>?
+  /// Deferred wave, B7: what `downloadConversationFile` throws, if anything.
+  private var _downloadConversationFileError: Error?
+  /// Every `download(file:to:executable:)` call, in order.
+  private var _downloadCalls: [(conversationID: String, fileID: String, destination: URL)] = []
   /// Task 7: what `chatTranscriptMarkdown(executable:conversationID:)`
   /// answers. `nil` falls back to the shared "not used" default.
   private var _transcriptMarkdownResult: Result<String, Error>?
@@ -269,6 +273,13 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   var filesResult: Result<[ConversationFile], Error>? {
     get { lock.withLock { _filesResult } }
     set { lock.withLock { _filesResult = newValue } }
+  }
+  var downloadConversationFileError: Error? {
+    get { lock.withLock { _downloadConversationFileError } }
+    set { lock.withLock { _downloadConversationFileError = newValue } }
+  }
+  var downloadCalls: [(conversationID: String, fileID: String, destination: URL)] {
+    lock.withLock { _downloadCalls }
   }
   var transcriptMarkdownResult: Result<String, Error>? {
     get { lock.withLock { _transcriptMarkdownResult } }
@@ -611,6 +622,18 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   {
     guard let result = filesResult else { return [] }
     return try result.get()
+  }
+  /// Deferred wave, B7: what `download(file:to:executable:)` answers, and
+  /// every `(conversationID, fileID, destination)` call recorded, in order —
+  /// `nil` (the default) succeeds silently, same as the shared "not used"
+  /// default this used to fall back to before this override existed.
+  func downloadConversationFile(
+    executable: URL, conversationID: String, fileID: String, to destination: URL
+  ) async throws {
+    lock.withLock {
+      _downloadCalls.append((conversationID: conversationID, fileID: fileID, destination: destination))
+    }
+    if let error = lock.withLock({ _downloadConversationFileError }) { throw error }
   }
   func chatTranscriptMarkdown(executable: URL, conversationID: String) async throws -> String {
     lock.withLock { _transcriptRequests.append(conversationID) }
