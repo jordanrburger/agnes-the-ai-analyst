@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from src.session_analysis.deterministic import compute_deterministic
-from src.session_analysis.reconcile import LlmFacets, reconcile
+from src.session_analysis.reconcile import LlmFacets, reconcile, reconcile_explicit_feedback
 from src.session_analysis.record import ConversationRecord, Message
 
 
@@ -229,3 +229,70 @@ def test_rule_5_classifies_from_the_failure_type(failure_type, expected_category
     assert out.success_signal_source == "llm_verdict"
     assert out.failure_category == expected_category
     assert out.is_technical_failure is (expected_category == "technical")
+
+
+# ---------------------------------------------------------------------------
+# Rule 1, reachable on its own — the late-feedback sweep's entry point.
+#
+# The sweep (``app/worker/kinds_session_facets.py``) re-decides a stored
+# verdict when feedback lands after extraction. It has no transcript and no
+# LLM call, so it cannot build a ``ConversationRecord`` or
+# ``DeterministicFacets`` to call :func:`reconcile` with — and inventing
+# stand-ins for them would mean a future rule change silently decides the
+# sweep's verdict from dummy data. It calls this instead, and
+# :func:`reconcile`'s own Rule 1 calls the same function, so the rule has one
+# definition rather than two that drift.
+# ---------------------------------------------------------------------------
+
+
+def test_explicit_feedback_positive_is_a_success():
+    out = reconcile_explicit_feedback(1, "capability_gap", "detail that no longer applies")
+    assert out.task_succeeded is True
+    assert out.success_signal_source == "explicit_feedback"
+    assert out.failure_category is None
+    assert out.is_technical_failure is False
+    # A thumbs-up clears the stored failure outright; carrying the old type
+    # forward would leave a "successful" row still labelled with a failure.
+    assert out.failure_type == ""
+    assert out.failure_detail == ""
+
+
+def test_explicit_feedback_negative_carries_the_model_failure_fields():
+    out = reconcile_explicit_feedback(-1, "capability_gap", "Asked for X, got Y.")
+    assert out.task_succeeded is False
+    assert out.success_signal_source == "explicit_feedback"
+    assert out.failure_category == "behavioral"
+    assert out.is_technical_failure is False
+    assert out.failure_type == "capability_gap"
+    assert out.failure_detail == "Asked for X, got Y."
+
+
+def test_explicit_feedback_negative_falls_back_when_the_model_said_nothing():
+    out = reconcile_explicit_feedback(-1, "", "")
+    assert out.task_succeeded is False
+    assert out.failure_type == "quality_issue"
+    assert out.failure_detail == "User rated the answer negatively."
+
+
+@pytest.mark.parametrize("rating", [1, -1])
+def test_reconcile_rule_1_delegates_to_reconcile_explicit_feedback(rating):
+    """Rule 1 is the sweep's contract: whenever a rating exists, the full
+    reconciliation must agree with the standalone function EXACTLY.
+
+    This is what stops the sweep from drifting away from the walk. A new rule
+    inserted above Rule 1 — or Rule 1 growing a condition the sweep cannot
+    see — breaks here rather than silently giving a swept conversation a
+    different verdict from a freshly extracted one.
+    """
+    rec = _record(
+        explicit_feedback_rating=rating,
+        # Everything else screams "technical failure": a recorded error,
+        # terminal error types, and (via the messages below) a conversation
+        # that died on a tool result. Rule 1 must still win.
+        last_run_status="error",
+        error_types=("rate_limited",),
+        messages=(Message("user", "hi"), Message("tool", "{}")),
+        turn_count=40,
+    )
+    llm = _llm(task_succeeded=False, failure_type="capability_gap", failure_detail="d")
+    assert _reconcile(rec, llm) == reconcile_explicit_feedback(rating, "capability_gap", "d")

@@ -300,23 +300,58 @@ first experience.
 
 Both routes require admin (`Depends(require_admin)`).
 
+## Late feedback
+
+A thumbs-up/down is Rule 1, the highest-precedence signal in reconciliation
+— but it lands in `chat_message_feedback`, which moves neither
+`chat_sessions.last_message_at` nor `conversation_end`. A conversation
+extracted at 10:05 and thumbed-down at 11:00 therefore satisfies *neither*
+revisit mechanism on its own: the chat driver's keyset walk has already
+passed it, and its `(conversation_end, prompt_version)` cache key is
+unchanged, so it reads as already done.
+
+The chat driver keeps a second cursor for exactly this, ordered by feedback
+time instead of conversation time (`session_facets:v<N>:feedback` in
+`export_watermarks`, the same shape `conversation-export` uses for the same
+problem). It runs after the main walk on every tick — including a tick whose
+walk found nothing, which is the steady state and precisely when a late thumb
+has no other way of being noticed.
+
+**It makes no LLM call.** Rule 1 returns before rules 2–5 are reached, so a
+rated conversation derives its entire verdict from the rating plus, on the
+negative branch, the model's `failure_type` and `failure_detail` — both
+already stored on the row. The transcript has not changed; only the feedback
+has. So the sweep reconciles **in place**, rewriting only the six reconciled
+columns plus `extracted_at`, and re-extraction stays reserved for a
+conversation that actually changed.
+
+Three details worth knowing:
+
+- The model's failure fields are carried forward only when the stored row's
+  `success_signal_source` is `llm_verdict` — i.e. when they genuinely are the
+  model's. A row decided by Rule 2 stores a *derived* type
+  (`rate_limit_error`), and feeding that back through Rule 1 would store the
+  self-contradictory `rate_limit_error` / `behavioral` pairing. Those fall
+  back to Rule 1's own `quality_issue` default.
+- The write is a compare-and-set on `(conversation_end, prompt_version)`. If
+  a fresh extraction moved the row on in between, the sweep's verdict was
+  computed against a row that no longer exists and is dropped — that
+  extraction reconciles Rule 1 itself, from the same feedback.
+- A conversation with no stored facet row yet is skipped: the main walk will
+  extract it with the feedback already folded in.
+
+Bumping `PROMPT_VERSION` still re-extracts everything, but it is no longer
+the only way to pick up accumulated feedback.
+
 ## Known limitations
 
-- **Late feedback does not refresh an already-extracted facet.** A thumbs-up
-  or thumbs-down is reconciliation Rule 1 — the highest-priority signal there
-  is — but feedback is stored separately and moves neither
-  `chat_sessions.last_message_at` nor the conversation's `conversation_end`.
-  A conversation extracted at 10:05 and thumbed-down at 11:00 satisfies
-  neither revisit mechanism: the keyset walk has already passed it, and the
-  `(thread_id, conversation_end)` cache key is unchanged, so the stored
-  verdict stays stale and the dashboard keeps reporting the old outcome.
-  `conversation-export` solves the same problem with a separate late-feedback
-  sweep (`records_for_session_ids` in `src/conversation_export.py`); this
-  driver has no equivalent yet. Until it does, treat the success rate as
-  reflecting what the model judged at extraction time, not what users later
-  said. Bumping `PROMPT_VERSION` re-extracts everything and does pick up
-  accumulated feedback, but it pays for the whole corpus again — see the
-  bullet below.
+- **A thumbs-down on a technical failure is filed as behavioral.** Rule 1
+  hardcodes `failure_category="behavioral"`: a thumb is read as a statement
+  about the answer, so a conversation that failed on a rate limit and was
+  then thumbed down moves out of the technical bucket. This affects the
+  category split on the admin page, never the success rate. It applies
+  identically to a fresh extraction and to the late-feedback sweep above —
+  the sweep reproduces Rule 1 exactly rather than having its own opinion.
 - **A slow provider can overrun the tick budget.** `TICK_BUDGET_SECONDS`
   stops the worker STARTING new extractions; it cannot interrupt one already
   in flight, and the executor waits for every running call before the tick

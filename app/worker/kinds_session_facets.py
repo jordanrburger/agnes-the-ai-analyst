@@ -28,6 +28,20 @@ Conversations in a page are extracted concurrently, bounded by
 blocking LLM call each, up to ``max_conversations_per_run`` of them, is more
 than a single tick should serialise.
 
+**A second, feedback-ordered cursor catches late thumbs.** The walk above
+only ever moves forward through ``(last_message_at, id)``, and a
+thumbs-up/down writes to ``chat_message_feedback`` — touching neither that
+column nor ``conversation_end``. So a thumb on an already-extracted
+conversation satisfies no revisit mechanism at all: the walk has passed it,
+and its ``(conversation_end, prompt_version)`` cache key still matches, so
+it reads as already done. Its verdict would stay stale forever even though
+explicit feedback is reconciliation Rule 1, the highest-precedence signal
+there is. :func:`_sweep_feedback_updates` runs after the main walk on every
+tick (see :data:`FEEDBACK_WATERMARK_NAME`) and re-decides just those rows —
+**reconciled in place, with no LLM call**, because Rule 1 returns before
+rules 2-5 and needs only the rating plus two columns the row already
+carries.
+
 The job is registered unconditionally and no-ops when the feature is off,
 when the chat corpus is excluded, or on a DuckDB-backed instance — so a
 stray or manual enqueue on an instance that never turned this on is harmless.
@@ -45,11 +59,12 @@ from typing import Any
 from app.instance_config import get_session_analysis_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.observability.llm_context import current_llm_context, llm_context
-from src.repositories import export_watermarks_repo, session_facets_repo
+from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import FacetExtractionError, extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import clip_transcript
+from src.session_analysis.reconcile import reconcile_explicit_feedback
 from src.session_analysis.record import PROMPT_VERSION, ConversationRecord, Message, already_extracted
 
 logger = logging.getLogger(__name__)
@@ -71,6 +86,29 @@ logger = logging.getLogger(__name__)
 #: generation's row is simply left behind, which is a few bytes and an
 #: audit trail of when each generation started.
 WATERMARK_NAME = f"session_facets:v{PROMPT_VERSION}"
+
+#: The late-feedback sweep's own watermark (issue #2542). A thumbs-up/down is
+#: reconciliation Rule 1 — the highest-precedence signal there is — but it
+#: lands in ``chat_message_feedback``, which moves neither
+#: ``chat_sessions.last_message_at`` nor ``conversation_end``. So a thumb on
+#: an already-extracted conversation satisfies NEITHER revisit mechanism: the
+#: keyset walk above has passed it, and the ``(conversation_end,
+#: prompt_version)`` cache key is unchanged so it reads as already done. The
+#: verdict would stay stale permanently and the dashboard would keep
+#: reporting a success the user explicitly said was not one.
+#:
+#: This is the same second cursor ``app/worker/kinds_conversation_export.py``
+#: keeps for the same reason, ordered by feedback time instead of by
+#: conversation time. Suffixed onto the main name so the two move
+#: independently; carries the same PROMPT_VERSION for the same reason the
+#: main one does (see :data:`WATERMARK_NAME`).
+FEEDBACK_WATERMARK_NAME = f"{WATERMARK_NAME}:feedback"
+
+#: Cap on conversations re-reconciled per tick. Mirrors the export sink's own
+#: ``FEEDBACK_SWEEP_LIMIT`` and is independent of
+#: ``max_conversations_per_run``, which bounds LLM CALLS — this sweep makes
+#: none, so it is bounded only to keep one tick's database work predictable.
+FEEDBACK_SWEEP_LIMIT = 500
 
 #: Failure classes worth holding the watermark for. A rate limit or a
 #: timeout is the provider saying "not now", so the conversation deserves
@@ -340,7 +378,22 @@ def run_session_facets(payload: dict) -> dict:
         limit=cfg["max_conversations_per_run"],
     )
     if not raw_page:
-        return {"status": "ok", "processed": 0, "failed": 0, "skipped_cached": 0}
+        # NOT an early return. An empty page is the steady state on an
+        # instance that has caught up with its corpus — and that is precisely
+        # when a late thumb has no other way of being noticed. Returning here
+        # would make the sweep dead code exactly where it matters most.
+        return {
+            "status": "ok",
+            "processed": 0,
+            "failed": 0,
+            "skipped_cached": 0,
+            "feedback_refreshed": _sweep_feedback_updates(
+                facets_repo=facets_repo,
+                feedback_repo=chat_message_feedback_repo(),
+                watermarks=watermarks,
+                exclude=set(),
+            ),
+        }
 
     # The keyset position of the LAST row on the page — taken from the raw
     # page, before the thread-id filter below, so a trailing row this driver
@@ -414,9 +467,7 @@ def run_session_facets(payload: dict) -> dict:
     # `contextvars.copy_context()` is deliberate: one Context object cannot be
     # entered by several threads at once (`RuntimeError: cannot enter context:
     # ... is already entered`), and the pool runs `max_concurrent` of them.
-    parent_labels = {
-        f.name: getattr(current_llm_context(), f.name) for f in fields(current_llm_context())
-    }
+    parent_labels = {f.name: getattr(current_llm_context(), f.name) for f in fields(current_llm_context())}
 
     def _one_in_context(record):
         with llm_context(**parent_labels):
@@ -474,13 +525,152 @@ def run_session_facets(payload: dict) -> dict:
                 last_key,
             )
 
+    # Threads this tick already extracted carry whatever feedback existed at
+    # query time, folded in by `record_from_conversation` — so re-reconciling
+    # them in the sweep would be a duplicate write for the same verdict.
+    # Anything landing after that is caught next tick, since the sweep's
+    # window opens at its own watermark.
+    refreshed = _sweep_feedback_updates(
+        facets_repo=facets_repo,
+        feedback_repo=chat_message_feedback_repo(),
+        watermarks=watermarks,
+        exclude={r.thread_id for r in candidates},
+    )
+
     return {
         "status": "ok",
         "processed": processed,
         "failed": failed,
         "skipped_cached": len(page) - len(candidates),
         "budget_exhausted": exhausted,
+        "feedback_refreshed": refreshed,
     }
+
+
+def _sweep_feedback_updates(*, facets_repo, feedback_repo, watermarks, exclude: set[str]) -> int:
+    """Re-decide stored verdicts for conversations whose feedback moved.
+
+    Runs after the main walk, on every tick — including one where the walk
+    found nothing, which is the STEADY STATE and exactly when late feedback
+    needs catching. Returns the number of rows actually rewritten.
+
+    **Reconciled in place, never re-extracted.** ``reconcile``'s Rule 1
+    returns before rules 2-5 are reached, so a conversation with a rating
+    derives its whole verdict from the rating plus at most the model's
+    ``failure_type``/``failure_detail`` — both already stored on the row. The
+    transcript has not changed; only the feedback has. Re-extracting would
+    pay for a full LLM call to change a six-column verdict, so this makes NO
+    llm call at all and the tick budget above does not apply to it.
+
+    **Only a stored ``llm_verdict`` row's failure fields are the model's.**
+    A row decided by Rule 2 stores a failure_type reconciliation DERIVED
+    (``rate_limit_error``), not one the model produced. Feeding that back
+    through Rule 1 — which hardcodes ``failure_category="behavioral"`` —
+    would store ``rate_limit_error`` / ``behavioral``, the same
+    self-contradictory pairing Rule 5's ``_TECHNICAL_FAILURE_TYPES``
+    classification exists to prevent. So the carry-forward is conditioned on
+    the stored provenance, and anything else falls back to Rule 1's own
+    ``quality_issue`` default.
+
+    Unlike the export sink's sweep there is deliberately **no settle-window
+    skip**. That one rebuilds a full transcript, so exporting a session
+    mid-turn would ship a half-written conversation; this one touches no
+    transcript at all. A mid-turn session's ``conversation_end`` will move,
+    the main walk will re-extract it, and that extraction reads
+    ``feedback_json`` and reaches Rule 1 on its own — so a swept verdict is
+    at worst redundant, never wrong.
+    """
+    watermark = watermarks.get(FEEDBACK_WATERMARK_NAME)
+    if watermark is None:
+        since, after = _EPOCH, None
+    else:
+        watermark_ts, watermark_cursor_id = watermark
+        since = watermark_ts
+        # "-" is the no-keyset sentinel written when a window is exhausted,
+        # mirroring the export sink's own encoding.
+        after = None if watermark_cursor_id == "-" else (watermark_ts, watermark_cursor_id)
+    until = datetime.now(UTC)
+    if not since < until:
+        return 0
+
+    rows = feedback_repo.session_ids_updated_between(since, until, limit=FEEDBACK_SWEEP_LIMIT + 1, after=after)
+    has_more = len(rows) > FEEDBACK_SWEEP_LIMIT
+    rows = rows[:FEEDBACK_SWEEP_LIMIT]
+    if not rows:
+        watermarks.set(FEEDBACK_WATERMARK_NAME, until, "-")
+        return 0
+
+    # Excluded AFTER the capped page is fetched, never inside the query: an
+    # excluded id still counts as scanned, so the watermark advances past it
+    # rather than re-reading it every tick.
+    session_ids = [sid for sid, _updated_at in rows if sid not in exclude]
+    stored = facets_repo.rows_for_threads("chat", session_ids) if session_ids else {}
+    feedback_by_session = feedback_repo.list_for_sessions(list(stored)) if stored else {}
+
+    refreshed = 0
+    for thread_id, row in stored.items():
+        rating = _feedback_rating(feedback_by_session.get(thread_id))
+        if rating is None:
+            # Every verdict was withdrawn or unrecognised between the id
+            # query and this read. Rule 1 no longer applies, and re-deciding
+            # rules 2-5 needs the transcript this sweep does not have — so
+            # the row is left for the next re-extraction to settle.
+            continue
+        was_model_verdict = row.get("success_signal_source") == "llm_verdict"
+        verdict = reconcile_explicit_feedback(
+            rating,
+            (row.get("failure_type") or "") if was_model_verdict else "",
+            (row.get("failure_detail") or "") if was_model_verdict else "",
+        )
+        already = (
+            row.get("task_succeeded"),
+            row.get("failure_category"),
+            row.get("is_technical_failure"),
+            row.get("failure_type") or "",
+            row.get("failure_detail") or "",
+            row.get("success_signal_source"),
+        )
+        if already == (
+            verdict.task_succeeded,
+            verdict.failure_category,
+            verdict.is_technical_failure,
+            verdict.failure_type,
+            verdict.failure_detail,
+            verdict.success_signal_source,
+        ):
+            # Already reconciled at this verdict — a comment edit or a
+            # re-submitted identical thumb. Writing would burn a row version
+            # (and move `extracted_at`) for no change.
+            continue
+        if facets_repo.update_reconciliation(
+            source="chat",
+            thread_id=thread_id,
+            expected_conversation_end=row.get("conversation_end"),
+            expected_prompt_version=row.get("prompt_version"),
+            extracted_at=datetime.now(UTC),
+            task_succeeded=verdict.task_succeeded,
+            failure_type=verdict.failure_type,
+            failure_detail=verdict.failure_detail,
+            failure_category=verdict.failure_category,
+            is_technical_failure=verdict.is_technical_failure,
+            success_signal_source=verdict.success_signal_source,
+        ):
+            refreshed += 1
+        else:
+            logger.info(
+                "session-facets: chat/%s was re-extracted under the sweep; leaving the fresh row alone",
+                thread_id,
+            )
+
+    # A full page advances only to the last row actually SCANNED, so a
+    # feedback burst wider than the cap resumes there next tick instead of
+    # jumping to `until` and silently dropping the remainder. Same resume
+    # shape as the main walk's own.
+    if has_more:
+        watermarks.set(FEEDBACK_WATERMARK_NAME, rows[-1][1], rows[-1][0])
+    else:
+        watermarks.set(FEEDBACK_WATERMARK_NAME, until, "-")
+    return refreshed
 
 
 def _iter_chat_conversations(
@@ -538,6 +728,7 @@ def _iter_chat_conversations(
 
 
 __all__ = [
+    "FEEDBACK_WATERMARK_NAME",
     "WATERMARK_NAME",
     "record_from_conversation",
     "run_session_facets",

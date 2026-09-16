@@ -115,9 +115,16 @@ def test_same_thread_id_in_two_corpora_does_not_collide(pg_engine, monkeypatch):
 def test_summary_counts_by_category_and_success(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("t1", task_category="data-analysis", task_succeeded=True))
-    repo.upsert(_row("t2", task_category="data-analysis", task_succeeded=False,
-                     failure_category="technical", is_technical_failure=True,
-                     failure_type="tool_error"))
+    repo.upsert(
+        _row(
+            "t2",
+            task_category="data-analysis",
+            task_succeeded=False,
+            failure_category="technical",
+            is_technical_failure=True,
+            failure_type="tool_error",
+        )
+    )
     repo.upsert(_row("t3", task_category="sql-authoring", task_succeeded=True))
     out = repo.summary(since=None, source=None)
     assert out["total"] == 3
@@ -226,10 +233,24 @@ def test_summary_counts_the_technical_split_from_the_stored_column(pg_engine, mo
     failure-type vocabulary — reconciliation already decided it per row."""
     repo = _make_repo(pg_engine, monkeypatch)
     repo.upsert(_row("ok1", task_succeeded=True))
-    repo.upsert(_row("t1", task_succeeded=False, is_technical_failure=True,
-                     failure_category="technical", failure_type="tool_error"))
-    repo.upsert(_row("b1", task_succeeded=False, is_technical_failure=False,
-                     failure_category="behavioral", failure_type="capability_gap"))
+    repo.upsert(
+        _row(
+            "t1",
+            task_succeeded=False,
+            is_technical_failure=True,
+            failure_category="technical",
+            failure_type="tool_error",
+        )
+    )
+    repo.upsert(
+        _row(
+            "b1",
+            task_succeeded=False,
+            is_technical_failure=False,
+            failure_category="behavioral",
+            failure_type="capability_gap",
+        )
+    )
 
     out = repo.summary(since=None, source=None)
     assert out["technical_failures"] == 1
@@ -296,8 +317,7 @@ def test_null_conversation_end_policy(pg_engine, monkeypatch):
     assert repo.upsert(_row("stored_real", conversation_end=None, task_label="nothing known")) is False
 
     rows = {
-        r["thread_id"]: r
-        for r in repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+        r["thread_id"]: r for r in repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
     }
     assert rows["stored_null"]["task_label"] == "a real timestamp"
     assert rows["stored_real"]["task_label"] == "a real timestamp"
@@ -341,3 +361,144 @@ def test_a_newer_conversation_state_wins_over_a_newer_prompt_version(pg_engine, 
 
     rows = repo.list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
     assert rows[0]["task_label"] == "v1 of 10:10"
+
+
+# ---------------------------------------------------------------------------
+# The late-feedback sweep's two reads/writes.
+# ---------------------------------------------------------------------------
+
+
+def test_rows_for_threads_returns_only_the_asked_for_threads(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    repo.upsert(_row("t2"))
+    repo.upsert(_row("t3"))
+
+    rows = repo.rows_for_threads("chat", ["t1", "t3", "missing"])
+
+    assert set(rows) == {"t1", "t3"}
+    assert rows["t1"]["success_signal_source"] == "llm_verdict"
+
+
+def test_rows_for_threads_is_scoped_to_the_corpus(pg_engine, monkeypatch):
+    """``thread_id`` alone is not the key — an analyst session and a chat
+    thread can carry the same id, and the sweep is chat-only."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("shared-id"))
+    repo.upsert(_row("shared-id", source="analyst"))
+
+    rows = repo.rows_for_threads("chat", ["shared-id"])
+
+    assert list(rows) == ["shared-id"]
+    assert rows["shared-id"]["source"] == "chat"
+
+
+def test_rows_for_threads_short_circuits_on_an_empty_list(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    assert repo.rows_for_threads("chat", []) == {}
+
+
+def test_update_reconciliation_rewrites_only_the_verdict_columns(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", task_summary="the original summary", task_category="sql-authoring"))
+
+    written = repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 3, 0, 0, tzinfo=UTC),
+        task_succeeded=False,
+        failure_type="quality_issue",
+        failure_detail="User rated the answer negatively.",
+        failure_category="behavioral",
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+    )
+
+    assert written is True
+    row = repo.rows_for_threads("chat", ["t1"])["t1"]
+    assert row["task_succeeded"] is False
+    assert row["failure_type"] == "quality_issue"
+    assert row["success_signal_source"] == "explicit_feedback"
+    assert row["extracted_at"] == datetime(2026, 9, 3, 0, 0, tzinfo=UTC)
+    # The LLM-extracted facets are NOT the sweep's to rewrite: it never saw
+    # the transcript. This is the whole reason it is a targeted UPDATE and
+    # not a read-modify-upsert of the full row.
+    assert row["task_summary"] == "the original summary"
+    assert row["task_category"] == "sql-authoring"
+
+
+def test_update_reconciliation_refuses_a_superseded_row(pg_engine, monkeypatch):
+    """A fresh extraction landed between the sweep's read and its write.
+
+    The sweep read a row at one ``(conversation_end, prompt_version)`` and
+    decided a verdict from it; if the stored row has moved on, that verdict
+    was computed against a row that no longer exists and must not be applied.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1"))
+    # The conversation gained a turn and was re-extracted.
+    repo.upsert(_row("t1", conversation_end=datetime(2026, 9, 1, 10, 9, tzinfo=UTC)))
+
+    written = repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=datetime(2026, 9, 1, 10, 5, tzinfo=UTC),
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 3, 0, 0, tzinfo=UTC),
+        task_succeeded=False,
+        failure_type="quality_issue",
+        failure_detail="d",
+        failure_category="behavioral",
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+    )
+
+    assert written is False
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["task_succeeded"] is True
+
+
+def test_update_reconciliation_matches_a_null_conversation_end(pg_engine, monkeypatch):
+    """``conversation_end`` is genuinely NULL for a session with no timestamped
+    messages. ``= NULL`` is never true, so the guard must compare with
+    ``IS NOT DISTINCT FROM`` or such a row could never be swept at all."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("t1", conversation_end=None))
+
+    written = repo.update_reconciliation(
+        source="chat",
+        thread_id="t1",
+        expected_conversation_end=None,
+        expected_prompt_version=1,
+        extracted_at=datetime(2026, 9, 3, 0, 0, tzinfo=UTC),
+        task_succeeded=True,
+        failure_type="",
+        failure_detail="",
+        failure_category=None,
+        is_technical_failure=False,
+        success_signal_source="explicit_feedback",
+    )
+
+    assert written is True
+    assert repo.rows_for_threads("chat", ["t1"])["t1"]["success_signal_source"] == "explicit_feedback"
+
+
+def test_update_reconciliation_on_a_missing_row_is_false_not_an_error(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    assert (
+        repo.update_reconciliation(
+            source="chat",
+            thread_id="never-extracted",
+            expected_conversation_end=None,
+            expected_prompt_version=1,
+            extracted_at=datetime(2026, 9, 3, 0, 0, tzinfo=UTC),
+            task_succeeded=True,
+            failure_type="",
+            failure_detail="",
+            failure_category=None,
+            is_technical_failure=False,
+            success_signal_source="explicit_feedback",
+        )
+        is False
+    )

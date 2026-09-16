@@ -104,7 +104,95 @@ class SessionFacetsPgRepository:
         with self._engine.begin() as conn:
             return conn.execute(stmt).first() is not None
 
+    def update_reconciliation(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        expected_conversation_end: datetime | None,
+        expected_prompt_version: int | None,
+        extracted_at: datetime,
+        task_succeeded: bool,
+        failure_type: str,
+        failure_detail: str,
+        failure_category: str | None,
+        is_technical_failure: bool,
+        success_signal_source: str,
+    ) -> bool:
+        """Rewrite ONLY the reconciled verdict on one already-stored row.
+
+        The late-feedback sweep's write (``app/worker/kinds_session_facets.py``).
+        A thumb landing after extraction changes the verdict but nothing the
+        model said, so this deliberately is not :meth:`upsert`: re-writing the
+        whole row would hand the sweep's *stale copy* of every LLM-extracted
+        column back to the database. That is a live race, not a hypothetical
+        one — a concurrent fresh extraction at the SAME ``(conversation_end,
+        prompt_version)`` passes :meth:`upsert`'s freshness guard (the version
+        comparison there is ``>=``), so an equal-pair rewrite would silently
+        undo it and the guard could not tell. Touching six columns cannot.
+
+        The compare-and-set on ``(conversation_end, prompt_version)`` covers
+        the other direction: a fresh extraction that moved the row on between
+        the sweep's read and this write. The verdict was computed against a
+        row that no longer exists, so it is dropped rather than applied —
+        returning False, which the caller counts rather than raising on. The
+        conversation is not lost: its feedback is unchanged, so the next
+        sweep past that watermark position, or the re-extraction itself
+        (which reads ``feedback_json`` and reconciles Rule 1 inline), reaches
+        the same verdict.
+
+        ``IS NOT DISTINCT FROM``, not ``=``: ``conversation_end`` is
+        genuinely NULL for a session whose messages carry no timestamp, and
+        ``= NULL`` is never true — such a row could never be swept at all.
+        """
+        table = SessionFacet.__table__
+        stmt = (
+            sa.update(table)
+            .where(
+                sa.and_(
+                    table.c.source == source,
+                    table.c.thread_id == thread_id,
+                    table.c.conversation_end.is_not_distinct_from(expected_conversation_end),
+                    table.c.prompt_version.is_not_distinct_from(expected_prompt_version),
+                )
+            )
+            .values(
+                extracted_at=extracted_at,
+                task_succeeded=task_succeeded,
+                failure_type=failure_type,
+                failure_detail=failure_detail,
+                failure_category=failure_category,
+                is_technical_failure=is_technical_failure,
+                success_signal_source=success_signal_source,
+            )
+            .returning(table.c.thread_id)
+        )
+        with self._engine.begin() as conn:
+            return conn.execute(stmt).first() is not None
+
     # -- reads ----------------------------------------------------------
+
+    def rows_for_threads(self, source: str, thread_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Stored rows for an explicit list of thread ids, keyed by thread id.
+
+        The late-feedback sweep's read. It needs the WHOLE row (the stored
+        verdict, its provenance, and the freshness pair to compare-and-set
+        on), for a handful of ids the feedback table named — so neither
+        :meth:`get_cache_keys` (keys only, whole corpus) nor
+        :meth:`list_facets` (no thread filter) answers it.
+
+        Scoped by ``source`` because ``thread_id`` alone is not the key: the
+        two corpora mint ids independently. Ids with no stored row are simply
+        absent from the result — that conversation has not been extracted
+        yet, and the main walk will pick it up with the feedback already
+        folded in.
+        """
+        if not thread_ids:
+            return {}
+        table = SessionFacet.__table__
+        stmt = sa.select(table).where(sa.and_(table.c.source == source, table.c.thread_id.in_(list(thread_ids))))
+        with self._engine.connect() as conn:
+            return {r.thread_id: dict(r._mapping) for r in conn.execute(stmt)}
 
     def get_cache_keys(self, source: str) -> dict[str, tuple[datetime | None, int | None]]:
         """``{thread_id: (conversation_end, prompt_version)}`` for one corpus.
