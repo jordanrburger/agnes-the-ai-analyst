@@ -46,9 +46,26 @@ and let the reader decide what that is worth on their instance.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
+import uuid
 from pathlib import Path
+
+from filelock import FileLock, Timeout
+
+logger = logging.getLogger(__name__)
+
+#: Serializes the write+prune below. Lives beside ``agnes-push.lock`` in the
+#: workspace's ``.claude/`` rather than inside ``rules/`` itself, so the lazy
+#: "no rules, no directory" contract survives: a caller with no corporate
+#: memory never reaches this code at all.
+_LOCK_FILENAME = "agnes-memory-rules.lock"
+
+#: Generous for a few small writes, short enough that a stuck holder cannot
+#: stall a chat spawn. Hitting it means another convergence is mid-write, which
+#: is a skip, not an error.
+_LOCK_TIMEOUT_SECONDS = 10
 
 #: Memory item ids: no dots. An id becomes a local filename here and a request
 #: path segment in the CLI, and none of them has a legitimate dotted spelling.
@@ -234,16 +251,71 @@ def write_rule_files(rules_dir: Path, files: dict[str, str]) -> int:
     rewrites this directory while previous sessions of the same user may still
     be reading it; a reader must see the old file or the new one, never half
     of either.
+
+    **The whole write+prune runs under a cross-process lock**, because per-file
+    atomicity is not enough here: this updates a SET. One chat workspace is
+    shared by every session of that user (and by every api/worker process on a
+    role-split instance), and each spawn converges it, so two convergences can
+    genuinely overlap. Unserialized, each prune ran against its own snapshot —
+    A writes its set, B writes its set, A prunes B's files as "not mine", B
+    prunes A's — and the directory could end up holding neither. Serialized,
+    the loser simply overwrites: last render wins, whole.
+
+    Lock contention is answered by SKIPPING, never by racing: the files on disk
+    are another convergence's view of the same bundle seconds earlier, which is
+    worth more than a half-applied set, and the next spawn converges again.
+
+    The lock makes the directory consistent, not linearizable: two renders that
+    started before an admin's edit and finish after it still land in whichever
+    order they reach the lock, so a stale-but-whole set can survive until the
+    next convergence. That window is inherent to converging per spawn.
+
+    Temp files carry pid + a random suffix rather than a fixed ``.<name>.tmp``:
+    a fixed name is a second shared resource, and on a filesystem where the
+    advisory lock is weak (a network mount) two writers would interleave INTO
+    one temp file and ``os.replace`` a blend of both.
     """
     if not files and not rules_dir.is_dir():
         return 0
 
+    try:
+        rules_dir.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.warning("memory rules: cannot create %s — leaving the rules alone", rules_dir.parent)
+        return 0
+
+    lock = FileLock(str(rules_dir.parent / _LOCK_FILENAME))
+    try:
+        with lock.acquire(timeout=_LOCK_TIMEOUT_SECONDS):
+            return _write_locked(rules_dir, files)
+    except Timeout:
+        logger.warning(
+            "memory rules: %s is being written by another process — keeping what is on disk",
+            rules_dir,
+        )
+        return 0
+    except OSError:
+        logger.warning("memory rules: could not lock %s — leaving the rules alone", rules_dir, exc_info=True)
+        return 0
+
+
+def _write_locked(rules_dir: Path, files: dict[str, str]) -> int:
+    """The critical section of :func:`write_rule_files` — write, then prune.
+
+    Separated so the lock's scope is visible at a glance: every mutation of the
+    ``km_*.md`` set is inside it, and nothing else is.
+    """
     rules_dir.mkdir(parents=True, exist_ok=True)
     for name, content in files.items():
-        target = rules_dir / name
-        tmp = rules_dir / f".{name}.tmp"
-        tmp.write_text(content, encoding="utf-8")
-        os.replace(tmp, target)
+        tmp = rules_dir / f".{name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            tmp.write_text(content, encoding="utf-8")
+            os.replace(tmp, rules_dir / name)
+        finally:
+            # A failed write must not leave a temp file behind for the life of
+            # the workspace — nothing else would ever clean it up (the prune
+            # below is scoped to `km_*.md`).
+            tmp.unlink(missing_ok=True)
 
     for existing in rules_dir.glob("km_*.md"):
         if existing.name not in files:

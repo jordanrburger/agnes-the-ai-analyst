@@ -20,7 +20,11 @@
   adversarial reviews shaped cannot drift between surfaces — the single honest
   difference is the sentence naming the writer, since a sandbox reader cannot
   re-run it. The namespace stays server-managed everywhere: each run prunes what
-  it did not write, so a revoked item leaves. Co-drive sessions are deliberately
+  it did not write, so a revoked item leaves — and because one chat workspace
+  is shared by every session of a user (and every api/worker process on a
+  role-split instance), the write+prune runs under a cross-process lock: it
+  updates a set, so per-file atomicity alone let two overlapping convergences
+  prune each other's files. Co-drive sessions are deliberately
   excluded (they link no personal workspace, and "the caller's memory" has no
   single answer for a session several people drive) and reach the library
   through the intersection-gated `knowledge_search`. The sandbox `CLAUDE.md`

@@ -22,10 +22,13 @@ own harness in `tests/test_kai_host.py`.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from unittest import mock
 
 import duckdb
 import pytest
+from filelock import FileLock
 
 from app.chat.memory_rules import materialize_memory_rules, render_memory_rule_files
 from app.chat.persistence import ChatRepository
@@ -139,6 +142,86 @@ def test_a_write_leaves_no_temp_file_behind(tmp_path):
     assert sorted(p.name for p in rules.iterdir()) == ["km_approved.md", "km_ki_req1.md"]
 
 
+class TestConcurrentConvergences:
+    """One chat workspace is shared by every session of that user, and every
+    spawn converges it — so two convergences genuinely overlap. Per-file
+    atomicity is not enough, because this updates a SET: unserialized, each
+    prune ran against its own snapshot and the directory could end up holding
+    neither writer's files. (Devin Review on this PR.)"""
+
+    def _writer(self, rules: Path, files: dict[str, str], barrier, errors: list):
+        def run():
+            try:
+                barrier.wait(timeout=10)
+                write_rule_files(rules, files)
+            except Exception as exc:  # noqa: BLE001 — reported to the main thread, not re-raised
+                errors.append(exc)
+
+        return run
+
+    def test_two_convergences_leave_one_whole_set_never_a_mix(self, tmp_path):
+        import threading
+
+        rules = tmp_path / ".claude" / "rules"
+        a = render_rule_files([dict(REQUIRED, id="ki_a")], [], writer=WRITER_SANDBOX)
+        b = render_rule_files([dict(REQUIRED, id="ki_b")], [], writer=WRITER_SANDBOX)
+
+        errors: list = []
+        barrier = threading.Barrier(2)
+        threads = [
+            threading.Thread(target=self._writer(rules, a, barrier, errors)),
+            threading.Thread(target=self._writer(rules, b, barrier, errors)),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+
+        assert errors == []
+        landed = sorted(p.name for p in rules.glob("km_*.md"))
+        assert landed in (["km_ki_a.md"], ["km_ki_b.md"]), (
+            f"the directory must hold exactly one writer's whole set, got {landed}"
+        )
+
+    def test_the_loser_skips_rather_than_racing(self, tmp_path, monkeypatch):
+        """Contention is answered by keeping what is on disk: a half-applied
+        set is worth less than another convergence's view of the same bundle
+        seconds earlier, and the next spawn converges again."""
+        import src.memory_rules as memrules
+
+        rules = tmp_path / ".claude" / "rules"
+        write_rule_files(rules, render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX))
+
+        held = FileLock(str(rules.parent / memrules._LOCK_FILENAME))
+        monkeypatch.setattr(memrules, "_LOCK_TIMEOUT_SECONDS", 0.2)
+        with held:
+            assert write_rule_files(rules, {"km_other.md": "other\n"}) == 0
+
+        assert (rules / "km_ki_req1.md").exists(), "the previous set must survive a skipped write"
+        assert not (rules / "km_other.md").exists()
+
+    def test_a_concurrent_temp_file_cannot_be_blended_into_a_rule(self, tmp_path):
+        """Temp names carry pid + a random suffix. A fixed `.<name>.tmp` is a
+        second shared resource, and where the advisory lock is weak (a network
+        mount) two writers would interleave INTO it and publish a blend."""
+        seen: list[str] = []
+        real_replace = os.replace
+
+        def spy(src, dst):
+            seen.append(Path(src).name)
+            return real_replace(src, dst)
+
+        with mock.patch.object(os, "replace", spy):
+            write_rule_files(
+                tmp_path / ".claude" / "rules",
+                render_rule_files([REQUIRED], [APPROVED], writer=WRITER_SANDBOX),
+            )
+
+        assert len(seen) == 2
+        assert all(str(os.getpid()) in name for name in seen), seen
+        assert len(set(seen)) == 2
+
+
 def test_a_foreign_file_in_the_directory_survives(tmp_path):
     """`ka_*.md` (maintained digests) and `access_policies.md` share this
     directory and have their own writers — pruning is scoped to `km_*.md`."""
@@ -243,7 +326,6 @@ def test_a_failed_render_does_not_strip_the_rules_already_on_disk(seeded_app, mo
     memory" — that would prune a working set off disk. The rules stay until a
     render actually succeeds."""
     import app.api.memory as memory_api
-
     from src.db import get_system_db
 
     conn = get_system_db()
@@ -308,16 +390,16 @@ def workdir(tmp_path):
         return write_rule_files(workspace / ".claude" / "rules", state["files"])
 
     def build(**overrides):
-        kwargs = dict(
-            data_dir=tmp_path / "data",
-            repo=ChatRepository(conn),
-            bundled_template_dir=bundled,
-            server_url="https://example",
-            agnes_version="0.1.0",
-            get_marketplace_sha=lambda: "sha-1",
-            get_template_status=lambda: None,
-            materialize_memory_rules=hook,
-        )
+        kwargs = {
+            "data_dir": tmp_path / "data",
+            "repo": ChatRepository(conn),
+            "bundled_template_dir": bundled,
+            "server_url": "https://example",
+            "agnes_version": "0.1.0",
+            "get_marketplace_sha": lambda: "sha-1",
+            "get_template_status": lambda: None,
+            "materialize_memory_rules": hook,
+        }
         kwargs.update(overrides)
         return WorkdirManager(**kwargs)
 
