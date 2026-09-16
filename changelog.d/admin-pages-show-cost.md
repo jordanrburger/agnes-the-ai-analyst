@@ -21,13 +21,3 @@
   and the label now says so instead of leaving the difference to be inferred.
   A guard also pins the four pages' `fmtUsd` to one another, so the same spend
   cannot start rendering two ways depending on which card you read.
-- **The adoption leaderboard prices a whole page in one query.** Each row
-  called the per-user pricing read, and each of those did three reads — one a
-  Python fold over that user's ENTIRE session list, because the windowed
-  by-model split had no repository aggregate. A `limit=100` page therefore
-  issued hundreds of sequential queries and a hundred unpaginated history
-  reads. `usage.tokens_by_model_for_users` (both backends, with a contract
-  test) supplies the windowed `(user, model)` split directly, and the page is
-  priced from that in Python. Same figure as before: the per-model groups are
-  summed rather than a lump total being priced, so a row still matches what
-  the user's own drill-down reports.
