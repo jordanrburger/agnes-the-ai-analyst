@@ -53,18 +53,19 @@ jobs:
       # unset, so every @real_llm test skips).
       ANTHROPIC_API_KEY: sk-ant-placeholder-fake-agent-mode
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.11'
 
-      - name: Install Python deps
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+
+      - name: Install Python deps (from uv.lock)
         run: |
           python -m venv .venv
-          .venv/bin/pip install --upgrade pip
-          .venv/bin/pip install -e ".[dev,server]"
+          INSTALL_PYTHON=.venv/bin/python scripts/ci/install-from-lock.sh dev server
 
       - name: Build the chat-sandbox image
         run: docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox
@@ -103,21 +104,23 @@ jobs:
         if: env.ANTHROPIC_API_KEY == ''
         run: echo "::notice::ANTHROPIC_API_KEY secret not set — skipping the real-LLM leg"
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.ANTHROPIC_API_KEY != ''
 
       - name: Set up Python 3.11
         if: env.ANTHROPIC_API_KEY != ''
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.11'
 
-      - name: Install Python deps
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        if: env.ANTHROPIC_API_KEY != ''
+
+      - name: Install Python deps (from uv.lock)
         if: env.ANTHROPIC_API_KEY != ''
         run: |
           python -m venv .venv
-          .venv/bin/pip install --upgrade pip
-          .venv/bin/pip install -e ".[dev,server]"
+          INSTALL_PYTHON=.venv/bin/python scripts/ci/install-from-lock.sh dev server
 
       - name: Build the chat-sandbox image
         if: env.ANTHROPIC_API_KEY != ''

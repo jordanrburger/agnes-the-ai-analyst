@@ -15,7 +15,7 @@ import sys
 import pytest
 from pathlib import Path
 
-from app.chat.runner import ApprovalGate
+from app.chat.runner import ApprovalGate, TurnStopSignal
 
 _PROJECT_ROOT = str(Path(__file__).parent.parent)
 
@@ -193,9 +193,51 @@ def test_timeout_denies(tmp_path):
         gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=0.05)
         out = await gate.check(_bash("askme"), None, {})
         assert _decision_of(out) == "deny"
-        assert "timed out" in out["hookSpecificOutput"]["permissionDecisionReason"].lower()
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"].lower()
+        assert "timed out" in reason
+        # The deny must also say what to DO about it. A bare "timed out" reads
+        # as a transient failure, and the model either retried the same call on
+        # the next cycle or carried on as though the action had happened.
+        assert "was not performed" in reason
+        assert "do not retry" in reason
+        assert "do not call any other tools" in reason
         resolved = [f for f in emitted if f["type"] == "approval_resolved"]
         assert resolved and resolved[0]["decision"] == "timeout"
+
+    asyncio.run(_run())
+
+
+def test_only_a_timeout_counts_toward_the_turn_stop(tmp_path):
+    """A human saying no is a human being there: it clears the count. Only
+    silence — nobody answering at all — counts toward ending the turn."""
+
+    async def _run():
+        signal = TurnStopSignal()
+        emitted: list[dict] = []
+        gate = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=0.05, stop_signal=signal)
+
+        await gate.check(_bash("askme"), None, {})
+        assert signal.consecutive_timeouts == 1
+        assert not signal.stop_requested.is_set(), "one timeout is the honest 'they stepped away'"
+
+        # A deliberate deny resets the count — the user is at the keyboard,
+        # they just said no. (The hook's own `denyme` verdict would NOT reset
+        # it: nothing was ever shown to a human.)
+        emitted.clear()
+        slow = ApprovalGate(emitted.append, _write_hook(tmp_path), timeout_seconds=30, stop_signal=signal)
+        task = asyncio.create_task(slow.check(_bash("askme later"), None, {}))
+        for _ in range(200):
+            if any(f["type"] == "approval_request" for f in emitted):
+                break
+            await asyncio.sleep(0.01)
+        request_id = next(f["request_id"] for f in emitted if f["type"] == "approval_request")
+        slow.resolve(request_id, "deny")
+        assert _decision_of(await task) == "deny"
+        assert signal.consecutive_timeouts == 0
+
+        await gate.check(_bash("askme"), None, {})
+        await gate.check(_bash("askme"), None, {})
+        assert signal.stop_requested.is_set(), "two in a row is the model talking to an empty room"
 
     asyncio.run(_run())
 

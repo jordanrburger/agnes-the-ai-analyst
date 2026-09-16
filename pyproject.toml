@@ -262,6 +262,13 @@ embeddings = [
     # src/ingest/embeddings.py. Without it, retrieval runs lexical-only.
     "sentence-transformers>=3.0",
 ]
+session-analysis = [
+    # Language detection for conversation facets (src/session_analysis/
+    # deterministic.py). Small and pure-Python — no torch — but the feature
+    # is default-off, so it stays opt-in and is imported lazily: without it
+    # conversation_language is "und" and every other facet is unaffected.
+    "langdetect>=1.0.9",
+]
 docling = [
     # Layout-aware document parsing (tables, reading order) for the shared
     # converter in src/ingest/convert.py, used by Collections uploads and the
@@ -385,13 +392,25 @@ dev = [
     # only tripping if the missing arm is reached at runtime. The repo-wide
     # mypy step in ci.yml stays advisory; this is the part that gates.
     "mypy>=1.11",
+    # ruff — the post-edit hook (`scripts/post-edit-quality.sh`) and the
+    # pre-push lint run whatever ruff the venv has. Without it here a plain
+    # `uv pip install ".[dev,server]"` venv has none, the hook fails on every
+    # edit, and every session rediscovers the workaround (#2295). Pinned
+    # exact on purpose: a formatter version drift reformats whole files under
+    # an unrelated edit; bump it deliberately, in its own PR.
+    "ruff==0.16.6",
 ]
 
 [project.scripts]
 agnes = "cli.main:main"
 
 [build-system]
-requires = ["hatchling"]
+# Pinned exactly: the build backend is resolved in an isolated PEP 517
+# environment at every `uv build` / `uv pip install .`, and uv.lock does not
+# cover build requirements — an unpinned `hatchling` was the one dependency
+# the "install from the lock" contract (scripts/ci/install-from-lock.sh) left
+# floating. Bumping it is a deliberate one-line dependency PR.
+requires = ["hatchling==1.32.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -468,6 +487,9 @@ dev-dependencies = [
     # skips tests/test_telegram_bot.py, which is the case the telegram extra
     # exists to catch.
     "aiohttp>=3.14.3",
+    # Mirrors the dev extra above for the same reason: a `uv sync` venv must
+    # also carry the ruff the post-edit hook expects (#2295).
+    "ruff==0.16.6",
 ]
 # Override the urllib3<2.0.0 ceiling kbcstorage 0.9.5 declares (upstream
 # hasn't relaxed it as of 2026-05-12 but the SDK works fine against

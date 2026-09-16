@@ -21,6 +21,9 @@ Using the platform to analyze data.
 - [`metrics/`](metrics/) — canonical business-metric definitions (YAML)
 - [`semantic-layer.md`](semantic-layer.md) — Apache Ossie documents as the canonical semantic layer: sources, adapters, ownership, export
 - [`HEADLESS_USAGE.md`](HEADLESS_USAGE.md) — PAT auth for CI / headless clients
+- [`issue-reporting.md`](issue-reporting.md) — "Report a problem": what the
+  web dialog attaches automatically, privacy, `agnes issue …` /
+  `agnes admin issue …` CLI, MCP tools, and the operator webhook mirror
 - [`../clients/macos/README.md`](../clients/macos/README.md) — Marketplace-first
   macOS desktop MVP with local CLI-path/version health
 
@@ -41,7 +44,8 @@ Deploying, configuring, and running an Agnes instance.
 - [`sharepoint-extraction.md`](sharepoint-extraction.md) — operator walkthrough: SharePoint from zero to the first crawl (enable, connect, preview redaction, run, scale, optional LLM stages)
 - [`anonymization.md`](anonymization.md) — file-source anonymize-in-front pipeline: what the connect wizard's checkbox does, the per-instance key, and "requested" vs. "declared" badge semantics
 - [`unstructured-data-permissions.md`](unstructured-data-permissions.md) — permissions on documents: Collections as the permission unit, per-file grants, audience classes, SharePoint ACL mirroring, Entra/Agnes groups, and the limits to state up front
-- [`auth-google-oauth.md`](auth-google-oauth.md) — Google OAuth setup + operator gotchas
+- [`auth-google-oauth.md`](auth-google-oauth.md) — Google OAuth setup + operator gotchas, incl. Internal vs. External audience
+- [`auth-google-oauth-customer-setup.md`](auth-google-oauth-customer-setup.md) — Google sign-in registered by the customer in their own Cloud project: what to exchange with their Google admin
 - [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement + trust model
 - [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured Entra ID OIDC): setup checklist, trust model, identity capture
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
@@ -53,6 +57,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`initial-workspace-override.md`](initial-workspace-override.md) — per-instance analyst-workspace skeleton override
 - [`curated-marketplace-format.md`](curated-marketplace-format.md) — authoring `marketplace-metadata.json` for curated marketplaces
 - [`observability.md`](observability.md) — structured logs, metrics, and what each carries
+- [`session-analysis.md`](session-analysis.md) — on-instance conversation facet extraction: corpora, config, incremental caching, reconciliation rules, cost
 - [`gcp-logging.md`](gcp-logging.md) — shipping container logs to Google Cloud Logging (fluentd driver + Ops Agent)
 - [`datadog-logging.md`](datadog-logging.md) — shipping container logs to Datadog instead (json-file driver + host agent)
 - [`load-testing.md`](load-testing.md) — measuring a live instance under concurrent load: throwaway identities, a journey driven over the web-chat WebSocket, and the server-side capture the dashboards cannot see

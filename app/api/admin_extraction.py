@@ -331,6 +331,33 @@ def _is_resumable(run: Dict[str, Any], report: Dict[str, Any]) -> bool:
     return reason in RESUMABLE_STOP_REASONS
 
 
+def _crawl_backlog_counts(connection_id: str) -> Dict[str, int]:
+    """``{"failed_items_count", "empty_items_count"}`` for this
+    connection's ``crawl`` state — summed across BOTH the legacy blob
+    (``SharepointStatePgRepository.backlog_counts``, still correct for a
+    connection whose ``failed_items``/``empty_items`` have not yet been
+    split out of ``sharepoint_connection_state.payload`` — see
+    ``connectors.sharepoint.crawler.load_state``'s one-time migration) and
+    the per-file table those two collections now live in once a crawl has
+    touched this connection (``SharepointCrawlItemsPgRepository.counts``,
+    migration ``0110_sharepoint_crawl_items``).
+
+    Summing both is always correct, never double-counting: the legacy
+    blob's embedded copy is stripped by the very next ``save_state`` after
+    it is imported into the per-file table (module docstring's "old shape
+    -> new shape, exactly once"), so exactly one of the two sources ever
+    holds a given connection's real backlog at a time.
+    """
+    from src.repositories import sharepoint_crawl_items_repo, sharepoint_state_repo
+
+    legacy = sharepoint_state_repo().backlog_counts(connection_id, "crawl")
+    split = sharepoint_crawl_items_repo().counts(connection_id, "crawl")
+    return {
+        "failed_items_count": legacy["failed_items_count"] + split["failed_items_count"],
+        "empty_items_count": legacy["empty_items_count"] + split["empty_items_count"],
+    }
+
+
 def _shard_expected_by_key(connection_id: str) -> Dict[str, int]:
     """Every persisted shard's own ``expected`` (plan) document count, keyed
     by the SAME ``shard_key`` a child's own ``extraction_runs.shard_key``
@@ -1092,9 +1119,10 @@ def fleet_extraction_runs(
     next to a red "Stuck?" tag on the same row). ``facts`` is the facts
     stage's own numbers, read off the same row (:func:`_fleet_facts`).
     ``failed_items_count``/``empty_items_count`` are the SAME persisted-
-    backlog counts ``extraction/status`` carries (:meth:`SharepointStatePg
-    Repository.backlog_counts`) — what the table's own "Retry failed (N)"/
-    "Retry empty (N)" buttons show, one cheap query per row. A ``stalled``
+    backlog counts ``extraction/status`` carries (:func:`_crawl_backlog_
+    counts`) — what the table's own "Retry failed (N)"/"Retry empty (N)"
+    buttons show, one cheap query per row (two, post-split — see that
+    function's own docstring). A ``stalled``
     row (or one still merely ``running``) can also be force-cancelled — see
     ``POST …/extraction/runs/{run_id}/cancel`` below.
 
@@ -1187,7 +1215,6 @@ def fleet_extraction_runs(
         extraction_runs_repo,
         facts_ingest_runs_repo,
         jobs_repo,
-        sharepoint_state_repo,
         source_connections_repo,
     )
 
@@ -1321,7 +1348,7 @@ def fleet_extraction_runs(
             facts_ingest_usage=facts_ingest_usage,
         )
         row_cost = _fleet_row_cost(run, facts_ingest_usage)
-        backlog = sharepoint_state_repo().backlog_counts(connection_id, "crawl")
+        backlog = _crawl_backlog_counts(connection_id)
 
         # Shared-collection marker (cost-truth fix) — THIS row's own
         # attribution stays full (see `_fleet_row_cost`'s docstring for why
@@ -1432,9 +1459,7 @@ def fleet_extraction_runs(
     # (that one spans every SharePoint connection, not just what this
     # `active`/`all` call is rendering).
     facts_ledger_total_cost = sum(
-        cost
-        for run_id in rendered_facts_run_ids
-        if (cost := unique_facts_run_cost_by_id.get(run_id)) is not None
+        cost for run_id in rendered_facts_run_ids if (cost := unique_facts_run_cost_by_id.get(run_id)) is not None
     )
     totals["estimated_cost_usd"] = round(crawl_cost_total + facts_ledger_total_cost, 4)
     totals["cost_note"] = (
@@ -1500,6 +1525,13 @@ def cancel_extraction_run(
        now-stale lease token and is a guaranteed no-op against the state
        this call just wrote — the same reclaim-race guard every stale
        worker call already respects.
+    A zombie handler that keeps running past this call is bounded by the
+    connection's run generation, not by this call: the NEXT trigger claims
+    a new one and the zombie raises ``CrawlSuperseded`` at its next
+    checkpoint (``connectors.sharepoint.crawler.claim_run_generation`` —
+    issue #2333). Until such a trigger arrives it is the cooperative flag
+    set in step 1 that stops it, exactly as for an ordinary stop.
+
     3. The ``extraction_runs`` row is closed HERE, immediately, as
        ``interrupted`` with ``interrupted_reason: "cancelled"`` — never
        waiting on the crawl to notice, because a genuinely stuck loop might
@@ -1544,7 +1576,10 @@ def cancel_extraction_run(
 
     from connectors.sharepoint.crawler import request_stop
 
-    stop_requested_at = request_stop(connection_id) if connection_id else None
+    # Aimed at the job that OWNS the run being cancelled — the exact
+    # identity the flag has to name so that this connection's NEXT,
+    # unrelated trigger clears it instead of inheriting it.
+    stop_requested_at = request_stop(connection_id, job_id=str(job_id) if job_id else None) if connection_id else None
 
     job_cancelled = False
     if job_id:
@@ -1858,12 +1893,14 @@ def extraction_status(
     ``failed_items_count``/``empty_items_count`` are the SIZE of this
     connection's persisted ``failed_items``/``empty_items`` backlogs
     (``connectors.sharepoint.crawler.load_state``), read with
-    :meth:`SharepointStatePgRepository.backlog_counts` — a cheap
-    ``jsonb_object_keys`` count, never a decode of the (potentially huge)
-    payload on this polled-every-few-seconds path. They are what the
-    source card's "Retry failed (N)"/"Retry empty (N)" buttons show as
-    ``N``, and are ``0`` (never ``null``) for a connection that has never
-    crawled — an honest "nothing to retry", not a missing signal.
+    :func:`_crawl_backlog_counts` — a cheap count (``jsonb_object_keys`` on
+    the legacy blob plus a row count on the per-file table, migration
+    ``0110_sharepoint_crawl_items``), never a decode of either's
+    (potentially huge) payload on this polled-every-few-seconds path. They
+    are what the source card's "Retry failed (N)"/"Retry empty (N)"
+    buttons show as ``N``, and are ``0`` (never ``null``) for a connection
+    that has never crawled — an honest "nothing to retry", not a missing
+    signal.
     ``skipped_unsupported_count`` is NOT a persisted backlog (no retry
     mechanism replays it — see ``CrawlStats.skipped_unsupported``'s
     docstring), so it is read off whichever of ``running``/``last_failed``/
@@ -1885,7 +1922,7 @@ def extraction_status(
     ``Queued`` rung.
     """
     connection = _sharepoint_connection_or_404(connection_id)
-    from src.repositories import extraction_runs_repo, sharepoint_state_repo
+    from src.repositories import extraction_runs_repo
 
     repo = extraction_runs_repo()
     now = datetime.now(timezone.utc)
@@ -1922,7 +1959,7 @@ def extraction_status(
             skipped_unsupported_count = candidate["skipped_unsupported"]
             break
 
-    backlog = sharepoint_state_repo().backlog_counts(connection_id, "crawl")
+    backlog = _crawl_backlog_counts(connection_id)
     facts_job = _facts_job_in_flight(connection_id)
     facts_pending = _facts_pending_documents(connection_id)
     facts_jobs = _facts_jobs_in_flight(connection_id)
@@ -1981,6 +2018,41 @@ def extraction_status(
     }
 
 
+def _crawl_trigger_job_id_for_stop(connection_id: str) -> Optional[str]:
+    """The id of this connection's in-flight (``queued`` or ``running``)
+    ``corpus-extraction`` job, or ``None`` when there is none.
+
+    This is the identity a Stop request is AIMED at
+    (``connectors.sharepoint.crawler.request_stop``'s ``job_id`` ->
+    ``config.extraction.stop_job_id``): it is what lets the run that job
+    eventually becomes tell "this flag is mine" apart from "this flag is
+    leftover from an earlier run", WITHOUT comparing two wall clocks
+    written by two different roles (issue #2333 finding 3).
+
+    Deliberately the index-backed exact-key lookup
+    (``list_by_idempotency_prefix``) rather than :func:`_crawl_job_in_
+    flight`'s ``list(kind=…, status=…, limit=200)`` scan, for the same
+    reason ``crawler._shard_children_still_live`` uses it: a fleet busy
+    enough to have 200+ other connections' extraction jobs in the same
+    status would make that scan miss THIS connection's own job, and a miss
+    here silently un-aims the operator's stop. Best-effort — a repo failure
+    returns ``None`` (an unattributed flag, cleared by the next trigger)
+    rather than failing the Stop request, which still reaches any run
+    already in progress either way.
+    """
+    try:
+        from app.api.admin_sharepoint import _extraction_idempotency_key
+        from src.repositories import jobs_repo
+
+        key = _extraction_idempotency_key(connection_id)
+        for job in jobs_repo().list_by_idempotency_prefix(key, statuses=_CRAWL_JOB_LIVE_STATUSES):
+            if job.get("idempotency_key") == key and job.get("kind") == _CRAWL_JOB_KIND:
+                return str(job["id"])
+    except Exception as exc:  # noqa: BLE001 — best-effort attribution only
+        logger.debug("extraction stop: could not resolve the in-flight crawl job for %s: %s", connection_id, exc)
+    return None
+
+
 @router.post("/connections/{connection_id}/extraction/stop", status_code=202)
 def request_extraction_stop(
     connection_id: str,
@@ -2021,7 +2093,11 @@ def request_extraction_stop(
     _sharepoint_connection_or_404(connection_id)
     from connectors.sharepoint.crawler import request_stop
 
-    stop_requested_at = request_stop(connection_id)
+    # Aimed at whichever `corpus-extraction` job is in flight for this
+    # connection right now, so a stop pressed while that job is still
+    # QUEUED (or still planning a large site) survives that same run's
+    # own start-up clear — see `_crawl_trigger_job_id_for_stop`.
+    stop_requested_at = request_stop(connection_id, job_id=_crawl_trigger_job_id_for_stop(connection_id))
 
     note: Optional[str] = None
     try:
@@ -2607,11 +2683,7 @@ def _config_row(
         )
     else:
         editable = False
-        lock_reason = (
-            "deploy-time configuration: the `extraction` section is deliberately not "
-            "admin-writable (it is the section a producer command line lives in), so "
-            "this value is changed in instance.yaml and applied on deploy"
-        )
+        lock_reason = "deploy-time configuration: this value is changed in instance.yaml and applied on deploy"
 
     return {
         "key": ".".join(config_keys) if config_keys else None,

@@ -24,9 +24,9 @@ import signal
 import sys
 import threading
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
 import pytest
@@ -165,6 +165,7 @@ class FakeIngestor:
         filename: str,
         markdown: str,
         source_sha256: str,
+        image_count: int = 0,
     ):
         self.ingested.append(
             {
@@ -174,6 +175,7 @@ class FakeIngestor:
                 "filename": filename,
                 "markdown": markdown,
                 "source_sha256": source_sha256,
+                "image_count": image_count,
             }
         )
         was_new = stable_id not in FakeIngestor._collection_of
@@ -206,9 +208,10 @@ class FakeIngestor:
 
 
 class ConvertResult:
-    def __init__(self, markdown: str, engine: str = "fake") -> None:
+    def __init__(self, markdown: str, engine: str = "fake", image_count: int = 0) -> None:
         self.markdown = markdown
         self.engine = engine
+        self.image_count = image_count
 
 
 class AnonymizeResult:
@@ -338,10 +341,14 @@ class FakeSourceConnectionsRepo:
     """Stands in for ``source_connections_repo()`` — just enough of the
     contract for the crawl's own reads/writes: ``.get()`` returns the SAME
     connection dict every call (by reference, so a ``config_patch`` is
-    immediately visible to the next ``.get()``), and ``.config_patch()``
+    immediately visible to the next ``.get()``), ``.config_patch()``
     merges the patch's TOP-LEVEL keys into ``config`` the same shallow way
     both real repos do — no new store, the same JSON column
-    ``config.scopes``/``config.extraction`` already live on.
+    ``config.scopes``/``config.extraction`` already live on — and
+    ``.clear_stop_requested_if_unchanged()`` mirrors the real repos' own
+    compare-and-delete guard (``src/repositories/source_connections.py``),
+    so a fake-backed test can exercise the SAME atomicity `_clear_stale_
+    stop` relies on.
     """
 
     def __init__(self, connection: Dict[str, Any]) -> None:
@@ -359,6 +366,46 @@ class FakeSourceConnectionsRepo:
         config.update(patch)
         self.connection["config"] = config
         return self.connection
+
+    def clear_stop_requested_if_unchanged(self, connection_id: str, expected_stop_at: str) -> bool:
+        if connection_id != self.connection.get("id"):
+            return False
+        config = dict(self.connection.get("config") or {})
+        extraction = dict(config.get("extraction") or {})
+        if extraction.get("stop_requested_at") != expected_stop_at:
+            return False
+        extraction.pop("stop_requested_at", None)
+        extraction.pop("stop_job_id", None)
+        config["extraction"] = extraction
+        self.connection["config"] = config
+        return True
+
+    def merge_extraction(self, connection_id: str, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if connection_id != self.connection.get("id"):
+            return None
+        config = dict(self.connection.get("config") or {})
+        extraction = dict(config.get("extraction") or {})
+        extraction.update(patch)
+        config["extraction"] = extraction
+        self.connection["config"] = config
+        return self.connection
+
+    def claim_run_generation(self, connection_id: str) -> Optional[int]:
+        """Mirrors both real repos' atomic bump-and-return — ONE
+        read-modify-write, no window between the read and the write (see
+        ``src/repositories/source_connections.py``)."""
+        if connection_id != self.connection.get("id"):
+            return None
+        config = dict(self.connection.get("config") or {})
+        extraction = dict(config.get("extraction") or {})
+        try:
+            claimed = int(extraction.get("run_generation") or 0) + 1
+        except (TypeError, ValueError):
+            claimed = 1
+        extraction["run_generation"] = claimed
+        config["extraction"] = extraction
+        self.connection["config"] = config
+        return claimed
 
 
 def _run(
@@ -3319,6 +3366,69 @@ class TestConvertChildMemoryLimit:
         finally:
             pool.shutdown()
 
+    def test_prepare_document_threads_image_count_from_convert_to_the_prepared_document(self, tmp_path, monkeypatch):
+        """`_prepare_document` must carry `ConvertResult.image_count` onto
+        its own `_PreparedDocument.image_count` — the crawler-side half of
+        threading the disclosure count through to `ingest_file` (see
+        `src.ingest.runner`'s `test_ingest_preloaded_text_records_the_
+        callers_image_count`). Without this, a crawled document's markdown
+        already carried the `[image N of TOTAL ... not indexed]` disclosure
+        text while `processing_detail.image_count` stayed `0` (live finding
+        2026-09-09) — the SAME bug on the two ends of one pipe, so it is
+        tested on both.
+
+        Exercises the INLINE (``convert_pool=None``) route directly, and
+        the pooled route below re-proves it crosses the pipe intact.
+        """
+        monkeypatch.setattr(
+            crawler,
+            "convert_to_markdown",
+            lambda path, mime, **_kw: ConvertResult("# Slide 1\n\n[image 1 of 2 ...]", image_count=2),
+        )
+        f = self._write(tmp_path, "deck.pptx", b"fake pptx bytes")
+        prepared = crawler._prepare_document(
+            f,
+            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            path="deck.pptx",
+            name="deck.pptx",
+            anonymize=False,
+            anonymization_key=None,
+            detector=None,
+            convert_pool=None,
+        )
+        assert prepared.outcome == "ok"
+        assert prepared.image_count == 2
+
+    def test_prepare_document_threads_image_count_across_the_conversion_pool(self, tmp_path, monkeypatch):
+        """Same contract as the inline test above, but through the REAL
+        ``_ConvertProcessPool`` — proving ``image_count`` survives the
+        pickled ``_ConvertOutcome``/``_ConvertReply`` round trip over the
+        multiprocessing pipe, not just a same-process attribute copy."""
+        monkeypatch.setattr(
+            crawler,
+            "convert_to_markdown",
+            lambda path, mime, **_kw: ConvertResult("# Slide 1\n\n[image 1 of 3 ...]", image_count=3),
+        )
+        pool = crawler._ConvertProcessPool(1)
+        pool.start()
+        try:
+            f = self._write(tmp_path, "deck.pptx", b"fake pptx bytes")
+            prepared = crawler._prepare_document(
+                f,
+                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                path="deck.pptx",
+                name="deck.pptx",
+                anonymize=False,
+                anonymization_key=None,
+                detector=None,
+                convert_pool=pool,
+                convert_slot=0,
+            )
+        finally:
+            pool.shutdown()
+        assert prepared.outcome == "ok"
+        assert prepared.image_count == 3
+
     def test_prepare_document_words_a_memory_guard_failure_attributably(self, tmp_path):
         """`_prepare_document` must never reuse `_convert_crash_detail`'s
         "may not be this file's fault" wording for a guard THIS pool fired
@@ -4852,6 +4962,203 @@ class TestState:
 
         with pytest.raises(StateStoreError):
             crawler.load_state("conn1", shard_key="b!drive1")
+
+
+class TestItemTableSplit:
+    """``ctags``/``failed_items``/``empty_items`` split out of the hot
+    ``sharepoint_connection_state`` blob into a per-file Postgres table
+    (measured incident: a connection with a few hundred thousand documents
+    grew those three maps to tens of megabytes combined, and every
+    checkpoint rewrote that whole payload — every Postgres UPDATE produces
+    a brand-new toasted value for a changed ``jsonb`` column, so every
+    checkpoint orphaned the previous copy's TOAST chunks).
+
+    ``_drain_item_deltas``/``_TrackedDict`` are pure and need no fixture;
+    the ``save_state``/``load_state`` tests use ``FakeStateStore`` with
+    ``use_pg`` forced true so they exercise the split without a real
+    database (mirrors ``TestAutoParallelCrawlPlanner``'s own pattern)."""
+
+    # -- pure: _TrackedDict / _drain_item_deltas ---------------------------
+
+    def test_drain_item_deltas_reports_only_what_changed_regardless_of_map_size(self):
+        """The regression this whole split exists to fix: what a
+        checkpoint has to FLUSH must not scale with how many files this
+        connection has ever seen — only with how many changed since the
+        last checkpoint."""
+        ctags = crawler._TrackedDict({f"graph:{i}": "c0" for i in range(2000)})
+        ctags.drain_dirty()  # simulate "already on disk" — a fresh load, not fresh writes
+        ctags["graph:1000"] = "c1"  # exactly one file changed this checkpoint
+
+        deltas = crawler._drain_item_deltas(
+            {"ctags": ctags, "failed_items": crawler._TrackedDict(), "empty_items": crawler._TrackedDict()}
+        )
+
+        assert deltas["ctags"] == {"set": {"graph:1000": "c1"}, "removed": [], "reset": False}
+        assert deltas["failed_items"] == {"set": {}, "removed": [], "reset": False}
+        assert deltas["empty_items"] == {"set": {}, "removed": [], "reset": False}
+
+    def test_drain_item_deltas_reports_removals(self):
+        ctags = crawler._TrackedDict({"graph:1": "c1"})
+        ctags.drain_dirty()
+        ctags.pop("graph:1", None)
+
+        deltas = crawler._drain_item_deltas({"ctags": ctags, "failed_items": {}, "empty_items": {}})
+        assert deltas["ctags"] == {"set": {}, "removed": ["graph:1"], "reset": False}
+
+    def test_a_whole_key_reassignment_is_reported_as_a_reset(self):
+        """``state["failed_items"] = {}`` (the resync path) replaces the
+        tracked dict with a plain one — the per-item store must WIPE the
+        column, not just see an empty diff."""
+        deltas = crawler._drain_item_deltas({"ctags": {}, "failed_items": {}, "empty_items": {}})
+        assert deltas["failed_items"] == {"set": {}, "removed": [], "reset": True}
+
+    def test_an_absent_field_is_a_pure_no_op(self):
+        deltas = crawler._drain_item_deltas({})
+        for field in crawler._ITEM_TABLE_FIELDS:
+            assert deltas[field] == {"set": {}, "removed": [], "reset": False}
+
+    # -- save_state/load_state against a PG-mode FakeStateStore -----------
+
+    def _pg_store(self, monkeypatch) -> "FakeStateStore":
+        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+        store = FakeStateStore()
+        _install_fake_state_store(monkeypatch, store)
+        return store
+
+    def test_the_hot_blob_never_carries_the_three_split_fields_on_postgres(self, crawl_env, monkeypatch):
+        """Regression that names the bug: the payload
+        ``state_store.put`` receives for the connection-level row must not
+        contain ``ctags``/``failed_items``/``empty_items`` — those are what
+        grew a single row to tens of megabytes and got rewritten whole on
+        every checkpoint."""
+        store = self._pg_store(monkeypatch)
+
+        state = crawler.load_state("conn1")
+        for i in range(500):
+            state["ctags"][f"graph:{i}"] = f"c{i}"
+        crawler.save_state("conn1", state)
+
+        hot = store.data[("crawl", "conn1")]
+        for field in crawler._ITEM_TABLE_FIELDS:
+            assert field not in hot
+        assert store.items[("crawl", "conn1")]["ctags"] == {f"graph:{i}": f"c{i}" for i in range(500)}
+
+    def test_a_later_checkpoint_flushes_only_the_one_changed_file(self, crawl_env, monkeypatch):
+        """Two consecutive checkpoints, one file changed between them:
+        only that file's own delta is sent to the item store, not the
+        whole map (``connectors.sharepoint.state_store.crawl_items_apply``
+        spied on directly, since ``FakeStateStore`` only proves the FINAL
+        shape, not what each call transmitted)."""
+        from connectors.sharepoint import state_store
+
+        store = self._pg_store(monkeypatch)
+        state = crawler.load_state("conn1")
+        for i in range(200):
+            state["ctags"][f"graph:{i}"] = f"c{i}"
+        crawler.save_state("conn1", state)
+
+        applied = []
+        real_apply = state_store.crawl_items_apply
+
+        def _spy(kind, cid, deltas):
+            applied.append(deltas)
+            return real_apply(kind, cid, deltas)
+
+        monkeypatch.setattr(state_store, "crawl_items_apply", _spy)
+
+        state = crawler.load_state("conn1")
+        state["ctags"]["graph:100"] = "changed"
+        crawler.save_state("conn1", state)
+
+        assert len(applied) == 1
+        assert applied[0]["ctags"]["set"] == {"graph:100": "changed"}
+        assert applied[0]["ctags"]["removed"] == []
+        assert store.items[("crawl", "conn1")]["ctags"]["graph:100"] == "changed"
+        assert store.items[("crawl", "conn1")]["ctags"]["graph:5"] == "c5"  # untouched
+
+    def test_resume_reconstructs_the_same_effective_state(self, crawl_env, monkeypatch):
+        """Behaviour preservation: load -> mutate -> save -> load again
+        must reproduce exactly what was written, same as the pre-split
+        whole-blob behaviour."""
+        self._pg_store(monkeypatch)
+
+        state = crawler.load_state("conn1")
+        state["delta_links"]["d1"] = "url1"
+        state["ctags"]["graph:1"] = "c1"
+        state["failed_items"]["graph:2"] = {"attempts": 1}
+        state["empty_items"]["graph:3"] = {"first_seen_at": "t"}
+        crawler.save_state("conn1", state)
+
+        resumed = crawler.load_state("conn1")
+        assert resumed["delta_links"] == {"d1": "url1"}
+        assert resumed["ctags"] == {"graph:1": "c1"}
+        assert resumed["failed_items"] == {"graph:2": {"attempts": 1}}
+        assert resumed["empty_items"] == {"graph:3": {"first_seen_at": "t"}}
+
+    def test_shard_child_items_stay_isolated_from_the_parent_row(self, crawl_env, monkeypatch):
+        """The shard seam must keep working post-split: a shard child's
+        item rows never land under the connection-level ``kind``."""
+        store = self._pg_store(monkeypatch)
+
+        parent_state = crawler.load_state("conn1")
+        parent_state["ctags"]["graph:parent"] = "p"
+        crawler.save_state("conn1", parent_state)
+
+        child_state = crawler.load_state("conn1", shard_key="b!drive1")
+        child_state["ctags"]["graph:child"] = "c"
+        crawler.save_state("conn1", child_state, shard_key="b!drive1")
+
+        assert store.items[("crawl", "conn1")]["ctags"] == {"graph:parent": "p"}
+        assert store.items[("crawl:b!drive1", "conn1")]["ctags"] == {"graph:child": "c"}
+        # Neither call ever touches the other kind's item table entry.
+        assert "graph:child" not in store.items[("crawl", "conn1")]["ctags"]
+        assert "graph:parent" not in store.items[("crawl:b!drive1", "conn1")]["ctags"]
+
+    def test_a_whole_collection_reset_wipes_only_that_columns_backlog(self, crawl_env, monkeypatch):
+        """The resync path (``state["failed_items"] = {}``) must clear the
+        failed-items backlog without touching ``ctags`` — same behaviour
+        the pre-split single-blob write always gave."""
+        self._pg_store(monkeypatch)
+
+        state = crawler.load_state("conn1")
+        state["ctags"]["graph:1"] = "c1"
+        state["failed_items"]["graph:2"] = {"attempts": 1}
+        crawler.save_state("conn1", state)
+
+        state = crawler.load_state("conn1")
+        state["failed_items"] = {}
+        crawler.save_state("conn1", state)
+
+        resumed = crawler.load_state("conn1")
+        assert resumed["ctags"] == {"graph:1": "c1"}
+        assert resumed["failed_items"] == {}
+
+    def test_a_legacy_embedded_blob_is_imported_once_on_first_postgres_load(self, crawl_env, monkeypatch):
+        """Existing-state handling: a connection whose
+        ``sharepoint_connection_state`` row still embeds the pre-split
+        ``ctags``/``failed_items``/``empty_items`` (a crawl mid-flight when
+        this change deploys) must not be orphaned — the first
+        ``load_state`` after deploy imports them into the item table, and
+        the very next ``save_state`` stops carrying the giant embedded
+        copies in the hot blob."""
+        store = self._pg_store(monkeypatch)
+        store.data[("crawl", "conn1")] = {
+            "delta_links": {"d": "u"},
+            "ctags": {"graph:1": "c1"},
+            "failed_items": {"graph:2": {"attempts": 1}},
+            "empty_items": {},
+        }
+
+        state = crawler.load_state("conn1")
+        assert state["ctags"] == {"graph:1": "c1"}
+        assert state["failed_items"] == {"graph:2": {"attempts": 1}}
+        assert store.items[("crawl", "conn1")]["ctags"] == {"graph:1": "c1"}
+
+        crawler.save_state("conn1", state)
+        hot = store.data[("crawl", "conn1")]
+        for field in crawler._ITEM_TABLE_FIELDS:
+            assert field not in hot
+        assert hot["delta_links"] == {"d": "u"}
 
 
 class TestRehomeLegacyBacklog:
@@ -7070,6 +7377,95 @@ class TestStopSignalStore:
 
         assert connection["config"] == {}
 
+    def test_request_stop_records_the_job_it_is_aimed_at(self, monkeypatch):
+        """Issue #2333 finding (3): the flag carries the IDENTITY of the
+        trigger it is meant to stop, never a wall-clock stamp that has to be
+        ordered against a job row written on another host."""
+        connection = {"id": "conn1", "config": {}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        crawler.request_stop("conn1", job_id="jobA")
+
+        assert connection["config"]["extraction"]["stop_job_id"] == "jobA"
+
+    def test_clear_stale_stop_clears_a_flag_aimed_at_a_different_trigger(self, monkeypatch):
+        connection = {
+            "id": "conn1",
+            "config": {"extraction": {"stop_requested_at": "2020-01-01T00:00:00+00:00", "stop_job_id": "jobA"}},
+        }
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        crawler._clear_stale_stop("conn1", triggering_job_id="jobB")
+
+        assert "stop_requested_at" not in connection["config"]["extraction"]
+
+    def test_clear_stale_stop_preserves_a_flag_aimed_at_this_very_trigger(self, monkeypatch):
+        """The race the old ``not_after`` clock comparison existed for: an
+        admin pressing Stop while THIS trigger's job was still queued (or
+        still planning a large site) must reach the run it was aimed at,
+        never be wiped by that same run's own start-up."""
+        connection = {
+            "id": "conn1",
+            "config": {"extraction": {"stop_requested_at": "2026-09-06T18:00:05+00:00", "stop_job_id": "jobA"}},
+        }
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        crawler._clear_stale_stop("conn1", triggering_job_id="jobA")
+
+        assert connection["config"]["extraction"]["stop_requested_at"] == "2026-09-06T18:00:05+00:00"
+
+    def test_staleness_never_depends_on_comparable_clocks_across_roles(self, monkeypatch):
+        """Issue #2333 finding (3) as a property: in a role-split
+        deployment the Stop request and the trigger are written by DIFFERENT
+        hosts, so their timestamps cannot be ordered at all. A flag stamped
+        in the far PAST but aimed at this trigger must survive, and one
+        stamped in the far FUTURE but aimed at someone else must still be
+        cleared — the exact pair a clock comparison gets backwards under
+        skew."""
+        mine = {
+            "id": "conn1",
+            "config": {"extraction": {"stop_requested_at": "1999-01-01T00:00:00+00:00", "stop_job_id": "jobA"}},
+        }
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(mine))
+        crawler._clear_stale_stop("conn1", triggering_job_id="jobA")
+        assert mine["config"]["extraction"]["stop_requested_at"] == "1999-01-01T00:00:00+00:00"
+
+        theirs = {
+            "id": "conn1",
+            "config": {"extraction": {"stop_requested_at": "2099-01-01T00:00:00+00:00", "stop_job_id": "jobZ"}},
+        }
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(theirs))
+        crawler._clear_stale_stop("conn1", triggering_job_id="jobA")
+        assert "stop_requested_at" not in theirs["config"]["extraction"]
+
+    def test_clear_stale_stop_never_clobbers_a_flag_that_changed_between_read_and_clear(self, monkeypatch):
+        """The atomicity finding: if something else (`request_stop`)
+        commits a FRESH flag in the window between `_clear_stale_stop`'s
+        own outer read/decision and its call into the atomic clear, that
+        clear must be a no-op against the now-current value — never blindly
+        replace it with the (by then stale) snapshot this function decided
+        to clear. Simulated at exactly that call boundary: the atomic
+        method re-reads truth from the live store at call time (what makes
+        the real repos' own re-read-under-lock safe), not from a snapshot
+        `_clear_stale_stop` already committed to. Exercised on the
+        unattributed path (no `stop_job_id`): the compare-and-delete guard
+        is unconditional too, not tied to the attribution check.
+        """
+        connection = {"id": "conn1", "config": {"extraction": {"stop_requested_at": "old"}}}
+        repo = FakeSourceConnectionsRepo(connection)
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+        real_clear = repo.clear_stop_requested_if_unchanged
+
+        def clear_after_a_concurrent_request_stop_lands(connection_id, expected_stop_at):
+            connection["config"]["extraction"]["stop_requested_at"] = "fresh"
+            return real_clear(connection_id, expected_stop_at)
+
+        monkeypatch.setattr(repo, "clear_stop_requested_if_unchanged", clear_after_a_concurrent_request_stop_lands)
+
+        crawler._clear_stale_stop("conn1")  # unattributed: decides "old" is stale, attempts to clear it
+
+        assert connection["config"]["extraction"]["stop_requested_at"] == "fresh"
+
     def test_stop_requested_reads_the_live_flag(self, monkeypatch):
         connection = {"id": "conn1", "config": {"extraction": {"stop_requested_at": "2026-09-01T00:00:00+00:00"}}}
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
@@ -7085,27 +7481,437 @@ class TestStopSignalStore:
         assert crawler._stop_requested("does-not-exist") is None
 
 
+class TestShardChildrenStillLive:
+    """``_shard_children_still_live`` — the fleet-wide job-queue scan that
+    tells ``_clear_stale_stop_for_trigger`` a PREVIOUS sharded run's
+    children may still be draining."""
+
+    def test_true_for_a_queued_child_of_this_connection(self, monkeypatch):
+        jobs = FakeJobsRepo()
+        jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": "conn1", "shard_index": 1},
+            idempotency_key="corpus-extraction-shard:conn1:1",
+        )
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+        assert crawler._shard_children_still_live("conn1") is True
+
+    def test_true_for_a_running_child_of_this_connection(self, monkeypatch):
+        jobs = FakeJobsRepo()
+        row = jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": "conn1", "shard_index": 1},
+            idempotency_key="corpus-extraction-shard:conn1:1",
+        )
+        row["status"] = "running"
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+        assert crawler._shard_children_still_live("conn1") is True
+
+    def test_false_when_nothing_is_queued_or_running(self, monkeypatch):
+        jobs = FakeJobsRepo()
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+        assert crawler._shard_children_still_live("conn1") is False
+
+    def test_false_for_a_live_child_of_a_different_connection(self, monkeypatch):
+        jobs = FakeJobsRepo()
+        jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": "conn-other", "shard_index": 1},
+            idempotency_key="corpus-extraction-shard:conn-other:1",
+        )
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+        assert crawler._shard_children_still_live("conn1") is False
+
+    def test_false_for_a_terminal_child_of_this_connection(self, monkeypatch):
+        jobs = FakeJobsRepo()
+        row = jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": "conn1", "shard_index": 1},
+            idempotency_key="corpus-extraction-shard:conn1:1",
+        )
+        row["status"] = "done"
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+        assert crawler._shard_children_still_live("conn1") is False
+
+    def test_true_even_when_200_other_connections_own_newer_shard_jobs_in_the_same_status(self, monkeypatch):
+        """2026-09-07 review finding: querying by idempotency-key prefix,
+        not `list()`'s own `kind`+`status`+`limit` scan, is what keeps this
+        correct on a busy fleet — 200 OTHER connections' newer shard jobs
+        sharing the same status must never make this connection's own
+        (older) child invisible."""
+        jobs = FakeJobsRepo()
+        for i in range(200):
+            jobs.enqueue(
+                "corpus-extraction-shard",
+                {"connection_id": f"conn-other-{i}", "shard_index": 1},
+                idempotency_key=f"corpus-extraction-shard:conn-other-{i}:1",
+            )
+        jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": "conn1", "shard_index": 1},
+            idempotency_key="corpus-extraction-shard:conn1:1",
+        )
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+        assert crawler._shard_children_still_live("conn1") is True
+
+    def test_ignores_a_live_job_of_a_different_kind(self, monkeypatch):
+        jobs = FakeJobsRepo()
+        jobs.enqueue("corpus-extraction", {"connection_id": "conn1"})
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+        assert crawler._shard_children_still_live("conn1") is False
+
+
+class TestClearStaleStopForTrigger:
+    """``_clear_stale_stop_for_trigger`` — the shard-liveness refusal plus
+    the ``stop_job_id`` attribution :func:`run_builtin_crawl` applies
+    exactly once per top-level trigger.
+
+    Issue #2333 finding (3): the decision compares the job the stop was
+    AIMED at against the job that is triggering — never two timestamps
+    written on two different hosts — so there is no ``jobs_repo().get()``
+    round trip here any more, and no clock.
+    """
+
+    def test_clears_a_flag_aimed_at_a_previous_trigger(self, monkeypatch):
+        connection = {
+            "id": "conn1",
+            "config": {"extraction": {"stop_requested_at": "2020-01-01T00:00:00+00:00", "stop_job_id": "job0"}},
+        }
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: FakeJobsRepo())
+
+        crawler._clear_stale_stop_for_trigger("conn1", "job1")
+
+        assert "stop_requested_at" not in connection["config"]["extraction"]
+
+    def test_a_flag_aimed_at_this_trigger_survives(self, monkeypatch):
+        """A stop pressed while THIS trigger's job was queued, or while its
+        planner was still enumerating a large site — it must reach the run
+        it was aimed at."""
+        connection = {
+            "id": "conn1",
+            "config": {"extraction": {"stop_requested_at": "2026-09-06T18:00:05+00:00", "stop_job_id": "job1"}},
+        }
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: FakeJobsRepo())
+
+        crawler._clear_stale_stop_for_trigger("conn1", "job1")
+
+        assert connection["config"]["extraction"]["stop_requested_at"] == "2026-09-06T18:00:05+00:00"
+
+    def test_the_decision_costs_no_job_row_lookup(self, monkeypatch):
+        """The attribution is local to the flag. The only ``jobs_repo()``
+        use left in this function is the shard-liveness scan — never a
+        ``get(job_id)`` for a ``created_at``, which is what made a
+        role-split deployment's clock skew load-bearing (and which could
+        itself fail and leave the decision guessing)."""
+        connection = {
+            "id": "conn1",
+            "config": {"extraction": {"stop_requested_at": "2026-09-06T18:00:05+00:00", "stop_job_id": "job1"}},
+        }
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        class _NoGetJobsRepo(FakeJobsRepo):
+            def get(self, job_id):
+                raise AssertionError("the staleness decision must not read the job row")
+
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: _NoGetJobsRepo())
+
+        crawler._clear_stale_stop_for_trigger("conn1", "job1")
+
+        assert connection["config"]["extraction"]["stop_requested_at"] == "2026-09-06T18:00:05+00:00"
+
+    def test_no_job_id_falls_back_to_the_unconditional_clear(self, monkeypatch):
+        """A payload built outside the worker (a test, a manual replay) —
+        no identity to attribute against, so an unconsumed flag is cleared
+        exactly as it always was."""
+        connection = {
+            "id": "conn1",
+            "config": {"extraction": {"stop_requested_at": "2026-09-06T18:00:05+00:00", "stop_job_id": "job1"}},
+        }
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: FakeJobsRepo())
+
+        crawler._clear_stale_stop_for_trigger("conn1", None)
+
+        assert "stop_requested_at" not in connection["config"]["extraction"]
+
+    def test_refuses_the_whole_trigger_while_a_previous_runs_shard_children_are_still_live(self, monkeypatch):
+        """2026-09-07 review findings: a cancel force-closes the PARENT
+        ``extraction_runs`` row immediately, without waiting for shard
+        children to notice the stop flag and exit. Merely preserving the
+        flag while letting THIS trigger proceed anyway was tried first and
+        found insufficient — the new plan's children would collide (same
+        idempotency-key namespace) with the OLD parent's still-live ones
+        and strand the new parent forever — so this now refuses the WHOLE
+        trigger by raising, never merely skipping the clear."""
+        connection = {"id": "conn1", "config": {"extraction": {"stop_requested_at": "2020-01-01T00:00:00+00:00"}}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        jobs = FakeJobsRepo()
+        jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": "conn1", "shard_index": 1},
+            idempotency_key="corpus-extraction-shard:conn1:1",
+        )
+        jobs.jobs_by_id["job1"] = {"id": "job1", "created_at": datetime(2026, 9, 6, 18, 0, 0, tzinfo=timezone.utc)}
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+        with pytest.raises(crawler._PreviousRunStillDraining):
+            crawler._clear_stale_stop_for_trigger("conn1", "job1")
+
+        assert connection["config"]["extraction"]["stop_requested_at"] == "2020-01-01T00:00:00+00:00"
+
+    def test_clears_normally_once_no_shard_children_are_left_live(self, monkeypatch):
+        """The other half: once every child from the cancelled run has
+        actually finished (nothing queued/running for this connection),
+        the SAME stale flag clears exactly as before."""
+        connection = {"id": "conn1", "config": {"extraction": {"stop_requested_at": "2020-01-01T00:00:00+00:00"}}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        jobs = FakeJobsRepo()
+        # A live shard child, but for a DIFFERENT connection — must not
+        # block this one's own clear.
+        jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": "conn-other", "shard_index": 1},
+            idempotency_key="corpus-extraction-shard:conn-other:1",
+        )
+        jobs.jobs_by_id["job1"] = {"id": "job1", "created_at": datetime(2026, 9, 6, 18, 0, 0, tzinfo=timezone.utc)}
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+
+        crawler._clear_stale_stop_for_trigger("conn1", "job1")
+
+        assert "stop_requested_at" not in connection["config"]["extraction"]
+
+    def test_a_jobs_repo_failure_refuses_the_trigger_and_preserves_the_flag(self, monkeypatch):
+        """A `jobs_repo()` failure here happens inside `_shard_children_
+        still_live`'s own lookup first — unknown liveness is treated the
+        same as "still live": the caller sees a clean, typed refusal
+        (never a bare `RuntimeError`), and the flag is never touched."""
+        connection = {"id": "conn1", "config": {"extraction": {"stop_requested_at": "2026-09-06T18:00:05+00:00"}}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        def _boom():
+            raise RuntimeError("db unavailable")
+
+        monkeypatch.setattr("src.repositories.jobs_repo", _boom)
+
+        with pytest.raises(crawler._PreviousRunStillDraining):
+            crawler._clear_stale_stop_for_trigger("conn1", "job1")
+
+        assert connection["config"]["extraction"]["stop_requested_at"] == "2026-09-06T18:00:05+00:00"
+
+
+# --------------------------------------------------------------------------
+# Run generations (issue #2333): a cancel force-finalizes the owning job row
+# and closes `extraction_runs` immediately, but Python cannot force-kill the
+# handler thread actually running the crawl. That zombie keeps producing REAL
+# side effects until it next reaches a checkpoint. The monotonic per-
+# connection run generation is what makes "you are superseded" a signal a
+# retrigger cannot clear out from under it.
+# --------------------------------------------------------------------------
+
+
+class TestRunGenerationClaim:
+    """`claim_run_generation` — the atomic bump every top-level trigger
+    makes, and the only writer of the counter."""
+
+    def test_a_claim_returns_the_new_generation(self, monkeypatch):
+        connection = {"id": "conn1", "config": {}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        assert crawler.claim_run_generation("conn1") == 1
+        assert connection["config"]["extraction"]["run_generation"] == 1
+
+    def test_every_trigger_gets_a_strictly_higher_generation(self, monkeypatch):
+        connection = {"id": "conn1", "config": {}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        assert [crawler.claim_run_generation("conn1") for _ in range(4)] == [1, 2, 3, 4]
+
+    def test_the_claim_is_one_atomic_repo_call_not_a_read_then_write(self, monkeypatch):
+        """The crux of the fix: a read-then-act on the counter is itself a
+        race, so the bump is a single compare-and-set at the storage layer
+        (`SourceConnectionsRepository.claim_run_generation` —
+        `BEGIN`/`COMMIT` on DuckDB, `SELECT … FOR UPDATE` on Postgres), not
+        a `get()` followed by a `merge_extraction()` of a snapshot."""
+        connection = {"id": "conn1", "config": {}}
+        calls: List[str] = []
+
+        class _RecordingRepo(FakeSourceConnectionsRepo):
+            def get(self, connection_id):
+                calls.append("get")
+                return super().get(connection_id)
+
+            def merge_extraction(self, connection_id, patch):
+                calls.append("merge_extraction")
+                return super().merge_extraction(connection_id, patch)
+
+            def claim_run_generation(self, connection_id):
+                calls.append("claim_run_generation")
+                return super().claim_run_generation(connection_id)
+
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _RecordingRepo(connection))
+
+        crawler.claim_run_generation("conn1")
+
+        assert calls == ["claim_run_generation"]
+
+    def test_an_unknown_connection_claims_nothing(self, monkeypatch):
+        monkeypatch.setattr(
+            "src.repositories.source_connections_repo",
+            lambda: FakeSourceConnectionsRepo({"id": "conn1", "config": {}}),
+        )
+
+        assert crawler.claim_run_generation("does-not-exist") is None
+
+    def test_the_current_generation_reads_zero_before_any_claim(self, monkeypatch):
+        monkeypatch.setattr(
+            "src.repositories.source_connections_repo",
+            lambda: FakeSourceConnectionsRepo({"id": "conn1", "config": {}}),
+        )
+
+        assert crawler._run_generation("conn1") == 0
+
+    def test_a_corrupt_persisted_generation_reads_as_zero_rather_than_raising(self, monkeypatch):
+        connection = {"id": "conn1", "config": {"extraction": {"run_generation": "not-a-number"}}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        assert crawler._run_generation("conn1") == 0
+
+
+class TestZombieHandlerIsSuperseded:
+    """Issue #2333 finding (2): a cancelled INLINE crawl's handler keeps
+    walking files after a retrigger clears the stop flag — there are no
+    shard children for the liveness check to find even in principle, so
+    nothing refused the retrigger and two handlers ended up mutating the
+    same connection's crawl state.
+
+    Each test below drives the ACTUAL interleaving: the zombie's watcher is
+    built while it owns the connection, the cancel + retrigger then happen
+    around it, and only THEN does the zombie reach its next checkpoint.
+    """
+
+    @staticmethod
+    def _connection_repo(monkeypatch, connection):
+        repo = FakeSourceConnectionsRepo(connection)
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: FakeJobsRepo())
+        return repo
+
+    def test_a_retrigger_supersedes_a_zombie_at_its_next_page_boundary(self, monkeypatch):
+        connection = {"id": "conn1", "config": {}}
+        self._connection_repo(monkeypatch, connection)
+
+        # Run A claims the connection and starts walking.
+        generation_a = crawler.claim_run_generation("conn1")
+        zombie = crawler._StopWatcher("conn1", generation=generation_a)
+        zombie.check_page_boundary()  # still the owner — must not raise
+
+        # The admin cancels run A: the job row is force-finalized and the
+        # cooperative flag is set, but A's handler is mid-page and has not
+        # looked yet.
+        crawler.request_stop("conn1", job_id="jobA")
+        # ... and immediately retriggers. The retrigger legitimately clears
+        # the flag (it was aimed at jobA, not at jobB) and claims the
+        # connection for itself.
+        crawler._clear_stale_stop_for_trigger("conn1", "jobB")
+        assert "stop_requested_at" not in connection["config"]["extraction"], (
+            "precondition: the retrigger really does clear the flag, so the flag alone cannot stop the zombie"
+        )
+        crawler.claim_run_generation("conn1")
+
+        # A's very next checkpoint: the flag is gone, so ONLY the
+        # generation can catch it — and it must.
+        with pytest.raises(crawler.CrawlSuperseded):
+            zombie.check_page_boundary()
+
+    def test_a_retrigger_supersedes_a_zombie_at_the_item_cadence_too(self, monkeypatch):
+        connection = {"id": "conn1", "config": {}}
+        self._connection_repo(monkeypatch, connection)
+        generation_a = crawler.claim_run_generation("conn1")
+        zombie = crawler._StopWatcher("conn1", generation=generation_a, every=5)
+
+        crawler.request_stop("conn1", job_id="jobA")
+        crawler._clear_stale_stop_for_trigger("conn1", "jobB")
+        crawler.claim_run_generation("conn1")
+
+        zombie.maybe_check_item_boundary(4)  # below the cadence — still walking
+        with pytest.raises(crawler.CrawlSuperseded):
+            zombie.maybe_check_item_boundary(5)
+
+    def test_the_run_that_owns_the_current_generation_is_never_superseded(self, monkeypatch):
+        connection = {"id": "conn1", "config": {}}
+        self._connection_repo(monkeypatch, connection)
+        generation = crawler.claim_run_generation("conn1")
+
+        crawler._StopWatcher("conn1", generation=generation).check_page_boundary()  # must not raise
+
+    def test_a_watcher_with_no_claimed_generation_still_honors_the_flag(self, monkeypatch):
+        """A caller that never claimed one (a direct `_run_crawl_async`
+        call from a test, a manual replay) keeps exactly the pre-#2333
+        behaviour: the cooperative flag alone."""
+        connection = {"id": "conn1", "config": {}}
+        self._connection_repo(monkeypatch, connection)
+        crawler.claim_run_generation("conn1")
+        watcher = crawler._StopWatcher("conn1", generation=None)
+
+        watcher.check_page_boundary()  # a bumped generation cannot supersede an unclaimed watcher
+
+        crawler.request_stop("conn1", job_id="jobA")
+        with pytest.raises(crawler.CrawlStopped):
+            watcher.check_page_boundary()
+
+    def test_being_superseded_reports_as_a_clean_stop_not_a_crash(self):
+        """The abort must ride the SAME consistent-state path a cooperative
+        stop already does — resumable, `interrupted_reason="stopped"`,
+        never "error"."""
+        assert issubclass(crawler.CrawlSuperseded, crawler.CrawlStopped)
+        assert crawler._stop_reason(crawler.CrawlSuperseded("x")) == "stopped"
+
+    def test_one_repo_read_answers_both_the_flag_and_the_generation(self, monkeypatch):
+        """The supersede check must not double the per-checkpoint repo cost
+        the cadence in `_STOP_CHECK_EVERY_ITEMS` exists to bound."""
+        connection = {"id": "conn1", "config": {}}
+        repo = self._connection_repo(monkeypatch, connection)
+        generation = crawler.claim_run_generation("conn1")
+        reads: List[str] = []
+        monkeypatch.setattr(repo, "get", lambda cid: (reads.append(cid), connection)[1])
+
+        crawler._StopWatcher("conn1", generation=generation).check_page_boundary()
+
+        assert reads == ["conn1"]
+
+
 class TestStopWatcher:
     """The polling cadence itself: unconditional at a page boundary, only
     every ``every`` completed items at a file boundary."""
 
     def test_page_boundary_raises_when_stopped(self, monkeypatch):
-        monkeypatch.setattr(crawler, "_stop_requested", lambda cid: "2026-09-01T00:00:00+00:00")
+        monkeypatch.setattr(
+            crawler, "_extraction_state", lambda cid: {"stop_requested_at": "2026-09-01T00:00:00+00:00"}
+        )
         with pytest.raises(crawler.CrawlStopped):
             crawler._StopWatcher("conn1").check_page_boundary()
 
     def test_page_boundary_is_a_noop_when_not_stopped(self, monkeypatch):
-        monkeypatch.setattr(crawler, "_stop_requested", lambda cid: None)
+        monkeypatch.setattr(crawler, "_extraction_state", lambda cid: {})
         crawler._StopWatcher("conn1").check_page_boundary()  # must not raise
 
     def test_item_boundary_cadence_is_exact(self, monkeypatch):
         calls: List[str] = []
 
-        def fake(connection_id: str) -> Optional[str]:
+        def fake(connection_id: str) -> Dict[str, Any]:
             calls.append(connection_id)
-            return None
+            return {}
 
-        monkeypatch.setattr(crawler, "_stop_requested", fake)
+        monkeypatch.setattr(crawler, "_extraction_state", fake)
         watcher = crawler._StopWatcher("conn1", every=3)
         for n in range(1, 10):
             watcher.maybe_check_item_boundary(n)
@@ -7115,7 +7921,7 @@ class TestStopWatcher:
         assert calls == ["conn1", "conn1", "conn1"]
 
     def test_item_boundary_raises_exactly_at_the_cadence(self, monkeypatch):
-        monkeypatch.setattr(crawler, "_stop_requested", lambda cid: "stopped-at")
+        monkeypatch.setattr(crawler, "_extraction_state", lambda cid: {"stop_requested_at": "stopped-at"})
         watcher = crawler._StopWatcher("conn1", every=5)
         watcher.maybe_check_item_boundary(4)  # not yet — must not raise
         with pytest.raises(crawler.CrawlStopped):
@@ -7652,10 +8458,19 @@ class TestFolderShardDeleteGuard:
 
 
 class FakeJobsRepo:
-    """Records every ``enqueue()`` call — stands in for ``jobs_repo()``."""
+    """Records every ``enqueue()`` call — stands in for ``jobs_repo()``.
+
+    ``jobs_by_id`` is a second, test-owned seam: ``get()`` reads from it
+    rather than from ``enqueued`` so a test can hand ``run_builtin_crawl``'s
+    OWN triggering job — the one ``_clear_stale_stop_for_trigger`` looks up
+    by the ``job_id`` in the payload, never enqueued by this fake itself —
+    with an exact, controlled ``created_at``, instead of depending on
+    wall-clock timing.
+    """
 
     def __init__(self) -> None:
         self.enqueued: List[Dict[str, Any]] = []
+        self.jobs_by_id: Dict[str, Dict[str, Any]] = {}
 
     def enqueue(
         self,
@@ -7675,15 +8490,32 @@ class FakeJobsRepo:
             "max_attempts": max_attempts,
             "idempotency_key": idempotency_key,
             "deduped": False,
+            "status": "queued",
         }
         self.enqueued.append(row)
         return row
 
+    def get(self, job_id: str) -> Optional[Dict[str, Any]]:
+        return self.jobs_by_id.get(job_id)
+
     def list(self, *, kind: str, status: str, limit: int = 200) -> List[Dict[str, Any]]:
-        """Empty — ``maybe_run_facts_extraction``'s ``_standalone_facts_
-        pass_in_flight`` check calls this on the inline path's own tail;
-        these planner tests never enqueue a facts pass of their own."""
-        return []
+        """Filters ``self.enqueued`` by kind/status — real enough for
+        ``maybe_run_facts_extraction``'s ``_standalone_facts_pass_in_
+        flight`` check (these planner tests never enqueue a
+        ``sharepoint-facts-extraction`` job, so this naturally still
+        returns ``[]`` for it)."""
+        return [j for j in self.enqueued if j["kind"] == kind and j.get("status") == status][:limit]
+
+    def list_by_idempotency_prefix(
+        self, prefix: str, *, statuses: Optional[Sequence[str]] = None
+    ) -> List[Dict[str, Any]]:
+        """Mirrors the real repos' prefix scan — ``_shard_children_still_
+        live`` uses this instead of ``list()`` precisely so a fleet-wide
+        ``limit`` can never hide one connection's own shard job."""
+        matches = [j for j in self.enqueued if (j.get("idempotency_key") or "").startswith(prefix)]
+        if statuses is not None:
+            matches = [j for j in matches if j.get("status") in statuses]
+        return matches
 
 
 class FakeStateStore:
@@ -7691,10 +8523,20 @@ class FakeStateStore:
     same ``(kind, connection_id) -> payload`` keying, no Postgres/DuckDB
     needed. Accepts ANY kind (including ``crawl:<key>``) — this fake
     doesn't enforce the backend-selection rules ``state_store`` itself
-    already has its own tests for."""
+    already has its own tests for.
+
+    ``crawl_items_get``/``crawl_items_apply`` mirror the REAL seam's own
+    ``use_pg()``-gated split (``ctags``/``failed_items``/``empty_items``
+    live in a separate in-memory table when ``use_pg()`` is true, else
+    ``None``/``False`` — the DuckDB-fallback answer, meaning "still
+    embedded in the hot blob `get`/`put` already model") — so a test that
+    patches ``src.repositories.use_pg`` to ``True`` (the shard-planner
+    tests) exercises the split, and every other test keeps today's
+    behaviour unchanged."""
 
     def __init__(self) -> None:
         self.data: Dict[Any, Dict[str, Any]] = {}
+        self.items: Dict[Any, Dict[str, Dict[str, Any]]] = {}
 
     def get(self, kind: str, connection_id: str) -> Optional[Dict[str, Any]]:
         stored = self.data.get((kind, connection_id))
@@ -7706,6 +8548,39 @@ class FakeStateStore:
     def list_kinds(self, connection_id: str, prefix: str) -> List[str]:
         return [k for (k, cid) in self.data if cid == connection_id and k.startswith(prefix)]
 
+    def crawl_items_get(
+        self, kind: str, connection_id: str, *, legacy: Optional[Dict[str, Dict[str, Any]]] = None
+    ) -> Optional[Dict[str, Dict[str, Any]]]:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+        key = (kind, connection_id)
+        current = self.items.get(key)
+        if current is None:
+            current = {"ctags": {}, "failed_items": {}, "empty_items": {}}
+            if legacy and any(legacy.values()):
+                for field_name in current:
+                    current[field_name] = dict(legacy.get(field_name) or {})
+            self.items[key] = current
+        return {field_name: dict(v) for field_name, v in current.items()}
+
+    def crawl_items_apply(self, kind: str, connection_id: str, deltas: Dict[str, Dict[str, Any]]) -> bool:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return False
+        current = self.items.setdefault((kind, connection_id), {"ctags": {}, "failed_items": {}, "empty_items": {}})
+        for field_name in ("ctags", "failed_items", "empty_items"):
+            delta = deltas[field_name]
+            target = current[field_name]
+            if delta["reset"]:
+                target.clear()
+            for stable_id in delta["removed"]:
+                target.pop(stable_id, None)
+            target.update(delta["set"])
+        return True
+
 
 def _install_fake_state_store(monkeypatch, store: "FakeStateStore") -> None:
     from connectors.sharepoint import state_store
@@ -7713,6 +8588,8 @@ def _install_fake_state_store(monkeypatch, store: "FakeStateStore") -> None:
     monkeypatch.setattr(state_store, "get", store.get)
     monkeypatch.setattr(state_store, "put", store.put)
     monkeypatch.setattr(state_store, "list_kinds", store.list_kinds)
+    monkeypatch.setattr(state_store, "crawl_items_get", store.crawl_items_get)
+    monkeypatch.setattr(state_store, "crawl_items_apply", store.crawl_items_apply)
 
 
 class TestAutoParallelCrawlPlanner:
@@ -7725,6 +8602,23 @@ class TestAutoParallelCrawlPlanner:
         _install_fake_state_store(monkeypatch, store)
         monkeypatch.setattr(crawler, "_shard_target_docs", lambda: target_docs)
         return runs, jobs, store
+
+    @staticmethod
+    def _complete_all_shard_jobs(jobs: "FakeJobsRepo") -> None:
+        """Marks every currently-enqueued shard job ``done`` — these
+        planner tests never run the children themselves, so a test that
+        triggers the SAME connection more than once (plan reuse/re-plan)
+        must do this between triggers or `_shard_children_still_live`
+        would see the FIRST trigger's own still-"queued" children and
+        (correctly, for the real cancel scenario this guards against)
+        refuse the second one. In production this never arises: the
+        admin API's OWN `_extraction_run_already_in_flight` 409 gate
+        already refuses an overlapping trigger before it ever reaches
+        this far — these tests call the worker-level entry point
+        directly, bypassing that gate, purely to test plan persistence.
+        """
+        for job in jobs.enqueued:
+            job["status"] = "done"
 
     def _handler(self) -> Callable[[httpx.Request], httpx.Response]:
         def handler(request: httpx.Request) -> httpx.Response:
@@ -7765,7 +8659,11 @@ class TestAutoParallelCrawlPlanner:
         assert all(j["kind"] == "corpus-extraction-shard" for j in jobs.enqueued)
         assert all(j["priority"] == -1 for j in jobs.enqueued)
         assert [j["idempotency_key"] for j in jobs.enqueued] == [
-            f"corpus-extraction-shard:conn1:{i}" for i in range(1, report["shards_total"] + 1)
+            # `:1:` — this connection's FIRST claimed run generation
+            # (issue #2333): the key namespace is per generation, so a
+            # superseded planner's children can never alias a fresh run's.
+            f"corpus-extraction-shard:conn1:1:{i}"
+            for i in range(1, report["shards_total"] + 1)
         ]
         assert not any(url.endswith("/content") for url in seen)
         # One parent row opened, with shards_total set — no inline crawl row.
@@ -7837,6 +8735,7 @@ class TestShardPlannerVisibilityAndReuse(TestAutoParallelCrawlPlanner):
         assert first["mode"] == "sharded"
         graph_calls_after_first = len(seen)
         assert graph_calls_after_first > 0
+        self._complete_all_shard_jobs(jobs)
 
         second = _run(_connection([_drive_scope()]), monkeypatch)
 
@@ -7852,6 +8751,7 @@ class TestShardPlannerVisibilityAndReuse(TestAutoParallelCrawlPlanner):
         # A THIRD trigger must ALSO reuse — re-persisting the reused plan
         # must carry its own fingerprint forward, not just fast-path the
         # ONE trigger right after the plan was originally built.
+        self._complete_all_shard_jobs(jobs)
         third = _run(_connection([_drive_scope()]), monkeypatch)
 
         assert third["mode"] == "sharded"
@@ -7859,23 +8759,25 @@ class TestShardPlannerVisibilityAndReuse(TestAutoParallelCrawlPlanner):
         assert len(runs.started) == 3
 
     def test_resync_forces_a_fresh_plan(self, crawl_env, monkeypatch):
-        _runs, _jobs, _store = self._install_env(monkeypatch)
+        _runs, jobs, _store = self._install_env(monkeypatch)
         seen = _install_graph(monkeypatch, self._handler())
 
         _run(_connection([_drive_scope()]), monkeypatch)
         graph_calls_after_first = len(seen)
+        self._complete_all_shard_jobs(jobs)
 
         _run(_connection([_drive_scope()]), monkeypatch, resync=True)
 
         assert len(seen) > graph_calls_after_first, "resync must trigger a fresh plan, not reuse the persisted one"
 
     def test_force_replan_forces_a_fresh_plan_without_resync(self, crawl_env, monkeypatch):
-        _runs, _jobs, store = self._install_env(monkeypatch)
+        _runs, jobs, store = self._install_env(monkeypatch)
         seen = _install_graph(monkeypatch, self._handler())
 
         _run(_connection([_drive_scope()]), monkeypatch)
         graph_calls_after_first = len(seen)
         state_before = store.get("crawl", "conn1")
+        self._complete_all_shard_jobs(jobs)
 
         _run(_connection([_drive_scope()]), monkeypatch, force_replan=True)
 
@@ -7884,11 +8786,12 @@ class TestShardPlannerVisibilityAndReuse(TestAutoParallelCrawlPlanner):
         assert state_before.get("delta_links") == store.get("crawl", "conn1").get("delta_links")
 
     def test_a_scope_set_change_invalidates_the_persisted_plan(self, crawl_env, monkeypatch):
-        _runs, _jobs, _store = self._install_env(monkeypatch)
+        _runs, jobs, _store = self._install_env(monkeypatch)
         seen = _install_graph(monkeypatch, self._handler())
 
         _run(_connection([_drive_scope()]), monkeypatch)
         graph_calls_after_first = len(seen)
+        self._complete_all_shard_jobs(jobs)
 
         # A second, differently-identified drive scope — the connection's
         # confirmed scope SET changed since the plan was built.
@@ -7948,13 +8851,29 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
     to avoid on a large site."""
 
     def _multi_folder_handler(
-        self, *, num_folders: int = 6, per_folder: int = 300, site_total: int = 5000, drive: str = "b!drive1"
+        self,
+        *,
+        num_folders: int = 6,
+        per_folder: int = 300,
+        site_total: int = 5000,
+        drive: str = "b!drive1",
+        folder_scope_root_item_id: Optional[str] = None,
     ) -> Callable[[httpx.Request], httpx.Response]:
         """Like the base class's own ``_handler`` but with enough folders
         (and enough documents per folder) that ``target_docs=100`` packs
         MULTIPLE non-empty folder shards, not just one — the shape that
         exposes the bug (a single packed shard's own key coincidentally
-        never mattered before, since only the remainder needed to survive)."""
+        never mattered before, since only the remainder needed to survive).
+
+        ``folder_scope_root_item_id`` (2026-09-06 remainder-scope fix): when
+        a FOLDER scope is under test, its own top-level listing goes
+        through ``/items/{root_item_id}/children`` — the SAME 2026-09-06
+        fix that also makes THAT the request whose response actually
+        decides its plan (never ``/root/children``, the drive's own). Given
+        here, that endpoint returns the identical ``folders`` fixture, so a
+        folder scope's own subtree is exercised the same way the drive
+        root's is. Any OTHER ``/items/.../children`` call (folding a still-
+        over-target packed folder one level deeper) still returns empty."""
         folders = [
             {
                 "id": f"f{i}",
@@ -7978,6 +8897,8 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
                     return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": site_total}]}]})
                 return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 5}]}]})
             if path.endswith("/root/children") and f"/drives/{drive}/" in path:
+                return httpx.Response(200, json={"value": folders})
+            if folder_scope_root_item_id and path.endswith(f"/items/{folder_scope_root_item_id}/children"):
                 return httpx.Response(200, json={"value": folders})
             if "/items/" in path and path.endswith("/children"):
                 # A still-over-target folder gets folded one level deeper —
@@ -8007,14 +8928,17 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
         assert all(j["payload_json"]["shard"]["scope_id"] == "b!drive1" for j in jobs.enqueued)
 
     def test_a_folder_scope_that_splits_enqueues_shards_instead_of_falling_back_inline(self, crawl_env, monkeypatch):
-        """The same for a FOLDER scope: before the fix its own remainder
-        shard also failed to match (derived key is the bare ``drive_id``,
-        the scope's own key is ``drive_id:root_item_id``), so EVERY shard
-        was dropped and the run fell back to a fully inline, single-worker
-        crawl (``mode == "builtin"``, reason ``"plan produced no non-empty
-        shard"``)."""
+        """The same for a FOLDER scope: before the 2026-09-05 fix its own
+        remainder shard also failed to match (derived key is the bare
+        ``drive_id``, the scope's own key is ``drive_id:root_item_id``), so
+        EVERY shard was dropped and the run fell back to a fully inline,
+        single-worker crawl (``mode == "builtin"``, reason ``"plan produced
+        no non-empty shard"``). This also exercises the 2026-09-06 fix: the
+        folder scope's own listing goes through ``/items/01FOLDERID/
+        children`` (never ``/root/children``, the DRIVE's), so its remainder
+        below is scoped to the folder, never the drive root."""
         runs, jobs, _store = self._install_env(monkeypatch, target_docs=100)
-        _install_graph(monkeypatch, self._multi_folder_handler())
+        _install_graph(monkeypatch, self._multi_folder_handler(folder_scope_root_item_id="01FOLDERID"))
         scope = _drive_scope(source_scope_id="01FOLDERID", drive_id="b!drive1", display_path="Corp / Documents / HR")
 
         report = _run(_connection([scope]), monkeypatch)
@@ -8024,6 +8948,13 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
         assert len(jobs.enqueued) == report["shards_total"]
         assert all(j["payload_json"]["shard"]["scope_id"] == "01FOLDERID" for j in jobs.enqueued)
         assert not any(f.get("report", {}).get("mode") == "inline (planner fallback)" for f in runs.finished)
+
+        # 2026-09-06 remainder-scope fix: the folder scope's own remainder
+        # is bounded to its own folder, never the whole drive.
+        remainder = next(
+            j["payload_json"]["shard"] for j in jobs.enqueued if j["payload_json"]["shard"]["label"] == "remainder"
+        )
+        assert remainder["targets"][0]["root_item_id"] == "01FOLDERID"
 
     def test_a_drive_that_stays_whole_gets_its_single_shard_while_a_sibling_drive_splits(self, crawl_env, monkeypatch):
         """No regression: within a real sharded run, a drive small enough
@@ -8059,21 +8990,27 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
 
     def test_two_scopes_sharing_one_drive_never_cross_attribute_a_shard(self, crawl_env, monkeypatch):
         """A whole-drive scope and a folder scope on the SAME physical
-        drive: ``compute_shard_plan`` is unaware of scopes and returns the
-        identical (cached) per-drive plan for both targets that share it.
-        Every shard must still land under its OWN confirmed scope — never
-        the other one's, and never silently dropped.
+        drive. 2026-09-05 fix's own concern: every shard must still land
+        under its OWN confirmed scope — never the other one's, and never
+        silently dropped.
 
-        Before the fix: the folder scope's own shards ALWAYS mismatched
-        (dropped), the whole-drive scope's remainder shard matched TWICE
-        (once per target sharing the drive) so it was double-enqueued, and
-        the folder scope never got any coverage at all — a wrong,
-        silently-swapped ``scope_id`` is worse than the old inline
-        fallback, since it decides the crawled files' ``min_modified``
-        filter and permission zone.
+        2026-09-06 fix's own concern, added here rather than as a separate
+        test since it is the SAME two-scopes-one-drive shape: each scope's
+        plan is now computed independently, scoped to ITS OWN
+        ``root_item_id`` — ``compute_shard_plan`` no longer reuses one
+        drive-wide plan verbatim across every scope that happens to share
+        the drive. This fixture gives the folder scope's own listing
+        (``/items/01FOLDERID/children``) the identical folder set the
+        drive root's listing has, so the two scopes coincidentally still
+        produce the SAME shard count — but for a structurally different
+        reason than before: not because they share one plan, but because
+        each independently sees an equally-splittable subtree. The
+        assertion that actually matters is the last one: neither scope's
+        remainder ever points at the OTHER's root, and the folder scope's
+        remainder is never the whole drive.
         """
         _runs, jobs, _store = self._install_env(monkeypatch, target_docs=100)
-        _install_graph(monkeypatch, self._multi_folder_handler())
+        _install_graph(monkeypatch, self._multi_folder_handler(folder_scope_root_item_id="01FOLDERID"))
         whole_drive = _drive_scope()
         folder = _drive_scope(
             source_scope_id="01FOLDERID",
@@ -8086,19 +9023,214 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
 
         assert report["mode"] == "sharded"
         by_scope: Dict[str, int] = {}
+        remainder_root_by_scope: Dict[str, Any] = {}
         for j in jobs.enqueued:
-            sid = j["payload_json"]["shard"]["scope_id"]
+            shard = j["payload_json"]["shard"]
+            sid = shard["scope_id"]
             assert sid in ("b!drive1", "01FOLDERID"), f"shard attributed to an unconfirmed scope {sid!r}"
             by_scope[sid] = by_scope.get(sid, 0) + 1
+            if shard["label"] == "remainder":
+                remainder_root_by_scope[sid] = shard["targets"][0]["root_item_id"]
 
-        # Before the fix the folder scope got ZERO shards (every one of
-        # its own targets' derived keys mismatched) — this is the
-        # assertion that actually catches the regression.
+        # Before the 2026-09-05 fix the folder scope got ZERO shards (every
+        # one of its own targets' derived keys mismatched) — this is the
+        # assertion that actually catches THAT regression.
         assert by_scope.get("01FOLDERID", 0) > 0
-        # The two scopes cover the identical physical drive, so they must
-        # get the SAME shard count — never merged, never lost, never
-        # doubled onto just one of the two.
+        # Both subtrees split the same way here (fixture, not a schema
+        # requirement) — never merged, never lost, never doubled onto just
+        # one of the two.
         assert by_scope["b!drive1"] == by_scope["01FOLDERID"]
+
+        # 2026-09-06 fix: the whole-drive scope's remainder covers the
+        # drive root; the folder scope's remainder covers ONLY its own
+        # folder — never the drive root, and never the OTHER scope's own
+        # root either.
+        assert remainder_root_by_scope["b!drive1"] is None
+        assert remainder_root_by_scope["01FOLDERID"] == "01FOLDERID"
+
+
+class TestStalePersistedPlanNeverReusedAcrossTheRemainderScopeFix(TestShardScopeAttribution):
+    """2026-09-06 finding — PR #2319 fixed HOW a plan is COMPUTED
+    (``shard_plan.plan_shards``/``compute_shard_plan``: a folder scope's
+    remainder now inherits its own ``root_item_id`` instead of the drive
+    root) but never touched HOW a plan is REUSED. ``_reusable_shard_plan``'s
+    only validity check is ``scope_set_hash`` — a plan a PRE-fix worker
+    already persisted for this exact connection (remainder
+    ``root_item_id=None`` for a folder scope) is served back VERBATIM on
+    every later trigger, with NO new Graph calls, for as long as the scope
+    set itself never changes. Observed live: a 388-folder-scope connection
+    sharing one drive, already planned once before the fix shipped, kept
+    enqueueing 388 whole-drive-root remainders AFTER the fixed code was
+    deployed, because the deploy never invalidated what was already on
+    disk — the compute path is correct in isolation (see
+    ``tests/test_sharepoint_shard_plan.py``), but the cache in front of it
+    was never told the old shape was no longer trustworthy."""
+
+    def test_a_plan_persisted_with_a_folder_scopes_remainder_at_the_drive_root_is_not_reused(
+        self, crawl_env, monkeypatch
+    ):
+        runs, jobs, store = self._install_env(monkeypatch, target_docs=100)
+        seen = _install_graph(monkeypatch, self._multi_folder_handler(folder_scope_root_item_id="01FOLDERID"))
+        scope = _drive_scope(source_scope_id="01FOLDERID", drive_id="b!drive1", display_path="Corp / Documents / HR")
+        connection = _connection([scope])
+
+        # Seed EXACTLY the shape a pre-2026-09-06 `plan_shards` persisted:
+        # this folder scope's own remainder scoped to the whole drive
+        # (`root_item_id=None`) — the production incident's own 388/388
+        # split, reproduced here for a single scope.
+        stale_shards = [
+            {
+                "scope_id": "01FOLDERID",
+                "label": "part 1/1",
+                "signal": "child_count",
+                "targets": [
+                    {
+                        "drive_id": "b!drive1",
+                        "root_item_id": "f0",
+                        "state_key": "b!drive1:f0",
+                        "path": "Folder0",
+                        "signal": "child_count",
+                    }
+                ],
+                "exclude_prefixes": [],
+                "expected": 300,
+            },
+            {
+                "scope_id": "01FOLDERID",
+                "label": "remainder",
+                "signal": "none",
+                "targets": [
+                    {
+                        "drive_id": "b!drive1",
+                        "root_item_id": None,
+                        "state_key": "b!drive1",
+                        "path": "",
+                        "signal": "none",
+                    }
+                ],
+                "exclude_prefixes": ["Folder0"],
+                "expected": 0,
+            },
+        ]
+        state = crawler.load_state(connection["id"])
+        state["shard_plan"] = {
+            "parent_run_id": "prior-run-before-the-fix",
+            "shards_total": len(stale_shards),
+            "planned_at": "2026-09-01T00:00:00+00:00",
+            "scope_set_hash": crawler._scope_set_hash([scope]),
+            "signal": "child_count",
+            "min_modified": None,
+            "shards": stale_shards,
+        }
+        crawler.save_state(connection["id"], state)
+
+        report = _run(connection, monkeypatch)
+
+        assert report["mode"] == "sharded"
+        # The stale plan must NOT be served verbatim — a fresh plan is
+        # computed, which means new Graph calls happen.
+        assert len(seen) > 0, "a stale pre-fix plan was reused verbatim instead of being recomputed"
+        remainder = next(
+            j["payload_json"]["shard"] for j in jobs.enqueued if j["payload_json"]["shard"]["label"] == "remainder"
+        )
+        assert remainder["targets"][0]["root_item_id"] == "01FOLDERID"
+
+    def test_an_unsplit_folder_plan_pinned_at_the_drive_root_is_not_reused_either(self, crawl_env, monkeypatch):
+        """The label is not the tell — the scope kind and the target are.
+
+        `plan_shards` answers a subtree it cannot split (total already under
+        `target_docs`, or a flat listing with no subfolders) with exactly ONE
+        shard labelled "whole drive", and before the remainder-scope fix that
+        shard carried the drive root for a folder scope too. So a connection
+        whose folder scopes were each small enough to stay unsplit persisted a
+        stale plan with NO shard labelled "remainder" in it at all, and a
+        staleness check keyed on that label waved it straight through —
+        reusing it crawled the entire drive for that scope, which is the
+        incident this class exists to stop, reached by the other door
+        (2026-09-10 review finding on #2321).
+        """
+        runs, jobs, store = self._install_env(monkeypatch, target_docs=100)
+        seen = _install_graph(monkeypatch, self._multi_folder_handler(folder_scope_root_item_id="01FOLDERID"))
+        scope = _drive_scope(source_scope_id="01FOLDERID", drive_id="b!drive1", display_path="Corp / Documents / HR")
+        connection = _connection([scope])
+
+        # Exactly what a pre-fix `plan_shards` persisted for an UNSPLIT folder
+        # scope: one shard, labelled "whole drive", at the drive root.
+        state = crawler.load_state(connection["id"])
+        state["shard_plan"] = {
+            "parent_run_id": "prior-run-before-the-fix",
+            "shards_total": 1,
+            "planned_at": "2026-09-01T00:00:00+00:00",
+            "scope_set_hash": crawler._scope_set_hash([scope]),
+            "signal": "none",
+            "min_modified": None,
+            "shards": [
+                {
+                    "scope_id": "01FOLDERID",
+                    "label": "whole drive",
+                    "signal": "none",
+                    "targets": [
+                        {
+                            "drive_id": "b!drive1",
+                            "root_item_id": None,
+                            "state_key": "b!drive1",
+                            "path": "",
+                            "signal": "none",
+                        }
+                    ],
+                    "exclude_prefixes": [],
+                    "expected": 0,
+                }
+            ],
+        }
+        crawler.save_state(connection["id"], state)
+
+        report = _run(connection, monkeypatch)
+
+        assert report["mode"] == "sharded"
+        assert len(seen) > 0, "an unsplit pre-fix plan was reused verbatim instead of being recomputed"
+        # The invariant is the drive ROOT, not one particular id: a freshly
+        # planned folder scope packs its SUBFOLDERS (f0, f1, …) and scopes only
+        # its remainder at the scope root. What must never reappear is the
+        # whole drive.
+        for job in jobs.enqueued:
+            for target in job["payload_json"]["shard"]["targets"]:
+                assert target["root_item_id"] is not None, (
+                    "a folder scope's shard must never be enqueued at the drive root"
+                )
+        remainder = next(
+            (j["payload_json"]["shard"] for j in jobs.enqueued if j["payload_json"]["shard"]["label"] == "remainder"),
+            None,
+        )
+        assert remainder is not None, "a re-planned folder scope carries its own remainder"
+        assert remainder["targets"][0]["root_item_id"] == "01FOLDERID"
+
+    def test_a_stale_whole_drive_remainder_for_a_genuine_whole_drive_scope_is_still_reused(
+        self, crawl_env, monkeypatch
+    ):
+        """No regression on the legitimate case: a WHOLE-DRIVE scope's own
+        persisted remainder correctly has ``root_item_id=None`` — that is
+        not staleness, and must still be reused (no new Graph calls)."""
+        runs, jobs, store = self._install_env(monkeypatch)
+        seen = _install_graph(monkeypatch, self._handler())
+
+        first = _run(_connection([_drive_scope()]), monkeypatch)
+        assert first["mode"] == "sharded"
+        graph_calls_after_first = len(seen)
+
+        # These planner tests never run the children themselves, so the first
+        # trigger's shard jobs stay "queued" in the fake repo. Finish them, as
+        # the real queue does between two runs. Written inline rather than
+        # through a helper: the drain guard that makes this load-bearing
+        # arrives on a sibling branch, and this test has to pass with and
+        # without it.
+        for job in jobs.enqueued:
+            job["status"] = "done"
+
+        second = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert second["mode"] == "sharded"
+        assert len(seen) == graph_calls_after_first, "a legitimate whole-drive remainder must still be reused"
 
 
 class TestShardPlanPreview(TestAutoParallelCrawlPlanner):
@@ -8240,7 +9372,9 @@ class TestShardStopBeforeClaim:
         runs = _install_runs_repo(monkeypatch)
         connection = _connection([_drive_scope()])
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
-        monkeypatch.setattr(crawler, "_stop_requested", lambda connection_id: "2026-09-03T00:00:00+00:00")
+        monkeypatch.setattr(
+            crawler, "_extraction_state", lambda connection_id: {"stop_requested_at": "2026-09-03T00:00:00+00:00"}
+        )
 
         def handler(request: httpx.Request) -> httpx.Response:
             raise AssertionError("must never reach Graph once a stop is already flagged")
@@ -8265,6 +9399,587 @@ class TestShardStopBeforeClaim:
         # The shard still counts as finished for the parent's own tally,
         # even though the job itself re-raises and fails.
         assert runs.shards["er_parent1"]["shards_done"] == 1
+
+
+class TestStopFlagSurvivesATrigger(TestAutoParallelCrawlPlanner):
+    """2026-09-06 production incident: an admin cancelled one run — which
+    sets the connection-wide ``stop_requested_at`` flag, the SAME one
+    ``POST …/extraction/stop`` writes — then immediately triggered a fresh
+    crawl on the same connection. The trigger auto-sharded into 989 shards;
+    every child read the still-set flag and exited immediately with
+    ``CrawlStopped: stop requested at … — stopping; the next run resumes``.
+    Result: 989/989 shards reported ``done``, 0 files walked, 0 failures —
+    looked green, did nothing. The flag had to be cleared by hand in
+    Postgres before a crawl would run again.
+
+    Root cause: the INLINE path (``_run_crawl_async``) cleared a stale stop
+    at its own start, but the auto-parallel planner's SHARDED path
+    (``_plan_or_run_inline``'s non-inline branch, ``_enqueue_shard_plan``)
+    never called that clear at all — so a site large enough to auto-shard
+    (exactly what happened here) never got the clear its own docstring
+    already claimed happened "once, per top-level trigger". Fixed by
+    ``_clear_stale_stop_for_trigger``, now called exactly once in
+    ``run_builtin_crawl`` BEFORE the inline-vs-sharded decision, so both
+    branches share the same call.
+
+    ``TestShardStopBeforeClaim`` (above) already covers the OTHER half of
+    this incident's design: the connection-wide flag reaching a shard child
+    is load-bearing (a shard child has no run-scoped stop signal of its
+    own) and must keep working exactly as before — this fix only changes
+    WHEN the flag is cleared, never how a crawl reads it.
+    """
+
+    def test_a_stale_flag_from_a_previous_cancelled_run_does_not_kill_a_fresh_sharded_trigger(
+        self, crawl_env, monkeypatch
+    ):
+        runs, jobs, store = self._install_env(monkeypatch)
+        _install_graph(monkeypatch, self._handler())
+
+        connection = _connection([_drive_scope()])
+        # Left over from a PREVIOUS run's cancel — long since finished,
+        # unrelated to the fresh trigger below.
+        connection["config"]["extraction"] = {"stop_requested_at": "2020-01-01T00:00:00+00:00"}
+        jobs.jobs_by_id["job-trigger-1"] = {
+            "id": "job-trigger-1",
+            "created_at": datetime(2026, 9, 6, 18, 0, 0, tzinfo=timezone.utc),
+        }
+
+        report = _run(connection, monkeypatch, job_id="job-trigger-1")
+
+        assert report["mode"] == "sharded"
+        assert report["shards_total"] >= 1
+        # Every planned shard actually got enqueued — the stale flag did
+        # not short-circuit planning, exactly the 989/0/0 failure mode.
+        assert len(jobs.enqueued) == report["shards_total"]
+        assert "stop_requested_at" not in connection["config"]["extraction"]
+
+    def test_a_stop_requested_after_the_trigger_still_wins_even_though_a_plan_is_in_flight(
+        self, crawl_env, monkeypatch
+    ):
+        """The race: the operator's Stop click landed WHILE this trigger's
+        own job was already queued and planning was under way, so the flag
+        names THAT job (issue #2333 finding (3) — identity, not a clock) —
+        the run this trigger is starting must still see that stop, not have
+        it wiped as though it were stale leftover from something else."""
+        runs, jobs, store = self._install_env(monkeypatch)
+        _install_graph(monkeypatch, self._handler())
+
+        connection = _connection([_drive_scope()])
+        # Aimed at THIS trigger's own job — an admin's Stop click landing
+        # while it was queued, or while its planner was still enumerating.
+        connection["config"]["extraction"] = {
+            "stop_requested_at": "2026-09-06T18:00:00+00:00",
+            "stop_job_id": "job-trigger-2",
+        }
+
+        # Honored by the PLANNER now (issue #2333 gave it a checkpoint of
+        # its own), instead of enqueueing a whole plan whose children would
+        # each read the flag and exit — the "989 shards done, 0 files"
+        # shape. The flag is untouched either way.
+        with pytest.raises(crawler.CrawlStopped):
+            _run(connection, monkeypatch, job_id="job-trigger-2")
+
+        assert connection["config"]["extraction"]["stop_requested_at"] == "2026-09-06T18:00:00+00:00"
+        assert jobs.enqueued == []
+
+    def test_a_retrigger_never_un_cancels_a_previous_runs_still_live_shard_children(self, crawl_env, monkeypatch):
+        """2026-09-07 review findings: cancel force-closes the PARENT
+        ``extraction_runs`` row immediately, without waiting for shard
+        children to notice the stop flag on their own. An immediate
+        retrigger clearing the connection-wide flag out from under those
+        STILL-LIVE children would silently un-cancel work the operator
+        explicitly stopped — and merely preserving the flag while letting
+        THIS trigger's own plan get built anyway was tried first and found
+        insufficient too: its children would collide (same idempotency-key
+        namespace) with the OLD parent's still-live ones and strand the
+        NEW parent forever. So the whole trigger is refused outright —
+        `run_builtin_crawl` never reaches `_plan_or_run_inline` at all —
+        and the flag survives untouched, exactly as before."""
+        runs, jobs, store = self._install_env(monkeypatch)
+        _install_graph(monkeypatch, self._handler())
+
+        connection = _connection([_drive_scope()])
+        connection["config"]["extraction"] = {"stop_requested_at": "2020-01-01T00:00:00+00:00"}
+        # A child from the run that was just cancelled — still queued,
+        # depending entirely on the connection-wide flag to know to stop.
+        jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": "conn1", "shard_index": 1},
+            idempotency_key="corpus-extraction-shard:conn1:1",
+        )
+        jobs.jobs_by_id["job-trigger-3"] = {
+            "id": "job-trigger-3",
+            "created_at": datetime(2026, 9, 6, 18, 0, 0, tzinfo=timezone.utc),
+        }
+
+        with pytest.raises(crawler._PreviousRunStillDraining):
+            _run(connection, monkeypatch, job_id="job-trigger-3")
+
+        assert connection["config"]["extraction"]["stop_requested_at"] == "2020-01-01T00:00:00+00:00"
+        assert jobs.enqueued == [jobs.enqueued[0]]  # no NEW shard plan was ever created
+
+
+class TestInlineZombieStopsWalkingWhenSuperseded:
+    """Issue #2333 finding (2), end to end through a real inline crawl: an
+    inline (non-sharded) crawl has no `corpus-extraction-shard` jobs for
+    `_shard_children_still_live` to find even in principle, so nothing
+    refuses a retrigger issued right after a cancel. Before this fix the
+    cancelled handler kept walking files and writing
+    `sharepoint_crawl_items`/state indefinitely, un-cancelled by the very
+    flag meant to stop it, alongside the brand-new handler.
+    """
+
+    def test_a_cancel_plus_retrigger_stops_the_zombie_at_its_next_item_checkpoint(self, crawl_env, monkeypatch):
+        _at_concurrency(monkeypatch, 1)
+        connection = _connection([_drive_scope()])
+        monkeypatch.setattr(
+            "src.repositories.source_connections_repo",
+            lambda: FakeSourceConnectionsRepo(connection),
+        )
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: FakeJobsRepo())
+        items = _many_items(30)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                landed = len(FakeIngestor.instances[-1].ingested) if FakeIngestor.instances else 0
+                if landed == 3:
+                    # The admin cancels THIS run (force-closing its job row
+                    # and its `extraction_runs` row happens elsewhere; what
+                    # reaches the crawl is the cooperative flag) ...
+                    crawler.request_stop("conn1", job_id="job-zombie")
+                    # ... and immediately retriggers. The retrigger clears
+                    # the flag — correctly, it was aimed at the cancelled
+                    # job — and claims the connection for itself. From here
+                    # the running handler is a zombie with no flag left to
+                    # read.
+                    crawler._clear_stale_stop_for_trigger("conn1", "job-fresh")
+                    assert "stop_requested_at" not in connection["config"]["extraction"]
+                    crawler.claim_run_generation("conn1")
+                return _content_response()
+            return httpx.Response(200, json={"value": items, "@odata.deltaLink": f"{DRIVE_DELTA}?t=done"})
+
+        _install_graph(monkeypatch, handler)
+
+        with pytest.raises(crawler.CrawlSuperseded):
+            _run(connection, monkeypatch, job_id="job-zombie")
+
+        state = _state(crawl_env)
+        # It stopped at the item cadence instead of walking all 30 files.
+        assert len(state["ctags"]) == crawler._STOP_CHECK_EVERY_ITEMS
+        assert state["last_run"]["interrupted_reason"] == "stopped"
+        assert not state.get("delta_links"), "the page never finished, so its deltaLink must not be persisted"
+
+
+class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
+    """Issue #2333 finding (1): a cancelled run's shard PLANNER can still be
+    mid-computation (Graph enumeration runs for minutes on a large site)
+    when a new trigger starts. If the cancel landed BEFORE the planner
+    enqueued anything, `_shard_children_still_live` finds nothing, the
+    trigger is allowed, and a SECOND planner starts for the same
+    connection — after which the two plans' children share one
+    deterministic idempotency-key namespace and the loser silently dedups
+    onto the winner's job row, attached to the WRONG parent run.
+    """
+
+    @staticmethod
+    def _shard_defs(n: int = 2) -> list[dict[str, Any]]:
+        return [
+            {
+                "scope_id": "b!drive1",
+                "label": f"shard{i}",
+                "signal": "none",
+                "targets": [
+                    {"drive_id": "b!drive1", "root_item_id": f"folder{i}", "state_key": f"b!drive1:folder{i}"}
+                ],
+                "exclude_prefixes": [],
+                "expected": 1,
+            }
+            for i in range(1, n + 1)
+        ]
+
+    @staticmethod
+    def _plan_shards(n: int = 2) -> list[dict[str, Any]]:
+        """``compute_shard_plan``'s own per-drive ``shards`` shape — what a
+        plan STUB hands back, as opposed to :meth:`_shard_defs` (the
+        attributed shape ``_enqueue_shard_plan`` consumes)."""
+        return [
+            {
+                "index": i,
+                "label": f"shard{i}",
+                "signal": "search",
+                "targets": [
+                    {
+                        "drive_id": "b!drive1",
+                        "root_item_id": f"folder{i}",
+                        "state_key": f"b!drive1:folder{i}",
+                        "path": f"folder{i}",
+                    }
+                ],
+                "expected": 5,
+            }
+            for i in range(1, n + 1)
+        ]
+
+    def test_a_superseded_planner_neither_persists_its_plan_nor_enqueues_children(self, crawl_env, monkeypatch):
+        """The zombie planner resumes after a fresh trigger has claimed the
+        connection. It must refuse BEFORE its first side effect — the
+        persisted `shard_plan` (which would clobber the new run's plan) and
+        the K child enqueues."""
+        _runs, jobs, store = self._install_env(monkeypatch)
+        connection = {"id": "conn1", "config": {}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        zombie_generation = crawler.claim_run_generation("conn1")
+        store.put("crawl", "conn1", {"shard_plan": {"parent_run_id": "er_fresh", "shards": ["the fresh plan"]}})
+        crawler.claim_run_generation("conn1")  # a fresh trigger takes the connection
+
+        with pytest.raises(crawler.CrawlSuperseded):
+            crawler._enqueue_shard_plan(
+                "conn1",
+                self._shard_defs(),
+                {"connection_id": "conn1"},
+                run_generation=zombie_generation,
+            )
+
+        assert jobs.enqueued == []
+        assert store.get("crawl", "conn1")["shard_plan"]["shards"] == ["the fresh plan"]
+
+    def test_a_superseded_planner_closes_the_run_row_it_had_already_opened(self, crawl_env, monkeypatch):
+        """`_plan_or_run_inline` opens the parent row with
+        ``phase="planning"`` BEFORE the planner runs (finding #65 item 3),
+        so a supersede on the way out must close it — otherwise the stale-
+        run sweep is left to notice a `running` row nobody owns."""
+        runs, jobs, _store = self._install_env(monkeypatch)
+        connection = {"id": "conn1", "config": {}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        zombie_generation = crawler.claim_run_generation("conn1")
+        recorder = crawler._RunRecorder("conn1", job_id="job-zombie")
+        recorder.start(phase="planning")
+        crawler.claim_run_generation("conn1")  # a fresh trigger takes the connection
+
+        with pytest.raises(crawler.CrawlSuperseded):
+            crawler._enqueue_shard_plan(
+                "conn1",
+                self._shard_defs(),
+                {"connection_id": "conn1"},
+                recorder=recorder,
+                run_generation=zombie_generation,
+            )
+
+        assert jobs.enqueued == []
+        final = runs.finished[-1]
+        assert final["status"] == "interrupted"
+        assert final["report"]["interrupted_reason"] == "stopped"
+
+    def test_a_shard_childs_idempotency_key_is_scoped_to_its_generation(self, crawl_env, monkeypatch):
+        """Even when a zombie planner loses the check-and-enqueue race, its
+        children cannot ALIAS the fresh run's: the key namespaces are
+        disjoint by construction, so `enqueue`'s own dedup can never land
+        one plan's Nth child on the other plan's job row."""
+        _runs, jobs, store = self._install_env(monkeypatch)
+        connection = {"id": "conn1", "config": {}}
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+
+        crawler._enqueue_shard_plan("conn1", self._shard_defs(), {"connection_id": "conn1"}, run_generation=7)
+        crawler._enqueue_shard_plan("conn1", self._shard_defs(), {"connection_id": "conn1"}, run_generation=8)
+
+        keys = [j["idempotency_key"] for j in jobs.enqueued]
+        assert keys == [
+            "corpus-extraction-shard:conn1:7:1",
+            "corpus-extraction-shard:conn1:7:2",
+            "corpus-extraction-shard:conn1:8:1",
+            "corpus-extraction-shard:conn1:8:2",
+        ]
+        # `_shard_children_still_live`'s prefix scan still finds them all —
+        # the generation is INSIDE the per-connection prefix.
+        assert len(jobs.list_by_idempotency_prefix("corpus-extraction-shard:conn1:")) == 4
+        # Each child carries the generation it was planned under, so it can
+        # check it before doing anything.
+        assert [j["payload_json"]["run_generation"] for j in jobs.enqueued] == [7, 7, 8, 8]
+
+    def test_a_child_from_a_superseded_generation_never_reaches_graph(self, crawl_env, monkeypatch):
+        """The consumer-side half: a child enqueued by a zombie planner (or
+        left queued by a cancelled run) does NOTHING once its generation is
+        stale — no Graph call, no state write, no run row."""
+        runs, _jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        stale = crawler.claim_run_generation("conn1")
+        crawler.claim_run_generation("conn1")
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise AssertionError("a superseded shard child must never reach Graph")
+
+        _install_graph(monkeypatch, handler)
+
+        report = crawler.run_shard_crawl(
+            {
+                "connection_id": "conn1",
+                "parent_run_id": "er_parent1",
+                "shard_index": 1,
+                "run_generation": stale,
+                "shard": self._shard_defs(1)[0],
+            }
+        )
+
+        assert report["mode"] == "superseded"
+        assert runs.started == []
+        assert store.get("crawl:b!drive1:folder1", "conn1") is None
+        # The old parent's tally still advances, so a force-closed parent is
+        # never left waiting on a child that will never run.
+        assert runs.shards["er_parent1"]["shards_done"] == 1
+
+    def test_a_child_on_the_current_generation_still_crawls(self, crawl_env, monkeypatch):
+        """The guard must not turn every child into a no-op."""
+        _runs, _jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        generation = crawler.claim_run_generation("conn1")
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            return httpx.Response(
+                200,
+                json={"value": [_file_item("item1")], "@odata.deltaLink": f"{DRIVE_DELTA}?t=done"},
+            )
+
+        _install_graph(monkeypatch, handler)
+
+        report = crawler.run_shard_crawl(
+            {
+                "connection_id": "conn1",
+                "parent_run_id": "er_parent1",
+                "shard_index": 1,
+                "run_generation": generation,
+                "shard": self._shard_defs(1)[0],
+            }
+        )
+
+        assert report.get("mode") != "superseded"
+        assert store.get("crawl:b!drive1:folder1", "conn1") is not None
+
+    def test_a_planner_superseded_mid_enumeration_aborts_and_never_falls_back_to_inline(
+        self, crawl_env, monkeypatch
+    ):
+        """The minutes-long window the finding is about. The planner's own
+        progress checkpoint is where a superseded planner notices — and the
+        abort must NOT be swallowed by the `except (CrawlError, ...)`
+        inline-fallback handler wrapped around `compute_shard_plan`, or a
+        zombie would answer being superseded by running a WHOLE INLINE
+        CRAWL of the connection."""
+        _runs, jobs, _store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+
+        async def _plan_that_gets_superseded_halfway(*_args, **kwargs):
+            # A fresh trigger claims the connection while this planner is
+            # still enumerating; the next progress checkpoint sees it.
+            crawler.claim_run_generation("conn1")
+            kwargs["on_progress"](5, 10)
+            raise AssertionError("planning must abort at the checkpoint above")
+
+        monkeypatch.setattr(crawler, "compute_shard_plan", _plan_that_gets_superseded_halfway)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                raise AssertionError("a superseded planner must never fall back to an inline crawl")
+            return httpx.Response(200, json={"value": [], "@odata.deltaLink": f"{DRIVE_DELTA}?t=done"})
+
+        _install_graph(monkeypatch, handler)
+
+        with pytest.raises(crawler.CrawlSuperseded):
+            _run(connection, monkeypatch, job_id="job-trigger-9")
+
+        assert jobs.enqueued == []
+
+    def test_a_trigger_whose_own_claim_failed_never_reclaims_the_connection_after_planning(
+        self, crawl_env, monkeypatch
+    ):
+        """2026-09-08 review finding: ``None`` used to mean TWO incompatible
+        things. From ``run_builtin_crawl`` it meant "the claim FAILED, so
+        this run has no generation and degrades to the stop flag alone"; to
+        ``_enqueue_shard_plan`` it meant "I am a named-shard re-run that has
+        not claimed yet", so it claimed one itself — AFTER planning.
+
+        The interleaving that inverts the whole mechanism: trigger A's claim
+        fails, so it plans unprotected; trigger B then claims and starts
+        working; A finishes planning and — by claiming at the tail — becomes
+        the NEWEST owner, superseding the run that legitimately owned the
+        connection. A must stay unclaimed for its whole run instead.
+        """
+        _runs, jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        repo = FakeSourceConnectionsRepo(connection)
+        real_claim = repo.claim_run_generation
+        claims: List[str] = []
+
+        def _claim_that_fails_the_first_time(connection_id: str):
+            claims.append(connection_id)
+            if len(claims) == 1:
+                # The trigger's OWN claim — a transient storage hiccup, the
+                # case `claim_run_generation` deliberately degrades on
+                # rather than refusing to crawl at all.
+                raise RuntimeError("transient storage failure")
+            return real_claim(connection_id)
+
+        repo.claim_run_generation = _claim_that_fails_the_first_time  # type: ignore[method-assign]
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
+
+        competing: List[int] = []
+
+        async def _plan_while_a_competing_trigger_claims(*_args, **_kwargs):
+            # Mid-enumeration: a second trigger claims the connection and
+            # its own run starts. The planner below has no generation to be
+            # superseded on, which is exactly the degraded state under test.
+            competing.append(crawler.claim_run_generation("conn1"))
+            return {
+                "signal": "search",
+                "drives": [{"drive_id": "b!drive1", "shards": self._plan_shards()}],
+            }
+
+        monkeypatch.setattr(crawler, "compute_shard_plan", _plan_while_a_competing_trigger_claims)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/content"):
+                return _content_response()
+            return httpx.Response(
+                200,
+                json={"value": [_file_item("item1")], "@odata.deltaLink": f"{DRIVE_DELTA}?t=done"},
+            )
+
+        _install_graph(monkeypatch, handler)
+
+        report = crawler.run_builtin_crawl({"connection_id": "conn1", "job_id": "job-unclaimed"})
+
+        # The degraded run still crawls (that is the deliberate fallback) ...
+        assert report["mode"] == "sharded"
+        # ... but it never took ownership on the way out: the competing
+        # trigger is STILL the current generation.
+        assert competing == [1]
+        assert crawler._run_generation("conn1") == 1
+        # Its children stay unclaimed too — protection is off for this whole
+        # run, in their own key namespace, rather than borrowed from a
+        # generation the planner claimed at the tail.
+        assert [j["payload_json"]["run_generation"] for j in jobs.enqueued] == [None, None]
+        assert [j["idempotency_key"] for j in jobs.enqueued] == [
+            "corpus-extraction-shard:conn1:0:1",
+            "corpus-extraction-shard:conn1:0:2",
+        ]
+
+        # The consequence that matters: the run that legitimately owns the
+        # connection is untouched — its own shard child still crawls
+        # instead of being refused as superseded by the zombie planner.
+        child = crawler.run_shard_crawl(
+            {
+                "connection_id": "conn1",
+                "parent_run_id": "er_parent_b",
+                "shard_index": 1,
+                "run_generation": 1,
+                "shard": self._shard_defs(1)[0],
+            }
+        )
+        assert child.get("mode") != "superseded"
+        assert store.get("crawl:b!drive1:folder1", "conn1") is not None
+
+    def test_an_all_superseded_parent_is_closed_without_finalizing_the_connections_crawl_state(
+        self, crawl_env, monkeypatch
+    ):
+        """2026-09-08 review finding: the superseded branch advances the
+        parent's ``shards_done`` (so a stale parent cannot hang) but writes
+        no child run row, so an ALL-superseded parent reached its tally
+        with zero children — and the normal site finalizer then aggregated
+        nothing, wrote that empty report over the CURRENT generation's
+        connection-level ``last_run``, cleared its legacy cTag seed and
+        chained a facts pass, on behalf of a run that no longer owns the
+        connection.
+
+        A stale parent must be closed WITHOUT normal finalization: no
+        connection-level write, no facts pass — and still not left
+        ``running``, which is why the tally advances at all.
+        """
+        runs, _jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        stale = crawler.claim_run_generation("conn1")
+        crawler.claim_run_generation("conn1")  # the run that now owns the connection
+
+        # Connection-level state as the CURRENT generation left it.
+        store.put("crawl", "conn1", {"last_run": {"marker": "the live run's report"}, "delta_links": {}})
+        store.items[("crawl", "conn1")] = {"ctags": {"item1": "ct1"}, "failed_items": {}, "empty_items": {}}
+        # One shard left over from the stale plan — this child completes the
+        # stale parent's tally all by itself.
+        runs.shards["er_parent1"] = {"shards_done": 0, "shards_total": 1}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            raise AssertionError("a superseded shard child must never reach Graph")
+
+        _install_graph(monkeypatch, handler)
+        facts_passes: List[str] = []
+        monkeypatch.setattr(
+            crawler,
+            "maybe_run_facts_extraction",
+            lambda connection, **_kw: facts_passes.append(str(connection.get("id"))),
+        )
+
+        report = crawler.run_shard_crawl(
+            {
+                "connection_id": "conn1",
+                "parent_run_id": "er_parent1",
+                "shard_index": 1,
+                "run_generation": stale,
+                "shard": self._shard_defs(1)[0],
+            }
+        )
+
+        assert report["mode"] == "superseded"
+        # The harm, first: the current generation's connection-level state
+        # survives intact and no facts pass ran for the stale run.
+        assert store.get("crawl", "conn1")["last_run"] == {"marker": "the live run's report"}
+        assert store.items[("crawl", "conn1")]["ctags"] == {"item1": "ct1"}
+        assert facts_passes == []
+        # The tally still advances — the reason this branch touches the
+        # parent at all is that a parent NOT force-closed by the cancel
+        # would otherwise wait forever on a child that never reports.
+        assert runs.shards["er_parent1"]["shards_done"] == 1
+        # ... and the parent is closed honestly, neither left `running` nor
+        # finalized as a completed site run.
+        final = runs.finished[-1]
+        assert final["run_id"] == "er_parent1"
+        assert final["status"] == "interrupted"
+        assert final["report"]["interrupted_reason"] == "stopped"
+
+    def test_a_child_whose_generation_went_stale_mid_crawl_also_never_finalizes_its_parent(
+        self, crawl_env, monkeypatch
+    ):
+        """The same hole one call site over: a child that started on the
+        current generation, did real work, and only THEN got superseded
+        reaches the identical finalize decision on its way out. The guard
+        lives where that decision is made, so this path is covered by
+        construction rather than by a second copy of it."""
+        runs, _jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        stale = crawler.claim_run_generation("conn1")
+        crawler.claim_run_generation("conn1")
+
+        store.put("crawl", "conn1", {"last_run": {"marker": "the live run's report"}, "delta_links": {}})
+        runs.shards["er_parent1"] = {"shards_done": 0, "shards_total": 1}
+        facts_passes: List[str] = []
+        monkeypatch.setattr(
+            crawler,
+            "maybe_run_facts_extraction",
+            lambda connection, **_kw: facts_passes.append(str(connection.get("id"))),
+        )
+
+        crawler._finish_shard_and_maybe_finalize(connection, "er_parent1", run_generation=stale)
+
+        assert store.get("crawl", "conn1")["last_run"] == {"marker": "the live run's report"}
+        assert facts_passes == []
+        final = runs.finished[-1]
+        assert final["run_id"] == "er_parent1"
+        assert final["status"] == "interrupted"
 
 
 class TestFinalizeRaceAndAggregation:

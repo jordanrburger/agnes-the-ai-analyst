@@ -26,6 +26,11 @@ on:
     # this filter GitHub fires no workflow at all for them and the PR shows
     # a green rollup that asserted nothing.
     branches: [main, integration]
+  # Inert until a merge queue is enabled on `main` (a ruleset rule). Once it
+  # is, the queue builds the merged result once and needs this event to run
+  # the required checks on it — the automated form of the hand-driven merge
+  # train, and what makes `main`'s `strict` up-to-date rule redundant (#2295).
+  merge_group:
   schedule:
     - cron: "0 3 * * *"  # Nightly at 03:00 UTC — runs docker-e2e
   workflow_dispatch:
@@ -55,29 +60,36 @@ concurrency:
 
 jobs:
   test-shard:
+    # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
+    # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
+    # hold the required `test` check for GitHub's 6 h default. Fail fast, re-run.
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         group: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv pip install --system ".[dev,server,extraction]"
+        run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run tests (shard ${{ matrix.group }}/8)
         # pytest-split shards the suite across 8 parallel jobs, balanced by
-        # the committed `.test_durations` file; `-n auto` parallelises
+        # the committed `.test_durations` file; `-n logical` (one worker per
+        # logical CPU — xdist's `auto` counts PHYSICAL cores when psutil is
+        # installed, which gave every shard a SINGLE worker on these runners
+        # until 2026-09-07, `created: 1/1 worker` in every log) parallelises
         # within each shard across the runner's cores. tests/db_pg/ is
         # excluded here and runs in the dedicated test-pg job below so that
         # the pgserver session fixture doesn't inflate shard 1's wall-clock.
@@ -91,54 +103,80 @@ jobs:
         # including the entire failure-semantics surface of the jira connector.
         # Their measured `.test_durations` entries are committed alongside, so
         # they shard like any other test.
-        run: pytest tests/ connectors/ --ignore=tests/db_pg -v --tb=short -n auto --splits 8 --group ${{ matrix.group }}
+        run: |
+          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
+          pytest tests/ connectors/ --ignore=tests/db_pg -v --tb=short -n logical --splits 8 --group ${{ matrix.group }}
         env:
           TESTING: "1"
 
   test-pg:
-    # Runs tests/db_pg/ split across 4 parallel jobs. Keeping these separate
+    # Runs tests/db_pg/ split across 8 parallel jobs. Keeping these separate
     # from the main split shards avoids the pgserver session-fixture startup
     # overhead (~60 s per worker) from landing in shard 1 and skewing the main
     # shards. pytest-split balances the groups by `.test_durations`; tests
     # without timing data receive the mean duration.
     #
-    # 2 -> 4 groups because this job, not the 8 main shards, is the critical
-    # path: measured over four consecutive `integration` runs the shards came
-    # in at 11-17 min while both test-pg jobs sat at 26-34 min, so every CI
-    # cycle in the repo waited on test-pg regardless of how fast the rest was.
-    # The split is nearly free to widen — a job's step timings show 26.3 of its
-    # 27 min is the pytest run itself (checkout/setup-python/uv are cached to
-    # ~0.1 min), and the committed durations cut 4 ways at 11.2 min each.
+    # The width follows one rule: this job must not be the critical path of a
+    # CI run. It has been widened twice on that evidence (2 -> 4: two test-pg
+    # jobs at 26-34 min against main shards at 11-17; 4 -> 8 in #2295: four
+    # jobs at 22-27 min against main shards at 16-20, i.e. 5-7 min of every
+    # run spent waiting on this job alone). Widening is nearly free — a job's
+    # step timings show all but ~0.1 min is the pytest run itself
+    # (checkout/setup-python/uv are cached) — and the committed durations hold
+    # 57 min of db_pg test time against 102 min for the rest, so 8 ways puts
+    # both jobs at roughly 7-13 min of tests with the main shards as the
+    # (shorter) long pole. If test-pg is the slowest job again, widen it again.
+    # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
+    # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
+    # hold the required `test` check for GitHub's 6 h default. Fail fast, re-run.
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        group: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv pip install --system ".[dev,server,extraction]"
+        run: scripts/ci/install-from-lock.sh dev server extraction
 
-      - name: Run Postgres contract tests (shard ${{ matrix.group }}/4)
-        run: pytest tests/db_pg/ -v --tb=short -n auto --splits 4 --group ${{ matrix.group }}
+      - name: Run Postgres contract tests (shard ${{ matrix.group }}/8)
+        run: |
+          echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
+          pytest tests/db_pg/ -v --tb=short -n logical --splits 8 --group ${{ matrix.group }}
         env:
           TESTING: "1"
 
   # Single required status check. Branch protection requires `test`, but the
-  # matrices above publish `test-shard (1..8)` and `test-pg (1..4)` — this job
+  # matrices above publish `test-shard (1..8)` and `test-pg (1..8)` — this job
   # aggregates them into one `test` result so no branch-protection change is needed.
+  lock-check:
+    # `uv.lock` is what the image and every job above install from
+    # (scripts/ci/install-from-lock.sh), so a pyproject.toml edit that was not
+    # re-locked would ship a dependency set nobody tested — and the lock had
+    # quietly fallen six releases behind before this gate existed. Blocking:
+    # the `test` rollup below needs it. Fix is `uv lock` + commit the result.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+
+      - name: uv.lock matches pyproject.toml
+        run: uv lock --check
+
   test:
-    needs: [test-shard, test-pg]
+    needs: [test-shard, test-pg, lock-check]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -152,7 +190,11 @@ jobs:
             echo "::error::test-pg result was '${{ needs.test-pg.result }}' — Postgres contract tests failed"
             exit 1
           fi
-          echo "All 8 test shards and both Postgres contract shards passed."
+          if [ "${{ needs.lock-check.result }}" != "success" ]; then
+            echo "::error::lock-check result was '${{ needs.lock-check.result }}' — uv.lock is behind pyproject.toml; run 'uv lock' and commit it"
+            exit 1
+          fi
+          echo "All 8 test shards, all 8 Postgres contract shards and the uv.lock check passed."
 
   lint:
     # Advisory only (continue-on-error) — ruff + mypy surface issues but
@@ -166,9 +208,9 @@ jobs:
     # already-required `test` check. Tighten that list, not this step.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
 
@@ -197,14 +239,14 @@ jobs:
     # cap), and the break only surfaces on the next analyst's first install.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
 
@@ -232,7 +274,17 @@ jobs:
                   pass
           maj, minor = (int(x) for x in urllib3.__version__.split(".")[:2])
           assert (maj, minor) >= (2, 7), f"urllib3 too old: {urllib3.__version__}"
-          print(f"OK: kbcstorage/claude-agent-sdk/fastapi absent, urllib3 {urllib3.__version__}")
+          # `agnes admin connection add/specs` validate a connection config
+          # against `src.connection_specs`, the same spec the admin API runs.
+          # That is a server module reached from a CLI-only install, so pin
+          # that it is actually in the wheel and imports with no server
+          # extra present (Devin Review on #2438's PR) — otherwise the
+          # failure surfaces as a traceback on an analyst's machine.
+          from src.connection_specs import connection_source_types, connection_spec
+          assert "snowflake" in connection_source_types()
+          assert connection_spec("snowflake").required
+          print(f"OK: kbcstorage/claude-agent-sdk/fastapi absent, urllib3 {urllib3.__version__}, "
+                f"connection specs importable ({len(connection_source_types())} types)")
           PY
 
       - name: Smoke install in fresh python:3.13-slim
@@ -250,6 +302,10 @@ jobs:
               agnes --version
               agnes --help > /dev/null
               agnes catalog --help > /dev/null
+              # Runs the spec registry for real, not just --help: `specs` is
+              # a purely local command, so a clean install must answer it
+              # with no server reachable.
+              agnes admin connection specs --json > /dev/null
               # Run the assertion in the same venv uv tool created
               "$HOME/.local/share/uv/tools/agnes-the-ai-analyst/bin/python" /smoke.py
             '
@@ -257,7 +313,7 @@ jobs:
   docker-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build Docker image
         run: docker build -t data-analyst:test .
@@ -277,14 +333,14 @@ jobs:
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       contains(github.event.pull_request.labels.*.name, 'rich-extras')
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
 
@@ -296,7 +352,7 @@ jobs:
           df -h /
 
       - name: Install dependencies with the heavy extras
-        run: uv pip install --system ".[dev,server,docling,embeddings]"
+        run: scripts/ci/install-from-lock.sh dev server docling embeddings
 
       - name: Assert the extras are actually active
         # The gated tests SKIP when an extra is missing, so a failed install
@@ -321,19 +377,19 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: docker-build
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv pip install --system ".[dev,server]"
+        run: scripts/ci/install-from-lock.sh dev server
 
       - name: Start services
         run: |

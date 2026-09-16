@@ -309,10 +309,11 @@ def load_instance_config(*, strict: bool = False) -> dict:
     # the static base through ``_resolve_env_refs`` already, but raw
     # ``yaml.safe_load`` here would leave overlay strings like
     # ``${ANTHROPIC_API_KEY}`` as literal placeholders. /api/admin/configure
-    # writes exactly that string into the seeded ai: block (#176), so we
-    # mirror the resolver here before the deep-merge — without it, the
-    # LLM factory receives the literal placeholder and rejects it as an
-    # invalid api key (#179 review fix).
+    # writes exactly that string into the seeded ai: block (#176), so the
+    # overlay is resolved before the deep-merge too (#179 review fix) — but
+    # through ``resolve_overlay_env_refs``, which resolves a reference only in
+    # a credential field and only for an allowlisted env var, because this
+    # file is written through the admin API (see ``app.config_env_refs``).
     #
     # `overlay_degraded` tracks whether THIS read/parse attempt failed for
     # any reason short of the fail-closed OSError-unreadable case below
@@ -431,9 +432,9 @@ def load_instance_config(*, strict: bool = False) -> dict:
             overlay_degraded = True
         try:
             overlay = yaml.safe_load(raw or "") or {}
-            from config.loader import _resolve_env_refs
+            from app.config_env_refs import resolve_overlay_env_refs
 
-            overlay = _resolve_env_refs(overlay)
+            overlay = resolve_overlay_env_refs(overlay)
             base = _deep_merge(base, overlay)
             logger.info("Merged overlay from %s", overlay_path)
         except Exception:
@@ -1001,6 +1002,41 @@ def get_store_moderation_enabled() -> bool:
     return feature_enabled(
         "features", "store_moderation_enabled", env_var="AGNES_STORE_MODERATION_ENABLED", default=False
     )
+
+
+def get_onboarding_enabled() -> bool:
+    """Whether the unattended ANALYST onboarding layer is exposed: the four
+    guided coach-mark tours (the welcome walkthrough on ``/chat``, the
+    ``/agents`` and Connect cards, the skill-builder mark) and the analyst
+    checklist card in the rail foot, with its popover, its replay control and
+    the profile menu's "Start over onboarding" entry.
+
+    **On by default** — a kill switch for a surface every instance already
+    has, so an upgrade changes nothing and only an explicit ``false``
+    disables. The ADMIN setup chain is a different rail card and is not
+    affected: an operator silencing the analyst walkthrough keeps their own
+    instance-setup progress.
+
+    Gates UI only. ``/api/chat/journey`` keeps serving and keeps recording
+    steps, so turning this back on resumes every user exactly where they were
+    rather than restarting them. Also outside the switch, deliberately: the
+    chat's own greeting and the empty-Stack question that recommends data
+    packages, which answer a user's question rather than narrating over it.
+
+    Resolution: ``AGNES_ONBOARDING_ENABLED`` env > ``features.onboarding_enabled``
+    in instance.yaml (static base + ``/admin/server-config`` overlay) > ``True``
+    — delegated to the ``onboarding`` entry in :data:`app.switches.SWITCHES`,
+    so the default and the env-var name are declared once there instead of
+    restated here.
+
+    THE canonical read. `app/web/router.py`'s `onboarding_enabled` Jinja
+    global and `/api/admin/config-surface` both come through this function, so
+    the operator-facing inventory and the pages cannot disagree about whether
+    onboarding is on.
+    """
+    from app.switches import switch_value
+
+    return bool(switch_value("onboarding"))
 
 
 def get_agent_profiles_enabled() -> bool:
@@ -1677,6 +1713,18 @@ _DATA_APPS_ENV_DEFAULTS = {
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — deploy-time exposure
     # scan mode (#1946): `warn` (default) / `block` / `off`.
     "deploy_checks": "warn",
+    # App-owned tables (data-apps write-back path, task C) — flat caps, plain
+    # ints, mirrored in `app/api/data_apps.py::_CONFIG_DEFAULTS` and
+    # `src.data_apps.tables_service.TableLimits`.
+    "tables_max_tables_per_app": 20,
+    "tables_max_columns_per_table": 200,
+    "tables_max_rows_per_request": 1000,
+    "tables_max_request_bytes": 5242880,
+    "tables_max_bytes_per_app": 2147483648,
+    "tables_inline_compact_threshold": 256,
+    "tables_max_parts_per_table": 4096,
+    "tables_compact_after_hours": 6,
+    "tables_compact_max_bytes": 4294967296,
 }
 
 
@@ -1972,6 +2020,37 @@ def get_llm_usage_retention_days() -> int:
     prune is a no-op until an admin opts in).
     """
     val = get_value("retention", "llm_usage_days", default=0)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_chat_feedback_retention_days() -> int:
+    """Days to keep ``chat_message_feedback`` rows.
+
+    Reads ``retention.chat_feedback_days``. Default 0 = keep forever, the
+    same posture every other trail's knob has; the rows carry a person's
+    free-text comment, so an operator who wants a clock on them has one.
+    """
+    val = get_value("retention", "chat_feedback_days", default=0)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_llm_calls_retention_days() -> int:
+    """How many days to keep ``llm_calls`` rows (the LLM observability
+    ledger, design 2026-09-08) before the daily ``retention-prune``
+    scheduler job deletes them.
+
+    Reads ``retention.llm_calls_days``. Default 0 = keep forever (the
+    prune is a no-op until an admin opts in). Postgres-only table — on a
+    DuckDB-backed instance the pruner resolves no repo and reports nothing
+    pruned rather than raising.
+    """
+    val = get_value("retention", "llm_calls_days", default=0)
     try:
         return max(0, int(val))
     except (TypeError, ValueError):
@@ -2354,3 +2433,180 @@ def warn_retired_sharepoint_flags() -> list[str]:
             f"it was replaced by the single sharepoint.enabled switch. {tail}",
         )
     return warned
+
+
+_REJECTED_EXPORT_ENDPOINTS: set[str] = set()
+
+
+def _conversation_export_endpoint_is_acceptable(endpoint: str) -> bool:
+    """The push sink posts customer conversations plus the headers from
+    ``headers_secret_env`` to ``endpoint`` — an outbound request to an
+    operator-chosen URL with a secret attached, which is exactly the shape
+    a server-side request forgery abuses. The URL is therefore held to a
+    narrow shape before it is ever used: ``https://`` to a named host, or
+    plain ``http://`` only to the loopback host (a local relay), never a
+    URL carrying credentials in its netloc, never another scheme. Anything
+    else disables the sink (the same "off" a blank endpoint means) with one
+    warning per distinct value, so a typo is loud instead of a leak.
+    """
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(endpoint)
+        hostname = (parts.hostname or "").lower()
+    except ValueError:
+        parts = None
+        hostname = ""
+    ok = (
+        parts is not None
+        and bool(hostname)
+        and parts.username is None
+        and parts.password is None
+        and (parts.scheme == "https" or (parts.scheme == "http" and hostname in ("localhost", "127.0.0.1", "::1")))
+    )
+    if not ok and endpoint not in _REJECTED_EXPORT_ENDPOINTS:
+        _REJECTED_EXPORT_ENDPOINTS.add(endpoint)
+        logging.getLogger(__name__).warning(
+            "observability.conversation_export.endpoint is not an https URL to a named host "
+            "(or http to localhost) without credentials; the push sink stays off"
+        )
+    return ok
+
+
+def get_conversation_export_config() -> Optional[dict]:
+    """Resolved ``observability.conversation_export`` block (design
+    2026-09-08 §3.12, Task 11) — the settings the scheduler's
+    ``conversation-export`` tick and the worker job kind of the same name
+    (``app/worker/kinds_conversation_export.py``) both read, or ``None``
+    when the feature is off.
+
+    Reads ``observability.conversation_export.{endpoint,headers_secret_env,
+    interval_minutes,surfaces}`` from instance.yaml. ``endpoint`` blank/unset
+    means the push sink is off; that single ``None`` return is what both the
+    scheduler (whether to enqueue the job at all) and the worker job's own
+    no-op guard (a stray manual enqueue via ``POST /api/jobs``) key off, so
+    there is exactly one place that decides "is push export configured".
+    Unlike most knobs in this module there is no env-var override for
+    ``endpoint`` — an outbound export destination is exactly the kind of
+    decision this module keeps out of the environment (see
+    ``docs/CONFIGURATION.md``).
+
+    ``headers_secret_env`` names an environment variable holding
+    ``OTEL_EXPORTER_OTLP_HEADERS``-shaped ``k1=v1,k2=v2`` header pairs
+    (``src.observability.otel.parse_otlp_headers``) — never the header
+    value itself, mirroring the ``token_env``/``access_key_env`` indirection
+    :func:`distribution_object_store_config` above already uses, so a
+    credential never round-trips through the instance.yaml editor.
+
+    ``interval_minutes`` defaults to ``60``; a non-positive or unparsable
+    value falls back to that default rather than producing a runaway
+    "every 0m" schedule. ``surfaces`` is an optional allowlist (empty tuple
+    = every surface) the worker job pushes into the underlying
+    ``list_completed_between`` query itself (``surface = ANY(...)``), not a
+    client-side filter on the returned records — an excluded surface is
+    never fetched at all.
+    """
+    endpoint = str(get_value("observability", "conversation_export", "endpoint", default="") or "").strip()
+    if not endpoint:
+        return None
+    if not _conversation_export_endpoint_is_acceptable(endpoint):
+        return None
+
+    raw_headers_env = get_value("observability", "conversation_export", "headers_secret_env", default=None)
+    headers_secret_env = str(raw_headers_env).strip() or None if raw_headers_env else None
+
+    raw_interval = get_value("observability", "conversation_export", "interval_minutes", default=60)
+    try:
+        interval_minutes = int(raw_interval)
+        if interval_minutes <= 0:
+            raise ValueError("interval_minutes must be positive")
+    except (TypeError, ValueError):
+        interval_minutes = 60
+
+    raw_surfaces = get_value("observability", "conversation_export", "surfaces", default=None)
+    surfaces: tuple[str, ...] = ()
+    if isinstance(raw_surfaces, (list, tuple)):
+        surfaces = tuple(str(s).strip() for s in raw_surfaces if str(s).strip())
+
+    return {
+        "endpoint": endpoint,
+        "headers_secret_env": headers_secret_env,
+        "interval_minutes": interval_minutes,
+        "surfaces": surfaces,
+    }
+
+
+def _clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
+    """Coerce ``raw`` to an ``int`` clamped to ``[lo, hi]``, or ``default``
+    when it can't be parsed as one. Shared by :func:`get_session_analysis_config`
+    for its two bounded-int knobs, mirroring the inline try/except idiom
+    :func:`get_conversation_export_config` uses for ``interval_minutes``
+    above, plus clamping instead of a bare positivity check.
+    """
+    try:
+        value = int(raw)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, value))
+
+
+#: Corpora the facet pipeline knows how to read.
+_SESSION_ANALYSIS_CORPORA = ("chat", "analyst")
+
+#: Defaults and clamp bounds for the numeric `session_analysis` knobs, named
+#: once so the server-config panel cannot document a default the resolver
+#: below does not actually apply. `_flag_default`'s docstring records what
+#: hand-copying one costs: `chat.approvals_enabled` shipped documented as
+#: off-by-default while the registry and the runtime had it on.
+SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
+    # key: (default, lo, hi)
+    "max_conversations_per_run": (500, 1, 10000),
+    "interval_minutes": (60, 5, 1440),
+    "max_concurrent": (8, 1, 32),
+}
+
+
+def get_session_analysis_config() -> Optional[dict]:
+    """Resolved ``session_analysis`` block, or ``None`` when the feature is off.
+
+    Returns ``None`` rather than a dict carrying ``enabled: False`` so every
+    caller guards with a single ``if cfg is None: return`` — same shape as
+    :func:`get_conversation_export_config` directly above.
+
+    A malformed value is clamped or defaulted, never raised: this is read on
+    a scheduler tick, and a typo in ``instance.yaml`` should degrade the
+    feature, not take the tick down with it.
+    """
+    if not feature_enabled(
+        "session_analysis", "enabled", env_var="AGNES_SESSION_ANALYSIS_ENABLED", default=False
+    ):
+        return None
+
+    model = str(get_value("session_analysis", "model", default="") or "").strip()
+
+    raw_corpora = get_value("session_analysis", "corpora", default=None)
+    if isinstance(raw_corpora, (list, tuple)) and raw_corpora:
+        corpora = tuple(c for c in raw_corpora if c in _SESSION_ANALYSIS_CORPORA)
+    else:
+        corpora = ()
+    if not corpora:
+        # Empty, absent or fully-invalid = every corpus.
+        corpora = _SESSION_ANALYSIS_CORPORA
+
+    def _bounded(key: str) -> int:
+        default, lo, hi = SESSION_ANALYSIS_BOUNDS[key]
+        return _clamped_int(
+            get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi
+        )
+
+    max_per_run = _bounded("max_conversations_per_run")
+    interval_minutes = _bounded("interval_minutes")
+    max_concurrent = _bounded("max_concurrent")
+
+    return {
+        "model": model,
+        "corpora": corpora,
+        "interval_minutes": interval_minutes,
+        "max_conversations_per_run": max_per_run,
+        "max_concurrent": max_concurrent,
+    }

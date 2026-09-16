@@ -1,6 +1,6 @@
 ---
 name: agnes-reviewer-architecture
-description: Use when a PR diff touches src/orchestrator.py, src/db.py, src/parquet_publish.py, src/ingest/tabular.py, connectors/*/extractor.py, connectors/*/extract_init.py, a connector's transform/incremental/parquet-io module (connectors/*/transform.py, connectors/*/incremental_transform.py, connectors/*/incremental.py, connectors/*/parquet_io.py, connectors/*/partitioned.py, connectors/jira/organizations.py, connectors/keboola/storage_api.py), or adds a schema migration. Checks extract.duckdb contract, query_mode consistency, _remote_attach completeness, rebuild() thread safety, the atomic-publish protocol on any parquet writer, and schema migration steps.
+description: Use when a PR diff touches src/orchestrator.py, src/db.py, src/parquet_publish.py, src/ingest/tabular.py, src/data_apps/tables_store.py, connectors/*/extractor.py, connectors/*/extract_init.py, a connector's transform/incremental/parquet-io module (connectors/*/transform.py, connectors/*/incremental_transform.py, connectors/*/incremental.py, connectors/*/parquet_io.py, connectors/*/partitioned.py, connectors/jira/organizations.py, connectors/keboola/storage_api.py), or adds a schema migration. Checks extract.duckdb contract, query_mode consistency, _remote_attach completeness, rebuild() thread safety, the atomic-publish protocol on any parquet writer, and schema migration steps.
 tools: Read, Grep, Bash
 model: sonnet
 ---
@@ -23,6 +23,7 @@ matching:
 - `src/db.py`
 - `src/parquet_publish.py`
 - `src/ingest/tabular.py`
+- `src/data_apps/tables_store.py`
 - `connectors/*/extractor.py`
 - `connectors/*/extract_init.py`
 - `connectors/*/*transform*.py` (e.g. `connectors/jira/transform.py`, `connectors/jira/incremental_transform.py`)
@@ -60,7 +61,7 @@ If missing: `BROKEN: remote_attach_incomplete`.
 
 If `src/db.py` bumps the version constant, verify:
 - A migration step `vN-1 → vN` exists in the same diff.
-- `CHANGELOG.md` has a bullet under `Internal` naming the new version.
+- The PR's `changelog.d/` fragment has a bullet under `### Internal` naming the new version.
 - Any doc that references "schema v" mentions the new version.
 
 If any missing: `BROKEN: schema_migration_incomplete`.

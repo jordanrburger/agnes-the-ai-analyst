@@ -414,7 +414,13 @@ async def access_overview(
 
     _grant_rows = grants_repo.list_all()
     _who: dict[str, str] = {}
-    _ids = sorted({str(x.get("assigned_by")) for x in _grant_rows if x.get("assigned_by") and "@" not in str(x.get("assigned_by"))})
+    _ids = sorted(
+        {
+            str(x.get("assigned_by"))
+            for x in _grant_rows
+            if x.get("assigned_by") and "@" not in str(x.get("assigned_by"))
+        }
+    )
     if _ids:
         try:
             for uid_, info_ in (users_repo().get_info_by_ids(_ids) or {}).items():
@@ -422,6 +428,28 @@ async def access_overview(
         except Exception:  # a users-table read failure must not take the page down
             logger.exception("sharer names unresolved; rows fall back to the raw assigned_by")
 
+    # ── A dangling data-package grant: deleted vs never existed ──────────
+    # `_resolve_dangling_grants` (app/web/admin_signals.py) and the group
+    # lens's own `danglingGrantsFor` (admin_access.js) both infer "points at
+    # nothing" from a grant whose `resource_id` is absent from the live
+    # projection -- which cannot tell a SOFT-DELETED package (the undo
+    # re-arms the grant) apart from an id that was never a real package at
+    # all (no restore will ever touch it). `get(id, include_deleted=True)`
+    # answers that on both backends; resolved once per distinct dangling id
+    # here rather than per grant row.
+    from src.repositories import data_packages_repo as _dp_repo_factory
+
+    _dp_repo = _dp_repo_factory()
+    _live_pkg_ids = {p["id"] for p in _dp_repo.list(limit=100_000)}
+    _dangling_pkg_ids = {
+        r["resource_id"]
+        for r in _grant_rows
+        if r["resource_type"] == "data_package" and r["resource_id"] not in _live_pkg_ids
+    }
+    _dp_dangling_status = {
+        pid: ("deleted" if _dp_repo.get(pid, include_deleted=True) is not None else "missing")
+        for pid in _dangling_pkg_ids
+    }
 
     grants = [
         {
@@ -429,6 +457,13 @@ async def access_overview(
             "group_id": r["group_id"],
             "resource_type": r["resource_type"],
             "resource_id": r["resource_id"],
+            # Only set for a `data_package` grant whose target is absent
+            # from the live projection -- `None` on every ordinary grant.
+            # "deleted" (soft-deleted; the undo re-arms it) vs "missing"
+            # (never a real package id; no restore will ever touch it).
+            "dangling_status": (
+                _dp_dangling_status.get(r["resource_id"]) if r["resource_type"] == "data_package" else None
+            ),
             # The tier belongs in the snapshot: the editor on /admin/access
             # renders an Available/Required pair per grant off this payload,
             # and without the field every grant read back as Available — a
@@ -1898,13 +1933,29 @@ class TablePolicyDiagnosis(BaseModel):
 
     applies: bool
     rows_visible: Optional[int] = None
-    reason: str  # 'ok' | 'empty_slice' | 'mapping_empty' | 'policy_error' | 'identity_unresolvable'
+    # 'ok' | 'empty_slice' | 'mapping_empty' | 'policy_error'
+    # | 'identity_unresolvable' | 'not_granted'
+    #
+    # `not_granted` is the one reason that is NOT about the policy: the
+    # table never reaches this principal at all, so no policy is evaluated
+    # for it and `rows_visible` is 0 by RBAC rather than by a row filter.
+    # It only ever appears on an entry with `readable=False` (see
+    # `TableAccessDiagnosis`), and it exists because the honest answer to
+    # "Agnes shows her nothing" has to be able to name a table she cannot
+    # read -- reporting only the readable ones made the absent tables
+    # indistinguishable from tables that do not exist.
+    reason: str
     note: Optional[str] = None
 
 
 class TableAccessDiagnosis(BaseModel):
     table_id: str
     policy: TablePolicyDiagnosis
+    # False when the table does not reach this principal at all (no data
+    # package granted to any of their groups carries it). Defaults True so
+    # the positive-only callers -- and any stored/replayed payload written
+    # before this field existed -- keep their existing meaning.
+    readable: bool = True
 
 
 class EffectiveAccessResponse(BaseModel):
@@ -1921,12 +1972,33 @@ class EffectiveAccessResponse(BaseModel):
     tables: List[TableAccessDiagnosis] = []
 
 
-def _table_access_diagnoses(principal: dict, conn: duckdb.DuckDBPyConnection) -> List[TableAccessDiagnosis]:
+def _table_access_diagnoses(
+    principal: dict,
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    include_unreachable: bool = False,
+) -> List[TableAccessDiagnosis]:
     """§10.2 — one :class:`TableAccessDiagnosis` per table ``principal`` can
     actually read. Internal tables (``agnes_sessions`` / ``_telemetry`` /
     ``_audit``) have their own row-level RBAC and no ``table_registry`` row
     at all — they never carry an access policy, so they are skipped rather
     than reported with a trivially-false ``applies``.
+
+    ``include_unreachable`` adds an entry for every OTHER registered table —
+    ``readable=False``, ``reason='not_granted'``, ``rows_visible=0`` — so a
+    reader asking "why does Agnes show her nothing in ``orders``?" gets an
+    answer rather than an absence. Positive-only, this surface could not
+    tell "she reaches it and the row filter empties it" apart from "she
+    never reaches it at all"; both rendered as a missing row.
+
+    It is OFF by default, and the caller that turns it on is the ADMIN
+    endpoint. On the self-service surface the extra entries would hand a
+    non-admin the id of every table on the instance, including the ones no
+    grant of theirs reaches — a disclosure this ticket has no business
+    widening. The unreachable half is an operator's answer about somebody
+    else, so it is served where an operator is already authenticated as one.
+    No policy runs for these rows (there is nothing to run it against), so
+    they cost one registry read, not a ``COUNT(*)`` each.
     """
     from src.rbac import get_accessible_tables
     from src.repositories import table_registry_repo
@@ -1934,18 +2006,60 @@ def _table_access_diagnoses(principal: dict, conn: duckdb.DuckDBPyConnection) ->
     accessible = get_accessible_tables(principal, conn)
     repo = table_registry_repo()
     if accessible is None:
+        # Admin bypass — every registered table is reachable, so there is no
+        # unreachable remainder to add even when asked for one.
         rows = repo.list_all()
+        unreachable: list[dict] = []
     else:
         rows = []
         for table_id in accessible:
             row = repo.get(table_id)
             if row:
                 rows.append(row)
+        reachable_ids = {row["id"] for row in rows}
+        unreachable = [row for row in repo.list_all() if row["id"] not in reachable_ids] if include_unreachable else []
 
-    return [
+    out = [
         TableAccessDiagnosis(table_id=row["id"], policy=TablePolicyDiagnosis(**_table_policy_diagnosis(row, principal)))
         for row in sorted(rows, key=lambda r: r["id"])
     ]
+    out.extend(
+        TableAccessDiagnosis(
+            table_id=row["id"],
+            readable=False,
+            policy=TablePolicyDiagnosis(
+                # `applies` stays STRUCTURAL, exactly as the class docstring
+                # says: it answers "does this table carry a policy", not
+                # "was this persona filtered by one". A policied table they
+                # cannot reach still carries its policy.
+                applies=bool(row.get("access_policy_sql")),
+                rows_visible=0,
+                reason="not_granted",
+                note=_not_granted_note(row),
+            ),
+        )
+        for row in sorted(unreachable, key=lambda r: r["id"])
+    )
+    return out
+
+
+def _not_granted_note(row: dict) -> str:
+    """The ``note`` for an unreachable (``reason='not_granted'``) row.
+
+    Most registered tables reach a principal (or don't) through the
+    data-package stack -- `src.rbac.get_accessible_tables` folding in every
+    group's granted packages -- so the ordinary remedy is "get a data
+    package with this table granted to one of your groups".
+
+    ``source_type == 'collection'`` tables are the one exception:
+    `get_accessible_tables` grants them through collection ownership/sharing
+    (`app.auth.access.accessible_collection_ids`), not the package stack, so
+    the data-package note would send an admin chasing a grant that was never
+    the mechanism here. They get their own note naming the real route.
+    """
+    if (row.get("source_type") or "") == "collection":
+        return "reached through a collection the person owns or that is shared with them, not a data package grant"
+    return "no data package granted to their groups carries this table"
 
 
 def _table_policy_diagnosis(row: dict, principal: dict) -> dict:
@@ -2082,7 +2196,10 @@ async def user_effective_access(
         raise HTTPException(status_code=404, detail="User not found")
 
     target_principal = {"id": target["id"], "email": target.get("email")}
-    tables = _table_access_diagnoses(target_principal, conn)
+    # The admin surface reports the tables the target CANNOT read too — see
+    # `_table_access_diagnoses`. `/api/me/effective-access` below stays
+    # positive-only on purpose.
+    tables = _table_access_diagnoses(target_principal, conn, include_unreachable=True)
 
     # Compose the effective-access view from the factory-backed repos so the
     # endpoint stays backend-agnostic. `grants_reaching_user` is the shared
@@ -2296,6 +2413,9 @@ async def my_effective_access(
     same token would be (§12: "policies follow the credential surface").
     """
     user_id = user["id"]
+    # Positive-only here, deliberately: a self-audit answers "what do I
+    # see", and listing the tables the caller does NOT reach would tell a
+    # non-admin the id of every table on the instance.
     tables = _table_access_diagnoses(user, conn)
 
     # The same shared resolver the admin read uses, for the same two reasons

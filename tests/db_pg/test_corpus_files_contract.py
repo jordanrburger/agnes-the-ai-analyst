@@ -6,7 +6,7 @@ both backends; the same return shapes must come back.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -50,7 +50,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
         )
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -412,6 +412,35 @@ def test_move_to_corpus_returns_false_when_missing(repo):
     assert repo.move_to_corpus("cf_nonexistent", "col_dst") is False
 
 
+def test_move_to_corpus_expected_corpus_id_refuses_a_file_that_moved_on(repo):
+    """``expected_corpus_id`` makes the reparent a compare-and-set, so two
+    concurrent moves of one file cannot both believe they won.
+
+    Both requests validate the source before writing, so both can reach the
+    file-row write; without the guard the later write silently overwrites the
+    earlier one while the loser's content sits at ITS target, leaving the file
+    in one collection and its body in another. With it, the second write
+    reports False and the endpoint can put the content where the file
+    actually ended up.
+    """
+    a = repo.add(
+        corpus_id="col_src",
+        filename="raced.md",
+        sha256="s-race",
+        file_type="md",
+        size_bytes=10,
+        storage_path="blobs/s-race",
+    )
+    # The winner moves it out of the source.
+    assert repo.move_to_corpus(a, "col_winner", expected_corpus_id="col_src") is True
+    # The loser still believes the file is in the source: refused, not applied.
+    assert repo.move_to_corpus(a, "col_loser", expected_corpus_id="col_src") is False
+    assert repo.get(a)["corpus_id"] == "col_winner"
+    # Without the guard the same call is still the old last-writer-wins.
+    assert repo.move_to_corpus(a, "col_loser") is True
+    assert repo.get(a)["corpus_id"] == "col_loser"
+
+
 def test_update_in_place_preserves_id_and_refreshes_fields(repo):
     """Upsert-in-place (fact-graph-over-Collections §6 prerequisite): a
     matched re-upload refreshes content fields on the SAME row instead of
@@ -622,6 +651,124 @@ def test_search_across_corpora_blank_query_matches_nothing(repo):
     )
     assert repo.search_across_corpora("", limit=50) == []
     assert repo.search_across_corpora("   ", limit=50) == []
+
+
+# ---------------------------------------------------------------------------
+# match_filenames — the RBAC-scoped counterpart to search_across_corpora,
+# used by app/chat/document_links.py to resolve a `document:` citation.
+# ---------------------------------------------------------------------------
+
+
+def test_match_filenames_is_scoped_to_the_given_corpus_ids(repo):
+    repo.add(
+        corpus_id="col_a", filename="Report.pdf", sha256="s1", file_type="pdf", size_bytes=10, storage_path="/tmp/1"
+    )
+    repo.add(
+        corpus_id="col_b", filename="Report.pdf", sha256="s2", file_type="pdf", size_bytes=10, storage_path="/tmp/2"
+    )
+    # Only col_a in scope: col_b's identically-named file must never surface.
+    results = repo.match_filenames(["col_a"], ["report"], limit=20)
+    assert {r["corpus_id"] for r in results} == {"col_a"}
+
+
+def test_match_filenames_none_scope_means_unrestricted(repo):
+    """``corpus_ids=None`` mirrors ``accessible_collection_ids``'s admin
+    convention: no restriction, not "match nothing"."""
+    repo.add(
+        corpus_id="col_a", filename="Report.pdf", sha256="s1", file_type="pdf", size_bytes=10, storage_path="/tmp/1"
+    )
+    repo.add(
+        corpus_id="col_b", filename="Report.pdf", sha256="s2", file_type="pdf", size_bytes=10, storage_path="/tmp/2"
+    )
+    results = repo.match_filenames(None, ["report"], limit=20)
+    assert {r["corpus_id"] for r in results} == {"col_a", "col_b"}
+
+
+def test_match_filenames_empty_corpus_list_matches_nothing(repo):
+    """An empty (never ``None``) scope must not vacuously match everything."""
+    repo.add(
+        corpus_id="col_a", filename="Report.pdf", sha256="s1", file_type="pdf", size_bytes=10, storage_path="/tmp/1"
+    )
+    assert repo.match_filenames([], ["report"], limit=20) == []
+
+
+def test_match_filenames_no_needles_matches_nothing(repo):
+    repo.add(
+        corpus_id="col_a", filename="Report.pdf", sha256="s1", file_type="pdf", size_bytes=10, storage_path="/tmp/1"
+    )
+    assert repo.match_filenames(["col_a"], [], limit=20) == []
+
+
+def test_match_filenames_matches_any_of_several_needles(repo):
+    repo.add(
+        corpus_id="col_a", filename="Alpha.pdf", sha256="s1", file_type="pdf", size_bytes=10, storage_path="/tmp/1"
+    )
+    repo.add(corpus_id="col_a", filename="Beta.pdf", sha256="s2", file_type="pdf", size_bytes=10, storage_path="/tmp/2")
+    results = repo.match_filenames(["col_a"], ["alpha", "beta"], limit=20)
+    assert {r["filename"] for r in results} == {"Alpha.pdf", "Beta.pdf"}
+
+
+def test_match_filenames_extra_file_ids_reaches_a_file_outside_corpus_scope(repo):
+    """A per-file grant (``document_links.resolve_document_url``'s
+    ``extra_file_ids``) must surface a file whose own corpus is NOT in
+    ``corpus_ids`` — the whole point of the parameter."""
+    fid = repo.add(
+        corpus_id="col_private",
+        filename="Shared.pdf",
+        sha256="s1",
+        file_type="pdf",
+        size_bytes=10,
+        storage_path="/tmp/1",
+    )
+    results = repo.match_filenames(["col_a"], ["shared"], extra_file_ids=[fid], limit=20)
+    assert {r["id"] for r in results} == {fid}
+
+
+def test_match_filenames_extra_file_ids_does_not_widen_beyond_the_named_files(repo):
+    """A file in an out-of-scope corpus, NOT named in ``extra_file_ids``,
+    must still never surface — the parameter grants specific files, not
+    their whole corpus."""
+    repo.add(
+        corpus_id="col_private",
+        filename="NotGranted.pdf",
+        sha256="s1",
+        file_type="pdf",
+        size_bytes=10,
+        storage_path="/tmp/1",
+    )
+    results = repo.match_filenames(["col_a"], ["notgranted"], extra_file_ids=["some-other-file-id"], limit=20)
+    assert results == []
+
+
+def test_match_filenames_empty_corpus_list_with_extra_file_ids_still_matches(repo):
+    """``corpus_ids=[]`` alone means "nothing" (see the empty-scope test
+    above), but paired with ``extra_file_ids`` it must not short-circuit —
+    a caller with zero collection access but one per-file grant is exactly
+    the case this exists for."""
+    fid = repo.add(
+        corpus_id="col_private",
+        filename="Shared.pdf",
+        sha256="s1",
+        file_type="pdf",
+        size_bytes=10,
+        storage_path="/tmp/1",
+    )
+    results = repo.match_filenames([], ["shared"], extra_file_ids=[fid], limit=20)
+    assert {r["id"] for r in results} == {fid}
+
+
+def test_match_filenames_respects_limit(repo):
+    for i in range(5):
+        repo.add(
+            corpus_id="col_a",
+            filename=f"doc-{i}.pdf",
+            sha256=f"s{i}",
+            file_type="pdf",
+            size_bytes=10,
+            storage_path=f"/tmp/{i}",
+        )
+    results = repo.match_filenames(["col_a"], ["doc"], limit=2)
+    assert len(results) == 2
 
 
 def test_status_counts_for_corpora_groups_by_corpus_and_status_in_one_read(repo):
@@ -861,7 +1008,7 @@ def _seed_ordered(repo, n, corpus_id=CORPUS_ID, prefix="seed"):
     """Insert ``n`` files with strictly increasing ``created_at`` and return
     their ids oldest -> newest."""
     ids = []
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
     for i in range(n):
         fid = repo.add(
             corpus_id=corpus_id,
@@ -904,7 +1051,7 @@ def test_list_for_corpus_stable_tiebreak_pages_through_identical_created_at(repo
     """The single most important test here: files uploaded in one batch share
     a ``created_at``. Without an ``id`` tie-break, paging at limit=1 repeats
     or skips rows instead of covering the set exactly once."""
-    ts = datetime.now(timezone.utc)
+    ts = datetime.now(UTC)
     ids = []
     for i in range(4):
         fid = repo.add(
@@ -1121,3 +1268,37 @@ def test_count_for_corpus_zero_when_no_match(repo):
     _seed_ordered(repo, 2)
     assert repo.count_for_corpus(CORPUS_ID, q="no-such-substring-anywhere") == 0
     assert repo.count_for_corpus("col_nonexistent") == 0
+
+
+# ---------------------------------------------------------------------------
+# filenames_for_ids — bulk-by-ids citation lookup (retrieval cost fix, 2026-09)
+# ---------------------------------------------------------------------------
+
+
+def test_filenames_for_ids_returns_only_the_requested_ids(repo):
+    a = repo.add(corpus_id=CORPUS_ID, filename="alpha.md", sha256="a", file_type="md", size_bytes=1, storage_path="/a")
+    b = repo.add(corpus_id=CORPUS_ID, filename="beta.md", sha256="b", file_type="md", size_bytes=1, storage_path="/b")
+    repo.add(corpus_id=CORPUS_ID, filename="gamma.md", sha256="c", file_type="md", size_bytes=1, storage_path="/c")
+
+    result = repo.filenames_for_ids([a, b])
+
+    assert result == {a: "alpha.md", b: "beta.md"}
+
+
+def test_filenames_for_ids_tolerates_unknown_ids(repo):
+    a = repo.add(corpus_id=CORPUS_ID, filename="known.md", sha256="a", file_type="md", size_bytes=1, storage_path="/a")
+
+    result = repo.filenames_for_ids([a, "cf_does_not_exist"])
+
+    # A requested id with no matching row is simply absent — never an error,
+    # never a placeholder entry.
+    assert result == {a: "known.md"}
+
+
+def test_filenames_for_ids_empty_input_returns_empty_dict(repo):
+    repo.add(corpus_id=CORPUS_ID, filename="a.md", sha256="a", file_type="md", size_bytes=1, storage_path="/a")
+    assert repo.filenames_for_ids([]) == {}
+
+
+def test_filenames_for_ids_all_unknown_returns_empty_dict(repo):
+    assert repo.filenames_for_ids(["cf_nope1", "cf_nope2"]) == {}

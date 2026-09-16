@@ -39,7 +39,7 @@ import duckdb
 from fastapi import Depends, HTTPException, Request, status
 
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.session_principal import AgentPrincipal, PRINCIPAL_TYPES, Principal, SessionPrincipal
+from app.auth.session_principal import PRINCIPAL_TYPES, Principal
 from app.resource_types import ResourceType
 from src.db import SYSTEM_ADMIN_GROUP
 
@@ -530,12 +530,14 @@ def can_access_session(
     already built without the admin short-circuit, so consulting either here
     would re-introduce god-mode through the back door.
 
-    Any future ``Principal`` outside this pair may carry no
-    ``intersection`` at all. Fail closed here rather than raise ``AttributeError`` — this
-    is what makes ``require_resource_access``/``require_collection_access``
-    403 such a principal cleanly on every route that doesn't know it
-    exists, instead of 500ing."""
-    if not isinstance(principal, (SessionPrincipal, AgentPrincipal)):
+    Keyed on ``PRINCIPAL_TYPES`` (not a hard-coded pair) so a new
+    restricted-principal kind — ``DataAppViewerPrincipal`` was the one that
+    exposed this — is admitted here the moment it joins the tuple, instead of
+    being silently denied on every ``require_resource_access`` route. Anything
+    outside the tuple may carry no ``intersection`` at all: fail closed rather
+    than raise ``AttributeError``, which is what makes those dependencies 403
+    an unknown principal cleanly instead of 500ing."""
+    if not isinstance(principal, PRINCIPAL_TYPES):
         return False
     return resource_id in principal.intersection.get(resource_type, frozenset())
 
@@ -895,6 +897,61 @@ def accessible_collection_ids(user, conn=None):
         for r in file_corpora_repo().list(created_by=user_id, limit=_OWNED_COLLECTION_SCAN_LIMIT)
     )
     return frozenset(granted) | owned
+
+
+def owned_data_app_ids(user, conn=None, *, admin_sees_all: bool = True):
+    """Data app ids the caller OWNS — admin => ``None`` (all), else the set
+    of apps (incl. drafts) they created. The list-surface counterpart to
+    :func:`is_data_app_owner`, used by ``src.rbac.get_accessible_tables`` to
+    decide which ``source_type='data_app'`` tables a caller may read.
+
+    ``admin_sees_all=False`` skips the admin sentinel and answers ownership
+    for an admin like for anyone else. This helper cannot see the credential
+    surface; ``get_accessible_tables`` can, and it has ALREADY returned the
+    ``None`` sentinel for a full-surface admin by the time it calls here — an
+    admin who reaches this call holds a ``surface='stack'`` PAT, whose god
+    mode is deliberately bypassed, and must still see the tables of the apps
+    they own (converting ``None`` into "no owned apps" hid them entirely).
+
+    Deliberately narrower than :func:`accessible_collection_ids`: a
+    ``resource_grants`` row on ``(data_app, <slug>)`` means "may open the
+    app", not "may read every respondent's answers" it collected, so it is
+    NOT unioned in here — only ownership. Wider sharing of a data app's
+    tables goes through the existing data-package path instead.
+
+    A restricted ``Principal`` (co-session or agent-session) has no
+    ``created_by`` identity to resolve ownership against, so it gets an
+    empty set rather than crashing or inheriting its owner's apps.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        return frozenset()
+    user_id = user.get("id")
+    if not user_id:
+        return frozenset()
+    if admin_sees_all and is_user_admin(user_id, conn):
+        return None  # admin — sees everything
+    from src.repositories import data_apps_repo
+
+    return frozenset(
+        # Explicit high limit, same reasoning as _OWNED_COLLECTION_SCAN_LIMIT:
+        # a silent truncation inside an authorization input fails *closed* —
+        # the owner of an app past the cap would be denied their own data.
+        r["id"]
+        for r in data_apps_repo().list(owner_user_id=user_id, include_drafts=True, limit=100000)
+    )
+
+
+def is_data_app_owner(user_id: str, app_id: str, conn=None) -> bool:
+    """Whether ``user_id`` owns the data app ``app_id``.
+
+    Used by ``src.rbac.can_access_table`` for the single-table check that
+    mirrors :func:`owned_data_app_ids`'s list check. Does not consult
+    ``resource_grants`` — see :func:`owned_data_app_ids` for why.
+    """
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get(app_id)
+    return bool(row and row.get("owner_user_id") == user_id)
 
 
 def require_collection_access(path_template: str):

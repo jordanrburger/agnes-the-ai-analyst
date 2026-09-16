@@ -58,9 +58,11 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import itertools
 import json
 import os
 import time
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -514,11 +516,78 @@ SCENARIOS: dict[str, list[dict]] = {
     # A turn that "renders" deliverables: registers real bytes in the stub's
     # sandbox file store for this chat (see `chat()`), so the web UI's Files
     # overlay lists and downloads them end to end.
+    # The turn shape from the data-app preview transcript: prose, a preview tool
+    # (no card — its result is a RENDER DIRECTIVE, delivered inside the MCP
+    # envelope the real engine forwards), more prose, the credentials tool (the
+    # terminal render: the shareable URL), a closing paragraph. The deltas after
+    # each call start flush, as a real stream's new text part does. What must
+    # NOT appear: "Preview unavailable.", or "Let me refresh it:The preview…" —
+    # the sentence before a preview call glued to the one after it.
+    "preview": [
+        _text("The app built and started successfully. Let me refresh it:"),
+        _tool_call("call_refresh", "agnes_data_app_refresh", {"slug": "arr-trends"}),
+        _tool_output("call_refresh", _mcp_envelope({"render": "data_app_preview_refresh", "slug": "arr-trends"})),
+        _text(
+            "The preview should be refreshing now. If you still can't see it in the side panel, "
+            "you can also open the app directly at its URL:"
+        ),
+        _tool_call("call_creds", "agnes_data_app_credentials", {"slug": "arr-trends"}),
+        _tool_output(
+            "call_creds",
+            _mcp_envelope(
+                {"render": "data_app_credentials", "slug": "arr-trends", "url": "/apps/arr-trends/", "password": None}
+            ),
+        ),
+        _text(
+            "Your dashboard is live at that URL. It has four sections:\n\n"
+            "1. **KPI cards** — current ARR, 12-month change, peak, customer count\n"
+            "2. **ARR trend line** — rolling 12-month area chart\n"
+            "3. **Top customers** — start vs current\n"
+            "4. **Movement breakdown** — net new / upgrade / downgrade / churn by month"
+        ),
+        {"type": "finish"},
+    ],
     "deliverable": [
         _text("Rendering the documents.\n\n"),
         _tool_call("call_render", "Bash", {"command": "python render_deliverables.py"}),
         _tool_output("call_render", "wrote outputs/report.docx and outputs/deck.pptx"),
         _text("\n\nBoth documents are rendered — open **Files** to download them."),
+        {"type": "finish"},
+    ],
+    # An answer long enough to clear COLLAPSE_THRESHOLD_PX (chat.js) by a wide
+    # margin — #2497's first complaint was a long answer clipped with no way to
+    # see the rest. Thirty headed sections comfortably exceeds the 2500px cap
+    # at any reasonable viewport width, so this is the fast manual check for
+    # "does the 'Show more' toggle actually reach the end of the answer" —
+    # scripting a real model into writing that much is not the point, only
+    # clearing the threshold is.
+    "longanswer": [
+        *[
+            _text(
+                f"## Section {i}\n\nParagraph {i} of a long answer, written to clear the collapse "
+                "threshold so the clip and its expand control can be checked by eye. Lorem ipsum "
+                "dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt.\n\n"
+            )
+            for i in range(1, 31)
+        ],
+        {"type": "finish"},
+    ],
+    # Twenty-plus consecutive tool calls — #2497's second complaint was that a
+    # long run's tool calls stay expanded and bury the answer under the run
+    # log. A run this long folds into ONE collapsed group (`_buildToolGroup`
+    # in chat.js, #1974) rather than twenty individual cards, so this is the
+    # fast manual check for "is the answer still one screen below the prompt
+    # once the run settles" — a single, undifferentiated run of calls exercises
+    # the folding, not any one tool's rendering.
+    "manysteps": [
+        *itertools.chain.from_iterable(
+            [
+                _tool_call(f"call_m{i}", "Bash", {"command": f"agnes query step {i}"}),
+                _tool_output(f"call_m{i}", f"step {i} ok"),
+            ]
+            for i in range(1, 23)
+        ),
+        _text("All 22 steps ran. Final answer: the number you were looking for is 42."),
         {"type": "finish"},
     ],
     "default": [
@@ -527,7 +596,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_output("call_d", _mcp_envelope({"authenticated": True, "health": {"status": "ok"}})),
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `error`, `markdown`, "
-            "`tabular`, `nextactions` or `deliverable`."
+            "`tabular`, `nextactions`, `preview`, `deliverable`, `longanswer` or `manysteps`."
         ),
         {"type": "finish"},
     ],
@@ -701,6 +770,17 @@ def _sandbox_files_or_404(chat_id: str, claims: dict) -> dict[str, bytes]:
         # Simulate an engine build that predates the sandbox file routes:
         # the framework-level 404 the proxy must read as "no files channel".
         raise HTTPException(status_code=404, detail="not_found")
+    try:
+        uuid.UUID(chat_id)
+    except ValueError as exc:
+        # The real engine's chat table is a Postgres `uuid` column: a
+        # malformed id (e.g. a session minted before an instance's
+        # chat.provider was switched TO kai-agent, which keeps its older
+        # `chat_<hex>` id) fails at the DB layer before any existence check
+        # ever runs, so the real engine answers 400 here — never the 404 an
+        # unknown-but-well-formed id gets below. Mirrored so this stub stays
+        # the executable form of the wire contract (app/chat/kai_engine_files.py).
+        raise HTTPException(status_code=400, detail="invalid_chat_id") from exc
     # The real engine binds the session token to its chat (scope_id ==
     # chat id) for host-JWT callers — a token minted for chat A must not
     # browse chat B's sandbox. Enforced here so the Agnes-side contract

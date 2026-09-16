@@ -166,3 +166,224 @@ def test_config_patch_preserves_concurrently_written_other_key(repo):
     row = repo.config_patch("c1", {"acl_sync_last_run": {"ok": True}})
     assert row["config"]["acl_sweep_last_full"] == "2026-08-30T00:00:00+00:00"
     assert row["config"]["acl_sync_last_run"] == {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# merge_extraction — the NESTED counterpart to config_patch, atomically
+# merging into config.extraction itself rather than a top-level sibling of
+# it (2026-09-07 finding: _record_extraction_dispatch's own separate
+# get()-then-config_patch() pair still left a window for a concurrent
+# request_stop to commit a stop_requested_at that got silently overwritten).
+# ---------------------------------------------------------------------------
+
+
+def test_merge_extraction_merges_into_the_nested_sub_object(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"tenant_id": "t", "extraction": {}})
+
+    row = repo.merge_extraction("c1", {"last_run_at": "t1", "last_job_id": "job-1"})
+
+    assert row["config"]["extraction"]["last_run_at"] == "t1"
+    assert row["config"]["extraction"]["last_job_id"] == "job-1"
+    assert row["config"]["tenant_id"] == "t"
+    # Persisted, not just returned.
+    assert repo.get("c1")["config"]["extraction"]["last_job_id"] == "job-1"
+
+
+def test_merge_extraction_preserves_a_flag_committed_just_before_by_a_different_writer(repo):
+    # The exact race the finding names: `request_stop` (a plain
+    # `config_patch` call on the SAME nested sub-object) commits its flag
+    # AFTER whatever the caller of `merge_extraction` last read, but
+    # BEFORE this call — `merge_extraction` must still see it, since it
+    # re-reads fresh under its own transaction rather than trusting a
+    # snapshot the caller might be holding.
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"extraction": {}})
+    repo.config_patch("c1", {"extraction": {"stop_requested_at": "fresh"}})
+
+    row = repo.merge_extraction("c1", {"last_run_at": "t1", "last_job_id": "job-1"})
+
+    assert row["config"]["extraction"]["stop_requested_at"] == "fresh"
+    assert row["config"]["extraction"]["last_run_at"] == "t1"
+    assert row["config"]["extraction"]["last_job_id"] == "job-1"
+
+
+def test_merge_extraction_preserves_other_extraction_siblings(repo):
+    repo.create(
+        id="c1",
+        name="a",
+        source_type="sharepoint",
+        config={"extraction": {"facts": {"retry_mode": "off"}, "crawl": {"min_modified": "2023-12-31"}}},
+    )
+
+    row = repo.merge_extraction("c1", {"last_run_at": "t1", "last_job_id": "job-1"})
+
+    ext = row["config"]["extraction"]
+    assert ext["facts"] == {"retry_mode": "off"}
+    assert ext["crawl"] == {"min_modified": "2023-12-31"}
+
+
+def test_merge_extraction_unknown_id_returns_none(repo):
+    assert repo.merge_extraction("nope", {"last_run_at": "t1"}) is None
+
+
+# ---------------------------------------------------------------------------
+# clear_stop_requested_if_unchanged — the compare-and-delete counterpart to
+# connectors.sharepoint.crawler.request_stop's write (2026-09-06 incident:
+# `_clear_stale_stop`'s own read-then-config_patch could clobber a FRESH
+# stop request committed in between).
+# ---------------------------------------------------------------------------
+
+
+def test_clear_stop_requested_if_unchanged_clears_a_matching_flag(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"extraction": {"stop_requested_at": "t1"}})
+
+    cleared = repo.clear_stop_requested_if_unchanged("c1", "t1")
+
+    assert cleared is True
+    assert "stop_requested_at" not in repo.get("c1")["config"]["extraction"]
+
+
+def test_clear_stop_requested_if_unchanged_preserves_a_fresher_flag(repo):
+    # The exact race the finding names: something else (`request_stop`)
+    # commits a NEW flag after the caller read "t1" but before this call —
+    # the stale "t1" snapshot must never win over the current "t2".
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"extraction": {"stop_requested_at": "t1"}})
+    repo.config_patch("c1", {"extraction": {"stop_requested_at": "t2"}})
+
+    cleared = repo.clear_stop_requested_if_unchanged("c1", "t1")
+
+    assert cleared is False
+    assert repo.get("c1")["config"]["extraction"]["stop_requested_at"] == "t2"
+
+
+def test_clear_stop_requested_if_unchanged_preserves_sibling_extraction_keys(repo):
+    repo.create(
+        id="c1",
+        name="a",
+        source_type="sharepoint",
+        config={"extraction": {"stop_requested_at": "t1", "last_run_at": "t0"}},
+    )
+
+    repo.clear_stop_requested_if_unchanged("c1", "t1")
+
+    extraction = repo.get("c1")["config"]["extraction"]
+    assert "stop_requested_at" not in extraction
+    assert extraction["last_run_at"] == "t0"
+
+
+def test_clear_stop_requested_if_unchanged_leaves_no_stop_target_behind(repo):
+    """2026-09-08 review finding: the clear dropped the timestamp but left
+    `stop_job_id` — the id of the job the stop was AIMED at — behind
+    indefinitely, so the persisted `config.extraction` went on naming a stop
+    target for a stop that is no longer requested. Nothing reads it once the
+    timestamp is gone, but an operator (or the next reader of this row)
+    cannot tell that from a live stop."""
+    repo.create(
+        id="c1",
+        name="a",
+        source_type="sharepoint",
+        config={"extraction": {"stop_requested_at": "t1", "stop_job_id": "job1", "last_run_at": "t0"}},
+    )
+
+    assert repo.clear_stop_requested_if_unchanged("c1", "t1") is True
+
+    extraction = repo.get("c1")["config"]["extraction"]
+    assert "stop_requested_at" not in extraction
+    assert "stop_job_id" not in extraction
+    # Still surgical: only the stop's own two keys go.
+    assert extraction["last_run_at"] == "t0"
+
+
+def test_clear_stop_requested_if_unchanged_keeps_the_stop_target_when_it_refuses(repo):
+    """The other half: a REFUSED clear must leave the flag whole. Dropping
+    the job id while the fresher timestamp survives would strip a live
+    stop's attribution and make `_clear_stale_stop`'s next decision about
+    it unanswerable."""
+    repo.create(
+        id="c1",
+        name="a",
+        source_type="sharepoint",
+        config={"extraction": {"stop_requested_at": "t1", "stop_job_id": "job1"}},
+    )
+    repo.config_patch("c1", {"extraction": {"stop_requested_at": "t2", "stop_job_id": "job2"}})
+
+    assert repo.clear_stop_requested_if_unchanged("c1", "t1") is False
+
+    extraction = repo.get("c1")["config"]["extraction"]
+    assert extraction["stop_requested_at"] == "t2"
+    assert extraction["stop_job_id"] == "job2"
+
+
+def test_clear_stop_requested_if_unchanged_is_a_noop_when_nothing_is_set(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={})
+
+    assert repo.clear_stop_requested_if_unchanged("c1", "t1") is False
+
+
+def test_clear_stop_requested_if_unchanged_unknown_id_returns_false(repo):
+    assert repo.clear_stop_requested_if_unchanged("nope", "t1") is False
+
+# ---------------------------------------------------------------------------
+# claim_run_generation — the monotonic per-connection extraction-ownership
+# counter (issue #2333). A cancel force-finalizes the owning job row and
+# closes `extraction_runs` immediately, but cannot kill the handler thread;
+# this counter is what makes "you are superseded" a signal that handler must
+# see and a retrigger cannot clear. It must behave identically on both
+# app-state backends, because a DuckDB-backed instance always takes the
+# INLINE crawl path — exactly the path a zombie handler outlives its job on.
+# ---------------------------------------------------------------------------
+
+
+def test_claim_run_generation_starts_at_one_and_is_strictly_monotonic(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={})
+
+    claimed = [repo.claim_run_generation("c1") for _ in range(3)]
+
+    assert claimed == [1, 2, 3]
+    assert repo.get("c1")["config"]["extraction"]["run_generation"] == 3
+
+
+def test_claim_run_generation_continues_from_the_persisted_value(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"extraction": {"run_generation": 41}})
+
+    assert repo.claim_run_generation("c1") == 42
+
+
+def test_claim_run_generation_preserves_sibling_extraction_keys(repo):
+    """It shares `config.extraction` with the stop flag and the dispatch
+    bookkeeping — a claim must never wipe either."""
+    repo.create(
+        id="c1",
+        name="a",
+        source_type="sharepoint",
+        config={"extraction": {"stop_requested_at": "t1", "stop_job_id": "job1", "last_run_at": "t0"}},
+    )
+
+    repo.claim_run_generation("c1")
+
+    extraction = repo.get("c1")["config"]["extraction"]
+    assert extraction["run_generation"] == 1
+    assert extraction["stop_requested_at"] == "t1"
+    assert extraction["stop_job_id"] == "job1"
+    assert extraction["last_run_at"] == "t0"
+
+
+def test_claim_run_generation_preserves_config_siblings_outside_extraction(repo):
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"tenant_id": "t", "scopes": [{"id": "s"}]})
+
+    repo.claim_run_generation("c1")
+
+    config = repo.get("c1")["config"]
+    assert config["tenant_id"] == "t"
+    assert config["scopes"] == [{"id": "s"}]
+
+
+def test_claim_run_generation_treats_a_corrupt_counter_as_zero(repo):
+    """A hand-edited or otherwise unparseable counter must not make every
+    future claim raise — the crawl checks it at every checkpoint."""
+    repo.create(id="c1", name="a", source_type="sharepoint", config={"extraction": {"run_generation": "banana"}})
+
+    assert repo.claim_run_generation("c1") == 1
+
+
+def test_claim_run_generation_unknown_id_returns_none(repo):
+    assert repo.claim_run_generation("nope") is None

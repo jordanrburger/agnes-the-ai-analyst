@@ -165,6 +165,18 @@ _DEFAULTS = {
     "SCHEDULER_VERIFICATION_DETECTOR_INTERVAL": 15 * 60,
     "SCHEDULER_USAGE_PROCESSOR_INTERVAL": 10 * 60,
     "SCHEDULER_CORPORATE_MEMORY_INTERVAL": 17 * 60,
+    # Conversation facet extraction (design 2026-09-14), BOTH corpora: the
+    # `session-processor:facets` row (analyst JSONL) and the `session-facets`
+    # enqueue row (chat). Hourly, an order of magnitude slower than the
+    # cadences above, because every tick can spend real LLM money — it
+    # mirrors `FacetsProcessor.cadence_minutes = 60`, which nothing reads on
+    # its own (no processor's cadence is derived from that attribute; the
+    # scheduler's env intervals are the source of truth for all of them).
+    # Deliberately NOT in the `smallest` min() below — hour-grain cadence
+    # needs no minute-tick constraint, same judgement as `_acl_sync_schedule`.
+    # Both rows are omitted entirely when session_analysis is off or the
+    # corpus is excluded; see `_session_facets_schedule`.
+    "SCHEDULER_SESSION_FACETS_INTERVAL": 60 * 60,
     # BigQuery metadata refresh: walks remote registry rows and updates the
     # persistent ``bq_metadata_cache``. Default 4 h — long enough that the
     # cumulative BQ jobs API cost stays negligible on a typical 10–50-table
@@ -410,6 +422,99 @@ def _acl_sync_schedule() -> str:
     return schedule if is_valid_schedule(schedule) else "every 4h"
 
 
+def _conversation_export_schedule() -> Optional[str]:
+    """``every Nm``/``every Nh`` row for the ``conversation-export`` push-sink
+    job (design 2026-09-08 §3.12, Task 11), or ``None`` when
+    ``observability.conversation_export.endpoint`` is unset — the row is
+    then omitted from :func:`build_jobs` entirely, mirroring
+    :func:`_extraction_schedule`'s off-by-default registration discipline
+    above: this is an opt-in feature, so absent config means no scheduler
+    row at all, not a guessed default cadence.
+
+    The handler itself (``app/worker/kinds_conversation_export.py``) ALSO
+    re-checks the same config before doing any work — belt-and-braces
+    against a stray/stale manual enqueue, same posture as
+    ``_run_ducklake_maintenance``'s own backend re-check.
+    """
+    try:
+        from app.instance_config import get_conversation_export_config
+
+        config = get_conversation_export_config()
+    except Exception:
+        logger.exception("scheduler: failed to read observability.conversation_export config")
+        return None
+    if config is None:
+        return None
+    return _seconds_to_schedule(config["interval_minutes"] * 60)
+
+
+def _session_facets_schedule(corpus: str) -> "str | None":
+    """``every Nh``/``every Nm`` row for one facet-extraction corpus (design
+    2026-09-14), or ``None`` when that corpus should not be scheduled at all.
+
+    ``corpus`` is ``"analyst"`` (the ``session-processor:facets`` row, which
+    POSTs the parametrized run-session-processor endpoint like every other
+    session-pipeline processor) or ``"chat"`` (the ``session-facets`` enqueue
+    row). Returns ``None`` when ``session_analysis`` is off, when this corpus
+    is excluded from ``session_analysis.corpora``, or when the config cannot
+    be read at all — so the row is OMITTED rather than emitted-and-no-oped,
+    the same off-by-default registration discipline as
+    :func:`_conversation_export_schedule` and :func:`_extraction_schedule`.
+
+    Omitting matters more here than the usual "harmless unconditional
+    enqueue" posture: an unregistered processor answers the analyst endpoint
+    with a 400 on every tick, which would turn a feature nobody enabled into
+    a permanent scheduler error in ``/admin/scheduler-runs``.
+
+    Both handlers ALSO re-check the same config before doing any work
+    (``services/session_processors/__init__.py`` simply omits the processor;
+    ``app/worker/kinds_session_facets.py`` returns a ``"skipped"`` result) —
+    belt-and-braces against a stray or manual trigger, exactly as the
+    conversation-export sink does.
+    """
+    try:
+        from app.instance_config import get_session_analysis_config
+
+        cfg = get_session_analysis_config()
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis config")
+        return None
+    if cfg is None or corpus not in cfg["corpora"]:
+        return None
+    # `session_facets` is Postgres-only, so on a DuckDB app-state instance the
+    # feature cannot run at all and neither row should be registered. The chat
+    # job would at least skip cleanly, but the analyst row posts to the generic
+    # run-session-processor endpoint — and `_build_registry` has already
+    # swallowed the `RequiresPostgresBackend` raised while building the
+    # processor, so that endpoint sees no processor and answers 400 "unknown
+    # processor" every hour. A backend mismatch must fail as a typed 501 or not
+    # be attempted; an hourly 400 in the audit log is neither.
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            logger.info(
+                "scheduler: session_analysis is enabled but the app-state backend is "
+                "not Postgres — the feature is Postgres-only, so no %s row is registered",
+                corpus,
+            )
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to resolve the app-state backend")
+        return None
+    # `session_analysis.interval_minutes` is the operator-facing knob — it
+    # sits in the same instance.yaml block as the switch that turns the
+    # feature on, so enabling and pacing are one decision in one place
+    # rather than a config key plus an environment variable. The env var
+    # stays as an override for a deployment that needs to pace one instance
+    # differently without editing its config, matching how every other
+    # cadence in this file behaves.
+    env_override = os.environ.get("SCHEDULER_SESSION_FACETS_INTERVAL", "").strip()
+    if env_override:
+        return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_FACETS_INTERVAL"))
+    return _seconds_to_schedule(int(cfg["interval_minutes"]) * 60)
+
+
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
 #: sweep has a default cadence where the extraction sweep above has none.
 _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT = "daily 04:30"
@@ -610,6 +715,29 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-subtree-sweep": {
         "kind": "sharepoint-subtree-sweep",
         "idempotency_key": "sharepoint-subtree-sweep",
+    },
+    # design 2026-09-08 §3.12, Task 11: conversation-corpus export push
+    # sink. The handler (app/worker/kinds_conversation_export.py) no-ops
+    # when observability.conversation_export.endpoint is unset, when the
+    # content-export policy excludes workload chat, or on a DuckDB-backed
+    # instance — same harmless-unconditional-enqueue posture as
+    # ducklake-maintenance above. This row itself is registered only when
+    # an endpoint IS configured (see _conversation_export_schedule below),
+    # unlike ducklake-maintenance/sharepoint-acl, which enqueue
+    # unconditionally and rely solely on the handler's own no-op.
+    "conversation-export": {
+        "kind": "conversation-export",
+        "idempotency_key": "conversation-export",
+    },
+    # design 2026-09-14: chat-corpus conversation facet extraction. The
+    # handler (app/worker/kinds_session_facets.py) no-ops when
+    # session_analysis is off, when the chat corpus is excluded, or on a
+    # DuckDB-backed instance. Like conversation-export above, this row is
+    # registered only when the feature IS on (see _session_facets_schedule)
+    # rather than enqueued unconditionally.
+    "session-facets": {
+        "kind": "session-facets",
+        "idempotency_key": "session-facets",
     },
 }
 
@@ -933,6 +1061,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Lightweight operation that runs every 5m by default; the actual
         # VM cleanup runs out-of-band via jobs.
         ("data-app-idle-reaper", _seconds_to_schedule(reap), "/api/data-apps/reap-idle", "POST", 120),
+        # App-owned tables nightly compaction sweep (data-apps write-back
+        # path, task G): merges each declared table's parquet parts older
+        # than `tables_compact_after_hours` into one `compact-*` part.
+        # Fixed daily slot, not an interval env var — 06:15 is free (offset
+        # from audit-prune 05:30 / retention-prune 05:45 above).
+        ("data-app-tables-compact", "daily 06:15", "/api/data-apps/compact-tables", "POST", 600),
     ]
 
     # Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B).
@@ -1003,6 +1137,59 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "/api/admin/sharepoint/subscriptions/run-due",
                 "POST",
                 900,
+            )
+        )
+
+    # design 2026-09-08 §3.12, Task 11: conversation-corpus export push
+    # sink. `_conversation_export_schedule()` -> None omits this row
+    # entirely (off by default — an operator must set
+    # `observability.conversation_export.endpoint` to turn it on), same
+    # registration discipline as `extraction-run-due`/
+    # `sharepoint-subscriptions-renew` above. Enqueues via `/api/jobs`
+    # (see `_ENQUEUE_BODIES`) rather than running inline — the handler can
+    # legitimately walk the whole conversation history on a cold-start
+    # backfill.
+    conversation_export_sched = _conversation_export_schedule()
+    if conversation_export_sched is not None:
+        jobs.append(
+            (
+                "conversation-export",
+                conversation_export_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["conversation-export"],
+            )
+        )
+
+    # design 2026-09-14: conversation facet extraction, one row per corpus.
+    # Both are omitted entirely when `session_analysis.enabled` is false or
+    # the corpus is not in `session_analysis.corpora` — see
+    # `_session_facets_schedule` for why these are registered conditionally
+    # rather than unconditionally-with-a-no-op handler. Without these two
+    # rows nothing ever drives either driver, and an operator who turns the
+    # feature on gets an empty aggregate forever with no error anywhere.
+    analyst_facets_sched = _session_facets_schedule("analyst")
+    if analyst_facets_sched is not None:
+        jobs.append(
+            (
+                "session-processor:facets",
+                analyst_facets_sched,
+                "/api/admin/run-session-processor?processor=facets",
+                "POST",
+                900,
+            )
+        )
+    chat_facets_sched = _session_facets_schedule("chat")
+    if chat_facets_sched is not None:
+        jobs.append(
+            (
+                "session-facets",
+                chat_facets_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-facets"],
             )
         )
 

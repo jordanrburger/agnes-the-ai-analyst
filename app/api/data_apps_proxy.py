@@ -47,8 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
@@ -58,18 +57,21 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.data_apps import (
     _PREVIEW_COOKIE_NAME,
+    REACHABLE_STATES,
     OwnerNotFoundError,
     _can_view,
     _feature_gate,
+    get_data_app_readiness,
     preview_cookie_name,
     redeploy_current,
     same_origin_serving_allowed,
     try_acquire_op_lease,
 )
+from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_via
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
+from app.auth.rate_limit import limiter as _rate_limiter
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
@@ -143,6 +145,7 @@ async def tls_check(request: Request, domain: str = Query(...)):
         raise HTTPException(status_code=404, detail="not_issuable")
     return {"ok": True, "domain": host}
 
+
 # Hop-by-hop headers (RFC 7230 §6.1) plus `host` — stripped in BOTH
 # directions. `host` specifically must not ride through to the upstream
 # (it would carry the caller's original Host, not `agnes-dataapp-<slug>`)
@@ -171,6 +174,12 @@ _HOP_BY_HOP = {
 # headers are never checked against this set — a data app setting its OWN
 # `Set-Cookie` on the way back is legitimate and none of this proxy's business.
 _CREDENTIAL_HEADERS = {"authorization", "cookie"}
+
+# Every inbound header in the `x-agnes-viewer*` family is stripped too, by
+# lowercase PREFIX (`VIEWER_HEADER_PREFIX`), before the proxy adds its own
+# `X-Agnes-Viewer` / `X-Agnes-Viewer-Token` (`app/auth/data_app_viewer.py`).
+# A plain dict → httpx would otherwise emit BOTH the caller's forged copy and
+# ours; stripping first is what makes the header the app receives ours alone.
 
 _TOUCH_DEBOUNCE_TTL_S = 30
 
@@ -213,7 +222,7 @@ def _get_row_or_404(slug: str) -> dict:
     return row
 
 
-def _resolve_proxy_caller(request: Request, slug: str, conn: Optional[object]) -> tuple[Optional[dict], bool]:
+def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> tuple[dict | None, bool]:
     """Resolve who's allowed to view ``/apps/<slug>/...``.
 
     Returns ``(user, via_preview)``. A ``data-app-preview:<slug>`` scoped
@@ -314,7 +323,7 @@ async def _run_wake_fn(fn, row: dict) -> None:
     except (RunnerUnavailable, RunnerError) as exc:
         detail = getattr(exc, "detail", None) or str(exc)
         repo.set_state(row["id"], "error", detail)
-    except Exception as exc:  # noqa: BLE001 — must never leave the app wedged in "deploying"
+    except Exception as exc:
         logger.exception("wake redeploy failed for data app %s", row.get("slug"))
         repo.set_state(row["id"], "error", str(exc))
 
@@ -412,7 +421,7 @@ allow same-origin serving.</p></div>
 """
 
 
-def _same_origin_serving_refused(request: Request, accepts_json: bool, via_preview: bool) -> Optional[Response]:
+def _same_origin_serving_refused(request: Request, accepts_json: bool, via_preview: bool) -> Response | None:
     """Refuse serving a hosted app on the MAIN origin unless explicitly allowed.
 
     A request rewritten from a data-app subdomain
@@ -458,30 +467,51 @@ def _readiness_poll_url(request: Request, slug: str) -> str:
     Relative by default — correct for the path-prefix form, and it avoids
     pinning a host into the page.
 
-    ABSOLUTE when the request arrived on an app subdomain.
+    ABSOLUTE when the request arrived on an app subdomain and an origin is
+    known — preferring the operator's explicit `server.public_url`, then
+    falling back to the deployment's own pinned origin (`SERVER_URL` /
+    `AGNES_BASE_URL`, the same env pair `app.auth.public_url` already
+    resolves OAuth/login redirects from), so most real deployments get a
+    real origin without an operator having to configure `public_url`
+    separately.
+
     `DataAppSubdomainMiddleware` rewrites EVERY path on `<slug>.<base>` to
     `/apps/<slug>/…`, with no carve-out for `/api/*` — so a relative poll
     became `/apps/<slug>/api/data-apps/<slug>/readiness`, landed back on the
     proxy, got the holding page's own HTML, threw in `r.json()`, was
     swallowed by the `catch`, and the page spun forever while the app was up
-    (Devin Review on this PR).
+    (Devin Review on this PR). A carve-out in the middleware would be the
+    wrong fix: an app may serve its own `/api/*` — the scaffolded dashboard
+    does exactly that — so diverting those to Agnes would break the app it
+    is hosting.
 
-    A carve-out in the middleware would be the wrong fix: an app may serve
-    its own `/api/*` — the scaffolded dashboard does exactly that — so
-    diverting those to Agnes would break the app it is hosting.
+    An instance with NO origin configured anywhere still gets the relative
+    form here (unchanged fallback) rather than guessing a host — safe only
+    because `proxy_app`'s own subdomain-readiness bypass (right below)
+    answers that relative poll correctly regardless of whether any origin
+    is configured, instead of relying on this function alone to prevent the
+    loop.
     """
     if not request.scope.get("agnes_data_app_subdomain"):
         return f"/api/data-apps/{slug}/readiness"
+    from app.auth.public_url import pinned_public_base_url
     from app.instance_config import get_public_url
 
-    base = (get_public_url() or "").rstrip("/")
-    # With no configured public URL there is nothing to point at but the
-    # subdomain itself, which is what swallows the poll. Keep the relative
-    # form (unchanged behaviour) rather than guessing a host.
+    base = (get_public_url() or pinned_public_base_url() or "").rstrip("/")
     return f"{base}/api/data-apps/{slug}/readiness" if base else f"/api/data-apps/{slug}/readiness"
 
 
-def _waking_response(request: Request, slug: str, accepts_json: bool) -> Response:
+def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_seconds: int) -> Response:
+    """The holding page (or its JSON equivalent).
+
+    ``grace_seconds`` is the page's give-up horizon, decided by the caller
+    because the two reasons for showing this page start their clocks at
+    different moments: a wake this request just triggered starts booting NOW
+    and gets the full window, while a deploy already under way gets only what
+    is left of it (:func:`_remaining_start_grace`). Passing it in — rather
+    than writing a number into the template — is what keeps the page from
+    calling an app "starting" long after this module has stopped.
+    """
     if accepts_json:
         return JSONResponse({"status": "waking"}, status_code=503)
     from app.web.router import templates
@@ -489,7 +519,18 @@ def _waking_response(request: Request, slug: str, accepts_json: bool) -> Respons
     return templates.TemplateResponse(
         request,
         "data_app_waking.html",
-        {"slug": slug, "readiness_url": _readiness_poll_url(request, slug)},
+        {
+            "slug": slug,
+            "readiness_url": _readiness_poll_url(request, slug),
+            "start_grace_seconds": max(0, int(grace_seconds)),
+            # The states this proxy would still serve from. The readiness
+            # probe returns the row's `state` alongside `ready`, so handing
+            # the page the same set the branch table uses lets it stop the
+            # moment a wake FAILS (`_run_wake_fn` writes `error`) instead of
+            # reading a dead app as a slow one and waiting out the whole
+            # grace under "taking longer than usual" (Devin Review on #2336).
+            "reachable_states": sorted(REACHABLE_STATES),
+        },
         status_code=503,
     )
 
@@ -503,7 +544,7 @@ def _waking_response(request: Request, slug: str, accepts_json: bool) -> Respons
 _START_GRACE_SECONDS = 420
 
 
-def _as_utc(value) -> Optional[datetime]:
+def _as_utc(value) -> datetime | None:
     """Coerce a DB timestamp to an aware UTC datetime, or None.
 
     Naive values are read as UTC. Those columns are zoneless `TIMESTAMP`
@@ -520,7 +561,7 @@ def _as_utc(value) -> Optional[datetime]:
             return None
     if not isinstance(value, datetime):
         return None
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 def _within_start_grace(row: dict) -> bool:
@@ -549,8 +590,29 @@ def _within_start_grace(row: dict) -> bool:
     stamps = [s for s in (_as_utc(row.get("last_deploy_at")), _as_utc(row.get("updated_at"))) if s is not None]
     if not stamps:
         return False
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return abs((now - max(stamps)).total_seconds()) < _START_GRACE_SECONDS
+
+
+def _remaining_start_grace(row: dict) -> int:
+    """Seconds of the start grace this row has LEFT, floored at zero.
+
+    The holding page's give-up horizon. :func:`_within_start_grace` answers
+    the same question as a boolean off the same stamps; this returns the
+    remainder, so a viewer arriving late into a deploy is not handed a fresh
+    full window. The server counts from the deploy; a page counting from its
+    own load let every new viewer restart the deadline (Devin Review on
+    #2336).
+
+    No stamps means no provable start time — which :func:`_within_start_grace`
+    reads as "not provably still starting" — so the remainder is zero and the
+    page says so at once instead of waiting out a window it cannot place.
+    """
+    stamps = [s for s in (_as_utc(row.get("last_deploy_at")), _as_utc(row.get("updated_at"))) if s is not None]
+    if not stamps:
+        return 0
+    elapsed = abs((datetime.now(UTC) - max(stamps)).total_seconds())
+    return max(0, int(_START_GRACE_SECONDS - elapsed))
 
 
 def _error_response(row: dict) -> Response:
@@ -560,9 +622,10 @@ def _error_response(row: dict) -> Response:
     )
 
 
-async def _proxy(request: Request, slug: str, path: str) -> Response:
+async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optional[dict[str, str]] = None) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
-    container.
+    container. ``viewer_headers`` (``build_viewer_headers``) are added after
+    the caller's own `x-agnes-viewer*` headers have been stripped.
 
     Deliberately does NOT use ``async with _upstream_client() as client:
     ...; return StreamingResponse(...)`` (a shape that would close the
@@ -576,7 +639,9 @@ async def _proxy(request: Request, slug: str, path: str) -> Response:
     headers = {
         k: v
         for k, v in request.headers.items()
-        if k.lower() not in _HOP_BY_HOP and k.lower() not in _CREDENTIAL_HEADERS
+        if k.lower() not in _HOP_BY_HOP
+        and k.lower() not in _CREDENTIAL_HEADERS
+        and not k.lower().startswith(VIEWER_HEADER_PREFIX)
     }
     # A subdomain-origin request (rewritten by
     # app/data_apps_subdomain.py, which stamps this scope marker) serves
@@ -584,6 +649,8 @@ async def _proxy(request: Request, slug: str, path: str) -> Response:
     # unlike the `/apps/<slug>/...` path-prefix form of the same route.
     if not request.scope.get("agnes_data_app_subdomain"):
         headers["X-Forwarded-Prefix"] = f"/apps/{slug}"
+    if viewer_headers:
+        headers.update(viewer_headers)
 
     client = _upstream_client()
     try:
@@ -650,6 +717,48 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     serving path (wave 3C, spec §7).
     """
     _feature_gate()
+
+    # Subdomain-origin requests are rewritten by DataAppSubdomainMiddleware to
+    # `/apps/<slug>/<original path>` before they reach this catch-all route —
+    # with no carve-out, because an app may legitimately serve its own
+    # `/api/*` (see `_readiness_poll_url`'s docstring). The one path that
+    # rewrite can turn into a dead end: the holding page's OWN readiness poll,
+    # when no `server.public_url` is configured and `_readiness_poll_url`
+    # falls back to a relative URL. That poll lands HERE, this route
+    # re-evaluates the same not-yet-ready state, and hands back another
+    # holding page — the poll can never observe a flip to ready, even once
+    # the app genuinely is, because the one request that would tell it never
+    # reaches `get_data_app_readiness`. Recognized here and delegated to the
+    # real handler regardless of whether `public_url` is set.
+    #
+    # GET only, and only the exact literal path: the holding page's poll is
+    # always a GET (see `data_app_waking.html`), so a real app's own POST/PUT
+    # /PATCH/DELETE handler at this same path — unlikely, but this route
+    # otherwise preserves every method for the app container — is left alone.
+    # A GET collision is still possible in principle (an app choosing this
+    # exact path for its own GET route), same as any reserved-path tradeoff;
+    # narrower than that needs the app's own opt-out, out of scope here.
+    if (
+        request.method == "GET"
+        and request.scope.get("agnes_data_app_subdomain") == slug
+        and path == f"api/data-apps/{slug}/readiness"
+    ):
+        readiness_response = Response()
+        result = await get_data_app_readiness(slug, request, readiness_response)
+        json_response = JSONResponse(result)
+        # Carry over whatever `get_data_app_readiness` set on its own
+        # throwaway `Response` (the CORS headers from `_readiness_cors_headers`)
+        # WITHOUT its `content-length`/`content-type` — an empty `Response()`
+        # defaults those to the empty body it never got, and blindly copying
+        # them over `JSONResponse`'s own correctly computed pair truncates the
+        # body to zero bytes on the wire (a real HTTP client honors
+        # `content-length`; an in-process `TestClient` does not, which is why
+        # this silently passed the first test written against it).
+        for key, value in readiness_response.headers.items():
+            if key.lower() not in ("content-length", "content-type"):
+                json_response.headers[key] = value
+        return json_response
+
     row = _get_row_or_404(slug)
     # Off the event loop: _resolve_proxy_caller does DB-backed auth
     # (get_current_user + resolve_token_to_user), which would otherwise
@@ -675,8 +784,13 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     state = row["state"]
 
     if state == "running":
+        # Minted HERE and nowhere earlier: after RBAC, after the same-origin
+        # gate, and only for a request that is actually going to be served
+        # from the container — a holding page carries no identity. Off the
+        # event loop: the group lookup behind the assertion is a DB read.
+        viewer_headers = await run_in_threadpool(build_viewer_headers, row, user, viewer_via(user, via_preview))
         try:
-            return await _proxy(request, slug, path)
+            return await _proxy(request, slug, path, viewer_headers)
         except (httpx.ConnectError, httpx.ConnectTimeout):
             # A refused connection is not proof the app is broken, and this
             # is a latch: nothing clears `error` except a redeploy, because
@@ -716,9 +830,11 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                 # through to the sleeping branch's wake rather than recording
                 # an error the caller would have to redeploy away.
                 await _trigger_wake(row)
-                return _waking_response(request, slug, accepts_json)
+                # Wake just triggered: the boot starts now, so the full window.
+                return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
             if container == "running" and _within_start_grace(row):
-                return _waking_response(request, slug, accepts_json)
+                # Already booting when we got here — only the remainder is left.
+                return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
             if container is not None:
                 detail = "container not listening" if container == "running" else f"container {container}"
                 data_apps_repo().set_state(row["id"], "error", detail)
@@ -726,10 +842,13 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
 
     if state == "sleeping":
         await _trigger_wake(row)
-        return _waking_response(request, slug, accepts_json)
+        # Wake just triggered: the boot starts now, so the full window.
+        return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
 
     if state == "deploying":
-        return _waking_response(request, slug, accepts_json)
+        # The deploy started before this page load; hand over what is left of
+        # its window, not a fresh one per viewer.
+        return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
 
     if state in ("stopped", "created"):
         return _not_running_response(slug, state, accepts_json)
@@ -743,7 +862,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     return _not_running_response(slug, state, accepts_json)
 
 
-def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[Optional[dict], bool]:
+def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bool]:
     """Resolve the caller for a WS handshake through the exact same
     resolution as the HTTP proxy (:func:`_resolve_proxy_caller`) — preview
     token first with the same slug-scoping, then the normal
@@ -805,6 +924,10 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
 
     _touch(row)
 
+    # Same placement rule as the HTTP handler: after every gate, only for a
+    # handshake that is actually going upstream.
+    viewer_headers = await run_in_threadpool(build_viewer_headers, row, user, viewer_via(user, via_preview))
+
     await websocket.accept()
 
     query = f"?{websocket.url.query}" if websocket.url.query else ""
@@ -812,13 +935,14 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
 
     import websockets
 
-    # No caller headers (incl. `Authorization`/`Cookie`) are forwarded to the
+    # No CALLER headers (incl. `Authorization`/`Cookie`) are forwarded to the
     # upstream handshake at all — same credential-hygiene guarantee as the
-    # HTTP proxy's `_CREDENTIAL_HEADERS` strip, just trivially satisfied here
-    # since this bridge never builds a header dict from `websocket.headers`
-    # in the first place.
+    # HTTP proxy's `_CREDENTIAL_HEADERS` strip, trivially satisfied here since
+    # this bridge never builds a header dict from `websocket.headers`. The
+    # ONLY headers added are the proxy's own viewer identity headers
+    # (`app/auth/data_app_viewer.py`), exactly as on the HTTP path.
     try:
-        async with websockets.connect(upstream_url) as upstream:
+        async with websockets.connect(upstream_url, additional_headers=viewer_headers) as upstream:
 
             async def client_to_upstream() -> None:
                 try:

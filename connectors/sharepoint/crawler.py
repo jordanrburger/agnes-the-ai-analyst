@@ -110,10 +110,15 @@ from urllib.parse import urlsplit
 import httpx
 
 from connectors.sharepoint import graph_client
-from connectors.sharepoint.acl_sync import active_zone_rows
+from connectors.sharepoint.acl_sync import active_zone_rows, scope_rel_root
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
-from connectors.sharepoint.shard_plan import SIGNAL_NONE, PlanningBudgetExhausted, compute_shard_plan
+from connectors.sharepoint.shard_plan import (
+    SIGNAL_NONE,
+    PlanningAborted,
+    PlanningBudgetExhausted,
+    compute_shard_plan,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -541,6 +546,32 @@ class CrawlStopped(CrawlError):
     """
 
 
+class CrawlSuperseded(CrawlStopped):
+    """A NEWER trigger has claimed this connection's extraction, so this run
+    is a zombie and must stop (issue #2333).
+
+    Deliberately a SUBCLASS of :class:`CrawlStopped`, not a sibling: the
+    abort happens at the same quiescent points and leaves state on disk
+    exactly as consistent, so it is recorded the same way —
+    ``interrupted_reason="stopped"``, resumable, never ``"error"`` (see
+    :data:`_STOP_REASONS`). What distinguishes it for an operator is the
+    message, and the run row's ``error`` string built from it, not a new
+    outcome vocabulary the fleet view and the card would both have to learn.
+
+    Why a run can be a zombie at all: ``app/api/admin_extraction.py::
+    cancel_extraction_run`` force-finalizes the owning job row and closes
+    the ``extraction_runs`` row IMMEDIATELY, deliberately, "never waiting on
+    the crawl to notice, because a genuinely stuck loop might not" — but
+    Python cannot force-kill the handler thread actually running the crawl.
+    That handler keeps producing REAL side effects (file walks, state
+    writes, child-job enqueues) until it next reaches a checkpoint,
+    whatever its own job row now says. The run generation
+    (:func:`claim_run_generation`) is what makes "you are superseded" a
+    signal a retrigger cannot clear out from under it — unlike the
+    cooperative stop flag, which a retrigger deliberately does clear.
+    """
+
+
 class GraphThrottled(CrawlError):
     """429s exceeded this request's attempt / total-wait budget."""
 
@@ -552,10 +583,13 @@ class GraphThrottled(CrawlError):
 #: nothing is known about how far the state file got, and "your work is safe"
 #: must never be guessed.
 #:
-#: Order is irrelevant (the classes are disjoint siblings), but the mapping
-#: is a tuple rather than a dict because ``isinstance`` — not an exact type
-#: lookup — is what has to decide, so a future subclass of any of them
-#: inherits the right reason instead of silently falling through to "error".
+#: Order is irrelevant (the classes named below are mutually exclusive), but
+#: the mapping is a tuple rather than a dict because ``isinstance`` — not an
+#: exact type lookup — is what has to decide, so a future subclass of any of
+#: them inherits the right reason instead of silently falling through to
+#: "error". :class:`CrawlSuperseded` is exactly such a subclass (of
+#: ``CrawlStopped``) and reports ``"stopped"`` through that mechanism rather
+#: than needing an entry — and a new outcome vocabulary — of its own.
 _STOP_REASONS: tuple[tuple[type[BaseException], str], ...] = (
     (CrawlTimeout, "timeout"),
     (CrawlStopped, "stopped"),
@@ -590,59 +624,349 @@ def _stop_reason(exc: BaseException) -> str:
 #: (``app/api/admin_extraction.py``) cannot spell it two different ways.
 STOP_REQUESTED_AT_KEY = "stop_requested_at"
 
+#: The job the stop flag beside it is AIMED at: the connection's in-flight
+#: ``corpus-extraction`` job at the moment Stop/Cancel was pressed, resolved
+#: by the caller (``app/api/admin_extraction.py``) and simply recorded here,
+#: or absent when there was none in flight. This is what tells a starting
+#: run "this flag is mine" apart from "this flag is leftover from something
+#: else" — see :func:`_clear_stale_stop`. Issue #2333 finding (3): that
+#: question used to be answered by comparing the flag's own wall-clock stamp
+#: against the triggering job row's ``created_at``, two values written by
+#: two DIFFERENT hosts in a role-split deployment, where clock skew could
+#: make a genuinely fresh Stop request look like it predated the trigger it
+#: was meant to cancel and get silently cleared. Identity does not skew.
+STOP_JOB_ID_KEY = "stop_job_id"
 
-def request_stop(connection_id: str) -> str:
-    """Ask this connection's crawl to stop at its next quiescent point.
+#: The monotonic per-connection extraction-ownership counter — see
+#: :func:`claim_run_generation` and :class:`CrawlSuperseded`.
+RUN_GENERATION_KEY = "run_generation"
 
-    Returns the ISO timestamp recorded. Safe to call whether or not a run is
-    currently active: a stop requested while nothing is running simply
-    waits on the connection row until the NEXT run starts, at which point
-    :func:`_clear_stale_stop` clears it unconsumed — a stop meant for a run
-    that already finished (or never started) must never reach forward and
-    kill a future, unrelated one.
+
+def claim_run_generation(connection_id: str) -> Optional[int]:
+    """Claim this connection's extraction for THIS trigger and return the
+    new run generation (issue #2333). ``None`` when the connection row is
+    gone.
+
+    Called exactly once per TOP-LEVEL trigger — :func:`run_builtin_crawl`,
+    plus ``app.api.admin_sharepoint._trigger_shard_rerun``, the named-shard
+    re-run that enters :func:`_enqueue_shard_plan` directly instead of going
+    through the planner. Every actor then carries the generation it was
+    claimed under (the inline crawl and the planner as an argument, each
+    shard child in its own payload) and re-checks it before side-effecting
+    writes. An actor whose generation is no longer the current one is a
+    zombie and raises :class:`CrawlSuperseded`.
+
+    Why a counter rather than the run row's status, or a scan for live
+    shard children: a cancel force-finalizes the job row and closes
+    ``extraction_runs`` immediately without waiting for the handler to
+    notice, so neither says anything reliable about whether that handler is
+    still running; and a liveness scan finds nothing at all when the zombie
+    is a planner that has not enqueued its children yet, or an inline crawl,
+    which has no children even in principle. A monotonic claim needs no
+    liveness question answered at all: the moment a newer trigger claims,
+    every older claim is stale by definition, however long its holder runs
+    and whatever its job row says.
+
+    The bump is ONE atomic storage-layer operation
+    (:meth:`SourceConnectionsRepository.claim_run_generation`: a single
+    transaction under the row's own lock), never a read here followed by a
+    write — two concurrent triggers must never be handed the same
+    generation.
+
+    A repo failure logs and returns ``None`` rather than failing the whole
+    trigger: the generation is a safety net over an already-cancelled run,
+    and a transient storage hiccup must not be able to stop this connection
+    from crawling at all. ``None`` disables the supersede check for this
+    run — i.e. degrades to the cooperative stop flag alone, exactly the
+    behaviour that predates this counter — and says so in the log.
+
+    That degradation lasts the WHOLE run: no later stage retries the claim.
+    Spelled out here because of a 2026-09-08 review finding on the first
+    version of this mechanism, where :func:`_enqueue_shard_plan` claimed
+    when handed ``None``. Claiming at the tail of planning made a trigger
+    whose own claim had failed the NEWEST owner, superseding whichever run
+    had legitimately claimed the connection while it planned.
     """
     from src.repositories import source_connections_repo
 
-    repo = source_connections_repo()
-    row = repo.get(connection_id) or {}
-    extraction = dict((row.get("config") or {}).get("extraction") or {})
-    stamp = _now_iso()
-    extraction[STOP_REQUESTED_AT_KEY] = stamp
-    repo.config_patch(connection_id, {"extraction": extraction})
+    try:
+        return source_connections_repo().claim_run_generation(connection_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "sharepoint crawl: could not claim a run generation for %s: %s — this run cannot detect being "
+            "superseded by a later trigger and will rely on the cooperative stop flag alone",
+            connection_id,
+            exc,
+        )
+        return None
+
+
+def request_stop(connection_id: str, *, job_id: Optional[str] = None) -> str:
+    """Ask this connection's crawl to stop at its next quiescent point.
+
+    Returns the ISO timestamp recorded. ``job_id`` is the connection's
+    in-flight ``corpus-extraction`` job, when the caller can resolve one
+    (``app/api/admin_extraction.py`` does, off the trigger's own idempotency
+    key) — recorded as :data:`STOP_JOB_ID_KEY` so a run starting later can
+    tell a stop aimed at ITSELF apart from one left over from an earlier
+    run. Safe to call whether or not a run is currently active: a stop
+    requested while nothing is running simply waits on the connection row
+    until the NEXT run starts, at which point :func:`_clear_stale_stop`
+    clears it unconsumed — a stop meant for a run that already finished (or
+    never started) must never reach forward and kill a future, unrelated
+    one.
+
+    The timestamp is FULL (microsecond) precision, unlike ``_now_iso()``'s
+    second-truncated stamp everywhere else in this module. It is no longer
+    ORDERED against anything — issue #2333 finding (3) replaced that
+    comparison with the ``job_id`` attribution above, precisely because two
+    roles' clocks are not comparable — but it is what the operator is shown
+    and what :meth:`SourceConnectionsRepository.clear_stop_requested_if_
+    unchanged` compares as an opaque token, and a same-second
+    cancel-then-retrigger must not make two distinct requests
+    indistinguishable to that guard.
+
+    Writes through :meth:`SourceConnectionsRepository.merge_extraction`
+    rather than a plain ``get()`` + ``config_patch()`` pair: a 2026-09-07
+    finding on an earlier version of this function found that a concurrent
+    dispatch-bookkeeping write (``app/api/admin_sharepoint.py::
+    _record_extraction_dispatch``, itself already using this same atomic
+    merge) could commit its own ``last_run_at``/``last_job_id`` between
+    this function's read and its write, and this function's own
+    already-computed ``extraction`` snapshot would then silently drop
+    them. Merging inside one transaction, re-reading fresh, means the two
+    writers can never clobber each other's key regardless of ordering.
+    """
+    from src.repositories import source_connections_repo
+
+    stamp = datetime.now(timezone.utc).isoformat()
+    source_connections_repo().merge_extraction(
+        connection_id, {STOP_REQUESTED_AT_KEY: stamp, STOP_JOB_ID_KEY: job_id}
+    )
     return stamp
 
 
-def _clear_stale_stop(connection_id: str) -> None:
+def _clear_stale_stop(connection_id: str, *, triggering_job_id: Optional[str] = None) -> None:
     """Clear any stop flag left over from a PREVIOUS run, at the START of
     THIS one. A stop requested for a run that already finished, failed, or
     never started must not be honored by the next, unrelated run — this is
     what keeps the flag from reaching forward past the run it was meant to
     stop.
+
+    ``triggering_job_id`` — this run's own job id, when known (see
+    :func:`_clear_stale_stop_for_trigger`) — is what keeps this safe to call
+    even though ENQUEUEING a run and actually STARTING it are two different
+    moments, sometimes minutes apart (a large site's shard-planning Graph
+    calls, a busy job queue): a flag whose recorded
+    :data:`STOP_JOB_ID_KEY` IS this very job was written once this run's own
+    trigger was already in motion — an admin pressing Stop while the job
+    was still queued, or while a large site was still being planned — and
+    must still reach the run it was aimed at, never be wiped by that same
+    run's own start-up. Such a flag is left in place, uncleared, for the
+    run's own cooperative-stop checks to honor.
+
+    Everything else is stale and cleared: a flag aimed at a DIFFERENT job
+    (a previous run's, including one an admin cancelled), and an
+    unattributed flag (no ``stop_job_id`` at all — requested while nothing
+    was in flight, or by a caller that could not resolve one). A caller
+    with no ``triggering_job_id`` of its own — a payload built outside the
+    worker, a manual replay — has no identity to attribute against and
+    takes the same unconditional clear this function always did.
+
+    Issue #2333 finding (3): this decision used to be a wall-clock
+    comparison of the flag's stamp against the triggering job row's
+    ``created_at``. Those two values are written wherever the Stop request
+    and the enqueue happened to land — the ``api`` role and
+    ``scheduler``/``worker`` respectively — so in a role-split deployment
+    they are not comparable at all, and skew could silently clear a
+    deliberate, genuinely fresh stop. Job identity is exact and needs no
+    synchronized clocks.
+
+    The clear itself is an ATOMIC compare-and-delete
+    (``clear_stop_requested_if_unchanged``), not a read-then-``config_
+    patch`` of a precomputed snapshot: a `request_stop` that commits a
+    FRESH flag between this function's own read (above) and the clear
+    below is re-checked, under the repo's own lock, against the value
+    actually decided to be stale — and left untouched if it no longer
+    matches, rather than being silently overwritten by that snapshot.
     """
     from src.repositories import source_connections_repo
 
     repo = source_connections_repo()
     row = repo.get(connection_id) or {}
-    extraction = dict((row.get("config") or {}).get("extraction") or {})
-    if extraction.pop(STOP_REQUESTED_AT_KEY, None) is not None:
-        repo.config_patch(connection_id, {"extraction": extraction})
+    extraction = (row.get("config") or {}).get("extraction") or {}
+    stamp = extraction.get(STOP_REQUESTED_AT_KEY)
+    if not stamp:
+        return
+    aimed_at = extraction.get(STOP_JOB_ID_KEY)
+    if triggering_job_id is not None and aimed_at is not None and str(aimed_at) == str(triggering_job_id):
+        return
+    repo.clear_stop_requested_if_unchanged(connection_id, stamp)
 
 
-def _stop_requested(connection_id: str) -> Optional[str]:
-    """This connection's live stop flag, or ``None``.
+def _shard_children_still_live(connection_id: str) -> bool:
+    """True if this connection still has a QUEUED or RUNNING ``corpus-
+    extraction-shard`` job — a child from a PREVIOUS sharded run whose
+    PARENT ``extraction_runs`` row a cancel already force-closed (by
+    design, immediately, "never waiting on the crawl to notice, because a
+    genuinely stuck loop might not" — see ``app/api/admin_extraction.py::
+    cancel_extraction_run``) without waiting for those children to
+    actually notice the stop flag and exit on their own.
 
-    A fresh repo read every call — deliberately, not cached — because the
-    signal is written by a DIFFERENT process (the admin API handling
-    ``POST …/extraction/stop``) than the one running this crawl.
+    :func:`_clear_stale_stop_for_trigger` consults this before clearing,
+    and refuses the whole trigger while it finds any: those children hold
+    an extraction lane each, and a fresh plan enqueued alongside them would
+    double this connection's in-flight shard work for as long as they take
+    to drain. It is ALSO what keeps :func:`_enqueue_shard_plan`'s
+    generation-scoped idempotency key safe from a job RETRY of the same
+    trigger — the retried attempt claims a NEW generation, so its children
+    no longer dedup against the previous attempt's, and this refusal is
+    what stops both sets existing at once.
+
+    What this check is NOT, since issue #2333: the guard against a
+    superseded planner's children aliasing a fresh run's. It cannot be —
+    when a cancel lands BEFORE the planner enqueued anything (a large
+    site's Graph enumeration runs for minutes) there is nothing live to
+    find, and an INLINE crawl never has shard children at all. That is the
+    run generation's job (:func:`claim_run_generation`), and the key
+    namespace is scoped by it so two generations' children can never share
+    a job row in the first place.
+
+    Queries by that SAME idempotency-key prefix (``jobs_repo().
+    list_by_idempotency_prefix``, ``idx_jobs_idem``-backed) rather than
+    ``list()``'s own ``kind``+``status``+``limit`` scan: a fleet busy
+    enough to have 200+ OTHER connections' shard jobs in the same status
+    would make that scan's ``created_at DESC LIMIT 200`` miss an OLDER
+    connection's own still-live child entirely — exactly the failure this
+    function exists to prevent, just reintroduced by its own bound.
+    """
+    from src.repositories import jobs_repo
+
+    prefix = f"{_SHARD_JOB_KIND}:{connection_id}:"
+    jobs = jobs_repo().list_by_idempotency_prefix(prefix, statuses=("queued", "running"))
+    return any(job.get("kind") == _SHARD_JOB_KIND for job in jobs)
+
+
+class _PreviousRunStillDraining(CrawlError):
+    """Raised by :func:`_clear_stale_stop_for_trigger` to refuse an ENTIRE
+    trigger — never merely skip the clear — while a previous sharded run's
+    cancelled children are still queued or running for this connection.
+
+    2026-09-07 finding on the first version of this guard: merely leaving
+    the stop flag in place while letting THIS trigger's own plan get
+    created anyway is not enough. A fresh shard plan's children share the
+    SAME deterministic idempotency-key namespace as the OLD parent's
+    still-live ones (``corpus-extraction-shard:{connection_id}:{index}``),
+    so ``jobs_repo().enqueue()``'s own dedup silently aliases each "new"
+    child onto the matching OLD one — the NEW parent row this trigger just
+    opened then never receives a single completion and stays ``running``
+    forever, blocking every trigger after it too (the SAME liveness check
+    would now see ITS OWN stranded children and refuse indefinitely).
+    Refusing before ANY parent row or shard plan is created is what avoids
+    that: the caller sees a clean failure (the job fails and can be
+    retried, or the HTTP caller gets a 409) instead of a silently stranded
+    run, and a retry once the old children have actually drained succeeds
+    normally.
+    """
+
+
+def _clear_stale_stop_for_trigger(connection_id: str, job_id: Optional[str]) -> None:
+    """The single call site for :func:`_clear_stale_stop`, made once per
+    TOP-LEVEL trigger (:func:`run_builtin_crawl`) — covering both the inline
+    crawl and the auto-parallel planner's sharded path alike, since both
+    reach this connection's stop flag through the SAME key.
+
+    Raises :class:`_PreviousRunStillDraining` — refusing the WHOLE trigger,
+    caught by ``run_builtin_crawl``'s worker-level caller (the ``corpus-
+    extraction`` job fails outright — this kind registers ``retry_in_
+    seconds=None``, same as any other crawl failure, so there is NO
+    automatic backoff retry here; an operator must manually retrigger once
+    the fleet view shows nothing queued or running for this connection) and
+    by ``_trigger_shard_rerun``'s HTTP caller (translated to a 409) —
+    whenever :func:`_shard_children_still_live` cannot affirmatively
+    confirm there are NO queued/running ``corpus-extraction-shard`` jobs
+    left for this connection: either it found some (a previous run's
+    cancelled children still draining), or the check itself failed and
+    liveness is simply unknown. Both cases get the SAME refusal — see
+    :class:`_PreviousRunStillDraining` for why merely preserving the flag
+    while letting this trigger proceed anyway is not sufficient, and why
+    "unknown" cannot be treated as "clear".
+
+    Otherwise hands ``job_id`` to :func:`_clear_stale_stop` as the identity
+    to attribute the flag against — populated only when this run was
+    actually dispatched through the worker (see ``app/worker/kinds.py::
+    _payload_for_handler``); a payload built outside it (a test, a manual
+    replay) has no identity and falls back to the unconditional clear.
+
+    Issue #2333 finding (3): this used to resolve the triggering job's
+    ``created_at`` through ``jobs_repo().get(job_id)`` and compare it, as a
+    wall-clock instant, against the flag's own stamp. That comparison is
+    gone, and with it a whole class of failure — the two values are written
+    by different roles on different hosts, and the lookup itself could fail
+    and leave this function guessing. Nothing here reads a job row any
+    more; the flag names the job it was aimed at.
+    """
+    try:
+        still_live = _shard_children_still_live(connection_id)
+    except Exception as exc:
+        raise _PreviousRunStillDraining(
+            f"could not verify connection {connection_id!r} has no live shard children from a previous "
+            f"cancelled run (jobs repo error: {exc}) — refusing this trigger rather than risk a stranded parent"
+        ) from exc
+    if still_live:
+        raise _PreviousRunStillDraining(
+            f"connection {connection_id!r} still has live shard children from a cancelled run — refusing this "
+            "trigger until they finish; retry once none of this connection's shards are queued or running"
+        )
+
+    try:
+        _clear_stale_stop(connection_id, triggering_job_id=job_id)
+    except Exception as exc:  # noqa: BLE001
+        # A failed clear leaves a stale flag stuck, and every child of THIS
+        # trigger will read it and stop immediately — the same zero-work
+        # outcome the whole fix targets, just from a transient repo failure
+        # instead of a missing clear call.
+        logger.warning("sharepoint crawl: could not clear a stale stop flag for %s: %s", connection_id, exc)
+
+
+def _extraction_state(connection_id: str) -> Dict[str, Any]:
+    """This connection's ``config.extraction`` sub-object, or ``{}``.
+
+    A fresh repo read every call — deliberately, not cached — because both
+    signals inside it are written by a DIFFERENT process than the one
+    running this crawl: the stop flag by the admin API handling ``POST
+    …/extraction/stop``, the run generation by whichever worker claimed the
+    NEXT trigger.
     """
     from src.repositories import source_connections_repo
 
     row = source_connections_repo().get(connection_id)
     if not row:
-        return None
-    extraction = (row.get("config") or {}).get("extraction") or {}
-    stamp = extraction.get(STOP_REQUESTED_AT_KEY)
+        return {}
+    return (row.get("config") or {}).get("extraction") or {}
+
+
+def _stop_requested(connection_id: str) -> Optional[str]:
+    """This connection's live stop flag, or ``None``."""
+    stamp = _extraction_state(connection_id).get(STOP_REQUESTED_AT_KEY)
     return str(stamp) if stamp else None
+
+
+def _parse_run_generation(value: Any) -> int:
+    """A persisted run generation as an int; ``0`` for absent, ``None``, or
+    unparseable. Never raises: a corrupt counter must not be able to crash
+    a crawl at every checkpoint, and ``0`` is the value that predates any
+    claim, so it can never look NEWER than a real one."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _run_generation(connection_id: str) -> int:
+    """This connection's CURRENT run generation (``0`` before any trigger
+    has claimed it) — see :func:`claim_run_generation`."""
+    return _parse_run_generation(_extraction_state(connection_id).get(RUN_GENERATION_KEY))
 
 
 #: Cadence for the file-boundary stop check. Between delta pages the check
@@ -654,25 +978,54 @@ _STOP_CHECK_EVERY_ITEMS = 10
 
 
 class _StopWatcher:
-    """Polls :func:`_stop_requested` at the crawl's existing quiescent
-    points — the cooperative-stop counterpart to :class:`_Deadline`.
+    """Polls this connection's ``config.extraction`` at the crawl's existing
+    quiescent points — the cooperative-stop counterpart to
+    :class:`_Deadline`, and since issue #2333 also the supersede check.
 
-    Unlike the deadline (an in-memory clock comparison), honoring a stop
-    costs a repo read every time it is checked, which is why — unlike the
-    deadline — the two call sites below use a DIFFERENT cadence: always
+    TWO signals, ONE repo read (:func:`_extraction_state`), so the
+    supersede check costs nothing on top of the stop check:
+
+    * the cooperative stop flag an admin set -> :class:`CrawlStopped`;
+    * a run generation that has moved past ``generation``, i.e. a NEWER
+      trigger has claimed this connection -> :class:`CrawlSuperseded`.
+
+    ``generation`` is what THIS run claimed at its own start
+    (:func:`claim_run_generation`), or ``None`` for a caller that never
+    claimed one — a direct :func:`_run_crawl_async` call from a test, a
+    manual replay — which keeps exactly the pre-#2333 behaviour of honoring
+    the flag alone. A claimed generation can only ever be superseded, never
+    un-superseded: the counter is monotonic and nothing clears it, which is
+    precisely what the stop flag cannot promise, since a legitimate
+    retrigger deliberately clears that.
+
+    Unlike the deadline (an in-memory clock comparison), honoring either
+    signal costs a repo read every time it is checked, which is why — unlike
+    the deadline — the two call sites below use a DIFFERENT cadence: always
     between delta pages (:meth:`check_page_boundary`), but only every
     :data:`_STOP_CHECK_EVERY_ITEMS` completed items between files
-    (:meth:`maybe_check_item_boundary`). Both raise :class:`CrawlStopped` at
-    a boundary the resume guarantee already treats as consistent, exactly
-    like a timeout.
+    (:meth:`maybe_check_item_boundary`). The planner has a third
+    (:meth:`check_planning_boundary`, wired to ``compute_shard_plan``'s own
+    progress callback), which is the only checkpoint a run has during a
+    large site's minutes-long enumeration. All three raise at a boundary
+    the resume guarantee already treats as consistent, exactly like a
+    timeout.
     """
 
-    def __init__(self, connection_id: str, *, every: int = _STOP_CHECK_EVERY_ITEMS) -> None:
+    def __init__(
+        self, connection_id: str, *, generation: Optional[int] = None, every: int = _STOP_CHECK_EVERY_ITEMS
+    ) -> None:
         self.connection_id = connection_id
+        self.generation = generation
         self.every = max(1, int(every))
         self._last_checked = 0
 
     def check_page_boundary(self) -> None:
+        self._raise_if_stopped()
+
+    def check_planning_boundary(self) -> None:
+        """The shard planner's own checkpoint. Same unconditional check a
+        page boundary makes — a planning progress tick is already several
+        Graph round trips apart, so one repo read there is noise."""
         self._raise_if_stopped()
 
     def maybe_check_item_boundary(self, items_done: int) -> None:
@@ -682,7 +1035,15 @@ class _StopWatcher:
         self._raise_if_stopped()
 
     def _raise_if_stopped(self) -> None:
-        stamp = _stop_requested(self.connection_id)
+        extraction = _extraction_state(self.connection_id)
+        if self.generation is not None:
+            current = _parse_run_generation(extraction.get(RUN_GENERATION_KEY))
+            if current > self.generation:
+                raise CrawlSuperseded(
+                    f"a newer trigger claimed this connection (run generation {current} > {self.generation}) — "
+                    "stopping this superseded run; the next run resumes"
+                )
+        stamp = extraction.get(STOP_REQUESTED_AT_KEY)
         if stamp:
             raise CrawlStopped(f"stop requested at {stamp} — stopping; the next run resumes")
 
@@ -737,6 +1098,98 @@ def _crawl_state_kind(shard_key: Optional[str] = None) -> str:
     return "crawl" if shard_key is None else f"crawl:{shard_key}"
 
 
+#: ``ctags``/``failed_items``/``empty_items`` — the per-FILE collections
+#: split OUT of the connection's hot ``sharepoint_connection_state`` row on
+#: Postgres (migration ``0110_sharepoint_crawl_items``): a connection with a
+#: few hundred thousand documents grew these three maps to tens of
+#: megabytes combined, and every checkpoint rewrote that whole payload —
+#: Postgres always produces a brand-new toasted value for a changed
+#: ``jsonb`` column, even via ``jsonb_set`` targeting one key, so every
+#: checkpoint orphaned the PREVIOUS copy's TOAST chunks (measured on a live
+#: instance: ~21,900 dead tuples/minute, ~60 GB/day of table growth while a
+#: crawl runs — reclaimed for reuse by autovacuum but never returned to the
+#: OS). See :func:`load_state`/:func:`save_state` for the split, and
+#: :class:`_TrackedDict`/:func:`_drain_item_deltas` for how a checkpoint
+#: flushes only what actually changed.
+_ITEM_TABLE_FIELDS: Tuple[str, ...] = ("ctags", "failed_items", "empty_items")
+
+
+class _TrackedDict(dict):
+    """A plain ``dict`` that also tracks which keys were set/removed since
+    the last :meth:`drain_dirty` call — what lets :func:`save_state` flush
+    only THIS checkpoint's changes into the per-item Postgres table
+    (:data:`_ITEM_TABLE_FIELDS`) instead of rewriting the whole map.
+
+    Every existing ``ctags[stable_id] = ...`` / ``failed_items.pop(sid,
+    None)`` call site in this module keeps working completely unmodified —
+    this is API-identical to a plain dict for every operation those sites
+    use (``[]=``, ``.pop``, ``.get``, ``.items``, ``.values``, ``in``,
+    ``len``).
+
+    Mirrors ``connectors.sharepoint.facts_extraction._PartitionDocsLedger``
+    (same problem, same shape) — kept as its own small class rather than a
+    shared import: the two live in different modules for a reason (this
+    module's own "a corrupt facts pass must never cost the crawl its
+    deltaLinks" isolation argument), and neither should reach into the
+    other's internals for something this small.
+    """
+
+    def __init__(self, initial: Optional[Dict[str, Any]] = None) -> None:
+        super().__init__(initial or {})
+        self._dirty_set: set = set()
+        self._dirty_removed: set = set()
+
+    def __setitem__(self, key: str, value: Any) -> None:  # noqa: D105
+        super().__setitem__(key, value)
+        self._dirty_set.add(key)
+        self._dirty_removed.discard(key)
+
+    def pop(self, key: str, *default: Any) -> Any:  # noqa: D102
+        had_key = key in self
+        result = super().pop(key, *default)
+        if had_key:
+            self._dirty_removed.add(key)
+            self._dirty_set.discard(key)
+        return result
+
+    def drain_dirty(self) -> Tuple[Dict[str, Any], List[str]]:
+        """Every key set/removed since the last drain — ``(set_entries,
+        removed)`` — and clears the tracking."""
+        set_entries = {key: self[key] for key in self._dirty_set if key in self}
+        removed = sorted(self._dirty_removed)
+        self._dirty_set.clear()
+        self._dirty_removed.clear()
+        return set_entries, removed
+
+
+def _drain_item_deltas(state: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Snapshot what changed in ``ctags``/``failed_items``/``empty_items``
+    since the last :func:`save_state` call — always returns all three
+    fields, each ``{"set": {...}, "removed": [...], "reset": bool}``.
+
+    ``reset`` is true when the caller reassigned the whole key to a plain
+    ``dict`` rather than mutating a :class:`_TrackedDict` in place — the
+    resync (``state["failed_items"] = {}``) and sharded-finalize
+    (``state["ctags"] = {}``) call sites. The per-item store must then WIPE
+    this field's column for every row of ``(connection_id, kind)`` before
+    applying ``set`` — which, for every current reset call site, is always
+    empty; the general case replays whatever the plain dict actually held,
+    so a future caller that reassigns to a non-empty dict is handled the
+    same way as "wipe, then set this as the new complete state".
+    """
+    result: Dict[str, Dict[str, Any]] = {}
+    for field_name in _ITEM_TABLE_FIELDS:
+        value = state.get(field_name)
+        if isinstance(value, _TrackedDict):
+            set_entries, removed = value.drain_dirty()
+            result[field_name] = {"set": set_entries, "removed": removed, "reset": False}
+        elif isinstance(value, dict):
+            result[field_name] = {"set": dict(value), "removed": [], "reset": True}
+        else:
+            result[field_name] = {"set": {}, "removed": [], "reset": False}
+    return result
+
+
 def load_state(connection_id: str, shard_key: Optional[str] = None) -> Dict[str, Any]:
     """Read this connection's crawl state, tolerating a torn/absent file or
     a never-before-seen connection.
@@ -749,28 +1202,50 @@ def load_state(connection_id: str, shard_key: Optional[str] = None) -> Dict[str,
     reads a SHARD's own per-delta-unit row instead of the connection-level
     one — see :func:`_crawl_state_kind`. ``None`` (every caller before
     sharding existed) is today's connection-wide row, unchanged.
-    """
-    from connectors.sharepoint.state_store import get as _state_get
 
-    state: Dict[str, Any] = _state_get(_crawl_state_kind(shard_key), connection_id) or {}
+    ``ctags``/``failed_items``/``empty_items`` (:data:`_ITEM_TABLE_FIELDS`)
+    are popped off whatever the hot blob returned and either restored
+    as-is (DuckDB fallback — they never left the blob) or replaced by
+    fresh :class:`_TrackedDict`\\ s loaded from the per-item Postgres table,
+    migrating a still-embedded legacy copy the first time this
+    ``(connection_id, kind)`` is touched after the split (see
+    ``connectors.sharepoint.state_store.crawl_items_get``). Shapes,
+    unchanged by the split:
+
+    * ``ctags``: ``stable_id -> cTag`` — the delta-detection cursor.
+    * ``failed_items``: ``stable_id -> {state_key, path, item, attempts,
+      ..., given_up}`` — see the module docstring's "a per-item failure
+      never advances past itself" and :func:`_note_retry` /
+      :func:`_retry_failed_items`.
+    * ``empty_items``: ``stable_id -> {state_key, path, item,
+      first_seen_at, last_seen_at}`` — every item this connection has seen
+      convert to ``convert_empty`` (converted fine, no text at all — the
+      scan-OCR candidate population). NOT replayed by the ordinary per-run
+      backlog (:func:`_retry_failed_items`): re-running an empty document
+      changes nothing while scan OCR is off, so every ordinary crawl would
+      otherwise pay to re-walk the whole backlog for no reason. Replayed
+      only by an explicit admin ``retry_empty`` run
+      (:func:`_retry_empty_items`) — e.g. once an operator turns
+      ``extraction.scan_ocr.enabled`` on and wants the existing backlog
+      reconsidered. See :func:`_note_empty` for the same
+      :data:`_FAILED_ITEMS_CAP` bound ``failed_items`` observes.
+    """
+    from connectors.sharepoint import state_store
+
+    kind = _crawl_state_kind(shard_key)
+    state: Dict[str, Any] = state_store.get(kind, connection_id) or {}
     state.setdefault("delta_links", {})
-    state.setdefault("ctags", {})
-    #: ``stable_id -> {state_key, path, item, attempts, ..., given_up}`` —
-    #: see the module docstring's "a per-item failure never advances past
-    #: itself" and :func:`_note_retry` / :func:`_retry_failed_items`.
-    state.setdefault("failed_items", {})
-    #: ``stable_id -> {state_key, path, item, first_seen_at, last_seen_at}``
-    #: — every item this connection has seen convert to ``convert_empty``
-    #: (converted fine, no text at all — the scan-OCR candidate population).
-    #: NOT replayed by the ordinary per-run backlog (:func:`_retry_failed_
-    #: items`): re-running an empty document changes nothing while scan OCR
-    #: is off, so every ordinary crawl would otherwise pay to re-walk the
-    #: whole backlog for no reason. Replayed only by an explicit admin
-    #: ``retry_empty`` run (:func:`_retry_empty_items`) — e.g. once an
-    #: operator turns ``extraction.scan_ocr.enabled`` on and wants the
-    #: existing backlog reconsidered. See :func:`_note_empty` for the same
-    #: :data:`_FAILED_ITEMS_CAP` bound `failed_items` observes.
-    state.setdefault("empty_items", {})
+
+    legacy = {field_name: state.pop(field_name, None) or {} for field_name in _ITEM_TABLE_FIELDS}
+    items = state_store.crawl_items_get(kind, connection_id, legacy=legacy)
+    if items is None:
+        # DuckDB fallback — unchanged: these three collections travel
+        # inside the very same payload `state_store.get` just returned.
+        for field_name in _ITEM_TABLE_FIELDS:
+            state[field_name] = legacy[field_name]
+    else:
+        for field_name in _ITEM_TABLE_FIELDS:
+            state[field_name] = _TrackedDict(items.get(field_name) or {})
     return state
 
 
@@ -780,17 +1255,36 @@ def save_state(connection_id: str, state: Dict[str, Any], shard_key: Optional[st
 
     Serialized on :data:`_state_lock`: one writer at a time, and never
     concurrent with an in-page cTag write (which takes the same lock), so
-    what lands is always a whole, self-consistent snapshot.
+    what lands is always a self-consistent snapshot.
 
     ``shard_key`` — see :func:`load_state`'s docstring; the write-side half
     of the same seam. A shard child's own ``save_for`` closure (Task 4)
     passes its target's ``state_key`` here so its checkpoint never lands in
     the connection-level row.
-    """
-    from connectors.sharepoint.state_store import put as _state_put
 
+    On Postgres, :data:`_ITEM_TABLE_FIELDS` are flushed to the per-item
+    table FIRST (its own transaction, committed) and excluded from the hot
+    blob written second — the same "cTags on disk before the deltaLink
+    advances" ordering the module docstring's page-boundary comment already
+    relies on, now spanning two statements instead of one: a crash between
+    them leaves the per-item table ahead of the hot blob, so a resumed
+    crawl at worst RE-VERIFIES (never skips) this checkpoint's own files,
+    exactly the safe direction the original single-write invariant gave.
+    On the DuckDB fallback the three fields are restored into the hot blob
+    exactly as before — a single atomic file replace, unchanged.
+    """
+    from connectors.sharepoint import state_store
+
+    kind = _crawl_state_kind(shard_key)
     with _state_lock:
-        _state_put(_crawl_state_kind(shard_key), connection_id, state)
+        deltas = _drain_item_deltas(state)
+        pg_owns_items = state_store.crawl_items_apply(kind, connection_id, deltas)
+        hot = {k: v for k, v in state.items() if k not in _ITEM_TABLE_FIELDS}
+        if not pg_owns_items:
+            for field_name in _ITEM_TABLE_FIELDS:
+                if field_name in state:
+                    hot[field_name] = state[field_name]
+        state_store.put(kind, connection_id, hot)
 
 
 # --------------------------------------------------------------------------
@@ -1159,6 +1653,35 @@ class _RunRecorder:
             self._resolve().mark_planned(self.run_id, shards_total=shards_total)
         except Exception as exc:  # noqa: BLE001
             logger.debug("sharepoint crawl: mark_planned failed (%s) — continuing", type(exc).__name__)
+
+    def finish_planning_as_stopped(self, *, reason: str) -> None:
+        """The planner was superseded (or stopped) mid-plan — closes this
+        row as ``interrupted``/``"stopped"`` rather than leaving it
+        ``running`` forever, the same posture :meth:`finish_planning_as_
+        inline_fallback` takes for the fall-back case, but honest about the
+        fact that nothing ran. Resumable by the same rule every
+        ``interrupted`` run is: planning writes no cursors, so the
+        connection is exactly as resumable as before this trigger."""
+        if not self.run_id:
+            return
+        try:
+            self._resolve().finish(
+                self.run_id,
+                status="interrupted",
+                report={
+                    "mode": "plan",
+                    "interrupted": True,
+                    "interrupted_reason": "stopped",
+                    "reason": reason,
+                },
+                usage={},
+                skips={},
+                files_seen=0,
+                files_done=0,
+                error=reason,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("sharepoint crawl: could not close the planning row (%s) — continuing", type(exc).__name__)
 
     def finish_planning_as_inline_fallback(self, *, reason: str) -> None:
         """The planner opened this row (finding #65 item 3) but then decided
@@ -2382,6 +2905,17 @@ class DriveTarget:
     drive_name: Optional[str]
     #: ``None`` for a whole drive; a folder item id for a folder scope.
     root_item_id: Optional[str] = None
+    #: This target's own drive-relative path prefix — ``""`` when
+    #: ``root_item_id`` is ``None`` (the target IS the drive root), else
+    #: the folder scope's own path (``acl_sync.scope_rel_root``'s output).
+    #: Consumed only by the shard planner (``connectors.sharepoint.
+    #: shard_plan.compute_shard_plan``), to build a folder-scoped
+    #: remainder's ``exclude_prefixes`` as full drive-relative paths — the
+    #: same shape ``_drive_relative_path`` computes for an item at crawl
+    #: time — instead of paths relative to this target's own root, which
+    #: would silently fail to match and let the remainder re-walk its own
+    #: already-packed siblings.
+    root_path: str = ""
 
     @property
     def state_key(self) -> str:
@@ -2418,7 +2952,14 @@ async def _drive_targets(transport: GraphTransport, scope: Dict[str, Any]) -> Li
             # persisted drive_id is a wizard gap, reported per-scope rather
             # than crashing the connection's whole run.
             raise CrawlError(f"folder scope {source_scope_id!r} has no drive_id on its scope row")
-        return [DriveTarget(drive_id=str(drive_id), drive_name=scope.get("display_path"), root_item_id=source_scope_id)]
+        return [
+            DriveTarget(
+                drive_id=str(drive_id),
+                drive_name=scope.get("display_path"),
+                root_item_id=source_scope_id,
+                root_path=scope_rel_root(scope.get("display_path") or ""),
+            )
+        ]
 
     body = await transport.get_json(f"{GRAPH_BASE}/sites/{source_scope_id}/drives?$select=id,name")
     return [
@@ -2844,6 +3385,7 @@ class _Ingestor:
         filename: str,
         markdown: str,
         source_sha256: str,
+        image_count: int = 0,
     ) -> Tuple[str, bool]:
         """Store + upsert + (re)ingest one converted document.
 
@@ -2866,6 +3408,14 @@ class _Ingestor:
         regardless of what delta reports, exactly like a download or convert
         failure, until it either succeeds or exhausts
         :data:`_MAX_ITEM_RETRY_ATTEMPTS`.
+
+        ``image_count`` mirrors ``src.ingest.convert.ConvertResult.
+        image_count`` (via :class:`_PreparedDocument`) — passed on to
+        ``ingest_file(..., image_count=...)`` so the picture-loss count this
+        crawl already disclosed IN the markdown also lands in the indexed
+        row's ``processing_detail.image_count`` (live finding 2026-09-09:
+        without this, the preloaded-text ingest path had no count of its
+        own to record and always wrote ``0``).
         """
         from app.api.collections import _upsert_corpus_file
         from src.file_storage import store_corpus_bytes
@@ -2899,7 +3449,7 @@ class _Ingestor:
             # `store_corpus_bytes` just wrote — a redundant full-size copy of
             # the converted markdown, on a parent thread, that this crawl's
             # own memory-pressure finding named as a contributor.
-            status = ingest_file(file_id, preloaded_text=markdown)
+            status = ingest_file(file_id, preloaded_text=markdown, image_count=image_count)
             if status == "rejected":
                 from src.repositories import corpus_files_repo
 
@@ -3102,6 +3652,12 @@ class _ConvertOutcome:
     this child caught had no opinion (a bare ``Exception`` the worker never
     taught to classify). Same "fixed, small vocabulary" reasoning as
     ``rescue``: never document content, never scope-gated.
+
+    ``image_count`` (only meaningful when ``ok``) mirrors ``src.ingest.
+    convert.ConvertResult.image_count`` — how many embedded pictures the
+    conversion found and disclosed in-band (see that attribute's docstring).
+    An integer count, never document content, so — like ``rescue`` — it
+    needs no anonymize-scope gating either.
     """
 
     ok: bool
@@ -3110,6 +3666,7 @@ class _ConvertOutcome:
     detail_message: str = ""
     rescue: str = ""
     error_class: str = ""
+    image_count: int = 0
 
 
 @dataclass
@@ -3441,6 +3998,7 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
             converted = convert_to_markdown(Path(tmp_path_str), mime, source_path=source_path)
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
+            image_count = int(getattr(converted, "image_count", 0) or 0)
         except Exception as exc:  # noqa: BLE001 — this file's failure, not the worker's
             outcome = _ConvertOutcome(
                 ok=False,
@@ -3470,7 +4028,10 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
                 continue
         try:
             conn.send(
-                _ConvertReply(outcome=_ConvertOutcome(ok=True, markdown=markdown, rescue=rescue), rss_bytes=_growth())
+                _ConvertReply(
+                    outcome=_ConvertOutcome(ok=True, markdown=markdown, rescue=rescue, image_count=image_count),
+                    rss_bytes=_growth(),
+                )
             )
         except OSError:
             return
@@ -4028,6 +4589,68 @@ class _PreparedDocument:
     #: Unlike ``detail`` this is never scope-gated: it is one of a fixed,
     #: small set of class names, never document content.
     error_class: str = ""
+    #: How many embedded pictures :func:`convert_to_markdown` found and
+    #: disclosed in-band, on an ``"ok"`` outcome — ``0`` for every other
+    #: outcome and for a document with none. Mirrors ``src.ingest.convert.
+    #: ConvertResult.image_count``; the caller (:func:`_process_item`) hands
+    #: it to ``ingestor.ingest`` so the SAME count that the disclosure text
+    #: names also lands in ``corpus_files.processing_detail.image_count`` —
+    #: without this, the preloaded-text ingest path had no count to record
+    #: at all (live finding 2026-09-09).
+    image_count: int = 0
+
+
+def anonymize_path_prefix(
+    rel_path: str, *, key: bytes, detector: Any, cache: Optional[Dict[str, str]] = None
+) -> str:
+    """Per-segment anonymization of a drive-relative FOLDER path — the folder
+    half of :func:`_anonymize_identity`, factored out because a SECOND caller
+    needs exactly it.
+
+    That caller is the ACL sweep's retroactive cleanup
+    (``connectors.sharepoint.acl_sync._cleanup_connection_content``, #2011):
+    the admin's exclusion/zone config holds the REAL folder path while an
+    anonymize-marked scope's ``corpus_files.path`` holds the redacted one, so
+    the cleanup has to derive the second from the first before it can
+    prefix-match anything at all. It must derive it through THIS function
+    rather than a second copy of the segment loop — two copies that drift
+    apart would silently reintroduce the exact "the purge finds nothing" bug
+    they exist to fix.
+
+    Each segment goes through the anonymizer independently and the ``"/"``
+    structure survives, so a real folder prefix maps to the anonymized prefix
+    every file under it was stored with (see :func:`_anonymize_identity` for
+    why the crawl stores it that way). Empty segments are dropped, so a
+    leading, trailing or doubled ``"/"`` normalizes identically on both sides
+    of that comparison.
+
+    Deterministic under one key *for a given detector and rule set* — which
+    is what makes the derivation possible at all. The regex tier is exactly
+    deterministic; the LLM tier is a reader, so a segment whose redaction
+    depended on an LLM detection (or on a custom term an operator has since
+    changed) may not reproduce identically on a later run. Reconstruction is
+    therefore best-effort on those tiers: it can miss a match, it can never
+    invent a wrong one.
+
+    ``cache`` (optional, ``segment -> anonymized segment``) memoizes across
+    calls that share it. On the LLM tier every distinct segment otherwise
+    costs its own model call, and a set of sibling folders shares nearly all
+    of its ancestor segments; passing one dict for a whole derivation pass
+    also guarantees that two prefixes sharing an ancestor get the SAME twin
+    even on a tier whose detections need not repeat.
+    """
+    segments: List[str] = []
+    for segment in rel_path.split("/"):
+        if not segment:
+            continue
+        if cache is not None and segment in cache:
+            segments.append(cache[segment])
+            continue
+        twin = str(anonymize_markdown(segment, key=key, detector=detector).text)
+        if cache is not None:
+            cache[segment] = twin
+        segments.append(twin)
+    return "/".join(segments)
 
 
 def _anonymize_identity(path: str, name: str, *, key: bytes, detector: Any) -> Tuple[str, str]:
@@ -4041,10 +4664,11 @@ def _anonymize_identity(path: str, name: str, *, key: bytes, detector: Any) -> T
     while the body is redacted.
 
     Each path SEGMENT is anonymized independently — not the path as one
-    string — and the ``"/"`` separator structure is kept: two files under
-    the same real folder still share the same anonymized folder prefix
-    (the substitution is deterministic under one key), so prefix matching,
-    the exclusion index and the corpus-map resolver keep working the same
+    string, see :func:`anonymize_path_prefix` — and the ``"/"`` separator
+    structure is kept: two files under the same real folder still share the
+    same anonymized folder prefix (the substitution is deterministic under
+    one key), so prefix matching, the exclusion index, the corpus-map
+    resolver and the ACL sweep's retroactive cleanup keep working the same
     SHAPE against the anonymized tree they worked against the real one, even
     though no segment is readable any more.
 
@@ -4063,10 +4687,9 @@ def _anonymize_identity(path: str, name: str, *, key: bytes, detector: Any) -> T
     anonymized_stem = str(anonymize_markdown(stem, key=key, detector=detector).text)
     filename = f"{anonymized_stem}.md"
     folder = path.rsplit("/", 1)[0] if "/" in path else ""
-    segments = [
-        str(anonymize_markdown(segment, key=key, detector=detector).text) for segment in folder.split("/") if segment
-    ]
-    anonymized_path = "/".join([*segments, f"{anonymized_stem}{suffix}"])
+    prefix = anonymize_path_prefix(folder, key=key, detector=detector)
+    leaf = f"{anonymized_stem}{suffix}"
+    anonymized_path = f"{prefix}/{leaf}" if prefix else leaf
     return anonymized_path, filename
 
 
@@ -4079,46 +4702,6 @@ def _convert_failure_detail(detail_type: str, detail_message: str, *, anonymize:
     if not anonymize and detail_message:
         return detail_message
     return detail_type
-
-
-def _anonymize_identity(path: str, name: str, *, key: bytes, detector: Any) -> Tuple[str, str]:
-    """The ``(path, filename)`` an anonymize-marked scope stores instead of
-    the real ones — same key, same detector as the document body.
-
-    The source name and folder path are routinely the single most
-    re-identifying string in a document (a deal name, a client name); an
-    anonymize-marked scope's promise that "Agnes never holds the original at
-    all" (``docs/anonymization.md``) is broken if they survive verbatim
-    while the body is redacted.
-
-    Each path SEGMENT is anonymized independently — not the path as one
-    string — and the ``"/"`` separator structure is kept: two files under
-    the same real folder still share the same anonymized folder prefix
-    (the substitution is deterministic under one key), so prefix matching,
-    the exclusion index and the corpus-map resolver keep working the same
-    SHAPE against the anonymized tree they worked against the real one, even
-    though no segment is readable any more.
-
-    The returned ``path``'s leaf segment keeps the SOURCE file's extension
-    (only its stem is anonymized) and ``filename`` is always ``<stem>.md`` —
-    mirroring the exact relationship the un-anonymized values already have.
-    Only the identity-bearing STEM changes, never the suffix.
-
-    Routing decisions (which collection, which exclusion rule) are made
-    EARLIER in the pipeline against the RAW path — those decisions come from
-    admin-configured real folder names and must see the real thing. This
-    function only prepares what gets PERSISTED.
-    """
-    stem = Path(name).stem or name
-    suffix = Path(name).suffix
-    anonymized_stem = str(anonymize_markdown(stem, key=key, detector=detector).text)
-    filename = f"{anonymized_stem}.md"
-    folder = path.rsplit("/", 1)[0] if "/" in path else ""
-    segments = [
-        str(anonymize_markdown(segment, key=key, detector=detector).text) for segment in folder.split("/") if segment
-    ]
-    anonymized_path = "/".join([*segments, f"{anonymized_stem}{suffix}"])
-    return anonymized_path, filename
 
 
 #: Signals whose only realistic cause on this pool is memory pressure
@@ -4243,6 +4826,7 @@ def _prepare_document(
     )
 
     rescue = ""
+    image_count = 0
     try:
         if convert_pool is not None:
             # Size-scaled per-item timeout (see `conversion_budget_seconds`'s
@@ -4276,10 +4860,12 @@ def _prepare_document(
                 return _PreparedDocument("convert_failed", detail=detail, error_class=error_class)
             markdown = outcome.markdown
             rescue = outcome.rescue
+            image_count = outcome.image_count
         else:
             converted = convert_to_markdown(tmp_path, mime, source_path=path)
             markdown = str(getattr(converted, "markdown", "") or "")
             rescue = str(getattr(converted, "rescue", "") or "")
+            image_count = int(getattr(converted, "image_count", 0) or 0)
     except UnsupportedConversionFormat as exc:
         # Only reachable via the non-pool (inline) path above — the pool
         # path never raises here, it reports `outcome.ok=False` instead
@@ -4347,7 +4933,13 @@ def _prepare_document(
     else:
         out_path, out_filename = path, f"{Path(name).stem or name}.md"
     return _PreparedDocument(
-        "ok", markdown=markdown, source_sha256=source_sha256, path=out_path, filename=out_filename, rescue=rescue
+        "ok",
+        markdown=markdown,
+        source_sha256=source_sha256,
+        path=out_path,
+        filename=out_filename,
+        rescue=rescue,
+        image_count=image_count,
     )
 
 
@@ -4937,6 +5529,7 @@ async def _process_item(
                 filename=prepared.filename,
                 markdown=prepared.markdown,
                 source_sha256=prepared.source_sha256,
+                image_count=prepared.image_count,
             )
         except Exception as exc:  # noqa: BLE001 — one file's ingest, not the run
             status_code = getattr(exc, "status_code", None)
@@ -6372,6 +6965,23 @@ def _resolve_anonymization_key(scopes: Sequence[Dict[str, Any]]) -> Optional[byt
     return str(resolve()).encode("utf-8")
 
 
+def resolve_anonymizer(scopes: Sequence[Dict[str, Any]]) -> Tuple[Optional[bytes], Any]:
+    """``(key, detector)`` for a set of scopes — ``(None, None)`` when not one
+    of them anonymizes.
+
+    This pair was resolved by the same two lines at each of the crawl's own
+    entry points; it lives here once so a THIRD caller — the ACL sweep's
+    retroactive cleanup (``connectors.sharepoint.acl_sync``, #2011), which
+    has to re-derive an anonymize-marked scope's stored paths — gets the
+    identical resolution instead of a private lookalike. The detector is
+    built only when a key actually resolved, so an instance on the regex tier
+    never imports the LLM stack and one on the LLM tier never pays for a
+    detector nothing in this call will use.
+    """
+    key = _resolve_anonymization_key(scopes)
+    return key, (_entity_detector() if key is not None else None)
+
+
 async def _run_crawl_async(
     connection: Dict[str, Any],
     *,
@@ -6382,27 +6992,24 @@ async def _run_crawl_async(
     force_reprocess: bool = False,
     retry_failed: bool = False,
     retry_empty: bool = False,
-    clear_stale_stop: bool = True,
+    run_generation: Optional[int] = None,
 ) -> Dict[str, Any]:
     connection_id = str(connection["id"])
-    # A stop requested for a PREVIOUS run (already finished, failed, or one
-    # that never actually started) must never reach forward and kill this
-    # one — clear it unconsumed, at the very start, before anything else.
-    # Best-effort: a repo hiccup here must not block the run it is trying to
-    # let start cleanly.
+    # The stale-stop clear used to happen HERE, but that only ever covered
+    # the inline path — a large site's auto-parallel planner (2026-09-03
+    # design §4.3) never calls this function at all, so its own trigger
+    # never cleared anything. It now happens exactly ONCE, in
+    # `run_builtin_crawl` (`_clear_stale_stop_for_trigger`), before the
+    # inline-vs-sharded decision is even made, so both paths are covered by
+    # the same call — never repeated here.
     #
-    # ``clear_stale_stop=False`` (2026-09-03 auto-parallel-crawl design §4.3)
-    # is a SHARD CHILD's own call: the cooperative stop flag is connection-
-    # wide, and clearing it here would erase a stop an admin requested WHILE
-    # this connection's parent run was busy planning/enqueuing siblings —
-    # only the PARENT (planner) run owns this clear, once, per top-level
-    # trigger.
-    if clear_stale_stop:
-        try:
-            _clear_stale_stop(connection_id)
-        except Exception as exc:  # noqa: BLE001 — never load-bearing
-            logger.debug("sharepoint crawl: could not clear a stale stop flag for %s: %s", connection_id, exc)
-    stop_watcher = _StopWatcher(connection_id)
+    # `run_generation` is what that same trigger CLAIMED (issue #2333).
+    # Carrying it into the watcher is what stops THIS handler once a newer
+    # trigger claims the connection — an inline crawl has no shard children
+    # for the trigger-time liveness check to find even in principle, so
+    # before this the retrigger simply cleared the flag and this handler
+    # went on walking files and writing state alongside the new one.
+    stop_watcher = _StopWatcher(connection_id, generation=run_generation)
     scopes = _confirmed_scopes(connection)
     if only_scope_ids:
         wanted = set(only_scope_ids)
@@ -6417,11 +7024,9 @@ async def _run_crawl_async(
     # `min_modified` is resolved PER SCOPE, inside the loop below (TCRD-296
     # gap #80 — a scope's own filter, falling back to the connection-wide
     # default) — see `resolve_min_modified`'s own docstring.
-    anonymization_key = _resolve_anonymization_key(scopes)
-    # Built once per run, and only when something in this run will actually
-    # anonymize — an instance on the regex tier never imports the LLM stack,
-    # and an instance on the LLM tier never pays for a detector no scope uses.
-    detector = _entity_detector() if anonymization_key is not None else None
+    # Both resolved once per run, and the detector only when something in this
+    # run will actually anonymize — see `resolve_anonymizer`.
+    anonymization_key, detector = resolve_anonymizer(scopes)
     max_file_mb = _max_file_mb()
     cap, configured_concurrency, concurrency_source = _resolve_concurrency(concurrency)
     deadline = _Deadline(_timeout_seconds() if timeout_s is None else timeout_s)
@@ -6983,8 +7588,27 @@ def run_builtin_crawl(payload: dict) -> dict:
     if payload.get("resync"):
         _apply_resync(str(connection_id), job_id=payload.get("job_id"))
 
+    # Exactly ONCE per top-level trigger (before the inline-vs-sharded
+    # decision, so both branches of `_plan_or_run_inline` are covered by the
+    # same call): clear a stop flag that predates THIS run's own dispatch —
+    # see `_clear_stale_stop_for_trigger` for how it tells "stale" apart
+    # from "requested while this run was still starting".
+    _clear_stale_stop_for_trigger(str(connection_id), payload.get("job_id"))
+
+    # ... and then claim this connection's extraction for THIS run (issue
+    # #2333). Deliberately AFTER the refusal above — a trigger that never
+    # runs must not bump the counter and supersede the draining children it
+    # is waiting on. Everything downstream (the inline crawl, the planner,
+    # every shard child through its payload) carries this generation and
+    # re-checks it before side-effecting writes, which is what stops a
+    # handler that outlived its own force-cancelled job from going on
+    # walking files and enqueueing children under a run row that is already
+    # closed. `None` (the connection row vanished between the read above
+    # and here) disables the check rather than guessing a generation.
+    run_generation = claim_run_generation(str(connection_id))
+
     try:
-        return asyncio.run(_plan_or_run_inline(connection, payload))
+        return asyncio.run(_plan_or_run_inline(connection, payload, run_generation=run_generation))
     except SharePointSettingsError as exc:
         # Named cause, not a bare traceback — the same typed handling
         # `app/api/admin_sharepoint.py::_resolved_token` gives this error.
@@ -7195,28 +7819,65 @@ def _known_folder_counts(scopes: Sequence[Dict[str, Any]]) -> Tuple[Dict[str, in
     return known_totals, known_folder_counts
 
 
+def _predates_remainder_scope_fix(shard: Dict[str, Any]) -> bool:
+    """True when a persisted ``shard_defs`` entry has the exact shape a
+    PRE-2026-09-06 ``shard_plan.plan_shards`` produced for a FOLDER scope's
+    remainder: ``root_item_id=None`` (the whole drive) instead of the
+    scope's own root (finding: "the remainder shard must be scoped to the
+    same subtree its scope covers, never to the drive root"). A genuine
+    WHOLE-DRIVE scope's remainder legitimately has ``root_item_id=None``
+    too — this only flags the combination that is never legitimate: a
+    ``kind=="folder"`` scope's own remainder pointing at the drive root.
+
+    The test is the SCOPE KIND and the target, NOT the label. Requiring
+    ``label == "remainder"`` missed the unsplit plan entirely: ``plan_shards``
+    answers a subtree it cannot split — its total already under
+    ``target_docs``, or a flat listing with no subfolders — with exactly ONE
+    shard labelled ``"whole drive"``, and before the fix that shard carried
+    the drive root for a folder scope too. A connection whose folder scopes
+    were each small enough to stay unsplit therefore persisted a plan with no
+    ``remainder`` shard in it at all, which the label check waved straight
+    through; reusing it, or re-running it by index, crawled the entire drive
+    per scope — this predicate's own incident, reached by the other door
+    (2026-09-10 review finding on #2321). So for a folder scope NO shard may
+    target the drive root, whatever it is called."""
+    if _scope_kind(str(shard.get("scope_id") or "")) != "folder":
+        return False
+    return any(t.get("root_item_id") is None for t in shard.get("targets") or ())
+
+
 def _reusable_shard_plan(connection_id: str, scopes: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The connection's LAST persisted shard plan, if it is still valid to
-    reuse for THIS trigger (2026-09-04 finding #65 item 2) — present, and
-    built from the SAME scope set. Returns the persisted entry VERBATIM
-    (``{"shards", "scope_set_hash", "signal", "min_modified", ...}`` — see
-    :func:`_enqueue_shard_plan`'s own persisted shape) so the caller can
-    re-persist the SAME fingerprint after reusing it, letting a THIRD,
-    FOURTH, ... trigger keep reusing it too — or ``None`` (build a fresh
-    plan). The caller is responsible for the OTHER two invalidation
+    reuse for THIS trigger (2026-09-04 finding #65 item 2) — present, built
+    from the SAME scope set, and not STALE (2026-09-06 finding: a plan a
+    PRE-remainder-scope-fix worker already persisted for a folder scope —
+    its own remainder scoped to the drive root — must never be served back
+    verbatim just because the fix shipped after it was written;
+    ``scope_set_hash`` alone cannot tell the two apart, since the scope set
+    itself never changed across the deploy). Returns the persisted entry
+    VERBATIM (``{"shards", "scope_set_hash", "signal", "min_modified",
+    ...}`` — see :func:`_enqueue_shard_plan`'s own persisted shape) so the
+    caller can re-persist the SAME fingerprint after reusing it, letting a
+    THIRD, FOURTH, ... trigger keep reusing it too — or ``None`` (build a
+    fresh plan). The caller is responsible for the OTHER two invalidation
     triggers (``resync`` — handled by :func:`_apply_resync` dropping the
     persisted plan outright before this is ever consulted — and
     ``force_replan``, which skips calling this at all)."""
     state = load_state(connection_id)
     persisted = state.get("shard_plan") or {}
-    if not persisted.get("shards"):
+    shards = persisted.get("shards")
+    if not shards:
         return None
     if persisted.get("scope_set_hash") != _scope_set_hash(scopes):
+        return None
+    if any(_predates_remainder_scope_fix(shard) for shard in shards):
         return None
     return dict(persisted)
 
 
-async def _plan_or_run_inline(connection: Dict[str, Any], payload: dict) -> Dict[str, Any]:
+async def _plan_or_run_inline(
+    connection: Dict[str, Any], payload: dict, *, run_generation: Optional[int] = None
+) -> Dict[str, Any]:
     """Decide inline vs. sharded for this connection's run, once, and do
     whichever one it picks (design §4.1).
 
@@ -7232,6 +7893,12 @@ async def _plan_or_run_inline(connection: Dict[str, Any], payload: dict) -> Dict
     usable signal at all (:class:`connectors.sharepoint.shard_plan.
     PlanningBudgetExhausted` — 2026-09-04 finding #65 item 4: a plan
     balanced on nothing but a 429 storm is worse than falling back).
+
+    ``run_generation`` is what :func:`run_builtin_crawl` claimed for this
+    trigger (issue #2333); it rides into the inline crawl's own
+    :class:`_StopWatcher`, into the planner's progress checkpoint — the
+    only place a run can notice being superseded during a large site's
+    minutes-long enumeration — and into every shard child's payload.
 
     Sharded otherwise: opens ONE parent run row BEFORE any Graph call
     (2026-09-04 finding #65 item 3 — a large site's planning window used to
@@ -7249,6 +7916,7 @@ async def _plan_or_run_inline(connection: Dict[str, Any], payload: dict) -> Dict
             connection,
             only_scope_ids=payload.get("scopes"),
             job_id=payload.get("job_id"),
+            run_generation=run_generation,
             timeout_s=payload.get("timeout_s"),
             concurrency=payload.get("concurrency"),
             force_reprocess=bool(payload.get("force_reprocess")),
@@ -7294,6 +7962,7 @@ async def _plan_or_run_inline(connection: Dict[str, Any], payload: dict) -> Dict
                     list(reused["shards"]),
                     payload,
                     recorder=recorder,
+                    run_generation=run_generation,
                     # Re-persisted VERBATIM (same fingerprint) so a THIRD,
                     # FOURTH, ... trigger can keep reusing this plan too —
                     # not just the one right after it was built.
@@ -7341,6 +8010,25 @@ async def _plan_or_run_inline(connection: Dict[str, Any], payload: dict) -> Dict
 
     known_totals, known_folder_counts = _known_folder_counts(scopes)
 
+    # The planner's ONLY checkpoint: `compute_shard_plan` is one long await
+    # on Graph, and a run superseded (or stopped) while it enumerates would
+    # otherwise keep burning Graph calls for minutes and then persist a
+    # plan over the fresh run's — issue #2333 finding (1). The abort is
+    # raised as `shard_plan.PlanningAborted`, a BaseException, because
+    # `_PlanProgress._emit`'s own `except Exception` would swallow anything
+    # narrower; it is converted straight back below so no BaseException
+    # ever escapes into worker code.
+    planning_watcher = _StopWatcher(connection_id, generation=run_generation)
+    planning_abort: List[BaseException] = []
+
+    def _planning_progress(folders_done: int, folders_total: int) -> None:
+        try:
+            planning_watcher.check_planning_boundary()
+        except CrawlStopped as exc:
+            planning_abort.append(exc)
+            raise PlanningAborted(str(exc)) from exc
+        recorder.checkpoint_planning(folders_done, folders_total)
+
     try:
         plan = await compute_shard_plan(
             transport,
@@ -7352,8 +8040,14 @@ async def _plan_or_run_inline(connection: Dict[str, Any], payload: dict) -> Dict
             max_shards=_MAX_SHARDS,
             known_totals=known_totals,
             known_folder_counts=known_folder_counts,
-            on_progress=recorder.checkpoint_planning,
+            on_progress=_planning_progress,
         )
+    except PlanningAborted:
+        # Ordered BEFORE the CrawlError handler below on purpose: a
+        # superseded planner must NOT be treated as "a Graph error mid-plan"
+        # and answered with a whole INLINE crawl of the connection.
+        recorder.finish_planning_as_stopped(reason=str(planning_abort[0]))
+        raise planning_abort[0]
     except (CrawlError, SharePointGraphError) as exc:
         recorder.finish_planning_as_inline_fallback(reason=f"Graph error while planning: {exc}")
         return await _inline()
@@ -7426,6 +8120,7 @@ async def _plan_or_run_inline(connection: Dict[str, Any], payload: dict) -> Dict
             shard_defs,
             payload,
             recorder=recorder,
+            run_generation=run_generation,
             scope_set_hash=_scope_set_hash(scopes),
             signal=plan.get("signal"),
             min_modified=str(min_modified) if min_modified else None,
@@ -7434,11 +8129,46 @@ async def _plan_or_run_inline(connection: Dict[str, Any], payload: dict) -> Dict
         return await _inline()
 
 
+def _payload_run_generation(payload: dict) -> Optional[int]:
+    """The run generation a job payload carries, or ``None`` when it has
+    none (a hand-built payload, or a job enqueued before issue #2333's fix
+    shipped). ``None`` means "do not supersede-check" — never "generation
+    zero", which every real claim would outrank."""
+    raw = payload.get("run_generation")
+    return None if raw is None else _parse_run_generation(raw)
+
+
+def _superseded_reason(connection_id: str, generation: Any) -> Optional[str]:
+    """Why ``generation`` is stale for this connection, or ``None`` when it
+    still owns the connection (or when there is no generation to check).
+
+    Honest about its limit: this is a READ, and a caller that goes on to
+    write is doing so in a separate statement against a DIFFERENT store
+    (the jobs table, the state store) — nothing in this codebase's repo
+    layer can commit those two together, so the answer is "true as of a
+    moment ago". What removes the residual window's teeth is that the
+    writes it guards are namespaced by the generation itself: a shard child
+    enqueued a moment after being superseded lands in its OWN idempotency
+    namespace, cannot alias the fresh run's child, and is refused again by
+    :func:`run_shard_crawl` before it touches Graph or any state row. The
+    guarantee is "a superseded actor cannot corrupt the current run", not
+    "a superseded actor always wins the last race".
+    """
+    if generation is None:
+        return None
+    mine = _parse_run_generation(generation)
+    current = _run_generation(connection_id)
+    if current <= mine:
+        return None
+    return f"superseded by run generation {current} (this actor holds {mine})"
+
+
 def _enqueue_shard_plan(
     connection_id: str,
     shard_defs: List[Dict[str, Any]],
     payload: dict,
     *,
+    run_generation: Optional[int],
     recorder: Optional["_RunRecorder"] = None,
     scope_set_hash: Optional[str] = None,
     signal: Optional[str] = None,
@@ -7466,17 +8196,58 @@ def _enqueue_shard_plan(
     (``_trigger_shard_rerun``), which does not touch the persisted plan at
     all.
 
-    Idempotency key ``corpus-extraction-shard:{connection_id}:{index}`` —
-    a re-planned connection whose Nth shard now covers different folders
-    still dedups against a STILL-QUEUED-OR-RUNNING Nth shard from a PRIOR
-    plan; this is intentionally cheap protection against a double-trigger
-    racing this same planner, not a guarantee the two plans agree on what
-    index N means (a genuine re-plan only ever runs once the PREVIOUS
-    parent has finalized — see ``app.api.admin_sharepoint.trigger_
-    extraction``'s 409 gate on a top-level running row).
+    ``run_generation`` is the generation this plan belongs to (issue
+    #2333) — REQUIRED, and never claimed here. It is checked immediately
+    before this function's first side effect and baked into every child's
+    idempotency key. Its claimant is always the TRIGGER:
+    :func:`run_builtin_crawl` for a planned run, ``app.api.admin_sharepoint.
+    _trigger_shard_rerun`` for a named-shard re-run (itself a trigger, so it
+    claims before calling this). ``None`` therefore means exactly ONE thing
+    here, the same thing it means everywhere else in this module: this run
+    holds no generation, so its supersede check is off and it relies on the
+    cooperative stop flag alone.
+
+    Required rather than defaulting to "claim one now" because of a
+    2026-09-08 review finding: claiming HERE let a trigger whose own claim
+    had failed become the NEWEST owner at the tail of planning and supersede
+    the run that had legitimately claimed the connection in the meantime —
+    inverting the mechanism in exactly the path it exists for. A failed
+    claim now stays unclaimed for the whole run (see
+    :func:`claim_run_generation`).
+
+    Idempotency key
+    ``corpus-extraction-shard:{connection_id}:{generation}:{index}``, with
+    an unclaimed plan's children in namespace ``0`` — the value that
+    predates every real claim (:func:`_parse_run_generation`), so they are
+    disjoint from every generation's children without borrowing a
+    generation this plan does not hold. The
+    generation is what makes two plans' children DISJOINT: before it, a
+    superseded planner's Nth child and a fresh plan's Nth child shared one
+    key, so whichever enqueued second silently deduped onto the first's job
+    row and was accounted to the WRONG parent run — and a cancel that
+    force-closed the old parent before its planner had enqueued anything
+    left nothing for the trigger-time liveness check to refuse. Within ONE
+    generation the key still dedups exactly as before (a job retry of the
+    same trigger re-running this same planner), and a retry that claims a
+    NEW generation cannot double this connection's children because
+    :func:`_clear_stale_stop_for_trigger` refuses a trigger while any of
+    the previous attempt's are still queued or running.
     """
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
+
+    superseded = _superseded_reason(connection_id, run_generation)
+    if superseded is not None:
+        # `_plan_or_run_inline` already opened this row (phase="planning")
+        # before the planner ran, so close it here rather than leaving a
+        # `running` row for the stale-run sweep to pick up. A caller that
+        # passed no recorder has no row yet — this guard is deliberately
+        # ahead of the one this function would otherwise open.
+        if recorder is not None:
+            recorder.finish_planning_as_stopped(reason=superseded)
+        raise CrawlSuperseded(
+            f"shard plan for connection {connection_id!r} {superseded} — abandoning it; nothing was written"
+        )
 
     shards_total = len(shard_defs)
     if recorder is None:
@@ -7513,6 +8284,7 @@ def _enqueue_shard_plan(
             "connection_id": connection_id,
             "parent_run_id": parent_run_id,
             "shard_index": index,
+            "run_generation": run_generation,
             "shard": {**shard, "shard_index": index},
             "concurrency": payload.get("concurrency"),
             "timeout_s": payload.get("timeout_s"),
@@ -7525,7 +8297,7 @@ def _enqueue_shard_plan(
             child_payload,
             priority=_SHARD_JOB_PRIORITY,
             max_attempts=max_attempts,
-            idempotency_key=f"{_SHARD_JOB_KIND}:{connection_id}:{index}",
+            idempotency_key=f"{_SHARD_JOB_KIND}:{connection_id}:{_parse_run_generation(run_generation)}:{index}",
         )
 
     logger.info(
@@ -7554,6 +8326,14 @@ def run_shard_crawl(payload: dict) -> dict:
     ``retry_empty`` pass-through :func:`run_builtin_crawl` accepts, fanned
     out unchanged from the parent's own trigger payload.
 
+    ``run_generation`` (issue #2333) is the generation this child's plan
+    was enqueued under — see :func:`_enqueue_shard_plan`. It is checked
+    BEFORE any Graph call, run row, or state write: a child left queued by
+    a cancelled run, or enqueued by a planner that had already been
+    superseded, must do NOTHING rather than crawl on behalf of a run that
+    no longer owns this connection. Absent (a hand-built payload, a
+    pre-#2333 job still in the queue) disables the check.
+
     Credentials are resolved from the connection row, never from the
     payload — same posture as :func:`run_builtin_crawl`.
     """
@@ -7568,6 +8348,32 @@ def run_shard_crawl(payload: dict) -> dict:
     connection = source_connections_repo().get(connection_id)
     if connection is None or connection.get("source_type") != "sharepoint":
         raise CrawlError(f"sharepoint crawl: connection {connection_id!r} not found or not a sharepoint connection")
+
+    superseded = _superseded_reason(str(connection_id), payload.get("run_generation"))
+    if superseded is not None:
+        logger.info(
+            "sharepoint crawl: connection %s shard %s — %s; doing nothing",
+            connection_id,
+            payload.get("shard_index"),
+            superseded,
+        )
+        # The PARENT's tally still advances. Its row may already be
+        # force-closed by the cancel, but a parent that is NOT — a plan
+        # superseded before its own children ran — would otherwise wait
+        # forever on a child that is never going to report. Carrying this
+        # child's own (stale) generation is what keeps that bookkeeping from
+        # FINALIZING the stale parent as a completed site run: see
+        # `_finish_shard_and_maybe_finalize` / `_abandon_site_run`.
+        _finish_shard_and_maybe_finalize(
+            connection, str(parent_run_id), run_generation=_payload_run_generation(payload)
+        )
+        return {
+            "mode": "superseded",
+            "connection_id": str(connection_id),
+            "parent_run_id": str(parent_run_id),
+            "shard_index": payload.get("shard_index"),
+            "reason": superseded,
+        }
 
     try:
         return asyncio.run(
@@ -7585,12 +8391,17 @@ async def _run_shard_crawl_async(
     shard's ``targets``, with its OWN per-delta-unit state rows (never the
     connection-level one) and its OWN ``extraction_runs`` row.
 
-    Never clears the connection-wide cooperative-stop flag (``clear_stale_
-    stop`` stays at its default in the sense that this function never even
-    calls :func:`_clear_stale_stop` — only the PARENT planner run does,
-    once, per top-level trigger) and never sweeps stale ``running`` rows
-    for the connection (:class:`_RunRecorder`'s ``sweep_stale=False`` — a
-    sibling shard's still-``running`` row is a peer, not an orphan).
+    Its :class:`_StopWatcher` carries the run generation from the payload
+    (issue #2333), so a child that is mid-crawl when a newer trigger claims
+    the connection stops at its next checkpoint instead of walking to
+    completion under a parent that no longer exists.
+
+    Never clears the connection-wide cooperative-stop flag — this function
+    never calls :func:`_clear_stale_stop` — and never sweeps stale
+    ``running`` rows for the connection (:class:`_RunRecorder`'s
+    ``sweep_stale=False`` — a sibling shard's still-``running`` row is a
+    peer, not an orphan). Only ``run_builtin_crawl`` clears it, once, per
+    top-level trigger, before this shard (or any sibling) is even planned.
     """
     connection_id = str(connection["id"])
     scope_id = str(shard.get("scope_id") or "")
@@ -7601,14 +8412,13 @@ async def _run_shard_crawl_async(
             f"{connection_id!r} — it may have been removed since this shard was planned"
         )
 
-    stop_watcher = _StopWatcher(connection_id)
+    stop_watcher = _StopWatcher(connection_id, generation=_payload_run_generation(payload))
     settings = resolve_sharepoint_settings(connection)
     # This scope's own override, falling back to the connection default
     # (TCRD-296 gap #80) — a shard child crawls exactly ONE scope, so this
     # is the same per-scope resolution the inline path's loop does.
     min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
-    anonymization_key = _resolve_anonymization_key([scope])
-    detector = _entity_detector() if anonymization_key is not None else None
+    anonymization_key, detector = resolve_anonymizer([scope])
     max_file_mb = _max_file_mb()
     cap, configured_concurrency, concurrency_source = _resolve_concurrency(payload.get("concurrency"))
     deadline = _Deadline(_timeout_seconds() if payload.get("timeout_s") is None else payload.get("timeout_s"))
@@ -7719,7 +8529,7 @@ async def _run_shard_crawl_async(
             report=interrupted_report,
             error=f"{type(exc).__name__}: {exc}",
         )
-        _finish_shard_and_maybe_finalize(connection, parent_run_id)
+        _finish_shard_and_maybe_finalize(connection, parent_run_id, run_generation=_payload_run_generation(payload))
         # Re-raised — same posture `_run_crawl_async` already takes: the
         # SHARD job itself fails too (no auto-retry, `retry_in_seconds=
         # None`), so an operator sees it, even though the row above already
@@ -7736,15 +8546,33 @@ async def _run_shard_crawl_async(
         status = "done"
         finish_error = None
     recorder.finish(stats, status=status, report=report, error=finish_error)
-    _finish_shard_and_maybe_finalize(connection, parent_run_id)
+    _finish_shard_and_maybe_finalize(connection, parent_run_id, run_generation=_payload_run_generation(payload))
     return report
 
 
-def _finish_shard_and_maybe_finalize(connection: Dict[str, Any], parent_run_id: str) -> None:
+def _finish_shard_and_maybe_finalize(
+    connection: Dict[str, Any], parent_run_id: str, *, run_generation: Optional[int] = None
+) -> None:
     """Bump the PARENT's ``shards_done``; the child that observes
     ``shards_done == shards_total`` wins the :meth:`claim_finalize` race and
     runs :func:`_finalize_site_run` (design §4.3 — "the LAST child to
     finish finalizes the parent").
+
+    ``run_generation`` is the generation the CALLING child was planned
+    under (issue #2333), and it decides WHICH finalization the winner
+    runs: a child still on the current generation finalizes the site
+    normally, while one whose generation has been superseded closes the
+    stale parent through :func:`_abandon_site_run` instead — never the
+    normal finalizer. A 2026-09-08 review finding: the tally advances even
+    for a superseded child (so a stale parent cannot hang waiting on a
+    child that will never report), which meant an ALL-superseded parent
+    reached ``shards_done == shards_total`` with no child rows at all and
+    the normal finalizer then wrote an EMPTY aggregate over the current
+    generation's connection-level crawl state, cleared its legacy cTag
+    seed and chained a facts pass. The same guard covers the child that
+    was superseded MID-crawl and reaches this on its way out, which is why
+    it lives here rather than in the caller. ``None`` (a hand-built
+    payload, a pre-#2333 job) checks nothing, exactly as everywhere else.
 
     Never raises: called from a shard child's own finish path (success OR
     failure), and a coordination hiccup here must not turn an otherwise-
@@ -7764,7 +8592,14 @@ def _finish_shard_and_maybe_finalize(connection: Dict[str, Any], parent_run_id: 
         shards_total = result.get("shards_total")
         if shards_total is not None and result.get("shards_done", 0) >= shards_total:
             if repo.claim_finalize(parent_run_id):
-                _finalize_site_run(connection, parent_run_id)
+                # Read as LATE as possible — only the winner of the race
+                # needs the answer, and the later it is read the narrower
+                # the window between it and the write it guards.
+                superseded = _superseded_reason(str(connection.get("id") or ""), run_generation)
+                if superseded is not None:
+                    _abandon_site_run(connection, parent_run_id, reason=superseded)
+                else:
+                    _finalize_site_run(connection, parent_run_id)
     except Exception:  # noqa: BLE001 — coordination bookkeeping, never load-bearing for THIS shard
         logger.warning(
             "sharepoint crawl: shard finish/finalize bookkeeping failed for parent run %s (non-fatal)",
@@ -7885,6 +8720,63 @@ def _aggregate_child_reports(children: Sequence[Dict[str, Any]]) -> Dict[str, An
     return aggregated
 
 
+def _abandon_site_run(connection: Dict[str, Any], parent_run_id: str, *, reason: str) -> None:
+    """Close a SUPERSEDED parent run row without finalizing the site
+    (issue #2333, 2026-09-08 review finding) — the counterpart to
+    :func:`_finalize_site_run` for a parent whose generation no longer owns
+    this connection.
+
+    Deliberately does exactly one thing: mark the row ``interrupted`` /
+    ``interrupted_reason="stopped"``, the same honest, resumable outcome
+    every other superseded actor records (:data:`_STOP_REASONS`,
+    :meth:`_RunRecorder.finish_planning_as_stopped`). It must never do what
+    the finalizer does — write ``last_run`` or clear the legacy cTag seed in
+    the CONNECTION-level crawl state, or chain the facts pass — because all
+    of those belong to whichever run owns the connection NOW, and a stale
+    parent overwriting them is the corruption the run generation exists to
+    prevent. The children's own rows keep their own results; the parent
+    carries no aggregate, precisely so nothing reads a stale run's partial
+    numbers as a site's outcome.
+
+    Still closes the row rather than leaving it ``running``: "a parent
+    cannot hang" is why a superseded child advances the tally at all (see
+    :func:`_finish_shard_and_maybe_finalize`), and stopping short here would
+    just move the hang one step later. Never raises — same
+    observability-is-never-load-bearing posture as the finalizer.
+    """
+    connection_id = str(connection.get("id") or "")
+    try:
+        from src.repositories import extraction_runs_repo
+
+        extraction_runs_repo().finish(
+            parent_run_id,
+            status="interrupted",
+            report={
+                "mode": "sharded",
+                "connection_id": connection_id,
+                "interrupted": True,
+                "interrupted_reason": "stopped",
+                "reason": reason,
+            },
+            usage={},
+            skips={},
+            error=reason,
+        )
+        logger.info(
+            "sharepoint crawl: connection %s — parent run %s abandoned without finalizing (%s)",
+            connection_id,
+            parent_run_id,
+            reason,
+        )
+    except Exception:  # noqa: BLE001 — never load-bearing; see module-wide recorder posture
+        logger.warning(
+            "sharepoint crawl: could not close superseded parent run %s for connection %s (non-fatal)",
+            parent_run_id,
+            connection_id,
+            exc_info=True,
+        )
+
+
 def _finalize_site_run(connection: Dict[str, Any], parent_run_id: str) -> None:
     """Aggregate every child's report into the PARENT run row, run the
     chained facts pass ONCE, and finish the parent (design §4.3).
@@ -7892,7 +8784,10 @@ def _finalize_site_run(connection: Dict[str, Any], parent_run_id: str) -> None:
     Runs on whichever child won :meth:`ExtractionRunsPgRepository.
     claim_finalize` — by construction only ever reached once
     ``shards_done == shards_total``, so every child is terminal by the time
-    this starts; there is nothing left to wait for. Best-effort around the
+    this starts; there is nothing left to wait for — and only when that
+    child's run generation still owns the connection, since everything
+    below writes CONNECTION-level state a superseded run must not touch
+    (:func:`_abandon_site_run` closes that parent instead). Best-effort around the
     final write (never raises past this function — a caller mid-shard-
     finish must not crash on the finalizer's own bookkeeping failing), but
     the facts stage's own hard stop is recorded honestly (``status``

@@ -25,20 +25,30 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # ---------------------------------------------------------------------------
 
 
+# t1/t2 are pinned to a managed source connection; t3 deliberately is NOT.
+# An unpinned row is the internal / BigQuery / webhook case — readable with no
+# connection secret — and ``list_connection_ids_bulk`` must leave it out
+# rather than report it as a source to health-check.
+_SEED_TABLES = (("t1", "orders", "c1"), ("t2", "customers", "c1"), ("t3", "events", None))
+
+
 def _seed_table_registry_duckdb(conn) -> None:
-    for tid, name in (("t1", "orders"), ("t2", "customers"), ("t3", "events")):
+    for tid, name, conn_id in _SEED_TABLES:
         conn.execute(
-            "INSERT INTO table_registry (id, name) VALUES (?, ?)",
-            [tid, name],
+            "INSERT INTO table_registry (id, name, connection_id) VALUES (?, ?, ?)",
+            [tid, name, conn_id],
         )
 
 
 def _seed_table_registry_pg(engine) -> None:
     with engine.begin() as conn:
-        for tid, name in (("t1", "orders"), ("t2", "customers"), ("t3", "events")):
+        for tid, name, conn_id in _SEED_TABLES:
             conn.execute(
-                sa.text("INSERT INTO table_registry (id, name) VALUES (:id, :name)"),
-                {"id": tid, "name": name},
+                sa.text(
+                    "INSERT INTO table_registry (id, name, connection_id) "
+                    "VALUES (:id, :name, :connection_id)"
+                ),
+                {"id": tid, "name": name, "connection_id": conn_id},
             )
 
 
@@ -178,6 +188,31 @@ def test_get_by_slug_include_deleted_still_finds_live_rows(repo):
     assert repo.get_by_slug("alive", include_deleted=True)["id"] == pkg_id
 
 
+def test_get_include_deleted_distinguishes_deleted_from_never_existed(repo):
+    """A dangling `resource_grants` row cannot tell a soft-deleted package
+    apart from an id that was never a real package without this: `get(id)`
+    is None for both, but `get(id, include_deleted=True)` finds only the
+    one that used to be real (TCRD-268 finding 2 — the "Points at nothing"
+    signal on both `/admin` and the `/admin/access` group lens)."""
+    pkg_id = repo.create(
+        name="X",
+        slug="ghost-by-id",
+        description=None,
+        icon=None,
+        color=None,
+        created_by="u",
+    )
+    repo.delete(pkg_id)
+
+    assert repo.get(pkg_id) is None, "the default lookup must still hide the soft-deleted row"
+
+    found = repo.get(pkg_id, include_deleted=True)
+    assert found is not None
+    assert found["id"] == pkg_id
+
+    assert repo.get("id-that-was-never-created", include_deleted=True) is None
+
+
 def test_delete_filters_out_of_default_list(repo):
     pkg_id = repo.create(
         name="X",
@@ -216,6 +251,29 @@ def test_list_member_ids_bulk_returns_per_package_lists(repo):
     repo.add_table(a, "t1", added_by="u")
     bulk = repo.list_member_ids_bulk()
     assert bulk[a] == ["t1"]
+
+
+def test_list_connection_ids_bulk_skips_unpinned_tables(repo):
+    """Pinned tables report their connection; unpinned ones report nothing.
+
+    ``t3`` has a NULL ``connection_id``, so a package holding only ``t3`` is
+    absent from the mapping entirely. Callers read that as "no source to
+    health-check", never as "unhealthy" — the distinction the suggestion
+    readiness gate rests on.
+    """
+    pinned = repo.create(name="A", slug="a", description=None, icon=None, color=None, created_by="u")
+    unpinned = repo.create(name="B", slug="b", description=None, icon=None, color=None, created_by="u")
+    mixed = repo.create(name="C", slug="c", description=None, icon=None, color=None, created_by="u")
+    repo.add_table(pinned, "t1", added_by="u")
+    repo.add_table(pinned, "t2", added_by="u")  # same connection, deduped
+    repo.add_table(unpinned, "t3", added_by="u")
+    repo.add_table(mixed, "t1", added_by="u")
+    repo.add_table(mixed, "t3", added_by="u")
+
+    bulk = repo.list_connection_ids_bulk()
+    assert bulk[pinned] == ["c1"]
+    assert unpinned not in bulk
+    assert bulk[mixed] == ["c1"]
 
 
 def test_list_member_table_ids_targeted_query(repo):

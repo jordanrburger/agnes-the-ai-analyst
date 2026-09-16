@@ -14,6 +14,7 @@ from src.models.agents import (
     Agent,
     AgentArtifact,
     AgentMemory,
+    AgentRun,
     AgentSchedule,
     AgentScope,
     AgentScopeSnapshot,
@@ -27,13 +28,21 @@ from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
+from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.export_watermarks import ExportWatermark
 from src.models.extraction import ExtractionRun
 from src.models.extraction_conditions import ExtractionCondition
-from src.models.fact_collection_stats import EdgeCollectionMembership, FactCollectionMembership, FactCollectionStats
+from src.models.fact_collection_stats import (
+    EdgeCollectionMembership,
+    FactCollectionMembership,
+    FactCollectionStats,
+    FactCollectionTypeCounts,
+)
 from src.models.facts import Claim, Correction, Edge, Fact, FactAlias, FactAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.issue_reports import IssueComment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
     KnowledgeContradiction,
@@ -47,7 +56,7 @@ from src.models.knowledge import (
     VerificationEvidence,
 )
 from src.models.knowledge_digests import KnowledgeDigest
-from src.models.memory_detection_runs import MemoryDetectionRun
+from src.models.llm_observability import ChatMessageFeedback, LlmCall
 from src.models.lookup import (
     BqMetadataCache,
     ColumnMetadata,
@@ -65,6 +74,7 @@ from src.models.mcp import (
     ToolGrant,
     ToolRegistry,
 )
+from src.models.memory_detection_runs import MemoryDetectionRun
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -86,8 +96,9 @@ from src.models.semantic import DataPackageSemanticModel, SemanticModel, Semanti
 from src.models.semantic_coverage import ResourceSourceTag
 from src.models.semantic_feedback import SemanticFeedback
 from src.models.semantic_health_mutes import SemanticHealthMute
+from src.models.session_facets import SessionFacet
 from src.models.share_requests import ShareRequest
-from src.models.sharepoint_state import SharepointConnectionState
+from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
@@ -121,6 +132,7 @@ __all__ = [
     "Agent",
     "AgentArtifact",
     "AgentMemory",
+    "AgentRun",
     "AgentSchedule",
     "AgentScope",
     "AgentScopeSnapshot",
@@ -129,6 +141,7 @@ __all__ = [
     "BqMetadataCache",
     "ChatBrokerTicket",
     "ChatMessage",
+    "ChatMessageFeedback",
     "ChatSession",
     "Claim",
     "ColumnMetadata",
@@ -139,12 +152,14 @@ __all__ = [
     "CorpusFileSource",
     "Correction",
     "DataApp",
+    "DataAppTable",
     "DataPackage",
     "DataPackageSemanticModel",
     "DataPackageTable",
     "DataPackageTool",
     "Edge",
     "EdgeCollectionMembership",
+    "ExportWatermark",
     "ExtractionCondition",
     "ExtractionRun",
     "Fact",
@@ -152,12 +167,15 @@ __all__ = [
     "FactAliasSource",
     "FactCollectionMembership",
     "FactCollectionStats",
+    "FactCollectionTypeCounts",
     "FactsLlmCache",
     "FileCorpus",
     "GlossaryTerm",
     "IdempotencyKey",
     "IngestRun",
     "InstanceTemplate",
+    "IssueComment",
+    "IssueReport",
     "Job",
     "KnowledgeContradiction",
     "KnowledgeDigest",
@@ -166,6 +184,7 @@ __all__ = [
     "KnowledgeItemRelation",
     "KnowledgeItemUserDismissed",
     "KnowledgeVote",
+    "LlmCall",
     "LlmUsage",
     "MCPOAuthFlow",
     "MCPSecret",
@@ -195,10 +214,12 @@ __all__ = [
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",
-    "ShareRequest",
-    "SharepointConnectionState",
+    "SessionFacet",
     "SessionProcessorState",
     "SetupToken",
+    "ShareRequest",
+    "SharepointConnectionState",
+    "SharepointCrawlItem",
     "SourceConnection",
     "SsoConfig",
     "StoreEntity",

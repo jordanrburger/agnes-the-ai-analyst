@@ -215,6 +215,31 @@ class TestOnePartialEveryChrome:
         assert "config.INSTANCE_BRAND | default('Agnes', true)" in body
 
 
+class TestPrivacyLink:
+    """The footer's Privacy link (#2408: /privacy was a genuine orphan route —
+    nothing in the UI linked to it). Built-in content opens as an in-app
+    dismissible popup instead of navigating away from the app shell; an
+    operator-configured policy URL is a plain external link instead, since
+    that's a third-party document that should never be framed in our modal.
+    """
+
+    def test_built_in_privacy_link_opens_the_modal(self, web_client, admin_cookie, monkeypatch, no_yaml_config):
+        monkeypatch.delenv("AGNES_PRIVACY_POLICY_URL", raising=False)
+        resp = web_client.get("/library", cookies=admin_cookie)
+        assert resp.status_code == 200
+        assert '<a href="/privacy" data-open-modal="privacy-modal">Privacy</a>' in resp.text
+        assert 'id="privacy-modal"' in resp.text
+
+    def test_operator_policy_url_is_a_plain_external_link_no_modal(
+        self, web_client, admin_cookie, monkeypatch, no_yaml_config
+    ):
+        monkeypatch.setenv("AGNES_PRIVACY_POLICY_URL", "https://acme.example/privacy")
+        resp = web_client.get("/library", cookies=admin_cookie)
+        assert resp.status_code == 200
+        assert '<a href="https://acme.example/privacy" target="_blank" rel="noopener">Privacy</a>' in resp.text
+        assert 'id="privacy-modal"' not in resp.text
+
+
 class TestBuildChipRetired:
     """The build string lives in the footer now. The fixed z-index-9999 chip
     hovering over content on every page is gone from the app chromes — it

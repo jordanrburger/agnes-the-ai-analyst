@@ -751,9 +751,7 @@ def test_fleet_row_cost_sums_crawl_run_and_facts_ingest_without_double_counting(
     assert row["cost_status"] == "priced"
 
 
-def test_fleet_total_de_duplicates_a_run_shared_by_two_connections_own_collections(
-    tmp_path, monkeypatch, pg_engine
-):
+def test_fleet_total_de_duplicates_a_run_shared_by_two_connections_own_collections(tmp_path, monkeypatch, pg_engine):
     """The exact configuration the whole cost-truth fix came from: a site
     split into siblings (`POST .../split/apply`) — or a bulk-add's shared-
     collection option — can legitimately route more than one connection's
@@ -1285,6 +1283,134 @@ def test_cancel_works_even_with_no_owning_job(tmp_path, monkeypatch, pg_engine):
     r = client.post(f"{CANCEL_URL}/{run_id}/cancel", headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["outcome"] == "interrupted"
+
+
+# ---------------------------------------------------------------------------
+# 2026-09-06 production incident, against the REAL Postgres repos: cancelling
+# one run sets the connection-wide `stop_requested_at` (above); a fresh
+# trigger right after must not inherit it. `tests/test_sharepoint_crawler.py`
+# covers `_clear_stale_stop_for_trigger`'s own comparison logic against
+# fakes — these prove it against the actual row shapes (a real `datetime` in
+# `jobs.created_at`) those fakes stand in for.
+# ---------------------------------------------------------------------------
+
+
+def test_a_trigger_right_after_a_cancel_clears_the_stale_stop_flag(tmp_path, monkeypatch, pg_engine):
+    """The regression: cancel closes a run (setting the stop flag), then a
+    fresh trigger's own job is enqueued strictly after — that flag must not
+    survive into the new run."""
+    from connectors.sharepoint.crawler import _clear_stale_stop_for_trigger, _stop_requested
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-trigger-after-cancel")
+
+    run_id = _repo().start(connection_id=conn_id)
+    r = client.post(f"{CANCEL_URL}/{run_id}/cancel", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert _stop_requested(conn_id) is not None
+
+    # Backdate the flag itself — same idiom as other tests in this suite
+    # that simulate elapsed time without sleeping (see
+    # `tests/test_admin_extraction.py::TestFactsPendingDocumentsCache`) —
+    # so this reads as what the incident actually was: a cancel well
+    # BEFORE the fresh trigger below, not a same-second coincidence.
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().config_patch(conn_id, {"extraction": {"stop_requested_at": "2020-01-01T00:00:00+00:00"}})
+
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id})
+
+    _clear_stale_stop_for_trigger(conn_id, job["id"])
+
+    assert _stop_requested(conn_id) is None
+
+
+def test_a_stop_aimed_at_the_triggering_job_survives_that_jobs_own_clear(tmp_path, monkeypatch, pg_engine):
+    """The race: a stop pressed while the triggering job was still queued
+    (or still planning) must not be wiped by that same job's own start-up
+    clear. Issue #2333 finding (3): the flag names the job it was aimed at,
+    so this no longer depends on the flag's timestamp and the job row's
+    `created_at` — written by the `api` and `worker`/`scheduler` roles
+    respectively — being comparable at all."""
+    from connectors.sharepoint.crawler import _clear_stale_stop_for_trigger, _stop_requested, request_stop
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-trigger-race")
+
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id})
+    stamp = request_stop(conn_id, job_id=job["id"])
+
+    _clear_stale_stop_for_trigger(conn_id, job["id"])
+
+    assert _stop_requested(conn_id) == stamp
+
+    # ... and the SAME flag is stale for the connection's NEXT, unrelated
+    # trigger, whatever the two clocks say.
+    other = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id}, idempotency_key="second-trigger")
+    _clear_stale_stop_for_trigger(conn_id, other["id"])
+
+    assert _stop_requested(conn_id) is None
+
+
+def test_cancel_aims_the_stop_flag_at_the_cancelled_runs_own_job(tmp_path, monkeypatch, pg_engine):
+    """`POST …/runs/{id}/cancel` records the run's OWNING job as the flag's
+    target (issue #2333), which is what keeps a cancel from reaching
+    forward into this connection's next trigger."""
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-cancel-aim")
+
+    from src.repositories import jobs_repo, source_connections_repo
+
+    job = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id})
+    run_id = _repo().start(connection_id=conn_id, job_id=job["id"])
+
+    r = client.post(f"{CANCEL_URL}/{run_id}/cancel", headers=_auth(token))
+    assert r.status_code == 200, r.text
+
+    extraction = (source_connections_repo().get(conn_id)["config"] or {})["extraction"]
+    assert extraction["stop_job_id"] == job["id"]
+
+
+def test_a_retrigger_supersedes_a_cancelled_runs_zombie_handler(tmp_path, monkeypatch, pg_engine):
+    """The whole point of the run generation, end to end on Postgres: after
+    a cancel the handler thread may still be running, and a retrigger
+    legitimately clears the stop flag out from under it. The generation is
+    what still stops it — a checkpoint made by the cancelled run's own
+    watcher must raise once the retrigger has claimed the connection."""
+    import pytest
+
+    from connectors.sharepoint.crawler import (
+        CrawlSuperseded,
+        _StopWatcher,
+        _clear_stale_stop_for_trigger,
+        _stop_requested,
+        claim_run_generation,
+    )
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-zombie-supersede")
+
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id})
+    generation = claim_run_generation(conn_id)
+    zombie = _StopWatcher(conn_id, generation=generation)
+    zombie.check_page_boundary()  # still the owner
+
+    run_id = _repo().start(connection_id=conn_id, job_id=job["id"])
+    assert client.post(f"{CANCEL_URL}/{run_id}/cancel", headers=_auth(token)).status_code == 200
+
+    retrigger = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id}, idempotency_key="retrigger")
+    _clear_stale_stop_for_trigger(conn_id, retrigger["id"])
+    assert _stop_requested(conn_id) is None, "precondition: the retrigger really does clear the cancel's flag"
+    claim_run_generation(conn_id)
+
+    with pytest.raises(CrawlSuperseded):
+        zombie.check_page_boundary()
 
 
 def test_cancel_stops_the_heartbeat_loop_via_the_cleared_lease(tmp_path, monkeypatch, pg_engine):
@@ -2021,9 +2147,7 @@ def test_breakdown_needs_review_is_its_own_column_and_counts_as_accounted_for(tm
 
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _connection(client, token)
-    source_connections_repo().update(
-        conn_id, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_nr"}]}
-    )
+    source_connections_repo().update(conn_id, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_nr"}]})
     files_repo = corpus_files_repo()
     fid = files_repo.add(
         corpus_id="col_nr",

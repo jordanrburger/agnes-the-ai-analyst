@@ -146,6 +146,8 @@ class TestRegistration:
             "distribution-mirror",
             "webhook-deliver",
             "knowledge-packaging",
+            "conversation-export",
+            "session-facets",
             "analytics-rebuild",
             "collections-purge",
             "corpus-extraction",
