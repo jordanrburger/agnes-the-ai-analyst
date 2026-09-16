@@ -561,3 +561,35 @@ class TestStoredCollapseCannotReachTheBar:
         guard = js.index('classList.contains("rail-topbar")')
         wiring = js.index('const KEY = "agnes.rail.collapsed."')
         assert guard < wiring, "rail_toggle.js wires the collapse (and Cmd+\\) before checking for the bar"
+
+
+class TestAdminSetupChainStaysReachableInTheBar:
+    """The admin setup chain (`.rail-getstarted.rail-setupchain`) is the only
+    surface carrying setup progress on admin pages. It shares the analyst
+    ring's anatomy — toggle + ring, steps inside the `.rail-getstarted-panel`
+    popover — so the bar shows it as a ring like the other; hiding the whole
+    card made the progress vanish (Devin Review on #2524)."""
+
+    def test_setupchain_is_not_hidden_by_a_topbar_rule(self):
+        hidden = _hidden_in_topbar(RAIL_CSS.read_text())
+        offenders = [sel for sel in hidden if re.search(r"\.rail-setupchain(?![\w-])", sel)]
+        assert not offenders, f"the setup chain launcher is hidden in the bar again: {offenders}"
+
+    def test_its_panel_opens_below_the_bar(self):
+        block = _topbar_block_src()
+        panel = [b for sel, b in _rule_pairs(block) if ".rail-getstarted-panel" in sel]
+        assert panel, "no topbar rule for .rail-getstarted-panel"
+        assert any(re.search(r"bottom\s*:\s*auto", b) and re.search(r"top\s*:\s*calc\(100%", b) for b in panel), (
+            "the popover still anchors upward, off the foot of a column"
+        )
+        # The base rule spans the panel across its container; in the bar that
+        # container is the ~60px launcher, which rendered the steps as a
+        # syllable-wrapped sliver. The bar must give the panel its own width.
+        assert any(re.search(r"width\s*:\s*\d{3}px", b) and re.search(r"left\s*:\s*auto", b) for b in panel), (
+            "the panel has no width of its own in the bar and collapses to the launcher's"
+        )
+
+    def test_setup_chain_shares_the_launcher_anatomy(self):
+        src = RAIL_TEMPLATE.read_text()
+        chain = src[src.index('id="railSetupChain"') : src.index('id="rail-setupchain-panel"')]
+        assert "rail-getstarted-ring" in chain, "the chain's toggle has no ring — the bar would show an empty button"

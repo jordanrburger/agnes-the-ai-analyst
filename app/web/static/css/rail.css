@@ -2839,10 +2839,16 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-collapse-toggle,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-title,
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-sub,
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-setupchain {
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-sub {
         display: none;
     }
+    /* NOT `.rail-setupchain`. The admin setup chain shares the onboarding
+       launcher's anatomy — a `.rail-i` toggle with the progress ring, the
+       step list inside the same `.rail-getstarted-panel` popover — so it
+       renders here exactly as the analyst ring does: ring in the bar, title
+       and sub hidden by the rule above, panel opening below. Hiding the
+       whole card removed an admin's setup progress from the bar with no
+       other surface carrying it (Devin Review on #2524). */
 
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-foot {
         order: 10;
@@ -2869,6 +2875,16 @@ html[data-ui-layout="rail"] .rail-overflow {
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-panel {
         bottom: auto;
         top: calc(100% + 8px);
+        /* The base rule stretches the panel across its container (`left: 0;
+           right: 0`) — the whole 240px column there, but in the bar the
+           container is the launcher itself, ~60px, and six setup steps
+           wrapped syllable by syllable in a sliver (Devin Review on #2524,
+           found while unhiding the admin chain). Its own width, hung off
+           the launcher's right edge — the launcher sits at the right end of
+           the bar, so the panel grows inward, never off-screen. */
+        left: auto;
+        right: 0;
+        width: 288px;
     }
 
     /* The profile row — last in the bar. Its dropdown has the identical
