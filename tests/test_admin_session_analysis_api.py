@@ -86,7 +86,7 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
     body = seeded_app["client"].get(
         "/api/admin/session-analysis/facets"
         "?source=chat&category=data-analysis&succeeded=false"
-        "&sentiment=frustrated&failure_type=tool_error&flagged=true&days=7",
+        "&sentiment=frustrated&failure_type=tool_error&flag=any&days=7",
         headers=_auth(seeded_app["admin_token"]),
     ).json()
 
@@ -98,7 +98,7 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
         "succeeded": False,
         "sentiment": "frustrated",
         "failure_type": "tool_error",
-        "flagged": True,
+        "flag": "any",
         "limit": 50,
         "offset": 0,
     }
@@ -129,7 +129,7 @@ def test_facets_defaults_leave_every_filter_unset(seeded_app, monkeypatch):
         headers=_auth(seeded_app["admin_token"]),
     )
     assert repo.last_list["since"] is None
-    assert repo.last_list["flagged"] is False
+    assert repo.last_list["flag"] is None
     assert repo.last_list["sentiment"] is None
 
 
@@ -277,7 +277,7 @@ class _FakeRepo:
         sentiment=None,
         failure_type=None,
         since=None,
-        flagged=False,
+        flag=None,
     ):
         self.last_list = {
             "source": source,
@@ -288,7 +288,7 @@ class _FakeRepo:
             "sentiment": sentiment,
             "failure_type": failure_type,
             "since": since,
-            "flagged": flagged,
+            "flag": flag,
         }
         return []
 
@@ -301,7 +301,7 @@ class _FakeRepo:
         sentiment=None,
         failure_type=None,
         since=None,
-        flagged=False,
+        flag=None,
     ):
         return 7
 
@@ -313,6 +313,7 @@ class _FakeRepo:
             "uncategorised": 2,
             "unlabelled": 0,
             "verdict_only": 8,
+            "flagged": 5,
             "low_confidence_below": 0.6,
         }
 

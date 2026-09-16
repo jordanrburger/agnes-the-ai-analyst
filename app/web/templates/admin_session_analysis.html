@@ -122,7 +122,8 @@
 .sa-mono{ font-family:var(--ds-font-mono); font-size:11px; color:var(--ds-text-muted); overflow-wrap:anywhere; }
 
 /* Audit */
-.sa-audit-grid{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+.sa-audit-grid{ display:grid; grid-template-columns:repeat(5,1fr); gap:12px; }
+@media(max-width:1200px){ .sa-audit-grid{ grid-template-columns:repeat(3,1fr); } }
 @media(max-width:900px){ .sa-audit-grid{ grid-template-columns:repeat(2,1fr); } }
 .sa-audit-card{ padding:14px 16px; border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); }
 .sa-audit-card.is-flagged{ border-color:var(--ds-accent-warn-line); background:var(--ds-accent-warn-bg); }
@@ -130,6 +131,11 @@
 .sa-audit-card.is-flagged .sa-audit-v{ color:var(--ds-accent-warn-ink); }
 .sa-audit-l{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
 .sa-audit-h{ font-size:12px; color:var(--ds-text-muted); margin-top:4px; }
+.sa-audit-card.is-clickable{ cursor:pointer; }
+.sa-audit-card.is-clickable:hover{ border-color:var(--ds-primary-light); }
+.sa-audit-card.is-selected{ border-color:var(--ds-primary); box-shadow:var(--ds-shadow-sm); }
+.sa-sortable{ cursor:pointer; user-select:none; }
+.sa-sortable:hover{ color:var(--ds-text-primary); }
 .sa-pager{ display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:12px; font-size:12px; }
 </style>
 {% endblock %}
@@ -264,9 +270,14 @@
     <div class="sa-audit-grid" id="sa-audit-cards"></div>
     <div class="sa-section-head">
       <h2>Flagged conversations</h2>
-      <span class="hint">every conversation behind the counts above</span>
+      <span class="hint" id="sa-flag-hint">select a card above to see only its rows</span>
     </div>
     <div class="sa-panel"><table class="sa-table" id="sa-flagged"></table></div>
+    <div class="sa-pager">
+      <button class="ds-btn ds-btn--ghost" id="sa-flag-prev" type="button">Previous</button>
+      <span id="sa-flag-note"></span>
+      <button class="ds-btn ds-btn--ghost" id="sa-flag-next" type="button">Next</button>
+    </div>
   </section>
 </div>
 
@@ -388,6 +399,16 @@
     populateFilter('f-failure',   d.by_failure_type, 'failure_type');
   }
 
+  // Mirrors SessionFacetsPgRepository.UNCLASSIFIED. `task_category` is
+  // nullable, so the overview renders a row for the conversations with none;
+  // an empty string there reads as "no filter" all the way down and returned
+  // the whole corpus instead of that row's handful.
+  const UNCLASSIFIED = '__unclassified__';
+
+  let lastCategories = [];
+
+  const fmtMoney = (n) => (n ? '$' + (n < 1 ? n.toFixed(3) : n.toFixed(2)) : '—');
+
   const fmtTokens = (n) => {
     if (!n) return '—';
     if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -398,7 +419,10 @@
   // Categories carry cost and breakage, and are the way into the
   // drill-through. Ranking by count alone hides the category that is rare
   // and expensive, or rare and always failing.
+  const catSort = { key: 'total', dir: 'desc' };
+
   function renderCategories(rows) {
+    lastCategories = rows;
     const el = $('sa-categories');
     const note = $('sa-cat-note');
     note.innerHTML = '';
@@ -406,26 +430,52 @@
       el.innerHTML = `<tr><td class="sa-empty">No conversations analysed yet</td></tr>`;
       return;
     }
+    // Ranking by volume alone keeps a rare-but-expensive or rare-but-always-
+    // failing category at the bottom, which is exactly the one worth finding.
+    // Every column sorts, so the operator picks the question.
+    const sorted = rows.slice().sort((a, b) => {
+      const k = catSort.key;
+      const av = k === 'task_category' ? String(a[k] || '') : (k === 'rate' ? pct(a.succeeded, a.total) : (a[k] || 0));
+      const bv = k === 'task_category' ? String(b[k] || '') : (k === 'rate' ? pct(b.succeeded, b.total) : (b[k] || 0));
+      const cmp = (typeof av === 'string') ? av.localeCompare(bv) : (av - bv);
+      return catSort.dir === 'asc' ? cmp : -cmp;
+    });
+    const arrow = (k) => catSort.key === k ? (catSort.dir === 'asc' ? ' ▲' : ' ▼') : '';
+    const th = (k, label, cls) =>
+      `<th class="${cls || ''} sa-sortable" data-sort="${esc(k)}" role="button" tabindex="0"
+           aria-label="Sort by ${esc(label)}">${esc(label)}${arrow(k)}</th>`;
     el.innerHTML =
-      `<thead><tr><th>Category</th><th class="num">Convos</th><th class="num">Success</th>
-        <th class="sa-meter-cell"></th><th class="num">Tokens</th><th class="num">Tool errors</th></tr></thead><tbody>` +
-      rows.map((r) => {
+      `<thead><tr>${th('task_category', 'Category')}${th('total', 'Convos', 'num')}${th('rate', 'Success', 'num')}
+        <th class="sa-meter-cell"></th>${th('tokens', 'Tokens', 'num')}${th('cost', 'Cost', 'num')}${th('tool_errors', 'Tool errors', 'num')}</tr></thead><tbody>` +
+      sorted.map((r) => {
         const rate = pct(r.succeeded, r.total);
         const cls = rate >= 70 ? 'is-good' : (rate < 40 ? 'is-bad' : '');
         return `<tr class="sa-cat-row" tabindex="0" role="button"
-                    data-category="${esc(r.task_category || '')}"
+                    data-category="${esc(r.task_category || UNCLASSIFIED)}"
                     aria-label="Show ${esc(r.total)} ${esc(r.task_category || 'unclassified')} conversations">
           <td>${esc(r.task_category || 'unclassified')}</td>
           <td class="num">${esc(r.total)}</td>
           <td class="num">${esc(rate)}%</td>
           <td class="sa-meter-cell"><div class="sa-bar ${cls}"><i style="width:${esc(rate)}%"></i></div></td>
           <td class="num">${esc(fmtTokens(r.tokens))}</td>
+          <td class="num">${esc(fmtMoney(r.cost))}</td>
           <td class="num">${r.tool_errors ? esc(r.tool_errors) : '—'}</td>
         </tr>`;
       }).join('') + '</tbody>';
 
     const errs = rows.reduce((a, r) => a + (r.tool_errors || 0), 0);
     if (errs) note.innerHTML = `<div class="sa-catnote">${esc(errs)} tool error(s) across all categories</div>`;
+
+    el.querySelectorAll('.sa-sortable').forEach((h) => {
+      const go = () => {
+        const k = h.dataset.sort;
+        if (catSort.key === k) catSort.dir = catSort.dir === 'asc' ? 'desc' : 'asc';
+        else { catSort.key = k; catSort.dir = k === 'task_category' ? 'asc' : 'desc'; }
+        renderCategories(lastCategories);
+      };
+      h.addEventListener('click', go);
+      h.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
 
     el.querySelectorAll('.sa-cat-row').forEach((row) => {
       const go = () => {
@@ -444,8 +494,11 @@
     if (!el || !rows) return;
     const keep = el.value;
     el.innerHTML = '<option value="">All</option>' +
-      rows.filter((r) => r[key]).map((r) =>
-        `<option value="${esc(r[key])}">${esc(r[key])} (${esc(r.total)})</option>`).join('');
+      rows.map((r) => {
+        const v = r[key] || (key === 'task_category' ? UNCLASSIFIED : '');
+        if (!v) return '';
+        return `<option value="${esc(v)}">${esc(r[key] || 'unclassified')} (${esc(r.total)})</option>`;
+      }).join('');
     el.value = keep;
   }
 
@@ -464,11 +517,18 @@
 
   const convState = { offset: 0, limit: 20, rows: [], total: 0 };
 
+  // The toolbar's window governs EVERY view. Omitting it here put a list of
+  // all history beside overview and audit numbers scoped to the window, so
+  // the same page disagreed with itself about what it was showing.
   function convFilters() {
-    const p = new URLSearchParams({ limit: String(convState.limit), offset: String(convState.offset) });
+    const p = new URLSearchParams({
+      days: state.days,
+      limit: String(convState.limit),
+      offset: String(convState.offset),
+    });
     if (state.source) p.set('source', state.source);
     const map = { category: 'f-category', succeeded: 'f-succeeded', sentiment: 'f-sentiment',
-                  failure_type: 'f-failure', flagged: 'f-flagged' };
+                  failure_type: 'f-failure', flag: 'f-flagged' };
     for (const [param, id] of Object.entries(map)) {
       const v = $(id) && $(id).value;
       if (v) p.set(param, v);
@@ -476,12 +536,23 @@
     return p;
   }
 
+  // Responses can land out of order — pick Chat then Analyst quickly and the
+  // slower Chat reply would arrive last and repaint the list under an
+  // Analyst toolbar. Each loader stamps its request and drops anything that
+  // is no longer the newest.
+  let convGen = 0;
+
   async function loadConversations() {
+    const gen = ++convGen;
     const resp = await fetch('/api/admin/session-analysis/facets?' + convFilters());
-    if (!resp.ok) return;
+    if (!resp.ok || gen !== convGen) return;
     const d = await resp.json();
+    if (gen !== convGen) return;
     convState.rows = d.rows || [];
     convState.total = d.total || 0;
+    // The open conversation belongs to the PREVIOUS result set; leaving it up
+    // beside a freshly filtered list shows a row that is no longer in it.
+    $('sa-detail').hidden = true;
     renderConversations();
   }
 
@@ -603,36 +674,85 @@
 
   // -- audit --------------------------------------------------------------
 
-  function auditCard(label, value, hint, flagged) {
-    return `<div class="sa-audit-card ${flagged ? 'is-flagged' : ''}">
+  // Each card opens the rows behind ITS OWN count, using the same condition
+  // the server counted with. A single unioned table cannot answer "which
+  // conversations are uncategorised" once a row also trips another check.
+  function auditCard(label, value, hint, flagged, check) {
+    const sel = check && auditState.flag === check;
+    return `<div class="sa-audit-card ${flagged ? 'is-flagged' : ''} ${check ? 'is-clickable' : ''}
+                 ${sel ? 'is-selected' : ''}" ${check ? `data-check="${esc(check)}" role="button" tabindex="0"
+                 aria-pressed="${sel}" aria-label="Show the conversations behind ${esc(label)}"` : ''}>
       <div class="sa-audit-l">${esc(label)}</div>
       <div class="sa-audit-v">${esc(value)}</div>
       <div class="sa-audit-h">${esc(hint)}</div></div>`;
   }
 
+  const auditState = { flag: 'any', offset: 0, limit: 25, total: 0, audit: null };
+  let auditGen = 0;
+
   async function loadAudit() {
+    const gen = ++auditGen;
     const p = new URLSearchParams({ days: state.days });
     if (state.source) p.set('source', state.source);
     const resp = await fetch('/api/admin/session-analysis/audit?' + p);
-    if (!resp.ok) return;
+    if (!resp.ok || gen !== auditGen) return;
     const a = await resp.json();
+    if (gen !== auditGen) return;
+    auditState.audit = a;
     const share = (n) => a.total ? Math.round((n / a.total) * 100) + '%' : '—';
     $('sa-audit-hint').textContent =
       `${a.total.toLocaleString()} conversation(s) in the last ${a.days} days`;
     $('sa-audit-cards').innerHTML =
       auditCard('Low-confidence verdicts', share(a.low_confidence),
-        `${a.low_confidence} below ${a.low_confidence_below} confidence`, a.low_confidence > 0) +
+        `${a.low_confidence} below ${a.low_confidence_below} confidence`,
+        a.low_confidence > 0, 'low_confidence') +
       auditCard('Self-contradicting', share(a.contradictions),
-        `${a.contradictions} where the verdict fights the sentiment`, a.contradictions > 0) +
-      auditCard('Uncategorised', share(a.uncategorised),
-        `${a.uncategorised} landed in "other" — the vocabulary may not fit`, a.uncategorised > 0) +
+        `${a.contradictions} where the verdict fights the sentiment`,
+        a.contradictions > 0, 'contradiction') +
+      auditCard('Not placed', share(a.uncategorised),
+        `${a.uncategorised} in "other" or no category — the vocabulary may not fit`,
+        a.uncategorised > 0, 'uncategorised') +
+      auditCard('Missing label or summary', share(a.unlabelled),
+        `${a.unlabelled} the extractor left unnamed`, a.unlabelled > 0, 'unlabelled') +
+      // Not a defect, so it is not selectable and never styled as a problem —
+      // it is the context that makes the success rate readable.
       auditCard('Model opinion only', share(a.verdict_only),
-        `${a.verdict_only} with no feedback or recorded error behind them`, false);
+        `${a.verdict_only} with no feedback or recorded error behind them`, false, null);
 
-    const fp = new URLSearchParams({ flagged: 'true', limit: '100', days: state.days });
+    $('sa-audit-cards').querySelectorAll('[data-check]').forEach((card) => {
+      const go = () => {
+        // Selecting the active card clears it, back to the union.
+        auditState.flag = auditState.flag === card.dataset.check ? 'any' : card.dataset.check;
+        auditState.offset = 0;
+        loadAudit();
+      };
+      card.addEventListener('click', go);
+      card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
+
+    await loadFlagged();
+  }
+
+  async function loadFlagged() {
+    const gen = auditGen;
+    const fp = new URLSearchParams({
+      flag: auditState.flag, days: state.days,
+      limit: String(auditState.limit), offset: String(auditState.offset),
+    });
     if (state.source) fp.set('source', state.source);
     const fr = await fetch('/api/admin/session-analysis/facets?' + fp);
-    if (fr.ok) renderFlagged((await fr.json()).rows || [], a);
+    if (!fr.ok || gen !== auditGen) return;
+    const d = await fr.json();
+    if (gen !== auditGen) return;
+    auditState.total = d.total || 0;
+    renderFlagged(d.rows || [], auditState.audit);
+    const from = auditState.total ? auditState.offset + 1 : 0;
+    const to = Math.min(auditState.offset + (d.rows || []).length, auditState.total);
+    const label = auditState.flag === 'any' ? 'flagged' : auditState.flag.replace(/_/g, ' ');
+    $('sa-flag-note').textContent = auditState.total
+      ? `${from}–${to} of ${auditState.total.toLocaleString()} ${label}` : '';
+    $('sa-flag-prev').disabled = auditState.offset <= 0;
+    $('sa-flag-next').disabled = to >= auditState.total;
   }
 
   function renderFlagged(rows, a) {
@@ -740,6 +860,7 @@
   function reloadAll() {
     convState.offset = 0;
     convState.rows = [];
+    auditState.offset = 0;
     $('sa-detail').hidden = true;
     load();
     loadTools();
@@ -768,6 +889,15 @@
   $('sa-next').addEventListener('click', () => {
     convState.offset += convState.limit;
     loadConversations();
+  });
+
+  $('sa-flag-prev').addEventListener('click', () => {
+    auditState.offset = Math.max(0, auditState.offset - auditState.limit);
+    loadFlagged();
+  });
+  $('sa-flag-next').addEventListener('click', () => {
+    auditState.offset += auditState.limit;
+    loadFlagged();
   });
 
   $('m-run').addEventListener('click', runNow);

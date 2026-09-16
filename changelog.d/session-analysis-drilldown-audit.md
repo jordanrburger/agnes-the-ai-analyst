@@ -18,8 +18,14 @@
   conversations behind each count. A success rate means something different
   when most of it is model opinion, and this is what says so.
 - `GET /api/admin/session-analysis/tools` and a Most-used tools panel.
-- Task categories on the overview now carry token cost and tool-error counts,
-  and selecting one opens its conversations.
+- Task categories on the overview now carry token volume, spend and
+  tool-error counts — reported separately, because model prices differ and
+  token volume is not a stand-in for cost — and every column sorts, so a
+  rare-but-expensive or rare-but-always-failing category can be found
+  rather than buried under the ones with the most conversations.
+  Selecting a category opens its conversations.
 - `GET /api/admin/session-analysis/facets` gained `sentiment`, `failure_type`,
-  `days` and `flagged` filters, and now returns `total` alongside the page so
-  the drill-through can page.
+  `days` and `flag` filters, and now returns `total` alongside the page so
+  the drill-through can page. `flag` selects the rows behind one audit check
+  or `any` for the union, computed from the same conditions the audit counts
+  with, so a card and the table it opens cannot disagree.

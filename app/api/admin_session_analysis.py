@@ -159,7 +159,11 @@ def facets(
     sentiment: str | None = Query(default=None, description="One of the SENTIMENTS vocabulary."),
     failure_type: str | None = Query(default=None, description="One of the FAILURE_TYPES vocabulary."),
     days: int | None = Query(default=None, ge=1, le=365, description="Only conversations started within N days."),
-    flagged: bool = Query(default=False, description="Only conversations the Stage-1 audit flagged."),
+    flag: str | None = Query(
+        default=None,
+        pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+        description="Only conversations behind one Stage-1 audit check, or `any` for the union.",
+    ),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     _user: dict = Depends(require_admin),
@@ -179,7 +183,7 @@ def facets(
         "sentiment": sentiment,
         "failure_type": failure_type,
         "since": since,
-        "flagged": flagged,
+        "flag": flag,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {

@@ -432,15 +432,60 @@ def test_flagged_filter_returns_exactly_what_the_audit_counted(pg_engine, monkey
     repo.upsert(_row("uncategorised", task_category="other"))
 
     a = repo.audit(since=None, source=None)
-    flagged_total = repo.count_facets(
-        source=None, category=None, succeeded=None, flagged=True
-    )
+    flagged_total = repo.count_facets(source=None, category=None, succeeded=None, flag="any")
     rows = repo.list_facets(
-        source=None, category=None, succeeded=None, limit=50, offset=0, flagged=True
+        source=None, category=None, succeeded=None, limit=50, offset=0, flag="any"
     )
-    assert flagged_total == len(rows) == 3
+    # The audit reports the UNION directly, so the table and the number the
+    # page prints beside it are the same quantity — not a sum of overlapping
+    # counts that would over-report whenever one row trips two checks.
+    assert a["flagged"] == flagged_total == len(rows) == 3
     assert "clean" not in {r["thread_id"] for r in rows}
-    assert a["low_confidence"] + a["contradictions"] + a["uncategorised"] >= flagged_total
+
+
+def test_each_audit_check_opens_exactly_its_own_rows(pg_engine, monkeypatch):
+    """Every card drills through to the rows behind THAT check.
+
+    A single unioned table cannot answer "which conversations are
+    uncategorised" once a row is also low-confidence, so each check is
+    selectable on its own — using the same condition the count came from.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("clean", task_success_confidence=0.9, task_category="sql-authoring"))
+    repo.upsert(_row("low_conf", task_success_confidence=0.1, task_category="sql-authoring"))
+    repo.upsert(_row("contra", task_succeeded=True, user_sentiment="frustrated", task_success_confidence=0.9))
+    repo.upsert(_row("catchall", task_category="other", task_success_confidence=0.9))
+    repo.upsert(_row("nameless", task_label="  ", task_summary="", task_success_confidence=0.9))
+
+    a = repo.audit(since=None, source=None)
+    for check, expected in (
+        ("low_confidence", a["low_confidence"]),
+        ("contradiction", a["contradictions"]),
+        ("uncategorised", a["uncategorised"]),
+        ("unlabelled", a["unlabelled"]),
+    ):
+        got = repo.count_facets(source=None, category=None, succeeded=None, flag=check)
+        assert got == expected, f"{check}: card says {expected}, drill-through returns {got}"
+
+
+def test_the_unclassified_row_opens_only_its_own_conversations(pg_engine, monkeypatch):
+    """`task_category` is nullable, so the overview renders a `unclassified`
+    row. Its filter used to be an empty string — which every layer reads as
+    "no filter" — so selecting 3 unclassified conversations returned all of
+    them instead.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("placed1", task_category="sql-authoring"))
+    repo.upsert(_row("placed2", task_category="docs-qa"))
+    repo.upsert(_row("nulled", task_category=None))
+    repo.upsert(_row("blanked", task_category="   "))
+
+    n = repo.count_facets(source=None, category=repo.UNCLASSIFIED, succeeded=None)
+    rows = repo.list_facets(
+        source=None, category=repo.UNCLASSIFIED, succeeded=None, limit=50, offset=0
+    )
+    assert n == len(rows) == 2
+    assert {r["thread_id"] for r in rows} == {"nulled", "blanked"}
 
 
 def test_count_facets_agrees_with_list_facets_under_the_same_filters(pg_engine, monkeypatch):
@@ -473,3 +518,18 @@ def test_by_category_carries_cost_and_breakage(pg_engine, monkeypatch):
     cat = next(c for c in repo.summary(None, None)["by_category"] if c["task_category"] == "sql-authoring")
     assert cat["tokens"] == 1500
     assert cat["tool_errors"] == 3
+
+
+def test_by_category_reports_cost_separately_from_tokens(pg_engine, monkeypatch):
+    """Token volume is not spend. Model prices differ, so a category can be
+    the largest by tokens and not the most expensive — reporting one and
+    labelling it the other would mislead exactly the operator trying to
+    decide what to turn off.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("a", task_category="sql-authoring", total_tokens=1000, total_cost=0.01))
+    repo.upsert(_row("b", task_category="sql-authoring", total_tokens=500, total_cost=0.25))
+
+    cat = next(c for c in repo.summary(None, None)["by_category"] if c["task_category"] == "sql-authoring")
+    assert cat["tokens"] == 1500
+    assert round(cat["cost"], 4) == 0.26
