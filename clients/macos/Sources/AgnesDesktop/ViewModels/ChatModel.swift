@@ -436,8 +436,14 @@ public final class ChatModel: ObservableObject {
   }
 
   /// The server's 409 on send while another client is already answering
-  /// this conversation (spec 3.9).
-  static let conversationBusyCode = "conversation_busy"
+  /// this conversation (spec 3.9). Final review, C4: the real code is
+  /// `turn_in_flight` — `app/api/agent_sessions.py:309` raises
+  /// `409 {"code": "turn_in_flight"}` server-side, and
+  /// `cli/commands/chat_jsonl.py:591` emits the same code for its own local
+  /// refusal via `CLI_ERROR` — verified read-only on `pd-desktop-web-ia-
+  /// parity`. Nothing anywhere emits the invented `conversation_busy` this
+  /// constant used to hold, which made the whole branch below dead code.
+  static let turnInFlightCode = "turn_in_flight"
   /// The previous request on this connection may still be running — not a
   /// flat rejection, so it must never share that code's wording (Fix round
   /// 1, Minor 4).
@@ -451,9 +457,26 @@ public final class ChatModel: ObservableObject {
   /// would flatly contradict it.
   static func rejectionText(code: String) -> String? {
     switch code {
-    case conversationBusyCode: return Vocabulary.chatAnsweringElsewhere
+    case turnInFlightCode: return Vocabulary.chatAnsweringElsewhere
     case sessionUncertainCode: return nil
     default: return Vocabulary.chatSendRejected
+    }
+  }
+
+  /// Final review, C4: the server's own 409 arrives as a `TURN_END` with
+  /// `outcome: "http_error"` and the code buried at
+  /// `error.body.detail.code` — never as a `CLI_ERROR` (that path is only
+  /// the CLI's own LOCAL refusal, `cli_error(..., "turn_in_flight", ...)`
+  /// in `chat_jsonl.py`, before it ever asks the server). Both paths must
+  /// recognize the same code.
+  private func refreshAfterConversationBusy() {
+    Task { [weak self] in
+      guard let self else { return }
+      await self.refreshConversations()
+      guard case .success(let executable) = self.executableLocator() else { return }
+      if let rows = await self.fetchAllConversationsForReconciliation(executable: executable) {
+        self.reconcileSelectedConversation(with: rows)
+      }
     }
   }
 
@@ -1130,9 +1153,28 @@ public final class ChatModel: ObservableObject {
     if end.droppedRecords > 0 {
       tags.append(TranscriptTag.recordsDropped(end.droppedRecords))
     }
-    if end.outcome != .finished { tags.append(end.outcome.wireValue) }
+    // Final review, C4: the server's own `turn_in_flight` 409 arrives here
+    // as `outcome: "http_error"` with the code at `error.body.detail.code`
+    // — never a `CLI_ERROR` (`chat_jsonl.py:330-333` classifies a 409
+    // caught calling the server as `outcome: "http_error"` on `TURN_END`).
+    // Rendering `end.outcome.wireValue` unconditionally used to tag the
+    // bubble with the raw protocol string `http_error` — precisely what
+    // spec §1/§3.2 say the web never shows — and fired no refresh, so
+    // spec 3.9's rule was dead code on this, the ONLY path the real server
+    // 409 actually takes.
+    let isConversationBusy = end.outcome == .httpError && end.httpErrorCode == Self.turnInFlightCode
+    if isConversationBusy {
+      tags.append(Vocabulary.chatAnsweringElsewhere)
+    } else if end.outcome != .finished {
+      tags.append(end.outcome.wireValue)
+    }
 
     if turn.opID == end.opID {
+      // "…with a refresh" (spec 3.9) — only for the turn this model is
+      // still actually tracking, the same scoping the `CLI_ERROR` local-
+      // refusal path (`applyCLIError`) uses; a stale/duplicate `TURN_END`
+      // for an op this model has already moved past must not re-trigger it.
+      if isConversationBusy { refreshAfterConversationBusy() }
       if openAgentItemID != nil {
         // The normal case: the answer is still streaming (or never closed by
         // an earlier TEXT_MESSAGE_END) — finalize it in place.
@@ -1245,23 +1287,18 @@ public final class ChatModel: ObservableObject {
 
     if let opID = error.opID, turn.opID == opID {
       // A rejected send has exactly one CLI_ERROR and no lifecycle. Spec
-      // 3.9: the server's `conversation_busy` 409 renders its own named
-      // wording rather than a raw code (Task 8).
+      // 3.9: the server's `turn_in_flight` 409 renders its own named
+      // wording rather than a raw code (Task 8). This is the CLI's own
+      // LOCAL refusal path (final review, C4) — the server's 409 arrives
+      // instead as a `TURN_END` `http_error`, handled in `applyTurnEnd`.
       failSend(opID: opID, key: key, tag: Self.rejectionText(code: error.code))
       // Fix round 1, Important 4: "…with a refresh" — the 409 means
       // someone else is mid-turn on this conversation right now, so the
       // listing (which reflects `last_message_at`/state) and the
       // conversation's own history are both worth re-checking immediately
       // rather than waiting for the next scheduled sweep.
-      if error.code == Self.conversationBusyCode {
-        Task { [weak self] in
-          guard let self else { return }
-          await self.refreshConversations()
-          guard case .success(let executable) = self.executableLocator() else { return }
-          if let rows = await self.fetchAllConversationsForReconciliation(executable: executable) {
-            self.reconcileSelectedConversation(with: rows)
-          }
-        }
+      if error.code == Self.turnInFlightCode {
+        refreshAfterConversationBusy()
       }
     }
     if let opID = error.opID, pending.cancel?.opID == opID { pending.cancel = nil }

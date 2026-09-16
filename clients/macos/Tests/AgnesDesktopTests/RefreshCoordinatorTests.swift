@@ -773,12 +773,14 @@ final class RefreshCoordinatorTests: XCTestCase {
       scheduler.sleepCallCount, 1, "an already-signed-in refresh must not restart the timer")
   }
 
-  // MARK: - Important 4: the 409 also refreshes
+  // MARK: - Important 4 / Final review C4: the 409 also refreshes
 
-  /// Fix round 1, Important 4: "…with a refresh" — a `conversation_busy`
-  /// CLI_ERROR on a send must also re-fetch the conversation listing, not
-  /// only render the wording.
-  func testTheServers409AlsoRefreshesTheConversationListing() async throws {
+  /// Final review, C4: `turn_in_flight` (not the invented `conversation_busy`
+  /// this test used to hand-feed) is the CLI's own LOCAL refusal
+  /// (`chat_jsonl.py:591`'s `CLI_ERROR`, verified read-only against
+  /// `pd-desktop-web-ia-parity`) — a rejected send never even reaches the
+  /// server. "…with a refresh" (spec 3.9) must still fire.
+  func testTheCLIsOwnLocalTurnInFlightRefusalAlsoRefreshesTheConversationListing() async throws {
     let cli = ChatTestCLI()
     let runner = FakeChatSessionRunner()
     let chat = ChatModel(
@@ -804,16 +806,69 @@ final class RefreshCoordinatorTests: XCTestCase {
     await chat.send()
     let opID = try XCTUnwrap(chat.turn.opID)
     runner.emitLine(
-      #"{"type":"CLI_ERROR","op_id":"\#(opID)","op":"send","code":"conversation_busy","message":"answering elsewhere"}"#
+      #"{"type":"CLI_ERROR","op_id":"\#(opID)","op":"send","code":"turn_in_flight","message":"answering elsewhere"}"#
     )
 
     await waitUntil { cli.listChatSessionsCallCount > callsBeforeRejection }
+    XCTAssertTrue(
+      chat.currentState.items.contains { $0.tags.contains(Vocabulary.chatAnsweringElsewhere) })
+  }
+
+  /// Final review, C4: the SERVER's own 409 (a turn started on the web)
+  /// never arrives as a `CLI_ERROR` — `chat_jsonl.py:330-333` classifies it
+  /// as `outcome: "http_error"` on `TURN_END`, with the code buried at
+  /// `error.body.detail.code`. This drives the real protocol event shape
+  /// from `Fixtures/rejected_409.jsonl` (the fixture `ChatRecordsTests`
+  /// already pins byte-for-byte), substituting only the op id so it
+  /// correlates with the turn this model is tracking — proving the
+  /// wording AND the refresh fire on the path the real server 409 actually
+  /// takes, not the invented `CLI_ERROR` shape the old test asserted over.
+  func testTheServersRealTurnEndHttpErrorAlsoRefreshesTheConversationListing() async throws {
+    let cli = ChatTestCLI()
+    let runner = FakeChatSessionRunner()
+    let chat = ChatModel(
+      runnerFactory: { runner }, cli: cli, executableLocator: { .success(self.executable) })
+    async let opened: Void = chat.openNew(agentSlug: "bot")
+    await runner.waitUntilStarted()
+    runner.emitLine(
+      """
+      {"type":"HELLO","op_id":null,"protocol":1,"cli_version":"0.102.0",\
+      "capabilities":["send","cancel","upload","history","delete","exit"],\
+      "limits":{"stdin_line_bytes":1048576,"history_messages":200,\
+      "message_content_bytes":262144,"event_payload_bytes":4194304}}
+      """)
+    runner.emitLine(
+      """
+      {"type":"SESSION","op_id":null,"session_id":"s1","agent_id":"a1","agent_slug":"bot",\
+      "state":"active","resumed":false,"messages":[],"history_truncated":false}
+      """)
+    await opened
+
+    let callsBeforeRejection = cli.listChatSessionsCallCount
+    chat.setDraft("hello")
+    await chat.send()
+    let opID = try XCTUnwrap(chat.turn.opID)
+    // `Fixtures/rejected_409.jsonl`'s real TURN_END, op id substituted:
+    // {"type":"TURN_END","op_id":"t1","outcome":"http_error",
+    //  "request_state":"rejected","remote_state":"not_started",
+    //  "stream_complete":true,"dropped_records":0,
+    //  "error":{"status":409,"body":{"detail":{"code":"turn_in_flight"}}}}
+    runner.emitLine(
+      #"{"type":"TURN_END","op_id":"\#(opID)","outcome":"http_error","request_state":"rejected","remote_state":"not_started","stream_complete":true,"dropped_records":0,"error":{"status":409,"body":{"detail":{"code":"turn_in_flight"}}}}"#
+    )
+
+    await waitUntil { cli.listChatSessionsCallCount > callsBeforeRejection }
+    XCTAssertTrue(
+      chat.currentState.items.contains { $0.tags.contains(Vocabulary.chatAnsweringElsewhere) })
+    XCTAssertFalse(
+      chat.currentState.items.contains { $0.tags.contains("http_error") },
+      "the raw protocol string must never reach the transcript (spec §1/§3.2)")
   }
 
   /// Spec 3.9: a turn started on the web surfaces as the server's 409.
   func testTheServers409RendersTheAnsweringElsewhereWording() {
     XCTAssertEqual(
-      ChatModel.rejectionText(code: "conversation_busy"), Vocabulary.chatAnsweringElsewhere)
+      ChatModel.rejectionText(code: "turn_in_flight"), Vocabulary.chatAnsweringElsewhere)
   }
 
   /// Every other rejection code still gets a general, named fallback rather
