@@ -73,12 +73,25 @@ def test_an_authority_that_names_no_host_is_refused(url):
     assert safe_external_url(url) == ""
 
 
-@pytest.mark.parametrize("url", ["https://example.com:abc/x", "https://example.com:99999/x"])
-def test_an_unusable_port_is_refused(url):
+@pytest.mark.parametrize(
+    "url",
+    ["https://example.com:abc/x", "https://example.com:99999/x", "https://example.com:65536/x"],
+)
+def test_a_port_that_is_not_a_port_is_refused(url):
     """`.hostname` ignores the port entirely, so these carry a real host and
-    would otherwise pass — but no browser will dial them, and this column
-    exists to hold an address someone can open."""
+    would otherwise pass. Non-numeric or outside 0-65535 is not a port."""
     assert is_safe_external_url(url) is False
+
+
+@pytest.mark.parametrize("url", ["https://example.com:22/x", "https://example.com:0/x"])
+def test_a_browser_blocked_port_is_deliberately_allowed(url):
+    """Syntax only, on purpose. Browsers refuse ~80 "bad ports" before
+    connecting, and vendoring that list here was suggested (Devin Review on
+    #2549) — but nothing dials this value; it becomes an href, and a link the
+    browser declines to open is inert. A stale copy of a growing list would
+    instead refuse a port browsers still allow, locking an operator out of
+    cataloguing a real internal app. This pins the choice."""
+    assert is_safe_external_url(url) is True
 
 
 @pytest.mark.parametrize(

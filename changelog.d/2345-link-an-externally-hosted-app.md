@@ -52,4 +52,6 @@
   to live inside one connector. It now also caps the length and requires a real
   host: an authority that names none (`https://@/x`, `https://:443/x`,
   `https://user:pw@/x`) still has a truthy `netloc`, so the rule is `hostname`
-  — plus a port a browser would actually dial.
+  — plus a port that is a number in 0-65535. Port syntax only: nothing here
+  dials the URL, so mirroring the browsers' own ~80-entry "bad ports" list
+  would only risk refusing a port they still allow.

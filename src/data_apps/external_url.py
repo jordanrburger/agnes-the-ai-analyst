@@ -45,9 +45,18 @@ def is_safe_external_url(value: str) -> bool:
     try:
         parsed = urlparse(v)
         host = parsed.hostname
-        # Reading `.port` is the check: it raises for a non-numeric or
-        # out-of-range port, which `.hostname` happily ignores. A URL no
-        # browser will dial is not an app address, whatever it looks like.
+        # Reading `.port` is the check: it raises for a port that is not a
+        # number in 0-65535, which `.hostname` happily ignores.
+        #
+        # Syntax only, deliberately. Browsers refuse a further ~80 "bad ports"
+        # (22, 25, 6000, …) before connecting, and mirroring that list here
+        # was suggested — but this validator never dials anything: the value
+        # becomes an href somebody clicks, and a link the browser declines to
+        # open is inert, not dangerous. A vendored copy of a list that grows
+        # would eventually refuse a port browsers still allow, which is the
+        # expensive direction to be wrong in — an operator locked out of
+        # cataloguing a real internal app, versus a link that shows the
+        # browser's own clear error (Devin Review on #2549).
         _ = parsed.port
     except ValueError:
         # `urlparse` raises on an unterminated IPv6 literal and `.port` on a
