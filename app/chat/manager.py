@@ -1894,6 +1894,53 @@ class ChatManager:
             logger.exception("agent row lookup failed for agent_id=%s — spawn continues without it", agent_id)
             return None
 
+    def _narrow_session_memory_rules(self, session: ChatSession, agent_row: dict, session_dir: Path) -> None:
+        """Re-materialize `.claude/rules/km_*.md` for a session whose identity
+        narrows its caller's — a scoped agent.
+
+        The workspace-level convergence (``WorkdirManager._reconcile_corporate_
+        memory``) writes the SESSION USER's corporate memory, which every plain
+        session of theirs links and reads with the user's own authority. That
+        is right for them and wrong for a scoped agent: the rules file is
+        delivered content, so an agent scoped to one memory domain that starts
+        its turn holding every rule its caller can reach has already been given
+        the text its scope exists to withhold, whatever the tool seams enforce
+        afterwards. (Devin Review on #2552.)
+
+        A passthrough agent running for its own owner is not narrowed and is
+        left alone — its authority IS the caller's, so the workspace set is
+        already the right answer and copying `.claude` per session would buy
+        nothing.
+
+        FAIL-CLOSED, and this is the one place in the corporate-memory path
+        where that beats "keep what is on disk": a render that fails for a
+        NARROWED session leaves the caller-wide set sitting in the sandbox, so
+        the failure is answered with an empty set instead. The user's own
+        workspace copy is untouched either way.
+
+        Never raises into spawn — a failure here costs this session its
+        corporate memory, never the session.
+        """
+        try:
+            from app.chat.memory_rules import render_memory_rule_files
+            from app.chat.session_identity import content_principal, narrows_the_caller
+            from src.repositories import users_repo
+
+            owner = users_repo().get_by_email(session.user_email)
+            if owner is None:
+                return
+            owner = dict(owner)
+            principal = content_principal(session, owner)
+            if not narrows_the_caller(principal, owner):
+                return
+            files = render_memory_rule_files(session.user_email, principal=principal) if principal else None
+            self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, files or {})
+        except Exception:
+            logger.exception(
+                "narrowed corporate-memory materialization failed for session=%s — spawn continues",
+                session.id,
+            )
+
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
 
@@ -1960,6 +2007,11 @@ class ChatManager:
         # its memories. Never raises — see agent_profile.materialize_memories.
         if agent_row is not None:
             agent_profile.materialize_memories(agent_row, session_dir)
+            # #2293: the workspace convergence above wrote the USER's corporate
+            # memory, and this session links it. An agent whose scope narrows
+            # its caller must not read that set — same seam, same reason as the
+            # memories on the line above.
+            self._narrow_session_memory_rules(session, agent_row, session_dir)
 
         handle = await self._spawn_runner(session, session_dir)
         import time as _t
