@@ -502,6 +502,18 @@ def _chat_transcript_not_found_detail(freshness: ChatTranscriptFreshness) -> dic
                 "An admin can turn it on in instance.yaml."
             ),
         }
+    if freshness.owner_is_system:
+        # Not "pending": no tick will ever export this one, so telling the
+        # admin to retry shortly would be a lie.
+        return {
+            "error": "chat_transcript_system_identity",
+            "hint": (
+                "This session belongs to a system identity Agnes runs as itself "
+                "(the semantic drafter's auto-draft turns, for one). Its sessions "
+                "are not analyst sessions and are never materialized here; the "
+                "outcome of an auto-draft is the suggestion it filed for review."
+            ),
+        }
     if not freshness.message_count:
         return {
             "error": "session_has_no_messages",
@@ -623,6 +635,16 @@ def _chat_transcript_freshness_note(freshness: ChatTranscriptFreshness | None, *
                 "This instance has `sessions.include_chat` turned off, so this "
                 "file is frozen at whatever was exported before it was turned "
                 "off. Newer messages are not in it."
+            ),
+        }
+    if freshness.owner_is_system:
+        return {
+            "verified": False,
+            "reason": "chat_transcript_system_identity",
+            "hint": (
+                "This file was exported before sessions of system identities were "
+                "kept out of the store. It is frozen: a system identity's session "
+                "is never refreshed here, so newer messages are not in it."
             ),
         }
     return {

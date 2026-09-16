@@ -143,6 +143,12 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
 
     No-ops (no repo call at all) when ``sessions.include_chat`` is off.
 
+    A session owned by a seeded system identity (the semantic drafter's
+    headless auto-draft turns -- ``src.service_accounts.is_system_identity``)
+    is skipped before the staleness check: ``export_chat_session_jsonl``
+    refuses it anyway, but with no file ever on disk it would otherwise read
+    as stale and re-enter the export call on every tick, forever.
+
     Returns the number of sessions actually (re-)exported, for the caller's
     log line.
     """
@@ -153,6 +159,7 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
 
     from app.chat.session_export import export_chat_session_jsonl, is_chat_export_stale
     from src.repositories import chat_session_repo, users_repo
+    from src.service_accounts import is_system_identity
 
     try:
         sessions = chat_session_repo().list_recently_active(limit=limit)
@@ -171,7 +178,9 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
         # so the path checked here for a stale mtime is exactly the path
         # the export call below will write.
         owner = users_repo().get_by_email(s.user_email)
-        if not owner:
+        if not owner or is_system_identity(owner):
+            # Not an analyst session -- see the docstring. Nothing to check,
+            # nothing to write.
             continue
         target = effective_dir / owner["id"] / f"chat-{s.id}.jsonl"
         # Same staleness rule the on-demand admin transcript viewer uses
