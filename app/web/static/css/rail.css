@@ -2664,15 +2664,13 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
  *
  * Two things this mode does that the prototype it started from did not:
  *
- *   1. The conversation history (`.rail-history`) stays REACHABLE rather
- *      than disappearing outright — `#nav-chats` (the column rail's
- *      collapsed-only stand-in for the same region) becomes this bar's
- *      popover launcher instead, wired by js/rail_topbar_history.js through
- *      the rail's one shared popover implementation (js/rail_popover.js,
- *      the same one both onboarding cards use). The empty and failed
- *      states already live inside `#rail-history` (rail_history.js) and
- *      need no changes here — the popover only changes where that markup is
- *      drawn, never what is inside it.
+ *   1. The conversation history (`.rail-history`) is NOT on screen in this
+ *      mode. `#nav-chats` (the column rail's collapsed-only stand-in for the
+ *      same region) is revealed and moved into the "…" menu by
+ *      js/rail_topbar_overflow.js, where it navigates to /chats — the full
+ *      conversation list. A history popover off that row was built first
+ *      and then could never run once the row lived inside another popover,
+ *      so it is gone rather than kept as dead code.
  *   2. `_app_rail.html` keeps this mode and the admin icon-strip
  *      (`.rail-icon-mode`) mutually exclusive rather than combined — a
  *      vertical column collapsed to a narrower vertical strip has no
@@ -2797,9 +2795,9 @@ html[data-ui-layout="rail"] .rail-overflow {
        icon-mode (the rule near the top of this file, `.rail
        .rail-i--collapsed-only`) — the column rail's own lists are the
        better answer there. The topbar has no inline room for those lists
-       EITHER, but unlike a vertical strip it has room for a popover, so
-       this is the one other place the row has to stay on screen: it becomes
-       that popover's launcher (js/rail_topbar_history.js). */
+       either, so the row is the answer here: revealed, and moved into the
+       "…" menu by js/rail_topbar_overflow.js, where it is a plain link to
+       /chats. */
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-i--collapsed-only {
         height: auto;
         min-height: 0;
@@ -2814,8 +2812,7 @@ html[data-ui-layout="rail"] .rail-overflow {
 
     /* Zones with no useful form at 56px tall — exactly the classes
        `.rail-icon-mode` already hides at the narrower column width, reused
-       rather than reinvented. `.rail-history` is the deliberate exception:
-       it does not disappear, it becomes a popover (below). */
+       rather than reinvented. */
     /* `.rail-toggle` collapses the COLUMN rail to a strip; a 56px bar has
        nothing to collapse, so the control was live and did nothing. It sits
        nested inside `.rail-logo-row`, which is why the zone sweep — direct
@@ -2871,32 +2868,12 @@ html[data-ui-layout="rail"] .rail-overflow {
         top: calc(100% + 8px);
     }
 
-    /* The conversation history, reachable rather than hidden — see the
-       section header above and js/rail_topbar_history.js. `#nav-chats`
-       toggles `.is-open` through the rail's one shared popover
-       implementation (window.railPopover, js/rail_popover.js); nothing here
-       reveals the panel on hover, so the `.is-closed` class that same
-       implementation also sets is an inert no-op in this mode — there is no
-       competing CSS reveal for it to suppress. */
+    /* The conversation history has no form at 56px and no popover of its
+       own any more (see item 1 of the section header): hidden outright.
+       Its markup stays in the DOM so the column rail's rail_history.js —
+       empty and failed states included — is untouched by this mode. */
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-history {
         display: none;
-        position: fixed;
-        top: 64px;
-        left: 12px;
-        width: 320px;
-        max-height: min(70vh, 480px);
-        overflow-y: auto;
-        background: var(--ds-surface);
-        border: 1px solid var(--ds-border);
-        border-radius: 14px;
-        box-shadow: 0 12px 34px rgba(0, 0, 0, 0.16);
-        padding: 6px;
-        z-index: 60;
-        flex: none;
-    }
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-history.is-open {
-        display: flex;
-        flex-direction: column;
     }
 
     /* The overflow trigger — see `#rail-overflow` in _app_rail.html. An
@@ -2921,16 +2898,6 @@ html[data-ui-layout="rail"] .rail-overflow {
         display: none;
     }
 
-    /* Floated rows for the open popover. `top`/`right` here are only the
-       pre-JS fallback (so nothing is mispositioned for the one frame before
-       js/rail_topbar_overflow.js runs) — unlike `#rail-history`, which can
-       anchor off the always-first "New chat" row with a fixed offset, this
-       trigger's own x position shifts with which other rows are gated in
-       (Admin, `can_agent_profiles`…), so the module recomputes both from the
-       trigger's real position every time it opens. `:has()` is what reaches
-       these two rows from `#rail-overflow`'s open state without either
-       being a descendant of it — they render in their own zones above,
-       never duplicated into a second element here. */
     /* The menu is ONE panel under the trigger. The rows inside are the rail's
        own `.rail-i` elements, moved here by js/rail_topbar_overflow.js, so
        they keep the row shape the bar already uses and only the box around

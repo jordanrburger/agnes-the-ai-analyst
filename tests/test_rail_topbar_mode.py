@@ -27,7 +27,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RAIL_TEMPLATE = ROOT / "app/web/templates/_app_rail.html"
 RAIL_CSS = ROOT / "app/web/static/css/rail.css"
-RAIL_TOPBAR_JS = ROOT / "app/web/static/js/rail_topbar_history.js"
 
 
 # ── Zone extraction ──────────────────────────────────────────────────────
@@ -336,66 +335,31 @@ class TestNavStyleReadsWithASafeDefault:
         )
 
 
-class TestTopbarHistoryPopover:
-    """Requirement beyond the throwaway prototype: the conversation history
-    the column rail keeps permanently on screen has to stay REACHABLE in the
-    topbar, where there is no room for it inline — as a popover off the
-    existing 'Chats' row, using the rail's one shared popover implementation
-    rather than a second one."""
+class TestNoTopbarHistoryPopover:
+    """The history popover is gone, and must not come back by accident.
 
-    def test_a_topbar_specific_js_module_exists(self):
-        assert RAIL_TOPBAR_JS.exists(), (
-            "expected a new js module wiring #nav-chats to #rail-history via window.railPopover"
+    It was built for the bar, then `#nav-chats` moved into the "…" menu and
+    the module bailed on that condition on every page — a popover that could
+    never open, whose tests all passed because they only checked the file
+    existed and contained the right words. Existence-only tests guarding an
+    unreachable feature are the failure this pins. In the bar, "Chats" is a
+    plain link to /chats; the column rail keeps its inline history.
+    """
+
+    def test_the_dead_module_stays_deleted(self):
+        assert not (ROOT / "app/web/static/js/rail_topbar_history.js").exists(), (
+            "rail_topbar_history.js is back — it could never run once #nav-chats "
+            "lived inside the overflow menu; delete it or make it reachable"
         )
+        assert "rail_topbar_history" not in RAIL_TEMPLATE.read_text()
 
-    def test_it_self_guards_on_topbar_being_active(self):
-        src = RAIL_TOPBAR_JS.read_text()
-        assert "rail-topbar" in src, (
-            "the module must no-op outside topbar mode, the same way "
-            "rail_toggle.js and rail_popover.js self-guard on the rail's "
-            "presence at all"
+    def test_history_is_hidden_in_the_bar_not_floated(self):
+        selectors = _topbar_selectors(RAIL_CSS.read_text())
+        history = [sel for sel in selectors if ".rail-history" in sel]
+        assert history, ".rail-history has no topbar placement at all"
+        assert not any("is-open" in sel for sel in history), (
+            "a `.rail-history.is-open` reveal rule is back with nothing to set it"
         )
-
-    def test_it_reuses_the_shared_popover_rather_than_a_second_copy(self):
-        src = RAIL_TOPBAR_JS.read_text()
-        assert "railPopover.wire" in src, (
-            "the history popover must go through the shared implementation "
-            "(rail_popover.js) — a second click/Escape/outside-click "
-            "handler here would drift from it"
-        )
-        # Same discipline the shared implementation's own contract test
-        # (tests/test_ui_layout_theme.py) holds every OTHER caller to: never
-        # touch `.is-closed` directly, that belongs to rail_popover.js alone.
-        assert '"is-closed"' not in src and "'is-closed'" not in src
-
-    def test_it_wires_the_real_trigger_and_target_ids(self):
-        src = RAIL_TOPBAR_JS.read_text()
-        assert "nav-chats" in src, "the launcher is the existing #nav-chats row"
-        assert "rail-history" in src, "the panel is the existing #rail-history region"
-
-    def test_it_prevents_navigation_so_the_popover_can_open(self):
-        """`#nav-chats` is a plain `<a href="/chats">` — without an explicit
-        preventDefault, a click would navigate away before any popover had a
-        chance to open."""
-        src = RAIL_TOPBAR_JS.read_text()
-        assert "preventDefault" in src
-
-    def test_history_panel_keeps_its_existing_empty_and_error_states(self):
-        """The popover reuses the SAME `#rail-history` markup the column rail
-        renders — `#cloud-chat-empty-state` and the failed-state panel
-        (rail_history.js) are already inside it and need no new markup or
-        JS; this pins that the ids the two states are keyed on are still
-        nested inside `#rail-history`, not moved out from under it by a
-        future edit."""
-        rail_src = RAIL_TEMPLATE.read_text()
-        # `#rail-history` nests two OTHER `<section>`s (`#rail-pinned`,
-        # `#rail-chats`) before its own closing tag, so the first
-        # `</section>` found after the opener belongs to one of those, not
-        # to `#rail-history` itself. Bound the slice on the next SIBLING
-        # zone instead (`.rail-nav-bottom`, the zone that follows it).
-        history = rail_src.split('id="rail-history"', 1)[1].split('<div class="rail-nav rail-nav-bottom"', 1)[0]
-        assert "cloud-chat-empty-state" in history
-        assert "cloud-chat-failed-state" in history
 
 
 class TestTopbarUsesOnlyDesignSystemTokens:

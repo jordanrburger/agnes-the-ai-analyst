@@ -85,7 +85,7 @@ class TestOverflowTriggerMarkup:
         assert re.search(r'aria-label="[^"]+"', tag), "trigger needs an accessible name"
         assert 'aria-expanded="false"' in tag, "starts closed; window.railPopover flips this on open/close"
         # `aria-haspopup` / `aria-controls` are set by rail_topbar_overflow.js
-        # at runtime instead — the same division rail_topbar_history.js
+        # at runtime instead — the same division the onboarding cards'
         # already uses for `#nav-chats` (both attributes claim a relationship
         # that only exists once the module has actually wired it), which
         # also keeps a blanket "no aria-haspopup" template guard elsewhere

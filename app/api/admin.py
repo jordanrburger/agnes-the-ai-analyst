@@ -1967,10 +1967,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Where the navigation sits. `rail` (default) is the left "
                 "column; `topbar` lays the same destinations across the top "
-                "as a horizontal bar, moving what does not fit — the "
-                "conversation history, the setup progress — behind a "
-                "popover. Below 1024px the rail's mobile behaviour applies "
-                "either way."
+                "as a horizontal bar, folding what does not fit: Chats, "
+                "Agents and the connect link move behind a \u2026 menu, the setup "
+                "progress collapses to its ring. Below 1024px the rail's "
+                "mobile behaviour applies either way."
             ),
         },
         # Deployment display name — page titles, email subjects, and the

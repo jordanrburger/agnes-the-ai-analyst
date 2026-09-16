@@ -732,9 +732,8 @@
        the bar at all.
 
        Reuses the rail's one shared popover implementation
-       (`window.railPopover.wire`, js/rail_popover.js) — the same one
-       js/rail_topbar_history.js already wires `#nav-chats` to
-       `#rail-history` through — rather than a second
+       (`window.railPopover.wire`, js/rail_popover.js) — the same one the
+       onboarding cards open through — rather than a second
        open/close/Escape/outside-click copy.
 
        NOT gated here any more: `#nav-connect` ("Take {brand} to your
@@ -746,8 +745,7 @@
        opens onto nothing (the `rail-toggle` mistake, one zone over). #}
     <div class="rail-overflow" id="rail-overflow">
         {# `aria-haspopup` / `aria-controls` are set by
-           js/rail_topbar_overflow.js at runtime, not hardcoded here — the
-           same division rail_topbar_history.js already uses for `#nav-chats`
+           js/rail_topbar_overflow.js at runtime, not hardcoded here
            (both attributes only mean something once the popover is wired,
            and this trigger renders in the DOM on every page regardless of
            `nav_style`, hidden by rail.css alone outside topbar mode). #}
@@ -1358,14 +1356,13 @@
 {% if can_chat %}
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
-{# Topbar-only: opens `#rail-history` as a popover off `#nav-chats` instead
-   of leaving it folded away, using the same window.railPopover this file's
-   two onboarding cards already share. Self-guards on `.rail-topbar` being
-   present, so loading it here (same gate as rail_history.js, since there is
-   nothing for it to wire without `#rail-history`) is a no-op under the
-   column layout. See rail.css's "Third rail presentation" section and
-   js/rail_topbar_history.js. #}
-<script src="{{ static_url('js/rail_topbar_history.js') }}" defer></script>
+{# No topbar-specific history module. In the bar the conversation history is
+   not on screen at all: "Chats" sits inside the "…" menu and simply
+   navigates to /chats, the full conversation list. A popover for it was
+   built and then bypassed the moment the row moved into that menu — a
+   popover opening from inside another popover — and a module that can never
+   run is worse than none, so it was removed rather than kept "just in
+   case". #}
 {% endif %}
 {# Mounts the onboarding checklist into the card's popover on rail pages
    OTHER than /chat (there chat.js's initChatOnboarding already renders it, with

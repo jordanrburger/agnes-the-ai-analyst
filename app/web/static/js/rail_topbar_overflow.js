@@ -52,10 +52,9 @@
     panel.appendChild(el);
   });
 
-  // Set here rather than hardcoded in _app_rail.html — the same division
-  // rail_topbar_history.js already uses for `#nav-chats`'s own
-  // `aria-haspopup`/`aria-controls`: both only mean something once this
-  // module has actually wired the popover, so a static template attribute
+  // Set here rather than hardcoded in _app_rail.html: both attributes only
+  // mean something once this module has actually wired the popover, so a
+  // static template attribute
   // would claim a relationship that isn't live yet on a JS-disabled page
   // (where the trigger, being hidden outside topbar mode by CSS alone,
   // wouldn't even matter).
