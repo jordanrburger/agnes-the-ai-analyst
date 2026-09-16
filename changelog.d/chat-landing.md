@@ -126,5 +126,7 @@
   source, uninheritable grant, narrowed-to-tables, and the 25-package case the
   resolution cap has to clear. Most of those need a specific shape of registry
   row to exist at all, so reviewing them used to mean hand-building eight
-  fixtures. Goes through the repository factories, so it seeds whichever
-  backend is active, and converges on re-run.
+  fixtures. Goes through the repository factories and, for the wipe, the
+  active backend's own engine, so it seeds DuckDB or Postgres alike and
+  converges on re-run. Refuses to run outside `LOCAL_DEV_MODE` without
+  `--yes`.

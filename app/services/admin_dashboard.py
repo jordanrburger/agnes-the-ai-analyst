@@ -291,6 +291,12 @@ def _plural(n: int, one: str, many: str) -> str:
 #: a connection, which is the one direction this check must not fail in.
 _CREDENTIAL_KEY_HINTS = ("token", "secret", "key", "cert", "password", "credential")
 
+#: Keys that LOOK like a credential by the hints above but are auxiliary to
+#: one: a key-pair passphrase unlocks a private key and authenticates nothing
+#: on its own, so `private_key_passphrase_env` being set must not vouch for a
+#: Snowflake connection whose `private_key_env` is not.
+_AUXILIARY_KEY_HINTS = ("passphrase",)
+
 
 def _config_credential_present(config: Any) -> bool:
     """Whether this connection's ``config`` names a credential env var that is set.
@@ -298,7 +304,7 @@ def _config_credential_present(config: Any) -> bool:
     ``token_env`` is a column, but it is not the only place a credential
     reference lives: SharePoint keeps a certificate and Snowflake a key pair,
     both as ``*_env`` keys inside ``config``. Ignoring those reported a working
-    source as unreadable and withheld its packages' questions (Devin review on
+    source as unreadable and withheld its packages' questions (review on
     #2389). That direction is the safe one — a withheld suggestion, not a broken
     promise — but it is still wrong, and on an instance whose sources all
     authenticate this way it withholds everything.
@@ -312,7 +318,7 @@ def _config_credential_present(config: Any) -> bool:
     `resolve_sharepoint_settings` then reads `SHAREPOINT_CERT_PRIVATE_KEY`
     anyway. Only keys physically present in `config` are seen here, so such a
     connection reads as unreadable and its packages' questions are withheld
-    (Devin review on #2389).
+    (review on #2389).
 
     Consulting those defaults unconditionally would be worse, not better. The
     default is used only on the env credential path; a vault-auth connection
@@ -330,6 +336,8 @@ def _config_credential_present(config: Any) -> bool:
     for key, value in config.items():
         k = str(key).lower()
         if not k.endswith("_env") or not any(h in k for h in _CREDENTIAL_KEY_HINTS):
+            continue
+        if any(h in k for h in _AUXILIARY_KEY_HINTS):
             continue
         name = str(value or "").strip()
         if name and (os.environ.get(name) or "").strip():
@@ -410,7 +418,7 @@ def readable_connection_ids() -> set[str]:
     # connection naming `KEBOOLA_TOKEN` on a process that never had it set has
     # nothing to authenticate with, and counting it readable put its packages'
     # questions back on the landing under a rule that says a suggestion may
-    # only be shown if it can be completed (Devin Review on #2389). An empty
+    # only be shown if it can be completed (review on #2389). An empty
     # name resolves to `None` here and falls through to the vault lookup
     # below, which is the answer it got before.
     by_env = {

@@ -127,7 +127,7 @@ class TestWhatCountsAsAReadableConnection:
     The helper counted every row with a NON-EMPTY NAME as readable, so a
     connection pointing at a variable this process never had was "readable"
     and its packages' questions were offered against a source that cannot
-    authenticate (Devin Review on #2389).
+    authenticate (review on #2389).
     """
 
     def _ids(self, monkeypatch, rows, *, vault=frozenset()):
@@ -272,6 +272,18 @@ class TestACredentialCanLiveInConfig:
     def test_an_unset_credential_env_does_not(self, monkeypatch):
         monkeypatch.delenv("SF_KEY", raising=False)
         assert self._both(monkeypatch, {"private_key_env": "SF_KEY"}) == (False, False)
+
+    def test_a_passphrase_alone_cannot_vouch_for_a_key_pair(self, monkeypatch):
+        """A key-pair passphrase unlocks a private key and authenticates
+        nothing on its own. `private_key_passphrase_env` matches the `key`
+        hint, so without this exclusion a set passphrase reported a Snowflake
+        connection readable while its `private_key_env` was unset."""
+        monkeypatch.setenv("SF_PASS", "hunter2")
+        monkeypatch.delenv("SF_KEY", raising=False)
+        cfg = {"private_key_env": "SF_KEY", "private_key_passphrase_env": "SF_PASS"}
+        assert self._both(monkeypatch, cfg) == (False, False)
+        monkeypatch.setenv("SF_KEY", "-----BEGIN PRIVATE KEY-----")
+        assert self._both(monkeypatch, cfg) == (True, True)
 
     def test_a_non_credential_env_key_cannot_vouch_for_a_connection(self, monkeypatch):
         """`deployment_env` names a deployment, not a secret. Letting any

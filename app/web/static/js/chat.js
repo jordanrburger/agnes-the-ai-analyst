@@ -114,8 +114,9 @@ let _pendingAgentPicked = false;
 
 /** Forget the empty state's uncommitted agent pick.
  *
- *  Called when a session becomes current (`openSession`) and when the reader
- *  asks for a fresh default chat. The pair is an INTENTION held for one
+ *  Called when a DIFFERENT session becomes current (`openSession`, gated on
+ *  `_switchingSession` — a reconnect of the session the landing already sits
+ *  on keeps the pick) and when the reader asks for a fresh default chat. The pair is an INTENTION held for one
  *  landing: once a conversation exists it is either spent (this is the session
  *  it created) or superseded (the reader went somewhere else).
  *
@@ -123,7 +124,7 @@ let _pendingAgentPicked = false;
  *  open, so the stale value was invisible right up to the moment the reader
  *  cleared or archived that session — and then the landing came back showing
  *  an agent picked some time ago, and `ensureWsReady` bound the next message
- *  to it (Devin Review on #2389). Both halves go: the slug is what gets sent,
+ *  to it (review on #2389). Both halves go: the slug is what gets sent,
  *  the id is what the hero renders, and leaving either shows one agent while
  *  starting another. */
 function _clearPendingAgent() {
@@ -4076,7 +4077,11 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
-  _clearPendingAgent();   // spent or superseded — see `_clearPendingAgent`
+  // Only when a DIFFERENT session becomes current. A reconnect of the
+  // session the landing already sits on (`reconnecting: true`, or the
+  // send path re-opening `currentChatId`) is not a change of mind, and
+  // clearing here dropped a pick the reader was still looking at.
+  if (_switchingSession) _clearPendingAgent();
   // The earliest point this page knows WHICH conversation a message would go
   // to — and for a brand-new chat the only one, since the composer was focused
   // before the session existed.
@@ -8196,7 +8201,7 @@ async function ensureWsReady(swapAgent = false) {
   // it gets here, for synchronous visual feedback. Asking the question at this
   // point therefore always answered "live thread, leave the binding alone", so
   // the pick was silently dropped and the message ran under the session's old
-  // agent (Devin review on #2389). Every other path in is a reconnect, which
+  // agent (review on #2389). Every other path in is a reconnect, which
   // must never rebind, so `false` is the right default.
   //
   // This case is the common one, not the corner: "+ New chat" and the

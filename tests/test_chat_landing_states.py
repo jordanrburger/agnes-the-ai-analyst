@@ -1147,9 +1147,15 @@ class TestAnAgentNarrowedToSomethingThisPageCannotName:
         out = reach([_agent(knowledge="[]", tables_mode="selected")], [PKG], status={"p1": "ready"})
         assert out["revenue"]["starters"] == []
 
-    def test_a_connection_scoped_agent_is_the_same_case(self, reach):
+    def test_a_connection_scoped_agent_is_NOT_the_same_case(self, reach):
+        """`connections_mode` narrows per-user MCP connections at a different
+        seam and is deliberately absent from the table-authority mapping in
+        `src/agent_scope_intersection.py`, so an agent with `tables_mode: all`
+        and selected connections reaches exactly what its owner reaches.
+        Treating it as opaque withheld every starter it could answer."""
         out = reach([_agent(knowledge="[]", connections_mode="selected")], [PKG])
-        assert out["revenue"]["state"] == "scope_opaque"
+        assert out["revenue"]["scoped"] is False
+        assert out["revenue"]["state"] == "unscoped"
 
     def test_an_agent_that_narrows_NOTHING_still_reaches_everything(self, reach):
         """`tables_mode: all` is the passthrough agent, and "everything you
@@ -1227,7 +1233,7 @@ class TestADelegatedGrantIsNotCalledUnreachable:
     The landing computed one owner-only set and applied it to every row, so a
     package an admin had granted to somebody else's agent — which the runtime
     accepts and a turn can query — was reported as data the agent cannot
-    reach. Caught by Devin on #2389; it is the mirror of the over-offering bug
+    reach. Caught in review on #2389; it is the mirror of the over-offering bug
     the stricter gate fixed, and the cheaper direction to be wrong in, which
     is why it survived the earlier round.
     """
@@ -1621,7 +1627,7 @@ class TestADelegatedGrantOutlivesItsGranterOnlyIfTheyStillHaveIt:
         assert block["starters"], "a package the runtime accepts lost its questions"
 
     def test_a_granter_who_lost_it_takes_the_row_with_them(self, reach):
-        """Devin's case: the grant was real when written and is not any more."""
+        """The reviewed case: the grant was real when written and is not any more."""
         block = self._run(reach, granter_has=False)["revenue"]
         assert block["reach"][0]["status"] != "ready"
         assert block["starters"] == [], "offered a question the turn would refuse"

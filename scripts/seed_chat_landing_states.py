@@ -29,10 +29,14 @@ NOT a test fixture — the landing's own tests build their state over fakes
 (`tests/test_chat_landing_states.py`). This is for looking at the real page.
 
 Usage:
-    python scripts/seed_chat_landing_states.py [--owner-email you@example.com]
+    python scripts/seed_chat_landing_states.py [--owner-email you@example.com] [--yes]
 
 The owner defaults to the instance's first admin, because the agent switcher
 only offers agents the caller owns.
+
+REFUSES to run outside ``LOCAL_DEV_MODE`` unless ``--yes`` is passed: it writes
+agents into whatever instance ``DATA_DIR`` points at, and a misfired run would
+put "Pricing Lab" and "Archived Reporting" into a real admin's switcher.
 """
 
 from __future__ import annotations
@@ -42,13 +46,14 @@ import json
 import uuid
 from typing import Optional
 
-from src.db import get_system_db
 from src.repositories import (
     agents_repo,
     data_packages_repo,
     resource_grants_repo,
     source_connections_repo,
     table_registry_repo,
+    use_pg,
+    user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
@@ -65,14 +70,11 @@ def _owner_id(email: Optional[str]) -> str:
         if row:
             return row["id"]
         raise SystemExit(f"no user with email {email!r}")
-    conn = get_system_db()
-    admin = conn.execute(
-        "SELECT m.user_id FROM user_group_members m JOIN user_groups g ON g.id = m.group_id "
-        "WHERE g.name = 'Admin' LIMIT 1"
-    ).fetchone()
-    if not admin:
+    grp = user_groups_repo().get_by_name("Admin")
+    members = user_group_members_repo().list_members_for_group(grp["id"]) if grp else []
+    if not members:
         raise SystemExit("no Admin member to own the agents — pass --owner-email")
-    return admin[0]
+    return members[0]["id"]
 
 
 def _everyone_id() -> str:
@@ -82,18 +84,51 @@ def _everyone_id() -> str:
     return grp["id"]
 
 
+#: The wipe, as (statement, params) with named parameters. Raw SQL: deleting a
+#: seed fixture by name prefix is not an operation any repository offers, and
+#: should not be. HARD deletes on purpose — `agents.soft_delete` leaves a
+#: tombstone that holds the (owner, slug) UNIQUE, so a re-run would collide.
+_WIPE = (
+    ("DELETE FROM agents WHERE slug LIKE :agents", {"agents": PREFIX + "%"}),
+    (
+        "DELETE FROM data_package_tables WHERE package_id IN (SELECT id FROM data_packages WHERE slug LIKE :pkgs)",
+        {"pkgs": PREFIX + "%"},
+    ),
+    (
+        (
+            "DELETE FROM resource_grants WHERE resource_type = 'data_package' "
+            "AND resource_id IN (SELECT id FROM data_packages WHERE slug LIKE :pkgs)"
+        ),
+        {"pkgs": PREFIX + "%"},
+    ),
+    ("DELETE FROM data_packages WHERE slug LIKE :pkgs", {"pkgs": PREFIX + "%"}),
+    ("DELETE FROM table_registry WHERE id LIKE 'sm\\_%' ESCAPE '\\'", {}),
+    ("DELETE FROM source_connections WHERE id LIKE :conns", {"conns": PREFIX + "conn-%"}),
+)
+
+
 def _wipe() -> None:
-    """Drop whatever a previous run made. Raw SQL: deleting a seed fixture by
-    name prefix is not an operation any repository offers, and should not be."""
+    """Drop whatever a previous run made, on whichever backend is active.
+
+    `get_system_db()` RAISES on a Postgres instance (the system state lives in
+    Postgres there, and opening the DuckDB file would create a stale one), so
+    the statements go through the Postgres engine under `use_pg()` and through
+    the system DuckDB otherwise. Same SQL, two drivers.
+    """
+    if use_pg():
+        import sqlalchemy as sa
+
+        from src.db_pg import get_engine
+
+        with get_engine().begin() as conn:
+            for stmt, params in _WIPE:
+                conn.execute(sa.text(stmt), params)
+        return
+    from src.db import get_system_db
+
     conn = get_system_db()
-    conn.execute("DELETE FROM agents WHERE slug LIKE ?", [PREFIX + "%"])
-    pkgs = [r[0] for r in conn.execute("SELECT id FROM data_packages WHERE slug LIKE ?", [PREFIX + "%"]).fetchall()]
-    for pid in pkgs:
-        conn.execute("DELETE FROM data_package_tables WHERE package_id = ?", [pid])
-        conn.execute("DELETE FROM resource_grants WHERE resource_type = 'data_package' AND resource_id = ?", [pid])
-    conn.execute("DELETE FROM data_packages WHERE slug LIKE ?", [PREFIX + "%"])
-    conn.execute("DELETE FROM table_registry WHERE id LIKE 'sm\\_%' ESCAPE '\\'")
-    conn.execute("DELETE FROM source_connections WHERE id LIKE ?", [PREFIX + "conn-%"])
+    for stmt, params in _WIPE:
+        conn.execute(stmt.replace(":", "$"), params)  # DuckDB spells a named parameter `$name`
 
 
 def _package(owner: str, everyone: str, slug: str, name: str, *, tables=(), questions=None, grant=True) -> str:
@@ -133,7 +168,16 @@ def _agent(owner: str, slug: str, name: str, role: str, knowledge, *, tables_mod
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--owner-email", default=None, help="who owns the seeded agents (default: the first Admin)")
+    ap.add_argument("--yes", action="store_true", help="seed even though LOCAL_DEV_MODE is not set")
     args = ap.parse_args()
+
+    from app.auth.dependencies import is_local_dev_mode
+
+    if not is_local_dev_mode() and not args.yes:
+        raise SystemExit(
+            "refusing: LOCAL_DEV_MODE is not set and this writes agents into the active instance — "
+            "pass --yes if you really mean this one"
+        )
 
     owner = _owner_id(args.owner_email)
     everyone = _everyone_id()

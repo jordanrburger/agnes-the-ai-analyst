@@ -1025,7 +1025,7 @@ class TestAnUncommittedPickDoesNotOutliveItsLanding:
     `_selectedAgent` hides the pick while a session is open, so the stale
     value was invisible right up to the moment the reader cleared or archived
     that session — and then the landing came back showing an agent they had
-    picked some time ago, and the next message bound to it. Caught by Devin on
+    picked some time ago, and the next message bound to it. Caught in review on
     #2389.
     """
 
@@ -1034,14 +1034,20 @@ class TestAnUncommittedPickDoesNotOutliveItsLanding:
 
         return Path("app/web/static/js/chat.js").read_text(encoding="utf-8")
 
-    def test_a_session_becoming_current_forgets_the_pick(self):
+    def test_a_DIFFERENT_session_becoming_current_forgets_the_pick(self):
         """In `openSession`, immediately after the assignment — the pick is
         either the one this session was created from (spent) or belongs to a
-        conversation the reader has left (superseded)."""
+        conversation the reader has left (superseded).
+
+        Gated on `_switchingSession`: the WebSocket recovery path re-opens
+        the CURRENT session (`reconnecting: true`), and an unconditional
+        clear there dropped a pick the reader was still looking at on an
+        empty landing, so the next message ran under the old agent."""
         js = self._js()
         window = js[js.index("  if (_switchingSession) _resetWsReconnect();") :][:900]
         assert "currentChatId = chatId;" in window
-        assert "_clearPendingAgent();" in window
+        assert "if (_switchingSession) _clearPendingAgent();" in window
+        assert "\n  _clearPendingAgent();" not in window, "an unconditional clear wipes the pick on reconnect"
         assert window.index("currentChatId = chatId;") < window.index("_clearPendingAgent();")
 
     def test_a_new_chat_gesture_forgets_it_even_when_the_create_fails(self):

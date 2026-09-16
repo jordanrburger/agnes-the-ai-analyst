@@ -14287,7 +14287,7 @@ def _chat_default_starters(
     # "available" grant confers nothing until the reader subscribes: the raw
     # data-package grants this gate reads admit the package, while the tables
     # under it stay outside the caller's effective stack, so its authored
-    # questions were offered to somebody whose query would be refused (Devin
+    # questions were offered to somebody whose query would be refused (review
     # review on #2389). The same set the metric fallback already gates on,
     # hoisted so both halves of this resolver answer to one rule.
     _queryable = _chat_queryable_tables(user=user, conn=conn)
@@ -14374,7 +14374,7 @@ def _chat_default_starters(
         # grants offered "How has Monthly Revenue changed over the last 12
         # months?" over a connection that cannot authenticate, with the
         # authored question from that very package having just been withheld
-        # for exactly that reason (Devin review on #2389). One helper, so the
+        # for exactly that reason (review on #2389). One helper, so the
         # two halves of this resolver cannot drift into disagreeing.
         _allowed_tables = _queryable if _queryable is not None else None
         pools: list[tuple[int, int, str, list[str]]] = []
@@ -14571,13 +14571,13 @@ def _chat_agent_reach(
         landing computed one owner-only set and applied it to every row, so a
         package an admin had granted to somebody else's agent — which the
         runtime accepts and a turn can query — was reported as data the agent
-        cannot reach (Devin Review on #2389).
+        cannot reach (review on #2389).
 
         It used to stop at "a distinct granter exists", on the argument that
         this page is not the enforcement point. The residue of that shortcut is
         a real case: a distinct NON-admin granter who has since lost the item
         left the page offering questions the turn refuses, which is the one
-        thing this feature promises not to do (Devin review on #2389). So the
+        thing this feature promises not to do (review on #2389). So the
         runtime's two conditions are asked here as well — is the granter an
         admin, and if not, can they still reach it — using the same predicates
         the runtime uses rather than a paraphrase of them.
@@ -14747,9 +14747,15 @@ def _chat_agent_reach(
         # apart from "narrowed to none" without another scope read — so the
         # copy says what is true of both and sends the reader to the agent,
         # which lists them.
-        if not raw and (
-            (row.get("tables_mode") or "") == "selected" or (row.get("connections_mode") or "") == "selected"
-        ):
+        #
+        # `tables_mode` only. `connections_mode` narrows the per-user MCP
+        # connections at a different seam and is deliberately absent from the
+        # table-authority mapping (`MODE_TO_RESOURCE_TYPE` in
+        # `src/agent_scope_intersection.py`), so an agent with `tables_mode:
+        # all` and selected connections reaches exactly what its owner
+        # reaches — treating it as opaque withheld every starter it could
+        # answer.
+        if not raw and (row.get("tables_mode") or "") == "selected":
             out[slug] = {
                 "reach": [],
                 "skills": skills[:CHAT_SKILL_NAME_CAP],
