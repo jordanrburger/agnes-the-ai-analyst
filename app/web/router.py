@@ -5,6 +5,7 @@ Replicates all Flask webapp routes with DuckDB-backed data.
 
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -26,6 +27,7 @@ from app.api.me_debug import (
     _token_fingerprint,
     require_debug_auth_enabled,
 )
+from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.instance_config import (
@@ -63,6 +65,9 @@ from app.instance_config import (
     get_workspace_launcher_word,
 )
 from app.web import vocabulary
+from app.web.catalog_view import table_columns
+from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
+from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
 from app.web.studio import STUDIO_DOMAINS
 from app.web.studio import get_domain as get_studio_domain
 from src.repositories import (
@@ -76,7 +81,6 @@ from src.repositories import (
     metric_repo,
     news_template_repo,
     notifications_telegram_repo,
-    profile_repo,
     recipes_repo,
     resource_grants_repo,
     semantic_model_repo,
@@ -894,6 +898,10 @@ def _config_proxy() -> type:
         # reads it off `config` rather than the `instance_brand` context key,
         # because the partial renders on chromes whose builders don't set it.
         INSTANCE_BRAND = get_instance_brand()
+        # Empty unless the operator set instance.privacy_policy_url — the
+        # footer/pre-auth privacy link renders a plain external link to it
+        # (never our in-app modal, see _privacy_modal.html) when set.
+        PRIVACY_POLICY_URL = get_privacy_policy_url()
         LOGO_SVG = get_instance_logo_svg()
         # The mark for slots a lockup does not fit (the rail's collapsed
         # strip). Only read where LOGO_SVG is set — see the resolver.
@@ -1024,9 +1032,9 @@ def _build_context(
 @router.get("/", response_class=HTMLResponse)
 async def index(request: Request, user: dict | None = Depends(get_optional_user)):
     if user:
-        from app.instance_config import get_home_route
+        from app.auth._common import resolve_post_login_redirect
 
-        return RedirectResponse(url=get_home_route(), status_code=302)
+        return RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
     return RedirectResponse(url="/login", status_code=302)
 
 
@@ -1088,8 +1096,11 @@ async def login_page(request: Request):
         # pass None so the system DuckDB is never opened (forbidden invariant).
         conn = None if use_pg() else get_system_db()
         try:
-            if _get_local_dev_user(conn):
-                return RedirectResponse(url=get_home_route(), status_code=302)
+            dev_user = _get_local_dev_user(conn)
+            if dev_user:
+                from app.auth._common import resolve_post_login_redirect
+
+                return RedirectResponse(url=resolve_post_login_redirect(dev_user["id"]), status_code=302)
         finally:
             if conn is not None:
                 conn.close()
@@ -1417,11 +1428,23 @@ async def home_page(
     status_frame_enabled = get_home_status_frame_visibility()
     home_stats = compute_home_stats(user, "24h") if (status_frame_enabled and onboarded) else None
 
-    # Single template renders both states. The post-onboarding view keeps
-    # the install-steps + connector prompts + auto-mode card visible —
-    # they stay relevant for adding a second machine, a missing connector,
-    # or re-running auto-mode setup. Hero copy + the self-mark control
-    # branch on the boolean.
+    # Universal setup prompt ("which agent are you using?") — the agent
+    # tile registry plus RBAC-filtered "try it out" example prompts, built
+    # from the same helpers GET /api/welcome renders its tables/metrics
+    # context from (src/claude_md.py), so an example never names something
+    # this caller can't actually query.
+    from app.web.agent_registry import AGENTS, build_example_prompts
+
+    agent_example_prompts = build_example_prompts(conn, user, get_instance_brand_short())
+
+    # Single template renders both states. The post-onboarding view does
+    # NOT keep the install hero: `{% if not onboarded %}` hides the whole
+    # thing, steps and token included (this comment used to claim the
+    # opposite — #2328 called out the contradiction). The second-machine
+    # case that justified keeping it is served by /how-it-works#connect,
+    # which carries the same login-token step and never branches on
+    # `onboarded`; the offboard strip below points there. Hero copy + the
+    # self-mark control branch on the boolean.
     ctx = _build_context(
         request,
         user=user,
@@ -1431,6 +1454,8 @@ async def home_page(
         news_intro=news_intro,
         home_stats=home_stats,
         status_frame_enabled=status_frame_enabled,
+        agent_setup_agents=list(AGENTS),
+        agent_example_prompts=agent_example_prompts,
     )
     return templates.TemplateResponse(request, "home_not_onboarded.html", ctx)
 
@@ -1500,6 +1525,8 @@ async def how_it_works_page(
         {"name": "skills", "description": "List marketplace skills you can access — includes full SKILL.md body."},
     ]
 
+    from app.web.agent_registry import connect_agents
+
     server_url = str(request.base_url).rstrip("/")
     ctx = _build_context(
         request,
@@ -1510,6 +1537,7 @@ async def how_it_works_page(
         passthrough_tools=passthrough_tools,
         skills=skills,
         server_url=server_url,
+        connect_agents=connect_agents(),
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
@@ -1574,11 +1602,14 @@ async def mcp_connect_page(
 
         return RedirectResponse("/", status_code=302)
 
+    from app.web.agent_registry import token_snippet_agents
+
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_user_admin(user["id"], conn),
+        token_snippet_agents=token_snippet_agents(),
     )
     return templates.TemplateResponse(request, "mcp_connect.html", ctx)
 
@@ -2420,31 +2451,6 @@ def _library_row_base(
     }
 
 
-def _readable_semantic_model_rows(user: dict, conn, *, surface: str) -> list[dict]:
-    """Every ``semantic_models`` row this caller can read — the ONE
-    ``_can_read_model`` sweep a request is allowed to pay for.
-
-    ``_can_read_model`` resolves a model's Data Packages per row, so the sweep
-    is O(models) repository reads: a page that ran it twice (the browse-link
-    gate and the per-metric deep-link map, #1707) doubled that for an answer it
-    already had. Callers that need both take this list once and derive both
-    from it; nothing here is cached beyond the request, since a grant revoked
-    mid-session must take effect on the next page load.
-
-    Best-effort by contract: every caller renders LINKS off this, so a
-    ``semantic_models`` read failure degrades to "no readable rows" and leaves
-    the rest of the page intact rather than 500ing it. ``surface`` only labels
-    the log.
-    """
-    try:
-        from app.api.semantic_models import _can_read_model
-
-        return [row for row in semantic_model_repo().list_all() if _can_read_model(user, row, conn)]
-    except Exception as e:  # noqa: BLE001 - the links are best-effort
-        logger.warning("%s: semantic-model existence check failed: %s", surface, e)
-        return []
-
-
 def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
     """Whether to offer this caller the ``/semantic-layer`` browse pages.
 
@@ -2465,10 +2471,10 @@ def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[d
     Library was already offering the document next door.
 
     ``rows`` passes in a sweep the caller already did this request (see
-    :func:`_readable_semantic_model_rows`) — same answer, no second sweep.
+    :func:`readable_semantic_model_rows`) — same answer, no second sweep.
     """
     if rows is None:
-        rows = _readable_semantic_model_rows(user, conn, surface=surface)
+        rows = readable_semantic_model_rows(user, conn, surface=surface)
     return bool(rows)
 
 
@@ -4014,7 +4020,7 @@ async def library_page(
         # docstring is explicit that a page paying for `_can_read_model`
         # twice is the #1707 bug.
         try:
-            _model_rows = _readable_semantic_model_rows(user, conn, surface="/library")
+            _model_rows = readable_semantic_model_rows(user, conn, surface="/library")
             _has_readable_model = _has_readable_semantic_model(user, conn, surface="/library", rows=_model_rows)
             _model_count = len({str(r.get("slug") or "") for r in _model_rows})
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
@@ -4742,7 +4748,9 @@ async def skills_page(
 #: reader genuinely asks, and it is how the flat registries stay legible next
 #: to the documents.
 _DIRECT_KEY = "direct"
-_DIRECT_LABEL = "Defined directly"
+#: Imported, not restated: the chat citation panel says the same thing about
+#: the same rows, and two spellings of it would be two products.
+_DIRECT_LABEL = DIRECT_LABEL
 
 
 def _flat_facet(key: str, label: str, rows: list[dict], attr: str, labels: dict | None = None) -> tuple:
@@ -4824,11 +4832,7 @@ def _document_metric_hrefs(readable_rows: list[dict]) -> dict[str, str]:
     try:
         from app.web.semantic_layer_view import object_id, projected_metric_ids
 
-        newest_by_slug: dict[str, dict] = {}
-        for row in readable_rows:
-            current = newest_by_slug.get(row["slug"])
-            if current is None or str(row.get("updated_at") or "") > str(current.get("updated_at") or ""):
-                newest_by_slug[row["slug"]] = row
+        newest_by_slug = newest_rows_by_slug(readable_rows)
 
         hrefs: dict[str, str] = {}
         for slug, row in newest_by_slug.items():
@@ -4954,6 +4958,38 @@ def _semantic_layer_tab_label(tab: str) -> str:
         "relationships": "Relationships",
         "glossary": "Glossary",
     }[tab]
+
+
+def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict | None:
+    """Resolve the row a detail link MEANT, preferring an explicit ``model_id``.
+
+    ``_readable_model_by_slug`` below is the BROWSE resolver: a slug is unique
+    only per ``(source, source_ref)``, so it picks the newest row the caller
+    can read and two same-slug rows collapse onto one URL. That is right for a
+    card in a list of rows the caller was just shown — but wrong for a link
+    that names ONE row. The Health tab's orphaned/invalid findings carry
+    ``model_id`` precisely because the slug does not identify them, so a link
+    built from the slug alone can open the other row.
+
+    When a caller passes that id, resolve THAT row: still behind
+    ``_can_read_model``, and only when its slug matches the path, so the id
+    can never reach a row the URL does not name. A mismatched, deleted or
+    unreadable id is a 404 rather than a fall back to the slug — silently
+    serving a different model is the defect this exists to close.
+
+    The deeper object drill-down (``/semantic-layer/{slug}/{type}:{name}``)
+    is still slug-resolved; pinning it too is the unique-per-row URL this
+    resolver's own fallback still waits on.
+    """
+    from app.api.semantic_models import _can_read_model
+
+    wanted = (model_id or "").strip()
+    if not wanted:
+        return _readable_model_by_slug(slug, user, conn)
+    row = semantic_model_repo().get(wanted)
+    if row is None or str(row.get("slug") or "") != slug:
+        return None
+    return row if _can_read_model(user, row, conn) else None
 
 
 def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
@@ -5107,12 +5143,8 @@ async def semantic_layer_list(
     # reachability — the older row is unreachable from this UI either way — and
     # removes the misleading card. Full disambiguation (both reachable) needs a
     # unique-per-row URL, the follow-up noted on `_readable_model_by_slug`.
-    readable_rows = _readable_semantic_model_rows(user, conn, surface="/semantic-layer")
-    newest_by_slug: dict[str, dict] = {}
-    for row in readable_rows:
-        current = newest_by_slug.get(row["slug"])
-        if current is None or str(row.get("updated_at") or "") > str(current.get("updated_at") or ""):
-            newest_by_slug[row["slug"]] = row
+    readable_rows = readable_semantic_model_rows(user, conn, surface="/semantic-layer")
+    newest_by_slug = newest_rows_by_slug(readable_rows)
 
     models = []
     for row in newest_by_slug.values():
@@ -5168,30 +5200,11 @@ async def semantic_layer_list(
     #: documents, one inside each tab's block, which quietly disagreed: the
     #: glossary pass titled a model from its DOCUMENT while the metrics pass
     #: titled it from the stored row, so the same model could be labelled two
-    #: ways depending on which tab you were looking at.
-    from app.web.semantic_layer_view import model_glossary, model_of, projected_metric_ids
-
-    #: Every model that declares a term, not the last one to be seen. Two
-    #: models sharing a term used to overwrite each other here, so the row's
-    #: "defined in" badge named whichever document the iteration happened to
-    #: reach last — a provenance claim decided by dict ordering (Devin Review
-    #: on #2070). Collected as a list, sorted, and labelled honestly below.
-    term_models: dict[str, list[str]] = {}
-    metric_model: dict[str, str] = {}
-    model_titles: dict[str, str] = {}
-    for _row in newest_by_slug.values():
-        _slug = str(_row.get("slug") or "")
-        try:
-            _doc = model_of(_row)
-            model_titles[_slug] = _row.get("name") or _doc.get("name") or _slug
-            for _entry in model_glossary(_doc):
-                _term = str(_entry.get("term") or "").strip()
-                if _term:
-                    term_models.setdefault(_term.casefold(), []).append(_slug)
-            for _mid in projected_metric_ids(_row):
-                metric_model[_mid] = _slug
-        except Exception as e:  # noqa: BLE001 - one bad document costs its own provenance
-            logger.warning("/semantic-layer: provenance unavailable for %s: %s", _slug, e)
+    #: ways depending on which tab you were looking at. Now one walk, shared
+    #: with the chat's citation panel (#2258), which asks the same question
+    #: about one row.
+    declaring = DeclaringModels(newest_by_slug.values())
+    model_titles = {slug: declaring.title(slug) for slug in declaring.slugs()}
 
     #: The glossary, SERVER-rendered like the metrics beside it. It used to be
     #: fetched on tab-open and drawn by a JS card builder — which is why the two
@@ -5221,7 +5234,7 @@ async def semantic_layer_list(
 
         for t in glossary_all:
             term = str(t.get("term") or "")
-            slugs = sorted(set(term_models.get(term.casefold(), [])))
+            slugs = declaring.slugs_for_term(term)
             slug = slugs[0] if slugs else None
             glossary_terms.append(
                 {
@@ -5359,7 +5372,7 @@ async def semantic_layer_list(
         #:   Domain — what its author filed it under, for the rows no document
         #:            declares; a projected row has no domain of its own.
         for m in rendered:
-            slug = metric_model.get(str(m.get("id") or ""))
+            slug = declaring.slug_for_metric(str(m.get("id") or ""))
             m["facet_model"] = slug or _DIRECT_KEY
             #: Stated on the ROW, not only filterable. The glossary rows beside
             #: these have carried it since they were built; a metric row that
@@ -5507,6 +5520,7 @@ async def semantic_layer_detail(
     request: Request,
     tab: str = Query("datasets"),
     q: str = Query(""),
+    model_id: str = Query(""),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5530,7 +5544,7 @@ async def semantic_layer_detail(
     )
     from src.repositories import use_pg
 
-    row = _readable_model_by_slug(slug, user, conn)
+    row = _readable_model_for_link(slug, model_id, user, conn)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
 
@@ -5615,11 +5629,28 @@ async def semantic_layer_detail(
         for r in relationships
     ]
 
+    #: The validated session id behind `chat_return`, for the in-page links
+    #: below — `_chat_return` builds the href, this is the id it accepted.
+    _return = _chat_return(request)
+    _return_id = _return["href"].split("session=", 1)[1] if _return else ""
     tabs = [
         {
             "key": t,
             "label": _semantic_layer_tab_label(t),
-            "href": f"/semantic-layer/{slug}?tab={t}",
+            # Two independent pins ride every in-page tab link, either or
+            # both present:
+            # - model_id: carries the row pin so the first tab click doesn't
+            #   fall back to slug-only resolution and land on the other
+            #   same-slug row.
+            # - from_chat: the conversation a citation came from (#2258),
+            #   built from the SERVER-validated value, never the raw query
+            #   parameter — `_chat_return` already rejected anything that is
+            #   not a session id, and re-reading the parameter here would
+            #   hand that rejection back. Without it, clicking a tab on a
+            #   model opened from a citation drops the way back.
+            "href": f"/semantic-layer/{slug}?tab={t}"
+            + (f"&model_id={quote(model_id)}" if model_id else "")
+            + (f"&from_chat={quote(_return_id)}" if _return_id else ""),
             "active": t == active_tab,
         }
         for t in _SEMANTIC_LAYER_TABS
@@ -5658,6 +5689,18 @@ async def semantic_layer_detail(
         glossary=glossary,
         counts=object_counts(model),
         warehouse_only_metric_count=warehouse_only_metric_count(model),
+        # The ACTUAL resolved row's id (never the raw `model_id` query
+        # param — an empty pin resolves through `_readable_model_by_slug`
+        # instead, and this must still name that row). Detach/reattach POST
+        # a `model_ref` that `_resolve_model` (app/api/semantic_models.py)
+        # accepts as either an id or a slug; a slug-only request on a
+        # duplicate-slug model can mutate the newest same-slug row instead
+        # of the one on screen (Devin Review on #2467). Passing the id here
+        # closes that for the toolbar; the broader "every cross-link on this
+        # page loses the pin" finding from the same review is the pre-
+        # existing "needs a unique-per-row URL" gap already tracked on
+        # `_readable_model_by_slug`, not fixed here.
+        resolved_model_id=row.get("id"),
     )
     # F3: the detach/re-attach toolbar buttons POST via fetch(). Their
     # targets are `/api/admin/**` JSON routes, so the CSRF defense that
@@ -6002,11 +6045,12 @@ _FACTS_SECTION_PAGE_SIZE = 20
 # facts query on every click for Facts content that had not changed at all.
 # A short, unconfigurable TTL (no settings knob — this is a presentation-
 # layer smoothing cache, not a correctness contract, same posture as
-# `src.distribution.cached_mirror_index`'s 45s window) rather than a lazy
-# fragment the way `/library/{slug}/peek` is: the Facts section renders
-# INLINE on the initial page load (spec §13.2 "Collection detail" — state,
-# not settings), so there is no natural lazy-load boundary to move it
-# behind without a template/JS change wider than this fix. Keyed by
+# `src.distribution.cached_mirror_index`'s 45s window). The Facts section
+# IS now a lazy fragment, like `/library/{slug}/peek` — this cache predates
+# that split and survives it for a different reason: the Files section's own
+# pager re-renders the page (and so re-requests the fragment) without
+# changing `facts_page`. Deferring the section is also what made the
+# single-flight guard below necessary. Keyed by
 # ``(corpus_id, caller_user_id, facts_page, write_version)`` — NEVER shared
 # across callers, so a grant change is visible again within one TTL window
 # at most, not "until the process restarts"; the write-version component
@@ -6019,6 +6063,19 @@ _FACTS_SECTION_PAGE_SIZE = 20
 _FACTS_SUMMARY_CACHE_TTL_S = 30.0
 _facts_summary_cache_lock = threading.Lock()
 _facts_summary_cache: dict[tuple[str, str, int, int], tuple[float, dict]] = {}
+
+# One in-flight computation per key. Devin Review on #2433: moving the section
+# behind a fragment means every open tab issues its OWN request for it, and on
+# a cold key they all miss the cache and all run the same multi-second graph
+# query — six tabs on one uncached collection cost six queries and six pooled
+# Postgres connections where one would do, which is exactly the pile-up this
+# PR set out to remove. The first caller to miss becomes the leader and
+# computes; peers wait on its event and then re-read the cache.
+_facts_summary_inflight: dict[tuple[str, str, int, int], threading.Event] = {}
+# A peer never waits forever: if the leader is slower than this (or dies), the
+# peer computes for itself. Slightly above the route's own 20s statement guard,
+# so in practice the leader has either stored a result or failed by then.
+_FACTS_SUMMARY_WAIT_S = 25.0
 
 
 def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *, limit: int, offset: int) -> dict:
@@ -6033,13 +6090,39 @@ def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *,
     invalidation, which does not matter to what that test asserts."""
     version = getattr(facts_repo_, "corpus_facts_version", lambda _cid: 0)(corpus_id)
     key = (corpus_id, user.get("id") or "", offset, version)
+    deadline = time.monotonic() + _FACTS_SUMMARY_WAIT_S
+    ours: threading.Event | None = None
+    while True:
+        now = time.monotonic()
+        with _facts_summary_cache_lock:
+            cached = _facts_summary_cache.get(key)
+            if cached is not None and now - cached[0] < _FACTS_SUMMARY_CACHE_TTL_S:
+                return cached[1]
+            leader = _facts_summary_inflight.get(key)
+            if leader is None:
+                ours = threading.Event()
+                _facts_summary_inflight[key] = ours
+                break
+        # Someone else is already computing this exact key. Wait for them and
+        # loop back to read what they stored; on timeout, fall through and
+        # compute it ourselves rather than hang the request.
+        if not leader.wait(timeout=max(0.0, deadline - time.monotonic())):
+            break
+
+    try:
+        summary = facts_repo_.collection_facts_summary(user, corpus_id, limit=limit, offset=offset)
+    finally:
+        # Wake peers whether we succeeded or raised — a failure must never be
+        # cached, and must never leave peers waiting on a leader that is gone.
+        if ours is not None:
+            with _facts_summary_cache_lock:
+                _facts_summary_inflight.pop(key, None)
+            ours.set()
+
     now = time.monotonic()
     with _facts_summary_cache_lock:
-        cached = _facts_summary_cache.get(key)
-        if cached is not None and now - cached[0] < _FACTS_SUMMARY_CACHE_TTL_S:
-            return cached[1]
-    summary = facts_repo_.collection_facts_summary(user, corpus_id, limit=limit, offset=offset)
-    with _facts_summary_cache_lock:
+        # Timestamped on COMPLETION, not on entry: a slow query used to be
+        # stored already several seconds old, silently shortening its own TTL.
         _facts_summary_cache[key] = (now, summary)
         # Opportunistic sweep on write so a long-lived process doesn't
         # accumulate one entry per (corpus, caller, page) forever — cheap
@@ -6278,7 +6361,7 @@ async def library_matching_file_rows(
 
 
 @router.get("/library/{slug}", response_class=HTMLResponse)
-async def library_detail(
+def library_detail(
     slug: str,
     request: Request,
     facts_page: int = 1,
@@ -6342,6 +6425,15 @@ async def library_detail(
     files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm)
     files_last_page = max(1, -(-files_total // _FILES_SECTION_PAGE_SIZE)) if files_total else 1
     files_page_clamped = max(1, min(files_page, files_last_page))
+    # Plain `def`, not `async def`: every call below is blocking
+    # `corpus_files_repo`/`file_corpora_repo` DB work with zero `await`s, so
+    # FastAPI dispatches this to the thread pool. As an `async def` it ran ON
+    # the single event loop, and a slow render froze the whole process —
+    # measured 2026-09-08 on a 292k-file collection: six concurrent loads of
+    # this page took 35s each (6 x 5.85s, perfectly serialized) while six
+    # concurrent loads of a small one stayed under 0.7s. Same Tier-1
+    # convention as `library_folder_peek_rows`, pinned by
+    # `tests/test_event_loop_offload_guard.py`.
     files = cf_repo.list_for_corpus(
         col["id"],
         limit=_FILES_SECTION_PAGE_SIZE,
@@ -6357,48 +6449,31 @@ async def library_detail(
     # answerable from the Library table it was opened from.
     owner_id = col.get("created_by")
 
-    # Facts section (spec §13.2 "Collection detail" — state, not settings):
-    # flag off / DuckDB backend / zero facts -> `facts_summary` stays None and
-    # the template simply omits the section, no error, no empty shell. Scoped
-    # to the ACTUAL CALLER (`user`), never `owner_id` — a caller who can open
-    # this page via a group grant must see exactly what their own grants
-    # cover, not the owner's.
-    facts_summary = None
+    # Facts section (spec §13.2 "Collection detail" — state, not settings).
+    # Deliberately NOT derived here any more: `collection_facts_summary` was
+    # 4.9s of this route's 6.2s render on a 292k-file / 805k-fact collection
+    # (production measurement, 2026-09-08, caught mid-render in
+    # `pg_stat_activity`), and it stood between the reader and a page whose
+    # every other part was already resolved. The template renders a
+    # placeholder and `GET /library/{slug}/facts` fills it in after paint —
+    # the same lazy shape `/library/{slug}/peek` uses for a folder's rows.
+    #
+    # The URL carries the CURRENT Files-section state so the Facts pager it
+    # renders links back to this page as the reader left it, rather than
+    # dropping an active search or file page.
+    #
+    # Clamping `facts_page` against the real last page needs the total, which
+    # needs the query — so it happens in the fragment route now. `max(1, ...)`
+    # is all this route can honestly do, and all `pager_qs` needs.
     facts_page_clamped = max(1, facts_page)
-    facts_repo_ = _facts_repo_if_available()
-    if facts_repo_ is not None:
-        try:
-            # TCRD-296 gap #78: cached (see `_cached_collection_facts_summary`
-            # above `library_detail`) so `?files_page=N` — which re-renders
-            # this whole route without ever changing `facts_page` — reuses
-            # the same facts read instead of re-running it on every click
-            # through a large collection's file list.
-            summary = _cached_collection_facts_summary(
-                facts_repo_,
-                user,
-                col["id"],
-                limit=_FACTS_SECTION_PAGE_SIZE,
-                offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
-            )
-            if summary["total"] > 0:
-                # `?facts_page=999` used to render an empty list under "Page
-                # 999 of 3" with no way back — the total (always computed in
-                # full by `collection_facts_summary`, independent of the
-                # requested offset) is what lets us catch that and re-fetch
-                # the real last page instead.
-                last_page = max(1, -(-summary["total"] // _FACTS_SECTION_PAGE_SIZE))
-                if facts_page_clamped > last_page:
-                    facts_page_clamped = last_page
-                    summary = _cached_collection_facts_summary(
-                        facts_repo_,
-                        user,
-                        col["id"],
-                        limit=_FACTS_SECTION_PAGE_SIZE,
-                        offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
-                    )
-                facts_summary = {**summary, "page": facts_page_clamped, "page_size": _FACTS_SECTION_PAGE_SIZE}
-        except Exception as e:
-            logger.warning("/library/%s: facts summary failed: %s", slug, e)
+    facts_lazy_url = None
+    if _facts_repo_if_available() is not None:
+        _facts_qs = {"facts_page": facts_page_clamped, "files_page": files_page_clamped}
+        if q_norm:
+            _facts_qs["q"] = q_norm
+        if status_norm:
+            _facts_qs["status"] = status_norm
+        facts_lazy_url = f"/library/{quote(slug, safe='')}/facts?{urlencode(_facts_qs)}"
 
     # A scope-referenced collection refuses manual uploads (409
     # collection_source_managed on POST .../files) — tell the reader up
@@ -6480,11 +6555,123 @@ async def library_detail(
         # `can_share` would silently follow sharing if that predicate ever
         # widens — e.g. to a group an admin delegated re-sharing to.
         can_manage=is_admin or owner_id == user["id"],
-        facts_summary=facts_summary,
+        facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
     return templates.TemplateResponse(request, "library_detail.html", ctx)
+
+
+@router.get("/library/{slug}/facts", response_class=HTMLResponse)
+def library_facts_section(
+    slug: str,
+    request: Request,
+    facts_page: int = 1,
+    files_page: int = 1,
+    q: str | None = None,
+    status: str | None = None,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The Facts section of one collection's detail page, on its own.
+
+    Split out of `library_detail` because deriving it was 4.9s of that
+    route's 6.2s render on a 292k-file / 805k-fact collection (production
+    measurement, 2026-09-08, caught mid-render in `pg_stat_activity`) — the
+    page now paints without it and this fills it in, the same lazy shape
+    `/library/{slug}/peek` uses for a folder's file rows.
+
+    Returns an EMPTY body — never a heading with nothing under it — when the
+    facts flag is off, the backend is DuckDB, the caller can read no facts
+    here, or the read fails. The client removes the placeholder in that
+    case, so the resulting DOM matches what the inline version rendered:
+    no section at all.
+
+    `files_page`/`q`/`status` are carried only so the Facts pager this
+    renders links back to the page as the reader left it; they select
+    nothing here.
+
+    Same 404-for-missing-and-for-forbidden contract as `library_detail`, so
+    this route cannot be used to probe which collections exist.
+
+    Plain `def` for the same reason as `library_detail` and
+    `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
+    in the thread pool rather than on the single event loop.
+    """
+    from app.auth.access import can_access_collection
+
+    col = file_corpora_repo().get_by_slug(slug)
+    if not col:
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    is_admin = is_user_admin(user["id"], conn)
+    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+        raise HTTPException(status_code=404, detail="collection_not_found")
+
+    facts_repo_ = _facts_repo_if_available()
+    if facts_repo_ is None:
+        return HTMLResponse("")
+
+    q_norm = (q or "").strip() or None
+    status_norm = (status or "").strip() or None
+    facts_page_clamped = max(1, facts_page)
+    try:
+        # Cached (see `_cached_collection_facts_summary`) so the Files
+        # section's own pager — which re-renders the page and re-requests
+        # this fragment without ever changing `facts_page` — reuses the same
+        # read instead of re-running it on every click.
+        summary = _cached_collection_facts_summary(
+            facts_repo_,
+            user,
+            col["id"],
+            limit=_FACTS_SECTION_PAGE_SIZE,
+            offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
+        )
+        if summary["total"] <= 0:
+            return HTMLResponse("")
+        # `?facts_page=999` used to render an empty list under "Page 999 of
+        # 3" with no way back — the total (always computed in full by
+        # `collection_facts_summary`, independent of the requested offset)
+        # is what lets us catch that and re-fetch the real last page.
+        last_page = max(1, -(-summary["total"] // _FACTS_SECTION_PAGE_SIZE))
+        if facts_page_clamped > last_page:
+            facts_page_clamped = last_page
+            summary = _cached_collection_facts_summary(
+                facts_repo_,
+                user,
+                col["id"],
+                limit=_FACTS_SECTION_PAGE_SIZE,
+                offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
+            )
+    except Exception as e:
+        # The section is a read-out on a page that already rendered; a graph
+        # that cannot answer costs the reader this block, never the page.
+        logger.warning("/library/%s/facts: facts summary failed: %s", slug, e)
+        return HTMLResponse("")
+
+    ctx = _build_context(
+        request,
+        user=user,
+        conn=conn,
+        is_admin=is_admin,
+        collection=col,
+        facts_summary={**summary, "page": facts_page_clamped, "page_size": _FACTS_SECTION_PAGE_SIZE},
+        pager_qs={
+            "q": q_norm,
+            "status": status_norm,
+            "files_page": max(1, files_page),
+            "facts_page": facts_page_clamped,
+        },
+    )
+    # `library_facts_section.js` asks with `X-Requested-With: fetch`; anything
+    # else is a top-level navigation — the detail page's `<noscript>` link.
+    # That reader gets the same fragment inside the page shell rather than a
+    # styleless partial with no way back (Devin Review on #2433).
+    template = (
+        "library_facts_section.html"
+        if request.headers.get("X-Requested-With") == "fetch"
+        else "library_facts_standalone.html"
+    )
+    return templates.TemplateResponse(request, template, ctx)
 
 
 @router.get("/catalog/t/{table_id}", response_class=HTMLResponse)
@@ -6505,7 +6692,6 @@ async def catalog_table_detail(
     belong to packages they're granted on.
     """
     from app.resource_types import ResourceType
-    from src.access_policy import effective_schema
     from src.rbac import can_access_table, get_accessible_ids
 
     table_repo = table_registry_repo()
@@ -6572,85 +6758,11 @@ async def catalog_table_detail(
         if related:
             pairs.append({"id": related["id"], "name": related["name"]})
 
-    # Columns from /api/admin/tables/{id}/profile if it exists in
-    # table_profiles, else empty. Cheap read; non-admin doesn't need
-    # the full profile, just the column list.
-    columns = []
-    try:
-        prof = profile_repo().get(table_id)
-        if prof:
-            for col in prof.get("columns") or []:
-                columns.append(
-                    {
-                        "name": col.get("name"),
-                        "type": col.get("type"),
-                        "nullable": col.get("nullable", True),
-                    }
-                )
-    except Exception:
-        logger.warning("could not load profile for %s", table_id, exc_info=True)
-
-    # Fallback: when table_profiles has no row (table never synced, or
-    # profile was wiped), introspect schema via `build_schema` — the same
-    # RBAC- and policy-aware wrapper /api/v2/schema uses — rather than
-    # `build_schema_uncached` directly, which by its own docstring skips
-    # BOTH RBAC and the Task 9 effective-schema override ("call only from
-    # contexts where those are unnecessary (warmup) or already enforced
-    # upstream"). Handles every source type — internal via
-    # connectors.internal, BigQuery remote via the BQ extension, local +
-    # materialized via DESCRIBE on the parquet. Best-effort — any failure
-    # (parquet missing, BQ creds absent, etc.) leaves the columns section
-    # in its "run a sync" empty state.
-    if not columns:
-        try:
-            from app.api.v2_schema import build_schema
-            from connectors.bigquery.access import BqAccess
-
-            sch = build_schema(conn, user, table_id, bq=BqAccess())
-            for col in sch.get("columns") or []:
-                columns.append(
-                    {
-                        "name": col.get("name"),
-                        "type": col.get("type"),
-                        "nullable": col.get("nullable", True),
-                    }
-                )
-        except Exception:
-            logger.warning("schema introspection fallback failed for %s", table_id, exc_info=True)
-
-    # Table access policies (§11): the profile-derived column list above is
-    # UNFILTERED raw schema — `table_profiles` is computed from the
-    # physical table regardless of any later-attached policy — so an
-    # EXCLUDE'd column's name would otherwise survive into "What's inside"
-    # for a non-admin even after the fallback above started using the
-    # effective-schema-aware `build_schema`. One filter here, applied AFTER
-    # either source has populated `columns`, closes both paths at once.
-    # Fails closed: a resolution problem suppresses the whole column list
-    # rather than risk showing a name this caller cannot actually read.
-    #
-    # `profile_repo()` also carries min/max/sample_values/top_values (§11's
-    # "sharper leak") for every surviving column, but this route never
-    # forwards those fields into `columns` or the template context — only
-    # name/type/nullable are extracted above — so there is nothing further
-    # to suppress here; see `app/api/catalog.py`'s `GET /profile/{id}` and
-    # `POST /profile/{id}/refresh`, which DO serve that stats payload and
-    # are gated the same way.
-    if table.get("access_policy_sql"):
-        try:
-            effective_cols = effective_schema(table_id, user)
-        except Exception:
-            logger.warning(
-                "effective-schema check failed for policied table %s; suppressing columns",
-                table_id,
-                exc_info=True,
-            )
-            columns = []
-        else:
-            if effective_cols is not None:
-                by_name = {c["name"]: c for c in effective_cols if not c.get("hidden")}
-                columns = [
-                    {**c, "masked": by_name[c["name"]].get("masked", False)} for c in columns if c["name"] in by_name
-                ]
+    # Columns, exactly as this caller may see them — profile row, then
+    # schema introspection, then the access policy's own filter. Shared
+    # with the chat citation panel so the two can never list different
+    # columns for one table (app/web/catalog_view.py).
+    columns = table_columns(conn, user, table_id, table)
 
     last_sync_state = sync_state_repo().get_table_state(table_id) or {}
 
@@ -7095,6 +7207,41 @@ def _resolve_dev_preview(request: Request) -> str | None:
     return value if value in DEV_PREVIEW_MODES else None
 
 
+#: A chat session id as the citation panel's door writes it — the shape
+#: `chat_sessions.id` actually takes, and nothing else. This is the whole
+#: sanitisation of `?from_chat=`, and it is a whitelist for a reason: the
+#: parameter decides where a Back link points, so anything looser is an
+#: open-redirect surface on every detail page at once. Nothing about a URL is
+#: accepted here — not a path, not a host, not a scheme — only an id, which
+#: the server then builds the one link out of itself.
+_CHAT_RETURN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _chat_return(request: Request) -> dict[str, str] | None:
+    """Where a detail page opened FROM the chat's citation panel goes Back to.
+
+    A citation chip opens the thing it names beside the answer (#2258); the
+    panel's foot is a door to that thing's own page. Landing there and
+    pressing Back used to drop the reader in the Library — a place they had
+    never been, in a session they were in the middle of. The door carries
+    `?from_chat=<session id>` and this turns it into the one link that means
+    "the conversation I came from".
+
+    ``None`` for every other visit, which leaves the page's own back link
+    exactly as it was.
+    """
+    # `getattr`, because `_chrome_ctx` is documented as serving pages
+    # "rendered from a minimal context" and is called with request stubs that
+    # carry only what the page under test needs (see
+    # tests/test_prompts_divergence.py's `_FakeRequest`). A chrome key that
+    # demands a full Request turns every such caller into a 500.
+    params = getattr(request, "query_params", None)
+    raw = (params.get("from_chat") if params else None) or ""
+    if not _CHAT_RETURN_ID_RE.match(raw):
+        return None
+    return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}
+
+
 def _chrome_ctx(request: Request, user: dict | None) -> dict:
     """Single owner of every chrome-level template-context key (#996).
 
@@ -7121,6 +7268,9 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
     return {
         "request": request,
         "user": _flex(user) if user else _FlexDict(),
+        # Chrome, because every detail page's back link reads it and none of
+        # them should have to ask for it.
+        "chat_return": _chat_return(request),
         "dev_preview": _preview,
         # The switch is chrome, so whether to render it is chrome's business.
         # LOCAL-DEV-ONLY here; the admin half of the rule is enforced in
@@ -11631,6 +11781,19 @@ async def admin_sessions_page(
     return templates.TemplateResponse(request, "admin_sessions.html", ctx)
 
 
+@router.get("/admin/session-analysis", response_class=HTMLResponse)
+async def admin_session_analysis_page(
+    request: Request,
+    user: dict = Depends(require_admin),
+):
+    """Aggregate view of conversation facets — task categories, failure
+    types, sentiment, by-corpus split. A shell; data loads client-side from
+    /api/admin/session-analysis/summary, same as the sessions page next
+    door."""
+    ctx = _build_context(request, user=user)
+    return templates.TemplateResponse(request, "admin_session_analysis.html", ctx)
+
+
 @router.get("/admin/adoption", response_class=HTMLResponse)
 async def admin_adoption_page(
     request: Request,
@@ -13403,6 +13566,14 @@ async def chat_page(
     # carry the existing ownership guards. A bad id fails those calls and
     # surfaces an error status in the UI; the page itself still renders.
     ctx["initial_session_id"] = request.query_params.get("session")
+    # The media dialog's `accept` list and its visible hint come from the SAME
+    # allowlist the upload endpoint validates against. Hand-written copies are
+    # what let the browse picker hide a format the server had started
+    # accepting (Devin Review on #2505).
+    from src.chat_upload_types import picker_accept, picker_hint
+
+    ctx["upload_accept"] = picker_accept("image", "document")
+    ctx["upload_hint"] = picker_hint("image", "document")
     return templates.TemplateResponse(request, "chat.html", ctx)
 
 

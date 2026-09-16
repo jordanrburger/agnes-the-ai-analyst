@@ -58,7 +58,7 @@ retired names.
 | "How do I register a new table?" (admin) | `/admin/tables`, sources at `/admin/data-sources` |
 | "How do I create an agent?" | `/agents` |
 | "Where do I get an API token?" | `/me/profile` |
-| "How do I connect Claude Code / an MCP client?" | `/how-it-works`, token flow at `/mcp-connect` |
+| "How do I connect Claude Code / an MCP client?" | `/how-it-works` — its `#cli` tab for the CLI + login token, its `#connect` tab for an editor; `/mcp-connect` for a token-only editor setup |
 | "How do I install a skill or plugin?" | `/library` — the row's *Add* pill (the *+ Add* menu is for building/uploading your own) |
 | "How do I change my password?" | user menu → *Change password* (`/auth/password/change`; only with password sign-in enabled) |
 | "How do I write and publish my own skill?" | `/skills` (the Builder), upload at `/store/new` |

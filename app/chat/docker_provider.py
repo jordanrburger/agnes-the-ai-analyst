@@ -657,3 +657,16 @@ class DockerSandboxProvider:
         """Every container carrying the ownership label — input to
         ``ChatManager.reap_orphan_sandboxes``."""
         return await self._client.list_sandboxes()
+
+    #: This provider never pre-warms, so nothing schedules one for it.
+    can_prepare = False
+
+    async def prepare(self, *, chat_id: str, user_email: str) -> bool:
+        """No pre-warm on this provider (see ``SandboxProvider.prepare``).
+
+        The native runner's whole spawn is the manager's, not a remote
+        engine's, and the manager already starts it on WebSocket attach —
+        before the user has typed — so the wait this exists to remove is not
+        on this provider's critical path in the first place.
+        """
+        return False

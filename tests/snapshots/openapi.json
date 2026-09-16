@@ -8129,6 +8129,30 @@
         "title": "OnboardedRequest",
         "type": "object"
       },
+      "OnboardingStatusResponse": {
+        "properties": {
+          "last_pull_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull At"
+          },
+          "onboarded": {
+            "title": "Onboarded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "onboarded"
+        ],
+        "title": "OnboardingStatusResponse",
+        "type": "object"
+      },
       "OntologyDraftCreate": {
         "properties": {
           "name": {
@@ -9413,6 +9437,15 @@
             "maxLength": 200000,
             "minLength": 1,
             "title": "Content",
+            "type": "string"
+          },
+          "surface": {
+            "default": "setup",
+            "enum": [
+              "setup",
+              "llms_txt"
+            ],
+            "title": "Surface",
             "type": "string"
           }
         },
@@ -11201,6 +11234,29 @@
           }
         },
         "title": "SetSharesRequest",
+        "type": "object"
+      },
+      "SetupCodeResponse": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "server_url": {
+            "title": "Server Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_at",
+          "server_url"
+        ],
+        "title": "SetupCodeResponse",
         "type": "object"
       },
       "SetupTokenItem": {
@@ -17488,6 +17544,56 @@
         ]
       }
     },
+    "/admin/session-analysis": {
+      "get": {
+        "description": "Aggregate view of conversation facets \u2014 task categories, failure\ntypes, sentiment, by-corpus split. A shell; data loads client-side from\n/api/admin/session-analysis/summary, same as the sessions page next\ndoor.",
+        "operationId": "admin_session_analysis_page_admin_session_analysis_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Session Analysis Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/admin/sessions": {
       "get": {
         "description": "Global Sessions browser \u2014 every collected session JSONL across all\nusers. The list page is a shell; data loads client-side via\n/api/admin/sessions/{list,kpis,facets}.",
@@ -19391,7 +19497,7 @@
     },
     "/api/admin/adoption/top-users": {
       "get": {
-        "description": "Most active users in the window, ranked by active time.",
+        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use (`usage_stats.cost_usd_for_user`), rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero.\n\nOne call per row: `usage_stats` has no bulk variant, and this endpoint\nreturns 10 rows by default (100 at most). Worth revisiting if the limit\never grows or the table gains an auto-refresh.",
         "operationId": "adoption_top_users_api_admin_adoption_top_users_get",
         "parameters": [
           {
@@ -19483,7 +19589,7 @@
     },
     "/api/admin/adoption/users/{user_id}/kpis": {
       "get": {
-        "description": "One user's adoption numbers for the selected window.\n\n``cost_usd`` comes from the shared read model, keyed on ``users.id`` \u2014 the\nsame computation behind that user's own /me/activity, so the admin view and\nthe analyst view of one person's spend cannot drift apart.",
+        "description": "One user's adoption numbers for the selected window.\n\n``cost_usd`` comes from the shared read model, keyed on ``users.id`` \u2014 the\nsame computation behind that user's own /me/activity, so the admin view and\nthe analyst view of one person's spend cannot drift apart.\n\nThat key is NARROWER than the one the numbers beside it use: the adoption\nrows match ``user_id OR username`` so that legacy sessions ingested before\nthe v45 backfill (``user_id IS NULL``, username = the email local-part)\nstill count toward this person's activity. Pricing cannot follow them \u2014\nthere is no id to attribute the spend to \u2014 so a user with legacy sessions\nwould otherwise read as tokens over N sessions priced over fewer, with\nnothing on the card saying so. ``cost_unpriced_sessions`` is that\ndifference, measured with the SAME query and predicate (a second call with\nan unmatchable username isolates the id-only population), and is ``0`` for\neveryone whose sessions all carry an id. A non-zero value means\n``cost_usd`` understates the tokens next to it.",
         "operationId": "adoption_user_kpis_api_admin_adoption_users__user_id__kpis_get",
         "parameters": [
           {
@@ -33737,6 +33843,427 @@
         ]
       }
     },
+    "/api/admin/session-analysis/backfill/estimate": {
+      "post": {
+        "description": "Report what a backfill would cost per conversation. Spends nothing.\n\n``estimated_usd`` is only present when the caller supplies\n``conversations`` \u2014 there is no reliable, cheap \"how many are pending\"\ncount in this codebase (see module docstring), so the route never\nguesses one on the operator's behalf.",
+        "operationId": "backfill_estimate_api_admin_session_analysis_backfill_estimate_post",
+        "parameters": [
+          {
+            "description": "How many conversations a hypothetical backfill would cover. Omit to get the per-conversation rate without a fabricated total.",
+            "in": "query",
+            "name": "conversations",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How many conversations a hypothetical backfill would cover. Omit to get the per-conversation rate without a fabricated total.",
+              "title": "Conversations"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Backfill Estimate Api Admin Session Analysis Backfill Estimate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Backfill Estimate",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/facets": {
+      "get": {
+        "description": "One page of analysed conversations, newest first.",
+        "operationId": "facets_api_admin_session_analysis_facets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "succeeded",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Succeeded"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Facets Api Admin Session Analysis Facets Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Facets",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/run": {
+      "post": {
+        "description": "Process a batch now, without waiting for (or restarting) the scheduler.\n\nThis is what makes the feature manageable rather than merely\nconfigurable: after turning it on, an operator can see real rows in the\ntime it takes one batch to run, instead of restarting a service and\nwaiting out a cadence.\n\nBoth corpora are dispatched the way the scheduler dispatches them \u2014 the\nanalyst one through the session-pipeline runner, the chat one as a\nqueued job \u2014 so \"Run now\" exercises the same path the schedule will,\nnot a second one that could diverge from it.",
+        "operationId": "run_now_api_admin_session_analysis_run_post",
+        "parameters": [
+          {
+            "description": "Which corpus to process now.",
+            "in": "query",
+            "name": "corpus",
+            "required": false,
+            "schema": {
+              "default": "both",
+              "description": "Which corpus to process now.",
+              "pattern": "^(both|chat|analyst)$",
+              "title": "Corpus",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Now Api Admin Session Analysis Run Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Now",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/status": {
+      "get": {
+        "description": "What an operator needs to manage the feature, in one call.\n\nDeliberately separate from ``/summary``: that answers \"what are the\nconversations about\", this answers \"is this thing on, how often does it\nrun, and when did it last do anything\". The page draws them in different\nplaces and an operator checking on a run should not re-pay for the\naggregate.",
+        "operationId": "status_api_admin_session_analysis_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Status Api Admin Session Analysis Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Status",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/summary": {
+      "get": {
+        "description": "Aggregates for the admin page.\n\nAnswers with ``enabled: false`` and zeroed aggregates rather than an\nerror when the feature is off \u2014 the page renders an explanatory empty\nstate, which is more useful than a red box.\n\nThat promise is scoped to a Postgres instance. ``session_facets`` is\nPostgres-only, and ``_repo()`` resolves before the config is consulted,\nso on a DuckDB app-state backend this answers a typed\n``501 requires_postgres_backend`` whether the feature is on or off. That\nis deliberate \u2014 the feature genuinely cannot run there, and a zeroed\n200 would claim otherwise \u2014 but it does mean \"disabled\" and\n\"unsupported\" are different responses, and the page treats only the\nfirst as an empty state.",
+        "operationId": "summary_api_admin_session_analysis_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Summary Api Admin Session Analysis Summary Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Summary",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/sessions/facets": {
       "get": {
         "operationId": "facets_api_admin_sessions_facets_get",
@@ -39812,7 +40339,7 @@
     },
     "/api/admin/store/submissions/{submission_id}/retry": {
       "post": {
-        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.",
+        "description": "Re-queue the LLM review for a submission.\n\nEligible statuses:\n  * ``review_error`` \u2014 LLM call failed, admin retrying after the\n    underlying issue (rate limit, timeout, transient outage) clears.\n  * ``blocked_llm`` \u2014 admin disagrees with the prior verdict; rerun\n    from a clean slate (review rules may have shifted since).\n  * ``pending_llm`` \u2014 submission was held when the LLM provider had\n    no credentials in env (fail-CLOSED matrix: intent True + not\n    ready). Admin sets the key and re-fires from here.\n  * ``unpublished`` \u2014 the entity was created Private, so it was never\n    put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is\n    the path an admin takes to review one BEFORE publishing it: the\n    bundle is still on disk, resolved below exactly as for any other\n    retried status.\n\nOnly valid when the original submission's plugin tree is still on\ndisk \u2014 for inline-blocked rows the bundle was deleted at POST time.",
         "operationId": "admin_retry_store_submission_api_admin_store_submissions__submission_id__retry_post",
         "parameters": [
           {
@@ -43437,6 +43964,83 @@
         ]
       }
     },
+    "/api/chat/citation": {
+      "get": {
+        "description": "What the chat's citation panel should show for one `sources` claim.\n\nSee the module docstring for why the four kinds are resolved here rather\nthan by four fetches from the browser.",
+        "operationId": "get_citation_api_chat_citation_get",
+        "parameters": [
+          {
+            "description": "One of table / metric / glossary / document",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "One of table / metric / glossary / document",
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The claim's ref, exactly as the answer wrote it",
+            "in": "query",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "description": "The claim's ref, exactly as the answer wrote it",
+              "minLength": 1,
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Citation",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/journey": {
       "get": {
         "description": "Return the caller's own onboarding journey state (self-scoped \u2014\nthe RBAC gate is the chat-access resource; there is no cross-user\nread/write here since the repo call is always keyed off the caller's\nown ``user[\"id\"]``).",
@@ -44437,6 +45041,69 @@
           }
         },
         "summary": "Set Session Pinned",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/prepare": {
+      "post": {
+        "description": "Pre-warm this session's sandbox, on the bet that a message is coming.\n\nThe browser calls this when the composer takes focus. On the kai-agent\nprovider the engine's pre-model envelope \u2014 the container, the workspace\nmaterialization, the agent process and the MCP connects it blocks on \u2014 is\nmost of the wait before a first answer, and none of it depends on what the\nuser is about to type. Doing it while they type is the whole feature.\n\nAlways 202, never a failure the composer has to handle: a provider that\ncannot pre-warm, an engine build without the route and a pre-warm that\nsimply errors all answer ``{\"started\": false}`` and leave the next message\nto pay what it would have paid anyway. The only refusals are the ones that\nare really about access \u2014 an unknown session, or someone else's.",
+        "operationId": "prepare_session_api_chat_sessions__chat_id__prepare_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare Session",
         "tags": [
           "chat"
         ]
@@ -53111,6 +53778,118 @@
           }
         },
         "summary": "Post Onboarded",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/onboarding-status": {
+      "get": {
+        "description": "Self-scoped onboarding state \u2014 the read half of ``POST /api/me/onboarded``.\n\nTwo clients: the not-yet-onboarded ``/home`` page polls it so the page can\nswitch to the installed view the moment ``agnes onboard`` flips the flag\n(no reload by the person), and ``agnes onboarded status`` prints it. A\npure read: no audit row, no side effect. Any authenticated principal \u2014\nthe CLI calls it with a PAT.",
+        "operationId": "get_onboarding_status_api_me_onboarding_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Onboarding Status",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/setup-code": {
+      "post": {
+        "description": "Mint a one-time setup code for the universal setup prompt (/llms.txt).\n\nSession-only, like ``POST /auth/tokens`` (``require_session_token``\nrejects PATs, agent PATs, the scheduler secret, and the\n``X-StorageApi-Token`` service-credential path) \u2014 a long-lived\ncredential must never be usable to mint a fresh one. Same CSRF posture\nas that endpoint too: no double-submit token, riding the platform-wide\nSameSite=Lax cookie + JSON-body protection (a cross-site form POST can\nneither carry the Lax session cookie nor produce this JSON body).\n\nThe raw code is returned to the caller exactly once and is never\nlogged \u2014 only its sha256 hash is persisted (mirroring\n``cli_auth.py``'s own exchange codes), so the audit trail below records\nthat a code was minted and its TTL, nothing that could itself be\nreplayed.",
+        "operationId": "post_setup_code_api_me_setup_code_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupCodeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Setup Code",
         "tags": [
           "me"
         ]
@@ -68729,6 +69508,117 @@
         ]
       }
     },
+    "/library/{slug}/facts": {
+      "get": {
+        "description": "The Facts section of one collection's detail page, on its own.\n\nSplit out of `library_detail` because deriving it was 4.9s of that\nroute's 6.2s render on a 292k-file / 805k-fact collection (production\nmeasurement, 2026-09-08, caught mid-render in `pg_stat_activity`) \u2014 the\npage now paints without it and this fills it in, the same lazy shape\n`/library/{slug}/peek` uses for a folder's file rows.\n\nReturns an EMPTY body \u2014 never a heading with nothing under it \u2014 when the\nfacts flag is off, the backend is DuckDB, the caller can read no facts\nhere, or the read fails. The client removes the placeholder in that\ncase, so the resulting DOM matches what the inline version rendered:\nno section at all.\n\n`files_page`/`q`/`status` are carried only so the Facts pager this\nrenders links back to the page as the reader left it; they select\nnothing here.\n\nSame 404-for-missing-and-for-forbidden contract as `library_detail`, so\nthis route cannot be used to probe which collections exist.\n\nPlain `def` for the same reason as `library_detail` and\n`library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs\nin the thread pool rather than on the single event loop.",
+        "operationId": "library_facts_section_library__slug__facts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facts_page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Facts Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "files_page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Files Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library Facts Section",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/library/{slug}/matching-files": {
       "get": {
         "description": "The file rows of one collection that match ``q`` \u2014 as Library child rows.\n\nWhy this exists: the Library expands a folder to a PEEK of its files\n(``_LIBRARY_FOLDER_PEEK``, fetched by `library_folder_peek_rows` above),\nand its search box is live and client-side. A capped folder's peek is not\nits whole contents, so a search naming a file outside the peek would\notherwise find the folder (its name/description matched, or an earlier\npeek fetch is already in the DOM) and show nothing for it \u2014 the reader\nhad named a file and was handed a folder with no sign of it (#2141 item 2,\nreview). This route asks the SERVER for the matching rows instead, so the\nmatch is the answer rather than a signpost to it.\n\nRBAC: collection access, admins exempt \u2014 the same gate as\n``/library/{slug}``, because that is what this lists. Deliberately NOT the\nwider per-file rule ``library_file_detail`` uses: a caller holding a grant\non one file inside a folder may open that file, and must not be able to\nenumerate its siblings. 404 for missing AND for no-access, matching the\ncollection contract.\n\nAn empty ``q`` returns nothing: this route answers a search, and a blank\nsearch is what the peek endpoint already answers.",
@@ -68854,6 +69744,28 @@
         "summary": "Library Folder Peek Rows",
         "tags": [
           "web"
+        ]
+      }
+    },
+    "/llms.txt": {
+      "get": {
+        "description": "Serve the setup-prompt document. Unauthenticated by design \u2014 the\ndocument itself carries no credential, only instructions.",
+        "operationId": "llms_txt_llms_txt_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Llms Txt",
+        "tags": [
+          "llms-txt"
         ]
       }
     },
@@ -70686,6 +71598,16 @@
             "schema": {
               "default": "",
               "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Model Id",
               "type": "string"
             }
           },

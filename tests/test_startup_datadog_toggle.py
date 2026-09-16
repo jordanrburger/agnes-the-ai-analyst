@@ -21,8 +21,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _startup_template_vars import BASE_VARS  # noqa: E402
-from _tf_template import render_template  # noqa: E402
+from _startup_template_vars import BASE_VARS
+from _tf_template import render_template
 
 REPO = Path(__file__).resolve().parents[1]
 MODULE = REPO / "infra/modules/customer-instance"
@@ -47,6 +47,7 @@ DATADOG_FILES = {
     "agnes-datadog-pg-role.service": _b64("[Service]\nType=oneshot\n"),
     "agnes-datadog-pg-role.timer": _b64("[Timer]\nOnBootSec=2min\n"),
 }
+
 
 def _render(enabled: bool) -> str:
     variables = dict(BASE_VARS)
@@ -73,7 +74,7 @@ def test_the_fixture_covers_exactly_the_template_arguments_the_module_passes():
     main = (MODULE / "main.tf").read_text()
     start = main.index("metadata_startup_script = templatefile(")
     block = main[start : main.index("\n  })\n", start)]
-    passed = set(re.findall(r"^\s{4}([a-z_0-9]+)\s*=", block, re.M))
+    passed = set(re.findall(r"^\s{4}([a-z_0-9]+)\s*=", block, re.MULTILINE))
     known = set(BASE_VARS) | {
         "enable_datadog",
         "datadog_api_key_secret",

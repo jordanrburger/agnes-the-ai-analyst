@@ -311,6 +311,7 @@ def build_claude_md_context(
     user: dict[str, Any],
     server_url: str,
     is_sandbox: bool = False,
+    has_cli: bool = True,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Compose the Jinja2 render context for the CLAUDE.md template. Pure, no side effects.
@@ -379,6 +380,7 @@ def build_claude_md_context(
         "now": now,
         "today": now.date().isoformat(),
         "is_sandbox": is_sandbox,
+        "has_cli": has_cli,
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.
@@ -392,6 +394,7 @@ def compute_default_claude_md(
     user: dict[str, Any],
     server_url: str,
     is_sandbox: bool = False,
+    has_cli: bool = True,
 ) -> str:
     """Return the rendered default CLAUDE.md from config/claude_md_template.txt.
 
@@ -401,7 +404,9 @@ def compute_default_claude_md(
     source = _load_default_template()
     env = make_prompt_env()
     template = env.from_string(source)
-    return template.render(**build_claude_md_context(conn, user=user, server_url=server_url, is_sandbox=is_sandbox))
+    return template.render(
+        **build_claude_md_context(conn, user=user, server_url=server_url, is_sandbox=is_sandbox, has_cli=has_cli)
+    )
 
 
 def render_claude_md(
@@ -415,6 +420,7 @@ def render_claude_md(
     user: dict[str, Any],
     server_url: str,
     is_sandbox: bool = False,
+    has_cli: bool = True,
     now: datetime | None = None,
 ) -> str:
     """Resolve the active template (override or default) and render it for the given user.
@@ -443,5 +449,7 @@ def render_claude_md(
     env = make_prompt_env()
     template = env.from_string(source)
     return template.render(
-        **build_claude_md_context(conn, user=user, server_url=server_url, is_sandbox=is_sandbox, now=now)
+        **build_claude_md_context(
+            conn, user=user, server_url=server_url, is_sandbox=is_sandbox, has_cli=has_cli, now=now
+        )
     )

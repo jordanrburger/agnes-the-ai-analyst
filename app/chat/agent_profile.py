@@ -85,6 +85,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.chat.profiles import ChatProfile
+from src.chat_upload_types import accepted_extensions
 
 logger = logging.getLogger(__name__)
 
@@ -309,7 +310,21 @@ could not confirm it.
 #: reader will get it, which is the only claim true everywhere; a
 #: surface-conditional block would have to drop the never-disclaim rule on
 #: Slack and the CLI, and that rule is the actual defect in #1975.
-FILE_DELIVERY_RAILS = """
+#:
+#: The "Files you receive" half below closes a sibling gap #2492 found: a
+#: persona'd agent had no text about ``uploads/`` at all (the default
+#: Workspace Prompt's "Directory Structure" section, which DOES mention it,
+#: is part of what a persona replaces — the same reasoning above, just the
+#: opposite direction). With nothing grounding it, the model fell back on its
+#: own general knowledge of what a "document" is and told a user a ``.pptx``
+#: was fine to attach — while the upload endpoint's allowlist had never
+#: included it. The accepted-types list is interpolated from
+#: ``src.chat_upload_types.accepted_extensions``, the SAME allowlist
+#: ``POST /api/chat/uploads`` validates against, rather than written out here
+#: in prose a second time — a second copy is exactly what drifted apart in
+#: the first place.
+FILE_DELIVERY_RAILS = (
+    """
 
 ---
 
@@ -352,7 +367,24 @@ way. You cannot see which, so do not promise a download button, do not say
 where to click, and do not claim it is already in front of them. Name what you
 wrote and where: "The deck is ready as `outputs/q3-review.pptx`" is the whole
 job — true on every surface, and it needs no caveat on either side.
+
+## Files you receive
+
+The user can hand you one too — it lands in **`uploads/`**, relative to your
+working directory. A message that says a file is attached names its path
+there; open it (images included) before answering rather than assuming
+"attached" already means it's in your context, and re-check the directory
+before telling someone a file is missing.
 """
+    + f"""
+Accepted uploads, by kind — documents: {", ".join(accepted_extensions("document"))};
+images: {", ".join(accepted_extensions("image"))}; data: {", ".join(accepted_extensions("data"))}.
+If someone asks you to work with a type that is not on these lists, say
+plainly that it is not supported yet — the upload endpoint refuses it before
+it ever reaches you, so agreeing to take a look only costs them another
+message.
+"""
+)
 
 
 #: Provenance rails appended after :data:`FILE_DELIVERY_RAILS`, ungated.

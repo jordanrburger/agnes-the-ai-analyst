@@ -463,8 +463,9 @@ keeps renewing, so settle these with them before `DOMAIN` changes:
   waiting — but not in a loop: Let's Encrypt allows 5 failed validations per
   hostname per account per hour.
 - **A dedicated hostname, not the apex**, if hosted data apps might ever be
-  enabled. `data_apps.subdomain_base` is `apps.<DOMAIN>`, and the session
-  cookie is scoped to that base's parent — `Domain=.<DOMAIN>`. On
+  served from their own subdomains. `data_apps.subdomain_base` is empty by
+  default; when it is set, the recommended value is `apps.<DOMAIN>`, and the
+  session cookie is scoped to that base's parent — `Domain=.<DOMAIN>`. On
   `agnes.example.com` that covers the instance and its apps; on `example.com`
   it is every host anyone ever creates under the domain. Moving off the apex
   later is another full domain migration.
@@ -533,18 +534,32 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   string, and reflecting it into the HTML of a page served by the *legacy*
   origin — one browsers still hold cookies for — would be a markup-injection
   vector.
-- **Everything else** — the CLI, MCP clients, `agnes pull` — gets a **308**
-  (permanent, method- and body-preserving; a 301 would turn a `POST` into a
-  `GET` with the body dropped, breaking `agnes push` and MCP JSON-RPC).
+- **The MCP connector surface** (`/api/mcp/http`, `/api/mcp/sse`,
+  `/api/mcp/messages/*`, the `/.well-known/oauth-*` and
+  `/.well-known/openid-configuration` discovery documents) is served here
+  directly instead of redirected. A cross-host redirect silently drops the
+  client's `Authorization` header (Fetch standard, whatwg/fetch#1544), and
+  some MCP SDKs refuse to follow a cross-origin redirect at all, so the 308
+  that works for every other API call would just break the connector. Only
+  the OAuth *browser* leg (`/api/mcp/http/authorize`) still 308s to `DOMAIN`:
+  login, the session cookie and the consent form's same-origin check all live
+  on the canonical host only, so a *new* sign-in hands the browser to `DOMAIN`
+  for login and consent and the flow completes from there. The authorization *server*
+  itself — issuer, token endpoint, every URL inside the discovery documents —
+  stays canonical on both hostnames; only the *resource* identifier follows
+  whichever hostname the client dialled.
+- **Everything else** — other API clients, the CLI, `agnes pull` — gets a
+  **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
+  into a `GET` with the body dropped, breaking `agnes push`).
 
   Be clear about what that buys, though: the `agnes` CLI does **not** follow
   redirects (`cli/client.py` builds its `httpx.Client` without
   `follow_redirects`, and the parquet download path refuses them outright), and
   even a client that did would have `Authorization` stripped on a cross-host
   hop. So for the CLI the alias converts a TLS-handshake failure into a legible
-  HTTP error — an improvement, but not transparent operation. **Repoint CLI and
-  connector configs at `DOMAIN`;** the alias buys time to notice, not a reprieve
-  from the work.
+  HTTP error — an improvement, but not transparent operation. **Repoint CLI
+  configs at `DOMAIN`;** the alias buys time to notice, not a reprieve from the
+  work.
 
 ```
 DOMAIN=agnes.new.example.com
@@ -562,11 +577,12 @@ as a single malformed address), which is why this is a separate knob.
 
 The redirect is a **308**, not a 301, so `POST`/`PUT`/`PATCH` keep their method
 and body — clients re-issue a 301 as a `GET` with the body dropped, which would
-break `agnes push` and MCP JSON-RPC, the two things this knob exists to carry
-through a cutover. What a redirect cannot fix: clients strip `Authorization`
-when following one to a different host, so API callers still have to be
-repointed at the new hostname. Treat the alias as a browser-grade safety net
-that buys you time, not a transparent API proxy.
+break `agnes push`, one of the things the "everything else" branch exists to
+carry through a cutover. What a redirect cannot fix: clients strip `Authorization`
+when following one to a different host, so those API callers still have to be
+repointed at the new hostname. Treat that branch as a browser-grade safety net
+that buys you time, not a transparent API proxy — the MCP connector surface
+above is the one exception, served directly rather than redirected.
 
 `DOMAIN_ALIAS` must differ from `DOMAIN`. Setting them equal gives Caddy two
 site blocks with the same address, which it refuses to parse — taking the
@@ -579,36 +595,70 @@ even when `CADDY_TLS` points the primary site elsewhere. On a **corporate-PKI
 deployment** (certs on disk, no public ACME reachability) put both names on
 one SAN cert instead of setting `DOMAIN_ALIAS`.
 
-Three things do **not** follow `DOMAIN` and must be changed in the same pass:
+Three things behave differently after a `DOMAIN` change and are worth checking
+in the same pass — the first two must be changed immediately, the third keeps
+working on its own but is worth tracking:
 
-- **`SERVER_URL`** (and `PUBLIC_URL` / `server.public_url` in
-  `instance.yaml`, if set) — the only source of password-reset and
-  account-setup links (`app/auth/providers/password.py` does not consult
-  `AGNES_BASE_URL`), and, unless `AGNES_BASE_URL` is set, of magic links and
-  the MCP issuer; it is also the sandbox's `AGNES_SERVER`. A stale value mails
-  reset and setup links on the legacy hostname, where the browser branch
-  above links only to the new root — the token is dropped, and on a
-  password-only instance nobody can set or reset a password. It also leaves
-  the MCP consent POST failing its same-origin check. It does **not** affect
-  OAuth redirect URIs: every provider builds those from the incoming request.
+- **The two MCP origin pins — `AGNES_BASE_URL` (takes precedence when set)
+  and `SERVER_URL`** — fix the public origin used for the MCP issuer, the
+  consent form's same-origin check, magic links and the sandbox's
+  `AGNES_SERVER`, and they are what activates the alias-aware metadata above.
+  A stale value leaves the MCP consent POST failing its same-origin check and
+  defeats the alias passthrough: the app treats the pinned origin as the
+  canonical host, so a pin still naming the *old* host keeps the MCP issuer
+  there and turns the alias-aware metadata into a no-op. `SERVER_URL` is
+  **sticky across a reboot** — the startup script preserves an existing
+  `.env` value rather than regenerating it — so after a cutover confirm every
+  pin that is set already names the *new* host; only a VM recreate is
+  guaranteed to pick up a change made elsewhere. `PUBLIC_URL` /
+  `server.public_url` in `instance.yaml` are a *separate* setting for public
+  links (Slack deep links, the `/mcp-connect` snippets, data-app URLs); update
+  them too if set, but they do not stand in for the two pins above.
+
+  `SERVER_URL` has one reader of its own: it is the **only** source of
+  password-reset and account-setup links (`app/auth/providers/password.py`
+  does not consult `AGNES_BASE_URL`). A stale value mails those links on the
+  legacy hostname, where the browser branch above links only to the new root —
+  the token is dropped, and on a password-only instance nobody can set or
+  reset a password. Neither pin affects OAuth redirect URIs: every provider
+  builds those from the incoming request.
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
-  A domain new to the consent screen must be listed and verified first — see
+  A domain new to the consent screen must be listed there first — see
   [Custom domain: when someone else holds the DNS zone](#custom-domain-when-someone-else-holds-the-dns-zone).
-- **Already-connected MCP clients** — the issuer changes, so existing
-  registrations stop validating and users reconnect once.
+- **Existing MCP connectors** configured with the *old* hostname keep working
+  through the passthrough above — nothing forces a reconnect. Repoint them at
+  `DOMAIN` anyway before the old DNS record is retired; the alias is a bridge,
+  not a permanent second name. Their tokens carry the old hostname as their
+  RFC 8707 resource, which the token check accepts only while `DOMAIN_ALIAS`
+  names it — retiring the alias makes those clients sign in once more (the
+  refresh is refused with `invalid_grant`, which is the re-authorize signal
+  every MCP client understands). One caveat: a client that already failed
+  between the cutover and the release that added this passthrough may need a
+  manual remove/re-add rather than just resuming on its next call — the MCP
+  TypeScript SDK (the engine behind Claude clients) caches discovery state
+  from its first attempt and does not re-validate `resource` against a fresh
+  fetch. The liveness signal for retiring the alias is the Caddy alias's own
+  access log (a site-scoped `log` directive, so `docker compose logs caddy |
+  grep '"host":"<old-domain>"'` isolates it): it goes quiet once every
+  connector has moved. The `resource` column of `oauth_refresh_tokens` is
+  inventory, not liveness — rows are never deleted and rotation preserves the
+  original value, so a query for non-revoked, unexpired refresh tokens naming
+  the old hostname lists the grants that *could* still come back, not the
+  ones in use.
 
 On module-provisioned VMs `domain` / `domain_alias` are per-VM fields on
 `prod_instance` / `dev_instances`, rendered only by the startup script, which is
 in `ignore_changes` — the apply alone changes nothing on a running VM. Two ways
 to get the change onto it:
 
-- **Live cutover.** Edit `DOMAIN`, `DOMAIN_ALIAS` and `SERVER_URL` in
-  `/opt/agnes/.env` and re-run `docker compose --profile tls up -d`, with the
-  Terraform change landing in the same session to keep the next recreate
-  correct. Do not skip `SERVER_URL`: the startup script keeps an existing value
-  as an operator override on every boot, so a reboot will not correct it.
+- **Live cutover.** Edit `DOMAIN`, `DOMAIN_ALIAS`, `SERVER_URL` (and
+  `AGNES_BASE_URL`, if set) in `/opt/agnes/.env`, then run
+  `cd /opt/agnes && docker compose --profile tls up -d`, with the Terraform
+  change landing in the same session to keep the next recreate correct. Do not
+  skip `SERVER_URL`: the startup script keeps an existing value as an operator
+  override on every boot, so a reboot will not correct it.
 - **Recreate** (`terraform apply -replace` on the instance). `/opt/agnes` is on
   the boot disk, so `.env` is written from scratch and `SERVER_URL` is derived
   from the new `domain` — nothing to edit by hand. The `caddy_data` volume is

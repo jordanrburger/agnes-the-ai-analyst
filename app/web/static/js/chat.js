@@ -10,6 +10,12 @@ import {
 import { initChatDashboard, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { chatErrorCopy, chatErrorTone, requestErrorCopy, requestErrorTone, SAY } from "./chat_errors.js";
+import {
+  CITATION_PANEL_KINDS,
+  closeCitationPanel,
+  openCitationPanel,
+  setCitationReturn,
+} from "./chat_citation_panel.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -1557,8 +1563,18 @@ function renderSourcesChips(bubble, verdict) {
 
   const chips = provenance.map((c) => {
     const href = _claimHref(c);
-    const chip = document.createElement(href ? "a" : "span");
+    // Three shapes, and the third one is new with the citation panel (#2258).
+    // A chip with a destination is an <a>, as it always was. A chip WITHOUT
+    // one used to be a dead label — which in practice meant every `document:`
+    // whose ref the server could not resolve to exactly one accessible file,
+    // and the reader got a chip that did nothing and no reason why. The panel
+    // can answer that now ("either nothing here is named that, or the name
+    // matches more than one file"), so it is a button: something to press,
+    // with no href to pretend it is a link to somewhere.
+    const opensPanel = CITATION_PANEL_KINDS.has(c.kind);
+    const chip = document.createElement(href ? "a" : opensPanel ? "button" : "span");
     if (href) chip.href = href;
+    if (!href && opensPanel) chip.type = "button";
     // Three states, and the middle one is the point of the whole feature:
     // verified (a tool call supports it), unverified (the answer named
     // something nothing ran touched), and neutral (nothing to check against).
@@ -1573,6 +1589,23 @@ function renderSourcesChips(bubble, verdict) {
       chip.appendChild(icon);
     }
     chip.appendChild(document.createTextNode(c.ref));
+    // Every citation opens BESIDE the answer instead of taking the reader to
+    // the page it names (#2258). Checking what counts as revenue — or what is
+    // actually in the table the figure came from — used to cost them their
+    // place in the conversation, which is the exact cost the provenance row
+    // was built to avoid.
+    //
+    // The href stays, and is not a formality: cmd-click, middle-click and
+    // "open in new tab" keep working, and if this module ever fails to load
+    // the chip is still a link to the page it always went to. Only a plain
+    // left click is taken, and only when the panel actually accepted the
+    // claim.
+    if (opensPanel) {
+      chip.addEventListener("click", (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || (e.button != null && e.button !== 0)) return;
+        if (openCitationPanel({ kind: c.kind, ref: c.ref, verified: c.verified }, chip)) e.preventDefault();
+      });
+    }
     // The category and the verdict left the chip's FACE; they must not leave
     // the chip. Both ride the accessible name, and the verdict keeps the
     // tooltip it always had.
@@ -2491,6 +2524,14 @@ async function deleteSession(chatId) {
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    // The citation panel is pinned beside ONE answer in this conversation,
+    // and the wipe below removes every answer in it. `openSession` closes it
+    // on a switch; deletion is the OTHER way an active session ends, and it
+    // used to leave the panel standing next to a new-chat empty state with
+    // every door still carrying the deleted chat's id — a Back link to a
+    // conversation that no longer exists. (Devin Review.)
+    closeCitationPanel(false);
+    setCitationReturn(null);
     _syncSessionUrl(null);
     markActiveSidebar(null);
     if (ws) { ws.close(); ws = null; }
@@ -3443,12 +3484,30 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // open as a fresh conversation re-showed the empty-state hero one tick
   // after the first message replaced it.
   const _switchingSession = currentChatId !== chatId;
+  // Which conversation a page opened from the citation panel's foot comes
+  // Back to. Set here rather than read at click time so it follows the
+  // session, including on the reconnects below that are NOT a switch.
+  setCitationReturn(chatId);
+  // An open citation panel belongs to the conversation being left. It is
+  // pinned beside ONE answer, and the reload below wipes that answer — so a
+  // definition from the previous conversation would sit next to a new one,
+  // with the chip it came from gone.
+  //
+  // Gated on `_switchingSession` for exactly the reason the flag exists:
+  // `ensureWsReady` re-enters this function for the CURRENT conversation
+  // every time the socket drops, and closing on those took the panel away
+  // mid-read on a reconnect the reader never saw.
+  if (_switchingSession) closeCitationPanel(false);
   // The retry budget belongs to a conversation, the way kai-chat's lives in
   // one chat instance's hook state: a different conversation starts fresh,
   // and a reconnect of THIS one (currentChatId already equals chatId) keeps
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
+  // The earliest point this page knows WHICH conversation a message would go
+  // to — and for a brand-new chat the only one, since the composer was focused
+  // before the session existed.
+  prewarmSession(chatId);
   markActiveSidebar(chatId);
   // The session-files drawer keeps per-conversation state — the count badge,
   // the rendered rows (whose download links carry a chat id), and the
@@ -7487,6 +7546,43 @@ function renderDataAppCredentials(directive) {
  *
  *  After whichever path runs, poll briefly for ``ws.readyState === 1``
  *  before resolving so callers can ``ws.send`` immediately. */
+/** Ask the server to build this conversation's sandbox before a message needs it.
+ *
+ *  On the engine-backed provider the wait before a first answer is mostly work
+ *  that does not depend on the question: a container start, the workspace
+ *  materialization, the agent process booting and connecting its MCP servers.
+ *  Doing it while the user reads or types is the whole feature.
+ *
+ *  Called from the two honest signals a message is coming: a conversation
+ *  becoming the current one (``openSession``, which covers a brand-new chat —
+ *  the composer is already focused at page load, long before a session id
+ *  exists, so focus alone would never fire for one), and the composer taking
+ *  focus afterwards.
+ *
+ *  Unawaited, and never surfaced: a conversation that is not pre-warmed is
+ *  exactly today's behaviour.
+ *
+ *  The dedupe is the server's — one pre-warm per session per cooldown. The
+ *  browser-side guard below only suppresses the burst a single gesture can
+ *  produce (a reconnect re-enters ``openSession``, and clicking in and out of
+ *  the box fires focus repeatedly). It is deliberately SHORTER than the
+ *  server's cooldown, so it can never be the thing that stops a conversation
+ *  re-warming after the engine has parked its sandbox. */
+const _PREWARM_MIN_GAP_MS = 20000;
+const _prewarmLastAskedAt = new Map();
+function prewarmSession(chatId) {
+  if (!chatId) return;
+  const now = Date.now();
+  const last = _prewarmLastAskedAt.get(chatId);
+  if (last !== undefined && now - last < _PREWARM_MIN_GAP_MS) return;
+  _prewarmLastAskedAt.set(chatId, now);
+  api(`/api/chat/sessions/${chatId}/prepare`, { method: "POST" }).catch(() => {
+    // A request lost to a momentary disconnect must not hold the next attempt
+    // off for the rest of the gap.
+    if (_prewarmLastAskedAt.get(chatId) === now) _prewarmLastAskedAt.delete(chatId);
+  });
+}
+
 async function ensureWsReady() {
   if (ws && ws.readyState === 1) return;
   if (currentChatId) {
@@ -7847,6 +7943,8 @@ $("chat-form").onsubmit = async (e) => {
 // retains its native newline behavior for Shift+Enter so multi-line
 // prompts stay possible. When the slash menu (see below) is open, arrow
 // keys / Enter / Tab / Escape are claimed by it first.
+$("chat-input").addEventListener("focus", () => prewarmSession(currentChatId));
+
 $("chat-input").addEventListener("keydown", (e) => {
   if (_slashMenu.open) {
     if (e.key === "ArrowDown") {
@@ -8412,7 +8510,7 @@ function renderCoPresence(host, participants) {
 }
 
 // ---------------------------------------------------------------------------
-// §5b Composer attachments — paste a screenshot straight into the chat
+// §5b Composer attachments — paste or drop a file straight into the chat
 // ---------------------------------------------------------------------------
 // The "+" menu (§6 below) is the deliberate, form-filling path: open a dialog,
 // pick a file, press Upload. That is the wrong shape for the commonest thing
@@ -8426,6 +8524,11 @@ function renderCoPresence(host, participants) {
 // clipboard, uploads it to the same POST /api/chat/uploads the dialogs use,
 // and parks a chip above the composer. On send, each ready chip appends one
 // line naming the file's path so the agent can open it — see composeText().
+//
+// Dragging a file onto the conversation ends in the same place (see "drag and
+// drop" below): same upload, same chip, same line. It is not merely the same
+// gesture with a mouse — a file drop has a destructive DEFAULT, so the page
+// has to claim it or the browser navigates away from the conversation.
 //
 // Where the bytes go, and why the agent can read them: the endpoint writes
 // into the user's workspace ``uploads/`` directory, which WorkdirManager
@@ -8642,7 +8745,11 @@ const ChatAttachments = (() => {
       } else {
         let msg = "Upload failed.";
         if (res.status === 413) msg = "Too large — max 20 MB per attachment.";
-        else if (res.status === 415) msg = "That file type can't be attached to a chat.";
+        // 415 used to be a fixed "that file type can't be attached" with no
+        // reason and no accepted list — indistinguishable from every other
+        // refusal. The server's own detail already names the rejected
+        // content type and lists what IS accepted (#2492); requestErrorCopy
+        // surfaces it verbatim when it reads as prose.
         else msg = await requestErrorCopy(res, msg);
         item.status = "error";
         item.error = msg;
@@ -8766,14 +8873,7 @@ const ChatAttachments = (() => {
     // Refused rather than half-done: the upload itself would succeed (it goes
     // to the paster's own workspace), and then the message would point the
     // agent at a path its ephemeral sandbox cannot open. Say so instead.
-    if (_coDrive) {
-      showToast(
-        "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace.",
-        "error",
-        { durationMs: 6000 },
-      );
-      return;
-    }
+    if (_refusedForCoDrive()) return;
     // A clipboard can carry both (copying an image with its caption out of a
     // document). Only swallow the event when there is no text to lose —
     // otherwise the files attach AND the text still lands in the composer.
@@ -8785,7 +8885,190 @@ const ChatAttachments = (() => {
     if (added && document.activeElement !== $("chat-input")) $("chat-input")?.focus();
   }
 
+  /** True when this conversation cannot take attachments at all, having said
+   *  so. A co-session runs in an ephemeral sandbox that links no personal
+   *  workspace, so ``uploads/<name>`` names nothing the agent can open. */
+  function _refusedForCoDrive() {
+    if (!_coDrive) return false;
+    showToast(
+      "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace.",
+      "error",
+      { durationMs: 6000 },
+    );
+    return true;
+  }
+
   document.addEventListener("paste", _onPaste);
+
+  // ── drag and drop ────────────────────────────────────────────────────────
+  // The same destination as paste, for the gesture people reach for when the
+  // file is already on disk rather than on the clipboard. It needs its own
+  // wiring for one reason: a file drop has a DEFAULT, and every default is
+  // destructive here. Dropped on the page, the browser navigates to
+  // ``file:///…`` and the conversation is gone; dropped on the textarea, some
+  // browsers insert the local path as text. So the page-level handler cancels
+  // every drop that really carries files — including the ones it then declines
+  // to take, because declining must not mean leaving the conversation.
+
+  /** Does this drag carry FILES?
+   *
+   *  A dragged text selection or link is not an attachment and must keep its
+   *  default behaviour — dropping text into the composer is a real, useful
+   *  gesture. ``types`` is the only thing readable during ``dragover`` (the
+   *  items' data stays protected until the drop itself), which is why the test
+   *  is written against it.
+   *
+   *  An image dragged out of another PAGE is the ambiguous case: that transfer
+   *  announces ``Files`` alongside ``text/uri-list`` and ``text/html``, and
+   *  whether real bytes follow at drop time is the browser's call — the file
+   *  is a promise it may decline to keep. Claiming it here is deliberate: an
+   *  attached image is what the gesture means, and the agent can open a file
+   *  where it cannot open a URL. But the claim is PROVISIONAL — ``_onDrop``
+   *  cancels nothing until it holds an actual file, so a transfer that
+   *  delivers none falls back to the browser and its URL still lands in the
+   *  composer. */
+  function _dragHasFiles(dt) {
+    if (!dt) return false;
+    const types = dt.types ? Array.from(dt.types) : [];
+    if (types.length) return types.indexOf("Files") !== -1;
+    return !!(dt.items && Array.from(dt.items).some((i) => i.kind === "file"));
+  }
+
+  /** Should this drop become a composer attachment?
+   *
+   *  The same answer as ``_pasteTargetsComposer`` minus the text-field clause:
+   *  a file dropped on the composer textarea is still a file, and there is no
+   *  other field on /chat a file means anything to. What is excluded is the
+   *  upload dialogs, which are a deliberate flow with their own drop zone. */
+  function _dropTargetsComposer(target) {
+    if (document.querySelector(".cloud-chat-upload-overlay:not([hidden])")) return false;
+    const el = target && target.nodeType === 3 ? target.parentElement : target;
+    if (el && el.closest && el.closest(".cloud-chat-upload-overlay")) return false;
+    return true;
+  }
+
+  /** Is the BROWSER's own drop default the harmless one on this target?
+   *
+   *  For a transfer with no file that is the whole question, and the answer
+   *  depends entirely on where the drop landed. Over a text field the default
+   *  inserts the URL at the caret — useful, and better than anything this
+   *  handler could do by hand. Over everything else (the transcript, the page
+   *  background) the default NAVIGATES the tab to that URL, replacing the
+   *  conversation: the exact destruction this wiring exists to prevent. */
+  function _dropDefaultIsSafe(target) {
+    const el = target && target.nodeType === 3 ? target.parentElement : target;
+    if (!el || !el.tagName) return false;
+    if (el.isContentEditable) return true;
+    const tag = el.tagName.toLowerCase();
+    return tag === "input" || tag === "textarea";
+  }
+
+  /** The URL a file-less transfer carries, if any.
+   *
+   *  ``text/uri-list`` is a LIST, and RFC 2483 lets its lines be "#" comments —
+   *  taking the raw string would put a comment in the composer. ``text/plain``
+   *  is the fallback the same drag usually carries. */
+  function urlFromTransfer(dt) {
+    if (!dt || !dt.getData) return "";
+    const list = String(dt.getData("text/uri-list") || "");
+    for (const line of list.split(/\r?\n/)) {
+      const t = line.trim();
+      if (t && t.charAt(0) !== "#") return t;
+    }
+    return String(dt.getData("text/plain") || "").trim();
+  }
+
+  /** Put text at the end of the composer, as the textarea's own drop default
+   *  would have done had the drop landed on it.
+   *
+   *  The ``input`` event is dispatched, not skipped: assigning ``value`` fires
+   *  nothing, and the composer's own input listener is what ends prompt-history
+   *  browsing, resizes the box and re-reads the slash menu. Without it a URL
+   *  dropped while "/" was open leaves the menu on screen over text that is no
+   *  longer a command, and the next ArrowUp overwrites the dropped URL with a
+   *  history entry. */
+  function _appendToComposer(text) {
+    const ta = $("chat-input");
+    if (!ta || !text) return;
+    const before = String(ta.value || "");
+    ta.value = before && !/\s$/.test(before) ? before + " " + text : before + text;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    ta.focus();
+    if (ta.setSelectionRange) ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+
+  /** dragenter/dragleave fire once per element crossed, so a drag moving over
+   *  the composer's own children would flicker the highlight off and on. Count
+   *  the crossings and only drop the highlight when the count returns to 0. */
+  let _dragDepth = 0;
+
+  function _setDragging(on) {
+    $("chat-form")?.classList.toggle("is-dragover", !!on);
+  }
+
+  function _onDrop(e) {
+    const dt = e.dataTransfer;
+    if (!_dragHasFiles(dt)) return;
+    _dragDepth = 0;
+    _setDragging(false);
+    const files = filesFromTransfer(dt);
+    // A transfer can ANNOUNCE "Files" during dragover and produce none at
+    // drop — an image dragged out of another page, where the file is a
+    // promise the browser may decline to keep. There is nothing to attach,
+    // so what is left is the URL it carries, and who should place it:
+    //   • over a text field, the browser (its default inserts at the caret);
+    //   • anywhere else, this handler — because there the browser's default
+    //     is to NAVIGATE to the URL and take the conversation with it.
+    if (!files.length) {
+      // The dialog's question comes FIRST. While an upload overlay is open it
+      // owns every drop inside it, and its own fields are text inputs — so
+      // asking "is the default safe here" first would hand the browser a drop
+      // it answers by typing a URL into the dialog's table-name box.
+      if (!_dropTargetsComposer(e.target)) {
+        e.preventDefault();
+        return;
+      }
+      if (_dropDefaultIsSafe(e.target)) return;
+      e.preventDefault();
+      _appendToComposer(urlFromTransfer(dt));
+      return;
+    }
+    // From here the drop IS files, so its default is the destructive one.
+    // Cancelled even when the composer will not take it — a drop meant for
+    // the upload dialog's own zone must not navigate away from the page.
+    e.preventDefault();
+    if (!_dropTargetsComposer(e.target)) return;
+    if (_refusedForCoDrive()) return;
+    const now = new Date();
+    let added = 0;
+    for (const f of files) if (add(f, now)) added += 1;
+    if (added && document.activeElement !== $("chat-input")) $("chat-input")?.focus();
+  }
+
+  document.addEventListener("dragenter", (e) => {
+    if (!_dragHasFiles(e.dataTransfer)) return;
+    _dragDepth += 1;
+    if (_dropTargetsComposer(e.target)) _setDragging(true);
+  });
+  document.addEventListener("dragover", (e) => {
+    if (!_dragHasFiles(e.dataTransfer)) return;
+    // Without this the "drop" event never fires at all — the drag is refused
+    // and the browser keeps its own default.
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  });
+  document.addEventListener("dragleave", (e) => {
+    if (!_dragHasFiles(e.dataTransfer)) return;
+    _dragDepth = Math.max(0, _dragDepth - 1);
+    if (!_dragDepth) _setDragging(false);
+  });
+  document.addEventListener("drop", _onDrop);
+  // A drag abandoned outside the window (Esc, or released over another app)
+  // ends with dragend and no drop; the highlight has to go with it.
+  document.addEventListener("dragend", () => {
+    _dragDepth = 0;
+    _setDragging(false);
+  });
 
   /** Told by the ``session_participants`` frame whether this conversation is
    *  co-driven. Co-sessions run in an ephemeral sandbox that deliberately
@@ -8823,7 +9106,10 @@ const ChatAttachments = (() => {
     uploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
     // under node against the shipped source).
-    _pure: { safeUploadName, kindFor, composeText, filesFromTransfer, stampFor },
+    _pure: {
+    safeUploadName, kindFor, composeText, filesFromTransfer, stampFor,
+    dragHasFiles: _dragHasFiles, urlFromTransfer,
+  },
   };
 })();
 
@@ -9435,9 +9721,11 @@ const ChatAttachments = (() => {
           let msg = "Upload failed.";
           if (res.status === 413) {
             msg = "File too large — max 20 MB per chat upload.";
-          } else if (res.status === 415) {
-            msg = "File type not allowed. Accepted: images (PNG, JPEG, WebP, SVG, GIF), PDF, plain text, Markdown.";
           } else {
+            // 415 used to be a fixed list here that had already gone stale
+            // (it never mentioned Word, and would have needed a manual edit
+            // for every future addition like pptx/rtf — #2492). The server's
+            // detail names the rejected type and the real accepted list.
             msg = await requestErrorCopy(res.clone(), msg);
           }
           showDialogError(mediaErrorEl, msg, await _responseTone(res));
@@ -9767,8 +10055,18 @@ const ChatAttachments = (() => {
     drawer.hidden = false;
     document.body.classList.add("chat-files-open");
     if (filesBtn) filesBtn.setAttribute("aria-expanded", "true");
+    // One right-hand slot, two tenants. This drawer and the definition panel
+    // are both fixed to the same edge and both push the thread at desktop
+    // width, so two open at once is two panels in one place. Each announces
+    // itself; each closes on hearing the other. Neither imports the other —
+    // the handshake is the whole contract.
+    document.dispatchEvent(new CustomEvent("chat:side-panel-open", { detail: "files" }));
     loadSessionFiles();
   }
+
+  document.addEventListener("chat:side-panel-open", (e) => {
+    if (e.detail !== "files" && drawerOpen()) closeFilesDrawer();
+  });
 
   function closeFilesDrawer() {
     if (!drawer) return;

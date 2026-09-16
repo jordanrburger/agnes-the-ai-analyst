@@ -1600,6 +1600,17 @@ def _run_conversation_export(payload: dict) -> dict:
     return run_conversation_export(payload)
 
 
+def _run_session_facets(payload: dict) -> dict:
+    """``session-facets`` — extract conversation facets for the chat corpus
+    (design 2026-09-14). All logic lives in
+    ``app.worker.kinds_session_facets.run_session_facets``; this shim keeps
+    the import lazy so a worker on an instance without the feature never
+    pays for it."""
+    from app.worker.kinds_session_facets import run_session_facets
+
+    return run_session_facets(payload)
+
+
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
 #: the handler runs — see :func:`_payload_for_handler`. A plain set, not a
 #: per-kind flag on ``JobKind``: ``corpus-extraction`` and
@@ -1975,6 +1986,19 @@ def register_all_kinds() -> None:
             # Heartbeat-protected, same default as the other LIGHT kinds —
             # bounded by the destination endpoint's own responsiveness plus
             # a fixed number of retries, not multi-minute by design.
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            # design 2026-09-14: chat-corpus facet extraction. Registered
+            # UNCONDITIONALLY, same no-op posture as conversation-export above
+            # — the handler returns a skipped result when the feature is off,
+            # when the chat corpus is excluded, or on a DuckDB-backed instance.
+            name="session-facets",
+            handler=_run_session_facets,
+            lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
         )

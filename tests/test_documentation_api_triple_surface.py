@@ -586,9 +586,13 @@ _AGENT_TOKENS_REASON = (
 _AGENT_JOBS_REASON = (
     "agent-runtime background-job poll (agent-api V1a) — reachable via "
     "`agnes agent ask`'s own polling loop after a 202 degrade, not a "
-    "standalone CLI subcommand. No MCP analogue by design: `agent_ask` is "
-    "deliberately sync-only (see its docstring) and never polls jobs itself — "
-    "a tool call blocking on a poll loop is a poor fit for a chat turn."
+    "standalone CLI subcommand. `agent_ask` itself stays deliberately "
+    "sync-only and never polls jobs in a loop (a tool call blocking on a "
+    "poll loop is a poor fit for a chat turn) — but a single, non-blocking "
+    "status/result read of a job the caller owns IS an MCP tool "
+    "(`agent_job_get`, the non-admin counterpart to `admin_job_get`), so "
+    "this stays _EXEMPT rather than _COHORT only for the missing standalone "
+    "CLI verb, not for a missing MCP surface."
 )
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
@@ -871,6 +875,51 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    # Session-facet analysis (design 2026-09-14). All five routes exist to
+    # render and drive ONE admin page (/admin/session-analysis) and nothing
+    # else: two aggregate reads whose only consumer is that page's own fetch,
+    # a cost estimate that spends nothing and mutates nothing, and the
+    # management strip's own status read plus its "run a batch now" button.
+    # There is no
+    # scriptable analyst task here — an analyst cannot see other people's
+    # conversation facets at all — so no CLI verb; and an agent must not be
+    # able to read across every user's conversations, so no MCP tool. The
+    # underlying facts an agent legitimately needs are already reachable per
+    # conversation through the chat surfaces it owns.
+    "/api/admin/session-analysis/summary": (
+        "admin-console read behind /admin/session-analysis: cross-user "
+        "conversation-facet aggregates that back one page's charts. Not a "
+        "scriptable analyst task (an analyst has no access to other users' "
+        "conversations), and an agent must not hold a lever that reads every "
+        "user's conversation facets, so neither CLI nor MCP"
+    ),
+    "/api/admin/session-analysis/facets": (
+        "admin-console read behind /admin/session-analysis: the drill-through "
+        "row list under the same aggregates, same reasoning as "
+        "/api/admin/session-analysis/summary above"
+    ),
+    "/api/admin/session-analysis/backfill/estimate": (
+        "admin-console cost projection behind /admin/session-analysis: "
+        "reports what a facet backfill would cost and spends nothing. A "
+        "one-off budgeting click taken while deciding whether to enable the "
+        "feature, not a scriptable task, and it exposes no conversation "
+        "content for an agent to want"
+    ),
+    "/api/admin/session-analysis/status": (
+        "admin-console read behind /admin/session-analysis: the management "
+        "strip's own state (enabled, resolved model, corpora, cadence, row "
+        "count) so the page can say what it is about to do. It reports config "
+        "the operator just set on that same page; there is nothing to script "
+        "and no conversation content in it"
+    ),
+    "/api/admin/session-analysis/run": (
+        "admin-console operator action behind /admin/session-analysis: "
+        "\"process a batch now\" so an operator who just enabled the feature "
+        "sees rows without restarting a service. The scheduled path is the "
+        "real runner -- this is the impatience button beside the toggle, not "
+        "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
+        "must not hold that lever"
+    ),
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "
         "ANOTHER person's agent when offboarding them (the owner's own delete is "
@@ -932,6 +981,25 @@ _EXEMPT: dict[str, str] = {
         "app.resource_types._corpus_file_blocks). Granting per-file access "
         "is an admin-console action; there is no analyst/agent workflow "
         "that browses individual file grant candidates by name"
+    ),
+    "/api/chat/citation": (
+        "one browser-shaped read behind the chat's citation panel (#2258) — "
+        "'what should the panel beside this answer show for this chip'. It "
+        "composes an eyebrow, a title, facts, code blocks, a column list and "
+        "one door out of FOUR different registries, chosen by the chip's kind, "
+        "because those four answer to four different access rules and none of "
+        "them is a rule a browser should hold a copy of. Every FACT it returns "
+        "is already reachable on both other surfaces, by a better route than "
+        "this one: `agnes catalog` / `catalog_tables` and `agnes schema` for a "
+        "table, the metric lookup for a metric, `agnes glossary show|search` "
+        "and the glossary tools for a term, `agnes collections cat` / "
+        "`collection_file_read` for a document's text. What this adds is the "
+        "COMPOSITION and the panel's own vocabulary, which is layout — an "
+        "analyst at a terminal wants the thing, not a description of a panel, "
+        "and an agent that called this would be asking for a UI payload it "
+        "cannot render. Same reasoning as /api/admin/groups/member-search "
+        "above: the durable form of every question here is already served "
+        "elsewhere; this is the shape one page needs"
     ),
     "/api/knowledge/digests": (
         "enumerating maintained digests for a WEB surface (TCRD-250). Both "
@@ -1046,6 +1114,18 @@ _EXEMPT: dict[str, str] = {
     # It used to be in both places — an inline prose entry here and the
     # constant there — and a dict keeps the LAST value, so this one was dead
     # text that read like the live justification.
+    "/api/me/setup-code": (
+        "browser-session mint behind the /home universal setup prompt — a signed-in "
+        "person's page asks for a single-use code that the CLI then consumes via "
+        "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
+        "already, so minting a code from there is meaningless"
+    ),
+    "/api/me/onboarding-status": (
+        "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
+        "page and printed by `agnes onboarded status` (the CLI surface). An MCP "
+        "agent runs inside an installed workspace, so it is past onboarding by "
+        "construction — a tool for it would answer a question it cannot ask"
+    ),
     "/api/admin/users/{user_id}/library-preview": (
         "feeds the Simulate lens's Library-shaped preview on /admin/access — "
         "a projection of another person's /library page, meaningful only "
@@ -1963,6 +2043,18 @@ _EXEMPT: dict[str, str] = {
     # mirror them onto — `agnes chat <slug>` streams a session, it does not
     # render the panel — and the auto-title already writes the same column
     # server-side. Self-scoped to the caller's own session (404, never 403).
+    # A pure performance hint from the browser, fired when the message box
+    # takes focus so the engine can build the sandbox while the user types. It
+    # returns nothing to read and changes no state a caller could observe —
+    # the same turn happens either way, just sooner. There is nothing for an
+    # analyst to invoke: `agnes chat <slug>` sends a message, which already
+    # builds the sandbox, and a pre-warm an MCP client could call would warm a
+    # conversation it is not about to have.
+    "/api/chat/sessions/{chat_id}/prepare": (
+        "web composer performance hint — asks the engine to build this "
+        "conversation's sandbox while the user types; no analyst CLI/MCP "
+        "analogue, and nothing observable to mirror"
+    ),
     "/api/chat/sessions/{chat_id}/pin": (
         "web chat history-panel affordance — hoists one of the caller's own "
         "conversations into the Pinned group in the rendered list; no analyst "
