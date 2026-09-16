@@ -601,6 +601,14 @@
    labelled a block that was already fully labelled. No "Type" row either: the
    header badge already says Collection / File. #}
 {% set _rows = [{'key': 'Files', 'val': (_n|string) if _n else 'None yet'}] %}
+{# Where the files COME FROM, for a collection a connector mirrors — the
+   system a person names ("it's in SharePoint") next to the folder there.
+   Same descriptor the API and the agent read (`source` on /api/collections);
+   absent for a hand-uploaded collection, whose origin the Files row already
+   implies. #}
+{% if collection_source %}
+  {% set _ = _rows.append({'key': 'Source', 'val': collection_source.label}) %}
+{% endif %}
 {% if _n %}
   {# "Searchable" is the number that decides whether this collection is usable
      yet — green only when every file made it through indexing. #}

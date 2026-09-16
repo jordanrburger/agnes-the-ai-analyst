@@ -2951,6 +2951,13 @@ async def library_page(
             _file_counts = cf_repo.count_by_corpus()
         except Exception as e:
             logger.warning("/library: file counts failed: %s", e)
+    # Which connected system each collection MIRRORS (SharePoint …) — one
+    # connections read for the page, shown on the folder row so a reader can
+    # tell a SharePoint mirror from an upload at a glance
+    # (`src/collection_sources.py`, TEAG-21). Fails empty on its own.
+    from src.collection_sources import collection_sources
+
+    _col_sources = collection_sources()
     # What each collection is ABOUT — the values its entity facets slice on.
     # Two bounded batch calls beside the counts above (round 3 of the
     # 2026-09-03 incident: the exact per-caller `facet_values_for_collections`
@@ -3029,6 +3036,9 @@ async def library_page(
                     "fact_count": fact_count,
                 }
             )
+            _src = _col_sources.get(col["id"])
+            if _src:
+                c["meta_text"] = f"{c['meta_text']} · {_src['label']}" if c.get("meta_text") else _src["label"]
             if admin_only:
                 # A user in this same Library would not see this card at
                 # all — say so on the card itself, not just in an audit log
@@ -6010,7 +6020,9 @@ async def library_file_detail(
     # says who manages it instead of offering a control that cannot stick.
     from app.api.collections import source_managing_connection
 
-    managing = source_managing_connection(col["id"])
+    # A GET page: choose controls, never refuse the page — the API keeps
+    # the fail-closed default for the write itself.
+    managing = source_managing_connection(col["id"], fail_soft=True)
     managing_name = (managing.get("name") or managing.get("id")) if managing else None
     ctx = _build_context(
         request,
@@ -6481,8 +6493,11 @@ def library_detail(
     # collection_source_managed on POST .../files) — tell the reader up
     # front instead of rendering a drop zone that can only fail.
     from app.api.collections import source_managing_connection
+    from src.collection_sources import collection_source
 
-    managing = source_managing_connection(col["id"])
+    # A GET page: choose controls, never refuse the page — the API keeps
+    # the fail-closed default for the write itself.
+    managing = source_managing_connection(col["id"], fail_soft=True)
 
     # SharePoint permissions captured as METADATA (TCRD-296 gap #79) — "in
     # SharePoint, this folder is visible to: <names>", admin-only (Agnes's
@@ -6559,6 +6574,13 @@ def library_detail(
         can_manage=is_admin or owner_id == user["id"],
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
+        # The same descriptor the API and the agent see (`source` on
+        # /api/collections) — built from EVERY connection feeding this
+        # collection, not just the managing one `managing` names: a site
+        # split's siblings share one collection, and a page built from the
+        # first sibling alone would drop the others' folders and disagree
+        # with the API and the Library index (Devin Review on #2577).
+        collection_source=collection_source(col["id"]) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
     return templates.TemplateResponse(request, "library_detail.html", ctx)
