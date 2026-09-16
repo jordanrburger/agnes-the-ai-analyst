@@ -51,8 +51,10 @@ The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
 (and on manual dispatch), computes the next version from `pyproject.toml`,
 folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
 `server.json`, deletes the shipped fragments, and opens a PR
-labeled `release-cut` with auto-merge already armed. A human reviews and
-approves it; the queue does the merging. It cuts one at a time, but an open cut older
+labeled `release-cut` with auto-merge already armed. `release-cut-approve.yml`
+approves it once its content verifies, and the queue merges it; a human
+touches it only when that workflow is not configured (no
+`DEVIN_BRIDGE_TOKEN`). It cuts one at a time, but an open cut older
 than three days is closed by the next run and re-cut on current `main`: a
 bot-authored PR can never clear `main`'s approval rule on its own, and one
 unnoticed cut used to freeze every following one (#2330).
