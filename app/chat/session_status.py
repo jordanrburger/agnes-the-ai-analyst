@@ -1,0 +1,179 @@
+"""Per-user chat session status — derivation, pub/sub fan-out, KV snapshot.
+
+The browser holds ONE chat WebSocket, to the conversation it has open
+(``/api/chat/sessions/{id}/stream``), and closes it the moment the user
+switches rows. A session left behind keeps running server-side, and an
+approval or question card raised on it stays pending for the gate's whole
+timeout — actionable, but until now nothing told the browser about it.
+
+This module is the small, side-effect-light core of the per-USER status
+channel that closes that gap:
+
+- :func:`derive_state` turns a :class:`~app.chat.manager.LiveSession` into
+  one of four coarse states. Pure, no I/O — it reads three attributes.
+- :func:`build_status` wraps that into the wire payload every consumer
+  (the WS frame, the KV snapshot, the sessions list) shares.
+- :func:`publish_session_status` fans it out on the coordination pub/sub
+  channel AND writes the latest payload to a TTL'd KV key, so a browser
+  that was not connected when the change happened still paints the right
+  icon on its first render.
+- :func:`read_session_status` reads that snapshot back.
+
+Nothing here touches the database or HTTP — the manager owns the session
+state, `app/api/chat.py` owns the transport, and this module is the one
+place that knows what a status IS.
+
+Fail-soft, deliberately: every coordination call is wrapped and logged
+rather than raised. A lost status frame degrades a decorative rail icon;
+it must never break the turn that produced it (same posture and the same
+shape as :func:`app.notifications.publish_notification`).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import UTC, datetime
+from typing import Any
+
+from app.coordination.base import CoordinationUnavailable
+from app.coordination.factory import coordination
+
+logger = logging.getLogger(__name__)
+
+#: Pub/sub channel prefix AND KV key prefix. The channel is keyed by the
+#: session OWNER's email (one channel per user, so an idle user generates
+#: no fan-out anywhere), the KV key by chat id (one snapshot per session).
+STATUS_CHANNEL_PREFIX = "chat-status:"
+STATUS_KV_PREFIX = "chat-status:"
+
+#: How long a snapshot outlives its last change. Long enough that a row the
+#: user has not touched in a week still paints correctly on first load;
+#: short enough that the coordination store does not accumulate forever.
+STATUS_KV_TTL_S = 7 * 24 * 3600
+
+#: The envelope type the WS forwards verbatim to the browser.
+STATUS_FRAME_TYPE = "session_status"
+
+
+def status_channel(user_email: str) -> str:
+    """Return the coordination pub/sub channel for ``user_email``."""
+    return f"{STATUS_CHANNEL_PREFIX}{user_email}"
+
+
+def derive_state(live: Any) -> str:
+    """Return the coarse state of ``live``: what is this conversation doing?
+
+    Priority is deliberate and ordered by what the user must DO about it:
+    a pending approval blocks a tool and outranks everything; a pending
+    question blocks the answer; a turn merely in flight needs nothing from
+    anyone; otherwise the session is idle.
+
+    Reads three attributes (``pending_approvals``, ``pending_questions``,
+    ``turn_in_flight``) and nothing else, so any object with them — a real
+    ``LiveSession`` or a test double — derives identically.
+    """
+    if live.pending_approvals:
+        return "awaiting_approval"
+    if live.pending_questions:
+        return "awaiting_answer"
+    if live.turn_in_flight:
+        return "running"
+    return "idle"
+
+
+def build_status(live: Any, *, outcome: str | None, state: str | None = None) -> dict:
+    """Build the wire payload for ``live``'s current state.
+
+    ``outcome`` names what ended the last turn (``completed`` | ``error`` |
+    ``cancelled`` | ``budget``) and is only meaningful at rest: a session
+    that is running, or waiting on the user, has no ended turn to report,
+    so the field is forced to ``None`` for every non-idle state rather
+    than left to each caller to remember.
+
+    ``state`` overrides the derivation for the one case it cannot express:
+    a runner that died with a turn in flight or a card still pending. The
+    flags that would derive ``running``/``awaiting_approval`` there stay
+    set on purpose (the manager's interrupted-answer save keys on them),
+    so the caller says outright that this session is at rest.
+    """
+    if state is None:
+        state = derive_state(live)
+    return {
+        "chat_id": live.chat_id,
+        "state": state,
+        "outcome": outcome if state == "idle" else None,
+        "turn_id": live.turn_id,
+        "at": datetime.now(UTC).isoformat(),
+    }
+
+
+def publish_session_status(user_email: str, payload: dict) -> bool:
+    """Fan ``payload`` out to ``user_email``'s status channel + KV snapshot.
+
+    Two writes, one meaning: the pub/sub message reaches whatever browsers
+    the user has open RIGHT NOW (across replicas, under the redis
+    backend), the KV key answers the same question for a browser that
+    connects later. The subscriber side sends the message on verbatim, so
+    the envelope type is stamped here, once; the snapshot deliberately
+    stores the payload WITHOUT it (the sessions list embeds it as data,
+    not as a frame).
+
+    Both calls are wrapped: a coordination outage costs a rail icon, never
+    the turn that produced the change. Returns ``True`` only when BOTH writes
+    landed — the caller's change detection must not treat a dropped update as
+    delivered, or the next frame carrying the same ``(state, outcome)`` (a
+    ``done`` right behind an ``assistant_message``) would be suppressed and
+    the stale snapshot would stand for its whole TTL (review finding on #2564).
+
+    The snapshot is written FIRST. A pub/sub delivery cannot be taken back, so
+    if it went out and only the snapshot then failed, a retry would hand every
+    connected browser the same transition twice. With the snapshot ahead of
+    the fan-out the only partial outcome is "stored but not delivered", which
+    a retry completes without a duplicate; the caller also retries the SAME
+    payload (same ``at``), so even a re-delivered frame is byte-identical and
+    a client that dedups on ``(state, at)`` is unmoved.
+    """
+    chat_id = payload.get("chat_id")
+    if chat_id:
+        try:
+            coordination().kv_set(f"{STATUS_KV_PREFIX}{chat_id}", json.dumps(payload), ttl_s=STATUS_KV_TTL_S)
+        except CoordinationUnavailable:
+            logger.warning(
+                "session status snapshot not stored for %s: coordination backend unavailable",
+                chat_id,
+            )
+            return False
+    message = json.dumps({"type": STATUS_FRAME_TYPE, **payload})
+    try:
+        coordination().publish(status_channel(user_email), message)
+    except CoordinationUnavailable:
+        logger.warning(
+            "session status dropped for %s: coordination backend unavailable",
+            user_email,
+        )
+        return False
+    return True
+
+
+def read_session_status(chat_id: str) -> dict | None:
+    """Return the last published status for ``chat_id``, or ``None``.
+
+    ``None`` covers every "we cannot say": never published, expired past
+    the TTL, unreadable (a truncated or non-dict value), or a coordination
+    backend that is down right now. The caller renders no indicator in all
+    four cases, which is the correct answer for each of them.
+    """
+    try:
+        raw = coordination().kv_get(f"{STATUS_KV_PREFIX}{chat_id}")
+    except CoordinationUnavailable:
+        logger.warning("session status snapshot unreadable for %s: coordination backend unavailable", chat_id)
+        return None
+    if raw is None:
+        return None
+    try:
+        payload = json.loads(raw)
+    except (ValueError, TypeError):
+        logger.warning("session status snapshot for %s is not valid JSON", chat_id)
+        return None
+    return payload if isinstance(payload, dict) else None

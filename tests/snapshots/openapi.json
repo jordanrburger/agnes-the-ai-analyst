@@ -45313,6 +45313,60 @@
         ]
       }
     },
+    "/api/chat/status/ticket": {
+      "post": {
+        "description": "Mint a WS ticket for the caller's PER-USER session status stream.\n\nSeparate from the per-session ticket above because the socket it opens\nis a different thing: the chat stream carries ONE conversation's frames\nand dies when the user switches rows, while this one carries a state\nchange for ANY of the caller's conversations and stays open for the\nlife of the page. Same one-shot, TTL'd, coordination-backed ticket\nmechanism, under its own key prefix so a ticket for one can never open\nthe other.",
+        "operationId": "issue_status_ticket_api_chat_status_ticket_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Issue Status Ticket",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/uploads": {
       "post": {
         "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.",

@@ -29,6 +29,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
+from app.chat.session_status import build_status, derive_state, publish_session_status
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
@@ -386,6 +387,30 @@ _TURN_FRAME_TYPES = frozenset(
     }
 )
 
+#: How a turn's outcome ratchets when several frames in one turn have an
+#: opinion (see ``ChatManager._note_turn_outcome``). A cancel is the loudest
+#: — the user asked for it and expects to see it named — then a budget stall
+#: (the turn is parked, not finished), then an error, and ``completed`` last
+#: as the "nothing notable happened" floor.
+_TURN_OUTCOME_RANK: dict[str, int] = {"completed": 0, "error": 1, "budget": 2, "cancelled": 3}
+
+#: Runner frames that can move a session between status states — the pump
+#: re-publishes after handling each of them (``ChatManager._publish_status``
+#: is a no-op when nothing actually changed).
+_STATUS_FRAME_TYPES = frozenset(
+    {
+        "approval_request",
+        "approval_resolved",
+        "question_request",
+        "question_resolved",
+        "assistant_message",
+        "done",
+        "cancelled",
+        "confirmation_required",
+        "error",
+    }
+)
+
 #: Bounded wait for a delegated agent's turn to complete
 #: (``ChatManager.handle_delegation``). Kept comfortably under the idle-turn
 #: watchdog's default ``AGNES_TURN_IDLE_SECONDS`` (300s, ``app/chat/runner.py``)
@@ -507,6 +532,25 @@ class LiveSession:
     #: The ``kind`` of this turn's error frame, if one arrived — the turn
     #: span's status. A label, never the message.
     turn_error_kind: str | None = None
+    #: The last ``(state, outcome)`` pair published on the owner's session
+    #: status channel (see ``app/chat/session_status.py``), or ``None``
+    #: before the first publish. Change detection lives here rather than in
+    #: the coordination store: ``assistant_message`` and the ``done`` that
+    #: follows it both end the turn, and a consumer must see ONE
+    #: idle/completed frame, not two.
+    last_published_status: tuple[str, str | None] | None = None
+    #: The status payload a coordination outage kept from going out, retried
+    #: verbatim (same ``at``) by the next ``_publish_status`` for the same
+    #: pair — so a frame that did reach a browser before the snapshot write
+    #: failed is re-sent byte-identical, never as a "new" transition.
+    pending_status_payload: dict | None = None
+    #: What ended the turn currently in flight (or the last one), when that
+    #: cannot be recovered from the state the turn leaves behind: a cancel
+    #: (``cancelled``) and a tool-call-budget stall (``budget``) are both
+    #: announced by a frame and then forgotten, unlike an error, which
+    #: ``turn_error_kind`` still carries at ``done``. Reset with the rest of
+    #: the per-turn bookkeeping when the next turn is delivered.
+    last_turn_outcome: str | None = None
     #: Track C7 (@delegation MVP) — depth-1 guard. 0 for an ordinary,
     #: user-driven session; set to 1 by ``ChatManager.handle_delegation``
     #: (via ``_pending_child_delegation_depth`` / ``_spawn_live``) for a
@@ -2279,6 +2323,91 @@ class ChatManager:
         live = self._live.get(chat_id)
         return bool(live is not None and live.turn_in_flight)
 
+    # ------------------------------------------------------------------
+    # Per-user session status (app/chat/session_status.py)
+    # ------------------------------------------------------------------
+
+    def _note_turn_outcome(self, live: LiveSession, outcome: str) -> None:
+        """Record what ended ``live``'s current turn, keeping the worst news.
+
+        Several frames can each have an opinion within one turn (a cancel
+        followed by the runner's own ``done``, a budget stall followed by an
+        error), and the user cares about the most disruptive one — so an
+        outcome only ever ratchets UP the ranking, never back down to
+        ``completed``. Reset to ``None`` when the next turn is delivered.
+        """
+        rank = _TURN_OUTCOME_RANK
+        current = live.last_turn_outcome
+        if current is None or rank.get(outcome, 0) > rank.get(current, 0):
+            live.last_turn_outcome = outcome
+
+    def _publish_status(self, live: LiveSession, *, outcome: str | None = None, state: str | None = None) -> None:
+        """Publish ``live``'s status to its owner's channel — if it changed.
+
+        Called from every site where ``turn_in_flight`` flips or a pending
+        approval/question dict changes. Two properties make that safe to
+        sprinkle liberally:
+
+        - **Change detection.** Only a ``(state, outcome)`` pair different
+          from the last published one goes out, so the ``assistant_message``
+          and the ``done`` right behind it — which both end the same turn —
+          produce ONE idle frame, not two, and a caller never has to reason
+          about whether some other path already published.
+        - **It cannot fail into the caller.** A status frame is decoration
+          on a rail row; the turn that produced it is not. Everything below
+          is wrapped, including the derivation, so an unexpected shape can
+          never take down a frame pump or a teardown path.
+
+        ``outcome`` is only consulted at ``idle`` (see ``build_status``) and
+        defaults to whatever the turn recorded on its way out
+        (``last_turn_outcome`` / ``turn_error_kind``). ``state`` overrides
+        the derivation and exists for exactly one situation: a runner that
+        DIED with a turn in flight or a card pending. The derivation would
+        keep reporting ``running``/``awaiting_approval`` there, and the
+        underlying flags must NOT be cleared to fix that (``_partial_save``
+        keys the interrupted-answer write on ``turn_in_flight``).
+        """
+        try:
+            resolved_state = state if state is not None else derive_state(live)
+            resolved_outcome = None
+            if resolved_state == "idle":
+                resolved_outcome = outcome if outcome is not None else live.last_turn_outcome
+            pair = (resolved_state, resolved_outcome)
+            # "Nothing changed" is only true when nothing is left undelivered: a
+            # partial failure may have stored a NEWER snapshot than the last
+            # delivered pair (snapshot idle, fan-out dropped), and the next
+            # turn's `running` then equals the last delivered pair while the
+            # snapshot still says idle — that must publish, not return.
+            if pair == live.last_published_status and live.pending_status_payload is None:
+                return
+            # Recorded only once the writes landed: a publish dropped by a
+            # coordination outage must leave the pair "unsent", so the next
+            # call with the same pair — the `done` behind an `assistant_message`
+            # — retries it instead of standing behind a stale snapshot for its
+            # whole TTL (review finding on #2564). The retry re-sends the SAME
+            # payload, `at` included: a frame that did reach a browser before the
+            # snapshot write failed arrives again byte-identical, which a client
+            # deduping on (state, at) ignores, rather than as a fresh transition
+            # that would re-light a tick the reader had already cleared. After a
+            # success the pair is suppressed as before, so nothing doubles.
+            pending = live.pending_status_payload
+            if (
+                pending is not None
+                and (pending.get("state"), pending.get("outcome")) == pair
+                and pending.get("turn_id") == live.turn_id
+            ):
+                # Same pair, same turn: the retry IS the earlier attempt.
+                payload = pending
+            else:
+                payload = build_status(live, outcome=resolved_outcome, state=resolved_state)
+            if publish_session_status(live.user_email, payload):
+                live.last_published_status = pair
+                live.pending_status_payload = None
+            else:
+                live.pending_status_payload = payload
+        except Exception:
+            logger.exception("session status publish failed for %s (non-fatal)", getattr(live, "chat_id", "?"))
+
     def turn_buffer_min_seq(self, chat_id: str) -> int | None:
         """Lowest ``seq`` currently held in ``chat_id``'s in-flight turn
         buffer (see ``LiveSession.turn_buffer`` / ``_seat_sink``), or
@@ -3474,6 +3603,15 @@ class ChatManager:
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
+            elif ftype == "confirmation_required":
+                # The turn is parked on the tool-call budget, not finished —
+                # but when it does end, "budget" is the honest label for why.
+                self._note_turn_outcome(live, "budget")
+            elif ftype == "cancelled":
+                # Ordinarily broadcast by ``cancel()`` rather than emitted by
+                # the runner; handled here too so a runner that announces its
+                # own cancellation is labelled the same way.
+                self._note_turn_outcome(live, "cancelled")
             if ftype in ("approval_request", "question_request", "confirmation_required"):
                 # `attended` is stamped BEFORE the fan-out (the frame_seq
                 # contract wants one envelope for every sink), but _broadcast
@@ -3551,6 +3689,8 @@ class ChatManager:
                 # trace and the usage row price one turn identically.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                if live.turn_in_flight:
+                    self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
                 # Auto-title backstop: the primary trigger is the first
                 # user message (``_deliver_local_user_message``); the first
@@ -3568,6 +3708,8 @@ class ChatManager:
                 # cancelled or errored turn); a no-op after one.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                if live.turn_in_flight:
+                    self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
                 # #2268: copy this turn's deliverables OUT of the sandbox
                 # while it is still there. Best-effort and off this task —
@@ -3579,6 +3721,13 @@ class ChatManager:
             elif ftype == "tool_result":
                 self._close_tool_span(live, frame)
                 self._audit_tool_call_finished(live, frame, arrived)
+            if ftype in _STATUS_FRAME_TYPES:
+                # One publish point for the whole frame taxonomy, AFTER every
+                # branch above has settled the session's state — the change
+                # detection inside makes the `assistant_message` + `done`
+                # pair (both of which end the same turn) exactly one idle
+                # frame, and makes a no-op frame free.
+                self._publish_status(live)
 
     # ------------------------------------------------------------------
     # chat.tool_call audit — one row per call, timed call → result
@@ -3976,6 +4125,10 @@ class ChatManager:
             )
             if live.crash_count >= 3:
                 live.state = SessionState.DEAD
+                # Given up on respawning: whatever turn was in flight ends
+                # here, with no ``done`` and no teardown to follow, so this
+                # is the only chance to stop the rail row pulsing.
+                self._publish_status(live, outcome="error", state="idle")
                 return
             session = self._repo.get_session(live.chat_id)
             if session is None:
@@ -4124,6 +4277,9 @@ class ChatManager:
         live.turn_tool_calls = 0
         live.turn_tool_spans = {}
         live.turn_error_kind = None
+        # A fresh turn starts with a clean slate: the previous turn's cancel
+        # or budget stall must not colour the idle status this one ends on.
+        live.last_turn_outcome = None
         # Open the span and publish the turn record BEFORE the runner can
         # see the message (#2365 review) — a completion racing the drain
         # below must find a turn to join, not an empty key.
@@ -4170,6 +4326,11 @@ class ChatManager:
         live.turn_in_flight = True
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
+        # The single funnel every delivery path shares (direct send, the
+        # role-split inbound consumer, the post-respawn redelivery) — so one
+        # call here is what tells a rail row anywhere that this conversation
+        # started working, no matter which surface sent the message.
+        self._publish_status(live)
         # Track C7: a fresh turn gets its own one-delegation budget.
         live.delegated_this_turn = False
         # Auto-title: the FIRST user message is the trigger (TCRD-290). Every
@@ -4304,6 +4465,12 @@ class ChatManager:
         # one's budget count, so there is nothing left for a client to be
         # told about.
         live.pending_confirmation = None
+        if retired or retired_questions:
+            # The cards this session was waiting on are gone, so the rail row
+            # must stop asking for input. Guarded on an actual retirement:
+            # every handle swap lands here, including a pause (handle=None)
+            # and a clean resume, and neither of those changes the status.
+            self._publish_status(live)
 
     async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> None:
         """Answer an ``approval_request`` that nobody can ever answer.
@@ -5380,6 +5547,12 @@ class ChatManager:
             tool_calls=[{"cancelled": True}],
         )
         await self._broadcast(live, {"type": "cancelled"})
+        # The turn is still in flight here — the runner has the cancel on its
+        # stdin and answers with its own ``done``. Record WHY it will end so
+        # that ``done`` publishes idle/cancelled rather than idle/completed;
+        # the publish itself is a no-op until the state actually moves.
+        self._note_turn_outcome(live, "cancelled")
+        self._publish_status(live)
 
     async def kill(self, chat_id: str, *, reason: str) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
@@ -5466,6 +5639,11 @@ class ChatManager:
         self._close_turn(live, {"type": "done"})
         live.turn_buffer.clear()
         live.turn_in_flight = False
+        # A turn that died without a ``done`` never reaches the pump's status
+        # publish, and the rail would keep a torn-down session pulsing
+        # forever. The state is forced rather than derived: the pending cards
+        # this session may still hold belong to a runner that is gone.
+        self._publish_status(live, outcome="error", state="idle")
 
     async def _kill_locked(self, chat_id: str, *, reason: str) -> None:
         # Spawn-time profile is no longer needed once the session is torn down;

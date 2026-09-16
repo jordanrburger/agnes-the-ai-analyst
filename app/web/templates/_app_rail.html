@@ -1363,6 +1363,15 @@
    section and js/rail_topbar_overflow.js. #}
 <script src="{{ static_url('js/rail_topbar_overflow.js') }}" defer></script>
 {% if can_chat %}
+{# The per-row status dot and the browser notification behind it. FIRST of the
+   three: it publishes `window.agnesSessionStatus`, and both row renderers
+   (chat.js on /chat, rail_history.js below) call into it while building a row.
+   All three are `defer`red so they run in document order, and a row is built
+   after an async sessions fetch either way — but ordering the owner ahead of
+   its consumers is the contract the other two already follow. Loaded on EVERY
+   rail page, /library and /admin included, which is what lets a conversation
+   left running in another tab reach you where you actually are. #}
+<script src="{{ static_url('js/chat_session_status.js') }}" defer></script>
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
 {# No topbar-specific history module. In the bar the conversation history is

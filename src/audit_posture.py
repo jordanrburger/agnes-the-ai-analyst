@@ -379,6 +379,7 @@ POSTURE: dict[str, str] = {
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
     "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
+    "POST /api/chat/status/ticket": "chat.status.ticket",
     "PUT /api/chat/journey": "chat.journey_update",
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
@@ -1694,6 +1695,9 @@ WS_POSTURE: dict[str, str] = {
     # wave 2 plan's self-review notes); both streams are owner/participant-scoped.
     "WS /api/chat/sessions/{chat_id}/stream": "exempt:self",
     "WS /api/chat/sessions/{session_id}/join": "exempt:self",
+    # The caller's OWN conversations' status changes (running / awaiting input /
+    # idle) — no content, no other user's data; its ticket issuance is audited.
+    "WS /api/chat/status/stream": "exempt:self",
     # -- app.api.mcp_streamable / app.api.mcp_sse --------------------------------
     # Transport-level mounts; the actual tool invocations they carry are audited
     # per-call elsewhere (`mcp.tool_call`, `mcp.passthrough_call`).
