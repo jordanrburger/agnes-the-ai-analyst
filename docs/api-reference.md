@@ -1341,6 +1341,14 @@ plus the management surface that page's strip drives. Postgres-only: on a
 DuckDB app-state instance these answer a typed `501
 requires_postgres_backend`.
 
+`audit` runs the Stage-1 quality checks — the share of verdicts the model
+was unsure of, the share that contradict the sentiment the same extraction
+produced, the share the category vocabulary could not place, and the share
+resting on the model's unaided opinion rather than user feedback or a
+recorded error. It answers whether the aggregates are worth reading, which
+is a different question from what they say. `tools` sums tool usage across
+analysed conversations.
+
 `status` reports whether the feature is on, which model actually resolved
 (a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,
 the cadence, and the current row count. `run` processes one batch now
@@ -1352,6 +1360,8 @@ conversation processed.
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
 - /api/admin/session-analysis/status
+- /api/admin/session-analysis/audit
+- /api/admin/session-analysis/tools
 - /api/admin/session-analysis/backfill/estimate
 - /api/admin/session-analysis/run
 

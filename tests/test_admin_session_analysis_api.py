@@ -83,17 +83,97 @@ def test_facets_list_passes_filters_through(seeded_app, monkeypatch):
     repo = _FakeRepo()
     monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
     monkeypatch.setattr(mod, "_repo", lambda: repo)
-    seeded_app["client"].get(
-        "/api/admin/session-analysis/facets?source=chat&category=data-analysis&succeeded=false",
+    body = seeded_app["client"].get(
+        "/api/admin/session-analysis/facets"
+        "?source=chat&category=data-analysis&succeeded=false"
+        "&sentiment=frustrated&failure_type=tool_error&flagged=true&days=7",
         headers=_auth(seeded_app["admin_token"]),
-    )
-    assert repo.last_list == {
+    ).json()
+
+    passed = dict(repo.last_list)
+    since = passed.pop("since")
+    assert passed == {
         "source": "chat",
         "category": "data-analysis",
         "succeeded": False,
+        "sentiment": "frustrated",
+        "failure_type": "tool_error",
+        "flagged": True,
         "limit": 50,
         "offset": 0,
     }
+    # `days` becomes a concrete window at the route, so every route sharing
+    # `_since` agrees on it rather than each computing its own.
+    assert since is not None
+
+    # `total` rides along with the page. Without it the drill-through cannot
+    # tell a full last page from a truncated one, so it cannot page at all.
+    assert body["total"] == 7
+    assert body["limit"] == 50 and body["offset"] == 0
+
+
+def test_facets_defaults_leave_every_filter_unset(seeded_app, monkeypatch):
+    """A bare call must not silently apply a window or the flagged filter.
+
+    The drill-through's default view is "everything analysed"; a default
+    `days` here would make the list disagree with the row count the operator
+    just clicked on the overview.
+    """
+    import app.api.admin_session_analysis as mod
+
+    repo = _FakeRepo()
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: repo)
+    seeded_app["client"].get(
+        "/api/admin/session-analysis/facets",
+        headers=_auth(seeded_app["admin_token"]),
+    )
+    assert repo.last_list["since"] is None
+    assert repo.last_list["flagged"] is False
+    assert repo.last_list["sentiment"] is None
+
+
+def test_audit_reports_stage_one_quality(seeded_app, monkeypatch):
+    """The audit answers "can these numbers be trusted", and says which
+    confidence threshold it used rather than leaving the reader to guess."""
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    body = seeded_app["client"].get(
+        "/api/admin/session-analysis/audit?days=30",
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()
+
+    assert body["enabled"] is True
+    assert body["total"] == 10
+    assert body["low_confidence"] == 3
+    assert body["contradictions"] == 1
+    assert body["uncategorised"] == 2
+    assert body["verdict_only"] == 8
+    assert body["low_confidence_below"] == 0.6
+
+
+def test_audit_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/api/admin/session-analysis/audit")
+    assert resp.status_code in (401, 403)
+
+
+def test_tools_reports_most_used(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    body = seeded_app["client"].get(
+        "/api/admin/session-analysis/tools",
+        headers=_auth(seeded_app["admin_token"]),
+    ).json()
+    assert body["rows"][0] == {"tool": "query", "calls": 9}
+
+
+def test_tools_requires_admin(seeded_app):
+    resp = seeded_app["client"].get("/api/admin/session-analysis/tools")
+    assert resp.status_code in (401, 403)
 
 
 def test_facets_requires_admin(seeded_app):
@@ -186,15 +266,58 @@ class _FakeRepo:
             {"day": "2026-09-15", "total": 1, "succeeded": 0},
         ]
 
-    def list_facets(self, *, source, category, succeeded, limit, offset):
+    def list_facets(
+        self,
+        *,
+        source,
+        category,
+        succeeded,
+        limit,
+        offset,
+        sentiment=None,
+        failure_type=None,
+        since=None,
+        flagged=False,
+    ):
         self.last_list = {
             "source": source,
             "category": category,
             "succeeded": succeeded,
             "limit": limit,
             "offset": offset,
+            "sentiment": sentiment,
+            "failure_type": failure_type,
+            "since": since,
+            "flagged": flagged,
         }
         return []
+
+    def count_facets(
+        self,
+        *,
+        source,
+        category,
+        succeeded,
+        sentiment=None,
+        failure_type=None,
+        since=None,
+        flagged=False,
+    ):
+        return 7
+
+    def audit(self, since, source):
+        return {
+            "total": 10,
+            "low_confidence": 3,
+            "contradictions": 1,
+            "uncategorised": 2,
+            "unlabelled": 0,
+            "verdict_only": 8,
+            "low_confidence_below": 0.6,
+        }
+
+    def tool_usage(self, since, source, limit=12):
+        return [{"tool": "query", "calls": 9}, {"tool": "schema", "calls": 2}]
 
     def count_rows(self, source):
         return 2
