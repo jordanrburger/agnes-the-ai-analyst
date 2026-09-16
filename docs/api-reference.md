@@ -741,6 +741,17 @@ Sections `auth` and `server` are "danger zones" — mutating them requires sendi
 `confirm_danger: true` in the request body, since incorrect values can lock
 administrators out of the instance.
 
+An env-var reference (`${VAR}`) is accepted only in a credential field (a key
+such as `api_key`, `client_secret` or `password`) outside `connectors`, and only
+for an env var bound to that exact field: `ai.api_key` → `ANTHROPIC_API_KEY`,
+`LLM_API_KEY` or `OPENROUTER_API_KEY`, `ai.anthropic_api_key` →
+`ANTHROPIC_API_KEY`, `auth.keboola.client_secret` →
+`KEBOOLA_OAUTH_CLIENT_SECRET`, unless the operator replaces these bindings with
+`AGNES_CONFIG_OVERLAY_ENV_REFS` (`<dotted.key.path>=<ENV_VAR>` entries). Any
+other reference is rejected with 422 naming its path. The config loader applies
+the same rule to the overlay file itself, so a reference it would reject is
+served as literal text, never as the variable's value.
+
 ### 5.2 Export/apply the overlay as reviewable YAML
 
 `GET /api/admin/server-config/overlay` returns the raw on-disk overlay
@@ -4292,7 +4303,9 @@ interactive OAuth browser flow. The token is returned once and must be saved by 
 - /api/me/elevation
 - /api/me/external-identity
 - /api/me/home-stats
+- /api/me/onboarding-status
 - /api/me/onboarded
+- /api/me/setup-code
 - /api/me/stats/queries
 - /api/me/stats/sessions
 - /api/me/stats/sync
@@ -4627,7 +4640,7 @@ Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]
 
 `POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`.
 
-`GET /api/v1/jobs/{job_id}` — owner-scoped read of a background/degraded job (`404` unless the caller owns it). Maps internal job status to `queued|in_progress|completed|failed`; a `completed` job's `result` carries the same `{answer, session_id, usage}` shape the synchronous 200 response does.
+`GET /api/v1/jobs/{job_id}` — owner-scoped read of a background/degraded job (`404` unless the caller owns it). Maps internal job status to `queued|in_progress|completed|failed`; a `completed` job's `result` carries the same `{answer, session_id, usage}` shape the synchronous 200 response does. Mirrors the `agent_job_get` MCP tool — a single, non-blocking status/result read (the non-admin counterpart to `admin_job_get`, which reads the separate admin-only worker queue instead).
 
 - /api/v1/agents/{slug}/responses
 - /api/v1/jobs/{job_id}

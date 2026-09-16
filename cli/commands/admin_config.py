@@ -130,7 +130,8 @@ def export_config(
     credential regardless of section (a URL with an embedded token, a JWT,
     a PEM block, …). This is not a silent drop: every omitted key path is
     listed in a comment header (YAML output) and on stderr, so you know
-    what to set via env/`${VAR}` on the target instance.
+    what to set on the target instance — in its settings editor, or as an
+    allowlisted `${VAR}` reference in a credential field.
     """
     resp = api_get("/api/admin/server-config/overlay")
     if resp.status_code != 200:
@@ -141,7 +142,8 @@ def export_config(
     if omitted_keys:
         typer.echo(
             f"Note: {len(omitted_keys)} value(s) omitted as potentially secret — "
-            f"set these via env/${{VAR}} on the target: {', '.join(omitted_keys)}",
+            f"set these on the target (settings editor, or an allowlisted ${{VAR}} in a credential field): "
+            f"{', '.join(omitted_keys)}",
             err=True,
         )
     if as_json:
@@ -151,7 +153,7 @@ def export_config(
         if omitted_keys:
             header_lines = [
                 f"# agnes admin config export: {len(omitted_keys)} value(s) omitted as potentially secret.",
-                "# Set these via env/${VAR} on the target instance:",
+                "# Set these on the target (settings editor, or an allowlisted ${VAR} in a credential field):",
             ] + [f"#   - {key}" for key in omitted_keys]
             text = "\n".join(header_lines) + "\n" + text
     if out:

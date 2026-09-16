@@ -27,8 +27,8 @@ def fresh_db(monkeypatch):
 
 
 def _make_user_and_session(conn, email="u@example.com"):
-    from src.repositories.users import UserRepository
     from app.auth.jwt import create_access_token
+    from src.repositories.users import UserRepository
 
     uid = str(uuid.uuid4())
     UserRepository(conn).create(id=uid, email=email, name=email.split("@")[0])
@@ -37,6 +37,7 @@ def _make_user_and_session(conn, email="u@example.com"):
 
 def _client():
     from fastapi.testclient import TestClient
+
     from app.main import app
 
     return TestClient(app, follow_redirects=False)
@@ -80,15 +81,23 @@ def test_retired_ask_route_coerced_to_dashboard(fresh_db, monkeypatch):
 
 
 def test_root_redirect_authed_user_uses_home_route(fresh_db, monkeypatch):
-    """``GET /`` for an authenticated user redirects to the configured
-    home route, not the hard-coded ``/dashboard``."""
+    """``GET /`` for an authenticated, ALREADY-ONBOARDED user redirects to
+    the configured home route, not the hard-coded ``/dashboard``.
+
+    A fresh user has never onboarded, so ``resolve_post_login_redirect``
+    sends them to the agent picker (``/how-it-works#connect``) regardless
+    of ``AGNES_HOME_ROUTE`` — the configured route only takes over once
+    onboarding is marked done.
+    """
     monkeypatch.setenv("AGNES_HOME_ROUTE", "/home")
 
-    from src.db import get_system_db, close_system_db
+    from src.db import close_system_db, get_system_db
+    from src.repositories.users import UserRepository
 
     conn = get_system_db()
     try:
-        _, sess = _make_user_and_session(conn)
+        uid, sess = _make_user_and_session(conn)
+        UserRepository(conn).update(uid, onboarded=True)
     finally:
         conn.close()
         close_system_db()
@@ -250,7 +259,7 @@ def test_home_renders_automode_block_by_default(fresh_db, monkeypatch):
     (`--dangerously-skip-permissions`) is no longer surfaced on /home."""
     monkeypatch.delenv("AGNES_HOME_SHOW_AUTOMODE", raising=False)
 
-    from src.db import get_system_db, close_system_db
+    from src.db import close_system_db, get_system_db
 
     conn = get_system_db()
     try:
@@ -305,7 +314,7 @@ def test_home_hides_automode_launch_tail_when_env_off(fresh_db, monkeypatch):
     has no `claude --permission-mode auto` tail."""
     monkeypatch.setenv("AGNES_HOME_SHOW_AUTOMODE", "0")
 
-    from src.db import get_system_db, close_system_db
+    from src.db import close_system_db, get_system_db
 
     conn = get_system_db()
     try:
@@ -333,7 +342,7 @@ def test_navbar_home_link_uses_home_route(fresh_db, monkeypatch):
     rendered HTML — keeps the assertion close to what users see."""
     monkeypatch.setenv("AGNES_HOME_ROUTE", "/home")
 
-    from src.db import get_system_db, close_system_db
+    from src.db import close_system_db, get_system_db
 
     conn = get_system_db()
     try:
@@ -365,7 +374,7 @@ def test_navbar_home_link_follows_a_reconfigured_route(fresh_db, monkeypatch):
     """
     monkeypatch.setenv("AGNES_HOME_ROUTE", "/library")
 
-    from src.db import get_system_db, close_system_db
+    from src.db import close_system_db, get_system_db
 
     conn = get_system_db()
     try:
@@ -389,7 +398,7 @@ def test_dashboard_is_a_redirect_not_a_page(fresh_db, monkeypatch):
     """
     monkeypatch.setenv("AGNES_HOME_ROUTE", "/dashboard")
 
-    from src.db import get_system_db, close_system_db
+    from src.db import close_system_db, get_system_db
 
     conn = get_system_db()
     try:

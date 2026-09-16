@@ -309,10 +309,11 @@ def load_instance_config(*, strict: bool = False) -> dict:
     # the static base through ``_resolve_env_refs`` already, but raw
     # ``yaml.safe_load`` here would leave overlay strings like
     # ``${ANTHROPIC_API_KEY}`` as literal placeholders. /api/admin/configure
-    # writes exactly that string into the seeded ai: block (#176), so we
-    # mirror the resolver here before the deep-merge — without it, the
-    # LLM factory receives the literal placeholder and rejects it as an
-    # invalid api key (#179 review fix).
+    # writes exactly that string into the seeded ai: block (#176), so the
+    # overlay is resolved before the deep-merge too (#179 review fix) — but
+    # through ``resolve_overlay_env_refs``, which resolves a reference only in
+    # a credential field and only for an allowlisted env var, because this
+    # file is written through the admin API (see ``app.config_env_refs``).
     #
     # `overlay_degraded` tracks whether THIS read/parse attempt failed for
     # any reason short of the fail-closed OSError-unreadable case below
@@ -431,9 +432,9 @@ def load_instance_config(*, strict: bool = False) -> dict:
             overlay_degraded = True
         try:
             overlay = yaml.safe_load(raw or "") or {}
-            from config.loader import _resolve_env_refs
+            from app.config_env_refs import resolve_overlay_env_refs
 
-            overlay = _resolve_env_refs(overlay)
+            overlay = resolve_overlay_env_refs(overlay)
             base = _deep_merge(base, overlay)
             logger.info("Merged overlay from %s", overlay_path)
         except Exception:

@@ -156,7 +156,7 @@
 {% set page_hero_subtitle = model_description %}
 
 {% block toolbar %}
-<div class="slb-meta" data-csrf="{{ csrf_token }}" data-model-slug="{{ slug }}">
+<div class="slb-meta" data-csrf="{{ csrf_token }}" data-model-slug="{{ slug }}" data-model-id="{{ resolved_model_id or '' }}">
     {% if is_imported %}
     <span class="badge">Imported from {{ source_label }}</span>
     {% else %}
@@ -456,6 +456,17 @@
   if (!meta) return;
   var csrf = meta.dataset.csrf || "";
   var slug = meta.dataset.modelSlug || "";
+  // `_resolve_model` (app/api/semantic_models.py) accepts either the row's
+  // opaque id or its slug — prefer the id here so a mutation always targets
+  // the EXACT row this page is showing. Slugs are unique only within one
+  // (source, source_ref): on a duplicate-slug model, a slug-only request
+  // would resolve to the newest same-slug row instead, silently detaching
+  // or reattaching a different model than the one on screen (Devin Review
+  // on #2467). The id is always present regardless of backend — only the
+  // sync_mode/detached_at columns above are Postgres-only (A3 ratchet) —
+  // so this is a bare fallback for a template render that somehow lost it,
+  // not a real per-backend split.
+  var modelRef = meta.dataset.modelId || slug;
 
   function post(path, body) {
     return fetch(path, {
@@ -489,7 +500,7 @@
   if (detachBtn) {
     detachBtn.addEventListener("click", async function () {
       if (!(await confirmModal("Detach this model? Sync will stop overwriting it until you re-attach."))) return;
-      handle(detachBtn, "/api/admin/semantic-models/" + encodeURIComponent(slug) + "/detach", {
+      handle(detachBtn, "/api/admin/semantic-models/" + encodeURIComponent(modelRef) + "/detach", {
         confirm_detach: true,
       });
     });
@@ -499,7 +510,7 @@
   if (reattachBtn) {
     reattachBtn.addEventListener("click", async function () {
       if (!(await confirmModal("Re-attach this model? Your local edits will be replaced by the source's version at the next sync."))) return;
-      handle(reattachBtn, "/api/admin/semantic-models/" + encodeURIComponent(slug) + "/reattach", {
+      handle(reattachBtn, "/api/admin/semantic-models/" + encodeURIComponent(modelRef) + "/reattach", {
         confirm_reattach: true,
       });
     });
