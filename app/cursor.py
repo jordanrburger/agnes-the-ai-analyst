@@ -9,6 +9,7 @@ builds its own cannot skip the validation the decoder does.
 from __future__ import annotations
 
 import base64
+from typing import NoReturn
 
 from fastapi import HTTPException
 
@@ -24,7 +25,7 @@ _PREFIX = "o:"
 _INVALID_CURSOR_DETAIL = {"error": "invalid_cursor", "message": "Cursor not recognized. Re-run without --cursor."}
 
 
-def raise_invalid_cursor() -> None:
+def raise_invalid_cursor() -> NoReturn:
     """Raise the one typed `400 invalid_cursor` every paged route in this
     family answers with. Callers still call `decode_cursor` themselves
     (`try: decode_cursor(cursor) except ValueError: raise_invalid_cursor()`)

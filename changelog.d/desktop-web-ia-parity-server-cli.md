@@ -72,6 +72,9 @@
   sessions route) and return `{"sessions"|"messages": [...], "next_cursor":
   ...}` when any of those is passed — the historical bare-array response is
   unchanged for every existing caller that passes none of them.
+  An out-of-range `limit` on either route now answers the typed
+  `400 invalid_query` the Library uses (previously a bare `422`); the
+  ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly
