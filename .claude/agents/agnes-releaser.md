@@ -60,7 +60,16 @@ Triggered by the user / main agent saying "review the release-cut PR" or
 
 You do NOT run `gh pr merge`.
 
-## Phase 2 — post-merge
+## Phase 2 — post-merge (now automatic; this is the repair path)
+
+`tag-release.yml` fires itself when a version bump lands on `main`, so the
+tag, the GitHub Release and the MCP-registry publish normally happen without
+anyone asking. Run this phase only when that did not happen — the workflow
+failed, or the cut landed some other way. Check first:
+
+```bash
+gh run list --workflow=tag-release.yml --limit 3
+```
 
 Triggered by the user / main agent saying "tag it" or similar after the cut
 PR has merged.

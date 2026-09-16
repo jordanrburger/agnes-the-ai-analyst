@@ -145,6 +145,45 @@ does not stamp and never advertises a CLI version it did not earn.
 The package is not published to any index, which is what makes a local segment
 free here — PyPI would reject one.
 
+### What is automatic, and the one step that is not
+
+The release runs itself end to end except for a single click:
+
+| Step | Who |
+|---|---|
+| Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
+| Arm auto-merge on that PR | `daily-cut.yml`, immediately after opening it |
+| **Approve the cut PR** | **a human — the only manual step** |
+| Merge it | the merge queue, as soon as the approval lands |
+| Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
+
+`tag-release.yml` used to be dispatch-only, and at this repo's throughput
+nobody ran it: tags, Releases and registry publishes simply did not happen. It
+now also triggers on a push to `main` that touches `pyproject.toml`, and its
+`detect` job proceeds only when that push actually **changed** the version, so
+a dependency bump or a tool-table edit is a no-op. It tags `github.sha`
+explicitly rather than main's HEAD, so a PR merging seconds after the cut
+cannot make it tag the wrong commit. Manual dispatch still works and is the
+repair path.
+
+**Why the approval cannot currently be automated.** `main`'s ruleset requires
+one approving review. The cut PR is authored by `github-actions[bot]`, and
+GitHub refuses to let an account approve its own pull request, so the Actions
+token cannot clear the gate it just created. `devin-clean-approves.yml` has
+the same limit — it excludes bot authors by design, and it runs on the Actions
+token too (the `devin-bridge` environment holds no secret today). Removing the
+last click needs one of:
+
+1. a bot account's PAT as the `devin-bridge` environment's
+   `DEVIN_BRIDGE_TOKEN`, so a *different* identity can approve the cut; or
+2. adding the GitHub Actions app as a bypass actor on the `pull_request` rule
+   of the *Protect from outside collabs* ruleset, letting `daily-cut.yml` push
+   the cut straight to `main` and skip the PR entirely.
+
+Both are repository-settings changes and both widen who can write to `main`,
+so they are a deliberate decision rather than something a workflow can take.
+Option 1 is the narrower of the two: it grants approval, not push.
+
 ### The three version segments
 
 - **Minor (`X.Y+1.0`) — the daily batch.** `daily-cut.yml`'s default and its

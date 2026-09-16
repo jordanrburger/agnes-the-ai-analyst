@@ -195,8 +195,20 @@ jobs:
             echo '```'
           } > /tmp/pr-body.md
 
-          gh pr create --repo "${{ github.repository }}" \
+          PR_URL=$(gh pr create --repo "${{ github.repository }}" \
             --base main --head "$BRANCH" \
             --title "release: ${VERSION}" \
             --label release-cut \
-            --body-file /tmp/pr-body.md
+            --body-file /tmp/pr-body.md)
+          echo "opened $PR_URL"
+
+          # Arm auto-merge so the cut enters the merge queue the moment its
+          # approval lands, instead of waiting for a second human action.
+          # Everything else in the release is now automatic — tag-release.yml
+          # fires itself on the version bump this PR carries — so the approval
+          # is the single remaining manual step, and it should not also cost a
+          # merge click. A failure here must not fail the cut: the PR exists
+          # and is mergeable by hand, which is strictly better than a run that
+          # reads as broken.
+          gh pr merge "$PR_URL" --repo "${{ github.repository }}" --merge --auto \
+            || echo "::warning::could not arm auto-merge on $PR_URL — merge it by hand once approved"

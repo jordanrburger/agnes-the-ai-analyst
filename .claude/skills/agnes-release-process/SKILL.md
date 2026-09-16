@@ -51,11 +51,17 @@ The cut is centralized: `.github/workflows/daily-cut.yml` runs once a day
 (and on manual dispatch), computes the next version from `pyproject.toml`,
 folds `changelog.d/` into `CHANGELOG.md`, rewrites it + `pyproject.toml` +
 `server.json`, deletes the shipped fragments, and opens a PR
-labeled `release-cut`. A human reviews and merges it — the workflow never
-merges or tags anything itself. It cuts one at a time, but an open cut older
+labeled `release-cut` with auto-merge already armed. A human reviews and
+approves it; the queue does the merging. It cuts one at a time, but an open cut older
 than three days is closed by the next run and re-cut on current `main`: a
 bot-authored PR can never clear `main`'s approval rule on its own, and one
 unnoticed cut used to freeze every following one (#2330).
+
+**Everything after the approval is automatic.** The cut PR arms its own
+auto-merge, and `tag-release.yml` triggers on the version bump landing on
+`main` — tag, GitHub Release, MCP-registry publish, no dispatch. Approving the
+cut PR is the only manual step; do not hand-run `tag-release.yml` unless that
+automatic run failed.
 
 **The cut does not gate CLI upgrades.** `release.yml` stamps the CalVer build
 id onto the version as a PEP 440 local segment before `uv build`
@@ -124,21 +130,25 @@ cut. If a cut PR conflicts with `main`, close it and re-dispatch
 
 ## Post-merge sequence
 
-After the cut PR is merged to `main`, `release.yml`'s ordinary push-to-main
-build publishes `:stable` / `:stable-YYYY.MM.N` automatically — no extra step
-for the image. The semver tag + GitHub Release are a deliberate separate
-step (no tag-on-merge automation), and the cut PR's own body carries the
-exact command:
+After the cut PR is merged to `main`, two things happen on their own and
+neither needs a step from you. `release.yml`'s ordinary push-to-main build
+publishes `:stable` / `:stable-YYYY.MM.N`. And `tag-release.yml` triggers on
+the same push: its `detect` job sees `pyproject.toml`'s version changed in
+that commit, so it creates the `vX.Y.Z` tag, publishes the GitHub Release with
+the CHANGELOG section as its body, and pushes `server.json` to the MCP
+registry. It tags `github.sha`, not main's HEAD, so a PR merging right after
+the cut cannot divert it.
+
+Dispatch by hand ONLY to repair a run that failed:
 
 ```
 gh workflow run tag-release.yml -f tag=vX.Y.Z
 ```
 
-`target` defaults to `main`'s current HEAD, correct as long as nothing else
-merged in between. `tag-release.yml` validates server-side (tag shape,
-target on main, tag == pyproject version at the target, CHANGELOG section
-present), creates the tag ref via the API, and publishes the Release with
-the CHANGELOG section as its body; re-dispatching is idempotent/repairing.
+Check before you do — `gh run list --workflow=tag-release.yml --limit 3`.
+Re-dispatching is idempotent and repairing: an already-tagged-and-released
+version is a no-op, a tag without its Release gets the Release, and a tag
+pointing at a different commit refuses.
 
 Never tag or release before merge.
 
