@@ -281,3 +281,41 @@ def test_file_page_hides_delete_from_a_non_owner(seeded_app, tmp_path):
     )
     assert r.status_code == 200, r.text
     assert "data-delete-file>" not in r.text
+
+
+def test_a_source_managed_collection_names_its_source_on_the_page_and_the_index(seeded_app, tmp_path):
+    """TEAG-21: the page says WHICH system the files come from — "SharePoint ·
+    <connection> · <folder>" — in the collection's rail and on its Library
+    row, the same descriptor the API and the agent read (`source` on
+    /api/collections). A hand-uploaded collection shows no such row."""
+    from src.repositories import source_connections_repo
+
+    doc = tmp_path / "e.csv"
+    doc.write_text("e\n")
+    corpus_id = _new_corpus("source-labelled-ui")
+    _add_file(corpus_id, "e.csv", "csv", str(doc))
+    plain_id = _new_corpus("plain-upload-ui")
+    _add_file(plain_id, "e.csv", "csv", str(doc))
+    source_connections_repo().create(
+        id="conn-ui-src",
+        name="Corp SharePoint",
+        source_type="sharepoint",
+        config={
+            "scopes": [
+                {"source_scope_id": "root", "display_path": "Shared Documents/00_Customers", "collection_id": corpus_id}
+            ]
+        },
+    )
+    label = "SharePoint · Corp SharePoint · Shared Documents/00_Customers"
+
+    r = seeded_app["client"].get("/library/source-labelled-ui", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    assert label in r.text
+
+    plain = seeded_app["client"].get("/library/plain-upload-ui", headers=_auth(seeded_app["admin_token"]))
+    assert plain.status_code == 200
+    assert "SharePoint ·" not in plain.text
+
+    index = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    assert index.status_code == 200
+    assert label in index.text

@@ -64,6 +64,7 @@ from app.auth.access import (
 from app.auth.dependencies import get_current_user
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
+from src.collection_sources import collection_source, collection_sources
 from src.corpus_allowlist import classify
 from src.file_storage import delete_corpus_file, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
@@ -167,12 +168,32 @@ def _auto_slug(name: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _collection_out(row: dict) -> dict:
+def _collection_out(row: dict, *, sources: dict[str, dict] | None = None) -> dict:
+    """The wire shape of one collection.
+
+    ``source`` names the connected system this collection MIRRORS —
+    ``{type, type_label, connection_id, connection_name, paths, label}``
+    (``src/collection_sources.py``) for a collection some connection's scope
+    feeds, ``None`` for one people upload into by hand. It is derived from
+    the connection's scope pointer at read time, never stored on the row.
+    Present on every surface that shows a collection so an agent asked for
+    "the SOW in SharePoint" can see that ``00_Customers`` IS the SharePoint
+    mirror instead of hunting for a mount (TEAG-21).
+
+    ``sources`` is the precomputed ``collection_id -> descriptor`` map for a
+    caller projecting many rows (the list endpoint); a single-row caller
+    leaves it ``None`` and pays one connections read.
+    """
+    if sources is None:
+        source = collection_source(row["id"])
+    else:
+        source = sources.get(row["id"])
     return {
         "id": row["id"],
         "slug": row["slug"],
         "name": row["name"],
         "description": row["description"],
+        "source": source,
         "created_by": row["created_by"],
         "created_at": str(row["created_at"]) if row.get("created_at") else None,
         "updated_at": str(row["updated_at"]) if row.get("updated_at") else None,
@@ -353,7 +374,8 @@ async def list_collections(
     """List collections accessible to the caller (fail-closed)."""
     allowed = accessible_collection_ids(user)  # None => admin
     rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
-    return {"items": [_collection_out(r) for r in rows]}
+    sources = collection_sources()
+    return {"items": [_collection_out(r, sources=sources) for r in rows]}
 
 
 def _empty_search_hint(searched: int, corpus_id: str | None) -> str:

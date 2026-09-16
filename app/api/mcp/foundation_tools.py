@@ -107,6 +107,9 @@ SERVER_INSTRUCTIONS = (
     "For a business term or metric, read its declared definition first — `glossary_search`, "
     "then `get_semantic_context` — rather than inferring it from table or column names, "
     "and call `validate_semantic_query` before running SQL that touches modeled data. "
+    "Documents live in Collections — `collections_list` names each one and the connected "
+    "system it mirrors (SharePoint, a shared drive), so start there for anything said to be "
+    "in such a system. "
     "Run `server_info` to check connectivity at the start of a session."
 )
 
@@ -1068,12 +1071,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_list() -> dict:
-        """List the file Collections you can access (RBAC-filtered).
+        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folder path there, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system.
 
-        A Collection is a user-uploaded set of files Agnes has indexed. Returns a
+        A Collection is a set of files Agnes has indexed — uploaded by a
+        person, or mirrored from a connected source by a connector. Returns a
         dict with an ``items`` list; each entry has ``id``, ``name``,
-        ``slug``, and file/table counts. Use ``collection_get`` for the files in
-        one collection.
+        ``slug``, ``description`` and ``source``
+        (``{type, type_label, connection_name, paths, label}`` or ``null``).
+        Use ``collection_get`` for the files in one collection.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)

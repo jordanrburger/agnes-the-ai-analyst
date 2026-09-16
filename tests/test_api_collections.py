@@ -3496,3 +3496,122 @@ def test_reupload_of_unchanged_content_over_a_policied_row_is_allowed(seeded_app
 
     again = _upload_csv(seeded_app, corpus_id, "sales.csv", b"a,b\n1,2\n", paths="data/sales.csv")
     assert again.status_code == 201, again.text
+
+
+class TestCollectionSourceProjection:
+    """``source`` on every collection projection — the connected system a
+    collection MIRRORS, derived from the connection's scope pointer
+    (``src/collection_sources.py``), never stored on the row.
+
+    TEAG-21: an agent asked for "the SOW in SharePoint" looked for a mount
+    and a connector CLI, found none and said it had no SharePoint access —
+    while the mirror sat in a collection whose wire shape never said where
+    it came from. This field is that missing tie, on the list AND the
+    detail (the MCP ``collections_list`` / ``collection_get`` tools read
+    exactly these two responses)."""
+
+    def _seed(self, seeded_app, *, name: str, connection_id: str, connection_name: str, paths: list[str]) -> str:
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        cr = c.post("/api/collections", json={"name": name}, headers=_auth(seeded_app["admin_token"]))
+        assert cr.status_code == 201, cr.text
+        corpus_id = cr.json()["id"]
+        source_connections_repo().create(
+            id=connection_id,
+            name=connection_name,
+            source_type="sharepoint",
+            config={
+                "tenant_id": "tenant-1",
+                "client_id": "client-1",
+                "scopes": [
+                    {"source_scope_id": f"scope-{i}", "display_path": p, "anonymize": False, "collection_id": corpus_id}
+                    for i, p in enumerate(paths)
+                ],
+            },
+        )
+        return corpus_id
+
+    def test_list_names_the_mirrored_system_and_folder(self, seeded_app):
+        c = seeded_app["client"]
+        managed = self._seed(
+            seeded_app,
+            name="00_Customers",
+            connection_id="conn-src-1",
+            connection_name="Corp SharePoint",
+            paths=["Shared Documents/00_Customers"],
+        )
+        plain = c.post("/api/collections", json={"name": "Hand Uploads"}, headers=_auth(seeded_app["admin_token"]))
+        assert plain.status_code == 201
+        items = {
+            i["id"]: i for i in c.get("/api/collections", headers=_auth(seeded_app["admin_token"])).json()["items"]
+        }
+        src = items[managed]["source"]
+        assert src["type"] == "sharepoint"
+        assert src["type_label"] == "SharePoint"
+        assert src["connection_name"] == "Corp SharePoint"
+        assert src["paths"] == ["Shared Documents/00_Customers"]
+        assert src["label"] == "SharePoint · Corp SharePoint · Shared Documents/00_Customers"
+        # An ordinary collection carries the key with a null, never a missing
+        # key — a client branches on `source is None`, not on `"source" in`.
+        assert "source" in items[plain.json()["id"]]
+        assert items[plain.json()["id"]]["source"] is None
+
+    def test_detail_carries_the_same_descriptor(self, seeded_app):
+        c = seeded_app["client"]
+        managed = self._seed(
+            seeded_app,
+            name="Contracts Mirror",
+            connection_id="conn-src-2",
+            connection_name="Corp SharePoint 2",
+            paths=["Clients/Beta", "Clients/Acme"],
+        )
+        detail = c.get(f"/api/collections/{managed}", headers=_auth(seeded_app["admin_token"])).json()
+        assert detail["source"]["type"] == "sharepoint"
+        assert detail["source"]["paths"] == ["Clients/Acme", "Clients/Beta"]
+        listed = next(
+            i
+            for i in c.get("/api/collections", headers=_auth(seeded_app["admin_token"])).json()["items"]
+            if i["id"] == managed
+        )
+        assert listed["source"] == detail["source"]
+
+    def test_granted_member_sees_the_source_too(self, seeded_app):
+        """Not an admin-only fact: the analyst whose agent has to answer
+        "is this in SharePoint?" is exactly who needs it."""
+        c = seeded_app["client"]
+        managed = self._seed(
+            seeded_app, name="Member Mirror", connection_id="conn-src-3", connection_name="Corp SP", paths=["Docs"]
+        )
+        _seed_collection_grant(managed, "analyst1")
+        items = c.get("/api/collections", headers=_auth(seeded_app["analyst_token"])).json()["items"]
+        mine = next(i for i in items if i["id"] == managed)
+        assert mine["source"]["label"] == "SharePoint · Corp SP · Docs"
+
+    def test_orphaned_collection_loses_its_source(self, seeded_app):
+        """Same rule as the 409 protection: unticking the scope makes it an
+        ordinary collection again, and the projection must say so at once."""
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        managed = self._seed(
+            seeded_app, name="Orphan Mirror", connection_id="conn-src-4", connection_name="Corp SP", paths=["Docs"]
+        )
+        repo = source_connections_repo()
+        row = repo.get("conn-src-4")
+        repo.update("conn-src-4", config={**row["config"], "scopes": []})
+        detail = c.get(f"/api/collections/{managed}", headers=_auth(seeded_app["admin_token"])).json()
+        assert detail["source"] is None
+
+    def test_created_and_patched_projections_carry_the_key(self, seeded_app):
+        c = seeded_app["client"]
+        created = c.post("/api/collections", json={"name": "Fresh"}, headers=_auth(seeded_app["admin_token"]))
+        assert created.status_code == 201
+        assert created.json()["source"] is None
+        patched = c.patch(
+            f"/api/collections/{created.json()['id']}",
+            json={"description": "now described"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["source"] is None
