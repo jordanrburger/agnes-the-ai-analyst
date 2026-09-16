@@ -404,9 +404,10 @@ transport. The sender address comes from `SMTP_FROM` (the legacy
 ```yaml
 server:
   public_url: "https://data.acme.com"   # absolute base URL for request-less surfaces
+  hostname: "data.acme.com"             # only the Telegram bot reads this (static file, at import)
 ```
 
-`server.host` and `server.hostname` were dropped: nothing ever read them.
+`server.host` was dropped: nothing read it.
 
 ### Data Source
 

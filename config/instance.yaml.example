@@ -134,6 +134,10 @@ instance:
 
 # --- Server ---
 # server:
+#   hostname: ""                  # DNS name the Telegram bot names in its verification
+#                                 # message ("Enter this code on your dashboard at ...").
+#                                 # Read ONLY by the telegram-bot process, from this static
+#                                 # file at import time — the web app never reads it.
 #   public_url: ""                # Absolute base URL, e.g. "https://data.acme.com".
                                   # Used to build absolute links from request-less
                                   # surfaces — notably the Slack bot's /slack/bind
