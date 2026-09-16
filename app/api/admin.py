@@ -2080,6 +2080,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "`paper`."
             ),
         },
+        # Navigation chrome — one presentation mode over one template, not a
+        # second chrome: `rail` is the left column, `topbar` lays the same
+        # navigation across the top. Resolved by
+        # `app/instance_config.py::get_nav_style()`. Deliberately NOT the
+        # retired `ui_layout`, which stays inert and warns.
+        "nav_style": {
+            "kind": "select",
+            # Full valid set per get_nav_style() — same rule as `theme`: a
+            # select whose options lag the resolver can only write a value
+            # that erases an operator's working choice.
+            "options": ["rail", "topbar"],
+            "default": "rail",
+            "hint": (
+                "Where the navigation sits. `rail` (default) is the left "
+                "column; `topbar` lays the same destinations across the top "
+                "as a horizontal bar, folding what does not fit: Chats, "
+                "Agents and the connect link move behind a \u2026 menu, the setup "
+                "progress collapses to its ring. Below 1024px the rail's "
+                "mobile behaviour applies either way."
+            ),
+        },
         # Deployment display name — page titles, email subjects, and the
         # /login <h1> + <title> an install agent reads to verify operator
         # identity before trusting the instance (#2329). Left unset, the app

@@ -121,6 +121,7 @@ class TestFeatureFlagsRegistry:
             "acl_guarantee_mode",
             "acl_max_stale_hours",
             "acl_sweep_interval_days",
+            "nav_style",
             "acl_sync_interval_hours",
         }
 
@@ -337,6 +338,7 @@ class TestServerConfigFeatureFlagsInventory:
             "acl_guarantee_mode",
             "acl_max_stale_hours",
             "acl_sweep_interval_days",
+            "nav_style",
             "acl_sync_interval_hours",
         }
         # The retired `instance.experience` preset no longer leads the

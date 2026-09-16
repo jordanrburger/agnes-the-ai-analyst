@@ -1974,12 +1974,13 @@ function renderAnswerMarkdown(content) {
 }
 
 // ---------- Copy transcript ----------------------------------------------
-// A chat session is owner-only by design: GET /api/chat/sessions/{id}/messages
-// 404s for everyone else, admins included, and /admin/sessions browses the
-// JSONLs collected from the CLI, not web chat. So a user who hits a wrong or
-// broken answer has literally nothing to hand to whoever could look at it —
-// "can I report this session?" had no answer. This is that answer: the whole
-// thread on the clipboard as markdown.
+// A chat session is private to its owner and live co-drive participants by
+// design: GET /api/chat/sessions/{id}/messages 404s for anyone else, admins
+// included, and /admin/sessions browses the JSONLs collected from the CLI,
+// not web chat. So a user who hits a wrong or broken answer has literally
+// nothing to hand to whoever could look at it — "can I report this session?"
+// had no answer. This is that answer: the whole thread on the clipboard as
+// markdown.
 //
 // Read back from the API rather than scraped off the DOM. The rendered bubbles
 // have already been through markdown → HTML, and the endpoint's `tool_calls`

@@ -65,9 +65,20 @@ class TestSandboxRender:
         md = _render(is_sandbox=True)
         assert "Sync data regularly with `agnes pull`" not in md
         assert "## Private sessions" not in md
-        assert "## Corporate Memory" not in md
         assert "server/parquet/*.parquet" not in md
         assert "(if missing locally, run `agnes pull` first)" not in md
+
+    def test_keeps_corporate_memory_without_the_pull_wording(self):
+        """#2293: the `km_*.md` rules reach this sandbox too — materialized by
+        the server at session start rather than fetched by `agnes pull`, which
+        the sandbox is told never to run. The section was dropped wholesale
+        while that delivery did not exist; keeping it dropped now would leave
+        the agent with rule files nothing in its instructions accounts for."""
+        md = _render(is_sandbox=True)
+        assert "## Corporate Memory" in md
+        assert ".claude/rules/km_*.md" in md
+        assert "Run `agnes pull` to refresh" not in md
+        assert "injected by `agnes pull`" not in md
 
     def test_admin_variant_names_the_read_only_boundary(self):
         md = _render(is_sandbox=True, is_admin=True)

@@ -1232,7 +1232,7 @@
   /* Viewport top, in both views, so a reader switching view finds the header in
      the same place. The page header above it does NOT pin — see the note there
      for why the band, not the header, is the thing worth holding. */
-  .lib-band { position: sticky; top: 0; z-index: 4; }
+  .lib-band { position: sticky; top: var(--app-header-height, 0px); z-index: 4; }
   .lib-group .fbar-grouptoggle { height: var(--lib-bandh); padding-top: 0; padding-bottom: 0; }
   /* The column header carries the SAME surface as the rows under it — white in
      light mode — so the group reads as one continuous list rather than a tinted
@@ -1246,7 +1246,7 @@
      The seam under it has to survive the row borders scrolling past — hence the
      inset shadow rather than a collapsed border. */
   .lib-table thead th {
-    position: sticky; top: var(--lib-bandh); z-index: 3;
+    position: sticky; top: calc(var(--app-header-height, 0px) + var(--lib-bandh)); z-index: 3;
     background: var(--ds-surface);
     border-bottom: 0;
     box-shadow: inset 0 -1px 0 var(--ds-border);
@@ -2176,7 +2176,22 @@
      is a property of a header that scrolls, not of a header. #}
   <div class="lib-head__bar">
     <div class="lib-head__titles">
-      <h1 class="page-title">Library</h1>
+      {# Entry-filter heading: `?scope=mine|available` (the retired
+         Marketplace/Catalog redirects) and the older `?stack=in_stack` (the
+         retired My Stack redirect) are REAL filters — the toolbar's "In
+         stack only" toggle or "Not added yet" facet actually hides rows, see
+         the SCOPE/STACK_ONLY JS below — so a caller who followed one of
+         those links must not read a header that just says "Library" and
+         conclude they landed on the wrong page. `?stack=in_stack` collapses
+         onto the same heading as `scope=mine`: both press the identical "In
+         stack only" toggle, so they show the identical view.
+
+         `?section=<key>` (e.g. the retired Corporate Memory redirect) is
+         deliberately NOT handled here: it only opens and scrolls to one
+         band, every other row stays on screen, so naming it here would
+         claim a filtered view this page does not actually have. #}
+      {% set _lib_entry_scope = 'mine' if (library_scope == 'mine' or (library_stack_only and not library_scope)) else (library_scope if library_scope == 'available' else '') %}
+      <h1 class="page-title">{% if _lib_entry_scope == 'available' %}Not added yet{% elif _lib_entry_scope == 'mine' %}{{ words.has }}{% else %}Library{% endif %}</h1>
       {# ONE sentence, permanent, not a dismissible banner. The page has two
          rules that look arbitrary until they are stated together — granted
          data needs no button while a skill does — and this is the whole of
@@ -2184,9 +2199,19 @@
          explaining what a library is taught nobody anything, where the
          asymmetry above is the one thing a first-time reader gets wrong. The
          page's other banner sits BELOW the list, so this is the only prose
-         above row one. #}
+         above row one.
+
+         Swapped out, not appended to, when an entry filter is active: the
+         default sentence describes the whole Library, which is exactly the
+         claim a filtered arrival must not make. #}
+      {% if _lib_entry_scope == 'available' %}
+      <p class="page-lede">Items you can add to your Library, but haven't yet — a filtered view of Library, not a separate page.</p>
+      {% elif _lib_entry_scope == 'mine' %}
+      <p class="page-lede">What your agents can already use — a filtered view of Library, not a separate page.</p>
+      {% else %}
       <p class="page-lede">Everything here is what your agents can draw on. Your admin decides
         what data you can reach; you choose what your agents can do with it.</p>
+      {% endif %}
       {# The count line. `#lib-item-count` is the element the filter engine
          rewrites, so it moved here whole rather than being duplicated. #}
     </div>

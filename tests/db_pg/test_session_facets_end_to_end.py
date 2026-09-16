@@ -243,3 +243,78 @@ def test_the_admin_api_reports_the_aggregate_over_real_rows(
     assert by_cat["data-analysis"]["total"] == 2
     by_source = {s["source"]: s["total"] for s in summary["by_source"]}
     assert by_source == {"analyst": 2}
+
+
+def test_the_chat_driver_never_sees_a_system_identity_session(pg_engine_with_schema, tmp_path, monkeypatch):
+    """The chat corpus, end to end against real Postgres. The semantic
+    drafter's headless auto-draft turn sits in ``chat_sessions`` like
+    anyone's conversation; the driver must extract the person's and never
+    even fetch the drafter's -- no row, no paid LLM call. The exclusion is
+    ``list_completed_between``'s, so the page the driver advances its
+    watermark from is formed without the plumbing in the first place.
+    """
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+
+    import sqlalchemy as sa
+
+    from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
+    from app.chat.types import Surface
+    from src.repositories import chat_message_repo, chat_session_repo, users_repo
+
+    ensure_semantic_drafter_user()
+    users_repo().create(id="alice-1", email="alice@test.com", name="Alice")
+    # Older than the settle window, so both sessions are eligible this tick.
+    an_hour_ago = datetime.now(UTC) - timedelta(hours=1)
+
+    def _seed_chat(email: str, surface: Surface) -> str:
+        s = chat_session_repo().create_session(user_email=email, surface=surface)
+        chat_message_repo().append_message(session_id=s.id, role="user", content="break down revenue by region")
+        chat_message_repo().append_message(
+            session_id=s.id, role="assistant", content="Here it is, by region.", model="scripted-test-model"
+        )
+        with pg_engine_with_schema.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE chat_messages SET created_at = :ts WHERE session_id = :id"),
+                {"ts": an_hour_ago, "id": s.id},
+            )
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET last_message_at = :ts WHERE id = :id"),
+                {"ts": an_hour_ago, "id": s.id},
+            )
+        return s.id
+
+    drafter_id = _seed_chat(SEMANTIC_DRAFTER_USER_EMAIL, Surface.API)
+    person_id = _seed_chat("alice@test.com", Surface.WEB)
+
+    import app.worker.kinds_session_facets as mod
+    import connectors.llm as llm_mod
+
+    monkeypatch.setattr(
+        mod,
+        "get_session_analysis_config",
+        lambda: {
+            "model": "scripted-test-model",
+            "corpora": ("chat",),
+            "max_conversations_per_run": 50,
+            "max_concurrent": 2,
+        },
+    )
+    extractor = ScriptedExtractor()
+    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: extractor)
+
+    result = mod.run_session_facets({})
+
+    assert result["processed"] == 1, result
+    from src.repositories import session_facets_repo
+
+    ids = {
+        r["thread_id"]
+        for r in session_facets_repo().list_facets(source="chat", category=None, succeeded=None, limit=10, offset=0)
+    }
+    assert ids == {person_id}, ids
+    assert drafter_id not in ids
+    assert len(extractor.calls) == 1, f"expected one LLM call, got {len(extractor.calls)}"

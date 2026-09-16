@@ -896,16 +896,14 @@ For the full protocol, including snapshot hygiene and when NOT to use
 agnes skills show agnes-data-querying
 ```
 
-{% if not is_sandbox %}
 ## Corporate Memory
 
-Rules injected by `agnes pull` from the server's corporate knowledge base live in `.claude/rules/km_*.md`. They are automatically loaded by Claude Code on every session start.
+{% if is_sandbox %}Notes from this instance's corporate knowledge base that you have access to are materialized into `.claude/rules/km_*.md` when the session starts.{% else %}Rules injected by `agnes pull` from the server's corporate knowledge base live in `.claude/rules/km_*.md`.{% endif %} They are automatically loaded by Claude Code on every session start.
 
 - `km_<id>.md` — mandatory rules (always enforced)
 - `km_approved.md` — approved guidance (confidence × recency ranked)
 
-Run `agnes pull` to refresh. Rules are pruned automatically when items are revoked.
-{% endif %}
+{% if is_sandbox %}They are rewritten for every session — do not edit them here, and do not create files in that directory. The delivered set is budgeted; `knowledge_search` reaches the whole library you have access to.{% else %}Run `agnes pull` to refresh. Rules are pruned automatically when items are revoked.{% endif %}
 
 ## Directory Structure
 {% if is_sandbox %}

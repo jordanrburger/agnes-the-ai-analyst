@@ -493,6 +493,19 @@ def _chat_transcript_not_found_detail(freshness: ChatTranscriptFreshness) -> dic
             "error": "session_not_found",
             "hint": "No such session. Check the id with `agnes admin sessions list`.",
         }
+    if freshness.owner_is_system:
+        # Ahead of the flag on purpose: neither "retry shortly" nor "turn
+        # `sessions.include_chat` on" is a remedy for this one -- no tick
+        # will ever export it, flag or no flag.
+        return {
+            "error": "chat_transcript_system_identity",
+            "hint": (
+                "This session belongs to a system identity Agnes runs as itself "
+                "(the semantic drafter's auto-draft turns, for one). Its sessions "
+                "are not analyst sessions and are never materialized here; the "
+                "outcome of an auto-draft is the suggestion it filed for review."
+            ),
+        }
     if freshness.export_disabled:
         return {
             "error": "chat_transcript_export_disabled",
@@ -613,6 +626,17 @@ def _chat_transcript_freshness_note(freshness: ChatTranscriptFreshness | None, *
                 "This file is a historical export — the chat session it came "
                 "from no longer exists, so there is nothing left to check it "
                 "against."
+            ),
+        }
+    if freshness.owner_is_system:
+        # Ahead of the flag: this file stays frozen whatever the flag says.
+        return {
+            "verified": False,
+            "reason": "chat_transcript_system_identity",
+            "hint": (
+                "This file was exported before sessions of system identities were "
+                "kept out of the store. It is frozen: a system identity's session "
+                "is never refreshed here, so newer messages are not in it."
             ),
         }
     if freshness.export_disabled:

@@ -54,6 +54,7 @@ variable "prod_instance" {
     # declares the attribute hands the provider that default every time.
     deletion_protection = optional(bool, false)
     # "rapid" = every main merge; "daily" = promoted once a day (docs/RELEASING.md).
+    # Older names still move with them: "stable" (the default) for rapid, "standard" for daily.
     image_tag    = optional(string, "stable")
     upgrade_mode = optional(string, "auto")
     # Standard 5-field cron expression consumed by startup-script.sh.tpl's

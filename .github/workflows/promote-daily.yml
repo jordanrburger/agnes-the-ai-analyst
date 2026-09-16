@@ -8,6 +8,10 @@ name: Promote :daily
 #
 # Manual dispatch promotes on demand, or rolls `:daily` back by passing a
 # specific `stable-YYYY.MM.N` as source_tag.
+#
+# `:standard` is the older name of this channel and moves with `:daily` on
+# every run, scheduled or `source_tag` rollback, for instances already pinned
+# to it.
 
 on:
   schedule:
@@ -15,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       source_tag:
-        description: 'Image tag to promote to :daily — `rapid` or a specific stable-YYYY.MM.N (rollback)'
+        description: 'Image tag to promote to :daily and :standard — `rapid` or a specific stable-YYYY.MM.N (rollback)'
         type: string
         default: 'rapid'
 
@@ -88,6 +92,7 @@ jobs:
           AR_ENABLED: ${{ steps.armirror.outputs.enabled }}
           AR_REPO: ${{ steps.armirror.outputs.repo }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETRY_BACKOFF_SECONDS: 10
         run: |
           set -euo pipefail
           REPO="ghcr.io/${REPO_SLUG}"
@@ -122,17 +127,53 @@ jobs:
           DIGEST=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest}}' | jq -er .digest)
           echo "Promoting $REPO:$SOURCE ($DIGEST) to :daily"
 
-          # imagetools copies the manifest/index as-is (multi-arch and
-          # attestations included) without pulling layers. Both registries
-          # get the same digest; the mirror is fed from GHCR, not from its own
-          # :rapid, because rollback.yml re-points only the GHCR tags.
-          docker buildx imagetools create -t "$REPO:daily" "$REPO@$DIGEST"
+          # --prefer-index=false makes each alias a carbon copy of the source
+          # manifest. The default wraps a single-platform manifest in a NEW
+          # manifest list: the alias then gets a different digest, and the
+          # weekly prune sees the source version as alias-less and may delete
+          # the child the list still points at. The mirror is fed from GHCR,
+          # not from its own :rapid, because rollback.yml re-points only the
+          # GHCR tags.
+          ALIASES=("$REPO:daily" "$REPO:standard")
           if [ "$AR_ENABLED" = "true" ]; then
-            docker buildx imagetools create -t "$AR_REPO:daily" "$REPO@$DIGEST"
+            ALIASES+=("$AR_REPO:daily" "$AR_REPO:standard")
+          fi
+
+          # `:standard` is the older name of this channel, so a failed publish
+          # must not stop the step before every alias is checked: record the
+          # failure, keep going, and verify all of them before exiting.
+          FAILED_PUBLISH=0
+          for alias in "${ALIASES[@]}"; do
+            published=0
+            for attempt in 1 2 3; do
+              if docker buildx imagetools create --prefer-index=false -t "$alias" "$REPO@$DIGEST"; then
+                published=1
+                break
+              fi
+              echo "::warning::publishing $alias failed (attempt $attempt/3)"
+              sleep "$((attempt * RETRY_BACKOFF_SECONDS))"
+            done
+            [ "$published" = "1" ] || FAILED_PUBLISH=1
+          done
+
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
+          MISMATCH=0
+          for alias in "${ALIASES[@]}"; do
+            GOT=$(digest_of "$alias" || echo "unresolved")
+            if [ "$GOT" != "$DIGEST" ]; then
+              echo "::error::$alias is $GOT, not the promoted $DIGEST — re-run this workflow with the same source_tag"
+              MISMATCH=1
+            fi
+          done
+          if [ "$FAILED_PUBLISH" = "1" ] || [ "$MISMATCH" = "1" ]; then
+            exit 1
           fi
 
           {
-            echo "### :daily promoted"
+            echo "### :daily and :standard promoted"
             echo "- source: \`$SOURCE\`"
             echo "- digest: \`$DIGEST\`"
+            echo "- tags: \`daily\`, \`standard\`"
           } >> "$GITHUB_STEP_SUMMARY"
