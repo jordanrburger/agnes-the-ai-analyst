@@ -3555,13 +3555,15 @@
           // client-side repaint kept saying "In no package" after an assign.
           // Park the toast and reload, so the row says what the server says.
           try { sessionStorage.setItem('agnes_tables_flash', JSON.stringify({ message: msg, type: 'success' })); } catch (e) { /* toast lost, rows still right */ }
+          // ...without the page's one-shot params. Every table name links to
+          // `?edit=<id>` and the page opens that editor on load without
+          // stripping it, so a plain reload re-opened the editor of whatever
+          // table the admin had last looked at. The filters stay.
           var url = new URL(window.location.href);
-          if (url.searchParams.has('assign_to')) {
-            url.searchParams.delete('assign_to');
-            window.location.replace(url.toString());
-          } else {
-            window.location.reload();
-          }
+          ['edit', 'assign_to', 'edit_package', 'new_package', 'group_by_bucket'].forEach(function(k) {
+            url.searchParams.delete(k);
+          });
+          window.location.replace(url.toString());
         } finally {
           _atpBusy = false;
           _syncAtpSubmit();

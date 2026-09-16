@@ -642,3 +642,20 @@ def test_assign_to_prefills_the_package_instead_of_opening_an_empty_dialog(seede
     assert "params.get('assign_to')" in js
     assert "_assignToPkg" in js
     assert "openBulkAssignModal(pid)" not in html
+
+
+def test_add_to_package_reload_drops_the_pages_one_shot_params(seeded_app):
+    """Every table name on the lens links to `?edit=<id>`, and the page opens
+    that table's editor on load without stripping the param. The reload after
+    an add therefore re-opened the editor of whatever table the admin had last
+    looked at — so the reload drops the page's one-shot params (`edit`,
+    `assign_to`, `edit_package`, `new_package`, `group_by_bucket`) and keeps
+    the filters."""
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    html = c.get("/admin/tables", headers=_auth(token)).text
+    js = _add_to_package_js(html)
+    for param in ("edit", "assign_to", "edit_package", "new_package", "group_by_bucket"):
+        assert "'" + param + "'" in js, param
+    assert "window.location.reload()" not in js
+
