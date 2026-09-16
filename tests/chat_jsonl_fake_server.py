@@ -424,25 +424,27 @@ class FakeAgnes:
             # echoed verbatim by `cli/commands/search.py`'s
             # `agnes search --json`) returns a FLAT
             # `{"query", "results", "retrieval"}` — no `groups` key anywhere
-            # in that server tree, and no per-result `open`/`native`/
-            # `destination` field either (checked with a source-tree grep).
-            # This fixture now matches that real shape. The desktop's
-            # `SearchResponse` model still requires the grouped shape it
-            # always has (`Models/SearchModels.swift`) — that mismatch is a
-            # separate, tracked gap (see the fix-round report's Concerns
-            # section and `ChatFakeChild/main.swift`'s `search` case, which
-            # documents the same finding on the Swift side) — nothing in
-            # this Python suite currently decodes this fixture through that
-            # model, so fixing the shape here does not need a matching
-            # Swift-side decoder change.
+            # in that server tree.
+            #
+            # Final review, I6: server Task 10 landed a per-result `open`
+            # field (`_open_route`) — exactly one of `native`/`path`, verified
+            # read-only against the current `app/api/knowledge_search.py`.
+            # A table hit never gets a native destination
+            # (`_NATIVE_SEARCH_KINDS` is `plugin`-only today), so this row's
+            # `open` is `{"path": "/catalog/t/dp_1"}` (`_result_web_path`'s
+            # own table branch) — the desktop's `SearchResultRow` decodes
+            # this field directly (`Models/SearchModels.swift`) instead of
+            # re-deriving the route table client-side.
             "search": {
                 "query": "crm",
                 "results": [
                     {
                         "type": "table",
                         "name": "data_package:dp_1",
+                        "table_id": "dp_1",
                         "pivot_hint": "SELECT * FROM data_package_dp_1",
                         "score": 0.92,
+                        "open": {"path": "/catalog/t/dp_1"},
                     }
                 ],
                 "retrieval": {"mode": "lexical"},

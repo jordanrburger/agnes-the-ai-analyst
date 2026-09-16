@@ -1,18 +1,75 @@
 import Foundation
 
+/// One search result's `open` field — spec 5.9: "so the desktop opens
+/// natively when it can and in the browser otherwise". Final review, I6:
+/// server Task 10 landed this field on `pd-desktop-web-ia-parity`
+/// (`app/api/knowledge_search.py::_open_route`, verified read-only) —
+/// exactly one of `native`/`path` is ever present. `native.key` is the same
+/// `"<kind>:<id>"` shape a Library row's own `key` carries
+/// (`app.library_model`'s `key` field), so a client that already knows how
+/// to open a Library row (`AppModel.pendingLibraryRowKey`) knows how to
+/// open this hit too — never a second id scheme.
+public struct SearchNativeTarget: Decodable, Equatable, Sendable {
+  public let destination: String
+  public let key: String
+}
+
+public struct SearchOpen: Decodable, Equatable, Sendable {
+  public let native: SearchNativeTarget?
+  public let path: String?
+
+  public init(native: SearchNativeTarget?, path: String?) {
+    self.native = native
+    self.path = path
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    native = try? c.decodeIfPresent(SearchNativeTarget.self, forKey: .native)
+    path = try? c.decodeIfPresent(String.self, forKey: .path)
+  }
+
+  enum CodingKeys: String, CodingKey { case native, path }
+
+  /// Where a click actually goes. `destination == "library"` is the only
+  /// native destination the server emits today (`_NATIVE_SEARCH_KINDS`,
+  /// currently just `plugin`); a `native` block naming some other
+  /// destination this build does not recognize falls back to `path` when
+  /// the server also sent one, matching the same "never a dead click when
+  /// there is a usable fallback" rule the web's own `hrefFor` follows.
+  public enum ResolvedAction: Equatable {
+    case nativeLibrary(key: String)
+    case browser(path: String)
+    case none
+  }
+
+  public var resolvedAction: ResolvedAction {
+    if let native, native.destination == "library" {
+      return .nativeLibrary(key: native.key)
+    }
+    if let path {
+      return .browser(path: path)
+    }
+    return .none
+  }
+}
+
 /// One `results[]` row from the real `GET /api/knowledge/search` /
 /// `agnes search --json` contract (verified against
-/// `src/search/unified.py` and `src/ingest/retrieval.py`, read-only, on
-/// `pd-desktop-web-ia-parity`; see `AgnesCLIProviding.parseSearch`).
+/// `src/search/unified.py`, `src/ingest/retrieval.py` and
+/// `app/api/knowledge_search.py`, read-only, on `pd-desktop-web-ia-parity`;
+/// see `AgnesCLIProviding.parseSearch`).
 ///
-/// Deferred wave, section A: the wire is FLAT (`{query, results, retrieval}`)
-/// with no `groups` wrapper and no `id`/`title`/`open` fields — each row's
-/// shape depends on its `type` (`table` | `metric` | `glossary` | `plugin` |
-/// `knowledge` | `chunk`). This type decodes every field any type carries;
-/// `displayTitle`/`displaySubtitle`/`browserPath`/`id` project the right ones
-/// per `type`, mirroring `app/web/static/js/global_search.js`'s
-/// `titleFor`/`definitionFor`/`hrefFor` exactly (same field names, same
-/// fallbacks) so the desktop opens the identical page the web would.
+/// The wire is FLAT (`{query, results, retrieval}`) with no `groups`
+/// wrapper — each row's shape depends on its `type` (`table` | `metric` |
+/// `glossary` | `plugin` | `knowledge` | `chunk`). This type decodes every
+/// field any type carries; `displayTitle`/`displaySubtitle`/`id` project
+/// the right ones per `type`, mirroring `app/web/static/js/global_search.js`'s
+/// `titleFor`/`definitionFor` exactly (same field names, same fallbacks) —
+/// where to OPEN a row, though, is `open` (final review, I6): the server
+/// computes it (`_open_route`), so this type decodes it rather than
+/// re-deriving `hrefFor`'s route table in Swift, which drifted from the
+/// server the instant either side changed a route.
 public struct SearchResultRow: Decodable, Equatable, Sendable, Identifiable {
   public let type: String
   public let score: Double?
@@ -36,6 +93,11 @@ public struct SearchResultRow: Decodable, Equatable, Sendable, Identifiable {
   public let matchedOn: String?
   public let marketplaceId: String?
   public let slug: String?
+  /// Final review, I6: always present on a real response (server Task 10);
+  /// `nil` only for a fixture/build predating it, in which case this row
+  /// simply has nowhere to open (`resolvedAction == .none`), never a
+  /// client-guessed path.
+  public let open: SearchOpen?
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -58,11 +120,12 @@ public struct SearchResultRow: Decodable, Equatable, Sendable, Identifiable {
     matchedOn = try? c.decodeIfPresent(String.self, forKey: .matchedOn)
     marketplaceId = try? c.decodeIfPresent(String.self, forKey: .marketplaceId)
     slug = try? c.decodeIfPresent(String.self, forKey: .slug)
+    open = try? c.decodeIfPresent(SearchOpen.self, forKey: .open)
   }
 
   enum CodingKeys: String, CodingKey {
     case type, score, name, displayName, description, filename, text, title, snippet, term,
-      definition, pivotHint, tableId, fileId, ordinal, matchedOn, marketplaceId, slug
+      definition, pivotHint, tableId, fileId, ordinal, matchedOn, marketplaceId, slug, open
     case rowId = "id"
   }
 
@@ -111,28 +174,11 @@ public struct SearchResultRow: Decodable, Equatable, Sendable, Identifiable {
     }
   }
 
-  /// `global_search.js`'s `hrefFor(hit)` — every real result type opens in
-  /// the browser; there is no native desktop destination for any of them
-  /// (confirmed: `app/api/knowledge_search.py` /
-  /// `src/search/unified.py` carry no `open`/`native`/`destination` field).
-  public var browserPath: String? {
-    switch type {
-    case "table":
-      if let tableId, !tableId.isEmpty { return "/catalog/t/\(tableId)" }
-      return "/catalog"
-    case "metric": return "/semantic-layer?tab=all_metrics"
-    case "glossary": return "/semantic-layer?tab=all_glossary"
-    case "plugin":
-      let pluginName = slug ?? name
-      if let marketplaceId, !marketplaceId.isEmpty, let pluginName, !pluginName.isEmpty {
-        return "/marketplace/curated/\(marketplaceId)/\(pluginName)"
-      }
-      return "/library?section=plugin"
-    case "knowledge": return "/corporate-memory"
-    case "chunk": return "/library"
-    default: return nil
-    }
-  }
+  /// Final review, I6: the server computes this (`_open_route`) and sends
+  /// it on the wire as `open` — no client-side route table to keep in sync
+  /// with `global_search.js`'s `hrefFor` (or drift from it the instant
+  /// either side changes a route).
+  public var resolvedAction: SearchOpen.ResolvedAction { open?.resolvedAction ?? .none }
 }
 
 /// A local, desktop-side grouping of the flat `results` array — never

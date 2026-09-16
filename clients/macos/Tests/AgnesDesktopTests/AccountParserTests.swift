@@ -83,11 +83,18 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(first.action.text, "Show me who can reach the CRM package.")
 
     let search = try AgnesCLIOutputParser.parseSearch(CLIFixture.text("handauthored_search"))
-    XCTAssertEqual(search.groups.map(\.label), ["Tables", "Documents"])
+    XCTAssertEqual(search.groups.map(\.label), ["Tables", "Plugins", "Documents"])
     let table = try XCTUnwrap(search.groups.first?.results.first)
     XCTAssertEqual(table.tableId, "crm")
-    XCTAssertEqual(table.browserPath, "/catalog/t/crm")
-    XCTAssertEqual(search.groups.last?.results.first?.browserPath, "/library")
+    // Final review, I6: the server's own `open` field, not a client-derived
+    // path.
+    XCTAssertEqual(table.resolvedAction, .browser(path: "/catalog/t/crm"))
+    XCTAssertEqual(
+      search.groups.first { $0.key == "chunk" }?.results.first?.resolvedAction,
+      .browser(path: "/library"))
+    XCTAssertEqual(
+      search.groups.first { $0.key == "plugin" }?.results.first?.resolvedAction,
+      .nativeLibrary(key: "plugin:mkt_1/crm-helper"))
 
     let files = try AgnesCLIOutputParser.parseConversationFiles(
       CLIFixture.text("handauthored_session_files"))

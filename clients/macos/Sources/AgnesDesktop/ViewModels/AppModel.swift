@@ -376,14 +376,21 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Deferred wave, section A: the real `/api/knowledge/search` contract
-  /// carries no native destination for any result type — every row opens in
-  /// the browser at `SearchResultRow.browserPath` (mirrors
-  /// `global_search.js`'s `hrefFor`), or does nothing when the row's `type`
-  /// is one this build does not recognize and so has no path for.
+  /// Final review, I6: native when the server said so, browser otherwise —
+  /// the server's own `open` field (`_open_route`), decoded verbatim by
+  /// `SearchResultRow.resolvedAction`, never a client-derived path table.
+  /// Shares that same computed action with the popover's own glyph/disabled
+  /// state so the two can never disagree.
   func openSearchResult(_ result: SearchResultRow, webUrl: String?) {
-    guard let path = result.browserPath else { return }
-    linkOpener(webUrl, path)
+    switch result.resolvedAction {
+    case .nativeLibrary(let key):
+      pendingLibraryRowKey = key
+      selectedDestination = .library
+    case .browser(let path):
+      linkOpener(webUrl, path)
+    case .none:
+      break
+    }
   }
 
   /// Agents "Chat" (Task 5 review, 14c): switches to the chat destination

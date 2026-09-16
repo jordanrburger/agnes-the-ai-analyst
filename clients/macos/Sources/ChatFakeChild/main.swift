@@ -164,16 +164,31 @@ if !allArguments.isEmpty {
     // and `app/api/knowledge_search.py:315` — returns a FLAT
     // `{"query": ..., "results": [...], "retrieval": ...}`. `SearchResponse`
     // (`Models/SearchModels.swift`) now decodes that flat shape directly and
-    // groups locally for the popover; this fixture carries one `table` row
-    // and one `chunk` row, the two real `results[]` shapes
-    // `src/search/unified.py`'s `_table_scores` and
+    // groups locally for the popover; this fixture carries a `table` row,
+    // a `chunk` row and a `plugin` row, real `results[]` shapes
+    // `src/search/unified.py`'s `_table_scores`/`_plugin_scores` and
     // `src/ingest/retrieval.py`'s chunk result dict build.
+    //
+    // Final review, I6: server Task 10 landed a per-result `open` field
+    // (`app/api/knowledge_search.py::_open_route`, verified read-only) —
+    // exactly one of `native`/`path`. `table`/`chunk` never get a native
+    // destination (`_NATIVE_SEARCH_KINDS` is `plugin`-only today), so their
+    // `open` is `{"path": ...}` (`_result_web_path`'s own branches); the
+    // `plugin` row's `open` is the one native case,
+    // `{"native": {"destination": "library", "key": "plugin:<marketplace_id>/<name>"}}`
+    // — the same `"<kind>:<id>"` shape a Library row's own `key` carries.
     printLine(#"""
       {"query": "crm", "retrieval": "hybrid", "results": [
         {"type": "table", "table_id": "crm", "name": "CRM", "description": "Customer accounts.",
-         "score": 0.91, "pivot_hint": "structured data — query with SQL via `agnes query`, table id: crm"},
+         "score": 0.91, "pivot_hint": "structured data — query with SQL via `agnes query`, table id: crm",
+         "open": {"path": "/catalog/t/crm"}},
         {"type": "chunk", "file_id": "f9", "filename": "Q3 board deck.pdf", "ordinal": 0,
-         "text": "quarterly board deck content", "score": 0.5, "matched_on": "body"}
+         "text": "quarterly board deck content", "score": 0.5, "matched_on": "body",
+         "open": {"path": "/library"}},
+        {"type": "plugin", "id": "mkt_1/crm-helper", "marketplace_id": "mkt_1", "slug": "crm-helper",
+         "name": "crm-helper", "display_name": "CRM Helper", "description": "Adds CRM shortcuts.",
+         "score": 0.4,
+         "open": {"native": {"destination": "library", "key": "plugin:mkt_1/crm-helper"}}}
       ]}
       """#)
     exit(0)

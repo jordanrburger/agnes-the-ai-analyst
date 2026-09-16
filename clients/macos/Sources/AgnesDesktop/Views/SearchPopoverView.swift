@@ -59,13 +59,14 @@ struct SearchPopoverView: View {
     }
   }
 
-  /// Deferred wave, section A: every real result type opens in the browser
-  /// (`SearchResultRow.browserPath`) — the glyph and the disabled state
-  /// share that same path so a row that truly has none (an unrecognized
-  /// `type`) is shown disabled with the browser-jump glyph's explanation,
+  /// Final review, I6: native when the server said so
+  /// (`SearchResultRow.resolvedAction`, from the real `open` field), browser
+  /// otherwise — the glyph and the disabled state share that same action so
+  /// a row that truly has neither (an unrecognized `type` with no `path`
+  /// fallback) is shown disabled with the browser-jump glyph's explanation,
   /// rather than a dead, unexplained click target.
   private func resultRow(_ result: SearchResultRow) -> some View {
-    let path = result.browserPath
+    let action = result.resolvedAction
     return Button {
       app.openSearchResult(result, webUrl: account.webUrl)
     } label: {
@@ -83,20 +84,24 @@ struct SearchPopoverView: View {
           }
         }
         Spacer(minLength: 0)
-        // Fix round 1, Minor 4: purely decorative — its meaning is already
-        // carried by the `.help` tooltip and the row's own label, so a
-        // screen reader should skip it rather than announce an unnamed
-        // image alongside the real content.
-        Image(systemName: "arrow.up.forward.app")
-          .foregroundStyle(AgnesTheme.textMuted)
-          .help(Vocabulary.opensInYourBrowser)
-          .accessibilityHidden(true)
+        if case .nativeLibrary = action {
+          // A native jump — no browser-jump glyph.
+        } else {
+          // Fix round 1, Minor 4: purely decorative — its meaning is already
+          // carried by the `.help` tooltip and the row's own label, so a
+          // screen reader should skip it rather than announce an unnamed
+          // image alongside the real content.
+          Image(systemName: "arrow.up.forward.app")
+            .foregroundStyle(AgnesTheme.textMuted)
+            .help(Vocabulary.opensInYourBrowser)
+            .accessibilityHidden(true)
+        }
       }
       .padding(.horizontal, AgnesTheme.spacing)
       .padding(.vertical, 6)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .disabled(path == nil)
+    .disabled(action == .none)
   }
 }

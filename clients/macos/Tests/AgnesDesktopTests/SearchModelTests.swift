@@ -10,9 +10,10 @@ final class SearchModelTests: XCTestCase {
   /// `handauthored_search.json` is the real, flat `{query, results,
   /// retrieval}` contract — verified against `cli/commands/search.py:65-72`
   /// and `app/api/knowledge_search.py:315` on `pd-desktop-web-ia-parity`
-  /// (read-only). A `table` row and a `chunk` row, the two real `type`
-  /// shapes `src/search/unified.py` builds (`_table_scores`,
-  /// `src/ingest/retrieval.py`'s chunk result dict).
+  /// (read-only). A `table` row, a `chunk` row and a `plugin` row — the
+  /// three real `type` shapes exercised here, each carrying the server's
+  /// own `open` field (final review, I6, `app/api/knowledge_search.py::
+  /// _open_route`) rather than a client-derived path.
   func testSearchPopulatesGroupsAndClearsOnEmptyTerm() async throws {
     let cli = ChatTestCLI()
     cli.searchResult = .success(
@@ -21,7 +22,7 @@ final class SearchModelTests: XCTestCase {
     app.railSearchTerm = "crm"
 
     await app.runSearch(executable: executable)
-    XCTAssertEqual(app.searchResults?.groups.count, 2)
+    XCTAssertEqual(app.searchResults?.groups.count, 3)
     XCTAssertNil(app.searchError)
 
     app.railSearchTerm = "  "
@@ -42,15 +43,14 @@ final class SearchModelTests: XCTestCase {
     XCTAssertNotNil(app.searchError)
   }
 
-  /// Deferred wave, section A: the real contract has no native destination
-  /// for any result type (verified — `app/api/knowledge_search.py` /
-  /// `src/search/unified.py` carry no `open`/`native`/`destination` field);
-  /// every row opens in the browser, at the path
-  /// `app/web/static/js/global_search.js`'s `hrefFor(hit)` computes for its
-  /// `type`. `LinkOpeningGuardTests` fails the suite if any test file
-  /// bypasses this injectable `linkOpener` seam and reaches the real
-  /// browser-launch API directly.
-  func testResultsOpenInTheBrowserAtTheWebsHref() async throws {
+  /// Final review, I6: the server computes `open` (`_open_route`) — a
+  /// `table`/`chunk` hit gets `{"path": ...}` (no native destination exists
+  /// for either kind, `_NATIVE_SEARCH_KINDS` is `plugin`-only today), and
+  /// the `plugin` hit gets the one real native case,
+  /// `{"native": {"destination": "library", "key": "plugin:<id>"}}` — which
+  /// must select the Library destination and stage
+  /// `pendingLibraryRowKey`, never open a browser link.
+  func testResultsOpenAccordingToTheServersOpenField() async throws {
     let cli = ChatTestCLI()
     cli.searchResult = .success(
       try AgnesCLIOutputParser.parseSearch(CLIFixture.text("handauthored_search")))
@@ -66,25 +66,35 @@ final class SearchModelTests: XCTestCase {
     XCTAssertEqual(openedLinks.first?.webUrl, "https://agnes.example.com")
     XCTAssertEqual(openedLinks.first?.path, "/catalog/t/crm")
 
-    let chunk = try XCTUnwrap(app.searchResults?.groups.last?.results.first)
-    XCTAssertEqual(chunk.groupKey, "chunk")
+    let chunk = try XCTUnwrap(app.searchResults?.groups.first { $0.key == "chunk" }?.results.first)
     app.openSearchResult(chunk, webUrl: "https://agnes.example.com")
     XCTAssertEqual(openedLinks.count, 2)
     XCTAssertEqual(openedLinks.last?.path, "/library")
+
+    let plugin = try XCTUnwrap(app.searchResults?.groups.first { $0.key == "plugin" }?.results.first)
+    app.openSearchResult(plugin, webUrl: "https://agnes.example.com")
+    XCTAssertEqual(openedLinks.count, 2, "a native result must not also open a link")
+    XCTAssertEqual(app.selectedDestination, .library)
+    XCTAssertEqual(app.pendingLibraryRowKey, "plugin:mkt_1/crm-helper")
   }
 
   /// `SearchResultRow.displayTitle`/`displaySubtitle` mirror
   /// `global_search.js`'s `titleFor`/`definitionFor` field-for-field per
   /// `type` — every real row shape gets its own title, and only the two
   /// "definition" types (`glossary`, `metric`) carry a second line.
+  /// `resolvedAction` decodes the server's own `open` field rather than
+  /// deriving a path client-side.
   func testDisplayTitleAndSubtitlePerType() throws {
     let row = try AgnesCLIOutputParser.decode(
       SearchResultRow.self,
-      from: #"{"type": "glossary", "id": "g1", "term": "MRR", "definition": "Monthly recurring revenue."}"#
+      from: #"""
+        {"type": "glossary", "id": "g1", "term": "MRR", "definition": "Monthly recurring revenue.",
+         "open": {"path": "/semantic-layer?tab=all_glossary"}}
+        """#
     )
     XCTAssertEqual(row.displayTitle, "MRR")
     XCTAssertEqual(row.displaySubtitle, "Monthly recurring revenue.")
-    XCTAssertEqual(row.browserPath, "/semantic-layer?tab=all_glossary")
+    XCTAssertEqual(row.resolvedAction, .browser(path: "/semantic-layer?tab=all_glossary"))
 
     let table = try AgnesCLIOutputParser.decode(
       SearchResultRow.self,
@@ -94,12 +104,29 @@ final class SearchModelTests: XCTestCase {
     XCTAssertNil(table.displaySubtitle, "a table hit is something you go TO, not a preview")
   }
 
-  /// An unrecognized `type` degrades to an empty title/no browser path
-  /// rather than crashing the decode or the popover.
-  func testUnknownRowTypeDegradesSafely() throws {
+  /// A row with no `open` field at all (a fixture/build predating server
+  /// Task 10, or an unrecognized `type` the server itself has nothing to
+  /// say about) resolves to no action, never a guessed path.
+  func testMissingOpenFieldResolvesToNoAction() throws {
     let row = try AgnesCLIOutputParser.decode(
       SearchResultRow.self, from: #"{"type": "future_kind", "name": "Something new"}"#)
     XCTAssertEqual(row.displayTitle, "")
-    XCTAssertNil(row.browserPath)
+    XCTAssertEqual(row.resolvedAction, .none)
+  }
+
+  /// Review round 1, Minor 5: a native `destination` this build does not
+  /// recognize falls back to the `path` when the server also sent one, and
+  /// resolves to no action at all only when it sent neither.
+  func testUnknownNativeDestinationFallsBackToThePathElseResolvesToNoAction() {
+    let unknownWithPath = SearchOpen(
+      native: SearchNativeTarget(destination: "agents", key: "a1"), path: "/agents/a1")
+    XCTAssertEqual(unknownWithPath.resolvedAction, .browser(path: "/agents/a1"))
+
+    let unknownWithoutPath = SearchOpen(
+      native: SearchNativeTarget(destination: "agents", key: "a1"), path: nil)
+    XCTAssertEqual(unknownWithoutPath.resolvedAction, .none)
+
+    let library = SearchOpen(native: SearchNativeTarget(destination: "library", key: "l1"), path: nil)
+    XCTAssertEqual(library.resolvedAction, .nativeLibrary(key: "l1"))
   }
 }
