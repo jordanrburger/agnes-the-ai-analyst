@@ -197,7 +197,7 @@ resolved feedback unpromotable.
 Answers are RBAC-filtered: stack membership, group grants, table access
 policies. A check that does not pin an identity measures nothing repeatable.
 
-So a check names an `agent_slug`, and the run goes through the ordinary
+So a check names an `agent_id`, and the run goes through the ordinary
 `agent_response` path. The whole existing authority machinery applies
 unchanged — `AgentPrincipal`, effective authority = owner grants ∩ agent
 scope, pinned model, `token_budget_monthly`. The recorded verdict is therefore
@@ -233,9 +233,14 @@ smoke checks, `>= 10` for any check the gate can block on. A check promoted
 from a real failure is gate-critical by default.
 
 The reported figure is therefore the **trailing pass rate across recent
-batches**, not the last `k of n` alone. A check that has been drifting 10/10 →
-8/10 → 6/10 is degrading, and every one of those batches passes a k-of-n rule
-that only looks at the newest one.
+batches**, not the last `k of n` alone. Note what the trend is and is not for:
+under a strict `k == n` rule the first imperfect batch is already `flaky`, so
+the trend is not what *detects* a degradation — the verdict does that. The
+trend is what tells a degradation apart from one unlucky batch, and it is what
+makes the two-batch quarantine defensible rather than arbitrary: 10/10 → 8/10
+→ 6/10 is a check (or the knowledge under it) getting worse, while 10/10 →
+9/10 → 10/10 is noise wearing the same `flaky` verdict. The gate reads the
+verdict; a person reads the trend.
 
 Quarantine is a **visible queue on the admin page**, not a status flag on a
 row (this settles OQ4 in the original draft). A quarantined check is a finding
@@ -275,7 +280,7 @@ typed `501`, and the routes go in `_PG_ONLY_ROUTE_EXEMPTIONS` with
 | `kind` | `question` / `fixture` |
 | `title` | |
 | `question` | the prompt, verbatim — `question` kind only, NULL for a fixture |
-| `agent_slug` | identity the run assumes — `question` kind only |
+| `agent_id` | immutable identity the run assumes — `question` kind only. The ID, not the slug: `agents` is unique on `(owner_user_id, slug)` (`uq_agents_owner_slug`), so a bare slug does not identify an agent on a multi-owner instance, and a system runner has no owner namespace to resolve one in. The current slug is resolved for display when a run is presented; a run whose agent has since been deleted keeps the id and renders as `(deleted agent)` with its checks auto-`retired`, never silently re-pointed at a live agent that happens to share the slug |
 | `subject` | `access_policy` / `semantic_projection` / `memory_delivery` — `fixture` kind only |
 | `input_ref` | what the fixture is evaluated against (policy + identity, document id, item id) — `fixture` kind only |
 | `expectations` | JSONB, the vocabulary above |
@@ -292,7 +297,8 @@ typed `501`, and the routes go in `_PG_ONLY_ROUTE_EXEMPTIONS` with
 | `verdict` | `pass` / `fail` / `flaky` / `error` — `flaky` is unreachable for a fixture |
 | `passes`, `attempts` | the k-of-n; always `1/1` for a fixture |
 | `detail` | JSONB — which expectations matched, which did not |
-| `retrieval_set` | JSONB — every knowledge id the run actually touched (see Part 3). A fixture records the knowledge it was evaluated against, so fixtures feed the impact graph too |
+| `retrieval_set` | JSONB — every knowledge id the run actually touched (see Part 3), the UNION across the batch's attempts: the impact graph asks "could a change to X affect this check", and an id retrieved by one attempt out of ten answers yes. A fixture records the knowledge it was evaluated against, so fixtures feed the impact graph too |
+| `attempts_detail` | JSONB array, one element per attempt — its own verdict, unmatched expectations and `retrieval_set`. **One row per check per batch, not per attempt**: the row IS the aggregate (`verdict`, `passes`/`attempts`, the union above), and the per-attempt record lives inside it. The two were conflated in an earlier draft, which made `verdict` and `retrieval_set` mean different things depending on which reader you asked. A variance investigation needs the attempts; nothing else does, and nothing queries across them — so they are a column on the aggregate, not a second table with a second lifecycle |
 | `knowledge_fingerprint` | |
 | `model`, `job_id` | NULL for a fixture — it runs inline, not as a job, and touches no model |
 | `tokens_in`, `tokens_out`, `cost_usd` | priced through `src/llm_pricing.py`; all zero for a fixture |
@@ -486,6 +492,29 @@ If a case ever genuinely needs the raw transcript, that reopens the
 memory-curator decision on its own merits and in its own change — it does not
 arrive as a side effect of this one.
 
+**How those inputs reach it is also a constraint, not a detail.** An agent
+schedule fires the ordinary runtime with the schedule row's static prompt —
+nothing is injected — and the queues the cases live in are admin-only (the list
+surface is `GET /api/admin/semantic-feedback`), while the diagnostician is
+deliberately not in the Admin group. A static hourly prompt would therefore
+arrive in a sandbox with nothing to diagnose. "Structured data is safer than
+transcripts" is an argument about *what* to deliver; it is not a delivery path.
+
+So the case is **pushed, never pulled**: the schedule fires a server-side
+selector — a trusted process, not the agent — which claims the open cases and
+enqueues **one `agent_response` job per case**, its payload built server-side
+from that case's own fields (the `semantic_feedback` row, the failed check's
+run records, the replay's `retrieval_set`). The agent receives exactly one case
+per turn and never a read capability on the queue, which keeps its authority
+the empty set: it can read what it was handed, and nothing else. This is the
+same mechanism the adversary row above already relies on — *the editor's submit
+path enqueues the adversary's `agent_response` job directly* — so it is one
+pattern used twice, not a new one.
+
+Per-case jobs also buy properties a single mega-turn would not: one poisoned
+case cannot fail the batch, retries are per case, and the cost of a diagnosis
+is attributable to the case that caused it.
+
 With that settled, the whole job is one question, taken directly from the
 prior art: *could the agent have reached the correct conclusion from the
 source material it had?* Four outcomes:
@@ -522,9 +551,20 @@ agent, and the answer comes back as a fact with a name attached to it.
 The editor writes nothing directly. It submits through the surfaces that
 already exist for exactly this purpose:
 
-- skills / agents / MCP / marketplace → `POST /api/studio/suggestions`
+- MCP / marketplace → `POST /api/studio/suggestions`
   (`app/api/authoring_suggestions.py`) — already an admin-moderated queue that
   re-validates the payload through each domain's own request models on approve
+- skills / agents → `POST /api/store/entities/from-markdown`, **not** the
+  suggestions queue. `app/web/studio.py` marks both domains `submit_directly=True`
+  and `submit_suggestion` refuses such a domain outright (`400
+  domain_submits_directly`), so routing a reasoning-gap proposal there would
+  produce a 400 and no queue entry at all. The store submission path is the
+  review pipeline that owns these two: an entity lands `visibility_status=
+  'pending'`, pays the same LLM guardrail review and naming/versioning rules
+  every human submission does, and is blocked from publishing while pending —
+  which is the property the editor needs. Extending the suggestions queue with
+  replay handlers for `skill`/`agent` would be a second moderation queue for
+  the same objects, and the wrong one to build
 - semantic models → `POST /api/semantic-models/apply` as a non-admin identity
   → `submitted_for_review`
 - memory items → the existing corporate-memory review queue
@@ -605,9 +645,40 @@ also use interactively, and — worse — the first thing to die when budgets ge
 tight is the measurement, silently.
 
 Note the split this creates and keep it straight: the runner **owns and pays
-for** the batch; each check still **runs as** its own `agent_slug`, because
-that is what makes the result RBAC-honest. The runner is the cost center, not
-the identity under test.
+for** the batch; each check still **runs as** its own `agent_id`, because that
+is what makes the result RBAC-honest. The runner is the cost center, not the
+identity under test.
+
+**That split is not free on today's runtime, and W1 owns the change.** The
+broker resolves the budget from the agent bound to the chat session and checks
+*that* agent's monthly total (`app/api/broker_agent_policy.py::check_budget`,
+keyed on `agent_id` through `budget_cache_key` / `cached_month_total`), and the
+usage ledger records the same id. Naming the runner as the job's owner selects
+who *invokes* a run; it does not select a different ledger. A check that runs
+as `sales-agent` therefore charges `sales-agent` today — precisely the failure
+this section exists to prevent.
+
+W1 adds one explicit, trusted field to close that: a **billing principal** on a
+check session, distinct from the bound agent, read in exactly two places — the
+broker's budget gate, instead of the bound agent, and the usage ledger's
+attribution. Three constraints keep it from becoming a general-purpose budget
+override:
+
+- **Authorization never reads it.** Effective authority stays `owner grants ∩
+  agent scope` for the agent under test, unchanged. The billing principal
+  cannot widen what a run may reach — only which ledger it debits.
+- **Only the check-runner dispatch path may set it.** It is server-set from the
+  batch's own runner identity; a request that arrives carrying one is refused,
+  not honoured.
+- **The tested agent's own usage still shows the tokens** — `by_caller` already
+  records who ran it (C2.4), so a batch does not go invisible in the agent's
+  usage view. What moves is which budget it can *exhaust*.
+
+If that field is judged too much for W1, the fallback is the honest version of
+the alternative rather than a silent one: charge the agent under test, refuse
+to enqueue a batch whose projected cost exceeds that agent's remaining budget,
+and say so on the admin page. What is *not* available is the split as
+originally written with no runtime change at all.
 
 **Liveness is itself a check.** One meta-check on the admin page: *age of the
 last completed full batch*, red past its expected interval. It is the only
