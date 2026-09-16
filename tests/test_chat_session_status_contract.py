@@ -35,6 +35,7 @@ CHAT_JS = Path("app/web/static/js/chat.js")
 RAIL_JS = Path("app/web/static/js/rail_history.js")
 ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
 RAIL_CSS = Path("app/web/static/css/rail.css")
+CHAT_CSS = Path("app/web/static/css/chat.css")
 RAIL_HTML = Path("app/web/templates/_app_rail.html")
 PROFILE_HTML = Path("app/web/templates/profile.html")
 
@@ -253,7 +254,7 @@ def _status_css_block() -> str:
 def test_rail_css_defines_all_four_states():
     block = _status_css_block()
     for state in ("running", "attention", "done", "error"):
-        assert f'.cloud-chat-status[data-state="{state}"]' in block, f"no rule for data-state={state}"
+        assert f'.cloud-chat-list-status[data-state="{state}"]' in block, f"no rule for data-state={state}"
 
 
 def test_the_status_dot_is_scoped_to_the_rail_history_region():
@@ -261,7 +262,7 @@ def test_the_status_dot_is_scoped_to_the_rail_history_region():
     for anything that is not the rail's conversation list."""
     block = _status_css_block()
     for line in block.splitlines():
-        if ".cloud-chat-status" not in line or "/*" in line or "*" == line.strip()[:1]:
+        if ".cloud-chat-list-status" not in line or "/*" in line or "*" == line.strip()[:1]:
             continue
         assert 'html[data-ui-layout="rail"] .rail-history' in line, f"unscoped status rule: {line.strip()}"
 
@@ -395,3 +396,22 @@ def test_the_nudge_intro_no_longer_names_one_channel():
     intro = show.split("hooks.renderAssistant(", 1)[1].split(");", 1)[0]
     assert "Telegram" not in intro, "the intro copy must stay channel-neutral"
     assert "I can notify you the moment it's done" in intro
+
+
+# --- The indicator's class is its own ---------------------------------------
+
+
+def test_indicator_class_is_not_redefined_by_chat_css():
+    """Regression guard: the indicator first shipped as `.cloud-chat-status`,
+    which chat.css ALREADY owns for the composer's status line — with a
+    `:empty { display: none }` rule that hid the (deliberately empty) dot on
+    /chat and nowhere else. The dot's class must stay out of chat.css entirely,
+    so /chat and every other rail page render the same span the same way."""
+    chat_css = _read(CHAT_CSS)
+    assert "cloud-chat-list-status" not in chat_css, (
+        "chat.css must not style .cloud-chat-list-status — the dot is owned by rail.css and must render "
+        "identically on /chat (chat.css loaded) and on every other rail page (chat.css absent)"
+    )
+    module = _read(MODULE_JS)
+    assert 'className = "cloud-chat-list-status"' in module
+    assert ".cloud-chat-status:empty" in chat_css, "the collision this guard exists for is gone — update or drop the test"

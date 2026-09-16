@@ -248,7 +248,7 @@
     const indicator = deriveIndicator(status, seen[chatId] || null);
     let dot = null;
     for (const child of li.children) {
-      if (child.classList && child.classList.contains("cloud-chat-status")) {
+      if (child.classList && child.classList.contains("cloud-chat-list-status")) {
         dot = child;
         break;
       }
@@ -259,7 +259,7 @@
     }
     if (!dot) {
       dot = document.createElement("span");
-      dot.className = "cloud-chat-status";
+      dot.className = "cloud-chat-list-status";
       dot.setAttribute("role", "img");
       const label = li.querySelector(".cloud-chat-list-label");
       // Right after the label, i.e. before the surface/paused/pin badges and
@@ -437,8 +437,11 @@
       notify(chatId, stored);
     }
     // Reading the answer as it lands IS having seen it — no tick on a reply
-    // that appeared in front of you.
-    if (chatId === currentChatId && visible && focused) rememberSeen(chatId);
+    // that appeared in front of you. Visibility is the whole test here, not
+    // focus: a tab on a second monitor with the keyboard elsewhere still has
+    // the answer on screen. Focus gates only the NOTIFICATION above, where
+    // "not focused" is exactly the reader an OS notification is for.
+    if (chatId === currentChatId && visible) rememberSeen(chatId);
     redecorate(chatId);
     syncTitle();
     document.dispatchEvent(
@@ -629,12 +632,17 @@
 
   // Coming back to the tab is the reader catching up on the conversation they
   // left open — clear its terminal marker the way opening a row does.
-  document.addEventListener("visibilitychange", () => {
+  function catchUpOnCurrent() {
     if (document.visibilityState !== "visible") return;
     if (!currentChatId) return;
     const indicator = deriveIndicator(statusByChat.get(currentChatId), seen[currentChatId] || null);
     if (indicator === "done" || indicator === "error") markSeen(currentChatId);
-  });
+  }
+  document.addEventListener("visibilitychange", catchUpOnCurrent);
+  // Same catch-up when the WINDOW regains focus: a turn that ended while the
+  // tab was visible but the reader was typing elsewhere left its tick (and
+  // owed them a notification); clicking back into the page is reading it.
+  window.addEventListener("focus", catchUpOnCurrent);
 
   window.agnesSessionStatus = {
     decorateRow,

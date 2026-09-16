@@ -76,7 +76,7 @@ runs on EVERY rail page, `/chat` included, so notifications fire from
 `/library` too.
 
 - `decorateRow(li, session)` — idempotent. Ensures one
-  `<span class="cloud-chat-status" data-state="…" role="img" aria-label="…">`
+  `<span class="cloud-chat-list-status" data-state="…" role="img" aria-label="…">`
   sits right after `.cloud-chat-list-label` (before the surface/paused/pin
   badges); removes it when there is nothing to show. `data-state` ∈
   `running` | `attention` | `done` | `error`. Both renderers call it.
@@ -129,14 +129,16 @@ runs on EVERY rail page, `/chat` included, so notifications fire from
   retrying on 4403/4503-style rejects after 3 tries. A `ping` every 30 s
   keeps proxies from idling the socket. The `ready` handshake of the
   CHAT socket is untouched — this is a separate connection.
-- `apply` on a status for the current, visible, focused conversation calls
-  `markSeen` immediately (no "done" tick on the answer you just read).
+- `apply` on a status for the current, VISIBLE conversation calls `markSeen`
+  immediately (no "done" tick on the answer you just read) — visibility, not
+  focus: focus gates only the notification. `visibilitychange` → visible and
+  `window` `focus` both re-run the same catch-up for the current row.
 - Dispatches `document` `CustomEvent("agnes:session-status", {detail:
   {chatId, status, indicator}})` after each apply (informational).
 
 ### Visual (rail.css, tokens only — `tests/test_design_system_contract.py`)
 
-Scoped under `html[data-ui-layout="rail"] .rail-history .cloud-chat-status`.
+Scoped under `html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status`.
 8 px circle, `flex-shrink: 0`, `pointer-events: none`.
 - `running`: `background: var(--ds-primary)`, 1.4 s ease-in-out opacity pulse
   (`@keyframes cloud-chat-status-pulse`, 1 → .35 → 1).
