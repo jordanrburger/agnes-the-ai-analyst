@@ -127,7 +127,8 @@ image and a `smoke-test` job pulls it and runs a docker-compose stack.
 If the smoke test fails:
 
 - `rollback-on-smoke-fail` calls `rollback.yml`, which re-points `:stable`
-  to the previous known-good build.
+  and `:rapid` to the previous known-good build. `:daily` is not touched —
+  roll it back with `promote-daily.yml -f source_tag=stable-YYYY.MM.N`.
 - A tracking issue labeled `bug` is opened with the failing image, the
   commit SHA, the deprecated tag, and the rollback target.
 

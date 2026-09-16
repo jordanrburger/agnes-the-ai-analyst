@@ -496,8 +496,8 @@ the on-VM Postgres side-car.
 published, the `smoke-test` job pulls the just-built image and runs
 `scripts/ops/post-deploy-smoke-test.sh` inside a docker-compose stack. If
 that job fails, the `rollback-on-smoke-fail` job calls the reusable
-`rollback.yml` workflow (see below) which re-points `:stable` to the
-previous known-good build, marks the failed image as `:deprecated-*`,
+`rollback.yml` workflow (see below) which re-points `:stable` and `:rapid`
+to the previous known-good build, marks the failed image as `:deprecated-*`,
 and opens a tracking issue labeled `bug`.
 
 ### `rollback.yml` — reusable + manual rollback
@@ -508,7 +508,7 @@ Two entry points:
 - **`workflow_dispatch`** for manual operator rollback when something
   breaks post-deploy that the auto smoke-test missed.
 
-**Manual rollback** — flip `:stable` back to a previous good build:
+**Manual rollback** — flip `:stable` and `:rapid` back to a previous good build:
 
 ```bash
 gh workflow run rollback.yml \
@@ -519,7 +519,7 @@ gh workflow run rollback.yml \
 By default `target_image_tag` resolves by walking back through `stable-*`
 git tags newest-first and picking the first that does NOT already carry a
 `:deprecated-<stripped>` GHCR alias (i.e. wasn't previously auto-rolled-
-back). That prevents cascading failures from re-pointing `:stable` at a
+back). That prevents cascading failures from re-pointing the rapid channel at a
 known-broken image. To force a specific target:
 
 ```bash
@@ -531,9 +531,10 @@ gh workflow run rollback.yml \
 
 Notes:
 - The workflow does NOT delete the failed git tag (CalVer immutability is
-  preserved) — only the GHCR `:stable` alias is re-pointed and the failed
+  preserved) — only the GHCR `:stable` and `:rapid` aliases are re-pointed
+  (never `:daily`, and never the Artifact Registry mirror) and the failed
   image gains a `:deprecated-*` audit alias.
-- Re-tag order is `:stable` recovery first, then `:deprecated-*` audit, so
+- Re-tag order is `:stable`/`:rapid` recovery first, then `:deprecated-*` audit, so
   a mid-step interruption leaves production healthy with at-worst missing
   audit metadata.
 - Concurrency: `cancel-in-progress: false` (overrides the caller workflow's
@@ -555,6 +556,10 @@ every `main` merge (both tags are pushed by `release.yml`, and `rollback.yml`
 re-points both). Keep it for instances already pinned to it; pin `rapid` for
 anything new. The `stable-YYYY.MM.N` CalVer tags are unrelated — they name a
 BUILD, not a channel, and keep that prefix.
+
+`:rapid` exists in GHCR only. `rollback.yml` cannot re-point a tag in the
+Artifact Registry mirror, so a mirror-backed instance pins `daily` or a
+CalVer tag, never `rapid`.
 
 `promote-daily.yml` runs daily and re-points `:daily` (GHCR, plus the
 Artifact Registry mirror when configured) at the digest `:rapid` holds at
