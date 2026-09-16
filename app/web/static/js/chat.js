@@ -8201,10 +8201,13 @@ function prewarmSession(chatId) {
  *  a session that has none and never will. The abandoned row stayed live
  *  against the per-user concurrency cap, and picking a third agent in a row
  *  was refused (review on #2389). Same PROOF requirement as the general
- *  helper: only a history fetch that came back empty
- *  (`_sessionEmptyConfirmed`) lets a session be archived. */
-async function _releaseSwappedEmptySession() {
-  if (!currentChatId || !_sessionEmptyConfirmed) return;
+ *  helper: only a history fetch that came back empty lets a session be
+ *  archived — but the proof arrives as a PARAMETER, captured by the caller
+ *  together with the swap decision, because `_markConversationStarted`
+ *  resets `_sessionEmptyConfirmed` as well as setting `_sessionHasTurns`, and
+ *  reading the flag here always answered "unproven". */
+async function _releaseSwappedEmptySession(confirmedEmpty) {
+  if (!currentChatId || !confirmedEmpty) return;
   const leaving = currentChatId;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
@@ -8216,7 +8219,7 @@ async function _releaseSwappedEmptySession() {
   }
 }
 
-async function ensureWsReady(swapAgent = false) {
+async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
   // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
@@ -8250,7 +8253,7 @@ async function ensureWsReady(swapAgent = false) {
     // Release the session we are leaving BEFORE creating its replacement —
     // `newChat` would try, but its own helper reads `_sessionHasTurns`,
     // which the caller has already set (see `_releaseSwappedEmptySession`).
-    await _releaseSwappedEmptySession();
+    await _releaseSwappedEmptySession(releaseLeaving);
     await newChat(_pendingAgentSlug || undefined);
   } else if (ws && ws.readyState === 1) {
     return;
@@ -8310,6 +8313,12 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // the eagerly-created session already had. Order is the bug; capturing here
   // is the fix.
   const swapAgent = !!currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
+  // …and the PROOF that the session a swap abandons is safe to archive,
+  // captured here for the same reason: `_markConversationStarted` resets
+  // `_sessionEmptyConfirmed` along with setting `_sessionHasTurns`, so the
+  // release helper reading the flag later always found it unproven and the
+  // abandoned session stayed live against the concurrency cap.
+  const releaseLeaving = swapAgent && _sessionEmptyConfirmed;
   // The conversation is now under way, so the agent is settled for good: a
   // session's scope/memory/model/budget are fixed at creation and cannot be
   // re-pointed mid-thread. Marking it here rather than at session creation is
@@ -8341,7 +8350,7 @@ async function submitUserMessage(text, { echo = true } = {}) {
   //    undo step 1.
   try {
     _resetWsReconnect();
-    await ensureWsReady(swapAgent);
+    await ensureWsReady(swapAgent, releaseLeaving);
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so

@@ -31,8 +31,8 @@ _SLICES = (
     "function _namedAgentForSession() {",
     "function _selectedAgent() {",
     "function _pendingPickChangesAgent() {",
-    "async function _releaseSwappedEmptySession() {",
-    "async function ensureWsReady(swapAgent = false) {",
+    "async function _releaseSwappedEmptySession(confirmedEmpty) {",
+    "async function ensureWsReady(swapAgent = false, releaseLeaving = false) {",
 )
 
 AGENTS = [
@@ -90,8 +90,12 @@ def _run(state: dict) -> dict:
             # then awaits the socket. Reproduced exactly, because doing it the
             # other way round is precisely the bug this file now guards.
             "const swapAgent = !!currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();",
-            "_sessionHasTurns = true;   // _markConversationStarted()",
-            "await ensureWsReady(swapAgent);",
+            "const releaseLeaving = swapAgent && _sessionEmptyConfirmed;",
+            # `_markConversationStarted()`, faithfully: it resets the emptiness
+            # proof as well as setting the turns flag — which is exactly why the
+            # proof has to be captured above rather than read later.
+            "_sessionHasTurns = true; _sessionEmptyConfirmed = false;",
+            "await ensureWsReady(swapAgent, releaseLeaving);",
             "calls.boundTo = _currentAgentId;",
             "console.log(JSON.stringify(calls));",
         ]
@@ -217,6 +221,19 @@ class TestTheOrderIsTheContract:
             "the swap decision moved after _markConversationStarted(), which sets "
             "_sessionHasTurns — the flag the decision reads. It will silently never fire."
         )
+
+    def test_the_release_proof_is_captured_before_the_conversation_is_marked_started(self):
+        """`_markConversationStarted` resets `_sessionEmptyConfirmed` too, so a
+        release helper that read the flag afterwards always found it unproven
+        and kept the abandoned session live (review on #2389)."""
+        src = self._src()
+        submit = src.index("async function submitUserMessage")
+        end = src.index("\n}\n", submit)
+        body = src[submit:end]
+        capture = body.index("const releaseLeaving = swapAgent && _sessionEmptyConfirmed;")
+        mark = body.index("_markConversationStarted()")
+        assert capture < mark, "the emptiness proof is read after the line that resets it"
+        assert "ensureWsReady(swapAgent, releaseLeaving)" in body
 
     def test_the_decision_is_passed_in_rather_than_remade(self):
         """`ensureWsReady` must not re-derive it: by the time it runs, the flag
