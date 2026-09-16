@@ -1,2 +1,0 @@
-### Internal
-- The Devin approval bridge (`devin-clean-approves.yml`) runs its read-only lookups — the compare call and the commit-status list — on the Actions job token instead of the dedicated bot token. The fine-grained bot token lacked `contents`/`statuses` read, so both lookups 403ed on every poll ("Resource not accessible by personal access token") and a PR whose head had moved since Devin's verdict — every rebased or follow-up-pushed PR — could never be approved; the queue looked stuck.
