@@ -4077,11 +4077,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
-  // Only when a DIFFERENT session becomes current. A reconnect of the
-  // session the landing already sits on (`reconnecting: true`, or the
-  // send path re-opening `currentChatId`) is not a change of mind, and
-  // clearing here dropped a pick the reader was still looking at.
-  if (_switchingSession) _clearPendingAgent();
+  if (_switchingSession) _clearPendingAgent();   // a reconnect keeps the pick — see `_clearPendingAgent`
   // The earliest point this page knows WHICH conversation a message would go
   // to — and for a brand-new chat the only one, since the composer was focused
   // before the session existed.
