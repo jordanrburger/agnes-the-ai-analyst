@@ -139,20 +139,49 @@ jobs:
           # depth), the worst case is missing audit metadata — production
           # is already healthy. The reverse order risked :stable stuck on
           # the broken image.
+          set -euo pipefail
+          # :stable and :rapid are one channel under two names and are pushed
+          # separately, so a transient registry error must not leave them on
+          # different builds: retry each push, then verify both resolve to the
+          # target digest before touching the audit tag.
+          push_with_retry() {
+            local ref="$1" attempt
+            for attempt in 1 2 3; do
+              docker push "$ref" && return 0
+              echo "::warning::push of $ref failed (attempt $attempt/3)"
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
+
           docker pull "$REPO:$TARGET"
           docker tag "$REPO:$TARGET" "$REPO:stable"
-          docker push "$REPO:stable"
-          # :rapid is the same channel under its delivery-channel name, so it
-          # must land on the recovered build too — an instance following it
-          # would otherwise stay on the broken image.
           docker tag "$REPO:$TARGET" "$REPO:rapid"
-          docker push "$REPO:rapid"
+          STATUS=0
+          push_with_retry "$REPO:stable" || STATUS=1
+          push_with_retry "$REPO:rapid" || STATUS=1
+          WANT=$(digest_of "$REPO:$TARGET")
+          for alias in stable rapid; do
+            GOT=$(digest_of "$REPO:$alias" || echo "unresolved")
+            if [ "$GOT" != "$WANT" ]; then
+              echo "::error::$REPO:$alias is $GOT, not the rollback target $TARGET ($WANT) — re-run this workflow with the same inputs"
+              STATUS=1
+            fi
+          done
+          [ "$STATUS" = "0" ] || exit 1
 
           docker pull "$REPO:$FAILED"
           docker tag "$REPO:$FAILED" "$REPO:$DEPRECATED"
           docker push "$REPO:$DEPRECATED"
 
       - name: Open tracking issue
+        # Also after a failed re-tag: a half-finished rollback is exactly when
+        # someone has to look, and the run link in the body shows which alias
+        # did not move.
+        if: ${{ !cancelled() && steps.target.outputs.target != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FAILED: ${{ inputs.failed_image_tag }}

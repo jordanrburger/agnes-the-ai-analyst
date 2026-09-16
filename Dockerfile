@@ -28,7 +28,8 @@ ARG AGNES_VERSION=dev
 ARG RELEASE_CHANNEL=dev
 ARG AGNES_COMMIT_SHA=unknown
 ARG AGNES_TAG=unknown
-# The CalVer tag of THIS build. AGNES_TAG above carries the same value at build
+# The immutable tag of THIS build (CalVer, or sha-<commit>-<suffix> for a
+# variant image). AGNES_TAG above carries the same value at build
 # time, but a deployment's .env sets AGNES_TAG to the tag the instance follows
 # (a channel like `rapid`), and env_file wins over a Dockerfile ENV — so this
 # is the only build identity that survives into a running container.

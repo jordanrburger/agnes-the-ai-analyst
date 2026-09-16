@@ -598,7 +598,8 @@ auto-upgrade tick picks it up.
 `GET /api/version` separates the two: `delivery_channel` is the tag the
 instance follows (it equals `image_tag`, because a deployment's `.env` sets
 `AGNES_TAG` to that tag and `env_file` beats the image's own `ENV`),
-`build_tag` is the CalVer tag of the build it runs, and `channel` is the BUILD
+`build_tag` is the immutable tag of the build it runs (CalVer, or
+`sha-<commit>-<suffix>` for a rich image), and `channel` is the BUILD
 channel baked in at build time (`stable`/`dev`) — the same on both delivery
 channels.
 

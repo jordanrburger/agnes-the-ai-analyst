@@ -557,7 +557,7 @@ async def health_check_detailed(
             "version": os.environ.get("AGNES_VERSION", "dev"),
             "channel": os.environ.get("RELEASE_CHANNEL", "dev"),
             "image_tag": os.environ.get("AGNES_TAG", "unknown"),
-            "delivery_channel": os.environ.get("AGNES_TAG", "unknown"),
+            "delivery_channel": _delivery_channel(),
             "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
             "commit_sha": os.environ.get("AGNES_COMMIT_SHA", "unknown"),
         }
@@ -621,6 +621,14 @@ async def debug_throw(
     raise cls(msg)
 
 
+def _delivery_channel() -> str:
+    """The tag this deployment follows. Compose sets AGNES_DELIVERY_CHANNEL from
+    the same `${AGNES_TAG:-stable}` expression that picks the image; AGNES_TAG
+    alone is the fallback for runtimes that do not (it is the baked build tag
+    when nothing overrides it)."""
+    return os.environ.get("AGNES_DELIVERY_CHANNEL") or os.environ.get("AGNES_TAG", "unknown")
+
+
 @router.get("/api/version")
 async def version_info():
     """Lightweight version info — cacheable, no DB touch. Used by UI footer badge."""
@@ -628,10 +636,11 @@ async def version_info():
         "version": os.environ.get("AGNES_VERSION", "dev"),
         # Build channel baked at build time (stable/dev) — the same on every
         # delivery channel. `delivery_channel` is the tag this instance follows
-        # (rapid/daily/a CalVer pin); `build_tag` names the build it runs.
+        # (rapid/daily/a CalVer pin); `build_tag` is the immutable tag of the
+        # build it runs.
         "channel": os.environ.get("RELEASE_CHANNEL", "dev"),
         "image_tag": os.environ.get("AGNES_TAG", "unknown"),
-        "delivery_channel": os.environ.get("AGNES_TAG", "unknown"),
+        "delivery_channel": _delivery_channel(),
         "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
         "deployed_at": _DEPLOYED_AT,
     }
