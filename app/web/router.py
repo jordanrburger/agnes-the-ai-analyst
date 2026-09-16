@@ -6491,7 +6491,7 @@ def library_detail(
     # collection_source_managed on POST .../files) — tell the reader up
     # front instead of rendering a drop zone that can only fail.
     from app.api.collections import source_managing_connection
-    from src.collection_sources import collection_sources_from_connections
+    from src.collection_sources import collection_source
 
     managing = source_managing_connection(col["id"])
 
@@ -6571,9 +6571,12 @@ def library_detail(
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
         # The same descriptor the API and the agent see (`source` on
-        # /api/collections) — derived from the one connection row already in
-        # hand, so this costs no further read.
-        collection_source=(collection_sources_from_connections([managing]).get(col["id"]) if managing else None),
+        # /api/collections) — built from EVERY connection feeding this
+        # collection, not just the managing one `managing` names: a site
+        # split's siblings share one collection, and a page built from the
+        # first sibling alone would drop the others' folders and disagree
+        # with the API and the Library index (Devin Review on #2577).
+        collection_source=collection_source(col["id"]) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
     return templates.TemplateResponse(request, "library_detail.html", ctx)

@@ -319,3 +319,29 @@ def test_a_source_managed_collection_names_its_source_on_the_page_and_the_index(
     index = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
     assert index.status_code == 200
     assert label in index.text
+
+
+def test_a_split_collection_page_names_every_sibling_part(seeded_app, tmp_path):
+    """Two parts of one site split feed ONE collection. The page must show
+    the family and both folders — the same descriptor the API returns —
+    not the first part alone (Devin Review on #2577)."""
+    from src.repositories import source_connections_repo
+
+    doc = tmp_path / "f.csv"
+    doc.write_text("f\n")
+    corpus_id = _new_corpus("split-shared-ui")
+    _add_file(corpus_id, "f.csv", "csv", str(doc))
+    for part, folder in ((1, "Clients/Acme"), (2, "Clients/Beta")):
+        source_connections_repo().create(
+            id=f"conn-ui-split-{part}",
+            name=f"Corp — part {part}/2",
+            source_type="sharepoint",
+            config={
+                "split": {"parent_connection_id": "conn-ui-split-parent", "part": part, "n": 2},
+                "scopes": [{"source_scope_id": f"f{part}", "display_path": folder, "collection_id": corpus_id}],
+            },
+        )
+
+    r = seeded_app["client"].get("/library/split-shared-ui", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    assert "SharePoint · Corp (2 parts) · Clients/Acme, Clients/Beta" in r.text
