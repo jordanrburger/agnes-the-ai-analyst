@@ -2683,11 +2683,7 @@ def _config_row(
         )
     else:
         editable = False
-        lock_reason = (
-            "deploy-time configuration: the `extraction` section is deliberately not "
-            "admin-writable (it is the section a producer command line lives in), so "
-            "this value is changed in instance.yaml and applied on deploy"
-        )
+        lock_reason = "deploy-time configuration: this value is changed in instance.yaml and applied on deploy"
 
     return {
         "key": ".".join(config_keys) if config_keys else None,

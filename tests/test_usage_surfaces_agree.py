@@ -460,3 +460,33 @@ def test_cost_card_stops_claiming_priced_when_sessions_are_unpriced(agree):
     assert 'id="k-cost-sub"' in html, "the sub-label must be addressable to be corrected"
     assert "cost_unpriced_sessions" in html
     assert "not priced" in html
+
+
+def test_unpriced_sessions_carry_their_token_magnitude(agree):
+    """A count cannot separate a trivial legacy session from an expensive one,
+    so the card would warn identically about either (Devin Review on #2375).
+    The magnitude comes from the same pair of reads the count does."""
+    d = _adoption_user(agree)
+    assert d["cost_unpriced_sessions"] == 0
+    assert d["cost_unpriced_tokens"] == 0
+
+    conn = get_system_db()
+    try:
+        conn.execute(
+            "INSERT INTO usage_session_summary "
+            "(session_file, session_id, username, user_id, primary_model, started_at, "
+            " active_seconds, wall_seconds, user_messages, tool_calls, tool_errors, "
+            " input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, "
+            " processor_version) "
+            "VALUES (?, ?, ?, NULL, ?, current_timestamp - INTERVAL 1 HOUR, "
+            "        60, 60, 1, 1, 0, 4000, 1000, 0, 0, 1)",
+            [f"{ANALYST_ID}/legacy-big.jsonl", "s-an-legacy-big", ANALYST_EMAIL.split("@")[0], MODEL],
+        )
+    finally:
+        conn.close()
+
+    after = _adoption_user(agree)
+    assert after["cost_unpriced_sessions"] == 1
+    assert after["cost_unpriced_tokens"] == 5000, (
+        "the warning must say how much went unpriced, not merely that something did"
+    )

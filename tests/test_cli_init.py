@@ -12,6 +12,7 @@ def _clean(s: str) -> str:
 
 from cli.commands.init import init_app  # noqa: E402
 
+import json
 import pytest  # noqa: E402
 
 runner = CliRunner()
@@ -94,6 +95,12 @@ def test_init_writes_expected_files(tmp_path, monkeypatch):
     assert (tmp_path / "CLAUDE.md").exists()
     assert "agnes pull" in (tmp_path / "CLAUDE.md").read_text()
     assert (tmp_path / ".claude" / "settings.json").exists()
+    # Permission seed is project-scoped and narrow: every `agnes` command is
+    # pre-approved, but no bare "Bash" that would bypass the person's own mode.
+    seeded = json.loads((tmp_path / ".claude" / "settings.json").read_text())
+    allow = seeded["permissions"]["allow"]
+    assert "Bash(agnes *)" in allow
+    assert "Bash" not in allow
     assert (tmp_path / ".claude" / "CLAUDE.local.md").exists()
     assert (tmp_path / "AGNES_WORKSPACE.md").exists()
     # run_pull always creates the analytics.duckdb file (load-bearing).

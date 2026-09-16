@@ -179,6 +179,11 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/facts/stats/rebuild": "facts.stats.rebuild",
+    # -- app.api.admin_session_analysis --
+    # A dry-run diagnostic: reports what a backfill would cost, spends and
+    # writes nothing. POST only because it takes no cacheable identity.
+    "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
+    "POST /api/admin/session-analysis/run": "session_analysis.run",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -530,6 +535,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/me/display-name": "user_display_name_updated",
     "POST /api/me/elevation": "admin_elevation_paused",
     "POST /api/me/onboarded": "user_onboarded",
+    "POST /api/me/setup-code": "setup_code_minted",
     # -- app.api.memory --------------------------------------------------------
     "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
     "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
@@ -897,6 +903,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
     # -- app.api.admin_reports --
     "GET /api/admin/reports/marketplace-digest": "reports.marketplace_digest",
+    # -- app.api.admin_session_analysis --
+    "GET /api/admin/session-analysis/facets": "exempt:ui_support",
+    "GET /api/admin/session-analysis/status": "exempt:ui_support",
+    "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "exempt:ui_support",
     "GET /api/admin/sessions/kpis": "exempt:ui_support",
@@ -1028,7 +1038,17 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{slug}/runs": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
-    "GET /api/v1/jobs/{job_id}": "exempt:noise",
+    # Not noise like the admin worker-queue read below: a completed read
+    # here hands back `result` -- the agent's actual answer, the owner's own
+    # content, not an ops status blip -- so it is a real, cataloged read
+    # action. Self-audited (not left to AuditFallbackMiddleware): PAT
+    # resolution can write its own `token.first_use_new_ip` row earlier in
+    # the SAME request (MCP transport auth records no client IP, so this
+    # route's localhost self-call from `agent_job_get` looks like a new IP
+    # to the token), which would leave the fallback's zero-counter check
+    # believing this route's own action already fired and skip it --
+    # exactly on the PAT-over-MCP path this route exists for.
+    "GET /api/v1/jobs/{job_id}": "agent.job_read",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     # -- app.api.agent_sessions --
@@ -1240,9 +1260,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/mcp/http": "exempt:noise",
     # -- app.api.mcp_user_secrets --
     "GET /api/mcp/sources/{source_id}/my-secret": "mcp_user_secret.read",
+    # -- app.api.llms_txt --
+    # Public, secret-free setup guide an agent fetches from the two-line
+    # prompt on /home — a served discovery document, like /.well-known/*.
+    "GET /llms.txt": "exempt:static",
     # -- app.api.me --
     "GET /api/me/external-identity": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
+    "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
@@ -1469,6 +1494,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
+    "GET /admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
@@ -1765,6 +1791,11 @@ JOB_POSTURE: dict[str, str] = {
     "webhook-deliver": "job.run",
     "knowledge-packaging": "job.run",
     "conversation-export": "conversations.export",
+    # Chat-corpus facet extraction (design 2026-09-14, Task 9) writes no
+    # `log_safe` row of its own -- the generic `job.run` row `dispatch_job`
+    # already writes is the only one, so there is nothing more specific to
+    # name (see "Supplements" above).
+    "session-facets": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
@@ -1920,6 +1951,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
+    # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
+    # exact action per the "names a more specific action" shape.
+    "agent_job_get": "agent.job_read",
     "agent_usage": "exempt:self",
     # A caller reading their OWN agents' run history / attention feed —
     # `self` for the same reason the REST siblings are (see the

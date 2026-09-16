@@ -19,6 +19,17 @@ Most knobs resolve in this order — **first non-empty wins**:
 2. **`instance.yaml`** — the static base at `config/instance.yaml` deep-merged
    with the admin overlay written to `${DATA_DIR}/state/instance.yaml` by
    `/admin/server-config`. The overlay wins per-leaf.
+   A `${VAR}` reference resolves wherever it appears in the static base. In
+   the overlay it resolves only in a credential field (`api_key`,
+   `client_secret`, `password`, …) outside `connectors`, and only for an env
+   var bound to that exact field. The default bindings are `ai.api_key` →
+   `ANTHROPIC_API_KEY`, `LLM_API_KEY` or `OPENROUTER_API_KEY`;
+   `ai.anthropic_api_key` → `ANTHROPIC_API_KEY`; and
+   `auth.keboola.client_secret` → `KEBOOLA_OAUTH_CLIENT_SECRET`.
+   `AGNES_CONFIG_OVERLAY_ENV_REFS` replaces (not extends) them with
+   comma-separated `<dotted.key.path>=<ENV_VAR>` entries, for example
+   `ai.api_key=MY_PROXY_KEY`. Any other overlay reference stays literal text,
+   and `/admin/server-config` refuses to save it.
 3. **Built-in default** — baked into the resolver in `app/instance_config.py`.
 
 > **Footgun:** because the env var wins over `instance.yaml`, an instance that
@@ -175,7 +186,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Show the homepage status frame (sync/sessions/tokens) | `AGNES_HOME_SHOW_STATUS_FRAME` | `instance.home.show_status_frame` | `true` | `get_home_status_frame_visibility()` |
 | Operator-authored Overview HTML on `/home` | `AGNES_INSTANCE_OVERVIEW` | `instance.overview` | `""` (hidden) | `get_instance_overview()` |
 | Operator-authored Support HTML on `/home` | `AGNES_INSTANCE_SUPPORT` | `instance.support` | `""` (hidden) | `get_instance_support()` |
-| Operator-authored preamble injected at the TOP of the `agnes init` install prompt (above `Set up the … CLI`). Empty/unset emits zero lines (default prompt byte-identical). `{instance_brand}` and the other server-side placeholders are substituted, but it must NOT contain a literal `{server_url}` (resolves at click time, not in the preamble) and must NOT reference `{token}` at all (no longer a prompt placeholder — the token is handed off via /home step 4 into `~/.agnes/token`). | `AGNES_INSTANCE_CUSTOM_PREAMBLE` | `instance.custom_preamble` | `""` (no extra lines) | `get_instance_custom_preamble()` |
+| Operator-authored preamble injected at the TOP of the `agnes init` install prompt (above `Set up the … CLI`). Empty/unset emits zero lines (default prompt byte-identical). `{instance_brand}` and the other server-side placeholders are substituted, but it must NOT contain a literal `{server_url}` (resolves at click time, not in the preamble) and must NOT reference `{token}` at all (no longer a prompt placeholder — the token is handed off by the install guide's login-token step into `~/.agnes/token`). | `AGNES_INSTANCE_CUSTOM_PREAMBLE` | `instance.custom_preamble` | `""` (no extra lines) | `get_instance_custom_preamble()` |
 | Admin contact address for user-side "email admin" prompts | `AGNES_INSTANCE_ADMIN_EMAIL` | `instance.admin_email` | `""` | `get_instance_admin_email()` |
 | Infrastructure/provisioning repo URL (used by operator plugin to name the concrete infra repo for this instance; empty = vendor-neutral OSS default) | `AGNES_INFRA_REPO_URL` | `instance.infra_repo_url` | `""` (unset) | `get_infra_repo_url()` |
 | Refresh-cadence string shown in the welcome prompt | — | `instance.sync_interval` | `1 hour` | `get_sync_interval()` |
@@ -300,6 +311,31 @@ optionally narrows which chat surfaces are included (empty = every
 surface). Same `observability.content_export` policy gate as the pull
 endpoint — refuses with no outbound request at all, and never advances the
 watermark, when that policy is off or excludes workload `chat`.
+
+### Session analysis (conversation facet extraction)
+
+See [`session-analysis.md`](session-analysis.md) for the full reference —
+the two corpora, incremental caching, the reconciliation rules, and cost.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Facet-extraction config block (`None` = off) | `session_analysis.enabled` | `false` | `get_session_analysis_config()` |
+
+Off by default. Setting `enabled: true` turns it on; `model` (blank = the
+instance's own `ai.model`, which may be a frontier model — one call per
+conversation, so pinning a small model here is the cost control) pins a
+specific model; `corpora`
+(empty = both) narrows to a subset of `[chat, analyst]`;
+`max_conversations_per_run` (default `500`, clamped `1`-`10000`) and
+`max_concurrent` (default `8`, clamped `1`-`32`) bound one scheduler tick.
+Turning it on is what registers the scheduler rows for the enabled corpora
+(`SCHEDULER_SESSION_FACETS_INTERVAL`, default hourly, drives both);
+Postgres-only — a DuckDB-backed instance's drivers no-op cleanly rather than
+erroring. The `conversation_language` facet additionally needs the optional
+`agnes[session-analysis]` extra (just `langdetect` — pure Python, no torch).
+The published image installs it. On a build that does not, that one field is
+always `"und"` and every other facet is unaffected — the import is lazy and
+its absence is a clean fallback, not an error.
 
 ---
 
@@ -482,9 +518,10 @@ values. Never commit `.env`.
 | `AGNES_BUILDER_STUB` | `1` makes the conversational builders (Library items, agents, data packages, MCP sources, linked apps) answer with a scripted stand-in instead of calling the model — for UI work with no credential configured. Every turn reports which engine answered it and the page shows a standing notice, so a stubbed builder never passes for a real one. `TESTING=1` forces it (a test must not reach the network); otherwise it is opt-in, and deliberately NOT implied by `LOCAL_DEV_MODE` — that would leave no way to run a local instance with auth AND a real turn |
 | `LOG_LEVEL` | Logging level: `debug`, `info`, `warning`, `error` |
 | `DOMAIN` | Public hostname for Caddy TLS (production profile) |
+| `DOMAIN_ALIAS` | Legacy hostname to keep answering during a domain migration (see [`docs/DEPLOYMENT.md`](DEPLOYMENT.md) → *Migrating to a new domain*). Read by both Caddy (the alias site block: notice page + 308 catch-all + a proxied MCP surface) and the app, which makes the MCP protected-resource metadata and 401 challenge alias-aware for this one hostname — `resource` follows it, the issuer stays canonical. Exactly one hostname, no list (Caddyfile env substitution is token-level). Blank or unset retires it. |
 | `AGNES_BASE_URL` | Operator-pinned public origin (see below). Wins over `SERVER_URL`. |
 | `SERVER_URL` | Deployment's public URL (see below). |
-| `AGNES_INTERNAL_URL` | Data-rails-only server URL for the chat sandbox + workspace seed (see below). |
+| `AGNES_INTERNAL_URL` | Data-rails-only server URL for the chat sandbox + workspace seed (see below). Wins over `SERVER_URL` when `chat.provider` is `docker`. |
 
 ### Public origin & data-rails URLs
 
@@ -495,10 +532,20 @@ Three URL variables with distinct jobs:
   discovery metadata, connector/Cowork bundles, and external links. When both
   are unset, the origin is derived per-request from the incoming host
   (proxy-aware), so most TLS-proxied deployments don't need either.
-- **`SERVER_URL`**, then **`AGNES_INTERNAL_URL`** — the *data rails* chain
-  (`agnes_server_url()` in `app/chat/manager.py`): the URL the cloud-chat
-  sandbox (`AGNES_SERVER` for the agnes CLI) and the seeded analyst workspace
-  use to reach the server. Falls back to loopback for local dev.
+- the *data rails* chain (`sandbox_rails_url()` in `app/chat/config.py`,
+  exposed as `agnes_server_url()` in `app/chat/manager.py`): the URL the
+  cloud-chat sandbox (`AGNES_SERVER` for the agnes CLI) and the seeded analyst
+  workspace use to reach the server. Falls back to loopback for local dev. The
+  order depends on `chat.provider`, because the two sandbox topologies want
+  opposite answers:
+  - **`docker`** — **`AGNES_INTERNAL_URL`**, then **`SERVER_URL`**. The
+    sandbox is a container on this host whose only network (under the default
+    `chat.docker_egress_mode: none`) is an `internal` bridge with no route off
+    the host and no external DNS, so the container-reachable address wins and
+    a domain instance does not have to give up its public origin to fix chat.
+  - **anything else** (the embedded `kai-agent` engine) — **`SERVER_URL`**,
+    then **`AGNES_INTERNAL_URL`**. That sandbox is a remote microVM egressing
+    from the public internet; a compose service name does not resolve there.
 
 > **Plain-HTTP deployments** (`tls_mode=none`, no TLS proxy): an `http://`
 > non-localhost URL cannot serve as an MCP OAuth issuer (RFC 8414 requires
@@ -506,7 +553,9 @@ Three URL variables with distinct jobs:
 > streamable MCP connector at `/api/mcp/http` — the app boots and logs a loud
 > ERROR, everything else keeps working. To get cloud-chat data rails without
 > touching the public origin (and without the ERROR), set `AGNES_INTERNAL_URL`
-> instead — it feeds *only* the rails chain, never OAuth metadata.
+> instead — it feeds *only* the rails chain, never OAuth metadata. On
+> `chat.provider: docker` you do not even need to unset `SERVER_URL`:
+> `AGNES_INTERNAL_URL` takes precedence there.
 
 ---
 

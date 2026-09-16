@@ -12,6 +12,15 @@
   many sessions went unpriced instead. The leaderboard's em dash for such a
   row is unchanged and stays deliberately distinct from `$0`: the spend is
   unknown, not zero.
+- **A partial-cost warning says how much went unpriced, not just how often.**
+  `cost_unpriced_sessions` counted sessions, so a $0.001 legacy session and an
+  expensive one produced the same sentence; `cost_unpriced_tokens` rides
+  alongside it and the card shows both.
+- The telemetry Cost card says it is unfiltered. Every other KPI in that row
+  narrows with the filters below it; this one is instance-wide for the window,
+  and the label now says so instead of leaving the difference to be inferred.
+  A guard also pins the four pages' `fmtUsd` to one another, so the same spend
+  cannot start rendering two ways depending on which card you read.
 - **The adoption leaderboard prices a whole page in one query.** Each row
   called the per-user pricing read, and each of those did three reads — one a
   Python fold over that user's ENTIRE session list, because the windowed

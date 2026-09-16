@@ -313,6 +313,10 @@ def adoption_user_kpis(
     # restricted to rows that carry a user_id — exactly what pricing covers.
     id_only = usage_repo().adoption_user_kpis(cutoff, user_id, "")
     unpriced = max(0, int(k.get("sessions") or 0) - int(id_only.get("sessions") or 0))
+    # A count alone cannot tell a trivial legacy session from an expensive one,
+    # so the card would warn identically about $0.001 and $40 (Devin Review on
+    # #2375). The token magnitude comes from the same pair of reads.
+    unpriced_tokens = max(0, int(k.get("tokens") or 0) - int(id_only.get("tokens") or 0))
     _audit(user, "adoption.user_kpis", {"window": window, "target": user_id})
     return {
         "window": window,
@@ -323,6 +327,7 @@ def adoption_user_kpis(
         "wall_hours": _hours(k["wall_seconds"]),
         "cost_usd": usage_stats.cost_usd_for_user(user_id, _since_days(window)),
         "cost_unpriced_sessions": unpriced,
+        "cost_unpriced_tokens": unpriced_tokens,
         **k,
     }
 

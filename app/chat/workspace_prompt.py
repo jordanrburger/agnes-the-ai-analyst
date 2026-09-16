@@ -36,8 +36,11 @@ def render_sandbox_workspace_prompt(
     Returns ``None`` on any failure so a caller falls back to the bundled
     static CLAUDE.md rather than failing to prepare a workspace at all.
 
-    ``server_url`` defaults to ``agnes_server_url()``, the same fallback chain
-    the sandbox env uses (``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback).
+    ``server_url`` defaults to ``agnes_server_url()`` with no provider — the
+    public-first chain (``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback),
+    which is right for this default's only caller, the embedded ``kai-agent``
+    engine's remote sandbox. The native/docker seed passes its own value,
+    resolved with ``provider="docker"`` in app/main.py (#2418).
 
     ``conn`` is optional and stays optional on purpose: this module opens no
     connection of its own. ``resolve_prompt`` binds a supplied DuckDB
