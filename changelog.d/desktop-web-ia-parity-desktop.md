@@ -20,6 +20,11 @@
   desktop within one such refresh. Starting a turn on the web for a
   conversation the desktop has open is now refused there too, with
   "Agnes is answering this conversation elsewhere; wait for it to finish."
+- **"Load more" paging for Library and Chats.** Both pages now surface the
+  Agnes CLI's real `next_cursor` and fetch the next page on demand instead of
+  silently capping at one page; the "Showing the first N…" disclosure stays
+  up until the last page is loaded. Agents has no such control — its CLI
+  command has no paging surface at all.
 
 ### Changed
 - **Developer surfaces are hidden by default.** The one-shot runner, the chat
@@ -30,13 +35,6 @@
 ### Removed
 - **The desktop's Marketplace screen.** Its rows are Library's Capabilities tab;
   `agnes marketplace` and `agnes my-stack` remain in the CLI for users.
-
-### Added
-- **"Load more" paging for Library and Chats.** Both pages now surface the
-  Agnes CLI's real `next_cursor` and fetch the next page on demand instead of
-  silently capping at one page; the "Showing the first N…" disclosure stays
-  up until the last page is loaded. Agents has no such control — its CLI
-  command has no paging surface at all.
 
 ### Fixed
 - **Library detail, Library add/remove, search and the Files drawer now decode
