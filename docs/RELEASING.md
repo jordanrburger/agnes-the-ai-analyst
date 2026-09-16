@@ -179,6 +179,15 @@ of approved because its label looked right. Approval is not merge: the PR
 still goes through the merge queue, which builds `main` + the PR and runs the
 required checks.
 
+The check runs on **every poll, not once**. `main`'s ruleset has
+`dismiss_stale_reviews_on_push: false`, so an approval outlives any push to
+the branch it approved — a one-off content check would be worth nothing the
+moment someone with write access pushed to `release-cut/vX.Y.Z` after it
+passed. So the workflow re-verifies every open cut each run and **dismisses
+its own approval** as soon as one stops qualifying. The invariant is "our
+approval means the diff passed at the last poll", which bounds the exposure to
+one poll interval rather than to the life of the PR.
+
 It needs a *second* identity, because GitHub refuses to let an account approve
 its own pull request and the cut is authored by the Actions token. That
 identity is the `devin-bridge` environment's `DEVIN_BRIDGE_TOKEN`. **Until

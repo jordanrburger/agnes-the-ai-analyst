@@ -32,6 +32,16 @@ name: Approve the release cut
 # queue, which builds `main` + the PR and runs the required checks before
 # anything lands.
 #
+# The check is CONTINUOUS, not a one-off, and that is what makes it sound.
+# `main`'s ruleset has `dismiss_stale_reviews_on_push: false`, so an approval
+# outlives any push to the branch it approved. A content check evaluated once
+# would therefore be worth nothing the moment someone with write access pushed
+# to `release-cut/vX.Y.Z` after it passed: the approval would persist and the
+# PR could reach the queue carrying anything. So every poll re-verifies every
+# open cut, and DISMISSES our own approval the moment a PR stops satisfying
+# the conditions. The invariant is "our approval means the diff passed at the
+# last poll", not "passed once, long ago".
+#
 # It is a POLLER, on purpose, for the same reason the Devin bridge is one: a
 # `pull_request`-triggered version would run the PR's own copy of this file
 # with a write token, so any same-repository author could edit the gate and
@@ -96,7 +106,12 @@ jobs:
           fi
 
           me=$(gh api user --jq '.login' 2>/dev/null || true)
-          echo "approving as: ${me:-<unknown>}"
+          if [ -z "$me" ]; then
+            echo "::error::could not resolve the approving identity — DEVIN_BRIDGE_TOKEN cannot call /user."
+            echo "Refusing to continue: without it, an approval of ours cannot be found again and therefore never dismissed."
+            exit 1
+          fi
+          echo "approving as: $me"
 
           # Only files a cut may touch. `changelog.d/` appears as deletions
           # (the cut folds the fragments in and removes them).
@@ -130,18 +145,35 @@ jobs:
               echo "#$n: head in another repository; skip"; continue
             fi
 
+            # Our own standing approval, if any. Needed both to skip
+            # re-approving and to withdraw it when the PR drifts.
+            ours=$(gh api "repos/$REPO/pulls/$n/reviews" --paginate \
+                     --jq "[.[] | select(.user.login == \"$me\" and .state == \"APPROVED\")] | last | .id // empty" \
+                   2>/dev/null || true)
+
             # The gate that actually matters: nothing outside a cut's shape.
             unexpected=$(gh pr diff "$n" --repo "$REPO" --name-only \
                           | grep -Ev "$allowed" || true)
             if [ -n "$unexpected" ]; then
               echo "::error::#$n is labelled release-cut but changes files a cut never touches:"
               printf '  %s\n' $unexpected
-              echo "::error::refusing to approve #$n — inspect it by hand."
+              if [ -n "$ours" ]; then
+                # It passed when we approved it and does not now — someone
+                # pushed after the fact. The ruleset does not dismiss on push,
+                # so withdrawing it is the only thing that stops this merging.
+                echo "::error::#$n drifted after we approved it; dismissing review $ours"
+                gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
+                  -f message="Withdrawn: this PR no longer looks like a release cut — it now changes files a cut never touches. Re-approved automatically only if it goes back to CHANGELOG.md, pyproject.toml, server.json, uv.lock and changelog.d/." \
+                  -f event=DISMISS >/dev/null \
+                  || echo "::warning::could not dismiss review $ours on #$n"
+              else
+                echo "::error::refusing to approve #$n — inspect it by hand."
+              fi
               continue
             fi
 
-            if [ "$(jq -r '.reviewDecision // ""' <<<"$pr")" = "APPROVED" ]; then
-              echo "#$n: already approved; nothing to do"; continue
+            if [ -n "$ours" ]; then
+              echo "#$n: still exactly a release cut, our approval stands"; continue
             fi
 
             echo "#$n: diff is exactly a release cut; approving"

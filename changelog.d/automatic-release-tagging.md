@@ -24,8 +24,11 @@
   environment's `DEVIN_BRIDGE_TOKEN`, because GitHub will not let an account
   approve its own pull request; **without that secret it does nothing and says
   so**, and the cut needs one human approval exactly as before. Approval is
-  not merge: the queue still builds and tests `main` + the PR.
-  `docs/RELEASING.md` carries the four-step setup.
+  not merge: the queue still builds and tests `main` + the PR. The check runs
+  on every poll and the workflow **dismisses its own approval** as soon as a
+  PR stops qualifying — `main` does not dismiss reviews on push, so a one-off
+  check would be worthless the moment someone pushed to the cut branch after
+  it passed. `docs/RELEASING.md` carries the four-step setup.
 - **Releases are serialized.** `tag-release.yml` had no concurrency group,
   which was harmless while it was dispatch-only but not once it fires on every
   cut: two overlapping runs each decide the "Latest" badge from the tags
