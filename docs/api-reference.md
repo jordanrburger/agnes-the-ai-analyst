@@ -4370,6 +4370,16 @@ interactive OAuth browser flow. The token is returned once and must be saved by 
 - /api/memory/{item_id}/provenance
 - /api/memory/{item_id}/vote
 
+`PATCH /api/memory/admin/{item_id}` also accepts `follow_ups` — a replace-all
+list of `{text, applies_to}` where `applies_to` holds typed catalog refs
+(`table:<id>`, `metric:<id>`, `glossary:<term>`, `document:<name>`), at most
+12 entries of 200 characters. They are the prompts the web chat offers as a
+"memory" chip under an answer whose `sources` block cites one of the refs
+(spec `docs/superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`).
+Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
+`501`, raised before any other field is written. List reads carry
+`follow_ups` on every item (`[]` on DuckDB).
+
 ### `/api/metrics` — Metric catalog (user-facing)
 
 - /api/metrics

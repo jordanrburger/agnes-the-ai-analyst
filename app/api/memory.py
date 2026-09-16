@@ -7,7 +7,7 @@ import uuid
 from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 import duckdb
 
 from app.auth.dependencies import get_current_user, _get_db
@@ -16,8 +16,11 @@ from app.auth.session_principal import PRINCIPAL_TYPES
 
 from src.audit_helpers import identity_for_audit, log_safe
 from src.knowledge_directive_scan import DELIVERY_NOTICE, scan_item
+from src.next_actions import validate_follow_ups
 from src.repositories import (
+    RequiresPostgresBackend,
     audit_repo,
+    knowledge_follow_ups_repo,
     knowledge_repo,
     memory_domains_repo,
     resource_grants_repo,
@@ -222,6 +225,14 @@ class CreateContradictionRequest(BaseModel):
     suggested_resolution: Optional[str] = None
 
 
+class FollowUpIn(BaseModel):
+    """One follow-up: the prompt and the typed catalog refs it applies to
+    (``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``)."""
+
+    text: str
+    applies_to: list[str] = Field(default_factory=list)
+
+
 class PatchItemRequest(BaseModel):
     """Partial update for a knowledge item via PATCH /api/memory/admin/{id}.
 
@@ -245,6 +256,20 @@ class PatchItemRequest(BaseModel):
     domain_ids: Optional[List[str]] = None
     tags: Optional[List[str]] = None
     audience: Optional[str] = None
+    #: Replace-all list of follow-up prompts (spec 2026-09-16 §2.2): ``[]``
+    #: clears, ``None`` leaves them untouched. Postgres-only — supplying it
+    #: on a DuckDB-backed instance is the typed 501, before any other write.
+    follow_ups: list[FollowUpIn] | None = None
+
+    @field_validator("follow_ups")
+    @classmethod
+    def _validate_follow_ups(cls, v):
+        if v is None:
+            return v
+        try:
+            return [FollowUpIn(**fu) for fu in validate_follow_ups([f.model_dump() for f in v])]
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class BulkUpdateRequest(BaseModel):
@@ -440,6 +465,7 @@ async def list_knowledge(
         # does. That is the whole point of a standing explainer.
         # (Devin Review on #1258.)
         payload["delivery_notice"] = DELIVERY_NOTICE if payload["items"] else None
+    _attach_follow_ups(payload["items"])
     return payload
 
 
@@ -742,6 +768,28 @@ async def get_provenance(
 
 
 # ---- Admin governance endpoints ----
+
+
+def _attach_follow_ups(items: list[dict]) -> list[dict]:
+    """Bulk-attach ``follow_ups`` to item rows; ``[]`` everywhere on a
+    DuckDB-backed instance (the table is Postgres-only) or on a failed read
+    — a list view must not 500 because a side table blinked."""
+    ids = [it["id"] for it in items if it.get("id")]
+    by_item: dict = {}
+    if ids:
+        try:
+            by_item = knowledge_follow_ups_repo().list_for_items(ids)
+        except RequiresPostgresBackend:
+            by_item = {}
+        except Exception:
+            logger.exception("knowledge follow-ups read failed; serving items without them")
+            by_item = {}
+    for it in items:
+        it["follow_ups"] = [
+            {"text": f["text"], "applies_to": f["applies_to"], "source": f["source"], "evidence": f.get("evidence")}
+            for f in by_item.get(it.get("id"), [])
+        ]
+    return items
 
 
 def _get_item_or_404(repo, item_id: str) -> dict:
@@ -1090,6 +1138,7 @@ async def admin_pending(
     else:
         items = repo.list_items(statuses=["pending"], category=category, limit=per_page, offset=offset)
     items = [_with_delivery_warnings(it) for it in items]
+    _attach_follow_ups(items)
     return {"items": items, "count": len(items), "delivery_notice": DELIVERY_NOTICE}
 
 
@@ -1445,6 +1494,11 @@ async def admin_patch_item(
     # empty-string short-circuit on ``domain``, and ``audience`` had no clearing
     # path at all. See PR #126 round-4 review.
     updates = request.model_dump(exclude_unset=True)
+    # Follow-ups live in their own Postgres-only table. Resolve the repo FIRST
+    # when they were supplied, so a DuckDB-backed instance answers the typed
+    # 501 before any other field of this PATCH is written.
+    follow_ups = updates.pop("follow_ups", None)
+    follow_ups_repo = knowledge_follow_ups_repo() if follow_ups is not None else None
     if "domain" in updates and updates["domain"]:
         _validate_domain_slug(updates["domain"], conn)
     # ``title`` is NOT NULL in the schema. ``exclude_unset=True`` lets explicit
@@ -1459,7 +1513,7 @@ async def admin_patch_item(
     # ``domain_ids`` column.
     domain_ids = updates.pop("domain_ids", None)
 
-    if not updates and domain_ids is None:
+    if not updates and domain_ids is None and follow_ups is None:
         return {"id": item_id, "updated": []}
 
     # tags is a list — JSON-encode to match the column type, mirroring create().
@@ -1492,6 +1546,9 @@ async def admin_patch_item(
     audit_keys = sorted(updates.keys())
     if domain_ids is not None:
         audit_keys.append("domain_ids")
+    if follow_ups_repo is not None:
+        follow_ups_repo.replace_for_item(item_id, follow_ups, created_by=user["email"], source="authored")
+        audit_keys.append("follow_ups")
     _audit_action(
         conn,
         user,
