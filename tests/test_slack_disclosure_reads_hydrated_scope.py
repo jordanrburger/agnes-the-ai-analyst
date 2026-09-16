@@ -38,12 +38,11 @@ REGISTRY = (
 @pytest.fixture
 def notify(monkeypatch):
     """Run `_notify_policied_scope` against a resolved TABLE authority and
-    report what it posted and what it asked the disclosure helper about."""
+    report what it posted."""
     from services.slack_bot import events
 
-    def run(agent_row, *, reach, policied=None, registry=REGISTRY, authority_fails=False):
+    def run(agent_row, *, reach, registry=REGISTRY, authority_fails=False):
         posted: list = []
-        asked: list = []
 
         async def _reply(channel, thread_ts, text, **kw):
             posted.append(text)
@@ -64,59 +63,41 @@ def notify(monkeypatch):
         monkeypatch.setattr(events, "send_thread_reply", _reply)
         monkeypatch.setattr(authority, "resolve_agent_authority", _authority)
         monkeypatch.setattr(repos, "table_registry_repo", lambda: _Registry())
-
-        import app.services.agent_ingredients as ingredients
-
-        def _disclose(knowledge, owner, *, table_ids=None):
-            asked.append({"knowledge": list(knowledge), "table_ids": list(table_ids or [])})
-            if policied is not None:
-                return list(policied)
-            return [{"table_id": t, "name": t} for t in table_ids or []]
-
-        monkeypatch.setattr(ingredients, "policy_disclosure_for_knowledge", _disclose)
         asyncio.run(events._notify_policied_scope("C1", "1.0", agent_row, {"id": "u1"}))
-        return posted, asked
+        return posted
 
     return run
 
 
 class TestTheNoticeReadsTheRuntimesAuthority:
     def test_a_policied_table_in_the_agents_reach_is_disclosed(self, notify):
-        posted, asked = notify({"id": "a1", "knowledge": None}, reach={"invoices", "orders"})
-        assert asked == [{"knowledge": [], "table_ids": ["invoices"]}]
+        posted = notify({"id": "a1", "knowledge": None}, reach={"invoices", "orders"})
         assert len(posted) == 1
         assert "invoices" in posted[0]
+        assert "orders" not in posted[0], "an unpolicied table has nothing to disclose"
 
     def test_the_column_is_never_consulted(self, notify):
         """A builder-created agent rescoped through `PUT /scope`: the column
         still says `pkg_old`, the runtime enforces `payroll`. The notice must
         follow the runtime — asking about the column would disclose a table
         the answer never touches and miss the one it does."""
-        _posted, asked = notify({"id": "a1", "knowledge": '["pkg_old"]'}, reach={"payroll"})
-        assert asked == [{"knowledge": [], "table_ids": ["payroll"]}]
+        posted = notify({"id": "a1", "knowledge": '["pkg_old"]'}, reach={"payroll"})
+        assert len(posted) == 1
+        assert "payroll" in posted[0]
 
     def test_an_agent_that_reaches_nothing_posts_nothing(self, notify):
         """A governance-created agent with no data rows, or an admin's
         `tables_mode: all` agent with no explicit grants (SR-1: never the
         short-circuit) — either way the runtime hands it no table."""
-        posted, asked = notify({"id": "a1", "knowledge": '["pkg_1"]'}, reach=set())
-        assert posted == []
-        assert asked == [], "nothing to disclose must not cost a diagnosis"
+        assert notify({"id": "a1", "knowledge": '["pkg_1"]'}, reach=set()) == []
 
     def test_a_reach_with_no_policied_table_posts_nothing(self, notify):
-        posted, asked = notify({"id": "a1", "knowledge": None}, reach={"orders"})
-        assert posted == []
-        assert asked == []
+        assert notify({"id": "a1", "knowledge": None}, reach={"orders"}) == []
 
     def test_a_policied_table_outside_the_reach_is_not_disclosed(self, notify):
-        _posted, asked = notify({"id": "a1", "knowledge": None}, reach={"invoices"})
-        assert asked == [{"knowledge": [], "table_ids": ["invoices"]}], "payroll is policied but out of reach"
-
-    def test_a_diagnosis_that_finds_nothing_posts_nothing(self, notify):
-        posted, _asked = notify({"id": "a1", "knowledge": None}, reach={"invoices"}, policied=[])
-        assert posted == []
+        posted = notify({"id": "a1", "knowledge": None}, reach={"invoices"})
+        assert len(posted) == 1
+        assert "payroll" not in posted[0], "payroll is policied but out of this agent's reach"
 
     def test_a_failed_authority_read_never_fails_the_turn(self, notify):
-        posted, asked = notify({"id": "a1", "knowledge": None}, reach={"invoices"}, authority_fails=True)
-        assert posted == []
-        assert asked == []
+        assert notify({"id": "a1", "knowledge": None}, reach={"invoices"}, authority_fails=True) == []

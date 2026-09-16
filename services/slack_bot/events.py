@@ -155,7 +155,6 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
     """
     try:
         from app.resource_types import ResourceType
-        from app.services.agent_ingredients import policy_disclosure_for_knowledge
         from src.agent_scope_intersection import resolve_agent_authority
         from src.repositories import table_registry_repo
 
@@ -173,24 +172,34 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         # was empty for every governance-created agent — which is how this
         # notice went missing for the agents an administrator set up
         # deliberately.
-        reach = resolve_agent_authority(bound_agent.get("id")).get(ResourceType.TABLE.value, frozenset())
-        if not reach:
+        #
+        # NAMES ONLY, and off the event loop. The sentence names the policied
+        # tables; it does not need the per-table row-count diagnosis the
+        # builder page shows (`table_policy_diagnosis` is a COUNT(*) through
+        # the policy relation, one per table), and running those here would
+        # have stalled every other Slack event behind a wide agent's first
+        # mention. The registry read and the authority resolve are still
+        # synchronous repository work, so they run in a worker thread the way
+        # `routing.owner_of` does above.
+        agent_id = bound_agent.get("id")
+
+        def _policied_in_reach() -> list[str]:
+            reach = resolve_agent_authority(agent_id).get(ResourceType.TABLE.value, frozenset())
+            if not reach:
+                return []
+            return [
+                (r.get("name") or r["id"])
+                for r in table_registry_repo().list_all()
+                if r.get("access_policy_sql") and r["id"] in reach
+            ]
+
+        names = await asyncio.to_thread(_policied_in_reach)
+        if not names:
             return
-        # Only policied tables are diagnosed, so a wide reach is one registry
-        # read and a handful of diagnoses rather than one per table.
-        policied_ids = [
-            r["id"] for r in table_registry_repo().list_all() if r.get("access_policy_sql") and r["id"] in reach
-        ]
-        if not policied_ids:
-            return
-        policied = policy_disclosure_for_knowledge([], owner, table_ids=policied_ids)
-        if not policied:
-            return
-        names = ", ".join(t.get("name") or t["table_id"] for t in policied)
         await send_thread_reply(
             channel,
             thread_ts,
-            f"Note: this agent's data includes an access policy on {names} — "
+            f"Note: this agent's data includes an access policy on {', '.join(names)} — "
             "answers here use the agent owner's data access, not yours.",
         )
     except Exception:
