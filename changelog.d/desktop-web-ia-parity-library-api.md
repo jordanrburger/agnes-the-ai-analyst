@@ -96,13 +96,21 @@
   endpoint: it composes the same two calls the modal itself posts to
   (`POST /api/collections` then `POST /api/collections/{id}/files`, already
   exercised by `agnes collections create`/`upload`) and reads the resulting
-  row back through `GET /api/library/{kind}/{id}` (5.2), so the output is
-  the exact wire shape `agnes library list|show` already render. Distinct
-  from the chat composer's "Attach a file" (#2488), which puts a file into
-  one conversation's workspace rather than the caller's own Library. A file
-  the server rejects (unsupported type, over the size cap, …) or any other
-  typed refusal from either call stops the command before anything else
-  happens and prints the server's own reason, never a fabricated one.
+  row back through `GET /api/library/{kind}/{id}` (5.2), so `--json` prints
+  the exact `{row, detail, access}` envelope `agnes library show` does.
+  Distinct from the chat composer's "Attach a file" (#2488), which puts a
+  file into one conversation's workspace rather than the caller's own
+  Library. The collection's default name strips the file's last extension
+  (`notes.md` -> `notes`), matching the web modal's own single-file default.
+  Mirrors the web modal's success/failure split too: a `422` on the file
+  upload (one or more files rejected — unsupported type, over the size
+  cap, …) is treated as SUCCESS, same as the web, since the collection it
+  created still exists and its rejected file's reason is visible in the
+  row's own detail; any OTHER failure of that call (413, a network error,
+  5xx) deletes the just-created collection best-effort and reports whether
+  that cleanup succeeded alongside the typed error. A name/slug conflict
+  (`409`) on the collection itself gets a typed `reason` and a next step
+  (`--as <other name>`), never a raw server string.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly

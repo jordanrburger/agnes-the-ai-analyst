@@ -22,6 +22,7 @@ from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 
 __all__ = [
     "chat_session_not_found_hint",
+    "collection_name_conflict_hint",
     "column_not_found_hint",
     "facts_not_found_hint",
     "library_not_found_hint",
@@ -86,6 +87,24 @@ def library_not_found_hint() -> str:
     something this caller cannot reach — so the hint can never be used to
     probe for an id's existence."""
     return "Not found. List what you can reach: agnes library list"
+
+
+def collection_name_conflict_hint(name: str, slug: str) -> str:
+    """Hint for a `409 collection_slug_conflict` from `POST /api/collections`
+    (`app/api/collections.py::create_collection` — a bare string `detail`,
+    not the typed `{"error","message"}` shape, so this is entirely a
+    client-side classification; see `agnes library upload`, task-11
+    review I-2).
+
+    `agnes library upload` defaults the collection name to the uploaded
+    file's own (extension-stripped) name, so re-uploading the same
+    basename twice is the single most likely real-world trigger of this
+    conflict — worth a real hint, not a raw slug string."""
+    return (
+        f"You already have a Library item named '{name}' (slug '{slug}'). "
+        "Retry with `--as <other name>`, or find the existing one: "
+        f"agnes library list --query {name!r}"
+    )
 
 
 def chat_session_not_found_hint() -> str:

@@ -11,12 +11,14 @@ column's `available`/`reason`, the paging, the default page size).
 from __future__ import annotations
 
 import json as json_lib
+import re
 from pathlib import Path
 from typing import NoReturn
 
 import typer
 
 from cli.auth_errors import AuthError, emit
+from cli.query_hints import collection_name_conflict_hint
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json, api_post_multipart
 
 library_app = typer.Typer(
@@ -64,7 +66,13 @@ def _unwrap_typed_error(exc: V2ClientError) -> tuple[str, str, str | None]:
     return code, message, reason
 
 
-def _render_typed_error(exc: V2ClientError | AuthError, *, as_json: bool) -> NoReturn:
+def _render_typed_error(
+    exc: V2ClientError | AuthError,
+    *,
+    as_json: bool,
+    override: tuple[str, str, str | None] | None = None,
+    cleanup: tuple[str, bool] | None = None,
+) -> NoReturn:
     """Print one typed CLI error and stop.
 
     A 401 through `cli/v2_client.py` now arrives as `cli.auth_errors.
@@ -80,14 +88,41 @@ def _render_typed_error(exc: V2ClientError | AuthError, *, as_json: bool) -> NoR
     (additive — a client that only reads `error`/`message` is unaffected);
     otherwise the plain message text, with the reason (or, lacking one, the
     code) in parentheses — see `_unwrap_typed_error`. Always raises
-    `typer.Exit` — there is no return path, only a stop."""
+    `typer.Exit` — there is no return path, only a stop.
+
+    `override` supplies a client-synthesized `(code, message, reason)`
+    instead of unwrapping `exc.body` — for a server error shape this route
+    family does not itself use (e.g. `POST /api/collections`'s bare-string
+    409, see `agnes library upload`'s `_collection_slug_conflict`). Kept on
+    this ONE shared renderer (task-11 review M-5) rather than duplicated at
+    each call site that needs it, same reasoning as `_unwrap_typed_error`'s
+    own "written in exactly one place" docstring.
+
+    `cleanup` reports a best-effort compensating action this caller already
+    took before calling in (`agnes library upload`'s orphan-collection
+    delete, task-11 review I-1): `(resource_id, succeeded)`. Folded into
+    `message` for the human form and added as `collection_id`/
+    `collection_deleted` for `--json` — additive, never changes `code` or
+    `reason`."""
     if isinstance(exc, AuthError):
         emit(exc, as_json=as_json)
-    code, message, reason = _unwrap_typed_error(exc)
+    code, message, reason = override if override is not None else _unwrap_typed_error(exc)
+    if cleanup is not None:
+        collection_id, deleted = cleanup
+        message = (
+            f"{message} The collection created for it ({collection_id}) was deleted."
+            if deleted
+            else (
+                f"{message} Could not delete the collection created for it ({collection_id}) — "
+                f"remove it yourself: agnes collections rm {collection_id}"
+            )
+        )
     if as_json:
         body: dict = {"error": code, "message": message}
         if reason:
             body["reason"] = reason
+        if cleanup is not None:
+            body["collection_id"], body["collection_deleted"] = cleanup
         typer.echo(json_lib.dumps(body))
     else:
         # `reason` names WHY a membership refusal happened (`admin_only`,
@@ -239,34 +274,69 @@ def library_remove(
     _membership(kind, item_id, adding=False, as_json=as_json)
 
 
-def _rejected_upload_error(exc: V2ClientError) -> tuple[str, str, str | None] | None:
-    """Recover a typed error from `POST /api/collections/{id}/files`'s own
-    422 shape (spec §5.10 upload; `app/api/collections.py::upload_files`).
+_EXT_STRIP_RE = re.compile(r"\.[^.]+$")
 
-    That endpoint never raises a plain `{"error", "message"}` detail (the
-    shape `_unwrap_typed_error` understands) — a rejected file (oversize,
-    unsupported extension, …) instead comes back as **the whole per-file
-    result LIST**, each row carrying `processing_status` and a
-    `processing_detail` (JSON text) naming why. `agnes library upload`
-    always sends exactly one file, so the first (only) entry is the one
-    that matters. Returns `None` when `exc` is not this shape at all (a
-    caller falls back to `_unwrap_typed_error`/`_render_typed_error`).
-    """
-    if not isinstance(exc.body, list) or not exc.body:
-        return None
-    row = exc.body[0]
-    if not isinstance(row, dict) or row.get("processing_status") != "rejected":
-        return None
-    detail = row.get("processing_detail")
+
+def _default_row_name(filename: str) -> str:
+    """The collection's default name for a single-file `library upload`,
+    matching the web upload modal EXACTLY (`library.html`'s upload submit
+    handler: `files[0].name.replace(/\\.[^.]+$/, '') || files[0].name`,
+    task-11 review I-4) — strip the LAST extension only (`notes.md` ->
+    `notes`, `report.tar.gz` -> `report.tar`), falling back to the
+    untouched filename when nothing would be left (a dotfile like `.env`
+    strips to `''`, so the original name wins, same as the JS `||`)."""
+    return _EXT_STRIP_RE.sub("", filename) or filename
+
+
+def _collection_slug_conflict(exc: V2ClientError) -> str | None:
+    """Recover the slug from `POST /api/collections`'s 409 body
+    (`app/api/collections.py::create_collection`:
+    `HTTPException(409, detail=f"collection_slug_conflict:{slug}")`) — a
+    bare STRING `detail`, not the `{"error","message"}` dict
+    `_unwrap_typed_error` understands, so left alone it degrades to a
+    generic `request_failed` with no `reason` and no next step (task-11
+    review I-2). `agnes library upload` names the collection from the
+    filename by default, so re-uploading the same basename twice is the
+    single most likely real-world failure of this command. Returns `None`
+    for any other body shape (the caller falls back to the generic typed
+    renderer)."""
+    body = exc.body if isinstance(exc.body, dict) else {}
+    detail = body.get("detail")
+    if isinstance(detail, str) and detail.startswith("collection_slug_conflict:"):
+        return detail.split(":", 1)[1]
+    return None
+
+
+def _processing_detail_reason(file_row: dict) -> str | None:
+    """Best-effort `reason` out of one `corpus_files` row's
+    `processing_detail` (JSON text on the wire, `app/api/
+    collections.py::_file_out`) — used only to annotate a rejected file in
+    `library upload`'s human-readable output; the row itself is already
+    authoritative without this (task-11 review I-1/I-3)."""
+    detail = file_row.get("processing_detail")
     if isinstance(detail, str):
         try:
             detail = json_lib.loads(detail)
         except (json_lib.JSONDecodeError, TypeError):
-            detail = None
-    reason = detail.get("reason") if isinstance(detail, dict) else None
-    filename = row.get("filename", "the file")
-    message = f"{filename} was rejected" + (f" ({reason})" if reason else "")
-    return "upload_rejected", message, reason
+            return None
+    return detail.get("reason") if isinstance(detail, dict) else None
+
+
+def _cleanup_orphan_collection(collection_id: str) -> bool:
+    """Best-effort `DELETE` of a collection `library upload` just created,
+    called only when the follow-up file upload failed for a reason that is
+    NOT itself business-legitimate (task-11 review I-1) — a 422 rejection
+    is not one of those: the collection is exactly what the web modal
+    keeps in that case (`library.html`'s upload handler treats 422 as
+    success), so this is never called for it. Returns whether the delete
+    actually succeeded; NEVER raises — the caller always reports the
+    ORIGINAL upload failure, and the cleanup outcome is additive
+    information folded into that report, never a reason to change it."""
+    try:
+        api_delete(f"/api/collections/{collection_id}")
+        return True
+    except Exception:  # noqa: BLE001 — best-effort cleanup, never fatal
+        return False
 
 
 @library_app.command("upload")
@@ -279,53 +349,96 @@ def library_upload(
         readable=True,
         help="Local file to upload into your Library",
     ),
-    name: str | None = typer.Option(None, "--as", help="Name for the Library row (default: the file name)"),
-    as_json: bool = typer.Option(False, "--json", help="Emit the new Library row as JSON"),
+    name: str | None = typer.Option(
+        None,
+        "--as",
+        help="Name for the Library row (default: the file name with its extension stripped, matching the web)",
+    ),
+    as_json: bool = typer.Option(
+        False, "--json", help="Emit the {row, detail, access} envelope `agnes library show` emits"
+    ),
 ):
     """Upload a file to your Library — yours alone, and your agents can search it.
 
     This is NOT the chat composer's "Attach a file" (spec §5.10): that puts
     a file into one conversation's workspace. This stores it as your own
     artifact, visible in Library -> Artifacts (web's "+ Add -> Upload a
-    file"). No new endpoint: it composes the same two calls `agnes
-    collections create` + `agnes collections upload` make (`POST
-    /api/collections` then `POST /api/collections/{id}/files`) and reads
-    the resulting row back through `GET /api/library/{kind}/{id}` so the
-    output is the exact wire shape `agnes library list|show` render.
+    file" modal). No new endpoint: it composes the same two calls that
+    modal itself posts to (`POST /api/collections` then `POST
+    /api/collections/{id}/files`, already exercised by `agnes collections
+    create`/`upload`) and reads the resulting row back through `GET
+    /api/library/{kind}/{id}` (5.2), so `--json` prints the exact
+    `{row, detail, access}` envelope `agnes library show` does — `detail
+    .files` already carries each uploaded file's own `processing_status`/
+    `processing_detail`, which is how a rejected file's reason reaches the
+    output without a second, bespoke shape.
 
-    The collection's name defaults to the file's own name; `--as` overrides
-    it without changing what's actually uploaded (the file on disk keeps
-    its own filename in the multipart body). A file the server rejects
-    (unsupported type, over the size cap, …) or a caller whose Library
-    refuses the upload outright both stop before anything else happens and
-    print the server's own typed reason — this command never invents one.
+    The collection's name defaults to the file's own name with its last
+    extension stripped (`notes.md` -> `notes`), exactly like the web
+    modal's single-file default; `--as` overrides it without changing
+    what's actually uploaded — the file on disk keeps its own real
+    filename in the multipart body.
+
+    Mirrors the web modal's own success/failure split for the second call:
+    a `422` (one or more files rejected — wrong type, over the size cap,
+    …) is treated as SUCCESS, same as the web, because the collection it
+    just created is exactly what the web keeps in that case — the command
+    prints the row and flags the rejected file's reason. Any OTHER failure
+    of that second call (413, 415, a network error, 5xx) is not
+    business-legitimate: the just-created collection would otherwise be an
+    orphan the caller never asked for and cannot see coming, so this
+    deletes it best-effort (`DELETE /api/collections/{id}`) and reports
+    whether that cleanup succeeded alongside the original typed error. A
+    `409` naming-conflict on the FIRST call (this caller already has a
+    collection with that name) gets its own typed `reason` and a next
+    step, never a raw server string.
     """
-    title = name or path.name
+    file_bytes = path.read_bytes()  # read before any request — see task-11 review M-3
+    title = name or _default_row_name(path.name)
+
     try:
         collection = api_post_json("/api/collections", {"name": title})
-        api_post_multipart(
-            f"/api/collections/{collection['id']}/files",
-            files={"files": (path.name, path.read_bytes(), "application/octet-stream")},
-        )
-        body = api_get_json(f"/api/library/files/{collection['id']}")
-    except V2ClientError as exc:
-        rejected = _rejected_upload_error(exc)
-        if rejected is not None:
-            code, message, reason = rejected
-            if as_json:
-                out: dict = {"error": code, "message": message}
-                if reason:
-                    out["reason"] = reason
-                typer.echo(json_lib.dumps(out))
-            else:
-                typer.echo(f"{message} ({reason or code})", err=True)
-            raise typer.Exit(1) from None
-        _render_typed_error(exc, as_json=as_json)
-    except AuthError as exc:
+    except (V2ClientError, AuthError) as exc:
+        slug = _collection_slug_conflict(exc) if isinstance(exc, V2ClientError) and exc.status_code == 409 else None
+        if slug is not None:
+            _render_typed_error(
+                exc,
+                as_json=as_json,
+                override=("collection_name_conflict", collection_name_conflict_hint(title, slug), "slug_conflict"),
+            )
         _render_typed_error(exc, as_json=as_json)
 
+    try:
+        api_post_multipart(
+            f"/api/collections/{collection['id']}/files",
+            files={"files": (path.name, file_bytes, "application/octet-stream")},
+        )
+    except (V2ClientError, AuthError) as exc:
+        if not (isinstance(exc, V2ClientError) and exc.status_code == 422):
+            cleanup_ok = _cleanup_orphan_collection(collection["id"])
+            _render_typed_error(exc, as_json=as_json, cleanup=(collection["id"], cleanup_ok))
+        # 422: one or more files were rejected but the collection exists —
+        # same as the web modal. Fall through to the normal success path so
+        # the caller sees the row (and, via `detail.files`, the rejected
+        # file's own status/reason) instead of losing the collection.
+    except Exception:
+        # A non-HTTP failure (e.g. a network error) below `V2ClientError`'s
+        # own classification — still not business-legitimate, still worth
+        # best-effort cleanup, but this command does not invent a new
+        # typed-error shape for it: re-raise and let `cli.main`'s top-level
+        # handler report it exactly as it does for every other command.
+        _cleanup_orphan_collection(collection["id"])
+        raise
+
+    body = api_get_json(f"/api/library/files/{collection['id']}")
     row = body["row"]
     if as_json:
-        typer.echo(json_lib.dumps(row, indent=2, default=str))
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
     typer.echo(f"Uploaded {path.name} -> {row['name']} [{row['kind']}/{row['id']}]")
+    for file_row in body.get("detail", {}).get("files", []):
+        if file_row.get("processing_status") != "rejected":
+            continue
+        reason = _processing_detail_reason(file_row)
+        suffix = f" ({reason})" if reason else ""
+        typer.echo(f"  {file_row.get('filename', path.name)}: rejected{suffix}", err=True)
