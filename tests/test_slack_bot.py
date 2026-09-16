@@ -936,6 +936,28 @@ def _seed_channel_bound_agent(conn, channel="C_OK", *, owner="uid_U_OK", slug="r
     return agent_id
 
 
+def _run_mention_and_drain(ev, app, event):
+    """Run one mention and wait for what it scheduled.
+
+    The §12 policy notice is `_schedule`d as a background task, not awaited
+    by the handler — and since it resolves the agent's authority in a worker
+    thread (`asyncio.to_thread`), it genuinely suspends. A bare
+    `asyncio.run(_handle_mention(...))` closes the loop the moment the
+    handler returns and cancels the notice with it, which on the gateway (a
+    loop that never closes) cannot happen. Draining `_BACKGROUND_TASKS` is
+    the test's stand-in for that long-lived loop.
+    """
+    import asyncio
+
+    async def go():
+        await ev._handle_mention(app, event)
+        pending = [t for t in list(ev._BACKGROUND_TASKS) if not t.done()]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    asyncio.run(go())
+
+
 def test_mention_routed_channel_gets_agent_header_and_reaction(monkeypatch):
     """A channel bound to an agent profile routes the session to that agent:
     create_session carries agent_id, the FIRST turn is prefixed with the
@@ -1011,7 +1033,7 @@ def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
 
     mgr = _FakeMgr()
     app = _FakeApp(conn=conn, mgr=mgr)
-    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.51", "user": "U_OK", "text": "<@U07BOT> hi"}))
+    _run_mention_and_drain(ev, app, {"channel": "C_OK", "ts": "9.51", "user": "U_OK", "text": "<@U07BOT> hi"})
 
     assert len(notices) == 1
     channel, thread_ts, text = notices[0]
@@ -1046,7 +1068,7 @@ def test_mention_routed_channel_without_policied_scope_gets_no_notice(monkeypatc
 
     mgr = _FakeMgr()
     app = _FakeApp(conn=conn, mgr=mgr)
-    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.52", "user": "U_OK", "text": "<@U07BOT> hi"}))
+    _run_mention_and_drain(ev, app, {"channel": "C_OK", "ts": "9.52", "user": "U_OK", "text": "<@U07BOT> hi"})
 
     assert notices == []
 
