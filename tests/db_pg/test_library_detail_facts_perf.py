@@ -14,6 +14,14 @@ own docstring for the fix: one combined statement sharing a single
 an admin's total, and a short-TTL cache (``app/web/router.py``,
 ``_cached_collection_facts_summary``) so the Files section's OWN pager
 (``?files_page=``) never re-triggers the facts query at all.
+
+Round 2, 2026-09-08: those fixes cut the query but did not move it off the
+page's critical path — a fresh production measurement on a 292k-file /
+805k-fact collection still showed 4.9s of a 6.2s render inside it, sampled
+directly from ``pg_stat_activity`` mid-request. The section is now fetched
+after paint from ``GET /library/{slug}/facts``, so the assertions below
+target that fragment, and ``test_library_detail_page_runs_no_graph_query``
+pins the page's own freedom from it.
 """
 
 from __future__ import annotations
@@ -116,7 +124,7 @@ def test_library_detail_admin_skips_exact_visibility_cte(tmp_path, monkeypatch, 
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/library/col_detail_admin", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get("/library/col_detail_admin/facts", headers={"Authorization": f"Bearer {admin_token}"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text
@@ -157,7 +165,7 @@ def test_library_detail_admin_type_counts_skip_facts_join_when_maintained(tmp_pa
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/library/col_detail_typecounts", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get("/library/col_detail_typecounts/facts", headers={"Authorization": f"Bearer {admin_token}"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text
@@ -196,7 +204,7 @@ def test_library_detail_non_admin_runs_exact_cte_at_most_once(tmp_path, monkeypa
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/library/col_detail_nonadmin", headers={"Authorization": f"Bearer {analyst_token}"})
+        resp = client.get("/library/col_detail_nonadmin/facts", headers={"Authorization": f"Bearer {analyst_token}"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text
@@ -208,11 +216,12 @@ def test_library_detail_non_admin_runs_exact_cte_at_most_once(tmp_path, monkeypa
 
 
 def test_library_detail_files_pagination_is_cache_hit_no_graph_statements(tmp_path, monkeypatch, pg_engine):
-    """`?files_page=2` must not touch the fact graph at all once the Facts
-    section's own cache is warm (`_cached_collection_facts_summary`) — the
-    Files pager re-renders the WHOLE route without ever changing
-    `facts_page`, so a cold re-fetch on every click was the other half of
-    the production regression."""
+    """Paging the Files section must not touch the fact graph at all once
+    the Facts fragment's cache is warm (`_cached_collection_facts_summary`).
+    The Files pager re-renders the page and re-requests the fragment without
+    ever changing `facts_page`, so a cold re-fetch on every click was the
+    other half of the production regression — and it stays a regression now
+    that the fragment is what gets re-requested."""
     monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
     from app.web.router import _reset_facts_summary_cache
 
@@ -220,7 +229,7 @@ def test_library_detail_files_pagination_is_cache_hit_no_graph_statements(tmp_pa
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     _seed_many_claims_collection(pg_engine, collection_id="col_detail_cache", owner="uploader1")
 
-    warm = client.get("/library/col_detail_cache", headers={"Authorization": f"Bearer {admin_token}"})
+    warm = client.get("/library/col_detail_cache/facts", headers={"Authorization": f"Bearer {admin_token}"})
     assert warm.status_code == 200, warm.text
 
     import src.db_pg as db_pg
@@ -229,7 +238,7 @@ def test_library_detail_files_pagination_is_cache_hit_no_graph_statements(tmp_pa
     statements, capture = _capture_statements(engine)
     sa.event.listen(engine, "before_cursor_execute", capture)
     try:
-        resp = client.get("/library/col_detail_cache?files_page=2", headers={"Authorization": f"Bearer {admin_token}"})
+        resp = client.get("/library/col_detail_cache/facts?files_page=2", headers={"Authorization": f"Bearer {admin_token}"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", capture)
     assert resp.status_code == 200, resp.text
@@ -282,9 +291,91 @@ def test_library_detail_non_admin_parity_on_small_fixture(tmp_path, monkeypatch,
     )
 
     analyst_token = create_access_token("analyst1", "analyst@test.com")
-    resp = client.get("/library/col_detail_small", headers={"Authorization": f"Bearer {analyst_token}"})
+    resp = client.get("/library/col_detail_small/facts", headers={"Authorization": f"Bearer {analyst_token}"})
     assert resp.status_code == 200, resp.text
     body = resp.text
     assert "1 engagement" in body
     assert "engagement:acme-renewal" in body
     assert "1 claim" in body
+
+
+def test_library_detail_page_runs_no_graph_query(tmp_path, monkeypatch, pg_engine):
+    """The page itself must not touch the fact graph AT ALL — that is the
+    whole point of deferring the section. Before this, `library_detail`
+    derived the summary inline and every reader paid for it before seeing
+    anything; now the page renders a placeholder pointing at the fragment
+    route and the graph is read only once the browser asks.
+
+    Cache deliberately reset first: a warm cache would make this pass even
+    if the route still called through, which is exactly the vacuous green
+    this guard exists to avoid."""
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+    from app.web.router import _reset_facts_summary_cache
+
+    _reset_facts_summary_cache()
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    _seed_many_claims_collection(pg_engine, collection_id="col_detail_lazy", owner="uploader1")
+
+    import src.db_pg as db_pg
+
+    engine = db_pg.get_engine()
+    statements, capture = _capture_statements(engine)
+    sa.event.listen(engine, "before_cursor_execute", capture)
+    try:
+        resp = client.get("/library/col_detail_lazy", headers={"Authorization": f"Bearer {admin_token}"})
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", capture)
+    assert resp.status_code == 200, resp.text
+
+    graph_statements = [
+        s for s in statements if "sv_candidates_cte" in s or "endpoint_claims" in s or "fact_collection" in s
+    ]
+    assert not graph_statements, (
+        f"the detail page ran {len(graph_statements)} fact-graph statement(s), expected 0 — "
+        f"the Facts section is supposed to be fetched separately: {graph_statements[:2]}"
+    )
+
+    # And it must actually point the browser at the fragment, or the section
+    # is not deferred, it is gone.
+    assert "/library/col_detail_lazy/facts" in resp.text
+    assert 'id="facts-lazy"' in resp.text
+    # The facts themselves belong to the fragment now, not the page.
+    assert f"{N_FACTS} engagements" not in resp.text
+
+
+def test_library_facts_fragment_is_empty_for_a_collection_with_no_facts(tmp_path, monkeypatch, pg_engine):
+    """An empty body, never a heading with nothing under it. The inline
+    version rendered no section at all for a collection with no readable
+    facts, and the lazy one has to reach the same DOM — the client removes
+    the placeholder only if what comes back is blank."""
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+    from app.web.router import _reset_facts_summary_cache
+
+    _reset_facts_summary_cache()
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id="col_detail_nofacts", created_by="uploader1")
+    _seed_corpus_file(corpus_id="col_detail_nofacts", file_id="cf_nofacts_1")
+
+    resp = client.get("/library/col_detail_nofacts/facts", headers={"Authorization": f"Bearer {admin_token}"})
+    assert resp.status_code == 200, resp.text
+    assert resp.text.strip() == "", f"expected an empty fragment, got {resp.text[:200]!r}"
+
+
+def test_library_facts_fragment_404s_for_a_collection_the_caller_cannot_read(tmp_path, monkeypatch, pg_engine):
+    """Same 404-for-missing-and-for-forbidden contract as the page, so the
+    fragment cannot be used to probe which collections exist."""
+    from app.auth.jwt import create_access_token
+
+    monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+    from app.web.router import _reset_facts_summary_cache
+
+    _reset_facts_summary_cache()
+    client, _admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    _seed_many_claims_collection(pg_engine, collection_id="col_detail_private", owner="uploader1")
+
+    outsider = create_access_token("analyst1", "analyst@test.com")
+    resp = client.get("/library/col_detail_private/facts", headers={"Authorization": f"Bearer {outsider}"})
+    assert resp.status_code == 404, resp.text
+    resp_missing = client.get("/library/col_does_not_exist/facts", headers={"Authorization": f"Bearer {outsider}"})
+    assert resp_missing.status_code == 404

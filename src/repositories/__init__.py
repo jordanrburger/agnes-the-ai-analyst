@@ -224,6 +224,8 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
+    # Session facets (0122_session_facets) — Postgres-only
+    "session_facets_repo",
 ]
 
 
@@ -813,6 +815,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
     },
+    # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
+    # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
+    # raises RequiresPostgresBackend, which app/main.py turns into a 501.
+    "session_facets": {
+        PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
+    },
 }
 
 
@@ -1367,3 +1375,9 @@ def export_watermarks_repo() -> Any:
 # the app-wide 501 handler.
 def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
+
+
+# Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
+def session_facets_repo() -> Any:
+    return _build("session_facets")

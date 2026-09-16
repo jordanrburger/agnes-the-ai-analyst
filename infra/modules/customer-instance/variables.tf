@@ -62,8 +62,18 @@ variable "prod_instance" {
     # instance (e.g. a nightly window) while dev/staging instances stay on fast
     # iteration.
     upgrade_schedule = optional(string, "*/5 * * * *")
-    tls_mode         = optional(string, "caddy")
-    domain           = optional(string, "")
+    # Upper bound (seconds) on how long agnes-auto-upgrade may defer a
+    # pending recreate because a sync / data-refresh is in flight. Null (the
+    # default) keeps the unbounded wait every instance has had until now:
+    # the upgrade lands only once the box is idle, which is what a
+    # production instance wants. `"0"` disables the defer outright — the
+    # right setting for a dev VM, where an interrupted refresh is re-run by
+    # the scheduler and a deploy that waits hours on it is the real cost.
+    # A string (not a number) so "" can mean "write no env line at all",
+    # the same shape chat_provider uses.
+    upgrade_max_defer_seconds = optional(string, "")
+    tls_mode                  = optional(string, "caddy")
+    domain                    = optional(string, "")
     # Hostname being migrated AWAY from. When set, Caddy serves it alongside
     # `domain` and 308s every request onto `domain` (see the Caddyfile's
     # second site block), so old bookmarks / `agnes` CLI configs / MCP
@@ -497,6 +507,16 @@ variable "prod_instance" {
     error_message = "prod_instance.extraction_worker_replicas must be between 1 and 32."
   }
 
+  # The host script writes whatever string is given straight into an env line
+  # (see startup-script.sh.tpl) and treats anything that doesn't parse as a
+  # non-negative integer as "unbounded defer" — the opposite of what a typo
+  # here usually means to convey. Catch it at plan time instead (Devin Review
+  # on #2453).
+  validation {
+    condition     = var.prod_instance.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", var.prod_instance.upgrade_max_defer_seconds))
+    error_message = "prod_instance.upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
+  }
+
   validation {
     condition     = !var.prod_instance.kai_agent_broker_otlp_enabled || (var.prod_instance.kai_agent_enabled && var.prod_instance.otlp_endpoint != "")
     error_message = "prod_instance.kai_agent_broker_otlp_enabled requires kai_agent_enabled = true and a non-empty otlp_endpoint on the same VM — the engine would arm an otlp relay scope against a broker route with no collector to forward to."
@@ -616,6 +636,9 @@ variable "dev_instances" {
     chat_provider = optional(string, "")
     # See prod_instance for the rationale; same default.
     upgrade_schedule = optional(string, "*/5 * * * *")
+    # See prod_instance for the rationale; same default ("" = unbounded,
+    # today's behavior). Must be on the type or Terraform drops it silently.
+    upgrade_max_defer_seconds = optional(string, "")
 
     # Vendor-neutral per-instance branding — see prod_instance for the full
     # contract (seeded into /data/state/instance.yaml on FIRST boot; unset =
@@ -721,6 +744,15 @@ variable "dev_instances" {
       for i in var.dev_instances : i.extraction_worker_replicas >= 1 && i.extraction_worker_replicas <= 32
     ])
     error_message = "each dev_instances[].extraction_worker_replicas must be between 1 and 32."
+  }
+
+  # Same plan-time guard as prod_instance.upgrade_max_defer_seconds — see
+  # there.
+  validation {
+    condition = alltrue([
+      for i in var.dev_instances : i.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", i.upgrade_max_defer_seconds))
+    ])
+    error_message = "each dev_instances[].upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
   }
 
   validation {
