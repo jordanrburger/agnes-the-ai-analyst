@@ -1127,6 +1127,21 @@ def _metric_rose(name, before, **labels):
     return lambda: (_metric_value(name, **labels) or 0.0) > before
 
 
+def _job_outcome_recorded(kind, outcome="done"):
+    """An ``until`` predicate for ``_run_and_cancel``: one more job of ``kind``
+    reached ``outcome``.
+
+    ``_run_one`` observes this metric right after the finalize call returns and
+    before it reads the flag gating the webhook notify, with no await in
+    between. A test asserting the notify did NOT fire can therefore wait on
+    this and still be sure the gate has had its turn — waiting on the job row,
+    or on a flag a fake repo sets, cannot promise that, and cancelling earlier
+    makes such an assertion pass without exercising anything.
+    """
+    before = _metric_value("agnes_job_duration_seconds_count", kind=kind, outcome=outcome) or 0.0
+    return _metric_rose("agnes_job_duration_seconds_count", before, kind=kind, outcome=outcome)
+
+
 def test_worker_loop_records_claims_total(worker_db):
     from app.worker.registry import LIGHT_LANE, JobKind, register_kind
     from app.worker.runtime import worker_loop
@@ -1279,8 +1294,10 @@ def test_agent_response_requeued_failure_does_not_notify_yet(worker_db, monkeypa
     register_kind(JobKind(name="agent_response", handler=boom, lane=LIGHT_LANE, retry_in_seconds=300))
     jobs_repo().enqueue("agent_response", {"agent_id": "agent-1"}, max_attempts=5)
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    fail_returned = _job_outcome_recorded("agent_response", "failed")
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=fail_returned))
 
+    assert fail_returned(), "the job never reached fail() — the assertion below would pass vacuously"
     assert calls == []
 
 
@@ -1293,8 +1310,12 @@ def test_other_job_kinds_do_not_notify_webhooks(worker_db, monkeypatch):
     register_kind(JobKind(name="unrelated_kind", handler=lambda payload: None, lane=LIGHT_LANE))
     jobs_repo().enqueue("unrelated_kind", {"agent_id": "agent-1"})
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    complete_returned = _job_outcome_recorded("unrelated_kind")
+    asyncio.run(
+        _run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=complete_returned)
+    )
 
+    assert complete_returned(), "the job never reached complete() — the assertion below would pass vacuously"
     assert calls == []
 
 
@@ -1307,7 +1328,12 @@ def test_agent_response_missing_agent_id_does_not_notify(worker_db, monkeypatch)
     register_kind(JobKind(name="agent_response", handler=lambda payload: {"answer": "hi"}, lane=LIGHT_LANE))
     jobs_repo().enqueue("agent_response", {})  # no agent_id in payload
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    complete_returned = _job_outcome_recorded("agent_response")
+    asyncio.run(
+        _run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=complete_returned)
+    )
+
+    assert complete_returned(), "the job never reached complete() — the assertion below would pass vacuously"
 
     assert calls == []
 
@@ -1345,8 +1371,12 @@ def test_stale_lease_complete_does_not_notify_webhooks(worker_db, monkeypatch):
     register_kind(JobKind(name="agent_response", handler=lambda payload: {"answer": "hi"}, lane=LIGHT_LANE))
     job = real_repo.enqueue("agent_response", {"agent_id": "agent-1"})
 
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4))
+    complete_returned = _job_outcome_recorded("agent_response")
+    asyncio.run(
+        _run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.4, until=complete_returned)
+    )
 
+    assert complete_returned(), "the stale complete() call never ran — the assertions below would pass vacuously"
     row = real_repo.get(job["id"])
     assert row["status"] == "running", "stale complete() call must not have flipped the row to done"
     assert calls == [], "no webhook should fire for a complete() call that was a stale no-op"

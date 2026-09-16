@@ -8,4 +8,7 @@
   `app/worker/runtime.py::_jobs_repo` does. Tests that assert what the worker
   did with a job also wait for that outcome before cancelling the worker,
   instead of failing whenever a slow runner has not reached it within the
-  fixed 0.3-0.5 s window.
+  fixed 0.3-0.5 s window. The tests asserting that a webhook did NOT fire now
+  wait for, and assert, positive evidence that the job reached the finalize
+  call at all, so a cancel landing before it can no longer make them pass
+  without exercising anything.
