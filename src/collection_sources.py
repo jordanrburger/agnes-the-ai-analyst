@@ -14,8 +14,12 @@ This module is the ONE interpreter of that pointer. Two readers share it:
   collection" — is what ``app/api/collections.py::source_managing_connection``
   answers the 409 ``collection_source_managed`` write protection from, so a
   scope shape this module tolerates (or refuses) is tolerated (or refused)
-  identically for the label and for the write guard.
-- :func:`collection_sources_from_connections` turns the same index into a
+  identically for the label and for the write guard. It is FAIL-CLOSED: a
+  repository failure propagates and the mutation is refused, because "no
+  connections could be read" must never read as "no connection manages
+  this collection".
+- :func:`collection_sources` / :func:`collection_source` (display, FAIL-SOFT:
+  a label goes missing, a page never breaks) turn the same index into a
   small, stable **source descriptor** every read surface shows the same
   way — the REST projection, the MCP ``collections_list`` /
   ``collection_get`` results, ``agnes collections``, the Library page and
@@ -115,19 +119,31 @@ def scope_index(connections: Iterable[Any]) -> dict[str, list[tuple[dict[str, An
     return index
 
 
-def _read_connections() -> list[dict[str, Any]]:
-    """Every source connection, or ``[]`` when the table cannot be read.
+def _read_connections(*, fail_soft: bool) -> list[dict[str, Any]]:
+    """Every source connection.
 
-    Fails EMPTY, never loud: consulted while rendering a list, a detail
-    page, the Workspace Prompt or answering a write, none of which may
-    break because the connections table is missing on a half-migrated
-    instance.
+    Two callers, two failure contracts — deliberately not one:
+
+    - ``fail_soft=True`` (the DISPLAY read — a list, a detail page, the
+      Workspace Prompt): a repository failure logs and returns ``[]``, so a
+      label goes missing rather than a page breaking on a half-migrated
+      instance.
+    - ``fail_soft=False`` (the WRITE-GUARD read — :func:`connections_for_
+      collection` behind ``source_managing_connection``): the failure
+      PROPAGATES. Answering ``[]`` there would make every managed collection
+      look ordinary for exactly as long as the connections table is
+      unreadable, letting a hand upload into a mirrored, possibly
+      anonymize-marked corpus through the 409 that exists to stop it. When
+      management status cannot be established the mutation must be
+      refused, not waved through (CWE-703; Devin Review on #2577).
     """
     from src.repositories import source_connections_repo
 
     try:
         return list(source_connections_repo().list())
     except Exception:
+        if not fail_soft:
+            raise
         logger.exception("collection_sources: could not read source connections")
         return []
 
@@ -138,12 +154,19 @@ def connections_for_collection(collection_id: str, connections: Iterable[Any] | 
     ordinary collection. The FIRST entry is what
     ``source_managing_connection`` reports as the managing connection.
 
+    **Fail-closed.** This is the write guard's read: when ``connections`` is
+    not supplied and the repository cannot be read, the error propagates so
+    the caller refuses the mutation instead of treating a managed
+    collection as ordinary (see :func:`_read_connections`). Display
+    callers want :func:`collection_sources` / :func:`collection_source`,
+    which fail soft.
+
     ``connections`` lets a caller that already holds the rows (or a test)
     skip the repository read.
     """
     if not collection_id:
         return []
-    rows = _read_connections() if connections is None else connections
+    rows = _read_connections(fail_soft=False) if connections is None else connections
     seen: set[Any] = set()
     out: list[dict[str, Any]] = []
     for connection, _scope in scope_index(rows).get(collection_id, []):
@@ -264,8 +287,9 @@ def collection_sources_from_connections(connections: Iterable[Any]) -> dict[str,
 
 def collection_sources() -> dict[str, dict[str, Any]]:
     """Every sourced collection on this instance, one repository read;
-    ``{}`` when the connections table cannot be read."""
-    return collection_sources_from_connections(_read_connections())
+    ``{}`` when the connections table cannot be read (DISPLAY read — a
+    missing label, never a broken page; see :func:`_read_connections`)."""
+    return collection_sources_from_connections(_read_connections(fail_soft=True))
 
 
 def collection_source(collection_id: str) -> dict[str, Any] | None:

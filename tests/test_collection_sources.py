@@ -227,7 +227,9 @@ class TestRepositoryRead:
         assert collection_source("") is None
         assert len(calls) == 3  # one read per public call, never per collection
 
-    def test_fails_empty_when_the_repo_is_unavailable(self, monkeypatch):
+    def test_display_read_fails_empty_when_the_repo_is_unavailable(self, monkeypatch):
+        """A label goes missing; a list, a page or the prompt never breaks."""
+
         class _Repo:
             def list(self):
                 raise RuntimeError("no such table: source_connections")
@@ -235,3 +237,21 @@ class TestRepositoryRead:
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _Repo())
         assert collection_sources() == {}
         assert collection_source("col_a") is None
+
+    def test_write_guard_read_fails_closed_when_the_repo_is_unavailable(self, monkeypatch):
+        """CWE-703 (Devin Review on #2577): `connections_for_collection` is
+        what the 409 write guard reads. If it answered `[]` on a repository
+        failure, every managed collection would look ordinary for as long as
+        the table is unreadable and a hand upload would sail into a mirrored
+        corpus. The failure must propagate so the caller refuses."""
+        import pytest
+
+        class _Repo:
+            def list(self):
+                raise RuntimeError("no such table: source_connections")
+
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _Repo())
+        with pytest.raises(RuntimeError):
+            connections_for_collection("col_a")
+        # Rows handed in directly never touch the repository at all.
+        assert connections_for_collection("col_a", []) == []

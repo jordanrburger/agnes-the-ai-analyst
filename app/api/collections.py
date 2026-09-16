@@ -1573,8 +1573,29 @@ def source_managing_connection(collection_id: str) -> dict | None:
     connection named in this 409 is the one the label names first. Several
     connections may feed one collection (a site split's siblings); the
     first in repository order is the one reported here.
+
+    **Fail-closed.** When the connections table cannot be read, this raises
+    a typed ``503 collection_source_unavailable`` instead of answering
+    ``None``: ``None`` means "ordinary collection, writes allowed", and a
+    transient repository failure must never unlock a mirrored (possibly
+    anonymize-marked) corpus for hand uploads. The display side
+    (``collection_source`` / ``collection_sources``) fails soft on purpose;
+    this side must not (CWE-703; Devin Review on #2577).
     """
-    feeding = connections_for_collection(collection_id)
+    try:
+        feeding = connections_for_collection(collection_id)
+    except Exception as exc:  # any repository failure: refuse, never wave through
+        logger.exception("source_managing_connection: could not read source connections for %s", collection_id)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "collection_source_unavailable",
+                "message": (
+                    "Could not determine whether this collection is managed by a source connection, "
+                    "so the request was refused rather than treated as an ordinary collection. Retry shortly."
+                ),
+            },
+        ) from exc
     return feeding[0] if feeding else None
 
 

@@ -2953,6 +2953,28 @@ class TestSourceManagedCollections:
         resp = self._upload(seeded_app, corpus_id, seeded_app["admin_token"])
         assert resp.status_code == 201, resp.text
 
+    def test_unreadable_connections_table_refuses_the_write_not_waves_it_through(self, seeded_app, monkeypatch):
+        """CWE-703 (Devin Review on #2577): the guard's read of the
+        connections table fails CLOSED. Before, a repository failure raised
+        and the upload never ran; a fail-soft shared read would have turned
+        that into "no managing connection" and let the upload through. The
+        answer is a typed 503, never a 201 — and never a raw 500 either."""
+        corpus_id = self._seed_managed(seeded_app, corpus_name="Managed Unreadable", connection_id="conn-sm-503")
+
+        class _BrokenRepo:
+            def list(self, *a, **k):
+                raise RuntimeError("relation source_connections does not exist")
+
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _BrokenRepo())
+        resp = self._upload(seeded_app, corpus_id, seeded_app["admin_token"])
+        assert resp.status_code == 503, resp.text
+        assert resp.json()["detail"]["error"] == "collection_source_unavailable"
+        # The read side stays soft: the same broken table costs the listing
+        # its labels, not its 200.
+        listed = seeded_app["client"].get("/api/collections", headers=_auth(seeded_app["admin_token"]))
+        assert listed.status_code == 200, listed.text
+        assert all(i["source"] is None for i in listed.json()["items"])
+
     def test_move_into_source_managed_collection_is_409(self, seeded_app):
         c = seeded_app["client"]
         managed_id = self._seed_managed(seeded_app, corpus_name="Managed Move Target", connection_id="conn-sm-5")
