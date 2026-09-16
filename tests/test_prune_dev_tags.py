@@ -5,6 +5,11 @@ GHCR deletes a whole manifest, so a version carrying a floating alias
 CalVer git tag, because the next run rebuilds its candidate list from git
 tags only: deleting the tag would leave the image unprunable once the alias
 moves on. Runs the real script against a local bare remote with `gh` stubbed.
+
+Each alias shares a GHCR version with its CalVer tag. That holds because every
+writer copies manifests verbatim: `promote-daily.yml` uses
+`imagetools create --prefer-index=false` (see test_promote_daily_aliases.py),
+and the release and rollback pushes tag the same manifest.
 """
 
 from __future__ import annotations

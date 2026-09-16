@@ -92,6 +92,7 @@ jobs:
           AR_ENABLED: ${{ steps.armirror.outputs.enabled }}
           AR_REPO: ${{ steps.armirror.outputs.repo }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETRY_BACKOFF_SECONDS: 10
         run: |
           set -euo pipefail
           REPO="ghcr.io/${REPO_SLUG}"
@@ -126,27 +127,38 @@ jobs:
           DIGEST=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest}}' | jq -er .digest)
           echo "Promoting $REPO:$SOURCE ($DIGEST) to :daily"
 
-          # imagetools copies the manifest/index as-is (multi-arch and
-          # attestations included) without pulling layers. Both registries
-          # get the same digest; the mirror is fed from GHCR, not from its own
-          # :rapid, because rollback.yml re-points only the GHCR tags.
-          docker buildx imagetools create -t "$REPO:daily" "$REPO@$DIGEST"
-          docker buildx imagetools create -t "$REPO:standard" "$REPO@$DIGEST"
-          if [ "$AR_ENABLED" = "true" ]; then
-            docker buildx imagetools create -t "$AR_REPO:daily" "$REPO@$DIGEST"
-            docker buildx imagetools create -t "$AR_REPO:standard" "$REPO@$DIGEST"
-          fi
-
-          # `:standard` is the older name of this channel. A split between the
-          # two names would leave one set of instances on a different build,
-          # so verify both aliases before reporting success.
-          digest_of() {
-            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
-          }
+          # --prefer-index=false makes each alias a carbon copy of the source
+          # manifest. The default wraps a single-platform manifest in a NEW
+          # manifest list: the alias then gets a different digest, and the
+          # weekly prune sees the source version as alias-less and may delete
+          # the child the list still points at. The mirror is fed from GHCR,
+          # not from its own :rapid, because rollback.yml re-points only the
+          # GHCR tags.
           ALIASES=("$REPO:daily" "$REPO:standard")
           if [ "$AR_ENABLED" = "true" ]; then
             ALIASES+=("$AR_REPO:daily" "$AR_REPO:standard")
           fi
+
+          # `:standard` is the older name of this channel, so a failed publish
+          # must not stop the step before every alias is checked: record the
+          # failure, keep going, and verify all of them before exiting.
+          FAILED_PUBLISH=0
+          for alias in "${ALIASES[@]}"; do
+            published=0
+            for attempt in 1 2 3; do
+              if docker buildx imagetools create --prefer-index=false -t "$alias" "$REPO@$DIGEST"; then
+                published=1
+                break
+              fi
+              echo "::warning::publishing $alias failed (attempt $attempt/3)"
+              sleep "$((attempt * RETRY_BACKOFF_SECONDS))"
+            done
+            [ "$published" = "1" ] || FAILED_PUBLISH=1
+          done
+
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
           MISMATCH=0
           for alias in "${ALIASES[@]}"; do
             GOT=$(digest_of "$alias" || echo "unresolved")
@@ -155,7 +167,9 @@ jobs:
               MISMATCH=1
             fi
           done
-          [ "$MISMATCH" = "0" ] || exit 1
+          if [ "$FAILED_PUBLISH" = "1" ] || [ "$MISMATCH" = "1" ]; then
+            exit 1
+          fi
 
           {
             echo "### :daily and :standard promoted"
