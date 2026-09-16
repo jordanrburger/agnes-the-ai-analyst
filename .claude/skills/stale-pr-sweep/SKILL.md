@@ -1,0 +1,64 @@
+---
+name: stale-pr-sweep
+description: Sweep the repo's open PRs for ones stuck more than a day, diagnose why each is stuck, ping the author with the one action that unblocks it, and hand back the list only a human can clear. Use when asked to review stale/old PRs, chase idle PRs, or find out why nothing is merging.
+allowed-tools: Bash, Read, Write
+---
+
+# stale-pr-sweep
+
+A PR in this repo moves on its own once it is ready: Devin reviews it, a clean
+verdict auto-approves an org member's PR, armed auto-merge queues it. A PR that
+has not moved in a day has fallen out of that chain at a known point. The sweep
+finds the point, names it to the author, and escalates only what a human must
+click.
+
+## 1. Collect
+
+```bash
+gh pr list --state open --limit 200 \
+  --json number,title,author,isDraft,createdAt,updatedAt,mergeable,mergeStateStatus,reviewDecision,autoMergeRequest \
+  --jq 'sort_by(.updatedAt)[]'
+```
+
+Stale = `updatedAt` older than 24 h. For each stale PR also pull the unresolved
+review threads (GraphQL `reviewThreads { isResolved isOutdated }`), Devin's
+latest verdict (`gh api repos/{repo}/pulls/N/reviews`, filter
+`devin-ai-integration[bot]`), and the head SHA.
+
+## 2. Read the bridge's own verdict
+
+Do not re-derive why a PR was not approved. `.github/workflows/devin-clean-approves.yml`
+logs one line per PR every 10 minutes:
+
+```bash
+gh run list --workflow=devin-clean-approves.yml --limit 1 --json databaseId --jq '.[0].databaseId' \
+  | xargs -I{} gh run view {} --log | grep -E '#[0-9]+:'
+```
+
+That log is the authority on `draft; skip`, `author X is a Bot`, `author X is an
+outside collaborator`, `found N potential issues`, and `head moved on`.
+
+## 3. Classify and act
+
+| State | Diagnosis | Action |
+|---|---|---|
+| Draft, no reason in the body | No Devin review, so no verdict, no approval, no queue | Comment: `gh pr ready N`, close it, or state why it is draft and who unblocks it |
+| Draft, reason stated (safety net, CI vehicle, stacked on another PR) | Legitimate | Comment asking only whether it is still needed |
+| Ready, Devin verdict lists issues, threads open | Findings unaddressed | Comment: address them and resolve the threads |
+| Ready, threads all resolved, head **is** the commit Devin reviewed | Bridge needs the head to move past the reviewed commit | Comment: push anything (a rebase will do) |
+| Ready, clean, approved, no auto-merge | Nobody armed the queue | Comment: `gh pr merge N --merge --auto` |
+| Ready, clean, author is a bot or an outside collaborator | Bridge skips both by design | **Escalate.** Only a human approval clears it |
+| Ready but red or conflicting | CI or rebase | Comment naming the failing check or the conflict |
+
+Post one comment per PR with `gh pr comment N -F <file>`, in English, opening
+with `**Stale-PR sweep**` and @-mentioning the author. Say what is blocking and
+the single next action. Never comment on a bot's PR — nobody reads it.
+
+## 4. Hand back
+
+Report a table of what only the human can do: bot-authored and outside-collaborator
+PRs needing a manual approval, superseded bot PRs to close, and dependabot PRs
+that can never go green (a pin bump that leaves `uv.lock` stale fails `lock-check`
+forever). Lead with anything blocking releases — an open `release:` cut PR makes
+`daily-cut.yml` skip every following day, so one unapproved cut freezes every
+release behind it.
