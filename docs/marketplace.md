@@ -164,6 +164,66 @@ the plugin detail page's file list and bundle size apply the same exclusion.
 keyed by sha256(filtered content). Two users with the same RBAC view share one
 repo; content change → new repo next to the old one. No TTL / prune yet.
 
+## Updating an uploaded plugin
+
+"Can I change a plugin I already published, or do I have to publish it as a
+new one?" depends on which of the two distinct publishing paths the plugin
+came in through — Agnes has no single "upload a package" action.
+
+**Curated marketplace plugin (this doc's subject — a git repo an admin
+registered under `/admin/marketplaces`).** There is no upload step to redo:
+the plugin's files are whatever is on disk in the curator's own git repo at
+the ref Agnes has checked out. To change it, the curator pushes new commits
+to that repo (same file paths, same plugin `name` in
+`.claude-plugin/marketplace.json` and `.claude-plugin/plugin.json`) and lets
+Agnes re-read them — there is no versioning or review step in between, the
+next successful sync simply serves whatever is now in the clone:
+
+- Nightly sync (`daily 03:00 UTC`) picks it up automatically.
+- An admin can force it immediately: **"Sync now"** in `/admin/marketplaces`,
+  `POST /api/marketplaces/{id}/sync`, or `agnes admin marketplace sync
+  <slug>`.
+- A marketplace pinned to a `ref` (tag or commit SHA) does **not** pick up
+  new commits on its default branch — bump the pinned `ref` first, or the
+  update is invisible to every synced instance.
+- `marketplace-metadata.json` fields (`display_name`, `tagline`,
+  `description`, `use_cases`, `sample_interaction`) are read live from the
+  working tree on each page request, so those specifically update on the
+  next page load without waiting for a sync; the visual fields
+  (`cover_photo`, `video_url`, `category`, `doc_links`) and the plugin list
+  itself only refresh at sync time. See
+  [`curated-marketplace-format.md`](curated-marketplace-format.md).
+- Renaming the plugin (changing `name` in `plugin.json`) is not an update —
+  Claude Code's catalog keys a plugin by that name, so a rename is
+  indistinguishable from retiring the old plugin and publishing a new one.
+
+**Store-uploaded plugin/skill/agent** (the community "flea market" —
+`POST /api/store/entities`, any authenticated user, see
+[`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md)). This one genuinely supports
+in-place updates: `PUT /api/store/entities/{entity_id}` re-uploads a new
+bundle onto the **same entity** rather than requiring a new one.
+
+- The entity's `type` (skill/agent/plugin) is locked — a PUT that tries to
+  change it is rejected (400 `type_locked`); that really is "publish a new
+  entity instead."
+- A bundle change is versioned, not overwritten: it's baked into
+  `versions/v<N+1>/plugin/` and re-run through the full guardrails pipeline
+  (inline checks + LLM security review) before it goes live. Existing
+  installers keep being served the prior approved version through that
+  review window; the new version is only promoted to live on an approved
+  verdict (or immediately, if `guardrails.enabled: false`).
+- A second PUT (or a version restore) is refused with 409
+  `prior_version_pending` while an earlier edit is still under review.
+- Prior versions are never deleted — `POST
+  /api/store/entities/{entity_id}/versions/{version_no}/restore` rolls back
+  to one, re-running today's guardrails against it (rules tighten over
+  time, so an old, already-approved version isn't grandfathered in).
+- A metadata-only PUT (no `file` field — just name/description/category/etc.)
+  skips the bundle pipeline and version bump entirely.
+- Both paths feed the same served `marketplace.zip` / `marketplace.git`; a
+  promoted update invalidates the served ETag so `marketplace.zip`
+  consumers see it on their next fetch.
+
 ## User registration inside Claude Code
 
 ```
