@@ -108,6 +108,7 @@ jobs:
             RELEASE_CHANNEL=keboola-deploy
             AGNES_COMMIT_SHA=${{ github.sha }}
             AGNES_TAG=${{ steps.meta.outputs.tag }}
+            AGNES_BUILD_TAG=${{ steps.meta.outputs.tag }}
           tags: |
             ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.tag }}
             ghcr.io/${{ github.repository }}:keboola-deploy-latest

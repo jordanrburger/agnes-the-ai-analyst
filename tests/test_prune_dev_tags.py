@@ -1,7 +1,7 @@
 """Behavioural guard for scripts/ops/prune-dev-tags.sh.
 
 GHCR deletes a whole manifest, so a version carrying a floating alias
-(`stable`, `standard`, `dev`, `*-latest`) must be skipped — and so must its
+(`stable`, `rapid`, `daily`, `dev`, `*-latest`) must be skipped — and so must its
 CalVer git tag, because the next run rebuilds its candidate list from git
 tags only: deleting the tag would leave the image unprunable once the alias
 moves on. Runs the real script against a local bare remote with `gh` stubbed.
@@ -41,7 +41,7 @@ def repo(tmp_path: Path) -> tuple[Path, Path, Path]:
     _git(work, "push", "-q", "origin", "--tags")
 
     versions = [
-        {"id": 101, "metadata": {"container": {"tags": ["stable-2020.01.1", "standard"]}}},
+        {"id": 101, "metadata": {"container": {"tags": ["stable-2020.01.1", "daily"]}}},
         {"id": 102, "metadata": {"container": {"tags": ["stable-2020.01.2"]}}},
         {"id": 103, "metadata": {"container": {"tags": ["stable-2020.01.3", "stable"]}}},
     ]
@@ -72,7 +72,7 @@ def test_alias_protected_versions_keep_git_tag_and_image(repo: tuple[Path, Path,
     assert result.returncode == 0, result.stdout + result.stderr
 
     remote_tags = set(_git(work, "ls-remote", "--tags", "origin").split())
-    assert "refs/tags/stable-2020.01.1" in remote_tags  # carries :standard
+    assert "refs/tags/stable-2020.01.1" in remote_tags  # carries :daily
     assert "refs/tags/stable-2020.01.3" in remote_tags  # carries :stable
     assert "refs/tags/stable-2020.01.2" not in remote_tags
 
