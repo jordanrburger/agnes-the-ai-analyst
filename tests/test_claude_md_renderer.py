@@ -145,6 +145,20 @@ def test_override_carrying_the_marker_is_left_alone(conn):
     assert "## Spelling convention" not in out
 
 
+def test_a_stale_marker_without_the_rule_still_gets_it(conn):
+    """The admin deleted the bullet and overlooked the HTML comment: the
+    marker alone is a leftover, not a statement of the rule."""
+    from src.claude_md import WRITING_LOCALE_MARKER
+
+    ClaudeMdTemplateRepository(conn).set(
+        "# Workspace\n\n" + WRITING_LOCALE_MARKER + "\n\nHello {{ user.email }}.",
+        updated_by="admin@example.com",
+    )
+    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
+    assert "## Spelling convention" in out
+    assert out.count("Write American English") == 1
+
+
 def test_override_that_only_mentions_or_negates_the_rule_still_gets_it(conn):
     """The phrase in prose is not the rule: an override that quotes or negates
     it does not carry the marker, so the platform floor is appended anyway."""
