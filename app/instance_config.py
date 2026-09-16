@@ -697,9 +697,11 @@ def get_experience() -> str:
     entry this used to resolve through was dropped once the value became
     fixed — an operator switch nobody can move is not a switch. So this now
     mirrors :func:`get_ui_layout`: a configured
-    ``AGNES_INSTANCE_EXPERIENCE`` / ``instance.experience`` (including the
-    old ``classic``) is ignored, warned about once, and an older
-    instance.yaml still boots unchanged.
+    ``AGNES_INSTANCE_EXPERIENCE`` / ``instance.experience`` is ignored and an
+    older instance.yaml still boots unchanged. Only a value that asks for
+    something the app no longer does (the old ``classic``, a typo) is warned
+    about, once; a leftover ``redesign`` asks for exactly what happens, so it
+    stays silent.
 
     Still supplies the DEFAULTS the remaining experience-coupled knobs fall
     back to (theme, stack membership mode); any per-knob env/yaml setting
@@ -707,9 +709,9 @@ def get_experience() -> str:
     layout is not among them — :func:`get_ui_layout` hard-wires the rail
     chrome unconditionally, independent of this preset.
     """
-    # Warn on a retired value, the same way :func:`get_ui_layout` does: the
-    # operator otherwise gets no signal anywhere that the line in their
-    # config stopped meaning anything.
+    # Warn only when the leftover value asks for something else, the same way
+    # :func:`get_ui_layout` does for a non-`rail` layout: the operator
+    # otherwise gets no signal that their line stopped doing what it says.
     raw = os.environ.get("AGNES_INSTANCE_EXPERIENCE") or get_value("instance", "experience")
     if isinstance(raw, str) and raw.strip() and raw.strip().lower() != "redesign":
         _warn_once(

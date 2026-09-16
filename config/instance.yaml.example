@@ -527,18 +527,16 @@ auth:
 # --- Feature flags (optional) ---
 # See docs/feature-flags.md for the full inventory and resolution order.
 # features:
-#   stack_auto_membership: false     # Stack membership mode. true (the default, since
-#                                    # Wave 0, 2026-08 — `experience` is always
-#                                    # "redesign" now): auto-membership — every granted
+#   stack_auto_membership: false     # Stack membership mode. true (the default since
+#                                    # Wave 0, 2026-08): auto-membership — every granted
 #                                    # resource is in the stack immediately;
 #                                    # subscribe/unsubscribe only control the local
 #                                    # copy. false: the classic subscribe model —
 #                                    # required plus subscribed grants, all downloaded
 #                                    # by `agnes pull` — still fully supported; an
-#                                    # explicit false always wins over the default. Part
-#                                    # of the redesign pair (theme=paper, this flag) —
-#                                    # set both at once with `instance.experience:
-#                                    # redesign` above. Env override:
+#                                    # explicit false always wins over the default.
+#                                    # Independent of `instance.theme`: set each one
+#                                    # directly. Env override:
 #                                    # AGNES_STACK_AUTO_MEMBERSHIP.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages

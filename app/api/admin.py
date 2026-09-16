@@ -2072,12 +2072,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             # doesn't use (Devin Review on #1199).
             "default": "blue",
             "hint": (
-                "UI palette. `blue` (default) uses the brand-blue hero + "
-                "blue CTAs; `navy` the darker palette with mint-green CTAs; "
-                "`dark` the dark scheme; `auto` follows the OS; `paper` the "
-                "prototype-derived light look (redesign). The "
-                "`instance.experience: redesign` preset defaults this to "
-                "`paper`."
+                "UI palette. `paper` (default) is the warm light look; "
+                "`blue` the brand-blue hero + blue CTAs; `navy` the darker "
+                "palette with mint-green CTAs; `dark` the dark scheme; "
+                "`auto` follows the OS. An explicit choice always wins."
             ),
         },
         # Navigation chrome — one presentation mode over one template, not a
@@ -2722,7 +2720,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Notify km_admins when new pending items arrive.",
+            "hint": "Desktop-notify every Admin-group member when a collection run leaves new items pending review.",
         },
         "sources": {
             "kind": "object",
@@ -3746,8 +3744,8 @@ def _known_fields_resolved() -> dict:
     The registry's ``default`` literals are what the panel renders for an
     UNSET field — and what "Save section" then persists verbatim
     (``collectSection`` posts every rendered leaf). For the preset-coupled
-    knobs a static literal is therefore a footgun: on an
-    ``instance.experience: redesign`` instance the switch would render OFF
+    knobs a static literal is therefore a footgun: under the redesign
+    preset (the only one) the switch would render OFF
     (runtime: ON) and a routine section save would silently flip the whole
     instance back to the classic model / blue theme (Devin Review on
     #1199 — the same failure mode the #1190 unset-boolean fix addressed).

@@ -266,8 +266,9 @@ It is therefore no longer a switch: the registry entry, the
 `/admin/server-config` field, the flag-inventory row and the customer-instance
 module's per-VM `experience` field were all removed, and
 `get_experience()` returns `redesign` unconditionally. A leftover
-`instance.experience` key or `AGNES_INSTANCE_EXPERIENCE` env var is ignored
-with a one-time startup warning, so an older `instance.yaml` still boots.
+`instance.experience` key or `AGNES_INSTANCE_EXPERIENCE` env var is ignored —
+with a one-time startup warning when its value is anything but `redesign` —
+so an older `instance.yaml` still boots.
 
 The preset survives only as the source of two DEFAULTS: it defaults
 `instance.theme` to `paper` and `features.stack_auto_membership` to `true` —
@@ -276,7 +277,8 @@ unchanged
 (`env(knob) > yaml(knob) > preset-implied default > built-in default`).
 `instance.ui_layout` is no longer part of the coupling: the rail chrome is
 now the only chrome, hard-wired independently of this preset (a configured
-`ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert — ignored with its own
+`ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert — ignored, with its own
+startup warning when the value is anything but `rail`,
 startup warning; see `docs/CONFIGURATION.md`). Deliberately NOT coupled:
 `store.verification_enabled` (a governance opt-in — it needs a reviewer, not
 a theme) and `library.show_unverified_trust` (the trust vocabulary is

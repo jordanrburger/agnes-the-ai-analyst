@@ -57,6 +57,31 @@ class TestExperienceResolution:
         assert ic.get_experience() == "redesign"
 
 
+class TestRetirementWarningContract:
+    """A leftover value warns only when it asks for something the app no
+    longer does. `redesign` asks for exactly what always happens, so a VM
+    whose overlay still carries the old Terraform seed stays quiet; the old
+    `classic`, or a typo, warns."""
+
+    @staticmethod
+    def _record_warnings(monkeypatch) -> list[str]:
+        seen: list[str] = []
+        monkeypatch.setattr(ic, "_warn_once", lambda key, message: seen.append(key))
+        return seen
+
+    def test_leftover_redesign_is_ignored_silently(self, monkeypatch):
+        seen = self._record_warnings(monkeypatch)
+        monkeypatch.setenv("AGNES_INSTANCE_EXPERIENCE", "redesign")
+        assert ic.get_experience() == "redesign"
+        assert seen == []
+
+    def test_a_value_asking_for_something_else_warns(self, monkeypatch):
+        seen = self._record_warnings(monkeypatch)
+        monkeypatch.setenv("AGNES_INSTANCE_EXPERIENCE", "classic")
+        assert ic.get_experience() == "redesign"
+        assert seen == ["experience"]
+
+
 class TestPresetImpliedDefaults:
     def test_default_experience_is_the_redesign_world(self):
         """With no `instance.experience` override at all, the coupled knobs
@@ -179,10 +204,10 @@ class TestRetiredKnobsWarnAtBoot:
     at all on an instance nobody opened, while three documents told the operator
     to look at boot. `create_app()` calls the resolvers so the promise holds.
 
-    Both retired knobs warn. `experience` did not at first: its switch resolves
-    `classic` to `redesign` via `on_invalid="default"`, which is right for
-    BOOTING an old instance.yaml but left the operator with no signal anywhere
-    that the line had stopped meaning anything.
+    Both retired knobs warn. `experience` did not at first: `classic` resolved
+    to `redesign` silently, which is right for BOOTING an old instance.yaml but
+    left the operator with no signal anywhere that the line had stopped meaning
+    anything.
     """
 
     def test_retired_knobs_warn_during_create_app(self, monkeypatch, tmp_path):
