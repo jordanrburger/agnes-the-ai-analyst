@@ -905,6 +905,64 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-label {
     white-space: nowrap;
 }
 
+/* ── Live session status dot ──────────────────────────────────────────
+   One 8px circle per conversation, written by js/chat_session_status.js and
+   sitting between the title and the badges. Four states, and the motion is
+   what separates them at a glance: `running` and `attention` pulse (something
+   is happening, or waiting on you, RIGHT NOW), `done` and `error` are still
+   (news about something that already ended).
+
+   Colour alone never carries the meaning — each dot ships its own
+   `role="img"` + aria-label ("Running" / "Needs your input" / "Finished" /
+   "Failed"), and `attention` wears a ring the other three don't, so the one
+   state that demands an action is distinguishable in greyscale.
+
+   Scoped to the rail's history region like every other row part. Under topnav
+   /chat the span still renders (one renderer, both chromes) but is unstyled
+   and therefore zero-size — the label is announced, nothing is drawn. The
+   COLLAPSED rail needs no rule of its own: `.rail-collapsible` hides this
+   whole region, dot included. */
+html[data-ui-layout="rail"] .rail-history .cloud-chat-status {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-text-muted);
+    pointer-events: none;
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-status[data-state="running"] {
+    background: var(--ds-primary);
+    animation: cloud-chat-status-pulse 1.4s ease-in-out infinite;
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-status[data-state="attention"] {
+    background: var(--ds-accent-warn-ink);
+    box-shadow: 0 0 0 2px var(--ds-accent-warn-bg);
+    animation: cloud-chat-status-pulse 2s ease-in-out infinite;
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-status[data-state="done"] {
+    background: var(--ds-accent-success-ink);
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-status[data-state="error"] {
+    background: var(--ds-accent-danger-ink);
+}
+
+@keyframes cloud-chat-status-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+/* A dot that breathes in the corner of the eye is exactly the motion this
+   preference is about. The colours still say everything the animation did. */
+@media (prefers-reduced-motion: reduce) {
+    html[data-ui-layout="rail"] .rail-history .cloud-chat-status {
+        animation: none;
+    }
+}
+
 /* Origin pill (Slack) — small, non-interactive. */
 html[data-ui-layout="rail"] .rail-history .cloud-chat-surface-badge {
     flex-shrink: 0;
