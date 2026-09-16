@@ -20,6 +20,13 @@ from sqlalchemy.engine import Engine
 
 _DOMAIN_SEP = "\x1f"
 
+#: Statuses an admin has taken out of circulation. Mirrors
+#: ``app.api.memory.WITHDRAWN_STATUSES`` (pinned equal by
+#: tests/test_knowledge_follow_ups_withdrawn_ratchet.py): a required item that
+#: was later revoked or rejected keeps ``is_required`` but must not be served,
+#: exactly as the memory bundle refuses it.
+WITHDRAWN_STATUSES = frozenset({"revoked", "rejected"})
+
 
 def _as_list(v) -> list:
     if v is None:
@@ -129,7 +136,8 @@ class KnowledgeFollowUpsPgRepository:
         limit: int = 10,
     ) -> list[dict[str, Any]]:
         """Offerable follow-ups whose ``applies_to`` overlaps ``refs``, best first:
-        item confidence, then overlap count, then item recency.
+        item confidence, then overlap count, then item recency. Offerable means
+        the item is approved or required AND not withdrawn (revoked/rejected).
 
         ``user_groups``/``granted_domains`` of ``None`` means a privileged
         viewer (no visibility filter); a list — even an empty one — applies
@@ -142,7 +150,14 @@ class KnowledgeFollowUpsPgRepository:
             ref_keys.append(f":r{i}")
             params[f"r{i}"] = ref
         ref_list = ",".join(ref_keys)
+        w_keys = []
+        for i, st in enumerate(sorted(WITHDRAWN_STATUSES)):
+            w_keys.append(f":w{i}")
+            params[f"w{i}"] = st
         where = [
+            # Offerable = approved, or required — but never withdrawn: revoke
+            # and reject flip the status and leave ``is_required`` in place.
+            f"k.status NOT IN ({','.join(w_keys)})",
             "(k.status = 'approved' OR k.is_required = TRUE)",
             "(k.is_personal = FALSE OR k.is_personal IS NULL)",
             f"f.applies_to ?| CAST(ARRAY[{ref_list}] AS TEXT[])",

@@ -589,10 +589,6 @@ def _assistant_message_for_turn_or_404(repo: ChatRepository, chat_id: str, turn_
     return m
 
 
-def _offered_by_model(message) -> set[str]:
-    return {normalize_suggestion(t) for t in extract_next_actions(message.content or "")}
-
-
 def _memory_offers_for_turn(
     request: Request, chat_id: str, message, session, user: dict
 ) -> list[tuple[str | None, str]]:
@@ -635,15 +631,21 @@ async def accept_next_action(
     if s is None or not _is_owner_or_live_participant(repo, s, user):
         raise HTTPException(404)
     message = _assistant_message_for_turn_or_404(repo, chat_id, body.turn_id)
+    # Matched up to normalisation (case, punctuation, width), but what gets
+    # RECORDED is the offered chip's own text, never the client's spelling —
+    # the mining job serves the most frequent spelling verbatim later, so a
+    # client must not be able to pick it.
     key = normalize_suggestion(body.text)
+    canonical: str | None = None
     if body.source == "model":
-        known = key in _offered_by_model(message)
+        offered: list[tuple[str | None, str]] = [(None, t) for t in extract_next_actions(message.content or "")]
     else:
-        known = any(
-            item_id == body.item_id and normalize_suggestion(text) == key
-            for item_id, text in _memory_offers_for_turn(request, chat_id, message, s, user)
-        )
-    if not known:
+        offered = _memory_offers_for_turn(request, chat_id, message, s, user)
+    for item_id, text in offered:
+        if (body.source == "model" or item_id == body.item_id) and normalize_suggestion(text) == key:
+            canonical = text
+            break
+    if canonical is None:
         raise HTTPException(
             400,
             detail={"code": "next_action_unknown", "message": "that suggestion was not offered under this turn"},
@@ -651,7 +653,7 @@ async def accept_next_action(
     props = {
         "session_id": chat_id,
         "turn_id": body.turn_id,
-        "text": body.text.strip(),
+        "text": canonical,
         "source": body.source,
         "item_id": body.item_id if body.source == "memory" else None,
         "edited": body.edited,

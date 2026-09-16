@@ -464,7 +464,7 @@ async def list_knowledge(
         # does. That is the whole point of a standing explainer.
         # (Devin Review on #1258.)
         payload["delivery_notice"] = DELIVERY_NOTICE if payload["items"] else None
-    _attach_follow_ups(payload["items"])
+    _attach_follow_ups(payload["items"], include_evidence=_is_privileged_viewer(user, conn))
     return payload
 
 
@@ -802,10 +802,15 @@ async def get_provenance(
 # ---- Admin governance endpoints ----
 
 
-def _attach_follow_ups(items: list[dict]) -> list[dict]:
+def _attach_follow_ups(items: list[dict], *, include_evidence: bool = False) -> list[dict]:
     """Bulk-attach ``follow_ups`` to item rows; ``[]`` everywhere on a
     DuckDB-backed instance (the table is Postgres-only) or on a failed read
-    — a list view must not 500 because a side table blinked."""
+    — a list view must not 500 because a side table blinked.
+
+    ``evidence`` (a mined row's reader/accept counts) rides only for the
+    review surfaces (``include_evidence=True``); the public listing gets the
+    prompts and their refs, which is all a reader needs.
+    """
     ids = [it["id"] for it in items if it.get("id")]
     by_item: dict = {}
     if ids:
@@ -818,7 +823,12 @@ def _attach_follow_ups(items: list[dict]) -> list[dict]:
             by_item = {}
     for it in items:
         it["follow_ups"] = [
-            {"text": f["text"], "applies_to": f["applies_to"], "source": f["source"], "evidence": f.get("evidence")}
+            {
+                "text": f["text"],
+                "applies_to": f["applies_to"],
+                "source": f["source"],
+                "evidence": f.get("evidence") if include_evidence else None,
+            }
             for f in by_item.get(it.get("id"), [])
         ]
     return items
@@ -1170,7 +1180,7 @@ async def admin_pending(
     else:
         items = repo.list_items(statuses=["pending"], category=category, limit=per_page, offset=offset)
     items = [_with_delivery_warnings(it) for it in items]
-    _attach_follow_ups(items)
+    _attach_follow_ups(items, include_evidence=True)
     return {"items": items, "count": len(items), "delivery_notice": DELIVERY_NOTICE}
 
 

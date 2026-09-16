@@ -101,8 +101,13 @@ def test_match_applies_visibility_offerability_and_ranking(pg_engine, monkeypatc
     _item(engine, "km_dom", audience="group:secret", confidence=0.95, domain_id="finance")
     _item(engine, "km_pending", status="pending")
     _item(engine, "km_personal", personal=True)
-    _item(engine, "km_req", status="revoked", required=True, confidence=0.7)
-    for iid in ("km_pub", "km_grp", "km_dom", "km_pending", "km_personal", "km_req"):
+    # Required while still pending: the bundle delivers it, so a follow-up on
+    # it is offerable. Required but WITHDRAWN (revoked/rejected — the status
+    # flips, ``is_required`` stays): never offerable, exactly as the bundle.
+    _item(engine, "km_req", status="pending", required=True, confidence=0.7)
+    _item(engine, "km_revoked_req", status="revoked", required=True, confidence=0.99)
+    _item(engine, "km_rejected_req", status="rejected", required=True, confidence=0.99)
+    for iid in ("km_pub", "km_grp", "km_dom", "km_pending", "km_personal", "km_req", "km_revoked_req", "km_rejected_req"):
         repo.replace_for_item(
             iid, [{"text": f"fu {iid}", "applies_to": ["table:fin_revenue", "metric:revenue/mrr"]}], created_by=None
         )
@@ -115,7 +120,8 @@ def test_match_applies_visibility_offerability_and_ranking(pg_engine, monkeypatc
     # A caller with no groups and no domains: only audience-less items.
     got = repo.match(["table:fin_revenue"], user_groups=[], granted_domains=[])
     assert [r["item_id"] for r in got] == ["km_req", "km_pub"], (
-        "pending, personal and audience-restricted are out; required beats approved on confidence"
+        "pending, personal, audience-restricted and withdrawn-but-required are out; "
+        "required beats approved on confidence"
     )
     # Group membership opens the group item; a domain grant opens the domain item.
     got = repo.match(["table:fin_revenue"], user_groups=["group:finance"], granted_domains=["finance"])
@@ -134,6 +140,10 @@ def test_match_applies_visibility_offerability_and_ranking(pg_engine, monkeypatc
     two = repo.match(["table:fin_revenue", "metric:revenue/mrr"], user_groups=[], granted_domains=[])
     assert two[0]["overlap"] == 2
     assert repo.match(["table:fin_revenue"], user_groups=None, granted_domains=None, limit=1)[0]["item_id"] == "km_dom"
+    # A withdrawn item is invisible to everyone, privileged viewers included,
+    # however high its confidence — the bundle's own rule.
+    served = {r["item_id"] for r in repo.match(["table:fin_revenue"], user_groups=None, granted_domains=None)}
+    assert not served & {"km_revoked_req", "km_rejected_req"}, served
 
 
 def test_deleting_the_item_cascades(pg_engine, monkeypatch):

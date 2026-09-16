@@ -7158,15 +7158,15 @@ async def memory_domain_detail(
             -((r.get("created_at") or 0).timestamp() if hasattr(r.get("created_at") or 0, "timestamp") else 0),
         )
     )
-    # Follow-up prompts (spec 2026-09-16 §2.2) — one bulk read, `[]` per item
-    # on a DuckDB-backed instance.
-    from app.api.memory import _attach_follow_ups
-
-    _attach_follow_ups(items)
-
     # Tag user with is_admin flag for template-side admin affordances.
     user_render = dict(user)
     user_render["is_admin"] = is_user_admin(user["id"], conn)
+
+    # Follow-up prompts (spec 2026-09-16 §2.2) — one bulk read, `[]` per item
+    # on a DuckDB-backed instance; a mined row's evidence counts only for admins.
+    from app.api.memory import _attach_follow_ups
+
+    _attach_follow_ups(items, include_evidence=bool(user_render["is_admin"]))
 
     ctx = _build_context(
         request,

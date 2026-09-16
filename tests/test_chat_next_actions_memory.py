@@ -189,10 +189,12 @@ def test_agent_scope_narrows_the_domains(monkeypatch):
         def get_by_id(self, agent_id):
             return {"id": agent_id, "memory_mode": "selected"}
 
-        def get_scope(self, agent_id):
-            return [{"item_type": "memory_domain", "item_id": "dom_a"}, {"item_type": "data_package", "item_id": "p1"}]
+        def get_scope(self, agent_id):  # pragma: no cover - must not be consulted
+            raise AssertionError("raw scope rows must not decide authority; resolve_agent_authority does")
 
     monkeypatch.setattr(mod, "agents_repo", lambda: _Agents())
+    # The agent's resolved authority (each row against its granter): dom_a only.
+    monkeypatch.setattr(mod, "resolve_agent_authority", lambda agent_id: {"memory_domain": frozenset({"dom_a"})})
     monkeypatch.setattr(mod, "_resolve_knowledge_grants", lambda user: (["group:x"], ["dom_a", "dom_b"]))
 
     class _S(_Session):
@@ -203,3 +205,42 @@ def test_agent_scope_narrows_the_domains(monkeypatch):
     assert mod.default_scope_resolver({"id": "u"}, _S()) == ([], ["dom_a"]), (
         "an admin owner still only reaches the agent's domains"
     )
+
+
+def test_a_shared_agents_authority_is_the_agents_not_the_callers(monkeypatch):
+    """A session can run someone else's shared agent. The memory reach is the
+    AGENT's resolved authority ANDed with the caller's own grants — a caller
+    grant the agent never had does not open a domain, and an agent with no
+    resolved authority (deleted, granter lost access) serves nothing."""
+    from app.chat import next_actions_memory as mod
+
+    class _Agents:
+        def get_by_id(self, agent_id):
+            return {"id": agent_id, "memory_mode": "selected"}
+
+    class _S(_Session):
+        agent_id = "shared"
+
+    monkeypatch.setattr(mod, "agents_repo", lambda: _Agents())
+    monkeypatch.setattr(mod, "_resolve_knowledge_grants", lambda user: (["group:x"], ["dom_a", "dom_b"]))
+    monkeypatch.setattr(mod, "resolve_agent_authority", lambda agent_id: {"memory_domain": frozenset({"dom_c"})})
+    assert mod.default_scope_resolver({"id": "u"}, _S()) == (["group:x"], [])
+    monkeypatch.setattr(mod, "resolve_agent_authority", lambda agent_id: {})
+    assert mod.default_scope_resolver({"id": "u"}, _S()) == (["group:x"], [])
+    monkeypatch.setattr(mod, "resolve_agent_authority", lambda agent_id: {"memory_domain": frozenset({"dom_b", "dom_z"})})
+    assert mod.default_scope_resolver({"id": "u"}, _S()) == (["group:x"], ["dom_b"])
+
+
+def test_a_deleted_agent_fails_closed(monkeypatch):
+    from app.chat import next_actions_memory as mod
+
+    class _Agents:
+        def get_by_id(self, agent_id):
+            return {"id": agent_id, "memory_mode": "selected", "deleted_at": "2026-09-01T00:00:00+00:00"}
+
+    class _S(_Session):
+        agent_id = "gone"
+
+    monkeypatch.setattr(mod, "agents_repo", lambda: _Agents())
+    monkeypatch.setattr(mod, "_resolve_knowledge_grants", lambda user: (["group:x"], ["dom_a"]))
+    assert mod.default_scope_resolver({"id": "u"}, _S()) is None

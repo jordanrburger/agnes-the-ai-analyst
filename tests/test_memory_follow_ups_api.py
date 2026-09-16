@@ -69,3 +69,18 @@ def test_malformed_follow_ups_are_a_422(seeded_app, bad):
     item_id = _create_item(c, seeded_app["admin_token"])
     r = c.patch(f"/api/memory/admin/{item_id}", json={"follow_ups": bad}, headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 422, r.text
+
+
+def test_evidence_counts_ride_only_for_privileged_viewers(monkeypatch):
+    from app.api import memory as mod
+
+    class _Repo:
+        def list_for_items(self, ids):
+            return {"km_1": [{"text": "T", "applies_to": ["table:x"], "source": "mined", "evidence": {"users": 3, "count": 9}}]}
+
+    monkeypatch.setattr(mod, "knowledge_follow_ups_repo", lambda: _Repo())
+    public = mod._attach_follow_ups([{"id": "km_1"}])
+    assert public[0]["follow_ups"][0]["evidence"] is None
+    assert public[0]["follow_ups"][0]["text"] == "T"
+    admin = mod._attach_follow_ups([{"id": "km_1"}], include_evidence=True)
+    assert admin[0]["follow_ups"][0]["evidence"] == {"users": 3, "count": 9}

@@ -123,9 +123,12 @@ def test_text_must_be_one_the_turn_offered(client, pg_faked):
     assert pg_faked.events == []
 
 
-def test_matching_is_normalised_not_byte_exact(client, pg_faked):
+def test_matching_is_normalised_but_the_chips_own_text_is_recorded(client, pg_faked):
     chat_id = _create_session(client)
     assert _accept(client, chat_id, text="  break it down by COUNTRY! ").status_code == 200
+    # The client's spelling never reaches the event — the mining job serves
+    # the most frequent spelling verbatim, so this is what keeps it canonical.
+    assert pg_faked.events[-1]["props"]["text"] == "Break it down by country"
 
 
 def test_memory_source_is_refused_until_serving_exists(client, pg_faked):

@@ -143,7 +143,10 @@ matches neither, after the same normalisation the mining job uses (§7.2), is
 `400 next_action_unknown`. This is what keeps the mining input honest: a
 client cannot submit an arbitrary sentence as a "popular follow-up".
 
-On success the handler emits one usage event and returns `{"recorded": true}`:
+The match is up to normalisation; what is **recorded** is the offered chip's own
+text, never the client's spelling — the mining job later serves the most
+frequent spelling verbatim, so a client must not be able to pick it. On
+success the handler emits one usage event and returns `{"recorded": true}`:
 
 ```
 event_type = "chat.next_action.accept"
@@ -250,7 +253,8 @@ id>`. Validation rejects any other prefix.
   = 200 each) plus the typed-ref rule. Supplying `follow_ups` on a DuckDB-backed instance
   is the typed 501 (the repo factory raises before any write).
 - `GET /api/memory` and `GET /api/memory/admin/pending` rows carry
-  `follow_ups` (bulk read, never per row). The public-facing list
+  `follow_ups` (bulk read, never per row); a mined row's `evidence` counts
+  ride only for privileged viewers and on the review queue. The public-facing list
   (`/corporate-memory`) shows them as read-only lines under the item.
 - The admin item-edit modal (`admin_corporate_memory.html`) gains a
   **Follow-ups** field: one per line, `<prompt> @ <ref>, <ref>` — e.g.
@@ -272,16 +276,22 @@ A follow-up is offered under a turn only when all of the following hold:
    turn's `sources` block (`kind:ref` equality after the block's own
    normalisation, `app/chat/sources.py`). An answer with no block, or with
    only `assumption:` lines, offers nothing.
-2. **The item is served.** Its owning item is `approved` or required, not
-   personal, and visible to the caller under exactly the bundle's predicate:
+2. **The item is served.** Its owning item is `approved` or required, **not
+   withdrawn** (`revoked`/`rejected` — the bundle's own `WITHDRAWN_STATUSES`,
+   which a revoke leaves `is_required` on), not personal, and visible to the
+   caller under exactly the bundle's predicate:
    audience `NULL`/`all`/one of the caller's `group:` tokens, or an item in
    a memory domain the caller is granted (`knowledge_pg.list_items`'
    visibility clause; grants resolved by
    `app/api/knowledge_search.py::_resolve_knowledge_grants`). A restricted
    principal never gets admin god-mode. When the session belongs to an agent
    with `memory_mode == "selected"`, the granted-domain set is intersected
-   with the agent's scoped memory domains; a scope read that fails offers
-   nothing (fail closed — a wrong suggestion is worse than none).
+   with the agent's **own resolved authority**
+   (`src/agent_scope_intersection.py::resolve_agent_authority`, every scope
+   row checked against its granter — the same seam a live agent turn
+   enforces, so a shared agent's reach is the agent's, not the caller's);
+   a scope read that fails, or a deleted agent, offers nothing (fail closed —
+   a wrong suggestion is worse than none).
 3. **It can be completed.** Every `table:` ref in the follow-up's own
    `applies_to` is a table the caller can query right now —
    `_chat_queryable_tables` (stack membership + connection readiness),
@@ -424,9 +434,10 @@ letter, digit or space, collapse whitespace, trim.
   mining job excludes edited accepts; the served follow-up text is admin- or
   mining-authored and rendered through `textContent`.
 - **The mining input is server-verified** (§1.2): a text that the turn did not
-  offer is rejected at accept time, so poisoning the review queue requires
-  the model itself to have written the sentence, three different readers to
-  have sent it, and an admin to approve it.
+  offer is rejected at accept time and the recorded text is the chip's own,
+  so poisoning the review queue requires the model itself to have written
+  the sentence, three different readers to have sent it, and an admin to
+  approve it; a client cannot even choose the spelling that gets served.
 - **RBAC by construction.** A follow-up is served only through the bundle's
   visibility predicate plus the caller's query reach (§2.3); an agent session
   is additionally narrowed to the agent's memory scope. Failing any read

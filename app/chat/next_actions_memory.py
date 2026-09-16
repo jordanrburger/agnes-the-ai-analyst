@@ -11,6 +11,8 @@ from typing import Any
 
 from app.api.knowledge_search import _resolve_knowledge_grants
 from app.chat.sources import extract_block, parse_claims
+from app.resource_types import ResourceType
+from src.agent_scope_intersection import resolve_agent_authority
 from src.next_actions import claims_to_refs, extract_next_actions, normalize_suggestion, parse_ref
 from src.repositories import agents_repo
 
@@ -33,11 +35,18 @@ def default_scope_resolver(user: dict, session: Any) -> tuple[list[str] | None, 
     if not agent_id:
         return groups, domains
     agent = agents_repo().get_by_id(agent_id)
-    if not agent:
+    if not agent or agent.get("deleted_at") is not None:
         return None
     if (agent.get("memory_mode") or "all") != "selected":
         return groups, domains
-    scoped = sorted({r["item_id"] for r in agents_repo().get_scope(agent_id) if r.get("item_type") == "memory_domain"})
+    # The agent's OWN resolved authority — every scope row checked against
+    # its granter's current access (src/agent_scope_intersection.py, the
+    # D-C2 seam a live agent turn enforces) — never the raw scope rows. A
+    # session may run someone else's SHARED agent, so the agent's reach is
+    # the agent's, not the caller's; the caller's own grants are still ANDed
+    # on top, so the result can never exceed what they could see anyway.
+    authority = resolve_agent_authority(agent_id)
+    scoped = sorted(authority.get(ResourceType.MEMORY_DOMAIN.value, frozenset()))
     if domains is None:
         # An admin owner is not god-mode inside the agent: audience visibility
         # collapses to "everyone" and the domains are the agent's, no more.
