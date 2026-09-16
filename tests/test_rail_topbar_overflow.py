@@ -305,3 +305,75 @@ class TestNoRawHexInOverflowRules:
             assert not re.search(r"#[0-9a-fA-F]{3,8}\b", body), (
                 f"raw hex color in an overflow-menu rule ({sel.strip()!r}) — use a --ds-* token"
             )
+
+
+class TestOverflowIsOnePanel:
+    """The rows live in ONE menu box, and are moved there rather than copied.
+
+    The first implementation floated each row separately, positioned from the
+    trigger's rectangle per open — functional, but it read as three loose
+    cards rather than a menu, and three coordinates can drift apart where one
+    cannot.
+    """
+
+    def test_template_ships_an_empty_panel(self):
+        html = RAIL_TEMPLATE.read_text()
+        assert 'id="rail-overflow-panel"' in html, "no panel container in the template"
+        panel = html[html.index('id="rail-overflow-panel"') :]
+        panel = panel[: panel.index("</div>")]
+        for row_id in ("nav-chats", "nav-agents", "nav-connect"):
+            assert row_id not in panel, (
+                f"#{row_id} is written inside the panel markup — the rows are MOVED "
+                "into it by the script, and a second copy here would render the "
+                "destination twice in the column rail"
+            )
+
+    def test_script_moves_the_rows_into_the_panel(self):
+        js = (ROOT / "app/web/static/js/rail_topbar_overflow.js").read_text()
+        assert "panel.appendChild" in js, "the module never moves a row into the panel"
+        assert "cloneNode" not in js, (
+            "the rows must be moved, not cloned — a clone duplicates the id and "
+            "silently breaks every other module that looks one up"
+        )
+
+    def test_panel_is_hidden_until_open(self):
+        block = _topbar_block(RAIL_CSS.read_text())
+        closed = [
+            body
+            for sel, body in _rule_pairs(block)
+            if "rail-overflow-panel" in sel and "is-open" not in sel and "#nav-" not in sel
+        ]
+        assert closed, "no resting rule for the panel"
+        assert any(re.search(r"display\s*:\s*none", b) for b in closed), (
+            "the panel has no closed state — it would sit open under the bar"
+        )
+        opened = [body for sel, body in _rule_pairs(block) if "rail-overflow-panel" in sel and "is-open" in sel]
+        assert opened and any(re.search(r"display\s*:\s*flex", b) for b in opened), (
+            "nothing reveals the panel when the trigger is open"
+        )
+
+    def test_panel_escapes_the_bars_clipping(self):
+        """`.rail.rail-topbar` is `overflow: hidden`, so a panel positioned
+        inside it is clipped away — invisible while every test still passed.
+        Found in the browser, pinned here."""
+        block = _topbar_block(RAIL_CSS.read_text())
+        bar_clips = any(
+            re.search(r"overflow\s*:\s*hidden", body)
+            for sel, body in _rule_pairs(block)
+            if sel.strip().endswith(".rail.rail-topbar")
+        )
+        assert bar_clips, (
+            "the bar no longer clips its overflow — which may well be an "
+            "improvement, but this test then guards nothing, so decide what "
+            "the panel's positioning should be and rewrite it rather than "
+            "letting it pass on an absent premise"
+        )
+        panel = [
+            body
+            for sel, body in _rule_pairs(block)
+            if "rail-overflow-panel" in sel and "is-open" not in sel and "#nav-" not in sel
+        ]
+        assert any(re.search(r"position\s*:\s*fixed", b) for b in panel), (
+            "the bar clips its overflow, so the panel must be `position: fixed` "
+            "to be visible at all — `absolute` renders it inside a 56px box"
+        )

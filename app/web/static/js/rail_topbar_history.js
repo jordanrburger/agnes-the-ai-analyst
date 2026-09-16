@@ -34,6 +34,12 @@
   if (!rail) return;
 
   const toggle = document.getElementById("nav-chats");
+  // In the topbar the row has moved into the "…" menu
+  // (js/rail_topbar_overflow.js). Wiring it there would open the history
+  // popover from inside another popover; "Chats" simply navigates to the
+  // full conversation list instead, which is the surface that answers the
+  // same question without nesting one menu inside another.
+  if (toggle && toggle.closest("#rail-overflow")) return;
   const wrap = document.getElementById("rail-history");
   if (!toggle || !wrap || !window.railPopover) return;
 

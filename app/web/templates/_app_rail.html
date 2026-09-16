@@ -765,6 +765,14 @@
                 <circle cx="18.5" cy="12" r="1.8" fill="currentColor"/>
             </svg>
         </button>
+        {# ONE panel, and the rows move INTO it — js/rail_topbar_overflow.js
+           appends the real `#nav-chats` / `#nav-agents` / `#nav-connect`
+           elements here on init rather than cloning them, so there is still
+           exactly one of each in the document and whatever else holds a
+           reference to them keeps working. Empty in the markup for the same
+           reason: duplicating the rows here would have made the rail render
+           them twice. #}
+        <div class="rail-overflow-panel" id="rail-overflow-panel" role="menu"></div>
     </div>
 
     {# "How {brand} works" is no longer a row here — it is a `.rail-meta` row in

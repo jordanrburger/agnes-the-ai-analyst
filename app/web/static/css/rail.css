@@ -2931,25 +2931,45 @@ html[data-ui-layout="rail"] .rail-overflow {
        these two rows from `#rail-overflow`'s open state without either
        being a descendant of it — they render in their own zones above,
        never duplicated into a second element here. */
-    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-chats,
-    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-agents,
-    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-connect {
-        display: flex;
+    /* The menu is ONE panel under the trigger. The rows inside are the rail's
+       own `.rail-i` elements, moved here by js/rail_topbar_overflow.js, so
+       they keep the row shape the bar already uses and only the box around
+       them is new.
+
+       `position: fixed`, and js/rail_topbar_overflow.js sets top/right from
+       the trigger's rectangle: the bar itself is `overflow: hidden`, so an
+       absolutely-positioned panel inside a 56px-tall box is clipped out of
+       sight — which is exactly the constraint that pushed the first draft
+       into floating each ROW separately. One panel still needs the escape
+       hatch; it just needs it once, instead of three coordinates that drift
+       apart. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow-panel {
+        display: none;
         position: fixed;
+        /* Pre-JS fallback only; the module overwrites both on every open. */
+        top: 62px;
         right: 18px;
-        width: 200px;
-        padding: 8px 12px;
+        min-width: 216px;
+        padding: 6px;
         z-index: 60;
+        flex-direction: column;
+        gap: 2px;
         background: var(--ds-surface);
         border: 1px solid var(--ds-border);
         border-radius: 10px;
         box-shadow: var(--ds-shadow-lg);
     }
-    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-chats {
-        top: 64px;
+    html[data-ui-layout="rail"] .rail.rail-topbar #rail-overflow.is-open .rail-overflow-panel {
+        display: flex;
     }
-    html[data-ui-layout="rail"] .rail.rail-topbar:has(#rail-overflow.is-open) #nav-agents {
-        top: 106px;
+    /* Beats the `#nav-…` hide rules above — those keep the rows out of the
+       MAIN row, including the frame before the script moves them. Inside the
+       panel they are visible again. */
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow-panel #nav-chats,
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow-panel #nav-agents,
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-overflow-panel #nav-connect {
+        display: flex;
+        width: 100%;
     }
 }
 
