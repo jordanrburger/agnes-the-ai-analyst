@@ -1,9 +1,10 @@
 ### Fixed
-- **/admin/tables now shows why a packaged table can't be unregistered instead
-  of hiding the action.** A table that is still in a data package cannot be
-  unregistered (the server would leave the package pointing at a row that no
-  longer exists), but the row-actions menu used to drop the "Unregister table…"
-  item entirely for such a row — leaving an admin with no verb and no reason.
-  The item now renders disabled with the reason in its tooltip, and clicking it
-  explains that the table must be removed from every package first — the same
-  treatment the bulk selection bar's Unregister button already gets.
+- **/admin/tables can now unregister a table that is in a data package.** The
+  row-actions menu and the bulk bar used to block "Unregister" for a packaged
+  table on the false premise that it would leave the package pointing at a
+  missing row — but `DELETE /api/admin/registry/{id}` already removes the
+  table's package memberships and revokes its grants atomically with the
+  registry row. Unregister is now always available; the confirm dialog names
+  what it takes down (removal from every data package that includes the table
+  and revocation of the access granted through them) instead of hiding the
+  action behind a disabled control.

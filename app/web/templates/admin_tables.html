@@ -1186,12 +1186,6 @@
         .tbl-more__item:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); color: var(--ds-primary); }
         .tbl-more__item--danger { color: var(--ds-accent-danger-ink); }
         .tbl-more__item--danger:hover { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
-        /* A disabled verb (e.g. Unregister on a packaged row) reads muted and
-           never lights up on hover — the click explains why instead of acting.
-           Mirrors the `.detail-menu__item[aria-disabled]` precedent. Higher
-           specificity than `--danger`, so it also greys the danger item. */
-        .tbl-more__item[aria-disabled="true"] { color: var(--ds-text-disabled); cursor: not-allowed; }
-        .tbl-more__item[aria-disabled="true"]:hover { background: none; color: var(--ds-text-disabled); }
         .tbl-more__sep { height: 1px; margin: 5px 6px; background: var(--ds-border); }
 
         /* Header text for a column whose cells are icon buttons — present for
@@ -1907,10 +1901,9 @@
             <span class="fbar-bulk__sep" aria-hidden="true"></span>
             <button type="button" class="fbar-bulk__btn" id="bulkAssign">Add to a data package…</button>
             <button type="button" class="fbar-bulk__btn" id="bulkSync">Sync now</button>
-            {# Unregister is gated on the whole selection being unpackaged —
-               the rule the row menu enforces per row. Disabled rather than
-               absent, with the reason in the title, so the operator learns
-               why instead of watching a verb come and go. #}
+            {# Unregister works on packaged tables too — the DELETE cascades
+               the package memberships and grants away with the row — so this
+               is always enabled; the confirm dialog names what it takes down. #}
             <button type="button" class="fbar-bulk__btn is-danger" id="bulkDelete">Unregister…</button>
             <button type="button" class="fbar-bulk__clear" id="bulkClear">Clear</button>
           </div>
@@ -6091,7 +6084,19 @@
     }
 
     async function deleteTable(tableId) {
-        if (!(await confirmModal('Are you sure you want to unregister "' + tableId + '"?\n\nThis will remove it from sync and clean up user subscriptions.'))) {
+        // Name the real consequence — unregister cascades: the DELETE removes
+        // the table's data-package memberships and revokes the grants that rode
+        // on them, atomically with the registry row (see
+        // `TableRegistryRepository.unregister`). A packaged table says so, so
+        // the admin sees the access it takes down rather than a bare "remove
+        // from sync". `packaged` is read from the freshly-loaded registry row.
+        var _row = (typeof _ADMIN_TABLES_BY_ID === 'object' && _ADMIN_TABLES_BY_ID) ? _ADMIN_TABLES_BY_ID[tableId] : null;
+        var _msg = 'Unregister "' + tableId + '"?\n\n'
+            + (_row && _row.packaged
+                ? 'It is in a data package. Unregistering removes it from sync, takes it out of every data package that includes it, and revokes the access granted through those packages.'
+                : 'This removes it from sync and cleans up user subscriptions.')
+            + '\n\nThis cannot be undone.';
+        if (!(await confirmModal(_msg))) {
             return;
         }
 
@@ -8429,8 +8434,6 @@
     function openTableRowMenu(btn) {
         var menu = document.getElementById('tbl-menu');
         var id = btn.dataset.tblMore;
-        var row = btn.closest('tr');
-        var packaged = row && row.getAttribute('data-f-unpackaged') === '0';
         var t = (_ADMIN_TABLES_BY_ID || {})[id];
         var items = ''
           + '<button type="button" class="tbl-more__item" data-act="edit">Edit table…</button>'
@@ -8445,23 +8448,16 @@
           // explains it.
           + '<button type="button" class="tbl-more__item" data-act="access">Who reaches this?</button>'
           + '<a class="tbl-more__item" href="/admin/sync">Sync history</a>';
-        // Unregister stays gated on being in NO package: deleting a table a
-        // package still lists would leave the package pointing at a row that
-        // no longer exists. Detach first. The item used to be DROPPED for a
-        // packaged row, leaving an admin with no verb and no reason; now it is
-        // rendered DISABLED with the reason in its title (and a click-time
-        // explanation in the dispatcher), the same treatment the bulk
-        // #bulkDelete already gets.
-        items += '<div class="tbl-more__sep"></div>';
-        if (packaged) {
-            items += '<button type="button" class="tbl-more__item tbl-more__item--danger"'
-                  + ' data-act="delete" data-disabled="1" aria-disabled="true"'
-                  + ' title="In a data package — remove it from every package before unregistering.">'
-                  + 'Unregister table…</button>';
-        } else {
-            items += '<button type="button" class="tbl-more__item tbl-more__item--danger" data-act="delete">'
-                  + 'Unregister table…</button>';
-        }
+        // Unregister is available whether or not the table is in a data
+        // package: DELETE /api/admin/registry/{id} removes the package
+        // memberships (and revokes the grants) atomically with the row —
+        // `TableRegistryRepository.unregister` → `_delete_dependants` — so
+        // there is never a dangling reference to detach first. The consequence
+        // (removal from packages + access revocation) is spelled out in the
+        // confirm dialog instead of hidden behind a disabled control.
+        items += '<div class="tbl-more__sep"></div>'
+              + '<button type="button" class="tbl-more__item tbl-more__item--danger" data-act="delete">'
+              + 'Unregister table…</button>';
         menu.innerHTML = items;
         menu.dataset.tableId = id;
         menu.hidden = false;
@@ -8498,17 +8494,6 @@
             var menu2 = document.getElementById('tbl-menu');
             var id = menu2.dataset.tableId;
             var t = menu2._table;
-            // A disabled verb explains why instead of acting. Only the
-            // packaged Unregister is disabled today; keep this reason in step
-            // with its title and with the bulk #bulkDelete alert.
-            if (item.getAttribute('aria-disabled') === 'true') {
-                closeTableRowMenu();
-                if (item.dataset.act === 'delete') {
-                    alertModal('This table is in a data package. Remove it from every package first — '
-                        + 'unregistering would leave the package pointing at a table that no longer exists.');
-                }
-                return;
-            }
             closeTableRowMenu();
             if (item.dataset.act === 'edit' && t) { openEditModal(t); }
             else if (item.dataset.act === 'sync') { syncTable(item, id); }
@@ -8797,24 +8782,10 @@
         document.getElementById('adminTablesBulkN').textContent =
             ids.length + ' selected';
 
-        // Unregister is gated on the whole selection being unpackaged: deleting
-        // a table a package still lists leaves the package pointing at a row
-        // that no longer exists. Disabled with the reason in its title rather
-        // than hidden, so the rule is learnable instead of a verb that blinks
-        // in and out as rows are ticked.
-        var packaged = ids.filter(function(id) {
-            var row = document.querySelector('#adminTablesFlat tr[data-table-id="' + CSS.escape(id) + '"]');
-            return row && row.getAttribute('data-f-unpackaged') === '0';
-        }).length;
-        var del = document.getElementById('bulkDelete');
-        if (del) {
-            del.disabled = packaged > 0;
-            del.title = packaged
-                ? packaged + ' of the selected tables ' + (packaged === 1 ? 'is' : 'are')
-                  + ' still in a data package — remove ' + (packaged === 1 ? 'it' : 'them')
-                  + ' from the package first.'
-                : '';
-        }
+        // Unregister stays enabled regardless of package membership: the
+        // DELETE cascades each table's package memberships and grants away with
+        // its row, so there is nothing to detach first. The confirm dialog
+        // names what it takes down (see the #bulkDelete handler).
 
         // The header box reflects the VISIBLE set: checked when all of it is
         // selected, indeterminate when only some is.
@@ -8895,24 +8866,14 @@
         if (t.closest('#bulkDelete')) {
             var delIds = selectedTableIds();
             if (!delIds.length) return;
-            // The rule the ⋯ menu enforces per row, enforced for the set: a
-            // table a package still lists cannot be unregistered, or the
-            // package is left pointing at a row that no longer exists.
-            var packaged = delIds.filter(function(id) {
-                var row = document.querySelector('#adminTablesFlat tr[data-table-id="' + CSS.escape(id) + '"]');
-                return row && row.getAttribute('data-f-unpackaged') === '0';
-            });
-            if (packaged.length) {
-                await alertModal(packaged.length + ' of the selected tables '
-                    + (packaged.length === 1 ? 'is' : 'are') + ' still in a data package. '
-                    + 'Remove ' + (packaged.length === 1 ? 'it' : 'them')
-                    + ' from the package first — deleting would leave the package '
-                    + 'pointing at a table that no longer exists.');
-                return;
-            }
+            // No package pre-check: the DELETE cascades each table's package
+            // memberships and grants away with its row, so a packaged table
+            // unregisters cleanly. The confirm names that consequence for the
+            // set rather than blocking it.
             if (!(await confirmModal('Unregister ' + delIds.length + ' table' +
-                    (delIds.length === 1 ? '' : 's') + '?\n\nThis removes them from sync '
-                    + 'and cleans up user subscriptions.'))) return;
+                    (delIds.length === 1 ? '' : 's') + '?\n\nThis removes them from sync, takes any that '
+                    + 'are in a data package out of it, and revokes the access granted through those '
+                    + 'packages. This cannot be undone.'))) return;
             for (var j = 0; j < delIds.length; j++) {
                 try {
                     await fetch('/api/admin/registry/' + encodeURIComponent(delIds[j]),

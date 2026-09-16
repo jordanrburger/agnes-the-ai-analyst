@@ -19,6 +19,7 @@ The file name keeps `_tab_ui` for git history continuity.
 """
 
 import pathlib
+
 from tests.helpers.access_page import access_js
 
 
@@ -518,7 +519,7 @@ def test_admin_tables_runs_the_shared_toolbar_engine(seeded_app):
 
 
 def test_bulk_assign_create_package_opens_the_shared_drawer_not_a_prompt(seeded_app):
-    """"+ Create new package…" in the bulk-assign Target Data Package dropdown
+    """ "+ Create new package…" in the bulk-assign Target Data Package dropdown
     used to run a tiny `promptModal()`-based flow — a single Name field, no
     description/color/slug, no relation to the styled create form the
     chip-input's own "+ Create new" tail row already opens. It must now open
@@ -555,38 +556,44 @@ def test_bulk_assign_and_chip_input_share_one_create_component(seeded_app):
     assert html.count("window.AgnesPackageDrawer.open(") == 2
 
 
-def test_packaged_row_shows_disabled_unregister_with_reason(seeded_app):
-    """A table that is still in a data package cannot be unregistered — the
-    server would leave the package pointing at a row that no longer exists.
+def test_unregister_is_offered_regardless_of_package_membership(seeded_app):
+    """Unregister is available whether or not a table is in a data package.
 
-    The row-actions menu used to DROP the "Unregister table…" item entirely
-    for a packaged row (`if (!packaged)`), so an admin saw no verb and no
-    reason: the action simply was not there. It now renders the item
-    DISABLED with the reason, mirroring the bulk bar's disabled `#bulkDelete`
-    (which already carries a title explaining why). The verb is learnable
-    instead of a control that blinks in and out as rows are ticked.
+    `DELETE /api/admin/registry/{id}` cascades the table's package
+    memberships and grants away with the row (`TableRegistryRepository.
+    unregister` → `_delete_dependants`), so there is never a dangling
+    reference to detach first. The row menu therefore must NOT gate the
+    "Unregister table…" item on package membership, and it must carry none of
+    the earlier disabled-state scaffolding (`aria-disabled` / `data-disabled`)
+    or the false "would leave the package pointing at a row that no longer
+    exists" rationale.
     """
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     html = c.get("/admin/tables", headers=_auth(token)).text
 
-    # The packaged branch now emits the item disabled, not nothing.
-    assert 'aria-disabled="true"' in html
-    assert 'data-disabled="1"' in html
-    # The reason travels with it — a hover title and a click-time explanation,
-    # both naming the fix (detach from the package first).
-    assert "remove it from every package" in html.lower()
-    # The click dispatcher must NOT delete a disabled row — it explains.
-    assert "is in a data package" in html.lower()
+    # The row action and the bulk button are present…
+    assert 'data-act="delete"' in html
+    assert 'id="bulkDelete"' in html
+    # …and never rendered disabled / gated on package membership.
+    assert 'data-disabled="1"' not in html
+    assert "aria-disabled" not in html
+    assert "del.disabled = packaged" not in html
+    # The false premise the old gate stated is gone from every surface.
+    assert "pointing at a row that no longer exists" not in html
+    assert "pointing at a table that no longer exists" not in html
 
 
-def test_packaged_unregister_disabled_style_is_tokenized(seeded_app):
-    """The disabled menu-item style uses the `--ds-text-disabled` token, not a
-    raw colour — the design-system rule for any UI work (mirrors the
-    `.detail-menu__item[aria-disabled]` precedent in detail-page.css)."""
+def test_unregister_confirm_names_the_package_and_access_consequence(seeded_app):
+    """Because unregister cascades, the confirm dialog spells out what it takes
+    down — removal from every data package that includes the table and
+    revocation of the access granted through them — instead of blocking a
+    packaged table or claiming a bare "removed from sync"."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     html = c.get("/admin/tables", headers=_auth(token)).text
-    assert '.tbl-more__item[aria-disabled="true"]' in html
-    # No raw hex in the new rule; the disabled colour is the token.
-    assert "--ds-text-disabled" in html
+    # Both the single-row and the bulk confirm name the real consequence.
+    assert html.lower().count("revokes the access granted through") >= 2
+    # The single-row confirm keys the package sentence on the fresh registry
+    # `packaged` flag, not a stale delivery snapshot.
+    assert "_row && _row.packaged" in html
