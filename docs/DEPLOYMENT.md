@@ -933,32 +933,29 @@ most one in-flight job per connection, so raising `concurrency` only lets
 *different* connections extract concurrently — it does not shard one large
 connection into parallel chunks (that is a separate, unimplemented
 direction; see the design note in the PR that introduced this setting).
-Each slot is a full producer subprocess (its own crawl workers plus an LLM
-pass), so this is memory/CPU math, not a free lunch: the
-`extraction-worker` compose service's default 4g/2cpu
+Each slot is one full extraction run inside the worker process — the crawl,
+the document conversion and the LLM pass all run in-process (there is no
+external subprocess; the pipeline is built in) — so this is memory/CPU math,
+not a free lunch: the `extraction-worker` compose service's default 4g/2cpu
 (`AGNES_EXTRACTION_WORKER_MEM_LIMIT`/`AGNES_EXTRACTION_WORKER_CPUS`) is
-sized for exactly ONE concurrent producer run. `concurrency: 3` on a
-producer that peaks around 1.2 GiB/run wants roughly `AGNES_EXTRACTION_
+sized for exactly ONE concurrent run. `concurrency: 3` on connections whose
+runs peak around 1.2 GiB each wants roughly `AGNES_EXTRACTION_
 WORKER_MEM_LIMIT=6g` (headroom over the naive 3.6 GiB, not just the raw
 multiple) and `AGNES_EXTRACTION_WORKER_CPUS` raised to match — measure your
-own producer's footprint rather than assuming this example holds.
+own runs' footprint rather than assuming this example holds.
 
-`extraction.producer.command`/`.module`/`.env_passthrough`,
-`extraction.schedule` and `extraction.timeout_s` are all editable from
+`extraction.schedule` and `extraction.timeout_s` are editable from
 `/admin/server-config` (or `agnes admin server-config`), reversing the
 `extraction` section's original deploy-time-only stance — the connector's
 own on/off state lives separately on `sharepoint.enabled`
-(`AGNES_SHAREPOINT_ENABLED`), not in this section. This does not weaken the
-TF-first posture above: `producer.command` and `producer.module` each
-still honor their env var (`AGNES_EXTRACTION_PRODUCER_COMMAND` /
-`_PRODUCER_MODULE`) ahead of a web save, exactly the resolution order every
-other switch uses. On a Terraform-provisioned instance the panel shows
-those two leaves as read-only ("set by deployment (Terraform)") and a
-`POST` touching one 409s (`field_locked_by_deployment`) rather than
-persisting a value the running process would never read — clear the env
-var on the deployment side first if you need to hand-edit it here.
-`schedule`/`timeout_s`/`env_passthrough` carry no such override and are
-always plain writable fields, on every deployment shape.
+(`AGNES_SHAREPOINT_ENABLED`), not in this section. Neither leaf carries a
+deploy-time env override: the `AGNES_EXTRACTION_PRODUCER_*` locks went away
+with the external producer mode they pinned (`extraction.producer.*` keys
+are no longer read — see `config/instance.yaml.example`), so both are plain
+writable fields on every deployment shape. The panel's read-only
+"set by deployment (Terraform)" rendering and the `409
+field_locked_by_deployment` refusal remain the general mechanism for any
+leaf a deployment pins via an env var; no `extraction` leaf is one today.
 
 ### Coordination backend
 
