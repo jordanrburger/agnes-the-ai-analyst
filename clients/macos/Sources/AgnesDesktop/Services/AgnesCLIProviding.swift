@@ -354,6 +354,16 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     return try AgnesCLIOutputParser.parseConversationFiles(output.standardOutput)
   }
 
+  /// Final review, I5: `cli/commands/chat.py::chat_sessions_files_download`
+  /// refuses with the typed error `file_exists` when `destination` already
+  /// exists and `--force` was not passed. Always sent here — the
+  /// `NSSavePanel` the desktop drives `destination` from has already asked
+  /// the user to confirm replacing an existing file (verified: a save
+  /// panel does not return `.OK` for an existing path without that
+  /// confirmation), so this call site's own consent step already happened;
+  /// forwarding `--force` unconditionally is what makes it actually take
+  /// effect instead of failing with CLI advice ("Use --force…") a GUI user
+  /// has no way to act on.
   public func downloadConversationFile(
     executable: URL, conversationID: String, fileID: String, to destination: URL
   ) async throws {
@@ -361,6 +371,7 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
       executable: executable,
       arguments: [
         "chat", "sessions", "files", "download", conversationID, fileID, "--to", destination.path,
+        "--force",
       ])
   }
 

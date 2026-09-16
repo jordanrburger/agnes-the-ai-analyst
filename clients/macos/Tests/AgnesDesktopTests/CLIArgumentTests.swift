@@ -285,10 +285,14 @@ final class CLIArgumentTests: XCTestCase {
       Case(name: "conversationFiles", expected: ["chat", "sessions", "files", "s1", "--json"]) {
         _ = try await $0.conversationFiles(executable: executable, conversationID: "s1")
       },
+      // Final review, I5: --force is always sent — the NSSavePanel the
+      // destination came from has already asked the user to confirm
+      // replacing an existing file, so this is that consent taking effect.
       Case(
         name: "downloadConversationFile",
         expected: [
           "chat", "sessions", "files", "download", "s1", "f1", "--to", destinationURL.path,
+          "--force",
         ]
       ) {
         try await $0.downloadConversationFile(
