@@ -1148,7 +1148,7 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
 
     - ``full`` — forwarded byte-for-byte with its compression header.
     - ``pseudonymized`` — traces and log bodies rewritten through the
-      instance anonymizer; the batch is re-serialised uncompressed.
+      instance anonymizer; the batch is re-serialized uncompressed.
     - ``off`` (the default) — the content attributes are stripped from
       traces (the structural turn/step/tool spans still flow) and a logs
       batch is accepted and dropped, so the exporter sees a 2xx rather than

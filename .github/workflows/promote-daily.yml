@@ -1,13 +1,17 @@
-name: Promote :standard
+name: Promote :daily
 
-# Standard release channel. Instances that pin `image_tag = "standard"` get
-# at most one upgrade a day: this workflow re-points `:standard` at the build
-# `:stable` (the rapid channel) holds at 05:00 UTC. The VM side is unchanged —
+# Daily release channel. Instances that pin `image_tag = "daily"` get at most
+# one upgrade a day: this workflow re-points `:daily` at the build `:rapid`
+# (every main merge) holds at 05:00 UTC. The VM side is unchanged —
 # agnes-auto-upgrade.sh keeps ticking every 5 minutes and simply sees a new
 # digest once a day.
 #
-# Manual dispatch promotes on demand, or rolls `:standard` back by passing a
+# Manual dispatch promotes on demand, or rolls `:daily` back by passing a
 # specific `stable-YYYY.MM.N` as source_tag.
+#
+# `:standard` is the older name of this channel and moves with `:daily` on
+# every run, scheduled or `source_tag` rollback, for instances already pinned
+# to it.
 
 on:
   schedule:
@@ -15,9 +19,9 @@ on:
   workflow_dispatch:
     inputs:
       source_tag:
-        description: 'Image tag to promote to :standard — `stable` or a specific stable-YYYY.MM.N (rollback)'
+        description: 'Image tag to promote to :daily and :standard — `rapid` or a specific stable-YYYY.MM.N (rollback)'
         type: string
-        default: 'stable'
+        default: 'rapid'
 
 permissions:
   contents: read
@@ -25,7 +29,7 @@ permissions:
 
 # A scheduled promotion and a manual rollback must not interleave.
 concurrency:
-  group: promote-standard-${{ github.repository }}
+  group: promote-daily-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -37,9 +41,9 @@ jobs:
         env:
           SOURCE_INPUT: ${{ inputs.source_tag }}
         run: |
-          SOURCE="${SOURCE_INPUT:-stable}"
-          if ! printf '%s' "$SOURCE" | grep -qE '^(stable|stable-[0-9]{4}\.[0-9]{2}\.[0-9]+)$'; then
-            echo "::error::source_tag must be 'stable' or 'stable-YYYY.MM.N', got '$SOURCE'"
+          SOURCE="${SOURCE_INPUT:-rapid}"
+          if ! printf '%s' "$SOURCE" | grep -qE '^(rapid|stable-[0-9]{4}\.[0-9]{2}\.[0-9]+)$'; then
+            echo "::error::source_tag must be 'rapid' or 'stable-YYYY.MM.N', got '$SOURCE'"
             exit 1
           fi
           echo "tag=$SOURCE" >> "$GITHUB_OUTPUT"
@@ -81,22 +85,23 @@ jobs:
           username: oauth2accesstoken
           password: ${{ steps.gcp_auth.outputs.access_token }}
 
-      - name: Re-point :standard
+      - name: Re-point :daily
         env:
           SOURCE: ${{ steps.source.outputs.tag }}
           REPO_SLUG: ${{ github.repository }}
           AR_ENABLED: ${{ steps.armirror.outputs.enabled }}
           AR_REPO: ${{ steps.armirror.outputs.repo }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETRY_BACKOFF_SECONDS: 10
         run: |
           set -euo pipefail
           REPO="ghcr.io/${REPO_SLUG}"
 
-          # A build a rollback marked broken must not reach :standard. Fails
+          # A build a rollback marked broken must not reach :daily. Fails
           # closed: only a registry 404 proves the :deprecated-* tag is absent;
           # any other answer (timeout, auth, 5xx) stops the promotion. Secrets
           # go to curl through -K on stdin, never on argv.
-          if [ "$SOURCE" != "stable" ]; then
+          if [ "$SOURCE" != "rapid" ]; then
             DEPRECATED="deprecated-${SOURCE#stable-}"
             REGISTRY_TOKEN=$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GH_TOKEN" \
               | curl -sf --max-time 30 -K - \
@@ -117,22 +122,58 @@ jobs:
             esac
           fi
 
-          # Resolve the digest once so :stable moving mid-step cannot leave
+          # Resolve the digest once so :rapid moving mid-step cannot leave
           # the two registries on different builds.
           DIGEST=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest}}' | jq -er .digest)
-          echo "Promoting $REPO:$SOURCE ($DIGEST) to :standard"
+          echo "Promoting $REPO:$SOURCE ($DIGEST) to :daily"
 
-          # imagetools copies the manifest/index as-is (multi-arch and
-          # attestations included) without pulling layers. Both registries
-          # get the same digest; the mirror is fed from GHCR, not from its own
-          # :stable, because rollback.yml re-points only the GHCR tag.
-          docker buildx imagetools create -t "$REPO:standard" "$REPO@$DIGEST"
+          # --prefer-index=false makes each alias a carbon copy of the source
+          # manifest. The default wraps a single-platform manifest in a NEW
+          # manifest list: the alias then gets a different digest, and the
+          # weekly prune sees the source version as alias-less and may delete
+          # the child the list still points at. The mirror is fed from GHCR,
+          # not from its own :rapid, because rollback.yml re-points only the
+          # GHCR tags.
+          ALIASES=("$REPO:daily" "$REPO:standard")
           if [ "$AR_ENABLED" = "true" ]; then
-            docker buildx imagetools create -t "$AR_REPO:standard" "$REPO@$DIGEST"
+            ALIASES+=("$AR_REPO:daily" "$AR_REPO:standard")
+          fi
+
+          # `:standard` is the older name of this channel, so a failed publish
+          # must not stop the step before every alias is checked: record the
+          # failure, keep going, and verify all of them before exiting.
+          FAILED_PUBLISH=0
+          for alias in "${ALIASES[@]}"; do
+            published=0
+            for attempt in 1 2 3; do
+              if docker buildx imagetools create --prefer-index=false -t "$alias" "$REPO@$DIGEST"; then
+                published=1
+                break
+              fi
+              echo "::warning::publishing $alias failed (attempt $attempt/3)"
+              sleep "$((attempt * RETRY_BACKOFF_SECONDS))"
+            done
+            [ "$published" = "1" ] || FAILED_PUBLISH=1
+          done
+
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
+          MISMATCH=0
+          for alias in "${ALIASES[@]}"; do
+            GOT=$(digest_of "$alias" || echo "unresolved")
+            if [ "$GOT" != "$DIGEST" ]; then
+              echo "::error::$alias is $GOT, not the promoted $DIGEST — re-run this workflow with the same source_tag"
+              MISMATCH=1
+            fi
+          done
+          if [ "$FAILED_PUBLISH" = "1" ] || [ "$MISMATCH" = "1" ]; then
+            exit 1
           fi
 
           {
-            echo "### :standard promoted"
+            echo "### :daily and :standard promoted"
             echo "- source: \`$SOURCE\`"
             echo "- digest: \`$DIGEST\`"
+            echo "- tags: \`daily\`, \`standard\`"
           } >> "$GITHUB_STEP_SUMMARY"

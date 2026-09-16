@@ -443,6 +443,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="nav_style",
+        config_keys=("instance", "nav_style"),
+        env_var="AGNES_NAV_STYLE",
+        kind="select",
+        options=("rail", "topbar"),
+        default="rail",
+        effect="live",
+        category="product",
+        editable=True,
+        on_invalid="default",
+        description=(
+            "Where the navigation sits. `rail` (default) is the left column; `topbar` lays "
+            "the SAME destinations across the top as a 56px bar — one presentation of one "
+            "navigation, not a second chrome: template, markup and scripts are shared, and a "
+            "guard test fails if a rail zone has no declared placement in the bar. In the bar, "
+            "Chats, Agents and the connect link fold behind a \u2026 menu and the setup progress "
+            "collapses to its ring; below 1024px the rail's mobile behaviour applies either "
+            "way. A separate axis from the retired `ui_layout`, which stays inert."
+        ),
+    ),
+    Switch(
         name="stack_auto_membership",
         config_keys=("features", "stack_auto_membership"),
         env_var="AGNES_STACK_AUTO_MEMBERSHIP",

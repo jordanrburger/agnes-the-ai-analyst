@@ -22,6 +22,26 @@ FastAPI can read their contents from disk.
 - PATs for private repos persist to `${DATA_DIR}/state/.env_overlay` (chmod 600)
   as `AGNES_MARKETPLACE_<SLUG>_TOKEN`. DuckDB stores only the env-var name
   (`token_env`), never the secret.
+- **Any git host, not just GitHub.** The token is handed to git through a
+  per-invocation credential helper reading `$AGNES_TOKEN` / `$AGNES_USERNAME`
+  from the subprocess environment — never argv, never `.git/config`. The Basic
+  auth *username* defaults to GitHub's `x-access-token`; a host that requires
+  its own takes it from the registered URL's userinfo, which Agnes strips
+  before git sees the URL:
+
+  | Host / credential | Register as |
+  |---|---|
+  | GitHub PAT or App installation token | `https://github.com/org/repo.git` |
+  | Bitbucket Cloud repository/project/workspace access token | `https://x-token-auth@bitbucket.org/ws/repo.git` |
+  | Bitbucket Cloud app password | `https://<account>@bitbucket.org/ws/repo.git` |
+  | Bitbucket Cloud API token | `https://<account-email>@bitbucket.org/ws/repo.git` |
+  | GitLab project/group access token | `https://oauth2@gitlab.com/group/repo.git` |
+
+  A *password* in the URL is refused with a 400 (`POST`/`PATCH` alike) — the URL
+  is persisted verbatim into `marketplace_registry.url`, the audit log and the
+  admin table, so the token belongs in the access-token field. Putting the
+  username in the URL is not merely a convenience: git lets a credential helper
+  override a URL-supplied username, so the URL alone would not reach git.
 - Registry lives in DuckDB table `marketplace_registry`.
 - A marketplace can be pinned to a fixed **tag name or full 40-char commit
   SHA** via `ref` (mutually exclusive with `branch` — 400 if both are set).

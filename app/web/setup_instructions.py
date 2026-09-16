@@ -765,7 +765,7 @@ def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
         "- Permissions: the workspace's `.claude/settings.json` pre-approves",
         "  `agnes` commands (plus Read/Grep/Glob) once the person trusts the",
         "  folder. Nothing changes the person's existing Claude Code permission",
-        "  mode; other commands follow it and the organisation's policy, so the",
+        "  mode; other commands follow it and the organization's policy, so the",
         "  install steps may ask for approval.",
         "",
         "## Workspace location and existing files",

@@ -13,6 +13,7 @@ import math
 import os
 import re
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -40,7 +41,12 @@ from src.identifier_validation import (
 from src.identifier_validation import (
     is_safe_quoted_identifier as _is_safe_quoted_identifier,
 )
-from src.orchestrator_security import get_allowed_config_overlay_env_refs
+from src.orchestrator_security import (
+    get_allowed_config_overlay_env_refs,
+    is_anonymization_llm_key_env_allowed,
+    is_config_secret_env_allowed,
+    is_producer_key_env_allowed,
+)
 from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
@@ -57,8 +63,8 @@ from src.repositories import (
     users_repo,
 )
 from src.scheduler import is_valid_schedule
-from src.store_versions import safe_to_remove_whole_item
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
+from src.store_versions import safe_to_remove_whole_item
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -302,6 +308,151 @@ def _validate_env_refs_in_patch(sections: dict[str, dict[str, Any]]) -> None:
             f"env reference not allowed — {listed}. A ${{VAR}} reference in this editor is resolved only in a "
             f"credential field outside `connectors`, for an env var bound to that field ({allowed or 'none'}; "
             "the operator sets AGNES_CONFIG_OVERLAY_ENV_REFS). Enter any other value literally."
+        ),
+    )
+
+
+#: Sections whose ``*_env`` leaves are NOT secret-ref names Agnes resolves.
+#: ``connectors`` is the free-form, admin-typed block `/api/connectors/params`
+#: serves verbatim to every authenticated principal — no field name in it is
+#: enumerated by any registry and nothing in it is read as an env-var
+#: reference by the server, so an admin key that happens to end in ``_env``
+#: must not be held to a server-side secret allowlist. The same carve-out
+#: ``app.config_env_refs.DISTRIBUTED_SECTIONS`` makes for `${VAR}` and
+#: ``_FREE_FORM_EXPORT_SECTIONS`` below makes for the overlay export — kept as
+#: three names because they answer three questions about this section, not one.
+_FREE_FORM_ENV_NAME_SECTIONS: frozenset[str] = frozenset({"connectors"})
+
+def _verbatim(value: str) -> str:
+    """Identity — for a field whose reader resolves the stored string as-is."""
+    return value
+
+
+def _stripped(value: str) -> str:
+    """For a field whose reader trims before it checks the allowlist."""
+    return value.strip()
+
+
+class _SecretEnvNameRule(NamedTuple):
+    """How to judge one ``*_env`` leaf, mirroring its own use-time reader.
+
+    ``normalize`` is not cosmetic: the validator must apply the SAME transform
+    the reader applies, or it answers a different question. Verbatim where the
+    reader resolves the stored string as-is (a padded name saved there would
+    resolve nowhere — a silently dead config); ``_stripped`` where the reader
+    trims first (refusing a padded name there would reject a config that
+    works).
+    """
+
+    is_allowed: Callable[[str], bool]
+    remedy: str
+    normalize: Callable[[str], str]
+
+
+#: Per-path override for a ``*_env`` leaf whose value is gated by a NARROWER
+#: allowlist than the config-secret one — the whole point of the per-consumer
+#: split in ``src/orchestrator_security.py`` is that a name legal for one
+#: consumer must not become legal for another, so this validator asks the same
+#: question the field's own use-time reader asks, never a single merged one.
+_SECRET_ENV_NAME_RULES: dict[tuple[str, ...], _SecretEnvNameRule] = {
+    # src/anonymization_key.py::_hmac_key_env_name — _PRODUCER_KEY_ENVS, and it
+    # `.strip()`s the configured value before the allowlist check.
+    ("extraction", "anonymization", "hmac_key_env"): _SecretEnvNameRule(
+        is_producer_key_env_allowed,
+        "use AGNES_ANONYMIZATION_HMAC_KEY, or leave the field empty for that default",
+        _stripped,
+    ),
+    # src/anonymization_ner.py::self_hosted_endpoint — the AGNES_ANONYMIZATION_LLM_
+    # prefix; its `_cfg` helper `.strip()`s every leaf it reads.
+    ("extraction", "anonymization", "llm", "api_key_env"): _SecretEnvNameRule(
+        is_anonymization_llm_key_env_allowed,
+        (
+            "use a name under the AGNES_ANONYMIZATION_LLM_ prefix, or leave the field empty for "
+            "AGNES_ANONYMIZATION_LLM_API_KEY"
+        ),
+        _stripped,
+    ),
+}
+
+#: Every other ``*_env`` leaf: the settings-resolver class (a data-source
+#: credential handed to that source's own client). Verbatim — those readers
+#: hand the stored string straight to `os.environ.get`
+#: (``app.datasource_secrets.keboola_instance_token``,
+#: ``connectors.databricks.semantic_layer``, ``connectors.snowflake.settings``).
+_DEFAULT_SECRET_ENV_NAME_RULE = _SecretEnvNameRule(
+    is_config_secret_env_allowed,
+    (
+        "use a data-source credential env var, add the name to AGNES_CONFIG_SECRET_ENVS "
+        "(or AGNES_REMOTE_ATTACH_TOKEN_ENVS if it must also serve as a remote-attach token_env), "
+        "or store the credential in the vault instead"
+    ),
+    _verbatim,
+)
+
+
+def _collect_secret_env_name_refusals(
+    sections: dict[str, dict[str, Any]],
+) -> list[tuple[str, str, str]]:
+    """``(dotted path, name, remedy)`` for every ``*_env`` leaf in the patch
+    whose value names a variable the reader of that field would refuse.
+
+    A ``*_env`` field holds the NAME of a server environment variable whose
+    VALUE is then sent somewhere the same admin also chooses (``token_env`` +
+    ``stack_url``, ``api_key_env`` + ``base_url``). Left ungated, two
+    admin-editable strings decide which server secret leaves the process and
+    to which host — the credential-egress shape in the security playbook, and
+    the reason the per-connection ``token_env`` is refused at create/update by
+    ``app/api/admin_source_connections.py::_reject_disallowed_token_env``.
+    This is the same refusal for the instance-level fields on this save path
+    (#2514). Every reader ALSO re-checks at use time; refusing here is what
+    turns a silently-dead config into a save-time error.
+    """
+    refusals: list[tuple[str, str, str]] = []
+
+    def walk(value: Any, path: tuple[str, ...]) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                walk(child, (*path, str(key)))
+            return
+        if isinstance(value, list):
+            for item in value:
+                walk(item, path)
+            return
+        if not path or not _is_env_name_key(path[-1]):
+            return
+        # Not a string, or blank: "unset / use the default" — every reader
+        # treats a blank name that way. Malformed types are the shape
+        # validators' problem, not a credential-egress one.
+        if not isinstance(value, str) or not value.strip():
+            return
+        # Judge the value the way this field's own reader will — see
+        # `_SecretEnvNameRule.normalize`. The refusal quotes what was TYPED, so
+        # padding the reader would not tolerate is visible in the message.
+        rule = _SECRET_ENV_NAME_RULES.get(path, _DEFAULT_SECRET_ENV_NAME_RULE)
+        if rule.is_allowed(rule.normalize(value)):
+            return
+        refusals.append((".".join(path), value, rule.remedy))
+
+    for section, patch in sections.items():
+        if section in _FREE_FORM_ENV_NAME_SECTIONS:
+            continue
+        walk(patch, (section,))
+    return refusals
+
+
+def _validate_secret_env_names_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse (422) a ``*_env`` leaf naming a variable outside its reader's
+    allowlist — see :func:`_collect_secret_env_name_refusals`."""
+    refusals = _collect_secret_env_name_refusals(sections)
+    if not refusals:
+        return
+    listed = "; ".join(f"{path} = {name!r}: {remedy}" for path, name, remedy in refusals)
+    raise HTTPException(
+        status_code=422,
+        detail=(
+            f"environment variable name not allowed — {listed}. A `*_env` field holds the NAME of a "
+            "server environment variable whose value Agnes sends to the host configured beside it, so "
+            "only allowlisted names are read."
         ),
     )
 
@@ -1525,7 +1676,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 1,
             "hint": (
                 "Extraction LANE slots on the worker — how many extraction jobs (crawls and "
-                "fact passes, across all connections) run at the same time. 1 serialises "
+                "fact passes, across all connections) run at the same time. 1 serializes "
                 "everything; raise it so a streamed facts pass can overlap a crawl still "
                 "running, or so several connections crawl in parallel. Clamped to [1, 8] — "
                 "same ceiling the worker runtime itself clamps to, so a value accepted here "
@@ -1950,6 +2101,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "prototype-derived light look (redesign). The "
                 "`instance.experience: redesign` preset defaults this to "
                 "`paper`."
+            ),
+        },
+        # Navigation chrome — one presentation mode over one template, not a
+        # second chrome: `rail` is the left column, `topbar` lays the same
+        # navigation across the top. Resolved by
+        # `app/instance_config.py::get_nav_style()`. Deliberately NOT the
+        # retired `ui_layout`, which stays inert and warns.
+        "nav_style": {
+            "kind": "select",
+            # Full valid set per get_nav_style() — same rule as `theme`: a
+            # select whose options lag the resolver can only write a value
+            # that erases an operator's working choice.
+            "options": ["rail", "topbar"],
+            "default": "rail",
+            "hint": (
+                "Where the navigation sits. `rail` (default) is the left "
+                "column; `topbar` lays the same destinations across the top "
+                "as a horizontal bar, folding what does not fit: Chats, "
+                "Agents and the connect link move behind a \u2026 menu, the setup "
+                "progress collapses to its ring. Below 1024px the rail's "
+                "mobile behaviour applies either way."
             ),
         },
         # Deployment display name — page titles, email subjects, and the
@@ -4088,6 +4260,15 @@ async def update_server_config(
     # current overlay sees the real stored value (Devin review on #1288).
     _validate_auth_providers_in_patch(scrubbed_sections)
 
+    # A `*_env` field names a server environment variable; refuse one whose
+    # reader would not resolve it, so the pair (name, destination host) this
+    # editor writes can never point a server secret at an admin-chosen host.
+    # Also on the SCRUBBED sections: `token_env` matches `_is_secret_key`, so
+    # GET masks it to `***` and a client round-tripping that payload would
+    # otherwise be refused for a value it never typed (the scrub drops the
+    # sentinel, leaving the stored name untouched).
+    _validate_secret_env_names_in_patch(scrubbed_sections)
+
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their
     # disjoint patches, and the second os.replace would silently drop the
@@ -4822,6 +5003,7 @@ def _unpinned_catalog_remedy() -> str:
     default one. Name that when it is the case, and keep the legacy config
     advice for an instance with no Databricks connection at all.
     """
+
     def _names(rows: list) -> str:
         return ", ".join(sorted(f"'{r.get('name') or r['id']}'" for r in rows)[:3])
 
@@ -4863,7 +5045,7 @@ def _unpinned_catalog_remedy() -> str:
                 f"a catalog on a registered Databricks connection ({_names(rows)}) and mark that one "
                 "the default — an unpinned table resolves its catalog from the default one, or "
             )
-    except Exception:  # noqa: BLE001 — the remedy hint must never replace the real error
+    except Exception:
         logger.exception("databricks: could not inspect connections for the catalog remedy hint")
     return "data_source.databricks.catalog in instance.yaml / /admin/server-config, or "
 

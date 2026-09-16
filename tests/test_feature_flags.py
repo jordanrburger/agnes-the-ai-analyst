@@ -122,6 +122,7 @@ class TestFeatureFlagsRegistry:
             "acl_guarantee_mode",
             "acl_max_stale_hours",
             "acl_sweep_interval_days",
+            "nav_style",
             "acl_sync_interval_hours",
         }
 
@@ -338,6 +339,7 @@ class TestServerConfigFeatureFlagsInventory:
             "acl_guarantee_mode",
             "acl_max_stale_hours",
             "acl_sweep_interval_days",
+            "nav_style",
             "acl_sync_interval_hours",
         }
         # The experience preset leads as a string-valued informational row.

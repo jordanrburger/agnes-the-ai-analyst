@@ -23,6 +23,7 @@ from app.chat.message_parts import parts_to_tool_results
 from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.replay import GapReplayGate, replay_since
+from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
     marketplace_delivery,
@@ -97,6 +98,31 @@ def _consume_ticket(ticket: str) -> tuple[str, str] | None:
     try:
         rec = json.loads(raw)
         return rec["chat_id"], rec["user_email"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+# The per-USER status stream's tickets. Same TTL and same one-shot consume
+# as the per-session ones above, under a DIFFERENT key prefix on purpose: a
+# ticket minted for one socket must never open the other, and the two
+# payloads are not interchangeable (a session ticket names a conversation,
+# this one names the owner whose channel is about to be subscribed to).
+_STATUS_TICKET_KEY_PREFIX = "ws-status-ticket:"
+
+
+def _issue_status_ticket(user_email: str) -> str:
+    ticket = secrets.token_urlsafe(32)
+    payload = json.dumps({"user_email": user_email})
+    coordination().kv_set(f"{_STATUS_TICKET_KEY_PREFIX}{ticket}", payload, ttl_s=_TICKET_TTL_SEC)
+    return ticket
+
+
+def _consume_status_ticket(ticket: str) -> str | None:
+    raw = coordination().kv_delete(f"{_STATUS_TICKET_KEY_PREFIX}{ticket}")
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)["user_email"]
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -289,6 +315,15 @@ async def list_sessions(
             # returns pinned-first, so the flag alone is enough for the rail.
             "pinned": s.pinned_at is not None,
             "pinned_at": s.pinned_at,
+            # The last status the manager published for this conversation
+            # (see app/chat/session_status.py), or None when it has never
+            # run a turn / the snapshot aged out. This is the FIRST-PAINT
+            # source for the rail's status icons — the live updates arrive
+            # on the status WebSocket below, which the client opens after
+            # this list has already been drawn. One KV read per row: the
+            # coordination ABC has no multi-get, and the row count here is
+            # the rail's own page of conversations, not the whole history.
+            "status": read_session_status(s.id),
         }
         for s in rows
     ]
@@ -411,19 +446,34 @@ def _feedback_repo() -> Any:
     return chat_message_feedback_repo()
 
 
-def _can_rate(repo: ChatRepository, session: Any, user: dict) -> bool:
-    """Owner, or a live participant — the same authority `chat_copresence`
-    reads for a shared session. A repo that cannot answer the participants
-    question (e.g. no `_participants_pg` wired) fails toward "cannot rate"
+def _is_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
+    """A live (non-left) co-drive participant of `session` — the same
+    authority `chat_copresence` reads for a shared session. Deliberately
+    does NOT also check ownership: callers that need to keep an explicit
+    `user["email"]` owner comparison in their own body (see
+    `TestEveryChatRouteRefusesARestrictedPrincipal` in
+    tests/test_chat_session_as_agent.py — a route that subscripts `user`
+    without first refusing a restricted principal is a tracked, not-yet-
+    resolved gap, and hiding the subscript inside a helper would make the
+    static ratchet think it had been fixed when it hasn't) call this
+    alongside their own owner check rather than through the combined
+    wrapper below. A repo that cannot answer the participants question
+    (e.g. no `_participants_pg` wired) fails toward "not a participant"
     rather than a 500."""
-    if session.user_email == user["email"]:
-        return True
     try:
         return any(
             p.user_email == user["email"] and p.left_at is None for p in repo.get_session_participants(session.id)
         )
-    except Exception:  # noqa: BLE001 - a repo that cannot answer degrades to "cannot rate", not a 500
+    except Exception:  # noqa: BLE001 - a repo that cannot answer degrades to "not a participant", not a 500
         return False
+
+
+def _is_owner_or_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
+    """Owner, or a live participant. Used where a route needs a single
+    combined check and already refuses a restricted principal earlier in
+    its body (e.g. `submit_feedback`) — see `_is_live_participant` above
+    for routes that must keep their own literal owner comparison."""
+    return session.user_email == user["email"] or _is_live_participant(repo, session, user)
 
 
 @router.post("/sessions/{chat_id}/feedback")
@@ -453,7 +503,7 @@ async def submit_feedback(
     _reject_restricted_principal(user, "rate an answer")
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or not _can_rate(repo, s, user):
+    if s is None or not _is_owner_or_live_participant(repo, s, user):
         raise HTTPException(404)
     if not repo.has_turn(chat_id, body.turn_id):
         raise HTTPException(404, detail="turn not found in this session")
@@ -716,12 +766,27 @@ async def reissue_ticket(
     frontend needs a way to re-attach to the SAME chat_id (so history
     context continues, message threading is preserved) rather than start
     a new one. This endpoint is that path: 404 if the session doesn't
-    exist or belongs to someone else, otherwise the same ticket+url shape
-    that ``create_session`` returns.
+    exist or the caller is neither its owner nor a live co-drive
+    participant, otherwise the same ticket+url shape that ``create_session``
+    returns.
+
+    A live PARTICIPANT (invited via ``POST /api/chat/{id}/invite``, never the
+    owner) gets a ``ws_url`` pointing at the participant join route
+    (``/sessions/{id}/join``) rather than the owner's primary stream
+    (``/sessions/{id}/stream``) — ``ws_join`` is the one path that calls
+    ``add_sink`` and fans a joiner's frames in alongside the owner's, while
+    ``ws_stream`` calls ``attach`` and assumes the single primary driver.
+    This is the ONLY session-open path the web client actually calls (see
+    ``openSession()`` in chat.js) — before this, a collaborator who followed
+    the working-looking "Shared with me" link on ``/chats`` (built from the
+    exact same ``chat_id``, see ``_chats_rows``) 404'd here on every open,
+    even though the co-drive backend (invite/join-ticket/leave/fork) already
+    supported them end to end.
     """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
+    if s is None or (s.user_email != user["email"] and not is_participant):
         raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
@@ -735,12 +800,99 @@ async def reissue_ticket(
     # mints tickets, it just reports False and the client behaves as before.
     mgr = getattr(request.app.state, "chat_manager", None)
     turn_in_flight = bool(mgr is not None and mgr.is_turn_in_flight(chat_id))
+    ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,
         "ws_ticket": ticket,
-        "ws_url": f"/api/chat/sessions/{chat_id}/stream?ticket={ticket}",
+        "ws_url": f"/api/chat/sessions/{chat_id}/{ws_path}?ticket={ticket}",
         "turn_in_flight": turn_in_flight,
     }
+
+
+@router.post("/status/ticket", status_code=201)
+async def issue_status_ticket(
+    user: dict = Depends(require_chat_access),
+):
+    """Mint a WS ticket for the caller's PER-USER session status stream.
+
+    Separate from the per-session ticket above because the socket it opens
+    is a different thing: the chat stream carries ONE conversation's frames
+    and dies when the user switches rows, while this one carries a state
+    change for ANY of the caller's conversations and stays open for the
+    life of the page. Same one-shot, TTL'd, coordination-backed ticket
+    mechanism, under its own key prefix so a ticket for one can never open
+    the other.
+    """
+    _reject_restricted_principal(user, "open the status stream")
+    ticket = _issue_status_ticket(user["email"])
+    log_safe(user_id=user["id"], action="chat.status.ticket", resource=f"user:{user['email']}")
+    return {
+        "ws_ticket": ticket,
+        "ws_url": f"/api/chat/status/stream?ticket={ticket}",
+    }
+
+
+@router.websocket("/status/stream")
+async def ws_status_stream(ws: WebSocket, ticket: str) -> None:
+    """Forward every ``session_status`` frame published for one user.
+
+    Built exactly like ``ws_stream`` above (consume a one-shot ticket, then
+    accept) and like ``app/api/notifications_ws.py`` on the delivery side:
+    the coordination handler may run on the Redis listener THREAD rather
+    than this socket's event loop, so delivery is bounced onto the loop
+    captured here. Messages are forwarded verbatim — the publisher already
+    wrote the envelope, and re-encoding it here is one more place for the
+    two sides to drift.
+    """
+    try:
+        user_email = _consume_status_ticket(ticket)
+    except CoordinationUnavailable:
+        await ws.close(code=4503, reason="coordination_unavailable")
+        return
+    if user_email is None:
+        await ws.close(code=4401, reason="invalid_or_expired_ticket")
+        return
+
+    await ws.accept()
+    loop = asyncio.get_running_loop()
+
+    async def _deliver(raw: str) -> None:
+        try:
+            await ws.send_text(raw)
+        except Exception:
+            logger.warning("session status delivery failed")
+
+    def _handler(raw: str) -> None:
+        asyncio.run_coroutine_threadsafe(_deliver(raw), loop)
+
+    # Subscribe BEFORE announcing readiness: the client's reaction to
+    # ``ready`` is to fetch `GET /api/chat/sessions` for the snapshot, and a
+    # change published in the gap between the two would otherwise be lost
+    # with nothing to heal it. ``ready`` still arrives first in practice —
+    # nothing can be delivered until this coroutine yields, which the send
+    # below is.
+    unsubscribe = None
+    try:
+        unsubscribe = coordination().subscribe(status_channel(user_email), _handler)
+    except CoordinationUnavailable:
+        await ws.close(code=4503, reason="coordination_unavailable")
+        return
+
+    try:
+        await ws.send_json({"type": "ready"})
+        while True:
+            frame = await ws.receive_json()
+            # The only thing a client says on this socket: a keepalive, so a
+            # proxy between it and here never reaps an idle connection on a
+            # conversation that is quietly waiting for an approval.
+            if isinstance(frame, dict) and frame.get("type") == "ping":
+                await ws.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("error in chat status WS handler")
+    finally:
+        unsubscribe()
 
 
 @router.post("/sessions/{chat_id}/prepare", status_code=202)
@@ -788,8 +940,10 @@ async def prepare_session(
 def _message_sources(m, user: dict) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
-    route is owner-only (a non-owner 404s above), so resolution is always
-    scoped to the same account the row belongs to."""
+    route admits only the owner or a live co-drive participant (a stranger
+    404s above), so resolution is always scoped to the CALLER's own access,
+    never the row owner's — a participant sees exactly the sources their own
+    grants would show them, same as the owner would for themselves."""
     sources = sources_verdict(m.content or "", m.tool_calls, parts_to_tool_results(m.parts)).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user)
@@ -803,9 +957,22 @@ async def list_messages(
     after_id: str | None = None,
     user: dict = Depends(require_chat_access),
 ):
+    """Load one session's transcript — the route the web client's
+    ``loadAndRenderHistory()`` calls on every ``/chat?session=<id>`` open,
+    including the owner's own reload.
+
+    Also admits a live co-drive participant, not just the owner (mirrors
+    ``reissue_ticket`` right above and ``GET /api/chat/{id}/messages`` in
+    ``app/api/chat_copresence.py``, which already did): a collaborator
+    invited into a co-session reaches this exact ``chat_id`` from the
+    "Shared with me" rows on ``/chats`` (``_chats_rows`` in
+    ``app/web/router.py``), and that link 404ing here — even though the
+    co-drive backend already supports them — is the reported symptom
+    ("your chat links still aren't working for me").
+    """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
         raise HTTPException(404)
     msgs = repo.list_messages(chat_id, after_id=after_id)
     return [
@@ -825,8 +992,9 @@ async def list_messages(
             # prompt must not surface under the owner's history) and
             # `renderMessage`'s peer-attribution badge, which otherwise
             # disappears on every reload. `/api/chat/copresence` already
-            # exposes the field to participants and this route is owner-only
-            # (a non-owner 404s above), so it discloses nothing new.
+            # exposed the field to participants, and this route now admits
+            # them too (a stranger still 404s above), so it discloses
+            # nothing new.
             "sender_email": m.sender_email,
             # Raw datetime, not .isoformat() — the app's datetime encoder
             # (app/serialization.py) labels the naive-UTC value `+00:00`;
@@ -1052,16 +1220,23 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     """WebSocket join route for co-drive participants.
 
     A participant who obtained a ticket via POST /api/chat/{id}/join-ticket
-    connects here to join a live co-session.  The route:
+    OR via the web client's own POST /api/chat/sessions/{id}/ticket (see
+    ``reissue_ticket``) connects here to join a co-session.  The route:
 
       1. Consumes the short-lived opaque ticket (same coordination-backed
          ticket mechanism as ws_stream) to recover (session_id, participant_email).
       2. Re-verifies that the email is a live (left_at IS NULL) participant
          of the session (SR-9: membership re-verified at WS connect time,
          not just at ticket issuance).
-      3. Calls mgr.add_sink(session_id, gate, participant_email), which
-         replays persisted history to the joiner and then fans out new
-         frames to them alongside the primary sink.
+      3. Calls ``mgr.add_sink(session_id, gate, participant_email,
+         replay_history=False, ensure_live=True)``, which spawns/resumes/
+         takes over the session if it isn't already live (the participant
+         may open before the owner ever has) and fans new frames out to the
+         joiner alongside the primary sink — WITHOUT replaying persisted
+         history, since the web client already loaded it via
+         ``GET /sessions/{id}/messages`` before opening this socket
+         (review on #2466: the old unconditional replay duplicated
+         every existing message).
 
     This is the ONLY path that calls add_sink for web co-drive joiners.
     The primary owner always connects via ws_stream (which calls attach).
@@ -1168,10 +1343,24 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
             return
 
     try:
-        # add_sink replays history and appends the gate to live.sinks.
-        # SR-9: raises PermissionError if participant left between accept()
-        # and add_sink(); close with 4403 in that case.
-        await mgr.add_sink(session_id, gate, participant_email)
+        # add_sink appends the gate to live.sinks. SR-9: raises PermissionError
+        # if participant left between accept() and add_sink(); close with 4403
+        # in that case.
+        #
+        # replay_history=False: this route's web client already loaded history
+        # via GET /sessions/{id}/messages before opening this socket (the same
+        # reason attach()'s _seat_sink never replays it either) — add_sink's
+        # legacy persisted-history replay is for callers with no such REST
+        # step (Slack cross-surface); leaving it on here duplicated every
+        # existing message (review on #2466).
+        #
+        # ensure_live=True: a participant may open a shared session before its
+        # owner ever has, in which case add_sink's ordinary "already live or
+        # 404" contract closed the socket 4404 even though the co-drive
+        # backend fully supports a cold start here — this runs the same
+        # spawn/resume/take-over decision tree attach() uses (review on
+        # #2466).
+        await mgr.add_sink(session_id, gate, participant_email, replay_history=False, ensure_live=True)
         await _flush_gap_replay(ws, gate, mgr, session_id, last_seq)
         await joiner_reader_loop()
     except PermissionError:

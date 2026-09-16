@@ -1974,12 +1974,13 @@ function renderAnswerMarkdown(content) {
 }
 
 // ---------- Copy transcript ----------------------------------------------
-// A chat session is owner-only by design: GET /api/chat/sessions/{id}/messages
-// 404s for everyone else, admins included, and /admin/sessions browses the
-// JSONLs collected from the CLI, not web chat. So a user who hits a wrong or
-// broken answer has literally nothing to hand to whoever could look at it —
-// "can I report this session?" had no answer. This is that answer: the whole
-// thread on the clipboard as markdown.
+// A chat session is private to its owner and live co-drive participants by
+// design: GET /api/chat/sessions/{id}/messages 404s for anyone else, admins
+// included, and /admin/sessions browses the JSONLs collected from the CLI,
+// not web chat. So a user who hits a wrong or broken answer has literally
+// nothing to hand to whoever could look at it — "can I report this session?"
+// had no answer. This is that answer: the whole thread on the clipboard as
+// markdown.
 //
 // Read back from the API rather than scraped off the DOM. The rendered bubbles
 // have already been through markdown → HTML, and the endpoint's `tool_calls`
@@ -2361,6 +2362,15 @@ function _makeSidebarItem(s) {
   label.textContent = s.title || "Untitled chat";
   li.appendChild(label);
 
+  // Live status dot — running · needs your input · finished while you were
+  // away · failed. Owned by js/chat_session_status.js so this renderer and
+  // rail_history.js's copy show the identical indicator, and so a re-render
+  // (this function runs on every pin/rename/delete) reads the module's cached
+  // status rather than dropping the dot until the next frame. Guarded: the
+  // module is loaded from the rail partial gated on `can_chat`, so a page
+  // without it just renders the row it always did.
+  if (window.agnesSessionStatus) window.agnesSessionStatus.decorateRow(li, s);
+
   // Cross-surface origin pill. Slack-originated sessions (slack_dm /
   // slack_thread) get a small, non-interactive "Slack" text pill so the
   // user can tell at a glance which conversations came in over Slack vs
@@ -2557,6 +2567,9 @@ async function deleteSession(chatId) {
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    // No conversation is open any more — the status module must stop treating
+    // the deleted one as "on screen" (see openSession for the other half).
+    window.agnesSessionStatus?.setCurrent(null);
     // The citation panel is pinned beside ONE answer in this conversation,
     // and the wipe below removes every answer in it. `openSession` closes it
     // on a switch; deletion is the OTHER way an active session ends, and it
@@ -3934,6 +3947,7 @@ function scrollToLatestMessage() {
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
+  window.agnesSessionStatus?.setCurrent(null);
   _syncSessionUrl(null);
   markActiveSidebar(null);
   _markConversationNotStarted();
@@ -4095,6 +4109,16 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   document.dispatchEvent(
     new CustomEvent("agnes:session-open", { detail: { chatId, switching: _switchingSession } })
   );
+  // Opening a conversation IS having seen it: name it as the one on screen (so
+  // the status module stops notifying about the very thing you are reading)
+  // and clear whatever finished/failed marker its row was carrying. Sits with
+  // the announcement above rather than up at the assignment, because it says
+  // the same thing to a different listener — "the conversation changed, and
+  // this is the one".
+  if (window.agnesSessionStatus) {
+    window.agnesSessionStatus.setCurrent(chatId);
+    window.agnesSessionStatus.markSeen(chatId);
+  }
   // Sidebar cache holds the title — look it up so the header reads
   // correctly the moment the session opens, before history hydrates.
   const meta = _sessionsCache.find(s => s.id === chatId);
@@ -8633,6 +8657,7 @@ async function startNewChatFromGesture() {
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
     currentChatId = null;
+    window.agnesSessionStatus?.setCurrent(null);
     // "New chat" is an explicit ask for the default agent, so a pick from the
     // previous landing must not survive the failed create either.
     _clearPendingAgent();
@@ -11034,6 +11059,11 @@ const ChatAttachments = (() => {
   wireSuggestionButtons();
   wireCopyTranscript();
   autosizeComposer();
+  // How a browser notification gets back into the conversation it is about.
+  // chat.js is a module, so nothing it defines is reachable from a classic
+  // script — js/chat_session_status.js falls back to a /chat?session= navigation
+  // when this is absent, which is what happens on every page but this one.
+  window.agnesOpenSession = (id) => openSession(id);
   // The agent selector + the "who you are talking to" identity. Not awaited: the
   // fetch behind it must never delay the composer becoming usable, and every
   // failure path leaves the plain chat exactly as it is. Called BEFORE the
