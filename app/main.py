@@ -333,12 +333,25 @@ def _chat_harness_ok(chat_config) -> bool:
 def _chat_docker_rails_url_ok(chat_config) -> bool:
     """Refuse ``chat.provider=docker`` without a container-reachable rails URL.
 
-    ``agnes_server_url()`` falls back to ``http://127.0.0.1:8000`` when neither
-    ``SERVER_URL`` nor ``AGNES_INTERNAL_URL`` is set. Inside a container's own
-    network namespace that address is the *sandbox*, not Agnes, so every
-    brokered call (the sandbox's only network dependency) would fail with a
-    connection error deep inside a user's chat. Never silently default around
-    it — fail at boot with the fix in the log line.
+    ``sandbox_rails_url("docker")`` falls back to ``http://127.0.0.1:8000`` when
+    neither ``AGNES_INTERNAL_URL`` nor ``SERVER_URL`` is set. Inside a
+    container's own network namespace that address is the *sandbox*, not
+    Agnes, so every brokered call (the sandbox's only network dependency)
+    would fail with a connection error deep inside a user's chat. Never
+    silently default around it — fail at boot with the fix in the log line.
+
+    The same holds, and used to be only a warning, for a rails URL the sandbox
+    network cannot reach: under ``chat.docker_egress_mode: none`` — the secure
+    default — the sandbox's only network is an ``internal: true`` bridge with
+    no route off the host and no external DNS, so a public origin is not
+    merely suboptimal, it is unreachable by construction. That is the exact
+    shape a domain instance lands in (``SERVER_URL=https://<domain>``), and it
+    produced a healthy-looking instance whose every chat turn died with
+    ECONNRESET (#2418). It is a refusal now. ``allowlist`` is deliberately NOT
+    refused: its proxy sidecar is dual-homed and can reach a public host, so
+    that deployment is recoverable by allowlisting it — it gets the warning
+    from ``egress_compose_mismatches`` instead. ``open`` puts the sandbox on a
+    routable bridge, where a public origin is simply fine.
 
     Returns True when chat is disabled or the provider is not ``docker``.
     """
@@ -348,12 +361,16 @@ def _chat_docker_rails_url_ok(chat_config) -> bool:
         return True
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
         return True
-    url = (os.environ.get("SERVER_URL") or os.environ.get("AGNES_INTERNAL_URL") or "").strip()
+    from app.chat.config import rails_source_env_var, sandbox_can_reach_directly, sandbox_rails_url
+
     log = logging.getLogger("app.main")
-    if not url:
+    # Resolve through the one function that decides what actually ships, so
+    # this gate can never judge a different URL than the sandbox receives.
+    url = sandbox_rails_url("docker")
+    if not rails_source_env_var("docker"):
         log.error(
-            "chat.enabled=true with provider=docker requires SERVER_URL or "
-            "AGNES_INTERNAL_URL to be set to a URL the sandbox container can "
+            "chat.enabled=true with provider=docker requires AGNES_INTERNAL_URL "
+            "(or SERVER_URL) to be set to a URL the sandbox container can "
             "reach (e.g. AGNES_INTERNAL_URL=http://app:8000 under compose, or "
             "http://host.docker.internal:8000 on a bare host); refusing to "
             "spawn ChatManager",
@@ -369,6 +386,21 @@ def _chat_docker_rails_url_ok(chat_config) -> bool:
             "the sandbox itself, not Agnes. Set AGNES_INTERNAL_URL to a "
             "container-reachable address; refusing to spawn ChatManager",
             url,
+        )
+        return False
+    if getattr(chat_config, "docker_egress_mode", "none") == "none" and not sandbox_can_reach_directly(host):
+        log.error(
+            "chat.enabled=true with provider=docker but the sandbox rails URL "
+            "resolves from %s to %r, which sandboxes cannot reach: "
+            "chat.docker_egress_mode=none puts them on an internal bridge with "
+            "no route off the host and no external DNS, so every turn would "
+            "fail with a connection error. Set AGNES_INTERNAL_URL to a "
+            "container-reachable address (e.g. http://app:8000 under compose, "
+            "http://host.docker.internal:8000 on a bare host) — it takes "
+            "precedence over SERVER_URL for the chat rails, so the public "
+            "origin stays as it is; refusing to spawn ChatManager",
+            rails_source_env_var("docker"),
+            host,
         )
         return False
     if url.lower().startswith("https://"):
@@ -1989,11 +2021,12 @@ async def lifespan(app):
                 from app.chat.manager import ChatManager, agnes_server_url
                 from app.version import APP_VERSION as _APP_VERSION_CHAT
 
-                # Same fallback chain as the sandbox env (AGNES_SERVER in
-                # manager.py): SERVER_URL → AGNES_INTERNAL_URL → loopback.
-                # Plain-HTTP deployments that keep SERVER_URL unset get their
-                # workspace seed pointed at the same rails URL the CLI uses.
-                _server_url = agnes_server_url()
+                # Same resolution as the sandbox env (AGNES_SERVER in
+                # manager.py), including the provider — the workspace seed
+                # names the rails URL the in-sandbox CLI will actually use, so
+                # resolving it with a different precedence here would hand the
+                # agent a server address its own transport disagrees with.
+                _server_url = agnes_server_url(getattr(app.state.chat_config, "provider", ""))
 
                 def _render_workspace_prompt(user_email: str) -> Optional[str]:
                     """Render the analyst CLAUDE.md for the chat sandbox.

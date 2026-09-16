@@ -521,7 +521,7 @@ values. Never commit `.env`.
 | `DOMAIN_ALIAS` | Legacy hostname to keep answering during a domain migration (see [`docs/DEPLOYMENT.md`](DEPLOYMENT.md) → *Migrating to a new domain*). Read by both Caddy (the alias site block: notice page + 308 catch-all + a proxied MCP surface) and the app, which makes the MCP protected-resource metadata and 401 challenge alias-aware for this one hostname — `resource` follows it, the issuer stays canonical. Exactly one hostname, no list (Caddyfile env substitution is token-level). Blank or unset retires it. |
 | `AGNES_BASE_URL` | Operator-pinned public origin (see below). Wins over `SERVER_URL`. |
 | `SERVER_URL` | Deployment's public URL (see below). |
-| `AGNES_INTERNAL_URL` | Data-rails-only server URL for the chat sandbox + workspace seed (see below). |
+| `AGNES_INTERNAL_URL` | Data-rails-only server URL for the chat sandbox + workspace seed (see below). Wins over `SERVER_URL` when `chat.provider` is `docker`. |
 
 ### Public origin & data-rails URLs
 
@@ -532,10 +532,20 @@ Three URL variables with distinct jobs:
   discovery metadata, connector/Cowork bundles, and external links. When both
   are unset, the origin is derived per-request from the incoming host
   (proxy-aware), so most TLS-proxied deployments don't need either.
-- **`SERVER_URL`**, then **`AGNES_INTERNAL_URL`** — the *data rails* chain
-  (`agnes_server_url()` in `app/chat/manager.py`): the URL the cloud-chat
-  sandbox (`AGNES_SERVER` for the agnes CLI) and the seeded analyst workspace
-  use to reach the server. Falls back to loopback for local dev.
+- the *data rails* chain (`sandbox_rails_url()` in `app/chat/config.py`,
+  exposed as `agnes_server_url()` in `app/chat/manager.py`): the URL the
+  cloud-chat sandbox (`AGNES_SERVER` for the agnes CLI) and the seeded analyst
+  workspace use to reach the server. Falls back to loopback for local dev. The
+  order depends on `chat.provider`, because the two sandbox topologies want
+  opposite answers:
+  - **`docker`** — **`AGNES_INTERNAL_URL`**, then **`SERVER_URL`**. The
+    sandbox is a container on this host whose only network (under the default
+    `chat.docker_egress_mode: none`) is an `internal` bridge with no route off
+    the host and no external DNS, so the container-reachable address wins and
+    a domain instance does not have to give up its public origin to fix chat.
+  - **anything else** (the embedded `kai-agent` engine) — **`SERVER_URL`**,
+    then **`AGNES_INTERNAL_URL`**. That sandbox is a remote microVM egressing
+    from the public internet; a compose service name does not resolve there.
 
 > **Plain-HTTP deployments** (`tls_mode=none`, no TLS proxy): an `http://`
 > non-localhost URL cannot serve as an MCP OAuth issuer (RFC 8414 requires
@@ -543,7 +553,9 @@ Three URL variables with distinct jobs:
 > streamable MCP connector at `/api/mcp/http` — the app boots and logs a loud
 > ERROR, everything else keeps working. To get cloud-chat data rails without
 > touching the public origin (and without the ERROR), set `AGNES_INTERNAL_URL`
-> instead — it feeds *only* the rails chain, never OAuth metadata.
+> instead — it feeds *only* the rails chain, never OAuth metadata. On
+> `chat.provider: docker` you do not even need to unset `SERVER_URL`:
+> `AGNES_INTERNAL_URL` takes precedence there.
 
 ---
 

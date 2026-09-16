@@ -21,7 +21,7 @@ from uuid import uuid4
 # not import back into this module.
 from app.chat import agent_profile, inbound, routing, runner
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig, concurrency_cap
+from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import build_message_parts, parts_to_tool_calls, parts_to_tool_results
@@ -281,23 +281,26 @@ _INBOUND_POLL_INTERVAL_SEC = 2.0
 # restart bug.
 
 
-def agnes_server_url() -> str:
+def agnes_server_url(provider: str = "") -> str:
     """Server URL the chat sandbox and the seeded workspace use to reach Agnes.
 
-    Resolution order — first non-empty wins:
+    Thin alias for :func:`app.chat.config.sandbox_rails_url` — the resolution
+    lives there because ``egress_compose_mismatches`` and the boot gate must
+    judge the URL that actually ships, and config.py is the module both can
+    import (this one imports it, not the other way round). The name stays here
+    because it is the import path every caller, test and infra comment names.
 
-    1. ``SERVER_URL`` — the deployment's public URL.
-    2. ``AGNES_INTERNAL_URL`` — data-rails-only override for deployments that
-       cannot (or don't want to) set ``SERVER_URL``; it feeds only this chain,
-       never OAuth issuers or discovery metadata.
-    3. Loopback — local dev.
+    ``provider`` is the configured ``chat.provider``. It matters: the
+    ``docker`` sandbox is a container on an internal, no-route-out bridge and
+    needs a container-reachable address, while the ``kai-agent`` engine's
+    sandbox is a remote microVM that needs the public origin. Pass it wherever
+    it is known; the default (``""``) keeps the historical public-first order.
 
     Feeds both the sandbox env (``AGNES_SERVER``, read by the agnes CLI) and
     the workspace seed (``WorkdirManager.server_url`` in app/main.py) so the
     two rails can never drift apart again.
     """
-    url = os.environ.get("SERVER_URL") or os.environ.get("AGNES_INTERNAL_URL") or "http://127.0.0.1:8000"
-    return url.rstrip("/")
+    return sandbox_rails_url(provider)
 
 
 def engine_session_id(config) -> str | None:
@@ -2922,14 +2925,14 @@ class ChatManager:
             # The agnes CLI inside the sandbox reads its server URL from
             # AGNES_SERVER (cli/config.py) — the previous AGNES_API had no
             # consumer, so `agnes catalog`/`query`/… silently fell back to
-            # http://localhost:8000 and could never reach the server. The
-            # sandbox is a remote microVM, so this MUST be a reachable URL:
-            # prefer SERVER_URL (the deployment's public URL, same value
-            # WorkdirManager seeds into the workspace), falling back to
-            # AGNES_INTERNAL_URL then loopback — see agnes_server_url().
-            # Operators running cloud chat must set one of the two for the
-            # data rails to work.
-            "AGNES_SERVER": agnes_server_url(),
+            # http://localhost:8000 and could never reach the server. This
+            # MUST be an address THIS provider's sandbox can reach, which is
+            # not the same address for both: a docker sandbox sits on an
+            # internal bridge and wants AGNES_INTERNAL_URL, the engine's
+            # remote microVM wants the public SERVER_URL. Resolved per
+            # provider — see agnes_server_url(). Operators running cloud chat
+            # must set the one their provider needs for the data rails to work.
+            "AGNES_SERVER": agnes_server_url(getattr(self._config, "provider", "")),
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
             "AGNES_DAILY_BUDGET_USD": str(self._config.daily_anthropic_spend_usd),

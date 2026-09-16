@@ -445,6 +445,78 @@ def test_docker_accepts_an_internal_url(monkeypatch):
     assert _chat_docker_rails_url_ok(_docker_cfg()) is True
 
 
+def test_docker_refuses_a_public_rails_url_under_egress_mode_none(monkeypatch, caplog):
+    """#2418: the shape every domain instance lands in.
+
+    `SERVER_URL=https://<domain>` + the secure default
+    `chat.docker_egress_mode: none` used to boot a healthy-looking instance
+    whose every chat turn died with ECONNRESET — the sandbox's only network is
+    an internal bridge with no route off the host and no external DNS, so it
+    can neither resolve nor reach its own public hostname. Refuse, with the
+    fix in the log line.
+    """
+    import logging
+
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    with caplog.at_level(logging.ERROR, logger="app.main"):
+        assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is False
+    msg = "\n".join(r.getMessage() for r in caplog.records)
+    # The remedy must be the one that works: name the variable, the value, and
+    # that the public origin can stay exactly as it is.
+    assert "AGNES_INTERNAL_URL" in msg and "http://app:8000" in msg
+    assert "SERVER_URL" in msg
+
+
+def test_docker_internal_url_rescues_a_domain_instance(monkeypatch):
+    """The fix the refusal advertises must actually pass the gate — with the
+    public SERVER_URL left in place, which is the whole point (it still feeds
+    OAuth redirects, magic links and the MCP issuer)."""
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000")
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is True
+    # ...and on a bare host, where the sidecar adds the host-gateway mapping.
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://host.docker.internal:8000")
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is True
+
+
+@pytest.mark.parametrize("mode", ["open", "allowlist"])
+def test_docker_does_not_refuse_a_public_rails_url_off_the_internal_bridge(monkeypatch, mode):
+    """Only `none` is a refusal.
+
+    `open` puts the sandbox on a routable bridge where a public origin simply
+    works; `allowlist` rides the internal bridge but has a dual-homed proxy
+    that can reach a public host, so that deployment is recoverable by
+    allowlisting it — `egress_compose_mismatches` warns instead. Refusing
+    either would break a deployment that works today.
+    """
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode=mode)) is True
+
+
+def test_docker_gate_judges_the_url_that_actually_ships(monkeypatch):
+    """The gate resolves through the same function the sandbox env does, so a
+    public AGNES_INTERNAL_URL is refused even when SERVER_URL is reachable —
+    a gate reading its own chain would pass this and the sandbox would still
+    be handed the unreachable host."""
+    from app.main import _chat_docker_rails_url_ok
+
+    monkeypatch.setenv("SERVER_URL", "http://app:8000")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "https://agnes.example.com")
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is False
+
+
 def test_docker_refuses_when_the_sidecar_probe_fails(monkeypatch):
     """Unreachable sidecar / missing image → chat disabled with an actionable
     log line, never a crash."""

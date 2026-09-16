@@ -643,6 +643,63 @@ def sandbox_can_reach_directly(host: str) -> bool:
     return ip.is_private or ip.is_loopback or ip.is_link_local
 
 
+def sandbox_rails_url(provider: str = "") -> str:
+    """URL a chat sandbox uses to reach Agnes, resolved for ``provider``.
+
+    Two sandbox topologies want opposite answers, and resolving them with one
+    order is what made ``chat.provider: docker`` unusable on any instance that
+    has a domain (#2418):
+
+    * ``docker`` — the sandbox is a container on this host, and under the
+      ``none``/``allowlist`` egress modes its only network is an
+      ``internal: true`` bridge with no route off the host and no external
+      DNS. It can reach the app over compose DNS (``http://app:8000``) and
+      nothing else, so a **container-reachable** address wins:
+      ``AGNES_INTERNAL_URL`` → ``SERVER_URL`` → loopback.
+    * everything else (the embedded ``kai-agent`` engine's sandbox) — a remote
+      microVM that egresses from the public internet and cannot resolve a
+      compose service name at all, so the **public** origin wins:
+      ``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback.
+
+    ``AGNES_INTERNAL_URL`` is read by nothing outside this chain (the
+    identically named constant in ``src/data_apps/spec.py`` is a module
+    constant, not this variable), which is what makes it safe to let it win
+    here: it exists for no purpose other than naming the sandbox rails, so an
+    operator who sets it has already said which address the sandbox should
+    use. The public origin keeps coming from ``SERVER_URL`` /
+    ``server.public_url`` through ``public_base_url()``, untouched.
+
+    Empty string is "unset", not a value: a ``.env`` carrying ``SERVER_URL=``
+    must fall through rather than produce an empty rails URL.
+    """
+    return _resolve_rails(provider)[0]
+
+
+def rails_source_env_var(provider: str = "") -> str:
+    """Which environment variable :func:`sandbox_rails_url` actually read.
+
+    Empty when neither is set (the loopback fallback), which is what the boot
+    gate keys its "set one of these" refusal on.
+
+    Diagnostics must name the variable that WON, not the one the operator
+    happens to have set — telling someone to fix a value that is being ignored
+    is how the previous version of this warning confirmed a fix that had no
+    effect (Devin Review on #1148). Resolved from the same fork as the URL
+    itself so the two cannot disagree about which one won.
+    """
+    return _resolve_rails(provider)[1]
+
+
+def _resolve_rails(provider: str) -> tuple[str, str]:
+    """``(url, source env var)`` — the single fork both public helpers read."""
+    candidates = ("AGNES_INTERNAL_URL", "SERVER_URL") if provider == "docker" else ("SERVER_URL", "AGNES_INTERNAL_URL")
+    for name in candidates:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return value.rstrip("/"), name
+    return "http://127.0.0.1:8000", ""
+
+
 def egress_compose_mismatches(cfg: "ChatConfig") -> list[str]:
     """Ways an allowlist-mode instance's config can disagree with compose.
 
@@ -696,22 +753,32 @@ def egress_compose_mismatches(cfg: "ChatConfig") -> list[str]:
             f"the sidecar container agnes-egress-proxy ({_COMPOSE_EGRESS_PROXY_URL})"
         )
     # The rails URL is the fourth face of the same assumption. Judge the URL
-    # that actually WINS — agnes_server_url() prefers SERVER_URL over
-    # AGNES_INTERNAL_URL — not merely whether the override happens to be set.
-    # Gating on "is AGNES_INTERNAL_URL present" made this go quiet for an
-    # operator who followed its own advice while the public URL still won, so
-    # the check confirmed a fix that had no effect (Devin Review on #1148).
-    rails = (os.environ.get("SERVER_URL") or os.environ.get("AGNES_INTERNAL_URL") or "").strip()
-    if rails:
+    # that actually WINS — resolved through the one function that decides it —
+    # not merely whether an override happens to be set. Gating on "is
+    # AGNES_INTERNAL_URL present" made this go quiet for an operator who
+    # followed its own advice while the public URL still won, so the check
+    # confirmed a fix that had no effect (Devin Review on #1148).
+    #
+    # Only a WARNING here, and only in allowlist mode: the proxy is dual-homed
+    # and can reach a public host, so this deployment works once the operator
+    # adds that host to the sidecar's EGRESS_ALLOW_HOSTS. Under ``none`` there
+    # is no proxy and no route at all, which is a boot REFUSAL instead — see
+    # app/main.py::_chat_docker_rails_url_ok (#2418).
+    # Hardcoded "docker": app/main.py calls this only for that provider (it is
+    # the only one with a compose-owned egress sidecar at all).
+    rails = sandbox_rails_url("docker")
+    src = rails_source_env_var("docker")
+    if src:
         from urllib.parse import urlparse
 
         host = urlparse(rails).hostname or ""
         if host and not sandbox_can_reach_directly(host):
-            src = "SERVER_URL" if (os.environ.get("SERVER_URL") or "").strip() else "AGNES_INTERNAL_URL"
             out.append(
                 f"the sandbox rails URL resolves from {src} to {host!r}, which the internal "
-                "no-route-out network cannot reach directly. SERVER_URL takes precedence, so "
-                "setting AGNES_INTERNAL_URL alone does NOT fix this — either unset SERVER_URL for "
-                "the chat rails or point it at a container-reachable address (e.g. http://app:8000)"
+                "no-route-out network cannot reach directly — sandbox traffic to Agnes will be "
+                f"forced through the egress proxy, so {host!r} must also be in the sidecar's "
+                "EGRESS_ALLOW_HOSTS. Set AGNES_INTERNAL_URL to a container-reachable address "
+                "(e.g. http://app:8000) to keep it off the proxy entirely; it takes precedence "
+                "over SERVER_URL for the chat rails"
             )
     return out
