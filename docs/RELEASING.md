@@ -61,6 +61,90 @@ below, kept for the rare manual-cut case), a recurring failure mode across
 root: there is exactly one writer of the version number and the rename, once
 a day.
 
+**One cut at a time, but never forever.** `daily-cut.yml` skips while any open
+PR carries the `release-cut` label, because two open cuts would fight over the
+same CHANGELOG rename. That guard used to have no way out: a cut is authored
+by `github-actions[bot]`, `devin-clean-approves.yml` excludes bots by design,
+and `main` requires an approving review — so an unnoticed cut waits for a
+human click indefinitely and every following cut waits behind it (#2330 sat
+nine days with 137 fragments stacked up). A cut PR is disposable and
+regenerable, so one open longer than **three days** is now closed by the next
+scheduled run, which then cuts fresh on current `main`. Nothing is lost: the
+fragments it carried are still in `changelog.d/` and ride the replacement.
+
+### The build stamps its own version — the cut is not in that path
+
+`pyproject.toml`'s `[project] version` is the product version a human chooses,
+and it moves only when a cut lands. That is the right cadence for release
+notes and the wrong one for software distribution, because **`agnes
+self-upgrade` installs only when the server's wheel is strictly newer than the
+installed one** and is a silent no-op otherwise (`cli/update_check.py`,
+`cli/commands/self_upgrade.py`). While the version sat still, every push kept
+publishing a newer wheel under the *same* version and nobody's CLI moved: one
+unapproved cut (#2330) did exactly that for nine days before anyone noticed.
+
+So `release.yml` appends the CalVer build id it already claims to the package
+version as a PEP 440 **local segment**, right before `uv build` runs
+(`scripts/ci/stamp_build_version.py`, wired through the Dockerfile's
+`AGNES_BUILD_ID`):
+
+```
+0.101.0  +  2026.09.124   ->   0.101.0+2026.09.124
+```
+
+The ordering is what makes this safe, and it is asserted in
+`tests/test_stamp_build_version.py`:
+
+| | |
+|---|---|
+| `0.101.0+2026.9.123 < 0.101.0+2026.9.124` | every push is an upgrade |
+| `0.101.0+2026.9.500 < 0.101.0+2026.10.1` | `N` resets monthly; the month wins |
+| `0.101.0+2026.9.999 < 0.102.0` | a real cut still outranks every build |
+| `0.101.0+2026.9.124 < 0.101.0+2026.9.123` is **false** | a rollback never prompts a downgrade |
+
+A late cut is now a *documentation* delay and nothing more — analysts keep
+getting CLI updates either way.
+
+**Every workflow that publishes an image stamps, from one source of
+monotonicity.** `image-rich.yml` and `keboola-deploy.yml` also build and serve
+the CLI wheel, so leaving them unstamped would freeze their instances'
+analysts on an old CLI in exactly the way described above, just on another
+channel. All three workflows derive `N` from the same place — the Actions run id,
+`$(date -u +%Y.%m).${GITHUB_RUN_ID}`.
+
+That uniformity is load-bearing, not tidiness. An analyst has one CLI install
+and points it at whichever instance they are working against, so the versions
+different channels advertise must be commensurate. Using `release.yml`'s
+CalVer `N` for the stamp would put a number in the hundreds against a variant's
+timestamp in the billions: a CLI installed from a rich image would outrank
+every later stable build of the same base version and silently stop upgrading
+the moment its owner switched instances.
+`tests/test_stamp_build_version.py::TestOrderingAcrossChannels` pins this.
+The image *tag* still uses the CalVer `N`; only the version stamp uses the
+run id.
+
+**Not the commit timestamp**, which the first version of this used. Commit
+time is author-controlled, has one-second resolution, and is neither unique
+nor monotonic — this repository's own first-parent history contains both
+failure modes: two commits share `1788873905`, and `ebfb8d690` is 237 seconds
+*earlier* than its parent `19fcbabb6`. Either makes a newer build advertise a
+version that is not strictly greater, which is exactly the condition under
+which `agnes self-upgrade` does nothing. Run ids are assigned by GitHub,
+increase repository-wide and are never reused;
+`TestWhyNotTheCommitTimestamp` keeps the reasoning attached to the code.
+
+Each variant also passes the **stamped** value as `AGNES_VERSION`, not the
+bare one. The Dockerfile stamps the wheel from `AGNES_BUILD_ID`, but
+`AGNES_VERSION` is a separate build arg feeding `/api/version` and
+`/cli/install.sh`; a bare value there would disagree with `/cli/latest` and
+with the installed package's own metadata on the same image.
+
+`AGNES_BUILD_ID` is still empty by default, so a plain local `docker build`
+does not stamp and never advertises a CLI version it did not earn.
+
+The package is not published to any index, which is what makes a local segment
+free here — PyPI would reject one.
+
 ### The three version segments
 
 - **Minor (`X.Y+1.0`) — the daily batch.** `daily-cut.yml`'s default and its
