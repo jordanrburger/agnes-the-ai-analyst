@@ -177,6 +177,11 @@ _DEFAULTS = {
     # Both rows are omitted entirely when session_analysis is off or the
     # corpus is excluded; see `_session_facets_schedule`.
     "SCHEDULER_SESSION_FACETS_INTERVAL": 60 * 60,
+    # next-action-mining (spec 2026-09-16 §3): daily. Deterministic and
+    # LLM-free, so cadence is about freshness, not cost; deliberately NOT in
+    # the smallest min() below, same judgement as SESSION_FACETS. Omitted on
+    # a DuckDB-backed instance; see `_next_action_mining_schedule`.
+    "SCHEDULER_NEXT_ACTION_MINING_INTERVAL": 24 * 60 * 60,
     # BigQuery metadata refresh: walks remote registry rows and updates the
     # persistent ``bq_metadata_cache``. Default 4 h — long enough that the
     # cumulative BQ jobs API cost stays negligible on a typical 10–50-table
@@ -515,6 +520,21 @@ def _session_facets_schedule(corpus: str) -> "str | None":
     return _seconds_to_schedule(int(cfg["interval_minutes"]) * 60)
 
 
+def _next_action_mining_schedule() -> "str | None":
+    """Daily enqueue row for ``next-action-mining`` — Postgres only, because
+    the job reads a Postgres-only signal and writes a Postgres-only table; on
+    DuckDB the row is OMITTED rather than enqueued-and-no-oped."""
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
+        return None
+    return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
+
+
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
 #: sweep has a default cadence where the extraction sweep above has none.
 _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT = "daily 04:30"
@@ -738,6 +758,12 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "session-facets": {
         "kind": "session-facets",
         "idempotency_key": "session-facets",
+    },
+    # next-action-mining (spec 2026-09-16 §3): registered on Postgres only —
+    # the job reads a Postgres-only signal and writes a Postgres-only table.
+    "next-action-mining": {
+        "kind": "next-action-mining",
+        "idempotency_key": "next-action-mining",
     },
 }
 
@@ -1190,6 +1216,20 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-facets"],
+            )
+        )
+    # next-action-mining (spec 2026-09-16 §3) — daily; Postgres only, see
+    # `_next_action_mining_schedule`.
+    mining_sched = _next_action_mining_schedule()
+    if mining_sched is not None:
+        jobs.append(
+            (
+                "next-action-mining",
+                mining_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["next-action-mining"],
             )
         )
 

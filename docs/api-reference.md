@@ -1281,6 +1281,7 @@ authoring-suggestions queue (never an admin-direct write).
 - /api/admin/telemetry/kpis
 - /api/admin/telemetry/llm-calls
 - /api/admin/telemetry/llm-cost
+- /api/admin/telemetry/next-actions
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
 - /api/admin/telemetry/reprocess
@@ -3433,6 +3434,8 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/chat/sessions/{chat_id}
 - /api/chat/sessions/{chat_id}/archived
 - /api/chat/sessions/{chat_id}/feedback
+- /api/chat/sessions/{chat_id}/next-actions/accept
+- /api/chat/sessions/{chat_id}/next-actions/memory
 - /api/chat/sessions/{chat_id}/files
 - /api/chat/sessions/{chat_id}/files/download
 - /api/chat/sessions/{chat_id}/files/preview
@@ -4437,6 +4440,16 @@ interactive OAuth browser flow. The token is returned once and must be saved by 
 - /api/memory/{item_id}/provenance
 - /api/memory/{item_id}/vote
 
+`PATCH /api/memory/admin/{item_id}` also accepts `follow_ups` — a replace-all
+list of `{text, applies_to}` where `applies_to` holds typed catalog refs
+(`table:<id>`, `metric:<id>`, `glossary:<term>`, `document:<name>`), at most
+12 entries of 200 characters. They are the prompts the web chat offers as a
+"memory" chip under an answer whose `sources` block cites one of the refs
+(spec `docs/superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`).
+Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
+`501`, raised before any other field is written. List reads carry
+`follow_ups` on every item (`[]` on DuckDB).
+
 ### `/api/metrics` — Metric catalog (user-facing)
 
 - /api/metrics
@@ -4526,6 +4539,24 @@ repository is resolved as a dependency, so a DuckDB-backed instance answers
 the typed `501 requires_postgres_backend` before the body is even validated.
 The comment never enters the audit trail or the structured log line — only
 `session_id`, `turn_id` and `verdict` do.
+
+`POST /api/chat/sessions/{chat_id}/next-actions/accept` records that the
+reader sent a suggested follow-up (`{turn_id, text, source: "model"|"memory",
+item_id?, edited}`) — the accept signal of the next-actions ↔ corporate-memory
+loop. Gated like feedback (owner or live participant, 404 for a stranger, the
+turn must be the session's own). The text must be one the turn actually
+offered — the answer's own `next_actions` lines, or the memory follow-up served
+under it — else `400 next_action_unknown`; the reader's own words never travel,
+only the `edited` boolean. Writes one `chat.next_action.accept` usage event.
+Postgres-only (typed `501` on DuckDB: the signal keys on `turn_id`).
+
+`GET /api/chat/sessions/{chat_id}/next-actions/memory?turn_id=` returns at most
+one follow-up corporate memory offers under that turn, as `{follow_ups: [{text,
+item_id, item_title, domains}]}` — keyed on the answer's `sources` refs and
+gated by the memory bundle's own visibility predicate, the session agent's
+memory scope, the caller's query reach, and deduplicated against the answer's
+own chips. Empty when nothing qualifies. Writes one `chat.next_action.offer`
+usage event per offered follow-up. Postgres-only (typed `501` on DuckDB).
 
 `POST /api/store/entities/builder/preview-agent` backs that builder's Preview
 tab for agent TEMPLATES. A template is a system prompt, so trying one means

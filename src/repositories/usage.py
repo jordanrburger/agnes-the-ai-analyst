@@ -1326,8 +1326,14 @@ class UsageRepository:
         user_id: Optional[str],
         username: str = "",
         props: Optional[Dict[str, Any]] = None,
+        event_id: str | None = None,
     ) -> str:
         """Insert one synthetic usage_events row for a server-side product event.
+
+        ``event_id`` makes the write idempotent: a caller that derives it
+        from the event's own identity (user, session, turn, item) can emit
+        on every render and still get ONE row — the duplicate is ignored on
+        the primary key, never counted twice (spec 2026-09-16 §1.3).
 
         v49 unified-stack telemetry — Section 9.2 of the design spec. Reuses
         the existing usage_events table for ``stack.subscribe``,
@@ -1346,10 +1352,10 @@ class UsageRepository:
             piggyback for arbitrary event payload — the rename is tracked in
             spec Section 9 as a follow-up).
         """
-        event_id = str(uuid.uuid4())
+        event_id = event_id or str(uuid.uuid4())
         now = datetime.now(timezone.utc)
         self.conn.execute(
-            """INSERT INTO usage_events
+            """INSERT OR IGNORE INTO usage_events
                (id, session_id, session_file, username, event_type,
                 is_error, source, occurred_at, processor_version,
                 friction_tags, user_id)
@@ -1366,6 +1372,58 @@ class UsageRepository:
             ],
         )
         return event_id
+
+    def list_server_events(
+        self,
+        event_type: str,
+        since: datetime,
+        *,
+        limit: int = 20000,
+        after: tuple[datetime, str] | None = None,
+    ) -> list[dict]:
+        """Server-emitted events of one type since ``since``, oldest first.
+        ``props`` is the decoded ``friction_tags`` payload ``emit_server_event``
+        wrote (``{}`` when NULL). ``after`` is the ``(occurred_at, id)`` of the
+        last row already read — the keyset cursor ``src.usage_events.
+        iter_server_events`` walks a window with, so a caller never sees only
+        the OLDEST ``limit`` rows of a larger window. Mirrors
+        ``UsagePgRepository.list_server_events``."""
+        sql = """SELECT id, user_id, username, occurred_at, friction_tags
+               FROM usage_events
+               WHERE event_type = ? AND source = 'server' AND occurred_at >= ?"""
+        params: list = [event_type, since]
+        if after is not None:
+            sql += " AND (occurred_at, id) > (?, ?)"
+            params += [after[0], after[1]]
+        sql += " ORDER BY occurred_at ASC, id ASC LIMIT ?"
+        params.append(limit)
+        rows = self.conn.execute(sql, params).fetchall()
+        return [
+            {
+                "id": r[0],
+                "user_id": r[1],
+                "username": r[2],
+                "occurred_at": r[3],
+                "props": _decode_props(r[4]),
+            }
+            for r in rows
+        ]
+
+    def get_server_event(self, event_id: str) -> dict | None:
+        """One server-emitted event by id — the read behind an idempotent
+        ``event_id`` (see ``emit_server_event``): a caller that derived the id
+        can check what was recorded without walking a window. Same row shape
+        as ``list_server_events``. Mirrors ``UsagePgRepository.get_server_event``."""
+        if not event_id:
+            return None
+        r = self.conn.execute(
+            """SELECT id, user_id, username, occurred_at, friction_tags
+               FROM usage_events WHERE id = ? AND source = 'server'""",
+            [event_id],
+        ).fetchone()
+        if r is None:
+            return None
+        return {"id": r[0], "user_id": r[1], "username": r[2], "occurred_at": r[3], "props": _decode_props(r[4])}
 
     def delete_older_than(self, days: int) -> int:
         """Retention prune — DELETE events older than now - days."""
@@ -1724,6 +1782,20 @@ class UsageRepository:
             except Exception:
                 pass
             raise
+
+
+def _decode_props(raw) -> dict:
+    """``friction_tags`` → the ``props`` dict ``emit_server_event`` wrote (``{}``
+    when NULL or not an object). One copy per module, matching the pair's style."""
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _percentile(values: list[float], p: float) -> float:

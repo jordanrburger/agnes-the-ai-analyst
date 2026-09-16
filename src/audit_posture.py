@@ -377,6 +377,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
+    "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
     "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
     "POST /api/chat/status/ticket": "chat.status.ticket",
@@ -1032,6 +1033,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/telemetry/llm-cost": "usage.llm_cost",
     "GET /api/admin/telemetry/llm-calls": "usage.llm_calls",
     "GET /api/admin/telemetry/feedback": "usage.feedback_list",
+    # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
+    # aggregate like chat-cost, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/next-actions": "usage.next_actions",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",
@@ -1119,6 +1123,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
+    # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
+    # UI affordance over the caller's own turn, no sensitive content.
+    "GET /api/chat/sessions/{chat_id}/next-actions/memory": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
     # -- app.api.chat_copresence --
     "GET /api/chat/{session_id}/messages": "exempt:self",
@@ -1812,6 +1819,12 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one, so there is nothing more specific to
     # name (see "Supplements" above).
     "session-facets": "job.run",
+    # next-action-mining (spec 2026-09-16 §3) proposes pending knowledge
+    # items through the repository factory and writes no `log_safe` row of
+    # its own -- the generic `job.run` row `dispatch_job` writes is the only
+    # one, so there is nothing more specific to name (same reasoning as
+    # `corporate-memory` and `session-facets` above).
+    "next-action-mining": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",

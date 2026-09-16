@@ -1411,6 +1411,11 @@ _EXEMPT: dict[str, str] = {
         "surface over their own data, and an agent has no business reading "
         "every user's spend."
     ),
+    "/api/admin/telemetry/next-actions": (
+        "admin-only telemetry read with a CLI surface (`agnes admin usage "
+        "next-actions`), same reasoning as chat-cost above: no MCP tool, an "
+        "agent has no business reading every user's chips."
+    ),
     "/api/admin/telemetry/llm-cost": (
         "admin-only cross-workload cost telemetry read (LLM observability "
         "design 2026-09-08), same shape as its sibling `/api/admin/"
@@ -2092,6 +2097,23 @@ _EXEMPT: dict[str, str] = {
         "/api/admin/telemetry/feedback with `agnes admin usage feedback`; no "
         "analyst CLI/MCP analogue — an agent rating its own answers is not a "
         "signal"
+    ),
+    # The accept signal of the next-actions ↔ corporate-memory loop (spec
+    # 2026-09-16 §1.2): a web-chat telemetry ping keyed on the live turn id.
+    "/api/chat/sessions/{chat_id}/next-actions/accept": (
+        "web-chat telemetry keyed on the live turn id the client learns from "
+        "the WS frames; the admin read side is GET /api/admin/telemetry/"
+        "next-actions with `agnes admin usage next-actions`; an agent "
+        "accepting its own suggestions is not a signal"
+    ),
+    # The memory follow-up chip under an answer (spec 2026-09-16 §2.4): a
+    # web-chat UI affordance keyed on the live turn id; the follow-ups it
+    # serves are authored through the memory item PATCH.
+    "/api/chat/sessions/{chat_id}/next-actions/memory": (
+        "web-chat UI affordance keyed on the live turn id: the memory "
+        "follow-up drawn under an answer; the same follow-ups are authored "
+        "through PATCH /api/memory/admin/{item_id} with `agnes admin memory "
+        "edit --follow-up`"
     ),
     # Chats page (/chats) archive lifecycle. Same class as pin/title: these
     # manage how the WEB inventory presents the caller's own conversations.

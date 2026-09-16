@@ -283,6 +283,20 @@ comment). The web chat renders thumbs on every completed assistant bubble
 read the queue with `agnes admin usage feedback` (never prints the comment
 text in its table — use `--json` for that).
 
+### Suggested actions
+
+Two server events on `usage_events` (`source='server'`): `chat.next_action.accept`
+when a reader sends a suggestion chip (props: `session_id`, `turn_id`, `text`,
+`source` model|memory, `item_id`, `edited`, `surface`) and
+`chat.next_action.offer` when the chat serves a follow-up from corporate
+memory (props: `session_id`, `turn_id`, `text`, `source: memory`, `item_id`).
+The reader's own words are never recorded — only whether the chip text was
+edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
+(`agnes admin usage next-actions`); the daily `next-action-mining` job turns
+the accepts into pending knowledge items. Both are Postgres-only (the signal
+keys on `turn_id`) and pruned by `retention.usage_events_days` like every
+usage event.
+
 ### Extraction provenance
 
 "Why did extraction pull the wrong facts" is answered by the `llm_calls`
