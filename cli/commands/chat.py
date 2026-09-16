@@ -1356,13 +1356,25 @@ def chat_transcript(
     already-complete array, so the loop takes that as the whole transcript
     rather than reading it as "empty, keep paging" and printing nothing
     (task-5-review Important 2).
+
+    `--json` emits `{"messages": [...]}` only — no title, no header — so it
+    never pages the session list to resolve one (task-13 brief parked item):
+    `_find_session_row`'s exhaustive lookup is real network work (up to
+    `_SESSION_LOOKUP_PAGE_SIZE`-row pages until a match or exhaustion) spent
+    purely on a field the JSON body doesn't carry.
     """
-    try:
-        session_row = _find_session_row(chat_id)
-    except (V2ClientError, AuthError) as exc:
-        _render_chat_error(exc, as_json=as_json)
-        return
-    title = (session_row or {}).get("title") or UNTITLED_CHAT_LABEL
+    title = UNTITLED_CHAT_LABEL
+    if not as_json:
+        try:
+            session_row = _find_session_row(chat_id)
+        except (V2ClientError, AuthError) as exc:
+            _render_chat_error(exc, as_json=as_json)
+            return
+        # `.strip()` matches the web's own fallback (`app/web/router.py`:
+        # `(s.title or "").strip() or "Untitled chat"`) — a whitespace-only
+        # title (blank rename, a stray space) renders as "Untitled chat" on
+        # both surfaces instead of an empty-looking `# ` heading here.
+        title = ((session_row or {}).get("title") or "").strip() or UNTITLED_CHAT_LABEL
 
     messages: list[dict] = []
     cursor: str | None = None

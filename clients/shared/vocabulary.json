@@ -525,6 +525,14 @@
         "js": true
       }
     },
+    "library.access_in_stack": {
+      "text": "Agents can query this",
+      "vars": [],
+      "web": {
+        "file": "app/web/templates/library.html",
+        "selector": ".lib-instack .lib-stackpill__rest"
+      }
+    },
     "library.empty": {
       "text": "Your library is empty",
       "vars": [],
@@ -1643,11 +1651,6 @@
         "name"
       ],
       "rationale": "The name and the 'agent' suffix are two separate DOM nodes: chat.js sets #chat-agent-intro-name.textContent = name at runtime, while 'agent' is a static span (.cld-agent-intro-kind) in chat.html. No single literal '{name} agent' string exists anywhere in the web source to be verbatim with; kept as the desktop's own composed heading."
-    },
-    "library.access_in_stack": {
-      "text": "Your agents use this",
-      "vars": [],
-      "rationale": "The catalog text does not match any currently-reachable rendered value. Every in-stack row sets a concrete stack_pill (app/library_model.py: 'Agents can use this' for skills/plugins/artifacts, 'Agents can query this' for data packages \u2014 both from app/web/vocabulary.py's HAS/CAN_QUERY), so the Jinja fallback `{{ c.stack_pill or 'Your agents use this' }}` (library.html:516/578) is dead code, and the JS fallback at library.html:3599 also says 'Agents can use this', not this text. Verified during Task 12 fix round 1 by seeding both an in-stack and an addable data package and reading the rendered pill text directly."
     }
   }
 }

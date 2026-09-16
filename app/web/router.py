@@ -10899,7 +10899,15 @@ async def profile_page(
         user=user,
         memberships=memberships,
         is_admin=is_user_admin(user["id"], conn),
-        elevation_paused=elevation_paused(),
+        # Subject-scoped, not the bare no-argument form (task-13 brief parked
+        # item, aligning with `app.auth_context.build_auth_context`'s own
+        # `elevation_paused(uid)` call): this page always renders the
+        # request's OWN caller (`user` here, never another admin being
+        # viewed), so the subject-scoped and request-scoped answers coincide
+        # today — but naming the subject explicitly is what keeps this
+        # correct if that ever stops being true, per `elevation_paused`'s own
+        # docstring ("the pause is a person pausing THEIR OWN god-mode").
+        elevation_paused=elevation_paused(user["id"]),
         user_record=user_record_safe,
         claims=_decoded_claims(raw_token),
         token_fingerprint=_token_fingerprint(raw_token),

@@ -806,6 +806,50 @@ class TestSessionsDelete:
         assert json.loads(result.stdout)["error"] == "not_found"
 
 
+class TestFindSessionRow:
+    """task-13 brief parked item (task 5): `_find_session_row` pages the
+    FULL `all=true` listing to exhaustion rather than stopping at one page
+    (task-5-review Important 3) — a row past page 1 must still be found."""
+
+    def test_exhaustive_paging_finds_a_row_past_page_one(self):
+        pages = [
+            {"sessions": [{"id": "c1"}], "next_cursor": "p2"},
+            {"sessions": [{"id": "c2", "title": "found me"}], "next_cursor": None},
+        ]
+        calls = []
+
+        def _fake(path, **params):
+            calls.append(params)
+            return pages.pop(0)
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            row = chat_mod._find_session_row("c2")
+        assert row == {"id": "c2", "title": "found me"}
+        assert calls[0] == {"all": True, "limit": chat_mod._SESSION_LOOKUP_PAGE_SIZE}
+        assert calls[1] == {"all": True, "limit": chat_mod._SESSION_LOOKUP_PAGE_SIZE, "cursor": "p2"}
+
+    def test_exhaustive_paging_returns_none_when_never_found(self):
+        pages = [
+            {"sessions": [{"id": "c1"}], "next_cursor": "p2"},
+            {"sessions": [{"id": "c3"}], "next_cursor": None},
+        ]
+        with patch("cli.commands.chat.api_get_json", side_effect=lambda path, **params: pages.pop(0)):
+            row = chat_mod._find_session_row("nope")
+        assert row is None
+
+    def test_bare_array_response_is_tolerated(self):
+        """An older server that predates paging answers the bare,
+        already-complete array — `_paged_rows` must take that as the whole
+        (single-page) listing rather than reading the missing `next_cursor`
+        as "keep paging forever"."""
+        with patch(
+            "cli.commands.chat.api_get_json",
+            return_value=[{"id": "c1"}, {"id": "c2", "title": "found me"}],
+        ):
+            row = chat_mod._find_session_row("c2")
+        assert row == {"id": "c2", "title": "found me"}
+
+
 class TestSessionsFiles:
     def test_bare_files_lists(self):
         body = {"files": [{"path": "outputs/report.csv", "size_bytes": 1234}], "truncated": False}
@@ -994,15 +1038,51 @@ class TestTranscript:
         assert f"# {chat_mod.UNTITLED_CHAT_LABEL}" in result.stdout
 
     def test_command_not_found_error(self):
+        """task-13 brief parked item: `--json` no longer calls
+        `/api/chat/sessions` at all (see `test_json_never_walks_session_list`
+        below), so this pins the 404 on the ONLY call `--json` still makes —
+        `GET .../messages` — rather than coincidentally getting it from a
+        session-list lookup that `--json` used to perform too."""
         from cli.v2_client import V2ClientError
 
         def _boom(path, **params):
+            assert path == "/api/chat/sessions/nope/messages", f"unexpected call to {path} under --json"
             raise V2ClientError(status_code=404, body={})
 
         with patch("cli.commands.chat.api_get_json", side_effect=_boom):
             result = runner.invoke(app, ["chat", "transcript", "nope", "--json"])
         assert result.exit_code == 1
         assert json.loads(result.stdout)["error"] == "not_found"
+
+    def test_json_never_walks_session_list(self):
+        """`--json` emits `{"messages": [...]}` only — no title, no header —
+        so it must never call `_find_session_row`'s exhaustive session-list
+        lookup (task-13 brief parked item)."""
+        calls = []
+
+        def _fake(path, **params):
+            calls.append(path)
+            return {"messages": [{"role": "user", "content": "hi", "created_at": "t"}], "next_cursor": None}
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1", "--json"])
+        assert result.exit_code == 0
+        assert calls == ["/api/chat/sessions/c1/messages"], "must not call /api/chat/sessions under --json"
+
+    def test_whitespace_only_title_falls_back_to_untitled(self):
+        """Matches the web's own fallback (`app/web/router.py`:
+        `(s.title or "").strip() or "Untitled chat"`) — a whitespace-only
+        title renders as "Untitled chat" on both surfaces."""
+
+        def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [{"id": "c1", "title": "   "}], "next_cursor": None}
+            return {"messages": [{"role": "user", "content": "hi", "created_at": "t"}], "next_cursor": None}
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1"])
+        assert result.exit_code == 0
+        assert f"# {chat_mod.UNTITLED_CHAT_LABEL}" in result.stdout
 
     def test_header_omitted_when_neither_title_nor_chat_id_given(self):
         """`render_transcript(messages)` alone stays message-body-only — the

@@ -534,7 +534,13 @@ def _dispatch_membership(
         raise _refuse(REASON_UNSUPPORTED_KIND)
 
 
-@router.post("/{kind}/{item_id:path}/membership")
+@router.post(
+    "/{kind}/{item_id:path}/membership",
+    responses={
+        200: {"description": "Row was already a member — returned unchanged (idempotent)"},
+        201: {"description": "Row added to the caller's default agent's stack"},
+    },
+)
 async def add_library_membership(
     kind: str,
     item_id: str,

@@ -8,8 +8,11 @@ subset rather than a guess.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 #: Credential kinds, spelled exactly as they appear on the wire
 #: (`generated_for.credential` in GET /api/library, `credential` in GET /api/me).
@@ -148,7 +151,13 @@ def build_auth_context(user: Principal, *, request: Any = None, conn: Any = None
 
         try:
             is_admin = bool(is_user_admin(uid, conn)) if uid else False
-        except Exception:  # noqa: BLE001 - a flag must never 500 the caller's page
+        except Exception:
+            # Silently downgrading a resolution FAILURE to "not admin" is
+            # indistinguishable from a genuine non-admin caller without this
+            # line (task-13 brief parked item, Task 1 Minor 13) — an admin
+            # who mysteriously loses elevated UI/API access should show up
+            # here rather than only in a support ticket.
+            logger.warning("is_user_admin(%s) failed; treating as non-admin", uid, exc_info=True)
             is_admin = False
         try:
             from app.auth.elevation import elevation_paused

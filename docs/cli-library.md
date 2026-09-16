@@ -1,0 +1,216 @@
+# `agnes library` — the unified Library from the CLI
+
+`agnes library` is a façade: it reads and writes the SAME server model the
+web `/library` page renders, over `GET/POST/DELETE /api/library*`
+(`app.library_model.build_library_model`). It is not a replacement for the
+specialist commands — `agnes stack`, `agnes marketplace`, `agnes my-stack`
+and `agnes catalog` are unchanged and remain the deeper, kind-specific tools.
+Reach for `agnes library` when you want one list across everything (governed
+data, documents, memory, recipes, hosted apps, skills, plugins, agent
+templates) or when an agent (via the `library_list`/`library_show`/
+`library_add`/`library_remove` MCP tools) needs to answer "what can I draw
+on" without knowing which of four registries a row lives in.
+
+## `agnes library list`
+
+```
+agnes library list [--query TEXT] [--tab knowledge|capabilities]
+                    [--section KEY] [--filter kind=<k>|not_added|yours|shared]
+                    [--sort KEY] [--in-stack] [--limit N] [--cursor TOKEN]
+                    [--json]
+```
+
+Lists your Library — Knowledge and Capabilities, exactly as the web groups
+them, paged with an opaque `--cursor` token (from a previous page's
+`next_cursor`; the human output prints the next command to run).
+
+- `--query` searches server-side over names/descriptions of the caller's own
+  rows.
+- `--tab` narrows to `knowledge` or `capabilities`; omit for both.
+- `--section` narrows to one section key (e.g. `data_package`, `plugin`,
+  `recipe`).
+- `--filter` is repeatable: `kind=<k>` (one row kind), `not_added` (rows your
+  agents don't use yet), `yours` (rows you own), `shared` (rows shared with
+  you) — the same four the web's filter menu offers.
+- `--sort` takes the same sort keys the web's Library table header offers.
+- `--in-stack` restricts to rows already in what your agents use.
+- `--limit` caps rows per page; omitted, the server picks its own default —
+  the CLI never hardcodes that number so a server-side change reaches every
+  caller automatically.
+- `--json` prints the server body verbatim: `{generated_for, definitions,
+  counts, tabs, next_cursor, load_errors}`.
+
+A response with a non-empty `load_errors` (one or more backing sections
+failed to enumerate) prints a `Warning: ... could not be loaded` line per
+entry before the table — the rest of the listing is still genuinely usable,
+just possibly short.
+
+## `agnes library show <kind> <item_id>`
+
+```
+agnes library show <kind> <item_id> [--json]
+```
+
+`kind` is one of `data_package | memory_domain | files | data_app | recipe |
+skill | plugin | agent_template` — the row's own `kind` field from
+`agnes library list`. `item_id` is the row's `id`; a plugin's id is
+`<marketplace_id>/<plugin_name>` (a literal `/`), every other kind's id has
+none.
+
+Prints the row's name, description, owner, sharing and access state, plus
+its kind-specific detail fields (a plugin's version and inner skills/agents,
+a data package's tables and sync state, a hosted app's URL, and so on).
+`--json` prints `{row, detail, access}` verbatim — `access.actions` is what
+tells you whether `library add`/`library remove` would work on this row, and
+why not when they wouldn't.
+
+An unknown `kind`, an unknown `item_id`, and an id you cannot see all answer
+the same `not_found` — Library existence is never leaked through a
+different error for a hidden row.
+
+## `agnes library add` / `agnes library remove`
+
+```
+agnes library add    <kind> <item_id> [--json]
+agnes library remove <kind> <item_id> [--json]
+```
+
+Add or remove a row from what your agents can use. Both dispatch to the SAME
+underlying service the specialist page already uses for that kind (data
+packages/memory domains via `agnes stack`'s subscribe/unsubscribe, skills/
+agent templates/plugins via the store or curated marketplace install) —
+never a second, independent decision. Both are idempotent: adding an
+already-member row, or removing an already-non-member row, succeeds and
+returns the row unchanged. Both print the row's freshly re-read,
+authoritative state, never an optimistic guess.
+
+An action the row's own `access.actions` does not offer answers a typed
+refusal instead of doing nothing silently. The `reason` (also in the
+`--json` body) is one of:
+
+| Reason | Meaning |
+|---|---|
+| `already_member` | (not a refusal — `add` on a row you already use returns it unchanged) |
+| `not_member` | (not a refusal — `remove` on a row not in your stack returns it unchanged) |
+| `admin_only` | Only an admin can add or remove this row. |
+| `required_by_admin` | An admin grant makes this row required; it cannot be dropped by you. |
+| `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `recipe` — recipes are never stack-subscribable). |
+| `interactive_session_required` | The calling credential (e.g. certain PAT surfaces) cannot perform this mutation; sign in interactively or use a credential that can. |
+
+## `agnes library upload <path>`
+
+```
+agnes library upload <path> [--as NAME] [--json]
+```
+
+The CLI leg of the web's Library "+ Add → Upload a file" modal — distinct
+from the chat composer's "Attach a file" (`agnes chat upload`), which puts a
+file into one conversation's workspace instead of your own searchable
+Library. Uploads `path` as your own artifact (visible in Library →
+Artifacts to your agents). No new endpoint: composes `POST /api/collections`
++ `POST /api/collections/{id}/files` (the same calls `agnes collections
+create`/`upload` already exercise) and reads the resulting row back through
+`agnes library show`, so `--json` prints the exact `{row, detail, access}`
+envelope that command does.
+
+The Library row's name defaults to the file's own name with its last
+extension stripped (`notes.md` → `notes`), matching the web modal's default;
+`--as` overrides the name without changing what's actually uploaded. A file
+the server rejects (wrong type, over the size cap) still leaves the
+collection in place — same as the web — and the command prints the
+rejection reason; any OTHER failure of the second call cleans up the
+just-created collection best-effort before reporting the error.
+
+## Conversation management — `agnes chat ...`
+
+`agnes chat sessions` and its subcommands manage your conversations from the
+terminal — the CLI leg of the web's chat history rail (spec §5.3).
+
+```
+agnes chat sessions [--archived] [--all] [--limit N] [--cursor TOKEN] [--json]
+agnes chat sessions pin        <chat_id> [--json]
+agnes chat sessions unpin      <chat_id> [--json]
+agnes chat sessions rename     <chat_id> <title> [--json]
+agnes chat sessions archive    <chat_id> [--json]
+agnes chat sessions unarchive  <chat_id> [--json]
+agnes chat sessions delete     <chat_id> [--permanent] [--yes] [--json]
+agnes chat sessions files            <chat_id> [--json]
+agnes chat sessions files download   <chat_id> <file_id> [--to PATH] [--force] [--json]
+agnes chat transcript          <chat_id> [--json]
+agnes chat suggestions         [--json]
+```
+
+- Bare `agnes chat sessions` lists your conversations, pinned first then by
+  last message. `--json` with none of `--archived`/`--all`/`--limit`/
+  `--cursor` keeps the historical bare-array response shape for backward
+  compatibility; passing any of them opts into the paged envelope
+  `{"sessions": [...], "next_cursor": ...}`. Every row carries `pinned` and
+  `archived`.
+- `pin`/`unpin`/`rename`/`archive`/`unarchive` act on one conversation.
+  `archive` is reversible (`unarchive` undoes it); nothing is deleted.
+- `delete` without `--permanent` is the web's soft delete (archives the
+  conversation, reversible with `unarchive`). `--permanent` is the web's
+  "Delete permanently" — only for an ALREADY-archived conversation,
+  irreversible, and asks for confirmation outside `--json` (skip with
+  `--yes`).
+- `files` lists the conversation's workspace files (uploaded and
+  generated); `files download` streams one straight to disk (never through
+  an in-memory buffer), defaulting the local filename to the file's own
+  basename.
+- `agnes chat transcript` prints the whole thread — never capped at one
+  page — in the same markdown layout the web's "Copy transcript" button
+  produces (header, per-message headings, tool-call `<details>` blocks).
+  `--json` emits `{"messages": [...]}` only, with no title lookup.
+- `agnes chat suggestions` prints the chat empty state's "Suggested for
+  you" starter prompts, scoped to your own reach — the same list
+  `GET /api/chat/suggestions` and the `chat_suggestions` MCP tool serve.
+
+## Account commands — `agnes whoami` / `agnes auth ...`
+
+```
+agnes whoami [--json]
+agnes auth status [--json]
+agnes auth login
+agnes auth logout [--json]
+```
+
+- `agnes whoami` is a top-level alias of `agnes auth whoami` (same command,
+  two names, like `self-upgrade`/`self-update`). It composes your identity
+  (account id, name, email, admin/elevation state, credential kind), this
+  instance's feature flags, brand and `web_url`, and your onboarding
+  journey progress — the same read `GET /api/me` and the `whoami` MCP
+  foundation tool answer. `--json`'s body carries `"source": "server"` on
+  the normal path, or `"source": "cached_token"` when it falls back to the
+  locally-stored token because the server could not be reached (never when
+  a reachable server rejects the credential — that is the typed
+  `not_signed_in` / `credential_expired` error instead).
+- `agnes auth status` is a narrower, never-failing read of whether this
+  machine is signed in, as which account, until when — exit code 0 either
+  way, including "signed out". Reach for `whoami` when you need the fuller
+  identity payload or want a non-zero exit on a rejected credential.
+- `agnes auth login` / `agnes auth logout` sign in/out interactively.
+  `logout --json` reports `{"signed_out": true, "server_token_revoked":
+  <bool>}` — the local token is always cleared first, so an interrupted or
+  offline revoke never leaves the machine still signed in locally.
+
+Every command above shares one typed credential-error vocabulary
+(`cli/auth_errors.py`): `not_signed_in`, `credential_expired` (re-sign in and
+retry), and `credential_rejected` (a structural refusal — e.g. an agent PAT
+used against a surface it cannot reach — whose message is shown verbatim
+rather than a generic "expired" claim that re-signing in cannot fix).
+
+## Related commands
+
+- `agnes stack browse|subscribe|unsubscribe` — the specialist view for data
+  packages and memory domains, with per-resource sync/download detail
+  `agnes library` doesn't surface.
+- `agnes marketplace ...` — curated marketplace plugin discovery, install
+  and per-plugin detail.
+- `agnes my-stack` — your own stack subscriptions view.
+- `agnes catalog` — the data/metrics catalog (tables, metrics, glossary) —
+  separate from the Library's `definitions` summary, which only counts and
+  links to it.
+
+Each specialist command's own `--help` links back to `agnes library` for the
+unified view, and `agnes library --help` links back to each of these for the
+deeper, kind-specific tools.

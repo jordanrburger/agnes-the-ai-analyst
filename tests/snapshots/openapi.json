@@ -50858,7 +50858,10 @@
                 "schema": {}
               }
             },
-            "description": "Successful Response"
+            "description": "Row was already a member \u2014 returned unchanged (idempotent)"
+          },
+          "201": {
+            "description": "Row added to the caller's default agent's stack"
           },
           "401": {
             "description": "Not authenticated"

@@ -555,6 +555,15 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # task 7). Triple-surface with GET /api/me + `agnes whoami` (top-level
     # alias of `agnes auth whoami`).
     "whoami",
+    # Unified Library — read/write parity with `agnes library list|show|
+    # add|remove` and GET/POST/DELETE /api/library* (spec §5.1-§5.2,
+    # desktop/web IA parity task 13). `stack_browse`/`marketplace_search`
+    # remain the per-service discovery halves this joins on all three
+    # surfaces.
+    "library_list",
+    "library_show",
+    "library_add",
+    "library_remove",
     "stack_browse",
     "stack_subscribe",
     "stack_unsubscribe",
@@ -2497,6 +2506,100 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 timeout=30,
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def library_list(tab: str = "", query: str = "", limit: int = 50) -> dict:
+        """Everything you can draw on, grouped as the Library groups it.
+
+        The unified view across governed data, documents, memory, recipes,
+        apps, skills, plugins and agent templates — ``stack_browse`` and
+        ``marketplace_search``/``store`` listings are the per-service halves
+        of this one list.
+
+        Args:
+            tab:   ``knowledge`` or ``capabilities``; empty for both.
+            query: Substring to match against names and descriptions.
+            limit: Rows per page.
+
+        Returns the ``GET /api/library`` body: tabs -> sections -> rows,
+        each row carrying ``access.actions`` telling you whether
+        ``library_add``/``library_remove`` would work on it, and a
+        ``next_cursor`` for paging.
+        """
+        params: dict = {"limit": limit}
+        if tab:
+            params["tab"] = tab
+        if query:
+            params["query"] = query
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/library", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def library_show(kind: str, item_id: str) -> dict:
+        """One Library row's detail model plus its access block.
+
+        The detail fields depend on the row's ``kind`` (a plugin's version
+        and inner skills/agents, a data package's tables and sync state, a
+        hosted app's state and URL, and so on) — use ``library_list`` first
+        to find the ``kind``/``item_id`` pair.
+
+        Args:
+            kind:    The row's ``kind`` from ``library_list`` (e.g.
+                     ``data_package``, ``plugin``, ``skill``, ``recipe``).
+            item_id: The row's ``id`` from ``library_list``.
+
+        Returns ``{"row", "detail", "access"}`` — the same body
+        ``GET /api/library/{kind}/{item_id}`` and `agnes library show`
+        render.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/library/{kind}/{item_id}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def library_add(kind: str, item_id: str) -> dict:
+        """Add a Library row to what your agents can use.
+
+        Dispatches to the same underlying service each specialist page
+        already uses (data packages/memory domains via ``stack_subscribe``,
+        skills/agent templates/plugins via the store/marketplace). Use
+        ``library_show`` first to confirm ``access.actions.add.available``
+        — an action a row does not offer answers a typed refusal naming why.
+
+        Args:
+            kind:    The row's ``kind`` from ``library_list``.
+            item_id: The row's ``id`` from ``library_list``.
+
+        Returns ``{"row": {...}}`` — the row's authoritative state after
+        the change (or already-unchanged, if it was already a member).
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(f"{base_url}/api/library/{kind}/{item_id}/membership", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def library_remove(kind: str, item_id: str) -> dict:
+        """Remove a Library row from what your agents can use.
+
+        The mirror of ``library_add`` — dispatches to the same underlying
+        service each specialist page already uses. Idempotent: removing a
+        row that is already not a member returns it unchanged.
+
+        Args:
+            kind:    The row's ``kind`` from ``library_list``.
+            item_id: The row's ``id`` from ``library_list``.
+
+        Returns ``{"row": {...}}`` — the row's authoritative state after
+        the change.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(f"{base_url}/api/library/{kind}/{item_id}/membership", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 

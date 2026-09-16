@@ -4251,6 +4251,60 @@ metered server-side.
   REST-only (no CLI/MCP analogue — pull-consumed, mirrors the artifact
   download and `/api/memory/bundle` channels).
 
+### `/api/library` — Unified Library (spec §5.1–§5.2)
+
+The same rows the web `/library` page renders for the caller — one read/write
+surface across governed data, documents, memory, recipes, hosted apps,
+skills, plugins and agent templates. `app.library_model.build_library_model`
+is the single derivation both the page and this API call; `agnes library
+list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
+`library_add`/`library_remove` are its MCP tool siblings.
+
+- `GET /api/library` — the caller's Library. Query params: `tab`
+  (`knowledge` | `capabilities`, omit for both), `section` (a section key,
+  e.g. `data_package`), `query` (alias `q`; server-side search over the
+  caller's rows), `filter` (repeatable), `sort`, `in_stack` (bool), `limit`
+  (default 50, capped — over-ceiling answers `400 invalid_query`), `cursor`
+  (opaque paging token from `next_cursor`; unrecognized answers `400
+  invalid_cursor`). Response: `{generated_for: {account_id, instance_id,
+  credential}, definitions: {semantic_models, metrics, glossary_terms,
+  browse_path}, counts, tabs: [{key, label, sections: [{key, label, lede,
+  total, rows: [<row>]}]}], next_cursor, load_errors: [{section, error}]}`.
+  Each row carries exactly the ten spec fields (`kind`, `id`, `name`,
+  `description`, `owner`, `sharing`, `access`, and the rest) — never the
+  page-only template vocabulary (search blobs, stack endpoints, facet keys)
+  `library.html` also carries internally. `load_errors` is additive: a
+  non-empty list means one or more sections failed to enumerate and the
+  response is genuinely partial, not wrong.
+- `GET /api/library/{kind}/{item_id}` — one row's detail model plus its
+  access block: `{row: <row>, detail: <kind-specific fields>, access:
+  <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use
+  cases/inner skills-agents-commands-MCP-servers, a data package's tables
+  with per-table `sync_state`/`last_synced_at` and sync state, a hosted
+  app's state and URL, and so on — spec §3.3) via each kind's own existing
+  detail builder, never a second projection of the same row. `item_id` uses
+  a path converter because a plugin id is `<marketplace_id>/<plugin_name>`
+  (a literal `/`); every other kind's id has none. An unknown kind, an
+  unknown id, and an id this caller cannot see all answer the same `404
+  not_found` — existence must not leak (spec §5.2).
+- `POST /api/library/{kind}/{item_id}/membership` — add the row to what the
+  caller's agents can use, dispatched to the SAME underlying service each
+  specialist page already calls (data packages/memory domains via
+  `/api/stack/subscribe`, skills/agent templates/plugins via the store or
+  curated marketplace install). `201` when this call actually changed
+  membership; `200` with the row unchanged when it was already a member
+  (idempotent). An action the row's own `access.actions.add` does not offer
+  answers `403 unsupported_action` (reason `interactive_session_required`,
+  for a credential that structurally cannot act) or `409 unsupported_action`
+  (a business-rule refusal — `admin_only`, `required_by_admin`,
+  `unsupported_kind` — on an otherwise-usable credential). Response:
+  `{row: <row>}` — always the freshly re-read, authoritative row, never the
+  request's own optimistic guess.
+- `DELETE /api/library/{kind}/{item_id}/membership` — the mirror of the
+  `POST` above. Always `200`: a row already not a member is returned
+  unchanged (idempotent), same as one this call actually removed. Same
+  refusal shape as `POST` when `access.actions.remove` does not offer it.
+
 ### `/api/marketplace` and `/api/marketplaces` — Marketplace
 
 - /api/marketplace/categories

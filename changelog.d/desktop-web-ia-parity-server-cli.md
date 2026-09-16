@@ -1,0 +1,77 @@
+### Added
+- **`agnes library` — one view of everything your agents can draw on.** `list`,
+  `show`, `add`, `remove` and `upload` over the new `GET /api/library`, which
+  serves the same rows the web Library page renders for the same caller, with
+  a structured access model (`member`, `requirement`, `actions` with reasons)
+  and server-provided labels. `POST`/`DELETE /api/library/{kind}/{item_id}/
+  membership` dispatch to the same underlying service each specialist page
+  already uses (data packages/memory domains via `/api/stack/subscribe`,
+  skills/agent templates/plugins via the store or curated marketplace
+  install), returning the row's freshly re-read, authoritative state — never
+  an optimistic guess. The specialist commands (`agnes stack`, `agnes
+  marketplace`, `agnes my-stack`, `agnes catalog`) are unchanged and
+  cross-link the new façade. `library_list`/`library_show`/`library_add`/
+  `library_remove` are its MCP foundation-tool siblings. `agnes library
+  upload <path>` composes the same two calls the web's "+ Add -> Upload a
+  file" modal posts to (`POST /api/collections` + `POST /api/collections/{id}
+  /files`), distinct from the chat composer's per-conversation file attach.
+  Reference: `docs/cli-library.md`.
+- **Conversation management from the CLI.** `agnes chat sessions` lists your
+  conversations (pinned first, then by last message; rows now also carry
+  `pinned`, `archived` and `agent_label`), with `--archived`/`--all` filters
+  and `--limit`/`--cursor` paging; `pin`/`unpin`/`rename`/`archive`/
+  `unarchive`/`delete [--permanent]` act on one, `files [download]` reaches
+  the Files drawer, and `agnes chat transcript <id>` prints the whole thread
+  (never capped) in the web's Copy transcript markdown layout. `agnes chat
+  suggestions` and the `chat_suggestions` MCP tool serve the chat empty
+  state's "Suggested for you" starters from the new
+  `app.chat.suggestions.build_suggestions`, the same selection the web page
+  now fetches instead of computing client-side.
+- **`GET /api/me`, `agnes whoami [--json]`, and the `whoami` MCP tool.** One
+  call to learn who you are signed in as and what this instance offers you:
+  account id, display name, email, admin/elevation state, credential kind
+  (`session` | `user_pat` | `stack_pat` | `agent_pat`), the rail's own
+  feature flags, the instance's brand and externally reachable `web_url`,
+  linked external identity, and onboarding journey progress. `agnes whoami`
+  is now a top-level alias of `agnes auth whoami` (same command, two names,
+  like `self-upgrade`/`self-update`); `agnes status --json` gains `api_url`,
+  `account_id` and `instance_id`.
+- **`agnes auth status [--json]`** — a narrow, never-failing read of this
+  machine's sign-in state (signed in, as which account/credential, until
+  when), exit code 0 either way — distinct from `whoami`'s fuller identity
+  payload and non-zero exit on a rejected credential. `agnes auth logout`
+  gains `--json`, reporting `{"signed_out": true, "server_token_revoked":
+  <bool>}` (local-first: the token file is cleared before the network call).
+- **Shared typed credential errors.** `cli/auth_errors.py` gives every CLI
+  command (not only `auth`/`library`/`chat`) one vocabulary for a rejected or
+  missing credential: `not_signed_in`, `credential_expired` (needs renewing),
+  and `credential_rejected` (a structural refusal, server message shown
+  verbatim). Raised directly by `cli/v2_client.py` for every 401.
+- **`GET /api/knowledge/search` and `agnes search` results gain an additive
+  `open` field** — each hit now says whether a client should open it
+  natively (`{"native": {"destination": "library", "key": "<kind>:<id>"}}`,
+  for a hit whose type is a Library kind) or in the browser (`{"path": "<web
+  path>"}`), mirroring the rail combobox's own routing.
+- **`GET`/`POST`/`PUT /api/v1/agents*` rows gain an additive `card` field**
+  (`app.agents_model.build_agent_card`) — the same status/role/counts/
+  ownership/management projection the `/agents` web page's cards now render
+  from, so the page, the API, and `agnes agent list --json` can never
+  disagree about whether an agent is ready, whose it is, or why a PAT caller
+  cannot edit or delete it from here.
+
+### Changed
+- **"Suggested for you" is computed on the server.** `GET /api/chat/
+  suggestions` serves the list the chat empty state renders; the page keeps
+  only the rendering. The selection is unchanged — a capture-and-compare test
+  pins the Python output to the JavaScript it replaces.
+- **Agents cards come from one projection** (see above).
+- **Search results say how to open them** — `open.native` for a Library row,
+  `open.path` for a web page.
+
+### Internal
+- The Library page model moved to `app/library_model.py::build_library_model`,
+  which takes an explicit `AuthContext` (credential kind, principal, feature
+  flags); the page route and the API are both callers, and a parity test
+  asserts they show the same rows for the same user.
+- `clients/shared/vocabulary.json` holds the chrome strings the web and the
+  desktop share, checked against the rendered pages.

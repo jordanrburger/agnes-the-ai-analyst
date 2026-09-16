@@ -97,3 +97,20 @@ def test_agent_principal_prefers_the_caller_driving_the_turn():
 def test_features_carry_the_rail_gates():
     ctx = build_auth_context({"id": "u1", "email": "a@example.com"})
     assert set(ctx.features) == {"can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps"}
+
+
+def test_is_user_admin_failure_logs_a_warning(caplog, monkeypatch):
+    """task-13 brief parked item (Task 1 Minor 13): a swallowed
+    `is_user_admin` failure must be OBSERVABLE, not silently downgraded to
+    "not admin" with no trace — an admin who mysteriously loses elevated
+    access should show up in logs, not only in a support ticket."""
+    import logging
+
+    def _boom(uid, conn):
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr("app.auth.access.is_user_admin", _boom)
+    with caplog.at_level(logging.WARNING, logger="app.auth_context"):
+        ctx = build_auth_context({"id": "u1", "email": "a@example.com"})
+    assert ctx.is_admin is False
+    assert any("is_user_admin" in r.message and "u1" in r.message for r in caplog.records)

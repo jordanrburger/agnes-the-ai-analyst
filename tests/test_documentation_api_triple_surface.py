@@ -334,6 +334,13 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
+    # The unified Library (desktop/web IA parity, spec §5.1-§5.2). The three
+    # read/write paths join their `stack_browse` / `marketplace_*` siblings on
+    # all three surfaces: an agent asking "what can I draw on" should not have
+    # to know which of four registries a row came from.
+    "/api/library": ("library list", "library_list"),
+    "/api/library/{kind}/{item_id}": ("library show", "library_show"),
+    "/api/library/{kind}/{item_id}/membership": ("library add", "library_add"),
 }
 
 
@@ -444,47 +451,24 @@ def test_mcp_tools_registered():
         )
 
 
-def _assert_library_not_stuck_in_exempt(mcp_tool_names: set[str]) -> None:
-    """Forcing function for task-2-review.md Finding 1: `/api/library`'s
-    `_EXEMPT` entry names Task 13 (the `library_list` MCP tool) as the
-    reason it isn't in `_COHORT` yet — but nothing mechanical enforced that
-    the entry actually moves once that debt is paid. This is that
-    mechanism: once `library_list` exists as a registered MCP tool,
-    `/api/library` must no longer be `_EXEMPT` (it belongs in `_COHORT`,
-    paired with `("library list", "library_list")`, alongside its
-    `library_show`/`library_add`/`library_remove` siblings)."""
-    if "library_list" in mcp_tool_names and "/api/library" in _EXEMPT:
-        raise AssertionError(
-            "library_list MCP tool now exists — move '/api/library' from _EXEMPT "
-            "to _COHORT in this file (cli_cmd='library list', mcp_tool='library_list')"
-        )
+def test_library_not_exempt_now_that_its_mcp_tools_exist():
+    """task-2-review.md Finding 1's debt is paid: `library_list`/
+    `library_show`/`library_add`/`library_remove` are now registered MCP
+    tools (Task 13) and the three `/api/library*` paths moved to `_COHORT`
+    above. This asserts the migration actually landed — no leftover
+    `_EXEMPT` entry for a path now covered by `_COHORT`."""
+    for path in ("/api/library", "/api/library/{kind}/{item_id}", "/api/library/{kind}/{item_id}/membership"):
+        assert path in _COHORT, f"{path} should be in _COHORT now that its MCP tool is registered"
+        assert path not in _EXEMPT, f"{path} is in both _COHORT and _EXEMPT — remove the stale _EXEMPT entry"
 
-
-def test_library_cohort_migration_is_enforced_once_mcp_tool_lands():
-    """Real guard, run against the LIVE registered MCP tools. Currently a
-    no-op (no `library_list` tool exists yet) — starts failing the moment
-    Task 13 registers one, unless that same change also moves the
-    `_EXEMPT` entry to `_COHORT`."""
     import asyncio
 
     from app.api.mcp_http import mcp
 
     tools = asyncio.run(mcp.list_tools())
-    _assert_library_not_stuck_in_exempt({t.name for t in tools})
-
-
-def test_library_cohort_migration_forcing_function_actually_fires():
-    """Proves the guard above is not vacuous, without waiting for Task 13:
-    simulates the exact future condition (the tool registered, the entry
-    still exempt — true right now, since `/api/library` IS in `_EXEMPT`
-    today) and asserts it raises. This is what makes
-    `test_library_cohort_migration_is_enforced_once_mcp_tool_lands` a real
-    forcing function rather than a guard that happens to never fire."""
-    import pytest
-
-    assert "/api/library" in _EXEMPT, "test assumes /api/library is still exempt; update this test if that changed"
-    with pytest.raises(AssertionError, match="library_list MCP tool now exists"):
-        _assert_library_not_stuck_in_exempt({"library_list"})
+    names = {t.name for t in tools}
+    for tool_name in ("library_list", "library_show", "library_add", "library_remove"):
+        assert tool_name in names, f"MCP tool '{tool_name}' missing — register via `@mcp.tool()`"
 
 
 _BASELINE_PATH = Path(__file__).resolve().parent / "api_triple_surface_grandfathered.txt"
@@ -1124,30 +1108,6 @@ _EXEMPT: dict[str, str] = {
         "/effective-access is grandfathered REST-only for the same reason. "
         "If an `agnes admin simulate <user>` CLI ever lands, this should "
         "join its cohort rather than stay exempt"
-    ),
-    "/api/library": (
-        "the unified Library read surface (spec 2026-09-15 desktop-web IA "
-        "parity §5.1, Task 2 of the server/CLI plan). `agnes library list` "
-        "already covers the CLI leg; the matching MCP tool lands in Task 13 "
-        "of the same plan, alongside its library_add/library_remove "
-        "siblings — this entry moves to _COHORT once that tool is registered"
-    ),
-    "/api/library/{kind}/{item_id}": (
-        "the Library row-detail surface (spec §5.1 `show`, Task 3 of the "
-        "server/CLI plan) — same debt as its `/api/library` sibling above. "
-        "`agnes library show <kind> <id>` already covers the CLI leg; the "
-        "matching MCP tool (a `library_show` alongside library_list/"
-        "library_add/library_remove) lands in Task 13 of the same plan — "
-        "this entry moves to _COHORT once that tool is registered"
-    ),
-    "/api/library/{kind}/{item_id}/membership": (
-        "the Library membership add/remove surface (spec §5.2, Task 4 of "
-        "the server/CLI plan) — same debt as its `/api/library` and "
-        "`/api/library/{kind}/{item_id}` siblings above. `agnes library "
-        "add|remove <kind> <id>` already cover the CLI leg; the matching "
-        "MCP tools (library_add/library_remove, alongside library_list/"
-        "library_show) land in Task 13 of the same plan — this entry moves "
-        "to _COHORT once those tools are registered"
     ),
     "/api/admin/users/{user_id}/revoke-sessions": (
         "server-side session termination without deactivation (issue #1676 "
