@@ -90,6 +90,8 @@ def _seed_summary(
     mcp_calls=0,
     subagent_dispatches=0,
     user_messages=0,
+    active_seconds=10,
+    wall_seconds=20,
 ):
     repo.upsert_summary(
         {
@@ -99,8 +101,8 @@ def _seed_summary(
             "user_id": user_id,
             "started_at": started_at,
             "ended_at": started_at,
-            "active_seconds": 10,
-            "wall_seconds": 20,
+            "active_seconds": active_seconds,
+            "wall_seconds": wall_seconds,
             "user_messages": user_messages,
             "tool_calls": tool_calls,
             "tool_errors": tool_errors,
@@ -1835,6 +1837,14 @@ def test_tokens_by_model_for_users_groups_both_backends_the_same(usage_repo):
     _seed_summary(repo, session_file="bm/syn.jsonl", username="a", user_id="u-a",
                   started_at=now, primary_model="<synthetic>", input_tokens=777, output_tokens=0)
 
+    # …and the EMPTY placeholder, which is the half of the predicate the
+    # inclusion case above cannot prove: synthetic AND no tool calls AND no
+    # active time. Without this the test would pass on a backend that had
+    # dropped the predicate altogether (Devin Review on #2520).
+    _seed_summary(repo, session_file="bm/syn-empty.jsonl", username="a", user_id="u-a",
+                  started_at=now, primary_model="<synthetic>", input_tokens=424242,
+                  output_tokens=0, active_seconds=0, wall_seconds=0)
+
     rows = repo.tokens_by_model_for_users(now - timedelta(days=30), ["u-a", "u-b"])
     got = {(r["user_id"], r["model"]): (r["input"], r["output"]) for r in rows}
 
@@ -1847,6 +1857,10 @@ def test_tokens_by_model_for_users_groups_both_backends_the_same(usage_repo):
         "REAL_SESSION_PREDICATE — both backends must price it the same way"
     )
     assert 999 not in [i for i, _o in got.values()], "a session outside the window must not be counted"
+    assert 424242 not in [i for i, _o in got.values()], (
+        "an EMPTY synthetic placeholder is not usage — REAL_SESSION_PREDICATE "
+        "must drop it on both backends"
+    )
 
 
 def test_tokens_by_model_for_users_is_empty_for_no_ids(usage_repo):
