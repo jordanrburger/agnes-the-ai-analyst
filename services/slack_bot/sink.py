@@ -71,7 +71,7 @@ class SlackSinkBridge:
         # (`_handle_mention`). `_post_confirmation_required`'s "reply
         # `continue`" instruction is only actionable when this bridge is
         # backing a DM session — a channel-thread session needs the
-        # mention-based instruction instead (Devin Review on #2460).
+        # mention-based instruction instead (review on #2460).
         # Defaults True (a DM) rather than raising on a missing kwarg:
         # every pre-#2460 caller of this constructor is in fact a DM path,
         # so the default preserves their behavior unchanged.
@@ -281,7 +281,7 @@ class SlackSinkBridge:
         showing it (`attended`), the same posture as the approval/question
         nudges above.
 
-        The plain-text instruction only works for a DM (Devin Review on
+        The plain-text instruction only works for a DM (review on
         #2460): `services.slack_bot.events.dispatch_event` only forwards a
         bare "message" event to a session-resuming handler when
         `channel_type == "im"` — a public channel thread's session only

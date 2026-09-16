@@ -4307,7 +4307,7 @@ async def _pump_one_confirmation_required(mgr: ChatManager, live):
 
 def test_a_dead_web_sink_does_not_suppress_the_confirmation_required_nudge(manager: ChatManager):
     """Same dead-sink gap as approval/question cards (Devin Review on #1157),
-    now confirmed for the tool-call-budget stall (Devin Review on #2460): a
+    now confirmed for the tool-call-budget stall (review on #2460): a
     browser that dropped without a clean close is still in `live.sinks` at
     stamp time, so the frame went out marked attended, the Slack bridge
     stayed quiet, and the very same broadcast then pruned the dead sink."""
@@ -4350,7 +4350,7 @@ def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(m
     """The post-broadcast correction only covers the pump iteration that
     raised the frame. A browser that leaves LATER — while the turn is still
     parked at its tool-call budget — would otherwise leave nobody holding it
-    and nobody told (Devin Review on #2460, same wider-window gap as
+    and nobody told (review on #2460, same wider-window gap as
     #1157's approval/question fix)."""
 
     class RecordingSlack:
@@ -4393,7 +4393,7 @@ def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(m
 def test_a_late_attaching_sink_is_told_about_a_pending_confirmation_required(manager: ChatManager):
     """A Slack bridge (or a fresh browser tab) attaching WHILE the turn is
     parked at its budget must learn that on attach, not stay silent until
-    some later unrelated frame happens to reveal it (Devin Review on #2460,
+    some later unrelated frame happens to reveal it (review on #2460,
     same posture as the approval/question card replay from #1157)."""
 
     async def _run():
@@ -4419,7 +4419,7 @@ def test_a_resuming_user_message_clears_the_pending_confirmation(manager: ChatMa
     decision frame to resolve it — the runner just un-parks on the user's
     NEXT message, whatever it says. `pending_confirmation` must follow that
     same rule rather than linger and cause a stale renotify later
-    (Devin Review on #2460)."""
+    (review on #2460)."""
 
     async def _run():
         s = await manager.create_session(
@@ -4442,7 +4442,7 @@ def test_a_fast_continuation_during_a_slow_broadcast_does_not_resurrect_the_stal
     on a DIFFERENT task, WHILE the broadcast is still stuck on the slow sink,
     can clear it right away. This test proves the other half: once the slow
     sink finally returns, the pump's post-broadcast bookkeeping must not
-    write the now-stale frame back (Devin Review on #2460) — that would nudge
+    write the now-stale frame back (review on #2460) — that would nudge
     someone to "continue" a turn that already has.
     """
 
@@ -4616,7 +4616,7 @@ def test_a_rebuilt_slack_bridge_does_not_replay_a_pending_confirmation(manager: 
     this same session right after — the very message that resolves a
     pending tool-call-budget stall. Replaying the "reply `continue`" nudge
     here would tell the user to continue a turn their own message is about
-    to resume (Devin Review on #2460). Approval/question cards are
+    to resume (review on #2460). Approval/question cards are
     unaffected — their own reply doesn't resolve the gate that raised them,
     so they still replay (see the sibling test above)."""
 

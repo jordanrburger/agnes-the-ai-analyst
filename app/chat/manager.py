@@ -451,7 +451,7 @@ class LiveSession:
     #: parked must see/hear about it — but unkeyed: the runner only ever
     #: has one turn (and so one budget stall) in flight at a time, unlike
     #: approval/question cards which can have several outstanding. No
-    #: "resolved" counterpart exists (Devin Review on #2460): the stall
+    #: "resolved" counterpart exists (review on #2460): the stall
     #: ends when the user's next message reaches the runner, not through a
     #: decision frame, so this is simply cleared rather than retired with a
     #: broadcast.
@@ -1744,7 +1744,7 @@ class ChatManager:
         (``_inbound_consumer_loop``, its only call site), and that message
         is itself what resolves the stall. Replaying the nudge there would
         tell the user to "continue" a turn their own message is in the
-        middle of resuming (Devin Review on #2460) — a confusion approval
+        middle of resuming (review on #2460) — a confusion approval
         and question cards don't share, since neither of THEIR replies
         resolves the gate that raised them, so they keep riding every
         attach path unconditionally.
@@ -1768,7 +1768,7 @@ class ChatManager:
         (Devin Review on #1157). Idempotent: a card already marked unattended
         is not re-posted, and the Slack bridge dedupes by request_id anyway.
 
-        A pending ``confirmation_required`` rides along too (Devin Review on
+        A pending ``confirmation_required`` rides along too (review on
         #2460): the same "the pump iteration that raised it isn't the only
         moment a sink can be lost" gap applies to the tool-call-budget stall,
         which has no ``request_id`` to resolve — ``_resolve_if_unattended``
@@ -2863,7 +2863,7 @@ class ChatManager:
                 # actionable nudge.
                 frame["attended"] = _approval_attended(live)
                 # Registered as pending BEFORE the fan-out too, not after
-                # (Devin Review on #2460): `_broadcast` below can await a
+                # (review on #2460): `_broadcast` below can await a
                 # slow sink for a while, and in that window a user message
                 # arriving through a *different* task (the WS/Slack inbound
                 # handler) reaches `_deliver_local_user_message`, which
@@ -2979,7 +2979,7 @@ class ChatManager:
                 # stall, which has no request_id to key a pending dict by —
                 # `live.pending_confirmation` was registered as this same
                 # frame object above, before the fan-out, so mutating it
-                # here is enough — on Devin Review on #2460).
+                # here is enough — on review on #2460).
                 #
                 # `live.pending_confirmation is not frame` catches a second,
                 # narrower #2460 race for confirmation_required specifically:
@@ -3631,7 +3631,7 @@ class ChatManager:
                 # message clears it too, same as the runner's own state.
                 #
                 # Cleared HERE, still inside `_stdin_lock`, rather than after
-                # the lock is released (Devin Review on #2460, round 3): the
+                # the lock is released (review on #2460, round 3): the
                 # forwarded-delivery-failure path in `_inbound_consumer_loop`
                 # takes the same lock around its own read of this exact
                 # field, so that read can never observe a half-updated
@@ -4207,10 +4207,10 @@ class ChatManager:
         reference for exactly one thing: this method withholds a pending
         ``confirmation_required`` replay from a freshly built bridge on the
         assumption that the forwarded message about to be delivered will
-        resolve the stall (Devin Review on #2460) — if that delivery then
+        resolve the stall (review on #2460) — if that delivery then
         FAILS, the assumption breaks, and the caller must replay the stall
         to this specific bridge itself rather than leave it never told at
-        all (Devin Review on #2460, round 2).
+        all (review on #2460, round 2).
         """
         from app.instance_config import get_public_url
 
@@ -4241,7 +4241,7 @@ class ChatManager:
         # cycle can collect it mid-flight — the same latent bug already fixed
         # once in this runner's stdin reader.
         #
-        # include_confirmation=False (Devin Review on #2460): this method's
+        # include_confirmation=False (review on #2460): this method's
         # only caller (`_inbound_consumer_loop`) delivers the forwarded
         # message to THIS SAME `live` immediately after it returns — the
         # very message that resolves a pending tool-call-budget stall. A
@@ -4469,19 +4469,19 @@ class ChatManager:
                         # _ensure_slack_sink withheld a pending
                         # confirmation_required replay from a freshly built
                         # bridge above, betting that THIS delivery would
-                        # resolve the stall (Devin Review on #2460). It just
+                        # resolve the stall (review on #2460). It just
                         # failed instead — _deliver_local_user_message's own
                         # failure path never clears pending_confirmation, so
                         # the stall is still real, and this bridge — seated
                         # only moments ago — never heard about it at all.
                         # Replay it now rather than leave the thread silent
-                        # (Devin Review on #2460, round 2).
+                        # (review on #2460, round 2).
                         #
                         # The READ is taken under `live._stdin_lock` — the
                         # same lock `_deliver_local_user_message` clears
                         # `pending_confirmation` under — so it can never
                         # observe a half-resolved state. The SEND runs
-                        # outside the lock (Devin Review on #2460, round 4):
+                        # outside the lock (review on #2460, round 4):
                         # round 3 held the lock across this network call too,
                         # but `send_json` is an external Slack HTTP request,
                         # and `_stdin_lock` also serializes every OTHER

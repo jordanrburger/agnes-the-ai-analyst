@@ -331,7 +331,7 @@ def test_slack_sink_confirmation_required_nudge_fits_a_channel_thread(monkeypatc
     `message` event to `_handle_dm`, which requires `channel_type == "im"`),
     so telling one to "reply `continue`" describes an instruction that
     silently does nothing there. `is_dm=False` must swap in wording that
-    says so instead (Devin Review on #2460)."""
+    says so instead (review on #2460)."""
     import asyncio
 
     from services.slack_bot import sink as sink_mod
@@ -361,7 +361,7 @@ def test_slack_sink_confirmation_required_nudge_offers_the_web_link_when_configu
     """Same posture as the approval/question nudges: when a public web URL is
     configured, offer "Continue on web" too — it resumes the turn either way,
     DM or channel thread, without depending on Slack's message-routing rules
-    (Devin Review on #2460)."""
+    (review on #2460)."""
     import asyncio
 
     from services.slack_bot import sink as sink_mod

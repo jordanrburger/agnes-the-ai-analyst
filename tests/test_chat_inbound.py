@@ -726,7 +726,7 @@ class TestCrossGatewayRouting:
         asyncio.run(_run())
 
     def test_a_failed_forwarded_delivery_replays_the_stall_to_the_rebuilt_bridge(self, two_gateways, monkeypatch):
-        """Devin Review on #2460 (round 2): `_ensure_slack_sink` withholds a
+        """review on #2460 (round 2): `_ensure_slack_sink` withholds a
         pending `confirmation_required` replay from a bridge it just built,
         betting that the forwarded message about to be delivered will
         resolve the stall. If that delivery instead FAILS (a broken runner
@@ -790,7 +790,7 @@ class TestCrossGatewayRouting:
         asyncio.run(_run())
 
     def test_a_slow_failed_delivery_nudge_does_not_block_other_runner_input(self, two_gateways, monkeypatch):
-        """Devin Review on #2460 (round 4): round 3 made the failed-delivery
+        """review on #2460 (round 4): round 3 made the failed-delivery
         handler hold `live._stdin_lock` across its Slack `send_json` call to
         close a stale-nudge race — but that lock also serializes every OTHER
         write to this session's runner (a legitimate "continue" or "cancel"
