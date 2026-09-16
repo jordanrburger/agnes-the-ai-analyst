@@ -36,7 +36,7 @@ def notify(monkeypatch):
     the disclosure helper about."""
     from services.slack_bot import events
 
-    def run(agent_row, *, scope_rows, policied, scope_read_fails=False):
+    def run(agent_row, *, scope_rows, policied, scope_read_fails=False, registry=(), owner_reach=None):
         posted: list = []
         asked: list = []
 
@@ -51,8 +51,17 @@ def notify(monkeypatch):
 
         import src.repositories as repos
 
+        class _Registry:
+            def list_all(self):
+                return [dict(r) for r in registry]
+
+        from src import rbac
+
         monkeypatch.setattr(events, "send_thread_reply", _reply)
         monkeypatch.setattr(repos, "agents_repo", lambda: _Agents())
+        monkeypatch.setattr(repos, "table_registry_repo", lambda: _Registry())
+        # `None` is the admin's "all"; a list is the stack-gated reach.
+        monkeypatch.setattr(rbac, "get_accessible_tables", lambda user, conn=None: owner_reach)
 
         import app.services.agent_ingredients as ingredients
 
@@ -160,3 +169,60 @@ class TestWhereTheScopeIsRead:
         )
         assert posted == []
         assert asked == []
+
+
+REGISTRY = (
+    {"id": "invoices", "access_policy_sql": "SELECT 1"},
+    {"id": "orders", "access_policy_sql": None},
+    {"id": "payroll", "access_policy_sql": "SELECT 2"},
+)
+
+
+class TestAPassthroughAgentIsDisclosedAgainstItsOwnersReach:
+    """`tables_mode: all` — the runtime hands the agent every table its owner
+    reaches and the scope rows narrow nothing on the table axis, so the set
+    to disclose is the owner's reach. Reading only the rows here left an
+    agent with selected plugins and `all` tables posting nothing."""
+
+    def test_every_policied_table_the_owner_reaches_is_disclosed(self, notify):
+        _posted, asked = notify(
+            {"id": "a1", "knowledge": None, "tables_mode": "all"},
+            scope_rows=[CHANNEL_ROW, {"item_type": "plugin", "item_id": "plg_1"}],
+            policied=POLICIED,
+            registry=REGISTRY,
+            owner_reach=["invoices", "orders"],
+        )
+        assert asked == [{"knowledge": [], "table_ids": ["invoices"]}]
+
+    def test_a_policied_table_outside_the_owners_reach_is_not(self, notify):
+        posted, asked = notify(
+            {"id": "a1", "knowledge": None, "tables_mode": "all"},
+            scope_rows=[CHANNEL_ROW],
+            policied=POLICIED,
+            registry=REGISTRY,
+            owner_reach=["orders"],
+        )
+        assert asked == [], "nothing in reach carries a policy, so nothing is diagnosed"
+        assert posted == []
+
+    def test_an_admin_owner_reaches_every_policied_table(self, notify):
+        _posted, asked = notify(
+            {"id": "a1", "knowledge": None, "tables_mode": "all"},
+            scope_rows=[CHANNEL_ROW],
+            policied=POLICIED,
+            registry=REGISTRY,
+            owner_reach=None,
+        )
+        assert asked == [{"knowledge": [], "table_ids": ["invoices", "payroll"]}]
+
+    def test_a_selected_agent_ignores_the_owners_wider_reach(self, notify):
+        """The rows ARE the table authority for a selected agent; the owner
+        reaching `payroll` too says nothing about what this agent may open."""
+        _posted, asked = notify(
+            {"id": "a1", "knowledge": None, "tables_mode": "selected"},
+            scope_rows=[CHANNEL_ROW, {"item_type": "data_package", "item_id": "pkg_1"}],
+            policied=POLICIED,
+            registry=REGISTRY,
+            owner_reach=None,
+        )
+        assert asked == [{"knowledge": ["pkg_1"], "table_ids": []}]

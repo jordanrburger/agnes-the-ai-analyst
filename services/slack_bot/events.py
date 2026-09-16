@@ -178,7 +178,16 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         except Exception:  # noqa: BLE001 — a scope read must never fail the turn it decorates
             logger.warning("slack: could not read the scope of agent %s for the policy notice", agent_id)
             rows = []
-        if rows:
+        if (bound_agent.get("tables_mode") or "selected") == "all":
+            # `tables_mode: all` is the passthrough agent: the runtime hands it
+            # every table its OWNER reaches (`resolve_agent_authority`), and
+            # the scope rows narrow nothing on the table axis. So the set to
+            # disclose is the owner's reach, not the rows — an agent bound to
+            # a channel with selected plugins and `all` tables answers over
+            # every policied table its owner can open.
+            knowledge = []
+            table_ids = _owner_policied_table_ids(owner)
+        elif rows:
             knowledge = [r["item_id"] for r in rows if r.get("item_type") in _KNOWLEDGE_ITEM_TYPES]
             # A bare `--table` row is valid runtime scope too, and a policied
             # table reached that way deserves the same sentence.
@@ -200,6 +209,26 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         )
     except Exception:
         logger.exception("slack: could not post the policied-scope notice for channel %s", channel)
+
+
+def _owner_policied_table_ids(owner: dict) -> list[str]:
+    """Every registered table that carries an access policy AND is in
+    ``owner``'s reach — the table set a `tables_mode: all` agent answers over.
+
+    ``get_accessible_tables`` is the same stack-gated set the query path
+    authorizes against; ``None`` is the admin's "all". Only policied tables
+    are kept, so on a large registry this is a filter over one read rather
+    than a diagnosis per table.
+    """
+    from src.rbac import get_accessible_tables
+    from src.repositories import table_registry_repo
+
+    allowed = get_accessible_tables(owner)
+    policied = [r["id"] for r in table_registry_repo().list_all() if r.get("access_policy_sql")]
+    if allowed is None:
+        return policied
+    reach = set(allowed)
+    return [t for t in policied if t in reach]
 
 
 def _is_attached(mgr, chat_id: str) -> bool:
