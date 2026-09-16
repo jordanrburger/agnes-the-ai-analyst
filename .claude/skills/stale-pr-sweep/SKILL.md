@@ -15,15 +15,31 @@ click.
 ## 1. Collect
 
 ```bash
-gh pr list --state open --limit 200 \
-  --json number,title,author,isDraft,createdAt,updatedAt,mergeable,mergeStateStatus,reviewDecision,autoMergeRequest \
+gh pr list --state open --limit 500 \
+  --json number,title,author,isDraft,body,labels,createdAt,updatedAt,mergeable,mergeStateStatus,reviewDecision,autoMergeRequest \
   --jq 'sort_by(.updatedAt)[]'
 ```
 
-Stale = `updatedAt` older than 24 h. For each stale PR also pull the unresolved
-review threads (GraphQL `reviewThreads { isResolved isOutdated }`), Devin's
-latest verdict (`gh api repos/{repo}/pulls/N/reviews`, filter
-`devin-ai-integration[bot]`), and the head SHA.
+The limit must exceed the open-PR count or the sweep silently misses the
+oldest; check it with `gh pr list --state open --json number --jq length`.
+`body` and `labels` are not optional: step 3 reads the body to tell an
+explained draft from an abandoned one, and `daily-cut.yml` keys on the
+`release-cut` label, never on the title.
+
+Stale = `updatedAt` older than 24 h. For each stale PR also pull:
+
+- unresolved review threads — GraphQL `reviewThreads { isResolved isOutdated
+  comments(first:1){nodes{author{login}}} }`. The bridge counts **every**
+  unresolved thread whose first comment is Devin's, outdated or not, so
+  `isOutdated` is context for the author, never an exemption;
+- Devin's latest verdict — `gh api repos/{repo}/pulls/N/reviews`, filtered to
+  `devin-ai-integration[bot]`, dropping bodies that say "This report is out of
+  date";
+- the head SHA, and the failing check **names** via `gh pr checks N` —
+  `mergeStateStatus` says a PR is blocked but never which check is red. Treat
+  `FAILURE`, `ERROR` and `CANCELLED` as red; `PENDING` means CI never finished,
+  which is a different message to the author; `SKIPPED` and `NEUTRAL` are not
+  red.
 
 ## 2. Read the bridge's own verdict
 
@@ -31,9 +47,16 @@ Do not re-derive why a PR was not approved. `.github/workflows/devin-clean-appro
 logs one line per PR every 10 minutes:
 
 ```bash
-gh run list --workflow=devin-clean-approves.yml --limit 1 --json databaseId --jq '.[0].databaseId' \
+gh run list --workflow=devin-clean-approves.yml --event schedule --status success \
+  --limit 1 --json databaseId --jq '.[0].databaseId' \
   | xargs -I{} gh run view {} --log | grep -E '#[0-9]+:'
 ```
+
+`--event schedule` matters. The workflow takes an optional `pr` input on manual
+dispatch, so the newest run overall can cover a single PR; only a scheduled run
+walks every open PR. If a stale PR still has no line in that log, its state is
+**unknown** — say so and look at the PR directly. Never infer a verdict from
+the log's silence.
 
 That log is the authority on `draft; skip`, `author X is a Bot`, `author X is an
 outside collaborator`, `found N potential issues`, and `head moved on`.
@@ -44,7 +67,7 @@ outside collaborator`, `found N potential issues`, and `head moved on`.
 |---|---|---|
 | Draft, no reason in the body | No Devin review, so no verdict, no approval, no queue | Comment: `gh pr ready N`, close it, or state why it is draft and who unblocks it |
 | Draft, reason stated (safety net, CI vehicle, stacked on another PR) | Legitimate | Comment asking only whether it is still needed |
-| Ready, Devin verdict lists issues, threads open | Findings unaddressed | Comment: address them and resolve the threads |
+| Ready, Devin verdict lists issues, threads open | Findings unaddressed. An outdated thread still counts — the bridge does not check `isOutdated` | Comment: address them and resolve every thread, outdated ones included |
 | Ready, threads all resolved, head **is** the commit Devin reviewed | Bridge needs the head to move past the reviewed commit | Comment: push anything (a rebase will do) |
 | Ready, clean, approved, no auto-merge | Nobody armed the queue | Comment: `gh pr merge N --merge --auto` |
 | Ready, clean, author is a bot or an outside collaborator | Bridge skips both by design | **Escalate.** Only a human approval clears it |
@@ -59,6 +82,12 @@ the single next action. Never comment on a bot's PR — nobody reads it.
 Report a table of what only the human can do: bot-authored and outside-collaborator
 PRs needing a manual approval, superseded bot PRs to close, and dependabot PRs
 that can never go green (a pin bump that leaves `uv.lock` stale fails `lock-check`
-forever). Lead with anything blocking releases — an open `release:` cut PR makes
-`daily-cut.yml` skip every following day, so one unapproved cut freezes every
-release behind it.
+forever). Add any PR the bridge log never mentioned, as unknown rather than guessed.
+
+Lead with anything blocking releases. `daily-cut.yml` skips while **any open PR
+carries the `release-cut` label** — the label, not a `release:` title — so one
+unapproved cut freezes every release behind it. Check it directly:
+
+```bash
+gh pr list --label release-cut --state open --json number,title,updatedAt
+```
