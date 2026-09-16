@@ -81,6 +81,43 @@ final class LibraryBrowseModelTests: XCTestCase {
     XCTAssertGreaterThan(cli.libraryQueries.count, 1)
   }
 
+  /// Residual round, N3: the server intersects every filter token
+  /// (`app/library_model.py`'s per-row `all(...)`), so two `kind=` tokens
+  /// or both `yours`/`shared` can never match any row — single-select
+  /// per facet is enforced in `toggle`. A kind token and an ownership
+  /// token together are NOT disjoint (different fields) and both stay
+  /// selected; `not_added` is independent of either.
+  func testFilterFacetsAreSingleSelectExceptAcrossFacets() async throws {
+    let (model, cli) = try await loadedModel()
+
+    // Selecting a second kind clears the first.
+    await model.toggle(.kind("data_package"), executable: executable)
+    await model.toggle(.kind("skill"), executable: executable)
+    XCTAssertEqual(model.filters, [.kind("skill")])
+
+    // Selecting the other ownership token clears the first.
+    await model.toggle(.yours, executable: executable)
+    XCTAssertEqual(model.filters, [.kind("skill"), .yours])
+    await model.toggle(.shared, executable: executable)
+    XCTAssertEqual(
+      model.filters, [.kind("skill"), .shared],
+      "yours and shared must never both be selected — the server intersects them to nothing")
+
+    // A kind AND an ownership token together are fine — the ruling's "ONE
+    // kind token and ONE ownership token at a time" — and not_added is
+    // independent of both.
+    await model.toggle(.notAdded, executable: executable)
+    XCTAssertEqual(model.filters, [.kind("skill"), .shared, .notAdded])
+
+    let last = try XCTUnwrap(cli.libraryQueries.last)
+    XCTAssertEqual(Set(last.filters), [.kind("skill"), .shared, .notAdded])
+
+    // Re-selecting the currently-selected value in a facet clears it
+    // (the existing toggle-off behaviour), not swapped for anything.
+    await model.toggle(.shared, executable: executable)
+    XCTAssertEqual(model.filters, [.kind("skill"), .notAdded])
+  }
+
   /// Spec 5.2: "The server re-authorizes and returns the authoritative
   /// resulting row" — the desktop renders that row, it does not flip a local
   /// boolean.

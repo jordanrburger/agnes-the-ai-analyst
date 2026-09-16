@@ -85,6 +85,26 @@ final class CLIArgumentTests: XCTestCase {
       ["library", "list", "--filter", "shared", "--filter", "yours", "--json"])
   }
 
+  /// Residual round, N3: a kind token and an ownership token together are
+  /// NOT disjoint (`_row_matches_filter` tests `_wire_kind` for one,
+  /// `ownership` for the other) — the ruling's "ONE kind token and ONE
+  /// ownership token at a time" — so `AgnesCLIProviding` (the low-level
+  /// argument builder, which does not itself enforce facet exclusivity —
+  /// see `LibraryBrowseModel.toggle` for that) must still send both when
+  /// asked.
+  func testLibraryListSendsAKindAndAnOwnershipTokenTogether() async throws {
+    let runner = RecordingProcessRunner()
+    runner.stdout = try CLIFixture.text("handauthored_library_list")
+    let client = AgnesCLIClient(runner: runner)
+
+    _ = try await client.libraryList(
+      executable: executable, query: LibraryQuery(filters: [.kind("skill"), .yours]))
+
+    XCTAssertEqual(
+      try XCTUnwrap(runner.invocations.first),
+      ["library", "list", "--filter", "kind=skill", "--filter", "yours", "--json"])
+  }
+
   func testConversationCommandsBuildTheirArguments() async throws {
     let runner = RecordingProcessRunner()
     runner.stdout = #"{"id":"s1","title":"Renamed","pinned":true,"archived":false}"#

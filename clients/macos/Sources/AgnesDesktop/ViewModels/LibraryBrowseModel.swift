@@ -215,13 +215,44 @@ public final class LibraryBrowseModel: ObservableObject {
     await refresh(executable: executable)
   }
 
+  /// Residual round, N3: the server intersects every filter token
+  /// (`app/library_model.py`'s per-row `all(_row_matches_filter(c, tok) for
+  /// tok in query.filters)`, verified read-only) — two `kind=` tokens (a
+  /// row has exactly one kind) or both `yours`/`shared` (disjoint ownership
+  /// sets) can never match any row, always returning zero results. The web
+  /// is a union WITHIN a facet and an intersection ACROSS facets
+  /// (`app/web/static/js/filter_toolbar.js`), so the desktop mirrors that
+  /// by making kind and ownership each single-select: choosing a new value
+  /// in a facet clears any other value already selected in that SAME
+  /// facet first; `not_added` is its own independent facet (a row's stack
+  /// state has nothing to do with its kind or ownership) and is untouched.
+  /// A kind token and an ownership token together are fine — they test
+  /// different fields and never intersect to nothing — so both stay
+  /// selectable at once, matching the ruling's "ONE kind token and ONE
+  /// ownership token at a time".
   public func toggle(_ filter: LibraryFilter, executable: URL) async {
     if filters.contains(filter) {
       filters.remove(filter)
     } else {
+      let facet = Self.facet(of: filter)
+      filters = filters.filter { Self.facet(of: $0) != facet }
       filters.insert(filter)
     }
     await refresh(executable: executable)
+  }
+
+  private enum FilterFacet: Equatable {
+    case kind
+    case ownership
+    case notAdded
+  }
+
+  private static func facet(of filter: LibraryFilter) -> FilterFacet {
+    switch filter {
+    case .kind: .kind
+    case .yours, .shared: .ownership
+    case .notAdded: .notAdded
+    }
   }
 
   public func setAgentsUseItOnly(_ value: Bool, executable: URL) async {
