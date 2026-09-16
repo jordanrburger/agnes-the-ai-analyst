@@ -121,3 +121,15 @@
   nothing stamped its kind onto the resolved user. No route accepted agent
   PATs before this change, so this was latent, not exploitable; it is fixed
   now so it stays correct as new routes are added.
+
+### Internal
+- **`clients/shared/vocabulary.json`** — the shared chrome-string catalog
+  (spec §4) declaring every user-facing string the desktop and web chrome
+  must say identically, plus a documented `desktop_only` exception list.
+  `tests/test_vocabulary_catalog.py` renders the real Jinja templates
+  through the seeded FastAPI app (never grepping the catalog against
+  itself) and asserts each catalog string's text at its `web.selector`,
+  with `{var}` placeholders wildcarded and `{brand}` resolved to the
+  instance's own configured name; a string that only exists inside a
+  `<script>` block or a standalone `.js` file carries a documented
+  `"js": true` marker and is checked as a literal-in-source match instead.
