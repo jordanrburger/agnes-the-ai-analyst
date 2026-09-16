@@ -33856,6 +33856,92 @@
         ]
       }
     },
+    "/api/admin/session-analysis/audit": {
+      "get": {
+        "description": "Stage-1 quality checks: can these numbers be trusted?\n\nDeliberately separate from `/summary`. That one answers \"what are the\nconversations about\"; this one answers whether the answer is worth\nreading \u2014 a success rate means something different when most verdicts are\nthe model's unaided opinion, and a taxonomy means something different\nwhen a large share of conversations landed in `other`.\n\nEvery check runs over stored columns. Nothing here re-runs the model, and\nnothing here needs clustering: these are the checks that apply to facet\nextraction itself, which is the only stage this instance has.",
+        "operationId": "audit_api_admin_session_analysis_audit_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Audit Api Admin Session Analysis Audit Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Audit",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/backfill/estimate": {
       "post": {
         "description": "Report what a backfill would cost per conversation. Spends nothing.\n\n``estimated_usd`` is only present when the caller supplies\n``conversations`` \u2014 there is no reliable, cheap \"how many are pending\"\ncount in this codebase (see module docstring), so the route never\nguesses one on the operator's behalf.",
@@ -33935,7 +34021,7 @@
     },
     "/api/admin/session-analysis/facets": {
       "get": {
-        "description": "One page of analysed conversations, newest first.",
+        "description": "One page of analysed conversations, newest first.\n\nReturns `total` alongside the page so the drill-through can say \"showing\n20 of 137\" \u2014 without it the page cannot tell a full last page from a\ntruncated one, and cannot page at all.",
         "operationId": "facets_api_admin_session_analysis_facets_get",
         "parameters": [
           {
@@ -33984,6 +34070,81 @@
                 }
               ],
               "title": "Succeeded"
+            }
+          },
+          {
+            "description": "One of the SENTIMENTS vocabulary.",
+            "in": "query",
+            "name": "sentiment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One of the SENTIMENTS vocabulary.",
+              "title": "Sentiment"
+            }
+          },
+          {
+            "description": "One of the FAILURE_TYPES vocabulary.",
+            "in": "query",
+            "name": "failure_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One of the FAILURE_TYPES vocabulary.",
+              "title": "Failure Type"
+            }
+          },
+          {
+            "description": "Only conversations started within N days.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 365,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations started within N days.",
+              "title": "Days"
+            }
+          },
+          {
+            "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
+            "in": "query",
+            "name": "flag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
+              "title": "Flag"
             }
           },
           {
@@ -34272,6 +34433,104 @@
           }
         },
         "summary": "Summary",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/tools": {
+      "get": {
+        "description": "Most-used tools across analysed conversations.",
+        "operationId": "tools_api_admin_session_analysis_tools_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Tools Api Admin Session Analysis Tools Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tools",
         "tags": [
           "admin-session-analysis"
         ]

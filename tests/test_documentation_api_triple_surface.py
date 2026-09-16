@@ -875,7 +875,7 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
-    # Session-facet analysis (design 2026-09-14). All five routes exist to
+    # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
     # else: two aggregate reads whose only consumer is that page's own fetch,
     # a cost estimate that spends nothing and mutates nothing, and the
@@ -904,6 +904,21 @@ _EXEMPT: dict[str, str] = {
         "one-off budgeting click taken while deciding whether to enable the "
         "feature, not a scriptable task, and it exposes no conversation "
         "content for an agent to want"
+    ),
+    "/api/admin/session-analysis/audit": (
+        "admin-console read behind /admin/session-analysis: Stage-1 quality "
+        "checks over the SAME cross-user facet rows as /summary above — how "
+        "many verdicts the model was unsure of, how many contradict "
+        "themselves, how many the vocabulary could not place. Same reasoning "
+        "as the aggregates it sits beside: not a scriptable analyst task, and "
+        "an agent must not hold a lever that reads every user's conversation "
+        "facets, so neither CLI nor MCP"
+    ),
+    "/api/admin/session-analysis/tools": (
+        "admin-console read behind /admin/session-analysis: which tools the "
+        "analysed conversations called, summed across users. `agnes admin "
+        "usage` already covers scriptable tool telemetry; this one exists to "
+        "draw one bar chart beside the facet aggregates"
     ),
     "/api/admin/session-analysis/status": (
         "admin-console read behind /admin/session-analysis: the management "
