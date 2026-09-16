@@ -21,13 +21,19 @@
     a compose service name, `SERVER_URL` keeps winning. One environment, two
     correct answers. `public_base_url()` (OAuth redirects, magic links, the
     MCP issuer) is untouched.
-  - Boot **refuses** instead of warning when the resolved rails host is one
-    the sandbox cannot reach and `docker_egress_mode` is `none` — a healthy
-    instance whose first turn fails is worse than a refusal naming the fix.
-    `allowlist` stays a warning (its dual-homed proxy can reach a public host
-    once it is in `EGRESS_ALLOW_HOSTS`) and `open` is unaffected. The gate
-    resolves the URL through the same function the sandbox env does, so it
-    can never judge a URL other than the one that ships.
+  - Boot **refuses** instead of warning when the rails host resolves to a
+    public address and `docker_egress_mode` is `none` — a healthy instance
+    whose first turn fails is worse than a refusal naming the fix. The
+    refusal asks DNS rather than trusting the lexical "is this container
+    reachable" rule that decides `NO_PROXY` entries: that one reads every
+    dotted non-IP name as public, and Docker's embedded DNS resolves network
+    aliases, which may contain dots — so an operator whose Agnes is attached
+    to the sandbox network as `agnes.internal` keeps a working instance. A
+    host that cannot be resolved at all is a warning, never a refusal.
+    `allowlist` stays a warning throughout (its dual-homed proxy can reach a
+    public host once it is in `EGRESS_ALLOW_HOSTS`) and `open` is unaffected.
+    The gate resolves the URL through the same function the sandbox env does,
+    so it can never judge a URL other than the one that ships.
   - The `customer-instance` module writes `AGNES_INTERNAL_URL=http://app:8000`
     into `/opt/agnes/.env` when `chat_provider = "docker"`, derived from the
     compose file the module itself deploys — so a module-built VM is no longer

@@ -545,12 +545,15 @@ close that split horizon:
   provider through `instance.yaml` on the data disk instead still needs the
   variable set by hand (or `chat_provider = "docker"` added to the module).
 
-If the resolved rails host is one the sandbox cannot reach and
-`docker_egress_mode` is `none`, boot now **refuses** to start chat with the
-fix in the log line, instead of coming up healthy and failing every turn with
-`ECONNRESET`. Under `allowlist` it stays a warning — the proxy sidecar is
-dual-homed, so that deployment works once the host is in its
-`EGRESS_ALLOW_HOSTS`.
+If the rails host resolves to a **public** address and `docker_egress_mode`
+is `none`, boot now **refuses** to start chat with the fix in the log line,
+instead of coming up healthy and failing every turn with `ECONNRESET`. The
+refusal needs that positive evidence, so a dotted Docker network alias
+(`AGNES_INTERNAL_URL=http://agnes.internal:8000`, Agnes attached to the
+sandbox network under that alias) is accepted — its address is private — and a
+host this instance cannot resolve at all is a warning, never a refusal. Under
+`allowlist` it is always a warning: the proxy sidecar is dual-homed, so that
+deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
 
 1. **A Docker daemon on the host** that runs the Agnes gateway.
 2. **The apps-runner sidecar.** It is the only process that touches
@@ -576,8 +579,8 @@ dual-homed, so that deployment works once the host is in its
    `SERVER_URL` for this provider, so you never have to unset the public
    origin to fix the rails. Chat refuses to start on a loopback or unset
    value — inside the sandbox's own network namespace `127.0.0.1` is the
-   sandbox, not Agnes — and, under `docker_egress_mode: none`, on any host
-   the internal network cannot reach.
+   sandbox, not Agnes — and, under `docker_egress_mode: none`, on a host that
+   resolves to a public address.
 
    Use the plain-HTTP internal URL, not an `https://` public one: the
    in-sandbox relay verifies certificates and has no CA-bundle knob, so a

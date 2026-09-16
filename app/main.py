@@ -361,6 +361,7 @@ def _chat_docker_rails_url_ok(chat_config) -> bool:
         return True
     if os.environ.get("TESTING", "").lower() in ("1", "true"):
         return True
+    from app.chat import config as chat_config_mod
     from app.chat.config import rails_source_env_var, sandbox_can_reach_directly, sandbox_rails_url
 
     log = logging.getLogger("app.main")
@@ -389,20 +390,44 @@ def _chat_docker_rails_url_ok(chat_config) -> bool:
         )
         return False
     if getattr(chat_config, "docker_egress_mode", "none") == "none" and not sandbox_can_reach_directly(host):
-        log.error(
-            "chat.enabled=true with provider=docker but the sandbox rails URL "
-            "resolves from %s to %r, which sandboxes cannot reach: "
-            "chat.docker_egress_mode=none puts them on an internal bridge with "
-            "no route off the host and no external DNS, so every turn would "
-            "fail with a connection error. Set AGNES_INTERNAL_URL to a "
-            "container-reachable address (e.g. http://app:8000 under compose, "
-            "http://host.docker.internal:8000 on a bare host) — it takes "
-            "precedence over SERVER_URL for the chat rails, so the public "
-            "origin stays as it is; refusing to spawn ChatManager",
-            rails_source_env_var("docker"),
-            host,
-        )
-        return False
+        # `sandbox_can_reach_directly` is lexical and conservative, which is
+        # right where it decides a NO_PROXY entry (being wrong is fail-safe)
+        # and wrong as the sole basis for a refusal: Docker's embedded DNS
+        # resolves network aliases, and an alias may contain dots, so an
+        # operator whose Agnes is attached to the sandbox network as
+        # `agnes.internal` has a WORKING topology this rule reads as public.
+        # A refusal needs positive evidence, so ask DNS. Resolving public is
+        # that evidence (the domain-instance case this gate exists for);
+        # resolving private is a container/alias address and fine; not being
+        # able to tell is a warning, never a refusal (Devin Review on #2418).
+        scope = chat_config_mod.resolved_host_scope(host)
+        if scope == "public":
+            log.error(
+                "chat.enabled=true with provider=docker but the sandbox rails URL "
+                "resolves from %s to %r, a PUBLIC address sandboxes cannot reach: "
+                "chat.docker_egress_mode=none puts them on an internal bridge with "
+                "no route off the host and no external DNS, so every turn would "
+                "fail with a connection error. Set AGNES_INTERNAL_URL to a "
+                "container-reachable address (e.g. http://app:8000 under compose, "
+                "http://host.docker.internal:8000 on a bare host) — it takes "
+                "precedence over SERVER_URL for the chat rails, so the public "
+                "origin stays as it is; refusing to spawn ChatManager",
+                rails_source_env_var("docker"),
+                host,
+            )
+            return False
+        if scope == "unknown":
+            log.warning(
+                "provider=docker: the sandbox rails URL resolves from %s to %r, "
+                "which does not look like a container-reachable address and which "
+                "this host could not resolve either. Under "
+                "chat.docker_egress_mode=none the sandbox has no route off the "
+                "host and no external DNS, so if that name is not a Docker "
+                "network alias every turn will fail — verify it, or set "
+                "AGNES_INTERNAL_URL to e.g. http://app:8000",
+                rails_source_env_var("docker"),
+                host,
+            )
     if url.lower().startswith("https://"):
         # Not a refusal — a public-CA cert verifies fine from the sandbox —
         # but the common self-hosted shape (reverse proxy with a private-CA
