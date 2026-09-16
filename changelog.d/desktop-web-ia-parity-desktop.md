@@ -30,3 +30,13 @@
 ### Removed
 - **The desktop's Marketplace screen.** Its rows are Library's Capabilities tab;
   `agnes marketplace` and `agnes my-stack` remain in the CLI for users.
+
+### Fixed
+- **Library detail, Library add/remove, search and the Files drawer now decode
+  the Agnes CLI's real `--json` shapes.** `library show` reads the CLI's
+  nested `{row, detail, access}` body; `library add`/`remove` unwrap the
+  CLI's `{"row": ...}`; search decodes the CLI's flat
+  `{query, results, retrieval}` and groups results locally for the popover,
+  in the web's own group order and labels; `chat sessions files` reads the
+  CLI's `files` array (`path`/`name`/`size_bytes`/`modified_at`) instead of
+  an invented `items` shape.

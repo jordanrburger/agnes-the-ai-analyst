@@ -59,23 +59,23 @@ struct SearchPopoverView: View {
     }
   }
 
-  /// Review round 1, Minor 5: the glyph and the disabled state are derived
-  /// from the same `resolvedAction` the click handler uses, so a result that
-  /// truly does nothing (no recognized native destination, no browser path
-  /// either) is shown disabled with the browser-jump glyph and its
-  /// explanation, rather than a dead, unexplained click target.
-  private func resultRow(_ result: SearchResult) -> some View {
-    let action = result.open.resolvedAction
+  /// Deferred wave, section A: every real result type opens in the browser
+  /// (`SearchResultRow.browserPath`) — the glyph and the disabled state
+  /// share that same path so a row that truly has none (an unrecognized
+  /// `type`) is shown disabled with the browser-jump glyph's explanation,
+  /// rather than a dead, unexplained click target.
+  private func resultRow(_ result: SearchResultRow) -> some View {
+    let path = result.browserPath
     return Button {
       app.openSearchResult(result, webUrl: account.webUrl)
     } label: {
       HStack(alignment: .top, spacing: AgnesTheme.compactSpacing) {
         VStack(alignment: .leading, spacing: 2) {
-          Text(result.title)
+          Text(result.displayTitle)
             .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
             .foregroundStyle(AgnesTheme.text)
             .lineLimit(1)
-          if let subtitle = result.subtitle {
+          if let subtitle = result.displaySubtitle {
             Text(subtitle)
               .font(.caption)
               .foregroundStyle(AgnesTheme.textMuted)
@@ -83,24 +83,20 @@ struct SearchPopoverView: View {
           }
         }
         Spacer(minLength: 0)
-        if case .nativeLibrary = action {
-          // A native jump — no browser-jump glyph.
-        } else {
-          // Fix round 1, Minor 4: purely decorative — its meaning is already
-          // carried by the `.help` tooltip and the row's own label, so a
-          // screen reader should skip it rather than announce an unnamed
-          // image alongside the real content.
-          Image(systemName: "arrow.up.forward.app")
-            .foregroundStyle(AgnesTheme.textMuted)
-            .help(Vocabulary.opensInYourBrowser)
-            .accessibilityHidden(true)
-        }
+        // Fix round 1, Minor 4: purely decorative — its meaning is already
+        // carried by the `.help` tooltip and the row's own label, so a
+        // screen reader should skip it rather than announce an unnamed
+        // image alongside the real content.
+        Image(systemName: "arrow.up.forward.app")
+          .foregroundStyle(AgnesTheme.textMuted)
+          .help(Vocabulary.opensInYourBrowser)
+          .accessibilityHidden(true)
       }
       .padding(.horizontal, AgnesTheme.spacing)
       .padding(.vertical, 6)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .disabled(action == .none)
+    .disabled(path == nil)
   }
 }

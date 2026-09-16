@@ -64,15 +64,15 @@ final class AccountParserTests: XCTestCase {
     XCTAssertEqual(first.action.text, "Show me who can reach the CRM package.")
 
     let search = try AgnesCLIOutputParser.parseSearch(CLIFixture.text("handauthored_search"))
-    XCTAssertEqual(search.groups.map(\.label), ["Data", "Documents"])
-    let native = try XCTUnwrap(search.groups.first?.results.first?.open.native)
-    XCTAssertEqual(native.destination, "library")
-    XCTAssertEqual(native.key, "data_package:crm")
-    XCTAssertEqual(search.groups.last?.results.first?.open.path, "/library/board/f/9")
+    XCTAssertEqual(search.groups.map(\.label), ["Tables", "Documents"])
+    let table = try XCTUnwrap(search.groups.first?.results.first)
+    XCTAssertEqual(table.tableId, "crm")
+    XCTAssertEqual(table.browserPath, "/catalog/t/crm")
+    XCTAssertEqual(search.groups.last?.results.first?.browserPath, "/library")
 
     let files = try AgnesCLIOutputParser.parseConversationFiles(
       CLIFixture.text("handauthored_session_files"))
-    XCTAssertEqual(files.map(\.group), [.uploaded, .generated])
+    XCTAssertEqual(files.map(\.path), ["workspace/orders.csv", "workspace/revenue.png"])
     XCTAssertEqual(files.first?.sizeBytes, 20480)
   }
 
@@ -95,7 +95,7 @@ final class AccountParserTests: XCTestCase {
 
   /// Fix round 1, Important 1: same rule for the conversation-file group.
   func testUnknownConversationFileGroupIsKeptAsLabelNotCoercedToUploaded() throws {
-    let json = #"{"items": [{"id": "f_9", "name": "x.bin", "group": "quarantined"}]}"#
+    let json = #"{"files": [{"path": "workspace/x.bin", "name": "x.bin", "group": "quarantined"}]}"#
     let files = try AgnesCLIOutputParser.parseConversationFiles(json)
     let file = try XCTUnwrap(files.first)
     XCTAssertNil(file.group, "an unrecognised group must not resolve to a known case")

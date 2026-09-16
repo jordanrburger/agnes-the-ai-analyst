@@ -1,4 +1,4 @@
-{"data": [
+[
   {"id": "a_1", "slug": "revenue", "name": "Revenue analyst", "status": "ready",
    "role": "Answers revenue questions from the CRM package.",
    "counts": {"knowledge": 3, "tools": 7, "surfaces": 2},
@@ -16,4 +16,4 @@
    "counts": {"knowledge": 1, "tools": 2, "surfaces": 1},
    "ownership": {"kind": "shared", "owner_name": "Priya"},
    "management": {"edit": {"available": false}, "delete": {"available": false}}}
-]}
+]

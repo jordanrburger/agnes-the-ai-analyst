@@ -215,7 +215,7 @@ final class ChatTestCLI: AgnesCLIProviding, @unchecked Sendable {
   private var _authLoginCallCount = 0
   private var _authLogoutCallCount = 0
   private var _authLogoutError: Error?
-  private var _searchResult: Result<SearchResponse, Error> = .success(SearchResponse(groups: []))
+  private var _searchResult: Result<SearchResponse, Error> = .success(SearchResponse())
   private var _libraryListResult: Result<LibraryModel, Error>?
   private var _libraryDetailResult: Result<LibraryDetail, Error>?
   private var _libraryMutateResult: Result<LibraryRow, Error>?

@@ -1006,6 +1006,54 @@
         "file": "app/web/templates/chat.html",
         "selector": "#chat-data-submit"
       }
+    },
+    "search.group_table": {
+      "text": "Tables",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": ".rail-search-group"
+      }
+    },
+    "search.group_metric": {
+      "text": "Metrics",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": ".rail-search-group"
+      }
+    },
+    "search.group_glossary": {
+      "text": "Glossary",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": ".rail-search-group"
+      }
+    },
+    "search.group_plugin": {
+      "text": "Plugins",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": ".rail-search-group"
+      }
+    },
+    "search.group_knowledge": {
+      "text": "Knowledge",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": ".rail-search-group"
+      }
+    },
+    "search.group_chunk": {
+      "text": "Documents",
+      "vars": [],
+      "web": {
+        "file": "app/web/static/js/global_search.js",
+        "selector": ".rail-search-group"
+      }
     }
   },
   "desktop_only": {

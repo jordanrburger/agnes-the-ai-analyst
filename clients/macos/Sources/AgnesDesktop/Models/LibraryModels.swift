@@ -7,6 +7,24 @@ extension KeyedDecodingContainer {
   func value<T: Decodable>(_ key: Key, default fallback: T) -> T {
     (try? decodeIfPresent(T.self, forKey: key)).flatMap { $0 } ?? fallback
   }
+
+  /// Deferred wave, B1 (Task 1 Minors 1/2): an identity-bearing field
+  /// (`Identifiable.id`, or a `key` used as one) must never silently
+  /// default to `""` on absence or blank — that collapses distinct rows
+  /// onto the same SwiftUI identity, and a caller cannot tell "the server
+  /// omitted this" apart from "the id really is empty". Missing or empty
+  /// throws a typed `DecodingError`, exactly like any other malformed
+  /// field the strict half of this decoder already rejects.
+  func requiredID(_ key: Key) throws -> String {
+    let value = try? decodeIfPresent(String.self, forKey: key)
+    guard let value, !value.isEmpty else {
+      throw DecodingError.dataCorrupted(
+        DecodingError.Context(
+          codingPath: codingPath + [key],
+          debugDescription: "missing or empty required identity field \"\(key.stringValue)\""))
+    }
+    return value
+  }
 }
 
 public struct LibraryGeneratedFor: Decodable, Equatable, Sendable {
@@ -182,7 +200,7 @@ public struct LibraryRow: Decodable, Equatable, Sendable, Identifiable {
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     kind = c.value(.kind, default: "")
-    id = c.value(.id, default: "")
+    id = try c.requiredID(.id)
     key = c.value(.key, default: "\(kind):\(id)")
     backing = try? c.decodeIfPresent(LibraryBacking.self, forKey: .backing)
     name = c.value(.name, default: "")
@@ -229,7 +247,7 @@ public struct LibrarySection: Decodable, Equatable, Sendable, Identifiable {
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    key = c.value(.key, default: "")
+    key = try c.requiredID(.key)
     label = c.value(.label, default: "")
     lede = try? c.decodeIfPresent(String.self, forKey: .lede)
     total = c.value(.total, default: 0)
@@ -248,12 +266,18 @@ public struct LibraryTab: Decodable, Equatable, Sendable, Identifiable {
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    key = c.value(.key, default: "")
+    key = try c.requiredID(.key)
     label = c.value(.label, default: "")
     sections = c.value(.sections, default: [])
   }
 
   enum CodingKeys: String, CodingKey { case key, label, sections }
+}
+
+/// `library add|remove --json`'s real wrapper — see
+/// `AgnesCLIOutputParser.parseLibraryRow`.
+struct LibraryRowEnvelope: Decodable {
+  let row: LibraryRow
 }
 
 public struct LibraryModel: Decodable, Equatable, Sendable {
@@ -264,9 +288,16 @@ public struct LibraryModel: Decodable, Equatable, Sendable {
   public let nextCursor: String?
 }
 
-/// `library show <kind> <id>`: the kind's detail hero plus the same `access`
-/// block. Every kind-specific field is optional; a kind that does not carry
-/// one simply leaves it empty.
+/// `library show <kind> <id>`: the real, NESTED `{"row": ..., "detail": ...,
+/// "access": ...}` body (verified against `cli/commands/library.py:170-201`
+/// and `app/api/library.py:360-383`, read-only, on
+/// `pd-desktop-web-ia-parity`) — `row` carries the row's own identity fields
+/// (the same shape `library list` serializes), `detail` is a free-form,
+/// kind-specific bag of extra fields (`use_cases`/`skills`/`agents`/…), and
+/// top-level `access` is `row.access` re-served at the top for convenience
+/// (`match.wire["access"]`, verified identical). Every kind-specific
+/// `detail` field is optional; a kind that does not carry one simply leaves
+/// it empty.
 public struct LibraryDetail: Decodable, Equatable, Sendable {
   public let kind: String
   public let detailId: String
@@ -286,31 +317,99 @@ public struct LibraryDetail: Decodable, Equatable, Sendable {
   public let access: LibraryAccess
   public let detailPath: String?
 
-  public init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    kind = c.value(.kind, default: "")
-    detailId = c.value(.id, default: "")
-    name = c.value(.name, default: "")
-    description = try? c.decodeIfPresent(String.self, forKey: .description)
-    version = try? c.decodeIfPresent(String.self, forKey: .version)
-    tagline = try? c.decodeIfPresent(String.self, forKey: .tagline)
-    useCases = c.value(.useCases, default: [])
-    skills = c.value(.skills, default: [])
-    agents = c.value(.agents, default: [])
-    commands = c.value(.commands, default: [])
-    mcpServers = c.value(.mcpServers, default: [])
-    tables = c.value(.tables, default: [])
-    state = try? c.decodeIfPresent(String.self, forKey: .state)
-    url = try? c.decodeIfPresent(String.self, forKey: .url)
-    syncState = try? c.decodeIfPresent(String.self, forKey: .syncState)
-    access = c.value(.access, default: LibraryAccess.none)
-    detailPath = try? c.decodeIfPresent(String.self, forKey: .detailPath)
+  private struct RowFields: Decodable {
+    let kind: String
+    let id: String
+    let name: String
+    let description: String?
+    let detailPath: String?
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      kind = c.value(.kind, default: "")
+      id = try c.requiredID(.id)
+      name = c.value(.name, default: "")
+      description = try? c.decodeIfPresent(String.self, forKey: .description)
+      detailPath = try? c.decodeIfPresent(String.self, forKey: .detailPath)
+    }
+
+    enum CodingKeys: String, CodingKey { case kind, id, name, description, detailPath }
   }
 
-  enum CodingKeys: String, CodingKey {
-    case kind, id, name, description, version, tagline, useCases, skills, agents, commands
-    case mcpServers, tables, state, url, syncState, access, detailPath
+  private struct DetailFields: Decodable {
+    let version: String?
+    let tagline: String?
+    let useCases: [String]
+    let skills: [String]
+    let agents: [String]
+    let commands: [String]
+    let mcpServers: [String]
+    let tables: [String]
+    let state: String?
+    let url: String?
+    let syncState: String?
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      version = try? c.decodeIfPresent(String.self, forKey: .version)
+      tagline = try? c.decodeIfPresent(String.self, forKey: .tagline)
+      useCases = c.value(.useCases, default: [])
+      skills = c.value(.skills, default: [])
+      agents = c.value(.agents, default: [])
+      commands = c.value(.commands, default: [])
+      mcpServers = c.value(.mcpServers, default: [])
+      tables = c.value(.tables, default: [])
+      state = try? c.decodeIfPresent(String.self, forKey: .state)
+      url = try? c.decodeIfPresent(String.self, forKey: .url)
+      syncState = try? c.decodeIfPresent(String.self, forKey: .syncState)
+    }
+
+    enum CodingKeys: String, CodingKey {
+      case version, tagline, useCases, skills, agents, commands, mcpServers, tables, state, url
+      case syncState
+    }
+
+    private init() {
+      version = nil
+      tagline = nil
+      useCases = []
+      skills = []
+      agents = []
+      commands = []
+      mcpServers = []
+      tables = []
+      state = nil
+      url = nil
+      syncState = nil
+    }
+
+    static let empty = DetailFields()
   }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let row = try c.decode(RowFields.self, forKey: .row)
+    kind = row.kind
+    detailId = row.id
+    name = row.name
+    description = row.description
+    detailPath = row.detailPath
+    let detail = c.value(.detail, default: DetailFields.empty)
+    version = detail.version
+    tagline = detail.tagline
+    useCases = detail.useCases
+    skills = detail.skills
+    agents = detail.agents
+    commands = detail.commands
+    mcpServers = detail.mcpServers
+    tables = detail.tables
+    state = detail.state
+    url = detail.url
+    syncState = detail.syncState
+    access = c.value(.access, default: LibraryAccess.none)
+  }
+
+  enum CodingKeys: String, CodingKey { case row, detail, access }
 }
 
 /// The v1 filter subset (spec 3.3: kind, "Not added yet", "Yours or shared";

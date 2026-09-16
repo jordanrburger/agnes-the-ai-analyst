@@ -14,18 +14,22 @@ private func printLine(_ json: String) {
   write(Data((json + "\n").utf8), to: FileHandle.standardOutput)
 }
 
-/// `chat sessions pin|unpin|rename|archive|unarchive` all return the updated
-/// row (`AgnesCLIOutputParser.parseConversationRow`, a flat object read
-/// field-by-field via `JSONValue`) — one builder covers every verb so each
-/// case above only supplies what it changed.
-private func conversationRowJSON(
+/// Deferred wave, section A, D2: `chat sessions pin|unpin|rename|archive|
+/// unarchive --json` return the MINIMAL real shape — `{"id", "pinned"}`
+/// (`app/api/chat.py:415`), `{"id", "title"}` (`:473`), `{"id", "archived"}`
+/// (`:654`), verified read-only — never a full conversation row.
+/// `AgnesCLIOutputParser.parseConversationRow` reads every field optionally
+/// via `JSONValue`, so this stays a decode-compatible superset shrunk to
+/// what the server actually sends; a caller must not assume `title`/
+/// `messageCount`/etc. survive a pin/rename/archive response.
+private func minimalConversationRowJSON(
   id: String, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil
 ) -> String {
-  """
-  {"id": "\(id)", "title": "\(title ?? "Weekly sync")", "agent_id": "a_1", "surface": "web",
-   "last_message_at": "2026-09-14T09:00:00Z", "message_count": 4,
-   "pinned": \(pinned ?? false), "archived": \(archived ?? false)}
-  """
+  var fields = ["\"id\": \"\(id)\""]
+  if let pinned { fields.append("\"pinned\": \(pinned)") }
+  if let title { fields.append("\"title\": \"\(title)\"") }
+  if let archived { fields.append("\"archived\": \(archived)") }
+  return "{\(fields.joined(separator: ", "))}"
 }
 
 private let out = FileHandle.standardOutput
@@ -106,19 +110,17 @@ if !allArguments.isEmpty {
     exit(0)
 
   case let args where args.first == "library" && args.count >= 4 && args[1] == "show":
-    // Fix round 1 finding (discovered while implementing C1, not in the
-    // review): `cli/commands/library.py:170-201` (`library_show`) prints the
-    // NESTED `{"row": ..., "detail": ..., "access": ...}` shape, but the
-    // desktop's `LibraryDetail.init(from:)` (`Models/LibraryModels.swift:289`)
-    // decodes a FLAT object (kind/id/name/access at the top level) — the
-    // same class of drift C2 found in `search`. This fixture matches what
-    // `LibraryDetail` needs TODAY (so this test proves the argument-building
-    // + spawn + decode plumbing), not what `library show --json` on
-    // `pd-desktop-web-ia-parity` actually prints. Tracked separately — see
-    // the fix-round report's Concerns section.
+    // Deferred wave, section A: `cli/commands/library.py:170-201`
+    // (`library_show`) prints the NESTED `{"row": ..., "detail": ...,
+    // "access": ...}` shape (verified read-only against
+    // `pd-desktop-web-ia-parity`'s `app/api/library.py:360-383`, whose
+    // `get_library_item` returns exactly this). `LibraryDetail.init(from:)`
+    // (`Models/LibraryModels.swift`) now decodes that nested shape — this
+    // fixture is the real one, not a decoder-shaped stand-in.
     printLine(#"""
-      {"kind": "data_package", "id": "crm", "name": "CRM - Customers, Contracts & Sales",
-       "description": "Accounts, contacts and closed revenue.",
+      {"row": {"kind": "data_package", "id": "crm", "name": "CRM - Customers, Contracts & Sales",
+        "description": "Accounts, contacts and closed revenue."},
+       "detail": {"tables": ["accounts", "contacts", "opportunities"]},
        "access": {"member": true, "requirement": "required", "label": "Your agents use this",
          "actions": {"add": {"available": false, "reason": "already_member"},
                      "remove": {"available": false, "reason": "required_by_admin", "label": "Required by your admin"}}}}
@@ -126,28 +128,29 @@ if !allArguments.isEmpty {
     exit(0)
 
   case let args where args.first == "library" && args.count >= 4 && (args[1] == "add" || args[1] == "remove"):
-    // Fix round 1 finding (same class as `library show` above):
-    // `cli/commands/library.py:203-238` (`_membership`) prints
-    // `{"row": {...}}`, but `AgnesCLIOutputParser.parseLibraryRow` decodes
-    // text directly as a bare `LibraryRow`. This fixture matches the
-    // desktop's current decoder so the plumbing test is green; the real
-    // shape mismatch is tracked separately, not silently fixed here.
+    // Deferred wave, section A: `cli/commands/library.py:203-238`
+    // (`_membership`) prints `{"row": {...}}` (verified read-only). This is
+    // the real shape now — `AgnesCLIOutputParser.parseLibraryRow` unwraps
+    // `row`.
     let member = args[1] == "add"
     printLine(#"""
-      {"key": "data_package:web", "kind": "data_package", "id": "web", "name": "Web sessions",
-       "owner": {"kind": "me", "label": "You", "is_me": true},
-       "sharing": {"kind": "private", "label": "Private"},
-       "access": {"member": \#(member), "requirement": "available",
-         "actions": {"add": {"available": \#(!member), "reason": "not_member"},
-                     "remove": {"available": \#(member), "reason": "not_member"}}}}
+      {"row": {"key": "data_package:web", "kind": "data_package", "id": "web", "name": "Web sessions",
+        "owner": {"kind": "me", "label": "You", "is_me": true},
+        "sharing": {"kind": "private", "label": "Private"},
+        "access": {"member": \#(member), "requirement": "available",
+          "actions": {"add": {"available": \#(!member), "reason": "not_member"},
+                      "remove": {"available": \#(member), "reason": "not_member"}}}}}
       """#)
     exit(0)
 
   case ["agent", "list", "--json"]:
     // Verified against `cli/commands/agent.py:188-199` (`list_agents`):
     // `rows = resp.json().get("data", [])`, then `json.dumps(rows)` — a BARE
-    // array (the CLI already unwraps `data`), matching
-    // `AgnesCLIOutputParser.parseAgents`'s `value.arrayValue` expectation.
+    // array (the CLI already unwraps `data`), matching both
+    // `AgnesCLIOutputParser.parseAgents`'s `value.arrayValue` expectation
+    // AND (deferred wave, section A) `parseAgentCards`'s
+    // `AgentCardEnvelope`, which now decodes a bare array too — the
+    // `agentCards()` gap this fixture used to leave open is closed.
     printLine(#"""
       [{"id": "a_1", "slug": "revenue", "name": "Revenue analyst"},
        {"id": "a_3", "slug": "insights", "name": "Insights"}]
@@ -155,27 +158,22 @@ if !allArguments.isEmpty {
     exit(0)
 
   case let args where args.first == "search":
-    // Fix round 1, C2 (coordinator ruling): the real `/api/knowledge/search`
-    // — `cli/commands/search.py:67-73` (`typer.echo(json_lib.dumps(body))`
+    // Deferred wave, section A: the real `/api/knowledge/search` —
+    // `cli/commands/search.py:65-72` (`typer.echo(json_lib.dumps(body))`
     // where `body = api_get_json("/api/knowledge/search", q=query, k=k)`)
-    // and `app/api/knowledge_search.py` — returns a FLAT
-    // `{"query": ..., "results": [...], "retrieval": ...}`, never `groups`.
-    // The desktop's `SearchResponse` (`Models/SearchModels.swift:85`)
-    // requires `groups`, matching neither today's real endpoint nor any
-    // grouped/native-open contract that endpoint implements anywhere in
-    // this tree (`grep` for `"open"`/`"native"`/`"destination"` under
-    // `app/api/knowledge_search.py` and `src/search/unified.py` finds none).
-    // This fixture keeps the grouped shape the CURRENT decoder needs — the
-    // same tracked, separate gap as `library show`/`library add|remove`
-    // above — so this test proves the Swift-side plumbing without silently
-    // claiming today's server already speaks this contract. See
-    // `tests/chat_jsonl_fake_server.py`'s `search` fixture for the real flat
-    // shape.
+    // and `app/api/knowledge_search.py:315` — returns a FLAT
+    // `{"query": ..., "results": [...], "retrieval": ...}`. `SearchResponse`
+    // (`Models/SearchModels.swift`) now decodes that flat shape directly and
+    // groups locally for the popover; this fixture carries one `table` row
+    // and one `chunk` row, the two real `results[]` shapes
+    // `src/search/unified.py`'s `_table_scores` and
+    // `src/ingest/retrieval.py`'s chunk result dict build.
     printLine(#"""
-      {"groups": [
-        {"key": "data", "label": "Data", "results": [
-          {"id": "data_package:crm", "title": "CRM", "subtitle": "Data package",
-           "open": {"native": {"destination": "library", "key": "data_package:crm"}}}]}
+      {"query": "crm", "retrieval": "hybrid", "results": [
+        {"type": "table", "table_id": "crm", "name": "CRM", "description": "Customer accounts.",
+         "score": 0.91, "pivot_hint": "structured data — query with SQL via `agnes query`, table id: crm"},
+        {"type": "chunk", "file_id": "f9", "filename": "Q3 board deck.pdf", "ordinal": 0,
+         "text": "quarterly board deck content", "score": 0.5, "matched_on": "body"}
       ]}
       """#)
     exit(0)
@@ -194,27 +192,27 @@ if !allArguments.isEmpty {
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
     && args.count >= 3 && args[2] == "pin":
-    printLine(conversationRowJSON(id: args[3], pinned: true))
+    printLine(minimalConversationRowJSON(id: args[3], pinned: true))
     exit(0)
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
     && args.count >= 3 && args[2] == "unpin":
-    printLine(conversationRowJSON(id: args[3], pinned: false))
+    printLine(minimalConversationRowJSON(id: args[3], pinned: false))
     exit(0)
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
     && args.count >= 3 && args[2] == "rename":
-    printLine(conversationRowJSON(id: args[3], title: args.count > 4 ? args[4] : nil))
+    printLine(minimalConversationRowJSON(id: args[3], title: args.count > 4 ? args[4] : nil))
     exit(0)
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
     && args.count >= 3 && args[2] == "archive":
-    printLine(conversationRowJSON(id: args[3], archived: true))
+    printLine(minimalConversationRowJSON(id: args[3], archived: true))
     exit(0)
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
     && args.count >= 3 && args[2] == "unarchive":
-    printLine(conversationRowJSON(id: args[3], archived: false))
+    printLine(minimalConversationRowJSON(id: args[3], archived: false))
     exit(0)
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
@@ -224,14 +222,17 @@ if !allArguments.isEmpty {
 
   case let args where args.first == "chat" && args.count >= 2 && args[1] == "sessions"
     && args.count >= 3 && args[2] == "files":
-    // Verified against `cli/commands/chat.py:1132-1143`
-    // (`chat_sessions_files_list`): server body verbatim, matching
-    // `Fixtures/handauthored_session_files.json`.
+    // Deferred wave, section A, D1: `app/api/chat_session_files.py:345-357`'s
+    // `SessionFileEntry`/`SessionFilesResponse` (verified read-only) is
+    // `{"files": [{path, name, size_bytes, modified_at}], "truncated",
+    // "source", "supported"}` — never `{"items": [...]}`, and no file
+    // carries a `group`. `ConversationFile.init(from:)`
+    // (`Models/ConversationCommandModels.swift`) now decodes exactly this.
     printLine(#"""
-      {"items": [
-        {"id": "f_1", "name": "orders.csv", "group": "uploaded", "size_bytes": 20480, "created_at": "2026-09-14T10:00:00Z"},
-        {"id": "f_2", "name": "revenue.png", "group": "generated", "size_bytes": 88100, "created_at": "2026-09-14T10:04:00Z"}
-      ]}
+      {"files": [
+        {"path": "workspace/orders.csv", "name": "orders.csv", "size_bytes": 20480, "modified_at": "2026-09-14T10:00:00Z"},
+        {"path": "workspace/revenue.png", "name": "revenue.png", "size_bytes": 88100, "modified_at": "2026-09-14T10:04:00Z"}
+      ], "truncated": false, "source": "host", "supported": true}
       """#)
     exit(0)
 

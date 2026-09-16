@@ -107,7 +107,13 @@ final class ChatParitySurfaceTests: XCTestCase {
 
   /// Spec 3.2: the Files drawer lists uploaded and generated files; without
   /// the `artifacts` capability it shows only the uploaded ones plus a note.
-  func testFilesDrawerSplitsUploadedFromGenerated() async throws {
+  /// Deferred wave, section A, D1: the real `chat sessions files` wire
+  /// (`app/api/chat_session_files.py`'s `SessionFileEntry`) has no `group`
+  /// field at all — every file decodes to the `.uploaded` default, and
+  /// `generatedFiles` is empty. This replaces the old fixture-invented
+  /// "splits uploaded from generated" scenario, which no server response
+  /// could ever produce.
+  func testFilesDrawerListsEveryFileUnderUploadedWhenTheServerSendsNoGroup() async throws {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     cli.filesResult = .success(
       try AgnesCLIOutputParser.parseConversationFiles(
@@ -115,8 +121,9 @@ final class ChatParitySurfaceTests: XCTestCase {
 
     await model.refreshFiles(executable: executable)
 
-    XCTAssertEqual(model.uploadedFiles.map(\.id), ["f_1"])
-    XCTAssertEqual(model.generatedFiles.map(\.id), ["f_2"])
+    XCTAssertEqual(
+      model.uploadedFiles.map(\.id), ["workspace/orders.csv", "workspace/revenue.png"])
+    XCTAssertEqual(model.generatedFiles, [])
     XCTAssertEqual(model.generatedFilesNotice, Vocabulary.chatGeneratedFilesUnavailable)
   }
 
@@ -275,9 +282,9 @@ final class ChatParitySurfaceTests: XCTestCase {
   func testFilesDrawerKeepsAFileWithAnUnknownGroup() async throws {
     await connect(capabilities: ["send", "cancel", "upload", "history", "delete", "exit"])
     let json = """
-      {"items": [
-        {"id": "f_1", "name": "orders.csv", "group": "uploaded", "size_bytes": 1},
-        {"id": "f_3", "name": "weird.bin", "group": "archived", "size_bytes": 2}
+      {"files": [
+        {"path": "f_1", "name": "orders.csv", "group": "uploaded", "size_bytes": 1},
+        {"path": "f_3", "name": "weird.bin", "group": "archived", "size_bytes": 2}
       ]}
       """
     cli.filesResult = .success(try AgnesCLIOutputParser.parseConversationFiles(json))

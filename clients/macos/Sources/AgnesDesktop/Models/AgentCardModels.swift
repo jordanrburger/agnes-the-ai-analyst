@@ -139,7 +139,7 @@ public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    id = c.value(.id, default: "")
+    id = try c.requiredID(.id)
     slug = try? c.decodeIfPresent(String.self, forKey: .slug)
     name = try? c.decodeIfPresent(String.self, forKey: .name)
     statusRaw = c.value(.status, default: "draft")
@@ -160,6 +160,23 @@ public struct AgentCard: Decodable, Equatable, Sendable, Identifiable {
   }
 }
 
+/// `agent list --json` prints a BARE array (`cli/commands/agent.py:188-196`,
+/// verified on `pd-desktop-web-ia-parity`, read-only: `rows =
+/// resp.json().get("data", [])` then `json.dumps(rows)` — the CLI already
+/// unwraps `data`). This envelope decodes either that bare array OR a
+/// `{"data": [...]}` object, so a future CLI revision that stops unwrapping
+/// does not silently break this decode either.
 struct AgentCardEnvelope: Decodable {
   let data: [AgentCard]
+
+  init(from decoder: Decoder) throws {
+    if let array = try? [AgentCard](from: decoder) {
+      data = array
+      return
+    }
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    data = try c.decode([AgentCard].self, forKey: .data)
+  }
+
+  enum CodingKeys: String, CodingKey { case data }
 }

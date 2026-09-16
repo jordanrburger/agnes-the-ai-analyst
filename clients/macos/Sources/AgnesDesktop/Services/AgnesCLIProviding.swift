@@ -519,8 +519,16 @@ enum AgnesCLIOutputParser {
     try decode(LibraryDetail.self, from: text)
   }
 
+  /// `library add|remove --json` prints `{"row": {...}}`
+  /// (`cli/commands/library.py:196-201`, `_membership`, verified read-only
+  /// on `pd-desktop-web-ia-parity`) — this also accepts a bare row so an
+  /// existing hand-authored test fixture that predates that finding keeps
+  /// decoding.
   static func parseLibraryRow(_ text: String) throws -> LibraryRow {
-    try decode(LibraryRow.self, from: text)
+    if let wrapped = try? decode(LibraryRowEnvelope.self, from: text) {
+      return wrapped.row
+    }
+    return try decode(LibraryRow.self, from: text)
   }
 
   static func parseWhoami(_ text: String) throws -> AccountIdentity {
@@ -552,7 +560,7 @@ enum AgnesCLIOutputParser {
   }
 
   static func parseConversationFiles(_ text: String) throws -> [ConversationFile] {
-    try decode(ConversationFileEnvelope.self, from: text).items
+    try decode(ConversationFileEnvelope.self, from: text).files
   }
 
   static func parseTranscriptMessages(_ text: String) throws -> [ChatTranscriptMessage] {

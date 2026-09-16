@@ -381,7 +381,7 @@ final class ChatIntegrationTests: XCTestCase {
 
   func testChatSessionsFiles() async throws {
     let files = try await oneShotClient().conversationFiles(executable: oneShotFakeChild, conversationID: "s1")
-    XCTAssertEqual(files.map(\.id), ["f_1", "f_2"])
+    XCTAssertEqual(files.map(\.id), ["workspace/orders.csv", "workspace/revenue.png"])
   }
 
   func testChatTranscript() async throws {

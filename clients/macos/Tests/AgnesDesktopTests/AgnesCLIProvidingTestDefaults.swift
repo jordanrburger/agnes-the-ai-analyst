@@ -74,6 +74,6 @@ extension AgnesCLIProviding {
   func deleteConversation(executable: URL, conversationID: String, permanent: Bool) async throws {}
   func agentCards(executable: URL) async throws -> [AgentCard] { [] }
   func search(executable: URL, term: String, limit: Int) async throws -> SearchResponse {
-    SearchResponse(groups: [])
+    SearchResponse()
   }
 }

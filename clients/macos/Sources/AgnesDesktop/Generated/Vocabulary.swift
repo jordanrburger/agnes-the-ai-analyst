@@ -183,6 +183,12 @@ public enum Vocabulary {
   public static let chatStop = "Stop"
   public static let chatUploadTableNamePlaceholder = "Table name (optional, defaults to filename)"
   public static let chatUploadConfirm = "Upload"
+  public static let searchGroupTable = "Tables"
+  public static let searchGroupMetric = "Metrics"
+  public static let searchGroupGlossary = "Glossary"
+  public static let searchGroupPlugin = "Plugins"
+  public static let searchGroupKnowledge = "Knowledge"
+  public static let searchGroupChunk = "Documents"
 
   public static let desktopSettings = "Desktop settings…"
   public static let desktopSettingsHeading = "Desktop settings"

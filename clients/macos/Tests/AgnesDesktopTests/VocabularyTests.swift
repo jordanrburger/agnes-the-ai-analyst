@@ -146,6 +146,11 @@ final class VocabularyTests: XCTestCase {
       // Agents screen title and the rail's Agents entry — three different
       // referents, one correct English word for each.
       ["agents.title", "library.detail_agents", "rail.agents"],
+      // Deferred wave, section A: the search popover's "Knowledge" group
+      // heading (`global_search.js`'s `GROUPS` — the corporate-memory
+      // result bucket) is the same plain English word as the Library tab
+      // named "Knowledge" — two different screens, one correct word each.
+      ["library.tab_knowledge", "search.group_knowledge"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {

@@ -42,7 +42,7 @@ public struct ChatSuggestion: Decodable, Equatable, Sendable, Identifiable {
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    id = c.value(.id, default: "")
+    id = try c.requiredID(.id)
     label = c.value(.label, default: "")
     icon = try? c.decodeIfPresent(String.self, forKey: .icon)
     action = c.value(.action, default: .empty)
