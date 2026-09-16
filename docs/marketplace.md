@@ -214,10 +214,21 @@ bundle onto the **same entity** rather than requiring a new one.
   verdict (or immediately, if `guardrails.enabled: false`).
 - A second PUT (or a version restore) is refused with 409
   `prior_version_pending` while an earlier edit is still under review.
-- Prior versions are never deleted — `POST
+- **Approved** prior versions are kept and restorable — `POST
   /api/store/entities/{entity_id}/versions/{version_no}/restore` rolls back
   to one, re-running today's guardrails against it (rules tighten over
   time, so an old, already-approved version isn't grandfathered in).
+  Restore is deliberately limited to approved versions: a rejected edit is
+  refused with `400 version_not_approved`, so a version that never passed
+  review cannot be reinstated by rolling back to it.
+- A **rejected** edit's bundle bytes are not kept forever. The daily
+  blocked-bundle purge (`store-blocked-purge`, 04:00 UTC) reclaims the
+  `versions/v<N>/` bytes of a submission in a terminal-blocked state once it
+  is older than `guardrails.blocked_bundle_ttl_days` (default 30; `0` retains
+  indefinitely), leaving the item, its live bundle and every install
+  untouched. The submission row, its SHA-256 and its size are preserved on
+  purpose, so the history of the rejection survives even though the bytes do
+  not.
 - A metadata-only PUT (no `file` field — just name/description/category/etc.)
   skips the bundle pipeline and version bump entirely.
 - Both paths feed the same served `marketplace.zip` / `marketplace.git`; a
