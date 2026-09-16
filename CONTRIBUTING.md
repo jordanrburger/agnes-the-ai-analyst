@@ -50,6 +50,22 @@ Like a human's approval under this ruleset, Devin's persists across later
 pushes (Devin re-reviews only some of them) and falls to a later Devin review
 that lists issues. What follows from that, for an agent or a person:
 
+- **Make the PR ready as soon as it is finished — that is what starts the
+  review.** Devin reviews ready (non-draft) PRs and ignores drafts, so a
+  finished PR left in draft waits for a verdict that never comes, and without
+  that verdict there is no approval and no queue entry. Draft is for what is
+  genuinely unfinished or what you deliberately do not want merged (`CLAUDE.md`
+  → *Git commits & pull requests*), not for a change that is done and waiting
+  to be looked at.
+- **Arm the two switches at un-draft time.** *Autofix* — Claude Code desktop's
+  CI monitor (the CI popover's checkboxes, or `ccd_pr set_monitor` with
+  `auto_fix` + `address_comments`, one switch on this machine) — wakes the
+  session on CI failures, merge conflicts and review comments, so Devin's
+  findings get addressed rather than polled for; without the desktop app, watch
+  `pulls/<N>/reviews` yourself, since Devin posts as a review and not always as
+  a check. *Auto-merge* (next bullet) hands the PR to the queue once the gates
+  are satisfied. The sequence is: ready → Devin review → findings addressed →
+  clean verdict approves → queue.
 - **To land a ready PR, queue it:** `gh pr merge <N> --merge --auto` (or "Merge when ready" in the UI). The queue builds `main`
   plus your PR plus whatever else is queued, runs the required checks on that
   merged result once (`ci.yml` runs on `merge_group`), and merges. The merge
@@ -67,8 +83,10 @@ that lists issues. What follows from that, for an agent or a person:
   issue, and re-ping that person every two hours until it moves. Two long autonomous runs lost 18 h and 33 h each modelling
   "needs an approving review" for a badge that was never the gate (#2295).
 - **Un-draft only when you would merge as-is** (`CLAUDE.md`: "ready for review"
-  means "ready to merge") and name a reviewer at un-draft time, so the blocker
-  has an owner from the first minute.
+  means "ready to merge"). Where a human approval is the gate — an outside
+  collaborator's PR, the cut PR — name that approver at un-draft time, so the
+  blocker has an owner from the first minute; for a member's PR the approver is
+  Devin's verdict and there is nobody to name.
 - **Bypass is the exception, with a stated reason.** `internal` members can
   merge around the queue (`gh pr merge <N> --merge --admin`) for a hotfix, the
   cut PR, or a PR Devin never analysed after its last push (no "Devin Review"
