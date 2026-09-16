@@ -241,6 +241,16 @@ public final class RefreshCoordinator: ObservableObject {
   /// sweep — not just the one already in flight — has actually run, so
   /// `await coordinator.refreshAll(...)` never returns before ITS OWN
   /// request has been honoured.
+  ///
+  /// Final review, M6 (deferred, documented rather than fixed): a later
+  /// `.mutation` overwriting a pending `.timer`/`.foreground` means
+  /// `runSweep`'s `.mutation` branch — library + dashboard only — can run
+  /// in place of what would have been a full sweep. Not incorrect (the
+  /// full sweep's own reason self-corrects on the next 60 s tick), but a
+  /// caller relying on THAT PARTICULAR pending sweep actually being full
+  /// would be surprised. A reason-merge rule (rank reasons, keep the
+  /// broadest pending one) would close this; not implemented because
+  /// nothing on this branch depends on the distinction today.
   public func refreshAll(reason: Reason, executable: URL?) async {
     pendingSweep = (reason, executable)
     if let running = sweepTask {
