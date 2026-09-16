@@ -1609,12 +1609,12 @@
             border:1px solid var(--ds-border); border-radius:var(--ds-radius-pill);
             background:var(--ds-surface-dim); color:var(--ds-text-primary);
         }
-        .atp-field { position:relative; }
+        /* In the dialog's flow, not floated over it: the modal body clips an
+           absolutely-positioned list, and a dialog this small should simply
+           grow to show the choices under the field. */
         .atp-options {
-            position:absolute; left:0; right:0; top:100%; z-index:20; margin-top:4px;
-            max-height:260px; overflow-y:auto; background:var(--ds-surface);
+            margin-top:6px; max-height:260px; overflow-y:auto; background:var(--ds-surface);
             border:1px solid var(--ds-border); border-radius:var(--ds-radius-md);
-            box-shadow:var(--ds-shadow-md);
         }
         .atp-opt { display:flex; flex-direction:column; gap:2px; padding:8px 12px; cursor:pointer; }
         .atp-opt + .atp-opt { border-top:1px solid var(--ds-border-light); }
@@ -3359,10 +3359,19 @@
         _renderAtpOptions(false);
       }
 
+      // Names that START with the query lead, then the rest that contain it,
+      // each A–Z — so the highlighted first row for "Sa" is Sales, not a
+      // package that merely has "sa" somewhere in its name.
       function _atpMatches(q) {
         var needle = String(q || '').trim().toLowerCase();
+        var rank = function(pkg) {
+          var at = pkg.name.toLowerCase().indexOf(needle);
+          return at === -1 ? 2 : (at === 0 ? 0 : 1);
+        };
         return (_atpPackages || []).filter(function(pkg) {
-          return !needle || pkg.name.toLowerCase().indexOf(needle) !== -1;
+          return !needle || rank(pkg) < 2;
+        }).sort(function(a, b) {
+          return (needle ? rank(a) - rank(b) : 0) || a.name.localeCompare(b.name);
         }).slice(0, 50);
       }
 
@@ -3429,15 +3438,20 @@
         input.focus();
       }
 
-      // What the field means right now: the picked option, else the typed
-      // text — an exact name match is that package, anything else is a new
-      // one. Typing is enough; nobody has to find the row for a name they
-      // just wrote out in full.
+      // What the field means right now: the picked option; else the
+      // highlighted row (the first match while typing); else the typed text —
+      // an exact name match is that package, anything else is a new one.
       function _resolveAtpChoice() {
         if (_atpChosen) return _atpChosen;
         var q = document.getElementById('bulk-assign-package').value.trim();
         if (!q) return null;
-        var exact = (_atpPackages || []).find(function(pkg) { return pkg.name.toLowerCase() === q.toLowerCase(); });
+        var matches = _atpMatches(q);
+        var exact = matches.find(function(pkg) { return pkg.name.toLowerCase() === q.toLowerCase(); });
+        // The highlighted row, when there is one: a package, or the create row
+        // that follows the matches.
+        if (_atpActive >= 0 && _atpActive < matches.length) {
+          return { id: matches[_atpActive].id, name: matches[_atpActive].name };
+        }
         return exact ? { id: exact.id, name: exact.name } : { create: q };
       }
 
@@ -3600,7 +3614,11 @@
         input.addEventListener('focus', function() { _renderAtpOptions(true); });
         input.addEventListener('input', function() {
           if (_atpChosen && input.value.trim() !== (_atpChosen.create || _atpChosen.name)) _atpChosen = null;
-          _atpActive = -1;
+          // The first row is highlighted while a query is typed, so Enter and
+          // the primary button act on it: "Sa" means Sales, not a new package
+          // called "Sa". The create row leads only when nothing matches; with
+          // matches on screen it is picked by arrowing to it or clicking it.
+          _atpActive = input.value.trim() ? 0 : -1;
           _renderAtpOptions(true);
           _syncAtpSubmit();
         });
@@ -3876,13 +3894,11 @@
           <div id="bulk-assign-tables" class="atp-tables" aria-label="Tables being added"></div>
           <div class="form-group">
             <label class="form-label" for="bulk-assign-package">Package</label>
-            <div class="atp-field">
-              <input id="bulk-assign-package" type="text" class="form-input" role="combobox"
-                     aria-autocomplete="list" aria-expanded="false" aria-controls="bulk-assign-options"
-                     autocomplete="off" spellcheck="false"
-                     placeholder="Choose a package, or type a name to create one">
-              <div id="bulk-assign-options" class="atp-options" role="listbox" aria-label="Packages" hidden></div>
-            </div>
+            <input id="bulk-assign-package" type="text" class="form-input" role="combobox"
+                   aria-autocomplete="list" aria-expanded="false" aria-controls="bulk-assign-options"
+                   autocomplete="off" spellcheck="false"
+                   placeholder="Choose a package, or type a name to create one">
+            <div id="bulk-assign-options" class="atp-options" role="listbox" aria-label="Packages" hidden></div>
             <div class="form-hint">An existing package, or a new name — a new package is created with
               just these tables, and you share it afterwards from its page.</div>
           </div>
