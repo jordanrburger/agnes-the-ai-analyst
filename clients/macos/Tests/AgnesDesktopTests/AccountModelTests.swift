@@ -146,6 +146,41 @@ final class AccountModelTests: XCTestCase {
       "the cached-token fallback must never announce a workspace change")
   }
 
+  /// Residual round, N1: `AccountIdentity.workspaceKey` is the one guard —
+  /// it must also catch a 200 body that decodes (I2's tolerant `init(from:)`)
+  /// but is missing `account_id`/`instance` for some reason OTHER than the
+  /// labelled `cached_token` fallback (a truncated or malformed body,
+  /// say), not only the cached-token shape `testOfflineCachedTokenWhoami…`
+  /// covers. Before this guard such a body announced `WorkspaceKey("", "")`
+  /// — I1's phantom-key cache wipe — and rendered a blank-named "signed in"
+  /// identity.
+  func testDegenerateNonCachedTokenWhoamiAlsoKeepsTheLastKnownWorkspaceKey() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    var announced: [WorkspaceKey?] = []
+    model.onWorkspaceChanged = { announced.append($0) }
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
+
+    // A 200 body with no account_id/instance and no source: "cached_token"
+    // label either — degenerate, not the documented offline fallback.
+    cli.whoamiResult = .success(
+      try AgnesCLIOutputParser.parseWhoami(#"{"name": "Ada Lovelace", "email": "user@example.com"}"#))
+    await model.refresh(executable: executable)
+
+    guard case .unavailable(let message) = model.state else {
+      return XCTFail("expected .unavailable, got \(model.state)")
+    }
+    XCTAssertEqual(message, Vocabulary.desktopAccountIdentityIncomplete)
+    XCTAssertEqual(
+      model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"),
+      "a degenerate body must never overwrite the last known workspace key")
+    XCTAssertEqual(
+      announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")],
+      "a degenerate body must never announce a workspace change")
+  }
+
   func testSignOutRunsLogoutAndLandsInTheSignedOutState() async throws {
     let cli = ChatTestCLI()
     cli.whoamiResult = .success(try identity())

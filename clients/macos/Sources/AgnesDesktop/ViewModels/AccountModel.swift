@@ -105,18 +105,23 @@ public final class AccountModel: ObservableObject {
 
     do {
       let me = try await cli.whoami(executable: executable)
-      // Final review, I2: the offline cached-token fallback carries neither
-      // a real `accountId` nor a real `instance` (both decode to their
-      // tolerant "" default) — it must never be announced as a workspace
-      // (that would read as "no workspace" and wipe every cache, exactly
-      // I1's failure mode) and must never be shown as a normal signed-in
-      // identity, which the "" placeholders would render as blank names
-      // and a blank brand.
-      guard !me.isCachedTokenFallback else {
-        state = .unavailable(Vocabulary.desktopAccountOfflineCachedToken)
+      // Residual round, N1: `me.workspaceKey` is the one guard now — it
+      // already covers `isCachedTokenFallback` (that shape carries no real
+      // `accountId`/`instance` at all) AND the more general case: ANY 200
+      // body that decodes (I2's tolerant `init(from:)`) but is missing
+      // `account_id`/`instance` for some other reason (truncated, a future
+      // partial shape) — never announce it as a workspace change (I1's
+      // phantom-key failure mode) and never render it as a normal
+      // signed-in identity (blank name, blank brand). The last known key
+      // and `state` alone carry the story.
+      guard let key = me.workspaceKey else {
+        state = .unavailable(
+          me.isCachedTokenFallback
+            ? Vocabulary.desktopAccountOfflineCachedToken
+            : Vocabulary.desktopAccountIdentityIncomplete)
         return
       }
-      announceWorkspaceIfChanged(me.workspaceKey)
+      announceWorkspaceIfChanged(key)
       let wasSignedIn = isSignedIn
       state = .signedIn(me)
       if !wasSignedIn {
