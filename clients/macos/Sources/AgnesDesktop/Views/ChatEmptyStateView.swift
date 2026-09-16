@@ -34,7 +34,12 @@ struct ChatEmptyStateView: View {
 
   private var header: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(ChatDashboardModel.greeting(for: Date(), firstName: firstName))
+      // Task 7 review, Minor 10: `dashboard.now` (refreshed on every
+      // `refresh(executable:)`, including the spec 3.9 visibility timer),
+      // not a `Date()` read at body-evaluation time — a window left open
+      // across noon or 18:00 now re-evaluates the greeting on the same
+      // cadence everything else does.
+      Text(ChatDashboardModel.greeting(for: dashboard.now, firstName: firstName))
         .font(.callout)
         .foregroundStyle(AgnesTheme.textSecondary)
       Text(Vocabulary.chatAskAnything(brand: brand))

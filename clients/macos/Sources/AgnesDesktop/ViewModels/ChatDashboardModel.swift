@@ -13,15 +13,27 @@ public final class ChatDashboardModel: ObservableObject {
   @Published public private(set) var suggestions: [ChatSuggestion] = []
   @Published public private(set) var loadState: LoadState = .idle
   @Published public private(set) var needsCLIUpdate = false
+  /// Task 7 review, Minor 10: `ChatEmptyStateView` used to read `Date()`
+  /// directly at body-evaluation time, so a window left open across noon or
+  /// 18:00 kept showing the earlier greeting until some unrelated state
+  /// change happened to re-render it. Held here instead, refreshed every
+  /// time `refresh(executable:)` runs — which `RefreshCoordinator` already
+  /// calls on the spec 3.9 visibility timer, foreground, and app launch —
+  /// so the greeting re-evaluates on the same cadence everything else does,
+  /// and a test can inject the clock instead of waiting on the wall one.
+  @Published public private(set) var now: Date
 
   /// Local noon and 18:00 split the three greetings, matching the web.
   static let afternoonStartHour = 12
   static let eveningStartHour = 18
 
   private let cli: any AgnesCLIProviding
+  private let clock: () -> Date
 
-  public init(cli: any AgnesCLIProviding = AgnesCLIClient()) {
+  public init(cli: any AgnesCLIProviding = AgnesCLIClient(), clock: @escaping () -> Date = Date.init) {
     self.cli = cli
+    self.clock = clock
+    self.now = clock()
   }
 
   /// Only a `prompt` suggestion this build can send is offered — spec 3.2's
@@ -61,6 +73,7 @@ public final class ChatDashboardModel: ObservableObject {
   }
 
   public func refresh(executable: URL) async {
+    now = clock()
     do {
       suggestions = try await cli.chatSuggestions(executable: executable)
       loadState = .loaded

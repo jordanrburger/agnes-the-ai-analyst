@@ -7,12 +7,13 @@ import XCTest
 final class ChatDashboardModelTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
 
-  private func date(hour: Int) -> Date {
+  private func date(hour: Int, minute: Int = 0) -> Date {
     var components = DateComponents()
     components.year = 2026
     components.month = 9
     components.day = 15
     components.hour = hour
+    components.minute = minute
     return Calendar(identifier: .gregorian).date(from: components)!
   }
 
@@ -28,6 +29,45 @@ final class ChatDashboardModelTests: XCTestCase {
       Vocabulary.chatGreetingAfternoon(firstName: "Petr"))
     XCTAssertEqual(
       ChatDashboardModel.greeting(for: date(hour: 21), firstName: "Petr", calendar: calendar),
+      Vocabulary.chatGreetingEvening(firstName: "Petr"))
+  }
+
+  /// Task 7 review, Minor 10: `now` is refreshed every time
+  /// `refresh(executable:)` runs — which `RefreshCoordinator` already calls
+  /// on the spec 3.9 visibility timer — so a window left open across an
+  /// hour boundary re-evaluates the greeting on the next such refresh
+  /// instead of being stuck on whatever it said when the view first
+  /// appeared. The two boundaries the greeting actually switches on:
+  /// 11:59 -> 12:00 (morning -> afternoon, `afternoonStartHour`) and
+  /// 17:59 -> 18:00 (afternoon -> evening, `eveningStartHour`).
+  func testGreetingReEvaluatesAcrossAnHourBoundaryOnRefresh() async throws {
+    let calendar = Calendar(identifier: .gregorian)
+    var current = date(hour: 11, minute: 59)
+    let cli = ChatTestCLI()
+    cli.suggestionsResult = .success([])
+    let model = ChatDashboardModel(cli: cli, clock: { current })
+
+    await model.refresh(executable: executable)
+    XCTAssertEqual(
+      ChatDashboardModel.greeting(for: model.now, firstName: "Petr", calendar: calendar),
+      Vocabulary.chatGreetingMorning(firstName: "Petr"))
+
+    current = date(hour: 12, minute: 0)
+    await model.refresh(executable: executable)
+    XCTAssertEqual(
+      ChatDashboardModel.greeting(for: model.now, firstName: "Petr", calendar: calendar),
+      Vocabulary.chatGreetingAfternoon(firstName: "Petr"))
+
+    current = date(hour: 17, minute: 59)
+    await model.refresh(executable: executable)
+    XCTAssertEqual(
+      ChatDashboardModel.greeting(for: model.now, firstName: "Petr", calendar: calendar),
+      Vocabulary.chatGreetingAfternoon(firstName: "Petr"))
+
+    current = date(hour: 18, minute: 0)
+    await model.refresh(executable: executable)
+    XCTAssertEqual(
+      ChatDashboardModel.greeting(for: model.now, firstName: "Petr", calendar: calendar),
       Vocabulary.chatGreetingEvening(firstName: "Petr"))
   }
 
