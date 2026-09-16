@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import pytest
 
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -126,7 +127,7 @@ def _patch_run_one_shot_timeout(monkeypatch):
     monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: object())
 
 
-def test_sync_timeout_degrade_returns_a_run_id_the_owner_can_resolve(pg_bridge_env):
+def test_sync_timeout_degrade_returns_a_run_id_the_owner_can_resolve(pg_bridge_env, monkeypatch):
     env = pg_bridge_env
     _patch_run_one_shot_timeout(monkeypatch)
 
