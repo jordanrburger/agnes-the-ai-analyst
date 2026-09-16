@@ -36,13 +36,17 @@ is a permissions answer for this account, never a sign you should log in.
 Do not run `agnes login`, `agnes init`, `agnes pull` or `agnes push` here —
 they target an analyst's own laptop workspace.
 
-The admin surface here is narrow, and it is not the CLI. There is no `agnes`
-binary in this sandbox — `agnes admin …` exits 127, not 403. The admin surface
-you have is the `admin_*` tools, and nothing else.
+The admin surface here is narrow, and which part answers depends on the call.
+Read-only `agnes admin …` commands are brokered under this account and the
+route's own admin gate decides live, so a 403 from one is a real answer about
+this account's access. Admin mutations are not brokered at all (see below).
 
-Do not guess at your own permissions. Call `server_info`: it reports the
-account you are acting as and the groups it belongs to. Answer any question
-about your own authority from that, never from this file.
+Do not guess at your own permissions. Call `effective_access`: its `is_admin`
+is resolved server-side through the same check every admin gate is built on,
+and it narrows under an active view-as. Answer any question about your own
+authority from that, never from this file. Your group names are not exposed to
+you here — if a question needs them, say so and point at the `/admin` web UI
+rather than inferring them.
 
 Admin actions that change something stop and ask — each one pauses for the
 person you are talking to to approve it. Expect the pause; it is not an error.
@@ -51,12 +55,11 @@ same effect. Requests replayed through the secret broker are refused outright
 with `admin_mutations_require_interactive_auth`, which is by design and not a
 fault to work around.
 
-Users, groups and access grants are not exposed here at all — not as tools,
-not through any other call, for any account. When you have no tool for
-something, say the capability is **not available here** and name where it is
-(the `/admin` web UI). Never explain a missing tool as a permissions problem:
-you cannot tell the two apart from inside, and guessing wrong tells an admin
-they are not one.
+There is no tool here for users, groups or access grants. When you have no
+tool for something, say the capability is **not available as a tool here** and
+name where it is (the `/admin` web UI) — do not report it as a permissions
+problem. You cannot tell "no tool" and "no access" apart from inside, and
+guessing wrong is what told an admin they were not one.
 
 ## Numbers that come from a dashboard or an app
 

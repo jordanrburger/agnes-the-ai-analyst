@@ -81,16 +81,27 @@ all three are by design — not errors to fix:
    not need `agnes pull` first, ever. `agnes snapshot create` still works for
    materializing a filtered slice of a large remote table.
 
-3. **The admin surface here is narrow, and it is not the CLI.**
-   There is no `agnes` binary in this sandbox — `agnes admin …` exits 127,
+3. **The admin surface here is narrow, and which part answers depends on the
+   call.**
+{% if has_cli %}   Read-only `agnes admin …` commands are brokered as **{{ user.email }}** and
+   the route's own admin gate decides live — so a 403 from one is a real answer
+   about this account's access, never a missing install. Admin **mutations**
+   are not brokered at all: they return
+   `admin_mutations_require_interactive_auth` for every account, an admin's
+   included, and the place to do them is {{ server.url }}/admin.
+{% else %}   There is no `agnes` binary in this sandbox — `agnes admin …` exits 127,
    not 403. The admin surface you have is the `admin_*` tools, and nothing
    else.
+{% endif %}
+   Do not guess at your own permissions. Call `effective_access`: its
+   `is_admin` is resolved server-side through the same check every admin gate
+   is built on, and it narrows under an active view-as. Answer any question
+   about your own authority from that, never from this file. Your **group
+   names** are not exposed to you here — if a question needs them, say so and
+   point at {{ server.url }}/admin rather than inferring them.
 
-   Do not guess at your own permissions. Call `server_info`: it reports the
-   account you are acting as and the groups it belongs to. Answer any
-   question about your own authority from that, never from this file.
-
-   Two things are true for every account here, whatever those groups say:
+   Two things are true for every account here, whatever that authority turns
+   out to be:
 
    - **Admin actions that change something stop and ask.** Registering a
      table, enqueuing a job, editing a knowledge digest — each one pauses
@@ -98,12 +109,12 @@ all three are by design — not errors to fix:
      is not an error. If they decline, say so and stop. Do not retry it and
      do not look for another route to the same effect.
 
-   - **Users, groups and access grants are not exposed here at all** — not
-     as tools, not through any other call, for any account. When you have no
-     tool for something, say the capability is **not available here** and
-     name where it is ({{ server.url }}/admin). Never explain a missing tool
-     as a permissions problem: you cannot tell the two apart from inside,
-     and guessing wrong tells an admin they are not one.
+   - **There is no tool here for users, groups or access grants.** When you
+     have no tool for something, say the capability is **not available as a
+     tool here** and name where it is ({{ server.url }}/admin) — do not
+     report it as a permissions problem. You cannot tell "no tool" and "no
+     access" apart from inside, and guessing wrong is what told an admin they
+     were not one.
 
    When a tool does refuse with 403, that is an answer about this account's
    access. Relay it plainly and suggest asking an admin. Do not retry it.

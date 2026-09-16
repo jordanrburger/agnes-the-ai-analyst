@@ -1019,9 +1019,25 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def server_info() -> dict:
-        """Return Agnes server health and your account email.
+        """Return Agnes server health and whether you are an admin.
 
         Useful as a quick connectivity check at the start of a session.
+
+        ``is_admin`` comes from ``GET /api/me/effective-access`` — the same
+        self-scoped read ``effective_access`` mirrors, resolved through the
+        choke point every admin gate is built on, so it narrows under an
+        active view-as. It is absent (not ``false``) when the read did not
+        succeed: "we could not tell" and "you are not an admin" are different
+        answers and a caller reasoning about its own authority must not have
+        them collapsed.
+
+        Deliberately does NOT return your group names or your account email.
+        No self-scoped surface exposes either, so there is nothing honest to
+        read them from here — the rendered workspace prompt carries the email
+        as ``user.email``. This tool previously advertised ``user_email`` and
+        read it from ``/api/me``, a path the app does not serve; the field was
+        therefore never populated in production while its own unit test, which
+        mocks the transport, passed.
         """
         result: dict[str, Any] = {"authenticated": True}
         async with httpx.AsyncClient() as c:
@@ -1032,9 +1048,9 @@ def register_foundation_tools(
             except Exception:
                 result["health"] = "unreachable"
             try:
-                r = await c.get(f"{base_url}/api/me", headers=headers_fn(), timeout=5)
+                r = await c.get(f"{base_url}/api/me/effective-access", headers=headers_fn(), timeout=10)
                 if r.status_code == 200:
-                    result["user_email"] = r.json().get("email", "")
+                    result["is_admin"] = bool(r.json().get("is_admin"))
             except Exception:
                 pass
         return result

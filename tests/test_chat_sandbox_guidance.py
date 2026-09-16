@@ -23,7 +23,7 @@ from unittest.mock import patch
 BUNDLED_FALLBACK = Path("app/initial_workspace_default/CLAUDE.md")
 
 
-def _render(*, is_sandbox: bool, is_admin: bool = False) -> str:
+def _render(*, is_sandbox: bool, is_admin: bool = False, has_cli: bool = True) -> str:
     import duckdb
 
     from src.claude_md import compute_default_claude_md
@@ -40,7 +40,13 @@ def _render(*, is_sandbox: bool, is_admin: bool = False) -> str:
                 "is_admin": is_admin,
                 "groups": ["Everyone"] + (["Admin"] if is_admin else []),
             }
-            return compute_default_claude_md(conn, user=user, server_url="https://example.com", is_sandbox=is_sandbox)
+            return compute_default_claude_md(
+                conn,
+                user=user,
+                server_url="https://example.com",
+                is_sandbox=is_sandbox,
+                has_cli=has_cli,
+            )
     finally:
         conn.close()
 
@@ -81,25 +87,44 @@ class TestSandboxRender:
         """
         assert _render(is_sandbox=True, is_admin=True) == _render(is_sandbox=True, is_admin=False)
 
-    def test_admin_section_points_at_the_tool_not_at_a_claim(self):
-        md = _render(is_sandbox=True, is_admin=False)
-        assert "server_info" in md
-        assert "https://example.com/admin" in md
-        assert "not in the Admin group" not in md
+    def test_admin_section_points_at_the_tool_that_can_actually_answer(self):
+        """P4/P5 — point at authority the agent can look up, not at a claim.
 
-    def test_admin_section_says_the_cli_is_absent_not_forbidden(self):
-        """P3 — `agnes admin …` exits **127** here, not 403.
-
-        Naming the binary is correct and useful; the defect was explaining its
-        failure as a permissions answer, which sent the agent looking for a way
-        around a problem that was "not installed". So this pins the framing,
-        not the absence of the string.
+        The tool named has to be one that answers the question. ``server_info``
+        does not: it returns health and an ``is_admin`` flag, and has never
+        carried group names. ``effective_access`` mirrors
+        ``GET /api/me/effective-access``, whose ``is_admin`` is resolved
+        through the choke point every admin gate is built on.
         """
         md = _render(is_sandbox=True, is_admin=False)
-        assert "no `agnes` binary" in md
-        assert "127" in md
-        assert "read-only admin commands work" not in md
-        assert "`agnes admin …` commands will\n   return 403" not in md
+        assert "effective_access" in md
+        assert "https://example.com/admin" in md
+        assert "not in the Admin group" not in md
+        # The old pointer promised group names no surface exposes.
+        assert "the groups it belongs to" not in md
+
+    def test_the_cli_claim_follows_has_cli_rather_than_being_absolute(self):
+        """P3 — "there is no `agnes` binary" is true for a CLI-less sandbox
+        image and FALSE for the default one, which stages the CLI wheel per
+        spawn (``app/initial_workspace_default/docker-sandbox/Dockerfile``).
+        Stating it unconditionally contradicted the same document's own
+        ``agnes catalog`` / ``agnes query`` workflow, and only the
+        ``has_cli=False`` render (`app/api/kai.py`) may say it.
+        """
+        without_cli = _render(is_sandbox=True, has_cli=False)
+        assert "no `agnes` binary" in without_cli
+        assert "127" in without_cli
+
+        with_cli = _render(is_sandbox=True, has_cli=True)
+        assert "no `agnes` binary" not in with_cli
+        assert "exits 127" not in with_cli
+        # …and the framing defect it was introduced to fix must not come back:
+        # a missing install explained as a permissions answer.
+        assert "read-only admin commands work" not in with_cli
+        assert "commands will\n   return 403" not in with_cli
+        # A CLI render still has to say what mutations do, since they are the
+        # one admin call that is refused for an admin too.
+        assert "admin_mutations_require_interactive_auth" in with_cli
 
 
 class TestLaptopRender:
@@ -183,16 +208,22 @@ class TestAdminAuthorityIsResolvedNotGuessed:
             assert md is not None
             assert "not in the Admin group" not in md, f"{email}: prose asserts the reader's identity"
 
-    def test_sandbox_prose_calls_the_cli_absent_not_forbidden(self, seeded_app):
-        """P3, through the real entry point — the sandbox has no `agnes`
-        binary, so `agnes admin …` exits 127. Explaining that as 403 is what
-        made the agent hunt for a way around a missing install."""
+    def test_sandbox_prose_separates_a_refusal_from_a_missing_install(self, seeded_app):
+        """P3, through the real entry point. The original defect was explaining
+        a missing install as a permissions answer, which sent the agent hunting
+        for a way around it. The default sandbox stages the `agnes` wheel, so
+        the honest version names the call that really is refused for everyone
+        (an admin mutation) rather than declaring the binary absent."""
         from app.chat.workspace_prompt import render_sandbox_workspace_prompt
 
         md = render_sandbox_workspace_prompt("admin@test.com", server_url="https://example.com")
         assert md is not None
-        assert "no `agnes` binary" in md
+        # Default sandbox: the CLI IS staged, so the absolute "no binary"
+        # claim must not appear — what must appear is the 403-vs-127
+        # distinction applied to the surface that really is refused.
+        assert "no `agnes` binary" not in md
         assert "read-only admin commands work" not in md
+        assert "admin_mutations_require_interactive_auth" in md
 
     def test_sandbox_prose_tells_the_agent_to_look_its_authority_up(self, seeded_app):
         """P4/P5 — instead of asserting authority, point at the tool that knows,
@@ -201,5 +232,7 @@ class TestAdminAuthorityIsResolvedNotGuessed:
 
         md = render_sandbox_workspace_prompt("admin@test.com", server_url="https://example.com")
         assert md is not None
-        assert "server_info" in md
-        assert "not available here" in md
+        assert "effective_access" in md
+        # Normalized: the template hard-wraps this sentence, so the phrase
+        # spans a newline in the rendered output.
+        assert "not available as a tool here" in " ".join(md.split())

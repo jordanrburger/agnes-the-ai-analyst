@@ -47,6 +47,24 @@ def resolve_prompt_user(user_email: str, conn: Optional[Any] = None) -> Optional
     Returns ``None`` for an unknown address, matching the caller's contract of
     falling back to the bundled static prompt rather than rendering a
     half-known user.
+
+    **Who consumes these two fields.** The SHIPPED template deliberately does
+    not: its admin section is identical for every account, because prose that
+    states as fact which group the reader is in is wrong the moment its input
+    is, and an agent asking about its own authority should call
+    ``effective_access`` instead of reading a snapshot taken at spawn. They
+    stay resolved because ``build_claude_md_context``'s ``user`` mapping is a
+    documented contract for OPERATOR-AUTHORED templates
+    (``/admin/workspace-prompt``), and an operator who branches on
+    ``user.is_admin`` must get the real answer rather than the ``users``-row
+    ``False`` that made the shipped branch unreachable.
+
+    A template author needs one ordering rule: **``is_admin`` is
+    authoritative, ``groups`` is advisory.** The two are independent reads and
+    each fails closed on its own, so a group-name lookup that raises pairs a
+    true ``is_admin`` with an empty ``groups`` — correct, since Admin is
+    god-mode on every authorization check regardless of what the group listing
+    could be read back as. Never infer non-admin from an empty ``groups``.
     """
     from src.repositories import user_group_members_repo, users_repo
 
