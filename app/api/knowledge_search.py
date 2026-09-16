@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, Response
 from app.auth.access import can_access, can_access_session, is_user_admin, require_resource_access
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.library_model import LIBRARY_DISPATCH
 from app.resource_types import ResourceType
 from src.audit_helpers import client_kind_from_user
 from src.ingest.retrieval import SearchQueryTooBroad, SearchResults, retrieval_mode, search_with_meta
@@ -52,6 +53,67 @@ _CHUNK_LEG_DEGRADED_NOTE = (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
+
+#: Maps this endpoint's own result taxonomy (``unified_search``'s ``type``:
+#: ``chunk | knowledge | table | metric | glossary | plugin``) onto
+#: ``app.library_model.LIBRARY_DISPATCH``'s kind vocabulary, for the ones the
+#: desktop can open natively in its Library destination (spec §5.9, §3.7
+#: surface matrix). Only ``plugin`` is a Library kind today — a document's
+#: own page and a table/metric/glossary/knowledge-note page are all browser
+#: state, never a native Library screen, so claiming one of them opens
+#: natively would land on an empty native screen. A future search result type
+#: whose spelling drifts from its Library kind is a one-line addition here,
+#: never a string transform at the call site.
+_SEARCH_KIND_TO_LIBRARY_KIND: dict[str, str] = {"plugin": "plugin"}
+
+#: The subset of the mapping above whose target is an actual
+#: ``LIBRARY_DISPATCH`` entry — kept as its own guard so a typo in the
+#: mapping (a target kind ``LIBRARY_DISPATCH`` does not carry) fails closed
+#: to the browser path instead of emitting a native key the Library page
+#: cannot resolve.
+_NATIVE_SEARCH_KINDS = frozenset(k for k, v in _SEARCH_KIND_TO_LIBRARY_KIND.items() if v in LIBRARY_DISPATCH)
+
+
+def _result_web_path(result: dict) -> str:
+    """The browser destination for a hit with no native Library route.
+
+    Mirrors ``global_search.js``'s own ``hrefFor`` field-for-field — the
+    rail combobox and this endpoint's ``open.path`` must never disagree
+    about where a hit of the same type lands.
+    """
+    result_type = result.get("type")
+    if result_type == "table":
+        table_id = result.get("table_id")
+        return f"/catalog/t/{table_id}" if table_id else "/catalog"
+    if result_type == "metric":
+        return "/semantic-layer?tab=all_metrics"
+    if result_type == "glossary":
+        return "/semantic-layer?tab=all_glossary"
+    if result_type == "knowledge":
+        return "/corporate-memory"
+    # "chunk" (a document passage) and any other/future type: the Library is
+    # the closest browsable destination this endpoint knows about — the same
+    # fallback ``hrefFor`` uses for a chunk hit.
+    return "/library"
+
+
+def _open_route(result: dict) -> dict:
+    """Whether a search hit opens natively (desktop) or in the browser (§5.9).
+
+    Exactly one of ``native``/``path`` is ever present. ``native.key`` is the
+    same ``"<kind>:<id>"`` shape the Library's own rows carry
+    (``app.library_model``'s ``key`` field), built from the SAME id the hit
+    already carries for that type (e.g. a plugin hit's ``id`` is the
+    ``"<marketplace_id>/<name>"`` path ``LIBRARY_DISPATCH["plugin"]``
+    resolves), so a client that already knows how to open a Library row
+    knows how to open this hit too — never a second id scheme.
+    """
+    result_type = result.get("type") or ""
+    library_kind = _SEARCH_KIND_TO_LIBRARY_KIND.get(result_type)
+    item_id = result.get("id") or ""
+    if library_kind in _NATIVE_SEARCH_KINDS and item_id:
+        return {"native": {"destination": "library", "key": f"{library_kind}:{item_id}"}}
+    return {"path": _result_web_path(result)}
 
 
 def _resolve_knowledge_grants(user) -> tuple[list[str] | None, list[str] | None]:
@@ -312,6 +374,12 @@ async def knowledge_search(
         chunk_hits=chunk_hits,
         k=k,
     )
+    # §5.9: every hit carries `open`, whether it opens natively (desktop) or
+    # in the browser. Mutated in place — `results` may be `SearchResults` (a
+    # list subclass carrying `.capped`), so replacing the list would lose
+    # that flag before `getattr(results, "capped", ...)` below reads it.
+    for hit in results:
+        hit["open"] = _open_route(hit)
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.

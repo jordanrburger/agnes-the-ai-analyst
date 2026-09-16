@@ -21,6 +21,25 @@ _SCOPES = ("server", "local")
 search_app = typer.Typer(help="Unified search across documents, knowledge, and the catalog.")
 
 
+def _open_suffix(hit: dict) -> str:
+    """Render a hit's `open` routing (spec §5.9) as a trailing annotation.
+
+    `--scope server` hits carry `open` from the endpoint; `--scope local`
+    hits (offline `local_search`) carry none, so this is silent for them
+    rather than printing a misleading destination.
+    """
+    route = hit.get("open")
+    if not route:
+        return ""
+    native = route.get("native")
+    if native:
+        return f"  [native: {native.get('key')}]"
+    path = route.get("path")
+    if path:
+        return f"  [web: {path}]"
+    return ""
+
+
 @search_app.callback(invoke_without_command=True)
 def search(
     query: str = typer.Argument(..., help="Search query"),
@@ -89,20 +108,20 @@ def search(
             # contain the query — without the marker the line reads as a
             # quotation that answers the question. (Devin Review on #1267.)
             how = " (matched by file name)" if r.get("matched_on") == "filename" else ""
-            typer.echo(
-                f"[{r.get('score')}] doc  {r.get('filename')} #{r.get('ordinal')}{how}: "
-                f"{(r.get('text') or '')[:110]}"
+            line = (
+                f"[{r.get('score')}] doc  {r.get('filename')} #{r.get('ordinal')}{how}: {(r.get('text') or '')[:110]}"
             )
         elif t == "knowledge":
-            typer.echo(f"[{r.get('score')}] know {r.get('title')}: {(r.get('snippet') or '')[:110]}")
+            line = f"[{r.get('score')}] know {r.get('title')}: {(r.get('snippet') or '')[:110]}"
         elif t == "metric":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
-            typer.echo(f"[{r.get('score')}] mtrc {label}: {(r.get('description') or '')[:110]}")
+            line = f"[{r.get('score')}] mtrc {label}: {(r.get('description') or '')[:110]}"
         elif t == "glossary":
-            typer.echo(f"[{r.get('score')}] term {r.get('term')}: {(r.get('definition') or '')[:110]}")
+            line = f"[{r.get('score')}] term {r.get('term')}: {(r.get('definition') or '')[:110]}"
         elif t == "plugin":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
-            typer.echo(f"[{r.get('score')}] plug {label}: {(r.get('description') or '')[:110]}")
+            line = f"[{r.get('score')}] plug {label}: {(r.get('description') or '')[:110]}"
         else:
-            typer.echo(f"[{r.get('score')}] tbl  {r.get('name')} — {r.get('pivot_hint')}")
+            line = f"[{r.get('score')}] tbl  {r.get('name')} — {r.get('pivot_hint')}"
+        typer.echo(line + _open_suffix(r))
     typer.echo(sources_line)

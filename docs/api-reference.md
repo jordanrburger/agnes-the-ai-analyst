@@ -4205,7 +4205,13 @@ metered server-side.
   see `/api/collections` above); a chunk-engine failure or an over-broad
   query on an oversized corpus degrades that ONE leg to empty (`degraded:
   {"chunk": "search_unavailable"}` + `degraded_note`) rather than failing
-  the whole combined search — the other legs keep answering.
+  the whole combined search — the other legs keep answering. Every hit also
+  carries `open` (spec §5.9): `{"native": {"destination": "library", "key":
+  "<kind>:<id>"}}` when the hit's type is a Library kind
+  (`app.library_model.LIBRARY_DISPATCH`; today only `plugin` hits qualify),
+  else `{"path": "<web path>"}` (document/table/metric/glossary/knowledge
+  hits, which are all browser state — mirrors the rail combobox's
+  `hrefFor`). Exactly one of `native`/`path` is present.
 - /api/knowledge/artifacts/{corpus_id}/download — streams the per-collection
   `knowledge.duckdb` artifact (chunks + embeddings) built by the K3 local
   packaging pass; listed in the sync manifest's `knowledge_artifacts` array
