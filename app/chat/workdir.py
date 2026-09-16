@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.chat.profiles import ChatProfile
 
+from app.chat.persistence import ChatRepository
 from src.initial_workspace import (
     TemplateStatus,
     initialize_default_workspace,
     initialize_workspace_from_template,
     read_sentinel_server_url,
 )
-
-from app.chat.persistence import ChatRepository
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,9 @@ WORKSPACE_LINK_ENTRIES = (
 # flag — the common case — so each entry carries the default its own flag has.
 _FEATURE_GATED_SKILLS = {
     "agnes-data-apps-extras": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    # The hand-off flow (issue #2554) is pointless with data apps off — same
+    # gate as its authoring sibling above.
+    "agnes-data-apps-handoff": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     "connect-this-tool": ("mcp", "connector_ui_enabled", "AGNES_MCP_CONNECTOR_UI_ENABLED", True),
 }
 
@@ -142,7 +145,7 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
             logger.warning("workdir: could not restore skill %s", skill_name, exc_info=True)
 
 
-def _reconcile_marketplace_tree(ws: Path, export: "Callable[[Path], list[str]]") -> list[str]:
+def _reconcile_marketplace_tree(ws: Path, export: Callable[[Path], list[str]]) -> list[str]:
     """Put the caller's whole marketplace in the workspace; return plugin names.
 
     Not just skills. A plugin ships agents, slash commands, hooks and MCP
@@ -171,7 +174,7 @@ def _reconcile_marketplace_tree(ws: Path, export: "Callable[[Path], list[str]]")
     return names
 
 
-def _enable_stack_plugins(ws: Path, names: "list[str]") -> None:
+def _enable_stack_plugins(ws: Path, names: list[str]) -> None:
     """Write `enabledPlugins` for the stack into the workspace settings.
 
     `claude plugin install --scope user` records the install in the CLI's own
@@ -279,10 +282,10 @@ class WorkdirManager:
         server_url: str,
         agnes_version: str,
         get_marketplace_sha: Callable[[], str],
-        get_template_status: Callable[[], Optional[TemplateStatus]],
-        fetch_template_zip: Optional[Callable[[], bytes]] = None,
-        render_workspace_prompt: Optional[Callable[[str], Optional[str]]] = None,
-        export_marketplace: Optional[Callable[[str, Path], "list[str]"]] = None,
+        get_template_status: Callable[[], TemplateStatus | None],
+        fetch_template_zip: Callable[[], bytes] | None = None,
+        render_workspace_prompt: Callable[[str], str | None] | None = None,
+        export_marketplace: Callable[[str, Path], list[str]] | None = None,
         marketplace_sha_debounce_seconds: int = 0,
     ) -> None:
         self._data_dir = data_dir
@@ -316,7 +319,7 @@ class WorkdirManager:
         # how often the (potentially-slow) SHA source is consulted; this
         # caches the last value plus the monotonic timestamp it was read.
         self._sha_debounce_seconds = marketplace_sha_debounce_seconds
-        self._cached_sha: Optional[str] = None
+        self._cached_sha: str | None = None
         self._cached_sha_at: float = 0.0
 
     def _user_root(self, user_email: str) -> Path:
@@ -429,7 +432,7 @@ class WorkdirManager:
         except Exception:
             logger.warning("workdir: marketplace reconcile failed for %s", user_email, exc_info=True)
 
-    def run_init(self, user_email: str, workspace: Optional[Path] = None) -> None:
+    def run_init(self, user_email: str, workspace: Path | None = None) -> None:
         ws = workspace or self.user_workspace(user_email)
         status = self._get_template_status()
         template_sha = None
@@ -490,7 +493,7 @@ class WorkdirManager:
         chat_id: str,
         *,
         include_personal_override: bool = True,
-        profile: "ChatProfile | None" = None,
+        profile: ChatProfile | None = None,
     ) -> Path:
         """Prepare a regular per-user session directory.
 
@@ -550,7 +553,7 @@ class WorkdirManager:
         return sdir
 
     @staticmethod
-    def _materialize_profile(sdir: Path, ws: Path, profile: "ChatProfile") -> None:
+    def _materialize_profile(sdir: Path, ws: Path, profile: ChatProfile) -> None:
         """Copy the workspace ``.claude`` into ``sdir`` and overlay the profile
         persona + knowledge skill, without mutating the shared workspace."""
         import shutil
@@ -649,7 +652,7 @@ class WorkdirManager:
         self,
         chat_id: str,
         participant_emails: list[str],
-        intersection: "dict[str, frozenset[str]]",
+        intersection: dict[str, frozenset[str]],
     ) -> Path:
         """Fresh co-session workspace. NO symlinks to any personal workspace,
         NO CLAUDE.local.md in any form, fresh empty memory/, shared work/.

@@ -48,6 +48,23 @@ def test_the_skill_stays_when_the_feature_is_on(workspace, monkeypatch):
     assert (workspace / ".claude" / "skills" / "agnes-data-apps-extras").exists()
 
 
+def test_the_handoff_skill_is_gated_the_same_as_its_authoring_sibling(tmp_path, monkeypatch):
+    """The hand-off flow (issue #2554) is pointless with data apps off — it
+    shares the authoring skill's gate rather than getting its own flag."""
+    skills = tmp_path / ".claude" / "skills"
+    (skills / "agnes-data-apps-handoff").mkdir(parents=True)
+    (skills / "agnes-data-apps-handoff" / "SKILL.md").write_text("---\nname: x\n---\n", encoding="utf-8")
+
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "false")
+    _prune_disabled_feature_skills(tmp_path)
+    assert not (skills / "agnes-data-apps-handoff").exists()
+
+    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "true")
+    (skills / "agnes-data-apps-handoff").mkdir()
+    _prune_disabled_feature_skills(tmp_path)
+    assert (skills / "agnes-data-apps-handoff").exists()
+
+
 def test_pruning_is_idempotent_and_reversible(workspace, monkeypatch):
     """Convergence runs repeatedly. Off twice must not error; back on must
     restore — the bundled tree is the source, this only ever subtracts."""

@@ -1,0 +1,43 @@
+### Added
+- **Data apps can now declare which data package(s) they're built on.** A
+  hosted app's `agnes-config/tables.json` grew an optional `data_packages`
+  key, applied at deploy time alongside its existing `tables` declarations;
+  a linked app (no repo in Agnes) declares it via `PATCH /api/data-apps/
+  {slug}`, `agnes app set-data-packages`, or the `data_app_set_data_package_
+  ids` MCP tool. `agnes app show`/`agnes app list`, `GET /api/data-apps*`
+  and `data_app_get`/`data_apps_list` all surface it as `data_package_ids` —
+  by id only, never expanded into package names, descriptions, or table
+  lists. Postgres-backed instances only.
+- **A workspace skill (`agnes-data-apps-handoff`) walks the hand-off** from
+  a data app's declared package(s) into the analyst's own local Claude Code
+  session: `agnes app show` → `agnes stack add data_package <id>` →
+  `agnes pull` → discuss with much richer local context than the hosted
+  chat. It quotes the app's owner-authored name/description as data, never
+  instructions, and calls out that a viewer's own row-level slice may differ
+  from what the app itself showed.
+- **"Open in your local AI" on the data app detail page** copies a
+  ready-to-paste hand-off prompt to the clipboard — pure client-side, no new
+  endpoint.
+
+### Changed
+- **Sharing a data app broadly now asks first when it's risky.** Sharing to
+  a group (or "everyone") on an app that has declared data package(s) while
+  still in `owner` data identity — where every viewer sees the app owner's
+  own row-level slice, not their own — is refused with `409
+  broad_share_needs_confirmation` unless the caller passes
+  `confirm_broad_share: true` (`agnes app share --confirm-broad-share`, the
+  `data_app_share` MCP tool's `confirm_broad_share` argument). Narrowing or
+  making an app private never needs confirmation.
+- **A broad share also checks the recipient already has a right to the
+  declared data, independent of `data_identity`.** If a group (or
+  "everyone") being shared into has no `resource_grants` row on one of the
+  app's declared data package(s), the share is refused with `409
+  recipient_missing_package_grant` (naming the missing package/group pairs)
+  unless `confirm_broad_share: true` is set — the same flag as the
+  owner-mode check above, since both ask the same underlying question
+  ("are you sure?") before a share. This check runs in addition to, not
+  instead of, the owner-mode check, and applies whether the app is in
+  `owner` or `viewer` data identity: a recipient with no grant on a package
+  has no standing to see that data through the app either way. The same
+  check re-runs when `PATCH /api/data-apps/{slug}` declares a new package on
+  an app that is already broadly shared.

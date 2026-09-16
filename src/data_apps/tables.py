@@ -29,6 +29,7 @@ __all__ = [
     "SchemaError",
     "diff_schema",
     "idempotency_part_tag",
+    "parse_data_package_ids",
     "parse_tables_file",
     "payload_size_bytes",
     "source_name_for",
@@ -277,6 +278,44 @@ def parse_tables_file(raw: str, *, max_bytes: int = 262144) -> dict[str, dict]:
         if not isinstance(name, str) or not isinstance(decl, dict):
             raise SchemaError("tables_file_invalid_shape", {"table": name})
     return tables
+
+
+def parse_data_package_ids(raw: str, *, max_bytes: int = 262144) -> list[str] | None:
+    """Parse the optional top-level `data_packages` key of an
+    `agnes-config/tables.json` blob — the data package(s) declared as what a
+    hosted app is built on (issue #2554).
+
+    Returns `None` when the key is absent: a deploy whose file doesn't
+    mention `data_packages` at all leaves the app's already-recorded
+    declaration untouched, rather than silently clearing it. An explicit
+    empty list (`"data_packages": []`) is a real value — the app declares no
+    package — and comes back as `[]`, not `None`.
+
+    Raises `SchemaError("tables_file_invalid_shape", ...)` when the key is
+    present but not a list of strings — same code `parse_tables_file` uses
+    for the outer shape, so a caller that already handles that one error
+    handles this too.
+
+    Every ID is returned exactly as written — validating that an ID
+    actually resolves to a data package is the caller's job (declarative
+    metadata, not enforcement; see `src/data_apps/packages.py`).
+    """
+    if not isinstance(raw, str):
+        raise SchemaError("tables_file_invalid_json", {})
+    if len(raw.encode("utf-8")) > max_bytes:
+        raise SchemaError("tables_file_too_large", {"max_bytes": max_bytes})
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise SchemaError("tables_file_invalid_json", {"error": str(exc)}) from exc
+    if not isinstance(data, dict):
+        raise SchemaError("tables_file_invalid_shape", {})
+    if "data_packages" not in data:
+        return None
+    value = data["data_packages"]
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise SchemaError("tables_file_invalid_shape", {"field": "data_packages"})
+    return value
 
 
 def validate_idempotency_key(key: object) -> str | None:

@@ -27,8 +27,8 @@ becomes a choice a caller makes.
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional
-
+from collections.abc import Mapping
+from typing import Any
 
 #: Stored in ``resource_grants.scope``. The only non-NULL value.
 EVERYONE = "everyone"
@@ -37,7 +37,7 @@ EVERYONE = "everyone"
 THIS_GROUP = None
 
 #: Every accepted value of the column, NULL included.
-VALID_SCOPES: tuple[Optional[str], ...] = (THIS_GROUP, EVERYONE)
+VALID_SCOPES: tuple[str | None, ...] = (THIS_GROUP, EVERYONE)
 
 #: The id a sharing/API surface sends in place of a group id when the target
 #: is everyone. Not a group id, and deliberately not shaped like one — a
@@ -65,9 +65,7 @@ EVERYONE_TARGET_LABEL = "Everyone (workspace)"
 #:   restrict), so revealing to everyone is the same as no restriction.
 #: - ``memory_item`` — a per-group override of an item's Required flag,
 #:   which has no meaning without a group to override for.
-SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset(
-    {"slack_channel", "table", "memory_domain", "memory_item"}
-)
+SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset({"slack_channel", "table", "memory_domain", "memory_item"})
 
 
 def takes_everyone_scope(resource_type: str) -> bool:
@@ -82,7 +80,7 @@ def takes_everyone_scope(resource_type: str) -> bool:
     return resource_type not in SCOPE_WITHHELD_TYPES
 
 
-def normalize(scope: Optional[str]) -> Optional[str]:
+def normalize(scope: str | None) -> str | None:
     """Coerce a caller's value to a storable one, or raise.
 
     Empty string and whitespace normalize to ``None`` (this group) rather
@@ -109,7 +107,7 @@ def is_everyone(row: Mapping[str, Any]) -> bool:
     return (row.get("scope") or None) == EVERYONE
 
 
-def reaches_everyone(row: Mapping[str, Any], carrier_id: Optional[str] = None) -> bool:
+def reaches_everyone(row: Mapping[str, Any], carrier_id: str | None = None) -> bool:
     """Whether a grant row reaches every account, on EITHER backend.
 
     :func:`is_everyone` reads the column, which only Postgres has. On the
@@ -128,7 +126,7 @@ def reaches_everyone(row: Mapping[str, Any], carrier_id: Optional[str] = None) -
     return carrier_id is not None and row.get("group_id") == carrier_id
 
 
-def carrier_group_id() -> Optional[str]:
+def carrier_group_id() -> str | None:
     """The ``group_id`` an everyone-scoped grant is stored against.
 
     The seeded ``Everyone`` group. Not because the group decides anything any
@@ -158,7 +156,7 @@ AUDIENCE_KIND_SCOPE = "scope"
 AUDIENCE_KIND_GROUP = "group"
 
 
-def audience_id(row: Mapping[str, Any], carrier_id: Optional[str] = None) -> str:
+def audience_id(row: Mapping[str, Any], carrier_id: str | None = None) -> str:
     """WHO a grant row reaches, as every surface should label it.
 
     :data:`EVERYONE_TARGET_ID` for a row that reaches every account, and the
@@ -171,6 +169,30 @@ def audience_id(row: Mapping[str, Any], carrier_id: Optional[str] = None) -> str
     Reads through :func:`reaches_everyone`, so it answers on both backends.
     """
     return EVERYONE_TARGET_ID if reaches_everyone(row, carrier_id) else str(row["group_id"])
+
+
+def group_ids_for_resource(resource_type: str, resource_id: str) -> list[str]:
+    """Every audience currently holding a grant on one resource.
+
+    Each entry is a real group id, or :data:`EVERYONE_TARGET_ID` for a grant
+    that reaches every account — the same labeling :func:`audience_id`
+    already gives a single row, applied across every grant on this resource.
+
+    The shared computation behind two call sites that used to inline it
+    separately: the data-app broad-share-on-deploy check
+    (``src/data_apps/tables_service.py``) and the data-package grant lookup
+    (``src/data_apps/packages.py::group_has_data_package_grant``) — issue
+    #2554. One function so they cannot quietly drift on what "shared with"
+    means.
+    """
+    from src.repositories import resource_grants_repo
+
+    carrier = carrier_group_id()
+    return [
+        audience_id(g, carrier)
+        for g in resource_grants_repo().list_all(resource_type=resource_type)
+        if g["resource_id"] == resource_id
+    ]
 
 
 def grants_reaching_user(user_id: str) -> list:

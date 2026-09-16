@@ -15,9 +15,11 @@ Consumes the control-plane REST surface documented in
   - ``stop <slug>``                   POST   /api/data-apps/{slug}/stop
   - ``delete <slug>``                 DELETE /api/data-apps/{slug}
   - ``share <slug>``                  GET    /api/sharing/data_app/{slug}
-  - ``share <slug> --group/--everyone/--private``
+  - ``share <slug> --group/--everyone/--private [--confirm-broad-share]``
                                        PUT    /api/sharing/data_app/{slug}
   - ``set-identity <slug> owner|viewer``
+                                       PATCH  /api/data-apps/{slug}
+  - ``set-data-packages <slug> <id>...`` (LINKED apps only)
                                        PATCH  /api/data-apps/{slug}
 
 App-owned tables (hosted data apps write-back path, task C) —
@@ -44,6 +46,12 @@ currently loading the app), and redeploys the app when it's already running.
 Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
 instance answers a typed 501, surfaced as a friendly message.
 
+``set-data-packages`` declares which data package(s) a LINKED app is built
+on (issue #2554) — purely declarative metadata, never enforced. A hosted
+app sources this from its own repo's ``agnes-config/tables.json`` instead,
+applied automatically on every deploy; using this command on a hosted app
+is refused. Postgres-backed instances only, same as ``set-identity``.
+
 ``draft create``/``draft delete``/``git-credential`` are wave 3B's
 draft-iteration surface (Task 8) — a draft shares its prod parent's git
 repo (a registry sibling row pinned to an iteration branch, not a copy);
@@ -60,7 +68,6 @@ from __future__ import annotations
 import json as json_lib
 import sys
 from pathlib import Path
-from typing import Optional
 
 import httpx
 import typer
@@ -131,8 +138,7 @@ _ERROR_MESSAGES = {
     ),
     "table_id_taken": "That table id is already registered to a different app.",
     "tables_quota_exceeded": (
-        "You've hit a configured cap for app-owned tables. Ask an admin to raise it, or free up"
-        " space/tables first."
+        "You've hit a configured cap for app-owned tables. Ask an admin to raise it, or free up space/tables first."
     ),
     "no_rows": "Provide at least one row.",
     "too_many_rows": "Too many rows in one request — split the batch.",
@@ -142,11 +148,23 @@ _ERROR_MESSAGES = {
     "invalid_row": "A row must be a JSON object.",
     "row_cast_failed": "A row's value didn't cast to its declared column type.",
     "too_fragmented": (
-        "This table has too many parquet parts even after compaction — try again shortly or ask"
-        " an admin to compact it."
+        "This table has too many parquet parts even after compaction — try again shortly or ask an admin to compact it."
     ),
     "service_token_cannot_delete": "A data app's own service token cannot delete its tables — use an owner/Admin credential.",
     "invalid_viewer_assertion": "The viewer_assertion could not be verified.",
+    # Data package declaration (issue #2554).
+    "hosted_app_data_package_ids_via_deploy": (
+        "This is a hosted app — declare its data packages in agnes-config/tables.json"
+        " (data_packages key) instead; the next deploy applies it. set-data-packages is"
+        " for linked apps only."
+    ),
+    "nothing_to_update": "Nothing to update — pass --description, an identity, or a data package.",
+    "broad_share_needs_confirmation": (
+        "This app is shared broadly while still in 'owner' data identity — every viewer will"
+        " see the OWNER's own row-level slice of its declared data package(s), not their own."
+        " Retry with --confirm-broad-share to share anyway, or switch to viewer identity first"
+        " (agnes app set-identity <slug> viewer)."
+    ),
 }
 
 
@@ -207,7 +225,7 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
-def _print_deploy_check(report: Optional[dict]) -> None:
+def _print_deploy_check(report: dict | None) -> None:
     """Human-readable deploy-check findings — rule id, `file:line`, message.
     Silent when there's nothing to say: no report, a `pass`, or `skipped`."""
     if not report or not report.get("findings"):
@@ -219,7 +237,7 @@ def _print_deploy_check(report: Optional[dict]) -> None:
         typer.echo(f"  [{finding.get('rule_id', '?')}] {loc}: {finding.get('message', '')}")
 
 
-def _print_tables_result(result: Optional[dict]) -> None:
+def _print_tables_result(result: dict | None) -> None:
     """Human-readable summary of a deploy's ``agnes-config/tables.json``
     apply (``src.data_apps.tables_service.apply_tables_file``).
 
@@ -370,6 +388,11 @@ def show_app(
         typer.echo(f"Description: {a.get('effective_description') or a['description']}")
     if a.get("deployed_sha"):
         typer.echo(f"Deployed:    {a['deployed_sha']}")
+    # Declarative claim of which data package(s) this app is built on (IDs
+    # only — resolve one with `agnes stack add data_package <id>`, which
+    # answers `403 no_grant` if you don't have one).
+    if a.get("data_package_ids"):
+        typer.echo(f"Packages:    {', '.join(a['data_package_ids'])}")
 
 
 # ---------------------------------------------------------------------------
@@ -382,7 +405,7 @@ def create_app(
     slug: str = typer.Argument(..., help="URL-safe slug"),
     name: str = typer.Argument(..., help="Display name"),
     description: str = typer.Option("", "--description", help="Description"),
-    repo_url: Optional[str] = typer.Option(None, "--repo-url", help="External git repo URL — sets repo_mode=external"),
+    repo_url: str | None = typer.Option(None, "--repo-url", help="External git repo URL — sets repo_mode=external"),
     repo_branch: str = typer.Option("main", "--repo-branch", help="Branch to track (external repo mode only)"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -420,10 +443,10 @@ def create_app(
 @data_apps_app.command("deploy")
 def deploy_app(
     slug: str = typer.Argument(..., help="App slug"),
-    sha: Optional[str] = typer.Option(
+    sha: str | None = typer.Option(
         None, "--sha", help="Deploy this commit sha (default: fast-forward to the tracked branch's latest)"
     ),
-    mode: Optional[str] = typer.Option(
+    mode: str | None = typer.Option(
         None, "--mode", help="'dev' deploys a draft's pinned branch (default: deploy prod)"
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -550,7 +573,7 @@ def draft_delete(
 def fetch_app(
     slug: str = typer.Argument(..., help="App slug"),
     path: str = typer.Argument("/", help="Path on the app, e.g. /provenance.json"),
-    output: Optional[str] = typer.Option(None, "--output", "-o", help="Write the body to a file instead of stdout"),
+    output: str | None = typer.Option(None, "--output", "-o", help="Write the body to a file instead of stdout"),
     timeout: float = typer.Option(30.0, "--timeout", help="Seconds to wait for the app"),
 ):
     """GET a path from a hosted data app, authenticated as you.
@@ -771,6 +794,15 @@ def share_app(
     ),
     everyone: bool = typer.Option(False, "--everyone", help="Share with the whole workspace"),
     private: bool = typer.Option(False, "--private", help="Make the app private again (clears all sharing)"),
+    confirm_broad_share: bool = typer.Option(
+        False,
+        "--confirm-broad-share",
+        help=(
+            "Required to share broadly (a group, or --everyone) on an app that has declared"
+            " data packages and is still in 'owner' data identity — otherwise refused with a"
+            " 409 explaining why."
+        ),
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Show or set who a data app is shared with (owner/Admin only).
@@ -781,6 +813,10 @@ def share_app(
     audience list, it does not add to it, so a repeat with a narrower
     ``--group`` set drops the groups left out. ``--private`` clears sharing
     entirely and cannot be combined with ``--group``/``--everyone``.
+
+    If the app has declared data packages (``agnes app show``'s
+    ``Packages:`` line) and is still in ``owner`` data identity, a broad
+    share needs ``--confirm-broad-share`` — see the printed hint.
     """
     if private and (group or everyone):
         typer.echo("--private cannot be combined with --group/--everyone.", err=True)
@@ -804,7 +840,10 @@ def share_app(
     if everyone and _EVERYONE_TARGET_ID not in group_ids:
         group_ids.append(_EVERYONE_TARGET_ID)
 
-    resp = api_put(f"/api/sharing/data_app/{slug}", json={"group_ids": group_ids})
+    resp = api_put(
+        f"/api/sharing/data_app/{slug}",
+        json={"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
+    )
     if resp.status_code == 404:
         _sharing_not_found(slug)
     # 403 (`group_not_shareable`) falls through to `_fail`, same as any other
@@ -844,6 +883,11 @@ def _print_redeploy(redeploy: dict | None) -> None:
 def set_identity(
     slug: str = typer.Argument(..., help="App slug"),
     data_identity: str = typer.Argument(..., help="'owner' or 'viewer'"),
+    confirm_broad_share: bool = typer.Option(
+        False,
+        "--confirm-broad-share",
+        help="Required if this would leave an ALREADY broadly-shared app in 'owner' identity with packages declared.",
+    ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Set which identity a data app's own server-side data calls run as (owner/Admin only).
@@ -862,7 +906,10 @@ def set_identity(
         typer.echo("data_identity must be 'owner' or 'viewer'.", err=True)
         raise typer.Exit(1)
 
-    resp = api_patch(f"/api/data-apps/{slug}", json={"data_identity": data_identity})
+    resp = api_patch(
+        f"/api/data-apps/{slug}",
+        json={"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
+    )
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 200:
@@ -874,6 +921,55 @@ def set_identity(
         return
     typer.echo(f"Data identity: {body.get('data_identity', data_identity)}")
     _print_redeploy(body.get("redeploy"))
+
+
+# ---------------------------------------------------------------------------
+# set-data-packages
+# ---------------------------------------------------------------------------
+
+
+@data_apps_app.command("set-data-packages")
+def set_data_packages(
+    slug: str = typer.Argument(..., help="App slug (LINKED apps only)"),
+    package: list[str] = typer.Argument(..., help="Data package id(s) this app is built on"),
+    confirm_broad_share: bool = typer.Option(
+        False,
+        "--confirm-broad-share",
+        help="Required if this would leave an ALREADY broadly-shared, 'owner'-identity app with packages declared.",
+    ),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Declare which data package(s) a LINKED data app is built on (owner/Admin only).
+
+    Purely declarative metadata (issue #2554) — it does not narrow what the
+    app itself can read, and nothing checks that it stays within these
+    packages. It exists so `agnes app show <slug>` (and any agent surface
+    reading the same field) can tell you what an app is built on without
+    opening its source.
+
+    Only for **linked** apps (no repo in Agnes). A hosted app declares this
+    in its own repo's `agnes-config/tables.json` instead, applied on every
+    deploy — attempting it here on a hosted app is refused with
+    `hosted_app_data_package_ids_via_deploy`.
+
+    Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
+    instance answers a friendly "requires the Postgres app-state backend"
+    error instead.
+    """
+    resp = api_patch(
+        f"/api/data-apps/{slug}",
+        json={"data_package_ids": list(package), "confirm_broad_share": confirm_broad_share},
+    )
+    if resp.status_code == 404:
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Packages: {', '.join(body.get('data_package_ids') or []) or '(none)'}")
 
 
 # ---------------------------------------------------------------------------
@@ -909,9 +1005,7 @@ def _table_fail(resp) -> None:
     typer.echo(f"Failed: {message}", err=True)
     if code == "schema_incompatible":
         for c in detail.get("conflicts", []):
-            typer.echo(
-                f"  conflict: {c.get('name')} {c.get('existing_type')} -> {c.get('requested_type')}", err=True
-            )
+            typer.echo(f"  conflict: {c.get('name')} {c.get('existing_type')} -> {c.get('requested_type')}", err=True)
         for r in detail.get("removals", []):
             typer.echo(f"  removed column: {r}", err=True)
     elif code == "row_cast_failed":
@@ -1006,14 +1100,14 @@ def tables_show(
 def tables_declare(
     slug: str = typer.Argument(..., help="App slug"),
     table: str = typer.Argument(..., help="Table name"),
-    schema_file: Optional[str] = typer.Option(
+    schema_file: str | None = typer.Option(
         None, "--schema-file", help='JSON file: {"columns": [...], "primary_key": [...], "description": "..."}'
     ),
     column: list[str] = typer.Option(
         [], "--column", help="name:TYPE, repeatable (e.g. --column q1:VARCHAR --column score:INTEGER)"
     ),
     primary_key: list[str] = typer.Option([], "--primary-key", help="Primary key column(s), repeatable"),
-    description: Optional[str] = typer.Option(None, "--description", help="Table description"),
+    description: str | None = typer.Option(None, "--description", help="Table description"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Declare a new app-owned table, or additively evolve an existing one.
@@ -1083,9 +1177,11 @@ def tables_declare(
 def tables_append(
     slug: str = typer.Argument(..., help="App slug"),
     table: str = typer.Argument(..., help="Table name"),
-    rows_file: Optional[str] = typer.Option(None, "--rows-file", help="JSON file containing a list of row objects"),
-    row: list[str] = typer.Option([], "--row", help='One row as a JSON object, repeatable (e.g. --row \'{"q1": "a"}\')'),
-    idempotency_key: Optional[str] = typer.Option(
+    rows_file: str | None = typer.Option(None, "--rows-file", help="JSON file containing a list of row objects"),
+    row: list[str] = typer.Option(
+        [], "--row", help='One row as a JSON object, repeatable (e.g. --row \'{"q1": "a"}\')'
+    ),
+    idempotency_key: str | None = typer.Option(
         None,
         "--idempotency-key",
         help="Client-chosen key (per table) that makes the append safe to retry: the same key replays the earlier write instead of appending again",

@@ -193,7 +193,12 @@ def test_data_apps_sharing_tools_are_foundation_tools():
     (TCRD-291)."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    for name in ("data_app_share_get", "data_app_share", "data_app_set_data_identity"):
+    for name in (
+        "data_app_share_get",
+        "data_app_share",
+        "data_app_set_data_identity",
+        "data_app_set_data_package_ids",
+    ):
         assert name in FOUNDATION_TOOL_NAMES
 
 
@@ -276,6 +281,7 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_share_get",
         "data_app_share",
         "data_app_set_data_identity",
+        "data_app_set_data_package_ids",
         # App-owned tables (data-apps write-back path, task C).
         "data_app_tables_list",
         "data_app_table_declare",

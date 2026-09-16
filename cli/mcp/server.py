@@ -1126,7 +1126,9 @@ def data_app_share_get(slug: str) -> dict:
 #: than let it derive to one, matching the HTTP foundation tool's explicit
 #: title (test_stdio_and_http_agree_on_shared_tool_behaviour).
 @tool(read_only=False, idempotent=True, title="Update Data App Sharing")
-def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = False) -> dict:
+def data_app_share(
+    slug: str, groups: list[str] | None = None, everyone: bool = False, confirm_broad_share: bool = False
+) -> dict:
     """Set which groups a hosted data app is shared with — app owner or Admin only.
 
     Sets the DESIRED END STATE: replaces the whole audience list rather than
@@ -1139,24 +1141,37 @@ def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = 
                   ``data_app_share_get``'s ``available_groups``. Empty/omitted
                   (default) shares with no named group.
         everyone: Share with the whole workspace in addition to ``groups``.
+        confirm_broad_share: Required when sharing broadly (any group, or
+                  ``everyone``) on an app with declared data packages
+                  (``data_app_get``'s ``data_package_ids``) still in
+                  ``owner`` data identity — every viewer would otherwise see
+                  the OWNER's own row-level slice, not their own. Without
+                  it that combination raises a
+                  ``broad_share_needs_confirmation`` error and nothing is
+                  shared. Never set this without asking the user first.
 
     Returns the same shape as ``data_app_share_get``. Mirrors
     ``PUT /api/sharing/data_app/{slug}`` and ``agnes app share <slug>
-    --group ... [--everyone] [--private]``.
+    --group ... [--everyone] [--private] [--confirm-broad-share]``.
     """
     try:
         available = _get_share_groups()
         group_ids = _resolve_share_group_ids(groups or [], available)
         if everyone and "everyone" not in group_ids:
             group_ids.append("everyone")
-        state = api_put_json(f"/api/sharing/data_app/{slug}", {"group_ids": group_ids})
+        state = api_put_json(
+            f"/api/sharing/data_app/{slug}",
+            {"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_share({slug})", exc)) from exc
     return _share_state_dict(state, available)
 
 
 @tool(read_only=False, idempotent=True)
-def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewer"]) -> dict:
+def data_app_set_data_identity(
+    slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
+) -> dict:
     """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
     ``"owner"`` (today's default) runs the app's server-side data calls as its
@@ -1165,8 +1180,13 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
     the creator. Redeploys the app when it's already running.
 
     Args:
-        slug:          The app's slug.
-        data_identity: ``"owner"`` or ``"viewer"``.
+        slug:                The app's slug.
+        data_identity:       ``"owner"`` or ``"viewer"``.
+        confirm_broad_share: Required (``True``) if setting ``"owner"`` would
+                              leave an ALREADY broadly-shared app with data
+                              packages declared — raises a
+                              ``broad_share_needs_confirmation`` error
+                              otherwise (issue #2554).
 
     Returns the updated app dict plus
     ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``. Mirrors
@@ -1175,9 +1195,48 @@ def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewe
     instance raises a ``requires_postgres_backend`` error.
     """
     try:
-        return api_patch_json(f"/api/data-apps/{slug}", {"data_identity": data_identity})
+        return api_patch_json(
+            f"/api/data-apps/{slug}",
+            {"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_set_data_identity({slug})", exc)) from exc
+
+
+@tool(read_only=False, idempotent=True)
+def data_app_set_data_package_ids(slug: str, package_ids: list[str], confirm_broad_share: bool = False) -> dict:
+    """Declare which data package(s) a LINKED data app is built on — app owner or Admin only.
+
+    Purely declarative metadata (issue #2554): it does not narrow what the
+    app itself can read and nothing enforces it. **Linked apps only** — a
+    hosted app declares this in its own repo's ``agnes-config/tables.json``
+    instead, applied automatically on every deploy; calling this on a
+    hosted app raises a ``hosted_app_data_package_ids_via_deploy`` error.
+
+    Args:
+        slug:                The LINKED app's slug.
+        package_ids:         The full desired list of ``data_packages.id``
+                              values (replaces whatever was declared before;
+                              ``[]`` clears it).
+        confirm_broad_share: Required (``True``) if declaring a non-empty
+                              ``package_ids`` would leave an ALREADY
+                              broadly-shared, ``owner``-identity app with
+                              packages declared — raises a
+                              ``broad_share_needs_confirmation`` error
+                              otherwise (issue #2554).
+
+    Returns the updated app dict. Mirrors ``PATCH /api/data-apps/{slug}``
+    and ``agnes app set-data-packages``. Postgres-backed instances only (A3
+    PG-first ratchet) — a DuckDB-backed instance raises a
+    ``requires_postgres_backend`` error.
+    """
+    try:
+        return api_patch_json(
+            f"/api/data-apps/{slug}",
+            {"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_set_data_package_ids({slug})", exc)) from exc
 
 
 @tool(read_only=True)

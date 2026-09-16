@@ -40,9 +40,8 @@ matching every other resource type.
 from __future__ import annotations
 
 import logging
-from typing import List
 
-from fastapi import BackgroundTasks, APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import is_user_admin
@@ -80,20 +79,33 @@ class ShareStateResponse(BaseModel):
     resource_type: str
     resource_id: str
     visibility: str = Field(description="private | shared | workspace")
-    group_ids: List[str] = Field(default_factory=list)
+    group_ids: list[str] = Field(default_factory=list)
     # Track C6: groups an owner requested but that await admin approval —
     # always empty for resource types outside the approval-gated set
     # (currently only `agent`). A group here is NOT in `group_ids` yet.
-    pending_group_ids: List[str] = Field(default_factory=list)
+    pending_group_ids: list[str] = Field(default_factory=list)
 
 
 class SetSharesRequest(BaseModel):
-    group_ids: List[str] = Field(
+    group_ids: list[str] = Field(
         default_factory=list,
         description=(
             "Desired end state: the audiences this item should be shared "
             'with. Group ids, plus the literal "everyone" for the whole '
             "workspace. Empty = private."
+        ),
+    )
+    # Data-app sharing guardrail (issue #2554) — see `_guard_data_app_broad_
+    # share` below. Ignored for every other resource type.
+    confirm_broad_share: bool = Field(
+        default=False,
+        description=(
+            "Required to share a data_app broadly (a group, or everyone) while it has "
+            "data_package_ids declared, in either of two cases: it is still in 'owner' data "
+            "identity (every viewer would otherwise see the owner's own row-level slice), or "
+            "the sharing target does not yet hold a grant on one of the declared packages "
+            "(the recipient would have no standing to reach that data through the app at "
+            "all). Ignored for every other resource type."
         ),
     )
 
@@ -113,7 +125,7 @@ def _require_owned(resource_type: str, resource_id: str, user: dict) -> None:
         raise HTTPException(status_code=404, detail="resource_not_found")
 
 
-@router.get("/groups", response_model=List[ShareTargetResponse])
+@router.get("/groups", response_model=list[ShareTargetResponse])
 async def list_share_targets(user: dict = Depends(get_current_user)):
     """Audiences the caller may share into — their own memberships, plus
     everyone (the ``"everyone"`` sentinel, flagged ``is_everyone``).
@@ -141,6 +153,90 @@ async def get_share_state(
     }
 
 
+def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirmed: bool) -> None:
+    """Refuse an unconfirmed BROAD share on a data app in either of two
+    independent risky states (issue #2554):
+
+    1. **Owner-mode masking risk** (``broad_share_risk``): the app declares
+       data package(s) while still in ``owner`` data identity. In ``owner``
+       mode every viewer sees the OWNER's own row-level slice
+       (``docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-
+       sharing-design.md``) — "sharing is publication", by design. But once
+       an app declares ``data_package_ids``, a viewer told "this is built on
+       packages X, Y" may reasonably assume they're seeing THEIR OWN slice
+       of those packages, and they are not.
+    2. **Missing recipient grant** (``missing_package_grants``, phase 4):
+       regardless of ``data_identity``, does the sharing audience hold ANY
+       grant at all on each package the app declares? An app queries real
+       package tables either way (``owner`` mode via the owner's grants,
+       ``viewer`` mode via the viewer's own), and a recipient with no grant
+       on a declared package has no standing to reach that data through this
+       app either — a different question from (1)'s masking concern, so it
+       can fire on its own, or alongside (1).
+
+    Both checks are skipped entirely for a non-broad share: sharing to
+    nobody but the owner (an empty ``group_ids``, i.e. keeping the app
+    private) is never the risky direction and is never blocked here.
+
+    Confirmation only, never a hard block — matches the existing "ask before
+    sharing" skill convention (`agnes-data-apps-extras`) rather than adding a
+    new one, and the same ``confirm_*``-flag shape ``_guard_connection_
+    repoint`` in ``app/api/admin.py`` already uses for a different risky
+    mutation. One flag guards both checks — a caller who has already
+    confirmed a broad share does not need a second confirmation prompt for a
+    second reason.
+    """
+    if confirmed:
+        return
+    from src.data_apps.identity import data_identity_of
+    from src.data_apps.packages import (
+        broad_share_risk,
+        declared_package_ids_of,
+        missing_package_grants,
+    )
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(resource_id)
+    if row is None:
+        return  # 404 already raised by `_require_owned` before this runs
+    package_ids = declared_package_ids_of(row)
+    if broad_share_risk(package_ids, data_identity_of(row), group_ids):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "broad_share_needs_confirmation",
+                "data_package_ids": package_ids,
+                "hint": (
+                    "This app is shared broadly while still in 'owner' data identity: every "
+                    f"viewer will see the OWNER's own row-level slice of {', '.join(package_ids)}, "
+                    "not their own. Resend with confirm_broad_share=true to share anyway, or "
+                    "switch to data_identity='viewer' first."
+                ),
+            },
+        )
+
+    missing = missing_package_grants(package_ids, group_ids)
+    if missing:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "recipient_missing_package_grant",
+                "missing_package_grants": missing,
+                "hint": (
+                    "This app declares data package(s) that one or more of the groups in "
+                    "this share do not hold a grant on, so they would have no standing to "
+                    "reach that data through this app: "
+                    + "; ".join(
+                        f"{package_id} (missing for {', '.join(sorted(groups))})"
+                        for package_id, groups in sorted(missing.items())
+                    )
+                    + ". Resend with confirm_broad_share=true to share anyway, or grant "
+                    "those groups access to the missing package(s) first."
+                ),
+            },
+        )
+
+
 @router.put("/{resource_type}/{resource_id}", response_model=ShareStateResponse)
 async def put_share_state(
     resource_type: str,
@@ -159,8 +255,14 @@ async def put_share_state(
     actor, a newly-requested group is queued instead of granted — this is
     NOT an error, so the status is ``202`` (queued) rather than ``200``,
     and ``pending_group_ids`` names what's awaiting an admin decision.
+
+    For ``data_app``, a BROAD share (any group, or ``everyone``) on an app
+    with declared data packages still in ``owner`` data identity needs
+    ``confirm_broad_share: true`` first — see ``_guard_data_app_broad_share``.
     """
     _require_owned(resource_type, resource_id, user)
+    if resource_type == "data_app":
+        _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share)
     admin = is_user_admin(user["id"])
     try:
         result = set_shares(
