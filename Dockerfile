@@ -28,10 +28,17 @@ ARG AGNES_VERSION=dev
 ARG RELEASE_CHANNEL=dev
 ARG AGNES_COMMIT_SHA=unknown
 ARG AGNES_TAG=unknown
+# The immutable tag of THIS build (CalVer, or sha-<commit>-<suffix> for a
+# variant image). AGNES_TAG above carries the same value at build
+# time, but a deployment's .env sets AGNES_TAG to the tag the instance follows
+# (a channel like `rapid`), and env_file wins over a Dockerfile ENV — so this
+# is the only build identity that survives into a running container.
+ARG AGNES_BUILD_TAG=unknown
 ENV AGNES_VERSION=${AGNES_VERSION}
 ENV RELEASE_CHANNEL=${RELEASE_CHANNEL}
 ENV AGNES_COMMIT_SHA=${AGNES_COMMIT_SHA}
 ENV AGNES_TAG=${AGNES_TAG}
+ENV AGNES_BUILD_TAG=${AGNES_BUILD_TAG}
 
 # Memory-allocator tuning. BigQuery/DuckDB query churn produces large transient
 # native allocations; glibc's default per-CPU arenas (≈8×cores) retain freed
@@ -163,7 +170,10 @@ ARG EXTRA_EXTRAS=""
 # release used to reach the image untested. The lock is kept in step with
 # pyproject.toml by CI's blocking `lock-check` job. The comma-list ARG is
 # spliced in as extra positional extras; the script skips empty tokens.
-RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
+# `session-analysis` carries only langdetect — pure Python, no torch — so the
+# conversation_language facet works on the shipped image instead of being
+# permanently "und".
+RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction session-analysis $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
 
 # Run as non-root user for container hardening (C13).
 # uid/gid pinned to 999 so host-side chown in startup-script.sh.tpl can match

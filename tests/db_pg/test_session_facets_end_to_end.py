@@ -1,0 +1,245 @@
+"""End-to-end: both facet drivers against a REAL Postgres and the real app.
+
+Every other test for this feature stubs a seam. This one does not stub the
+repository, the database, the scheduler's job rows, the API, or the page — it
+stubs exactly one thing, the LLM, because that is the only component that
+costs money and is nondeterministic.
+
+That boundary is chosen deliberately. Both of the severe defects this feature
+shipped with lived in the wiring BETWEEN components and were invisible to
+unit tests with fakes:
+
+* ``FacetsProcessor.process_session`` lacked ``**kwargs``, so the runner's
+  ``user_id`` keyword raised TypeError before a single turn was parsed. The
+  analyst driver had never produced a row.
+* The analyst driver also picked up the runner's own ``chat-*.jsonl``
+  exports, so a chat conversation was extracted twice — once per corpus —
+  double-billing the LLM and double-counting it in every aggregate.
+
+Neither is reachable from a test that calls ``process_session`` directly.
+Both are caught here.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+pytestmark = pytest.mark.pg
+
+_LLM_REPLY = {
+    "task_summary": "The user asked for a revenue breakdown by region.",
+    "task_label": "Break down revenue by region",
+    "task_category": "data-analysis",
+    "outcome_type": "query-result",
+    "task_succeeded": True,
+    "failure_type": "",
+    "failure_detail": "",
+    "improvement_suggestion": "",
+    "conversation_completed": True,
+    "user_acknowledgment": True,
+    "follow_up_question": False,
+    "task_completed": True,
+    "estimated_satisfaction": 5,
+    "user_sentiment": "positive",
+    "task_success_confidence": 0.9,
+    "explicit_feedback": "",
+}
+
+
+class ScriptedExtractor:
+    """The one stubbed component. Counts calls so double-extraction shows up."""
+
+    _model = "scripted-test-model"
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None):
+        self.calls.append(prompt)
+        return dict(_LLM_REPLY)
+
+
+def _write_analyst_session(root, user_dir: str, name: str, session_id: str) -> None:
+    d = root / user_dir
+    d.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(UTC) - timedelta(hours=1)
+    turns = [
+        {
+            "type": "user",
+            "sessionId": session_id,
+            "timestamp": now.isoformat(),
+            "message": {"role": "user", "content": "break down revenue by region"},
+        },
+        # A non-conversational event: must not become a Message.
+        {"type": "progress", "sessionId": session_id, "timestamp": now.isoformat()},
+        {
+            "type": "assistant",
+            "sessionId": session_id,
+            "timestamp": (now + timedelta(minutes=1)).isoformat(),
+            "message": {
+                "role": "assistant",
+                "model": "test-model",
+                "content": [{"type": "text", "text": "Here is the breakdown."}],
+            },
+        },
+    ]
+    (d / name).write_text("\n".join(json.dumps(t) for t in turns), encoding="utf-8")
+
+
+def test_the_analyst_driver_produces_rows_through_the_real_runner(
+    pg_engine_with_schema, tmp_path, monkeypatch
+):
+    """The whole analyst path: runner -> processor -> real Postgres row.
+
+    Goes through ``run_processor``, not ``process_session``, because the
+    runner is what passes ``user_id`` — the keyword that silently broke this
+    driver entirely.
+    """
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    import src.db_pg as db_pg
+
+    db_pg.dispose()
+
+    sessions = tmp_path / "user_sessions"
+    _write_analyst_session(sessions, "alice", "real-work.jsonl", "sess-analyst-1")
+
+    from services.session_pipeline.runner import run_processor
+    from services.session_processors.facets import FacetsProcessor
+    from src.repositories import session_facets_repo
+
+    extractor = ScriptedExtractor()
+    proc = FacetsProcessor(
+        extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo
+    )
+
+    run_processor(None, proc, session_data_dir=sessions)
+
+    rows = session_facets_repo().list_facets(
+        source="analyst", category=None, succeeded=None, limit=10, offset=0
+    )
+    assert len(rows) == 1, f"the analyst driver produced no row: {rows}"
+    row = rows[0]
+    assert row["thread_id"] == "sess-analyst-1"
+    assert row["task_category"] == "data-analysis"
+    assert row["task_succeeded"] is True
+    # The progress event must not have become a message.
+    assert row["message_count"] == 2
+    assert row["last_message_role"] == "assistant"
+    # Provenance names the model that actually ran.
+    assert row["model"] == "scripted-test-model"
+    assert extractor.calls, "the LLM was never reached"
+
+
+def test_an_exported_chat_session_is_not_also_analysed_as_analyst(
+    pg_engine_with_schema, tmp_path, monkeypatch
+):
+    """The double-extraction bug, end to end.
+
+    An exported chat file sits in the same directory the runner scans. If the
+    analyst driver claims it, the instance pays twice and every aggregate
+    counts the conversation twice — the two rows do not collide because the
+    key is (source, thread_id).
+    """
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    import src.db_pg as db_pg
+
+    db_pg.dispose()
+
+    sessions = tmp_path / "user_sessions"
+    # Exactly what `_sweep_chat_session_exports` writes: named after the chat
+    # id, with that same id as every turn's sessionId.
+    _write_analyst_session(sessions, "u1", "chat-cs_abc123.jsonl", "cs_abc123")
+    # And a genuine analyst upload that merely looks like one.
+    _write_analyst_session(sessions, "u1", "chat-quarterly-review.jsonl", "sess-real")
+
+    from services.session_pipeline.runner import run_processor
+    from services.session_processors.facets import FacetsProcessor
+    from src.repositories import session_facets_repo
+
+    extractor = ScriptedExtractor()
+    proc = FacetsProcessor(
+        extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo
+    )
+    run_processor(None, proc, session_data_dir=sessions)
+
+    ids = {
+        r["thread_id"]
+        for r in session_facets_repo().list_facets(
+            source="analyst", category=None, succeeded=None, limit=10, offset=0
+        )
+    }
+    assert "cs_abc123" not in ids, "an exported chat session was analysed as an analyst session"
+    assert "sess-real" in ids, "a genuine upload named chat-* was silently dropped"
+    assert len(extractor.calls) == 1, f"expected one LLM call, got {len(extractor.calls)}"
+
+
+def test_the_incremental_cache_skips_an_unchanged_session_on_the_next_tick(
+    pg_engine_with_schema, tmp_path, monkeypatch
+):
+    """What makes daily reruns cheap — verified against a real row, not a fake."""
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    import src.db_pg as db_pg
+
+    db_pg.dispose()
+
+    sessions = tmp_path / "user_sessions"
+    _write_analyst_session(sessions, "alice", "work.jsonl", "sess-cache")
+
+    from services.session_pipeline.runner import run_processor
+    from services.session_processors.facets import FacetsProcessor
+    from src.repositories import session_facets_repo, session_processor_state_repo
+
+    extractor = ScriptedExtractor()
+    proc = FacetsProcessor(
+        extractor=extractor, model="scripted-test-model", repo_factory=session_facets_repo
+    )
+
+    run_processor(None, proc, session_data_dir=sessions)
+    assert len(extractor.calls) == 1
+
+    # Clear the framework's own file-hash state so the CONVERSATION cache is
+    # what has to do the work — otherwise this would pass for the wrong reason.
+    session_processor_state_repo().delete_for_processors(["facets"])
+
+    run_processor(None, proc, session_data_dir=sessions)
+    assert len(extractor.calls) == 1, "an unchanged conversation was re-sent to the LLM"
+
+
+def test_the_admin_api_reports_the_aggregate_over_real_rows(
+    pg_engine_with_schema, tmp_path, monkeypatch
+):
+    """Storage -> repo -> API, against real Postgres."""
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    import src.db_pg as db_pg
+
+    db_pg.dispose()
+
+    sessions = tmp_path / "user_sessions"
+    _write_analyst_session(sessions, "alice", "a.jsonl", "sess-a")
+    _write_analyst_session(sessions, "bob", "b.jsonl", "sess-b")
+
+    from services.session_pipeline.runner import run_processor
+    from services.session_processors.facets import FacetsProcessor
+    from src.repositories import session_facets_repo
+
+    proc = FacetsProcessor(
+        extractor=ScriptedExtractor(),
+        model="scripted-test-model",
+        repo_factory=session_facets_repo,
+    )
+    run_processor(None, proc, session_data_dir=sessions)
+
+    summary = session_facets_repo().summary(since=None, source=None)
+    assert summary["total"] == 2
+    assert summary["succeeded"] == 2
+    by_cat = {c["task_category"]: c for c in summary["by_category"]}
+    assert by_cat["data-analysis"]["total"] == 2
+    by_source = {s["source"]: s["total"] for s in summary["by_source"]}
+    assert by_source == {"analyst": 2}

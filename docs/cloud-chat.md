@@ -524,21 +524,36 @@ whenever that context changes). It does **not** enable hosted data apps —
 `data_apps_enabled` stays a separate choice. Anywhere else, do items 1–3 by
 hand as described below.
 
-**Item 4, the rails URL, is not module-provisioned — read it even on a
-module-built VM.** The module pins `SERVER_URL` to the instance's *public*
-origin (OAuth redirects, magic links and the MCP issuer resolve from it too)
-and writes no `AGNES_INTERNAL_URL`. `SERVER_URL` wins the rails resolution and
-the `.env` heredoc is rewritten whole on every boot, so adding
-`AGNES_INTERNAL_URL` by hand there neither takes effect nor survives a
-reboot. The sandbox consequently reaches Agnes at the public address — on a
-domain VM `https://<domain>`, which verifies fine against the public-CA
-certificate the bundled Caddy obtains but routes sandbox↔Agnes traffic out
-through the proxy and back; on a domain-less VM the pinned
-`http://<external-ip>:8000`. Both are refused outright by
-`docker_egress_mode: none`, which leaves the sandbox no route off-host. Boot
-logs a warning, not a refusal. Serving the rails from the in-network address
-on a module-built VM needs a split-horizon module variable that does not exist
-yet.
+**Item 4, the rails URL, is module-provisioned too — but it is the one item
+worth understanding anyway.** `SERVER_URL` is the instance's *public*
+origin (OAuth redirects, magic links and the MCP issuer resolve from it too),
+and a `docker` sandbox under the default `docker_egress_mode: none` sits on an
+internal bridge with no route off the host and no external DNS, so it can
+reach neither `https://<domain>` nor `http://<external-ip>:8000`. Two halves
+close that split horizon:
+
+- The rails resolution prefers `AGNES_INTERNAL_URL` over `SERVER_URL` **for
+  `chat.provider: docker`** (the `kai-agent` engine's remote sandbox keeps the
+  public origin first — it egresses from the public internet and cannot
+  resolve a compose service name). Setting `AGNES_INTERNAL_URL` therefore
+  takes effect without touching the public origin.
+- A VM built by the `customer-instance` module with `chat_provider = "docker"`
+  now gets `AGNES_INTERNAL_URL=http://app:8000` written into `/opt/agnes/.env`
+  on every boot, derived from the compose file the module deploys. A value you
+  edit into that file by hand wins and survives the rewrite. The line keys on
+  the Terraform field, not on the running config — a VM that picked the docker
+  provider through `instance.yaml` on the data disk instead still needs the
+  variable set by hand (or `chat_provider = "docker"` added to the module).
+
+If the rails host resolves to a **public** address and `docker_egress_mode`
+is `none`, boot now **refuses** to start chat with the fix in the log line,
+instead of coming up healthy and failing every turn with `ECONNRESET`. The
+refusal needs that positive evidence, so a dotted Docker network alias
+(`AGNES_INTERNAL_URL=http://agnes.internal:8000`, Agnes attached to the
+sandbox network under that alias) is accepted — its address is private — and a
+host this instance cannot resolve at all is a warning, never a refusal. Under
+`allowlist` it is always a warning: the proxy sidecar is dual-homed, so that
+deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
 
 1. **A Docker daemon on the host** that runs the Agnes gateway.
 2. **The apps-runner sidecar.** It is the only process that touches
@@ -560,9 +575,12 @@ yet.
 4. **A container-reachable rails URL.** The sandbox's only network dependency
    is `{AGNES_SERVER}/api/broker/*`. Set `AGNES_INTERNAL_URL=http://app:8000`
    under Compose, or `http://host.docker.internal:8000` on a bare host (the
-   sidecar adds the `host-gateway` mapping for you on Linux). Chat refuses to
-   start on a loopback or unset value — inside the sandbox's own network
-   namespace `127.0.0.1` is the sandbox, not Agnes.
+   sidecar adds the `host-gateway` mapping for you on Linux). It wins over
+   `SERVER_URL` for this provider, so you never have to unset the public
+   origin to fix the rails. Chat refuses to start on a loopback or unset
+   value — inside the sandbox's own network namespace `127.0.0.1` is the
+   sandbox, not Agnes — and, under `docker_egress_mode: none`, on a host that
+   resolves to a public address.
 
    Use the plain-HTTP internal URL, not an `https://` public one: the
    in-sandbox relay verifies certificates and has no CA-bundle knob, so a
@@ -665,7 +683,7 @@ needs unrestricted internet access and you accept that trade-off; prefer
 |---|---|
 | `none` (default) | the sandbox joins an `internal` Docker network (`<docker_network>-internal`) with no route off the host. The Agnes app must also be attached to that network for the rails to work, and in-sandbox package installs stop working. This is the secure default. |
 | `open` | normal bridge — the sandbox can reach the internet, so in-sandbox `pip install` / `npm install` work. **Unrestricted egress; explicit operator opt-in only.** |
-| `allowlist` | the `none` internal network **plus** the `services/egress_proxy` sidecar dual-homed onto it (compose profile `chat-docker-egress`). Sandboxes get `HTTP(S)_PROXY` pointed at the proxy and may reach exactly `chat.docker_egress_allow_hosts` (exact names or `*.suffix` wildcards) — each connection is re-checked **after DNS resolution** against link-local/metadata/private ranges and connects to the vetted address, closing the DNS-rebinding gap; cloud metadata endpoints stay blocked even if listed. The proxy env is cooperative, but ignoring it is not a bypass: the internal network has no other route out. **Requires the rails URL to be internally reachable** — the sandbox's `NO_PROXY` carries whatever host `AGNES_SERVER` resolves to, so a public `SERVER_URL` would be forced onto a direct connection the no-route-out network cannot make. Use `AGNES_INTERNAL_URL` (e.g. `http://app:8000` under compose), as the rest of this page already instructs. |
+| `allowlist` | the `none` internal network **plus** the `services/egress_proxy` sidecar dual-homed onto it (compose profile `chat-docker-egress`). Sandboxes get `HTTP(S)_PROXY` pointed at the proxy and may reach exactly `chat.docker_egress_allow_hosts` (exact names or `*.suffix` wildcards) — each connection is re-checked **after DNS resolution** against link-local/metadata/private ranges and connects to the vetted address, closing the DNS-rebinding gap; cloud metadata endpoints stay blocked even if listed. The proxy env is cooperative, but ignoring it is not a bypass: the internal network has no other route out. **Requires the rails URL to be internally reachable** — the sandbox's `NO_PROXY` carries whatever host `AGNES_SERVER` resolves to, so a public origin would be forced onto a direct connection the no-route-out network cannot make. Set `AGNES_INTERNAL_URL` (e.g. `http://app:8000` under compose), which wins over `SERVER_URL` for this provider; boot warns when it resolves to a host the internal network cannot reach. |
 
 A curated skill's own `requirements.txt` is subject to the same rule: under
 `none` it can never install at runtime — there is no route to PyPI, at spawn
@@ -1307,7 +1325,7 @@ user's on-host workspace tree.
 - **Slash-command sessions get no approval nudge of their own.** `EphemeralCommandSink` posts to a `response_url` and carries no `chat_id`/`web_base` to build a deep link from, so it stays silent on `approval_request`. In practice those sessions also carry a `SlackSinkBridge`, which does post the nudge.
 - **The approval gate matches `Bash` tool calls and MCP tool calls, under the `docker` provider only.** MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS`) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the same approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook allows every non-Bash tool by default). The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card. Built-in non-Bash tools (`Read`/`Write`/`Edit`/`WebFetch`) are still not gated: the bundled workspace hook returns `allow` for every non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would find them inert in cloud chat until the SDK hook matchers (`app/chat/runner.py::_build_pretool_matchers`) are widened — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency).
 - **The gate is fail-closed only where it is armed.** On the no-timeout SDK path (a `HookMatcher` that takes no `timeout`) both matchers stay registered with the gate disabled, so ask-flagged commands and mutating MCP tools are DENIED rather than run unasked, and an internal error inside the gate denies too. But on an SDK with no PreToolUse hook support at all (`ClaudeAgentOptions` without `hooks`, or no `HookMatcher`) there is nothing to register: the gate logs loudly and **everything runs unasked**, Bash and MCP alike. The sandbox image's SDK is outside the wheel's pin, so treat that log line as an operational alarm.
-- **The gate covers tool calls, not every route to the same mutation.** The CLI mutations that mirror gated MCP tools are `ask`-flagged in the bundled workspace hook (`agnes admin grant|group|user`, `agnes app create|deploy|stop|delete|draft …|git-credential|set-description`), so they raise the same card through Bash. Two gaps remain by construction: the agent can reach the in-sandbox relay directly with `curl` and its scoped ticket, bypassing the CLI and its hook entirely; and the hook is a file inside the workspace the agent can rewrite. Both are the same defense-in-depth caveat `SECURITY.md` already states — the enforcing boundary is the sandbox and the server's own RBAC, never the hook.
+- **The gate covers tool calls, not every route to the same mutation.** The CLI mutations that mirror gated MCP tools are `ask`-flagged in the bundled workspace hook (`agnes admin grant|group|user`, `agnes app create|link|deploy|stop|delete|draft …|git-credential|set-description`), so they raise the same card through Bash. Two gaps remain by construction: the agent can reach the in-sandbox relay directly with `curl` and its scoped ticket, bypassing the CLI and its hook entirely; and the hook is a file inside the workspace the agent can rewrite. Both are the same defense-in-depth caveat `SECURITY.md` already states — the enforcing boundary is the sandbox and the server's own RBAC, never the hook.
 - **`audit_log.user_id` for chat rows holds the user email, not the user UUID.** Joining `audit_log` to `users` for chat events requires `audit_log.user_id = users.email` for `action LIKE 'chat.%'` and the usual `audit_log.user_id = users.id` for everything else. Documented in `app/chat/audit.py::write_audit`.
 - **`_real_agent_loop` enforces a turn-level wall-clock cap, not per-tool.** `claude-agent-sdk` 0.2.x doesn't expose per-tool dispatch hooks; the runner enforces `tool_calls_per_turn_budget` and a turn-level timeout instead of per-tool granularity. Revisit when the SDK ships per-tool hooks.
 - **No runtime failover between providers.** The provider is a restart-scoped

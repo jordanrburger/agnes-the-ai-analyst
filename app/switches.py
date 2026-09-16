@@ -330,6 +330,20 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis",
+        config_keys=("session_analysis", "enabled"),
+        env_var="AGNES_SESSION_ANALYSIS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "On-instance conversation facet extraction (/admin/session-analysis). "
+            "Costs one LLM call per conversation — off by default."
+        ),
+    ),
+    Switch(
         name="data_apps",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",

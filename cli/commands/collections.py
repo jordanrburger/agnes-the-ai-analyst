@@ -93,7 +93,7 @@ def edit_collection(
         help='New description; pass an empty string ("") to clear it',
     ),
     slug: str | None = typer.Option(
-        None, "--slug", help="New URL slug (normalised to [a-z0-9-]); changes the /library/<slug> URL"
+        None, "--slug", help="New URL slug (normalized to [a-z0-9-]); changes the /library/<slug> URL"
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):

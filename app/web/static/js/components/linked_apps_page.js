@@ -200,10 +200,10 @@
       var slot = otherSources.length
         ? '<p class="ag-slot-head">None of your connected servers can list apps.</p>' +
           '<p class="ag-slot-body">A server has to expose a tool that lists apps before its apps can be ' +
-          'catalogued here. These are connected, but none of them do — add a lister tool to one of them, ' +
+          'cataloged here. These are connected, but none of them do — add a lister tool to one of them, ' +
           'or connect a server that has one.</p>'
         : '<p class="ag-slot-head">No server is connected yet.</p>' +
-          '<p class="ag-slot-body">Apps are catalogued from a connected tool server that can list ' +
+          '<p class="ag-slot-body">Apps are cataloged from a connected tool server that can list ' +
           'them.</p>';
       return '<div class="ag-slot">' + slot + '</div>' + offRowsHtml() + connectRow();
     }
@@ -263,7 +263,7 @@
   function previewAudience() {
     if (!chosenGroups.length) {
       return '<div class="la-prev-lbl"><span>Visible to</span></div>' +
-        '<p class="la-prev-none">Nobody yet — they would be catalogued and invisible. Grant a group ' +
+        '<p class="la-prev-none">Nobody yet — they would be cataloged and invisible. Grant a group ' +
         'in step 3.</p>';
     }
     return '<div class="la-prev-lbl"><span>Visible to</span></div>' +
@@ -298,7 +298,7 @@
     if (!apps.length) {
       return previewNothing('Every app is switched off',
         'All ' + progress.total + ' of them. Leave at least one on in step 2 — otherwise publishing ' +
-        'catalogues nothing.');
+        'catalogs nothing.');
     }
     var rows = apps.map(function (a) {
       return '<div class="ag-row la-prev-row">' + APP_GLYPH +
@@ -313,7 +313,7 @@
           '<span class="ag-row-meta">' + apps.length + ' of ' + progress.total + ' on</span></div>' +
         '<div class="ag-rows">' + rows + '</div>' +
         previewAudience() +
-        '<p class="ag-note">Agnes catalogues where each app lives and who may open it. It does not ' +
+        '<p class="ag-note">Agnes catalogs where each app lives and who may open it. It does not ' +
         'host the app or proxy traffic to it.</p>' +
       '</div>';
   }
@@ -330,7 +330,7 @@
         }).join('') + '</div>'
       : '<div class="ag-slot">' +
           '<p class="ag-slot-head">Nobody yet.</p>' +
-          '<p class="ag-slot-body">Until you grant a group, the apps are catalogued and invisible — which ' +
+          '<p class="ag-slot-body">Until you grant a group, the apps are cataloged and invisible — which ' +
           'is the safe state to stop in if you are not sure.</p>' +
         '</div>';
     return body + '<button type="button" class="ag-addrow" data-la-openpick>+ Add groups</button>';
@@ -463,7 +463,7 @@
         cfg:
           sec({
             key: 'source', no: 1, title: 'Server', note: 'where the apps are listed',
-            sub: 'Connected servers that expose a tool for listing apps. One at a time — the catalogue ' +
+            sub: 'Connected servers that expose a tool for listing apps. One at a time — the catalog ' +
                  'belongs to the server it came from.',
             summary: picked ? picked.name : 'none chosen',
             body: sourcesBody(),

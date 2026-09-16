@@ -431,6 +431,65 @@ auth:
 #     surfaces: []          # optional allowlist (web, slack_dm, api, ...);
 #                           # empty = every surface
 
+# --- On-instance conversation facet extraction (optional) ---
+# Distils every conversation into structured, PII-free facets — what the user
+# wanted, whether it worked, why it failed — and surfaces the aggregate at
+# /admin/session-analysis. Off unless `enabled: true`. Unlike
+# observability.conversation_export above, the analysis stays ON the instance:
+# the only outbound call is to the LLM provider already configured under `ai`.
+#
+# session_analysis:
+#   enabled: false
+#   model: ""              # blank = the instance's own ai.model, which may
+#                          # be a frontier model — NOT a cheap default.
+#                          # One call per conversation, so pinning a small
+#                          # structured-extraction model here is the cost
+#                          # control. /admin/session-analysis shows which
+#                          # model actually resolved.
+#                          # Facet extraction is a bounded JSON task; a
+#                          # small model does it well and costs roughly a
+#                          # tenth of a frontier one across a full backfill.
+#   interval_minutes: 60   # how often the scheduler runs a pass, 5-1440.
+#                          # SCHEDULER_SESSION_FACETS_INTERVAL (seconds)
+#                          # overrides it for one deployment without a
+#                          # config edit. The scheduler reads its job list
+#                          # once at start-up, so a change here — including
+#                          # turning `enabled` on — takes effect at the next
+#                          # restart. /admin/session-analysis has a "Run now"
+#                          # button that does not wait for either.
+#   corpora: []            # empty = both; else a subset of [chat, analyst]
+#   max_conversations_per_run: 500   # per scheduler tick, per corpus. On the
+#                          # analyst corpus the platform-wide
+#                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also
+#                          # applies and the tighter of the two wins.
+#   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
+#                          # analyst corpus is walked one session at a time
+#
+# Turning this on registers the scheduler rows for the enabled corpora on the
+# next scheduler restart (hourly by default —
+# SCHEDULER_SESSION_FACETS_INTERVAL, in seconds). Both drivers can also be
+# triggered by hand: POST /api/admin/run-session-processor?processor=facets
+# (analyst) and POST /api/jobs with {"kind": "session-facets"} (chat).
+#
+# Cost: one LLM call per conversation, once, cached on
+# (source, thread_id, conversation_end). Steady-state cost is negligible; the
+# FIRST pass over existing history is not — and enabling the feature IS what
+# starts that pass (it drains at max_conversations_per_run per tick, but the
+# total is the whole corpus). Estimate it FIRST:
+# POST /api/admin/session-analysis/backfill/estimate?conversations=N returns
+# the resolved model, a per-conversation USD rate, how many conversations
+# already have a facet row, and — only when you supply N yourself — N times
+# the rate. It cannot count what is still pending; multiply your own known
+# conversation count by the rate it reports.
+#
+# The conversation_language facet additionally needs the optional
+# agnes[session-analysis] extra (langdetect). The published image installs
+# it; on a build that does not, that one field is always "und" and every
+# other facet is unaffected.
+#
+# Transcripts are sent in full to the LLM provider configured under `ai:`,
+# regardless of observability.content_export — see docs/session-analysis.md.
+
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
 # key below defaults to 0 = keep forever = the daily retention-prune
@@ -568,10 +627,19 @@ theme:
 data_source:
   type: "keboola"                 # keboola | bigquery | local
   keboola:
-    # The Storage token is env-only (KEBOOLA_STORAGE_TOKEN), or comes from
-    # the vault / the connection's own `token_env` — there is no
-    # instance.yaml key for it.
+    # The Storage token itself never goes in this file: it is read from the
+    # env var named by `token_env` below, then the datasource-credentials vault.
     stack_url: ""                 # e.g., "https://connection.keboola.com"
+    # token_env: "KEBOOLA_STORAGE_TOKEN"
+    #                               # Name of the env var holding the Storage token (the NAME,
+    #                               # never the token). Default KEBOOLA_STORAGE_TOKEN. Because
+    #                               # this field is editable in /admin/server-config and its
+    #                               # value is sent to `stack_url`, the name must be on the
+    #                               # config-secret allowlist (KEBOOLA_STORAGE_TOKEN, KBC_TOKEN,
+    #                               # KBC_STORAGE_TOKEN, plus AGNES_CONFIG_SECRET_ENVS /
+    #                               # AGNES_REMOTE_ATTACH_TOKEN_ENVS) — any other name is refused
+    #                               # on save and never read. Falls back to KEBOOLA_STORAGE_TOKEN
+    #                               # and then the datasource-credentials vault.
   bigquery:
     project: "${BIGQUERY_PROJECT}"       # GCP project hosting the data (used in FROM clause)
     location: "${BIGQUERY_LOCATION}"     # BigQuery location (e.g., "us-central1", "US")

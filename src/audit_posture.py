@@ -179,6 +179,11 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/facts/stats/rebuild": "facts.stats.rebuild",
+    # -- app.api.admin_session_analysis --
+    # A dry-run diagnostic: reports what a backfill would cost, spends and
+    # writes nothing. POST only because it takes no cacheable identity.
+    "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
+    "POST /api/admin/session-analysis/run": "session_analysis.run",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -415,6 +420,11 @@ POSTURE: dict[str, str] = {
     # (owner|viewer — app/api/data_apps.py::patch_data_app); the handler
     # always writes its own row(s), so the fallback here is never used.
     "PATCH /api/data-apps/{slug}": "data_app.set_description",
+    # The primary/success action. The `repo_mode='linked'` branch (#2345)
+    # writes its own cataloged `data_app.link_create` row instead — a
+    # different domain effect (a catalogue entry for an app running
+    # elsewhere, no repo and no container), and the posture contract names
+    # one action per route, not one per branch.
     "POST /api/data-apps": "data_app.create",
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
@@ -898,6 +908,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
     # -- app.api.admin_reports --
     "GET /api/admin/reports/marketplace-digest": "reports.marketplace_digest",
+    # -- app.api.admin_session_analysis --
+    "GET /api/admin/session-analysis/facets": "exempt:ui_support",
+    "GET /api/admin/session-analysis/status": "exempt:ui_support",
+    "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "exempt:ui_support",
     "GET /api/admin/sessions/kpis": "exempt:ui_support",
@@ -1485,6 +1499,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
+    "GET /admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
@@ -1781,6 +1796,11 @@ JOB_POSTURE: dict[str, str] = {
     "webhook-deliver": "job.run",
     "knowledge-packaging": "job.run",
     "conversation-export": "conversations.export",
+    # Chat-corpus facet extraction (design 2026-09-14, Task 9) writes no
+    # `log_safe` row of its own -- the generic `job.run` row `dispatch_job`
+    # already writes is the only one, so there is nothing more specific to
+    # name (see "Supplements" above).
+    "session-facets": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
@@ -1959,6 +1979,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
     "data_app_set_description": "data_app.set_description",
+    # Catalogue an externally hosted app as a grantable linked row (#2345) —
+    # the same REST route as `data_app_create`, different domain effect and so
+    # a different action (see the POST /api/data-apps comment above).
+    "data_app_link": "data_app.link_create",
     # Owner-scoped sharing for the `data_app` resource type (TCRD-291) — same
     # posture as the underlying REST routes (`GET/PUT /api/sharing/...` in
     # HTTP_POSTURE above): the read is UI-support (no content, just group

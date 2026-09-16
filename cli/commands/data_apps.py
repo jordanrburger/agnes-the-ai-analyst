@@ -6,6 +6,7 @@ Consumes the control-plane REST surface documented in
   - ``list``                          GET    /api/data-apps
   - ``show <slug>``                   GET    /api/data-apps/{slug}
   - ``create``                        POST   /api/data-apps
+  - ``link <slug> <name> --url``      POST   /api/data-apps  (repo_mode=linked)
   - ``deploy <slug> [--mode dev]``    POST   /api/data-apps/{slug}/deploy
   - ``git-credential <slug>``         POST   /api/data-apps/{slug}/git-credential
   - ``draft create <slug>``           POST   /api/data-apps/{slug}/drafts
@@ -28,6 +29,14 @@ App-owned tables (hosted data apps write-back path, task C) —
   - ``tables declare <slug> <table> ...``      PUT    /api/data-apps/{slug}/tables/{table}
   - ``tables append <slug> <table> ...``       POST   /api/data-apps/{slug}/tables/{table}/rows
   - ``tables delete <slug> <table>``           DELETE /api/data-apps/{slug}/tables/{table}
+
+``link`` is ``create``'s counterpart for an app Agnes does NOT host: a
+``repo_mode='linked'`` catalogue entry pointing at an app that already runs
+somewhere else (a static site, a dashboard, a BI report, a legacy internal
+tool). It gets grants, a description and a place in ``agnes app list``; it
+gets no repo, container, secrets or deploy — those commands answer
+``linked_app_not_hosted``. Contrast ``create --repo-url``, which is the
+opposite: Agnes CLONES that repo and hosts a copy.
 
 ``open`` is deliberately print-only — no browser launch — so headless
 environments (CI, remote shells) behave identically to a desktop one.
@@ -79,6 +88,15 @@ _ERROR_MESSAGES = {
     "invalid_slug": "Invalid slug — use lowercase letters, numbers, and hyphens only.",
     "reserved_slug": "That slug is reserved for a web-UI route and can't be used for a data app. Pick a different one.",
     "invalid_repo_mode": "Invalid --repo-url/--repo-branch combination.",
+    # Linked (externally-hosted) apps — `agnes app link` (#2345).
+    "external_url_required": "A linked app needs --url: the address the app is actually served at.",
+    "invalid_external_url": (
+        "--url must be an absolute http:// or https:// URL with a host (it is rendered as a link)."
+    ),
+    "external_url_requires_linked": (
+        "--url only applies to a linked app. Use `agnes app link` to catalogue an app that runs"
+        " elsewhere, or `agnes app create` to have Agnes host one."
+    ),
     "create_in_progress": "Another create request for your account is already in flight. Try again in a moment.",
     "deploy_empty_repo": "This app's repo has no commits yet — push something before deploying.",
     "external_repo_sha_unsupported": (
@@ -410,6 +428,52 @@ def create_app(
 
     typer.echo(f"Created: slug={body.get('slug', slug)}")
     typer.echo(f"Git URL: {body.get('git_url', '')}")
+
+
+# ---------------------------------------------------------------------------
+# link (externally-hosted app — catalogue entry only)
+# ---------------------------------------------------------------------------
+
+
+@data_apps_app.command("link")
+def link_app(
+    slug: str = typer.Argument(..., help="URL-safe slug"),
+    name: str = typer.Argument(..., help="Display name"),
+    url: str = typer.Option(..., "--url", help="Where the app is served (http/https)"),
+    description: str = typer.Option("", "--description", help="Description"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Catalogue an app that runs OUTSIDE Agnes (`repo_mode=linked`).
+
+    The row is a directory entry: it carries the external URL, a description
+    and RBAC grants, and Agnes hosts nothing for it — no repo, no container,
+    no secrets, no deploy. Use it for a dashboard, BI report, static site or
+    internal tool you want listed and access-controlled next to the apps
+    Agnes does host.
+
+    Share it afterwards with ``agnes app share <slug> --group <name>``; fix
+    its description with ``agnes app set-description``; remove it with
+    ``agnes app delete`` (registry-only, nothing to tear down).
+    """
+    payload = {
+        "slug": slug,
+        "name": name,
+        "description": description,
+        "repo_mode": "linked",
+        "external_url": url,
+    }
+    resp = api_post("/api/data-apps", json=payload)
+    if resp.status_code != 201:
+        _fail(resp)
+
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+
+    typer.echo(f"Linked: slug={body.get('slug', slug)}")
+    typer.echo(f"URL:    {body.get('url', url)}")
+    typer.echo(f"Share it: agnes app share {slug} --group <group>")
 
 
 # ---------------------------------------------------------------------------
