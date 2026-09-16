@@ -42,3 +42,6 @@ jobs:
 
       - name: terraform validate
         run: terraform validate -no-color
+
+      - name: terraform test
+        run: terraform test -no-color

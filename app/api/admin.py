@@ -1916,8 +1916,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "downloaded by agnes pull. ON: auto-membership — every granted "
                 "resource is in the stack immediately; subscribe/unsubscribe "
                 "only control the local copy. Read per request; flips instantly, "
-                "subscriptions are interpreted, never rewritten. The "
-                "instance.experience: redesign preset defaults this ON."
+                "subscriptions are interpreted, never rewritten."
             ),
         },
         # The three surfaces the admin cleanup retired. Declared here so the
@@ -2057,28 +2056,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "instance": {
-        # Experience preset — registry-backed (app/switches.py `experience`,
-        # kind select); declared here so the panel renders a select rather
-        # than a free-text field. Resolved by
-        # `app/instance_config.py::get_experience()` via `switch_value`.
-        "experience": {
-            "kind": "select",
-            "options": ["redesign"],
-            "default": "redesign",
-            "hint": (
-                "One-line redesign adoption preset — retired as a choice; "
-                "`redesign` is the only option and the default. Changes the "
-                "DEFAULTS of theme → paper and features.stack_auto_membership "
-                "→ on; either can still be overridden per-knob. ui_layout is "
-                "NOT one of those overridable knobs any more — the rail "
-                "chrome is hard-wired (Wave 0, 2026-08); a configured "
-                "instance.ui_layout is ignored (logged as a startup warning), "
-                "not honored. Kept only so an existing "
-                "`instance.experience` yaml/env value doesn't error; any "
-                "other value (including the old `classic`) falls back to "
-                "this default."
-            ),
-        },
         # UI theme — flips `<html data-theme="...">` so the
         # design-system tokens (`--ds-*`) switch palettes via CSS
         # without any markup change. Resolved by
@@ -2095,12 +2072,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             # doesn't use (Devin Review on #1199).
             "default": "blue",
             "hint": (
-                "UI palette. `blue` (default) uses the brand-blue hero + "
-                "blue CTAs; `navy` the darker palette with mint-green CTAs; "
-                "`dark` the dark scheme; `auto` follows the OS; `paper` the "
-                "prototype-derived light look (redesign). The "
-                "`instance.experience: redesign` preset defaults this to "
-                "`paper`."
+                "UI palette. `paper` (default) is the warm light look; "
+                "`blue` the brand-blue hero + blue CTAs; `navy` the darker "
+                "palette with mint-green CTAs; `dark` the dark scheme; "
+                "`auto` follows the OS. An explicit choice always wins."
             ),
         },
         # Navigation chrome — one presentation mode over one template, not a
@@ -2315,10 +2290,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "e.g. https://connection.keboola.com (instance-specific stack URL). "
                         "Validated against private-IP allowlist on save (SSRF guard)."
                     ),
-                },
-                "project_id": {
-                    "kind": "string",
-                    "hint": "Keboola project ID (numeric, but kept as string in YAML).",
                 },
             },
         },
@@ -2749,7 +2720,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Notify km_admins when new pending items arrive.",
+            "hint": "Desktop-notify every Admin-group member when a collection run leaves new items pending review.",
         },
         "sources": {
             "kind": "object",
@@ -3773,8 +3744,8 @@ def _known_fields_resolved() -> dict:
     The registry's ``default`` literals are what the panel renders for an
     UNSET field — and what "Save section" then persists verbatim
     (``collectSection`` posts every rendered leaf). For the preset-coupled
-    knobs a static literal is therefore a footgun: on an
-    ``instance.experience: redesign`` instance the switch would render OFF
+    knobs a static literal is therefore a footgun: under the redesign
+    preset (the only one) the switch would render OFF
     (runtime: ON) and a routine section save would silently flip the whole
     instance back to the classic model / blue theme (Devin Review on
     #1199 — the same failure mode the #1190 unset-boolean fix addressed).
@@ -3783,19 +3754,11 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
-    from app.instance_config import get_experience, preset_flag_default, preset_knob_default
+    from app.instance_config import preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
-    # The preset ITSELF, not just the leaves it couples. On an instance that
-    # sets it by env (`AGNES_INSTANCE_EXPERIENCE=redesign`) the panel rendered
-    # the static `classic` for the unset key, so a routine section save wrote
-    # `instance.experience: classic` into the overlay — invisible while the
-    # env var is present, and a silent revert of the whole preset the day the
-    # operator drops it. Same failure mode as the coupled leaves above, one
-    # tier up (Devin on #1199).
-    fields["instance"]["experience"]["default"] = get_experience()
     # Same one-tier-up failure for the Keboola multi-project mode: the
     # recommended deployment sets it ONLY via env
     # (AGNES_KEBOOLA_MULTI_PROJECT_MODE=auto), so the unset key rendered the
@@ -3878,53 +3841,12 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
         FEATURE_FLAGS,
         PRESET_COUPLED_FLAGS,
         feature_enabled,
-        get_experience,
         get_value,
         preset_flag_default,
     )
 
-    # The experience preset leads the inventory as its own (string-valued)
-    # row — it is the one-line adoption switch whose value explains why the
-    # preset-coupled rows below may resolve away from their static defaults
-    # (spec 2026-08-07-default-chrome-ux-parity).
-    if os.environ.get("AGNES_INSTANCE_EXPERIENCE") is not None:
-        exp_source = "env"
-    else:
-        exp_probe = get_value("instance", "experience", default=_UNSET)
-        exp_source = "default" if exp_probe is _UNSET else "config"
-    out: list[dict[str, Any]] = [
-        {
-            "name": "instance.experience",
-            # String-valued row: value_label carries the resolved preset for
-            # display; effective mirrors it as "is the redesign preset on"
-            # so the row satisfies the same schema every switch row carries
-            # (tests/test_feature_flags.py::TestInventoryExposesSwitchMetadata).
-            "value_label": get_experience(),
-            "effective": get_experience() == "redesign",
-            "source": exp_source,
-            "default": "redesign",
-            "env_var": "AGNES_INSTANCE_EXPERIENCE",
-            "description": (
-                "Experience preset — retired as a choice; `redesign` is the only "
-                "option and the default. Changes the DEFAULTS of "
-                "instance.theme and features.stack_auto_membership — either can "
-                "still be overridden per-knob. instance.ui_layout is NOT one of "
-                "those overridable knobs any more: the rail chrome is "
-                "hard-wired (Wave 0, 2026-08), so a configured value is ignored "
-                "with a startup warning instead of being honored."
-            ),
-            "effect": "live",
-            "editable": True,
-            "lock_reason": "",
-        }
-    ]
+    out: list[dict[str, Any]] = []
     for flag in FEATURE_FLAGS:
-        if flag.name == "experience":
-            # The preset's registry entry is kind="select" — the leading
-            # string-valued row above already renders it (value_label +
-            # effective-as-redesign); running it through the boolean
-            # ``feature_enabled`` below would coerce "classic" to True.
-            continue
         if flag.kind != "bool":
             # Every OTHER select switch resolves its STRING through the
             # switch registry. The boolean path below coerces any option to

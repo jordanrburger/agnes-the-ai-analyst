@@ -2,6 +2,13 @@
 
 > Reviewed by: Google Gemini, Claude Sonnet 4.5, OpenAI GPT-5.4
 > Version: 2 (feedback incorporated from all three reviewers)
+>
+> **Status:** design record, not a configuration reference. The `users:` /
+> `km_admin` flag and the `groups:` section shown below are not read from
+> `instance.yaml` today: review rights come from the **Admin** group (see
+> [`RBAC.md`](RBAC.md)) and groups are managed at `/admin/access`. The live
+> `corporate_memory` settings are documented in
+> [`CONFIGURATION.md`](CONFIGURATION.md) and `config/instance.yaml.example`.
 
 ## Problem
 
@@ -308,6 +315,9 @@ AI extraction → confidence > threshold? → auto-publish (approved)
 ---
 
 ## Admin Role: Per-User Flag
+
+> Not how it works today — there is no `users:` section or `km_admin` flag in
+> `instance.yaml`; see the status note at the top.
 
 No new role system. Existing `users:` section in instance.yaml gets a flag:
 
@@ -617,6 +627,9 @@ mode indefinitely.
 ---
 
 ## Configuration in instance.yaml
+
+> The `groups:` block below is not read today (groups live at `/admin/access`);
+> for the `corporate_memory` keys that are, see `config/instance.yaml.example`.
 
 ```yaml
 corporate_memory:
