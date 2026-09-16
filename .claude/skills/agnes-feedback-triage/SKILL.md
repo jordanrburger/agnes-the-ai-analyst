@@ -73,14 +73,22 @@ tree where it was, so a grep or a local run there tests your branch, and a
 report can be closed against a fix that is not on `main` at all.
 
 ```bash
+set -e                                                    # a failed step must stop you, not be walked past
 git fetch origin main
-git worktree add --detach /tmp/triage-main origin/main   # a clean tree at main, whatever you have checked out
-cd /tmp/triage-main
-git rev-parse --short HEAD                               # goes into the evidence: "checked against main @ <sha>"
+TRIAGE_MAIN=$(mktemp -d)                                  # a fresh path every run — a leftover tree from an
+git worktree add --detach "$TRIAGE_MAIN" origin/main      # interrupted batch would be an OLD main, silently
+cd "$TRIAGE_MAIN"
+git rev-parse --short HEAD                                # goes into the evidence: "checked against main @ <sha>"
 git merge-base --is-ancestor <suspected-fix-sha> HEAD && echo "already on main"
 grep -rn "<the function the fix touched>" app/ src/
-# when the batch is done: git worktree remove /tmp/triage-main
+# when the batch is done, from outside the tree: git worktree remove "$TRIAGE_MAIN"
 ```
+
+The path is minted per run on purpose. A fixed path such as `/tmp/triage-main`
+survives an interrupted batch, `git worktree add` then refuses it, and the
+`cd` that follows walks into the stale tree — detached at whatever `main`
+was last time — and records that SHA as if it were current. If you must reuse
+a path, `git worktree remove` it first and treat a failed `add` as a stop.
 
 Then, for anything UI-shaped, run it from that worktree:
 `.claude/skills/local-chat-ui/SKILL.md` brings the server up without real
