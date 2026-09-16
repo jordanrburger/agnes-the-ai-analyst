@@ -437,3 +437,42 @@ def test_a_window_covers_exactly_that_many_calendar_days():
         # Inclusive lower bound (`conversation_start >= since`) over whole
         # days, so the count of dates the window can touch IS `days`.
         assert (today - since.date()).days + 1 == days
+
+
+def test_the_drill_through_is_audited_not_exempt():
+    """Reading other people's conversations must leave a trail (CWE-778).
+
+    `/facets` returns per-conversation prose ABOUT OTHER USERS — task
+    summaries, failure detail, what the user said. `exempt:ui_support` is
+    defined in `src/audit_posture.py` as "list/lookup backing a page, no
+    sensitive content", which this is not, and the directly comparable route
+    (`GET /api/admin/sessions/list` -> `admin.sessions_browse`) is cataloged.
+
+    Pinned because the exemption was in place and silent: the endpoint
+    predates the drill-through, so nothing rendered this content until the
+    page started to, and a posture guard that only asks "is a value declared"
+    cannot notice a declaration going stale.
+    """
+    from src.audit_events import is_cataloged
+    from src.audit_posture import READ_POSTURE
+
+    declared = READ_POSTURE["GET /api/admin/session-analysis/facets"]
+    assert not declared.startswith("exempt:"), (
+        f"the cross-user drill-through is exempt from auditing ({declared})"
+    )
+    assert is_cataloged(declared)
+
+
+def test_the_aggregate_routes_stay_exempt():
+    """The counterpart: routes that carry NO conversation content should not
+    grow an audit row each time a dashboard polls them. Auditing everything
+    is the same as auditing nothing — the trail has to stay readable."""
+    from src.audit_posture import READ_POSTURE
+
+    for route in (
+        "GET /api/admin/session-analysis/summary",
+        "GET /api/admin/session-analysis/audit",
+        "GET /api/admin/session-analysis/tools",
+        "GET /api/admin/session-analysis/status",
+    ):
+        assert READ_POSTURE[route].startswith("exempt:"), f"{route} carries only aggregates"

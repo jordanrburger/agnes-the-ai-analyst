@@ -31,6 +31,18 @@
   or `any` for the union, computed from the same conditions the audit counts
   with, so a card and the table it opens cannot disagree.
 
+### Security
+
+- **Reading the per-conversation drill-through is now audited.**
+  `GET /api/admin/session-analysis/facets` was declared `exempt:ui_support`
+  — a reason defined as "list/lookup backing a page, no sensitive content" —
+  while returning task summaries, failure detail and what the user said, for
+  other people's conversations. It now writes a
+  `session_analysis.facets_browse` row, matching how the comparable
+  cross-user read (`GET /api/admin/sessions/list`) has always behaved. The
+  aggregate routes stay exempt: they carry no conversation content, and
+  auditing a polling dashboard would only make the trail harder to read.
+
 ### Changed
 
 - **The `days` window on `/api/admin/session-analysis/*` is now aligned to

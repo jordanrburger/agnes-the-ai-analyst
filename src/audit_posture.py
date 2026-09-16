@@ -905,7 +905,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/reports/marketplace-digest": "reports.marketplace_digest",
     # -- app.api.admin_session_analysis --
     "GET /api/admin/session-analysis/audit": "exempt:ui_support",
-    "GET /api/admin/session-analysis/facets": "exempt:ui_support",
+    # NOT ui_support. That reason is defined as "list/lookup backing a page,
+    # no sensitive content", and this route returns per-conversation prose
+    # about OTHER USERS' conversations — task summaries, failure detail,
+    # what the user said. It is the same shape of access as
+    # `admin.sessions_browse` below, which is cataloged, so this is too.
+    "GET /api/admin/session-analysis/facets": "session_analysis.facets_browse",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",
