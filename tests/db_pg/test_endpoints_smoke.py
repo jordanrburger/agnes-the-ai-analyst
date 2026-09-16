@@ -3617,6 +3617,10 @@ KNOWN_UNTESTED = {
     # tests/test_chat_feedback_api.py (DuckDB gate/501/validation) and
     # tests/db_pg/test_chat_feedback_pg.py (upsert, audit, log, span event).
     "POST /api/chat/sessions/{chat_id}/feedback",
+    # Next-actions accept signal (spec 2026-09-16 §1.2) — PG-gated (typed 501
+    # on DuckDB), turn-scoped; covered end to end in
+    # tests/test_chat_next_actions_accept_api.py.
+    "POST /api/chat/sessions/{chat_id}/next-actions/accept",
     "POST /api/chat/sessions/{chat_id}/ticket",
     "POST /api/chat/{session_id}/fork",
     "POST /api/chat/{session_id}/invite",

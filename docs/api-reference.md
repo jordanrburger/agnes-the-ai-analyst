@@ -3415,6 +3415,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/chat/sessions/{chat_id}
 - /api/chat/sessions/{chat_id}/archived
 - /api/chat/sessions/{chat_id}/feedback
+- /api/chat/sessions/{chat_id}/next-actions/accept
 - /api/chat/sessions/{chat_id}/files
 - /api/chat/sessions/{chat_id}/files/download
 - /api/chat/sessions/{chat_id}/files/preview
@@ -4457,6 +4458,16 @@ repository is resolved as a dependency, so a DuckDB-backed instance answers
 the typed `501 requires_postgres_backend` before the body is even validated.
 The comment never enters the audit trail or the structured log line — only
 `session_id`, `turn_id` and `verdict` do.
+
+`POST /api/chat/sessions/{chat_id}/next-actions/accept` records that the
+reader sent a suggested follow-up (`{turn_id, text, source: "model"|"memory",
+item_id?, edited}`) — the accept signal of the next-actions ↔ corporate-memory
+loop. Gated like feedback (owner or live participant, 404 for a stranger, the
+turn must be the session's own). The text must be one the turn actually
+offered — the answer's own `next_actions` lines, or the memory follow-up served
+under it — else `400 next_action_unknown`; the reader's own words never travel,
+only the `edited` boolean. Writes one `chat.next_action.accept` usage event.
+Postgres-only (typed `501` on DuckDB: the signal keys on `turn_id`).
 
 `POST /api/store/entities/builder/preview-agent` backs that builder's Preview
 tab for agent TEMPLATES. A template is a system prompt, so trying one means

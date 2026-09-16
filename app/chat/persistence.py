@@ -817,6 +817,14 @@ class ChatRepository:
             return self._messages_pg.has_turn(session_id, turn_id)
         return False
 
+    def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
+        """See ``ChatMessagePgRepository.assistant_message_for_turn``. The
+        frozen DuckDB backend has no ``turn_id`` column, so it can name no
+        message for a turn and answers ``None`` — fail closed, like ``has_turn``."""
+        if self._messages_pg is not None:
+            return self._messages_pg.assistant_message_for_turn(session_id, turn_id)
+        return None
+
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --
         same bulk-by-session-id shape (the conversation-corpus export's

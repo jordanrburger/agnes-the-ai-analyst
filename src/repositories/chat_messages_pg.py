@@ -375,6 +375,50 @@ class ChatMessagePgRepository:
             ).first()
         return row is not None
 
+    def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
+        """The assistant message of ``turn_id`` in ``session_id`` — the row the
+        next-actions accept endpoint verifies a chip text against and the
+        mining job reads a turn's ``sources`` from. Newest wins if a turn ever
+        carries two assistant rows (a partial save followed by the real one)."""
+        if not session_id or not turn_id:
+            return None
+        with self._engine.connect() as conn:
+            r = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
+                        "cache_read_tokens, cache_creation_tokens, llm_calls, llm_duration_ms, llm_ttfb_ms, "
+                        "model, sender_email, turn_id, created_at FROM chat_messages "
+                        "WHERE session_id = :session_id AND turn_id = :turn_id AND role = 'assistant' "
+                        "ORDER BY created_at DESC, id DESC LIMIT 1"
+                    ),
+                    {"session_id": session_id, "turn_id": turn_id},
+                )
+                .mappings()
+                .first()
+            )
+        if r is None:
+            return None
+        return ChatMessage(
+            id=r["id"],
+            session_id=r["session_id"],
+            role=r["role"],
+            content=r["content"],
+            tool_calls=_decode_json_column(r["tool_calls"]),
+            parts=_decode_json_column(r["parts"]),
+            tokens_in=r["tokens_in"],
+            tokens_out=r["tokens_out"],
+            cache_read_tokens=r["cache_read_tokens"],
+            cache_creation_tokens=r["cache_creation_tokens"],
+            llm_calls=r["llm_calls"],
+            llm_duration_ms=r["llm_duration_ms"],
+            llm_ttfb_ms=r["llm_ttfb_ms"],
+            model=r["model"],
+            sender_email=r["sender_email"],
+            turn_id=r["turn_id"],
+            created_at=r["created_at"],
+        )
+
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """Every message for ``session_ids``, grouped by session and ordered
         oldest-first within each -- the conversation-corpus export's bulk

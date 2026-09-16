@@ -36,8 +36,9 @@ from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
+from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
-from src.repositories import agents_repo, user_journey_repo
+from src.repositories import RequiresPostgresBackend, agents_repo, usage_repo, use_pg, user_journey_repo
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -502,6 +503,101 @@ async def submit_feedback(
         "comment": comment,
         "updated_at": row.get("updated_at"),
     }
+
+
+class NextActionAcceptBody(BaseModel):
+    turn_id: str = Field(min_length=1, max_length=64)
+    text: str = Field(min_length=1, max_length=TEXT_MAX_CHARS)
+    source: Literal["model", "memory"]
+    item_id: str | None = Field(default=None, max_length=64)
+    edited: bool
+
+
+def _next_actions_pg_gate() -> None:
+    """Resolved as a dependency so a DuckDB-backed instance answers the typed
+    501 before the body is validated (the feedback route's pattern). The
+    signal keys on ``turn_id``, a Postgres-only column — on the frozen
+    backend no turn can be named, so nothing could be recorded honestly."""
+    if not use_pg():
+        raise RequiresPostgresBackend("next-action telemetry")
+
+
+def _assistant_message_for_turn_or_404(repo: ChatRepository, chat_id: str, turn_id: str):
+    if not repo.has_turn(chat_id, turn_id):
+        raise HTTPException(404, detail="turn not found in this session")
+    m = repo.assistant_message_for_turn(chat_id, turn_id)
+    if m is None:
+        raise HTTPException(404, detail="turn has no assistant message")
+    return m
+
+
+def _offered_by_model(message) -> set[str]:
+    return {normalize_suggestion(t) for t in extract_next_actions(message.content or "")}
+
+
+def _memory_offers_for_turn(
+    request: Request, chat_id: str, message, session, user: dict
+) -> list[tuple[str | None, str]]:
+    """``(item_id, text)`` pairs memory would serve under this turn. Wired by
+    the serving slice (spec §2.4); until then memory offers nothing, so a
+    memory-sourced accept is refused rather than trusted."""
+    return []
+
+
+@router.post("/sessions/{chat_id}/next-actions/accept")
+async def accept_next_action(
+    chat_id: str,
+    body: NextActionAcceptBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    _pg: None = Depends(_next_actions_pg_gate),
+):
+    """A reader sent a suggested follow-up (spec 2026-09-16 §1.2).
+
+    Gated like feedback: owner or live participant, 404 for a stranger, and the
+    turn must be one of THIS session's. The text is verified against what the
+    turn actually offered — the assistant message's own ``next_actions`` lines,
+    or the memory follow-up served under it — and refused otherwise, so a
+    client cannot feed an arbitrary sentence into the mining job. Records one
+    ``chat.next_action.accept`` usage event; never audited (telemetry), never
+    the reader's own words (only ``edited``).
+    """
+    _reject_restricted_principal(user, "record a suggestion")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or not _can_rate(repo, s, user):
+        raise HTTPException(404)
+    message = _assistant_message_for_turn_or_404(repo, chat_id, body.turn_id)
+    key = normalize_suggestion(body.text)
+    if body.source == "model":
+        known = key in _offered_by_model(message)
+    else:
+        known = any(
+            item_id == body.item_id and normalize_suggestion(text) == key
+            for item_id, text in _memory_offers_for_turn(request, chat_id, message, s, user)
+        )
+    if not known:
+        raise HTTPException(
+            400,
+            detail={"code": "next_action_unknown", "message": "that suggestion was not offered under this turn"},
+        )
+    props = {
+        "session_id": chat_id,
+        "turn_id": body.turn_id,
+        "text": body.text.strip(),
+        "source": body.source,
+        "item_id": body.item_id if body.source == "memory" else None,
+        "edited": body.edited,
+        "surface": "web",
+    }
+    try:
+        usage_repo().emit_server_event(
+            event_type="chat.next_action.accept", user_id=user.get("id"), username=user.get("email") or "", props=props
+        )
+    except Exception:  # noqa: BLE001 - telemetry must never fail a send
+        logger.warning("usage_events emit failed for chat.next_action.accept (session %s)", chat_id)
+        return {"recorded": False}
+    return {"recorded": True}
 
 
 async def _kill_quietly(request: Request, chat_id: str, *, reason: str) -> None:
