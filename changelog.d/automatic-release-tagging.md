@@ -13,3 +13,12 @@
   action. Approving that PR is now the only manual step in the whole release;
   `docs/RELEASING.md` records why it cannot be automated today and the two
   repository-settings changes that would remove it.
+
+### Internal
+- **CLAUDE.md's test-lane snippet now activates the venv.** `.venv/bin/pytest`
+  alone is not enough: some tests shell out to host scripts that ask whichever
+  `python3` is on `PATH` for PyYAML, so without activation
+  `tests/test_startup_chat_egress_profile.py` fails locally for environment
+  reasons while CI is green. The unrelated-failure guidance also no longer
+  suggests a bare `git stash`, which is unsafe with the shared stash stack
+  across worktrees.
