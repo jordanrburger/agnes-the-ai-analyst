@@ -154,20 +154,52 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
     or post failure here must never block or fail the turn it decorates.
     """
     try:
-        from app.api.agents_builder_shared import _decode
-        from app.services.agent_ingredients import policy_disclosure_for_knowledge
+        from app.resource_types import ResourceType
+        from src.agent_scope_intersection import resolve_agent_authority
+        from src.repositories import table_registry_repo
 
-        knowledge = _decode(bound_agent.get("knowledge"), [])
-        if not knowledge:
+        # WHAT THE RUNTIME ENFORCES, read the way the runtime reads it. The
+        # broker fences a routed thread with `resolve_agent_authority(agent)`,
+        # and its TABLE set already encodes every rule this notice would
+        # otherwise have to re-derive: `tables_mode: selected` expands the
+        # `agent_scope` rows (declared packages to their member tables, bare
+        # `--table` rows as themselves) against each row's granter;
+        # `tables_mode: all` is the owner's EXPLICIT grants — no admin
+        # short-circuit (SR-1), so an admin's passthrough agent with no
+        # grants reaches nothing and is told nothing. The builder's `knowledge`
+        # JSON column is never consulted: `PUT /scope` replaces the rows
+        # without touching it, so it is stale exactly when it matters, and it
+        # was empty for every governance-created agent — which is how this
+        # notice went missing for the agents an administrator set up
+        # deliberately.
+        #
+        # NAMES ONLY, and off the event loop. The sentence names the policied
+        # tables; it does not need the per-table row-count diagnosis the
+        # builder page shows (`table_policy_diagnosis` is a COUNT(*) through
+        # the policy relation, one per table), and running those here would
+        # have stalled every other Slack event behind a wide agent's first
+        # mention. The registry read and the authority resolve are still
+        # synchronous repository work, so they run in a worker thread the way
+        # `routing.owner_of` does above.
+        agent_id = bound_agent.get("id")
+
+        def _policied_in_reach() -> list[str]:
+            reach = resolve_agent_authority(agent_id).get(ResourceType.TABLE.value, frozenset())
+            if not reach:
+                return []
+            return [
+                (r.get("name") or r["id"])
+                for r in table_registry_repo().list_all()
+                if r.get("access_policy_sql") and r["id"] in reach
+            ]
+
+        names = await asyncio.to_thread(_policied_in_reach)
+        if not names:
             return
-        policied = policy_disclosure_for_knowledge(knowledge, owner)
-        if not policied:
-            return
-        names = ", ".join(t.get("name") or t["table_id"] for t in policied)
         await send_thread_reply(
             channel,
             thread_ts,
-            f"Note: this agent's data includes an access policy on {names} — "
+            f"Note: this agent's data includes an access policy on {', '.join(names)} — "
             "answers here use the agent owner's data access, not yours.",
         )
     except Exception:
