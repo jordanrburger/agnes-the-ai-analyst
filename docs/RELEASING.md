@@ -578,12 +578,20 @@ re-points both). Keep it for instances already pinned to it; pin `rapid` for
 anything new. The `stable-YYYY.MM.N` CalVer tags are unrelated — they name a
 BUILD, not a channel, and keep that prefix.
 
-`:rapid` exists in GHCR only. `rollback.yml` cannot re-point a tag in the
-Artifact Registry mirror, so a mirror-backed instance pins `daily` or a
-CalVer tag, never `rapid`.
+`:standard` is the older name of the daily channel. `promote-daily.yml`
+re-points it together with `:daily`, both on the schedule and on a
+`source_tag` rollback, in GHCR and in the Artifact Registry mirror. Each tag
+is a carbon copy of the promoted manifest (`--prefer-index=false`), so all of
+them carry the build's own digest, and the workflow verifies every one before
+reporting success. Keep it for instances already pinned to it; pin `daily` for
+anything new.
 
-`promote-daily.yml` runs daily and re-points `:daily` (GHCR, plus the
-Artifact Registry mirror when configured) at the digest `:rapid` holds at
+`:rapid` exists in GHCR only. `rollback.yml` cannot re-point a tag in the
+Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
+older name `standard`) or a CalVer tag, never `rapid`.
+
+`promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
+plus the Artifact Registry mirror when configured) at the digest `:rapid` holds at
 that moment (midnight in New York under EST, 01:00 under EDT). Nothing
 changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
 (self-healing included) and sees a new `:daily` digest once a day. A build
@@ -650,7 +658,7 @@ pushes by other contributors. The infra repo pins
 Cron `0 4 * * 0` (Sundays 04:00 UTC) + `workflow_dispatch`. Prunes legacy
 CalVer git tags (`dev-YYYY.MM.N`, `stable-YYYY.MM.N`) and the matching
 GHCR image versions older than `KEEP_MONTHS` (default `1` → keep current
-+ previous month). Floating aliases (`:stable`, `:rapid`, `:daily`, `:dev`, `*-latest`) are
++ previous month). Floating aliases (`:stable`, `:rapid`, `:daily`, `:standard`, `:dev`, `*-latest`) are
 never matched: they are git-tagless, and the GHCR pass explicitly skips
 any version that shares a manifest with a floating alias to avoid
 collateral deletion of `:stable`/`:rapid` after a rollback re-tag (or of
