@@ -533,9 +533,18 @@ class SessionFacetsPgRepository:
         since: datetime | None = None,
         flag: str | None = None,
     ) -> list[dict[str, Any]]:
-        """One page of rows, newest conversation first."""
+        """One page of rows, newest conversation first.
+
+        Each row carries a `flags` list naming the Stage-1 checks it trips,
+        evaluated by the SAME conditions `audit` counts with. The page used to
+        re-derive these in JavaScript, which is a second definition of every
+        check: a row selected by `unlabelled` showed no reason at all, because
+        the client only knew about two of the four. The server is the only
+        thing that can answer "why is this row here" without drifting.
+        """
         table = SessionFacet.__table__
-        stmt = sa.select(table)
+        cond = self._flag_conditions()
+        stmt = sa.select(table, *(c.label(f"__flag_{name}") for name, c in cond.items()))
         for term in self._facet_filters(
             source=source,
             category=category,
@@ -552,7 +561,16 @@ class SessionFacetsPgRepository:
             .offset(max(0, offset))
         )
         with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(stmt)]
+            rows = []
+            for r in conn.execute(stmt):
+                row = dict(r._mapping)
+                rows.append(
+                    {
+                        **{k: v for k, v in row.items() if not k.startswith("__flag_")},
+                        "flags": [name for name in cond if row.get(f"__flag_{name}")],
+                    }
+                )
+            return rows
 
     def count_facets(
         self,

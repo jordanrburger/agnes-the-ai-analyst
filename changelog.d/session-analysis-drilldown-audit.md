@@ -13,7 +13,8 @@
   the new `GET /api/admin/session-analysis/audit`. Reports the share of
   verdicts the model was unsure of, the share that contradict the sentiment
   the same extraction produced, the share the category vocabulary could not
-  place (`other`), and the share resting on the model's unaided opinion
+  place — the catch-all `other` and the rows with no category at all, which
+  mean the same thing here — and the share resting on the model's unaided opinion
   rather than user feedback or a recorded error — plus the individual
   conversations behind each count. A success rate means something different
   when most of it is model opinion, and this is what says so.

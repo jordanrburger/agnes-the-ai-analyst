@@ -533,3 +533,45 @@ def test_by_category_reports_cost_separately_from_tokens(pg_engine, monkeypatch)
     cat = next(c for c in repo.summary(None, None)["by_category"] if c["task_category"] == "sql-authoring")
     assert cat["tokens"] == 1500
     assert round(cat["cost"], 4) == 0.26
+
+
+def test_every_row_says_why_it_was_flagged(pg_engine, monkeypatch):
+    """The page must not re-derive the checks in JavaScript.
+
+    It did, and it only knew two of the four: a row selected by `unlabelled`
+    reached the flagged table with an empty Flags cell, so the audit showed a
+    conversation without saying why it was there. The server evaluates the
+    same conditions it counted with and names them per row.
+    """
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("clean", task_success_confidence=0.9, task_category="sql-authoring"))
+    repo.upsert(_row("nameless", task_success_confidence=0.9, task_summary="  ", task_label=""))
+    repo.upsert(_row("blankcat", task_success_confidence=0.9, task_category=None))
+    repo.upsert(_row("both", task_success_confidence=0.05, task_category="other"))
+
+    by_id = {
+        r["thread_id"]: r["flags"]
+        for r in repo.list_facets(source=None, category=None, succeeded=None, limit=50, offset=0)
+    }
+    assert by_id["clean"] == []
+    assert by_id["nameless"] == ["unlabelled"]
+    # A null category is "not placed" just as much as the catch-all is.
+    assert by_id["blankcat"] == ["uncategorised"]
+    assert sorted(by_id["both"]) == ["low_confidence", "uncategorised"]
+
+
+def test_flags_agree_with_the_filter_that_selected_the_row(pg_engine, monkeypatch):
+    """Whatever check a row is fetched by must appear in its own flags —
+    otherwise the table contradicts the card the operator just clicked."""
+    repo = _make_repo(pg_engine, monkeypatch)
+    repo.upsert(_row("lc", task_success_confidence=0.1))
+    repo.upsert(_row("un", task_success_confidence=0.9, task_label="", task_summary=""))
+    repo.upsert(_row("uc", task_success_confidence=0.9, task_category="other"))
+
+    for check in ("low_confidence", "unlabelled", "uncategorised"):
+        rows = repo.list_facets(
+            source=None, category=None, succeeded=None, limit=50, offset=0, flag=check
+        )
+        assert rows, f"{check} selected nothing"
+        for r in rows:
+            assert check in r["flags"], f"{r['thread_id']} fetched by {check} but does not report it"

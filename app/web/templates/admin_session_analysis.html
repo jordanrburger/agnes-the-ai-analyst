@@ -243,7 +243,12 @@
         <select id="f-failure"><option value="">All</option></select></div>
       <div class="sa-filter"><label for="f-flagged">Quality</label>
         <select id="f-flagged">
-          <option value="">All</option><option value="true">Flagged by audit</option>
+          <option value="">All</option>
+          <option value="any">Flagged by audit</option>
+          <option value="low_confidence">Low confidence</option>
+          <option value="contradiction">Self-contradicting</option>
+          <option value="uncategorised">Not placed</option>
+          <option value="unlabelled">Missing label or summary</option>
         </select></div>
       <span class="sa-count" id="sa-conv-count"></span>
     </div>
@@ -394,9 +399,15 @@
     renderCounts($('sa-failures'),  d.by_failure_type, 'failure_type',  'Failure type');
     renderCounts($('sa-sentiment'), d.by_sentiment,    'user_sentiment', 'Sentiment');
     renderSuccess($('sa-sources'),  d.by_source,       'source',        'Corpus');
-    populateFilter('f-category',  d.by_category,     'task_category');
-    populateFilter('f-sentiment', d.by_sentiment,    'user_sentiment');
-    populateFilter('f-failure',   d.by_failure_type, 'failure_type');
+    const dropped = [
+      populateFilter('f-category',  d.by_category,     'task_category'),
+      populateFilter('f-sentiment', d.by_sentiment,    'user_sentiment'),
+      populateFilter('f-failure',   d.by_failure_type, 'failure_type'),
+    ].some(Boolean);
+    // A selection the new corpus does not have was silently cleared, so the
+    // rows on screen answer a question the controls no longer ask. Re-issue
+    // against what the controls now say.
+    if (dropped) { convState.offset = 0; loadConversations(); }
   }
 
   // Mirrors SessionFacetsPgRepository.UNCLASSIFIED. `task_category` is
@@ -489,9 +500,13 @@
     });
   }
 
+  // Returns true when the live selection no longer exists in the rebuilt
+  // options. Switching corpus rebuilds these AFTER the conversation request
+  // has already gone out with the old value, so a dropped selection left the
+  // control reading "All" while the rows below still showed the old filter.
   function populateFilter(id, rows, key) {
     const el = $(id);
-    if (!el || !rows) return;
+    if (!el || !rows) return false;
     const keep = el.value;
     el.innerHTML = '<option value="">All</option>' +
       rows.map((r) => {
@@ -500,6 +515,8 @@
         return `<option value="${esc(v)}">${esc(r[key] || 'unclassified')} (${esc(r.total)})</option>`;
       }).join('');
     el.value = keep;
+    // Assigning a value the <select> does not offer leaves it blank.
+    return Boolean(keep) && el.value !== keep;
   }
 
   function renderTools(rows) {
@@ -745,7 +762,7 @@
     const d = await fr.json();
     if (gen !== auditGen) return;
     auditState.total = d.total || 0;
-    renderFlagged(d.rows || [], auditState.audit);
+    renderFlagged(d.rows || []);
     const from = auditState.total ? auditState.offset + 1 : 0;
     const to = Math.min(auditState.offset + (d.rows || []).length, auditState.total);
     const label = auditState.flag === 'any' ? 'flagged' : auditState.flag.replace(/_/g, ' ');
@@ -755,27 +772,25 @@
     $('sa-flag-next').disabled = to >= auditState.total;
   }
 
-  function renderFlagged(rows, a) {
+  function renderFlagged(rows) {
     const el = $('sa-flagged');
     if (!rows.length) {
       el.innerHTML = `<tr><td class="sa-empty">Nothing flagged — every verdict is confident, consistent and categorised</td></tr>`;
       return;
     }
-    const reasons = (r) => {
-      const out = [];
-      if (r.task_success_confidence != null && r.task_success_confidence < a.low_confidence_below) {
-        out.push(chip('low confidence', 'warn'));
-      }
-      if (r.task_category === 'other') out.push(chip('uncategorised', 'warn'));
-      if (r.success_signal_source !== 'explicit_feedback') {
-        const up = r.task_succeeded && (['negative', 'frustrated'].includes(r.user_sentiment) ||
-                    (r.estimated_satisfaction != null && r.estimated_satisfaction <= 2));
-        const down = !r.task_succeeded && r.user_sentiment === 'positive' &&
-                    (r.estimated_satisfaction != null && r.estimated_satisfaction >= 4);
-        if (up || down) out.push(chip('contradiction', 'bad'));
-      }
-      return out.join(' ');
+    // The server names the checks each row trips, evaluated by the same
+    // conditions it counted with. Re-deriving them here was a second
+    // definition that knew only two of the four, so an `unlabelled` row
+    // reached this table with an empty Flags cell.
+    const FLAG_LABEL = {
+      low_confidence: ['low confidence', 'warn'],
+      contradiction: ['contradiction', 'bad'],
+      uncategorised: ['not placed', 'warn'],
+      unlabelled: ['no label', 'warn'],
     };
+    const reasons = (r) => (r.flags || [])
+      .map((f) => { const [t, k] = FLAG_LABEL[f] || [f, 'warn']; return chip(t, k); })
+      .join(' ');
     el.innerHTML = `<thead><tr><th>Conversation</th><th>Category</th><th class="num">Conf.</th>
       <th>Outcome</th><th>Flags</th></tr></thead><tbody>` +
       rows.map((r) => `<tr>
