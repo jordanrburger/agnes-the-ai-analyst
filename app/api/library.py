@@ -537,8 +537,14 @@ def _dispatch_membership(
 @router.post(
     "/{kind}/{item_id:path}/membership",
     responses={
-        200: {"description": "Row was already a member — returned unchanged (idempotent)"},
-        201: {"description": "Row added to the caller's default agent's stack"},
+        200: {
+            "description": "Row was already a member — returned unchanged (idempotent)",
+            "content": {"application/json": {"schema": {"type": "object"}}},
+        },
+        201: {
+            "description": "Row added to the caller's default agent's stack",
+            "content": {"application/json": {"schema": {"type": "object"}}},
+        },
     },
 )
 async def add_library_membership(

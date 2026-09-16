@@ -2510,7 +2510,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def library_list(tab: str = "", query: str = "", limit: int = 50) -> dict:
+    async def library_list(tab: str = "", query: str = "", limit: int = 0, cursor: str = "") -> dict:
         """Everything you can draw on, grouped as the Library groups it.
 
         The unified view across governed data, documents, memory, recipes,
@@ -2519,20 +2519,31 @@ def register_foundation_tools(
         of this one list.
 
         Args:
-            tab:   ``knowledge`` or ``capabilities``; empty for both.
-            query: Substring to match against names and descriptions.
-            limit: Rows per page.
+            tab:    ``knowledge`` or ``capabilities``; empty for both.
+            query:  Substring to match against names and descriptions.
+            limit:  Rows per page; 0 (default) leaves it to the server's own
+                    default rather than this tool re-hardcoding it (mirrors
+                    ``agnes library list``'s own reasoning — see
+                    ``cli/commands/library.py``). Capped server-side at 200;
+                    a higher value answers a typed ``400 invalid_query``.
+            cursor: The previous call's ``next_cursor``, to fetch the next
+                    page. Omit for the first page.
 
         Returns the ``GET /api/library`` body: tabs -> sections -> rows,
         each row carrying ``access.actions`` telling you whether
         ``library_add``/``library_remove`` would work on it, and a
-        ``next_cursor`` for paging.
+        ``next_cursor`` — pass it back as ``cursor`` to keep paging until it
+        is absent.
         """
-        params: dict = {"limit": limit}
+        params: dict = {}
         if tab:
             params["tab"] = tab
         if query:
             params["query"] = query
+        if limit > 0:
+            params["limit"] = limit
+        if cursor:
+            params["cursor"] = cursor
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/library", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)

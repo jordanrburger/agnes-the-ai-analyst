@@ -67,6 +67,21 @@
 - **Agents cards come from one projection** (see above).
 - **Search results say how to open them** — `open.native` for a Library row,
   `open.path` for a web page.
+- **`GET /api/chat/sessions` and `GET /api/chat/sessions/{id}/messages`
+  accept optional paging** (`limit`/`cursor`, plus `archived`/`all` on the
+  sessions route) and return `{"sessions"|"messages": [...], "next_cursor":
+  ...}` when any of those is passed — the historical bare-array response is
+  unchanged for every existing caller that passes none of them.
+
+### Fixed
+- **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly
+  classified as an agent credential everywhere, not silently read back as a
+  full-authority session.** `generated_for.credential` (and every other
+  `classify_credential` consumer) previously misread a durable agent PAT as
+  a regular session — the widest authority any credential holds — because
+  nothing stamped its kind onto the resolved user. No route accepted agent
+  PATs before this change, so this was latent, not exploitable; it is fixed
+  now so it stays correct as new routes (including the Library) are added.
 
 ### Internal
 - The Library page model moved to `app/library_model.py::build_library_model`,

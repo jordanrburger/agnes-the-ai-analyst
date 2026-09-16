@@ -32,13 +32,23 @@ them, paged with an opaque `--cursor` token (from a previous page's
 - `--filter` is repeatable: `kind=<k>` (one row kind), `not_added` (rows your
   agents don't use yet), `yours` (rows you own), `shared` (rows shared with
   you) — the same four the web's filter menu offers.
-- `--sort` takes the same sort keys the web's Library table header offers.
+- `--sort` takes the same eight sort keys the web's Library table header
+  offers: `recently_added`, `oldest_first`, `name_asc`, `name_desc`,
+  `owner_asc`, `owner_desc`, `sharing_asc`, `sharing_desc`. Any other value
+  answers a typed `400 invalid_query`.
 - `--in-stack` restricts to rows already in what your agents use.
 - `--limit` caps rows per page; omitted, the server picks its own default —
   the CLI never hardcodes that number so a server-side change reaches every
-  caller automatically.
+  caller automatically. The server also caps it at 200 (`LIBRARY_MAX_PAGE_SIZE`)
+  — a higher value answers the same typed `400 invalid_query`.
 - `--json` prints the server body verbatim: `{generated_for, definitions,
   counts, tabs, next_cursor, load_errors}`.
+
+An agent-scoped PAT (`agent_pat`) is refused on every `/api/library*` route
+(`401 agent_pat_wrong_surface`) — an agent turn reaches the Library only
+through the `library_list`/`library_show`/`library_add`/`library_remove`
+MCP tools, which call these routes with the CALLER's own credential, never
+the agent's.
 
 A response with a non-empty `load_errors` (one or more backing sections
 failed to enumerate) prints a `Warning: ... could not be loaded` line per
@@ -94,8 +104,8 @@ refusal instead of doing nothing silently. The `reason` (also in the
 | `not_member` | (not a refusal — `remove` on a row not in your stack returns it unchanged) |
 | `admin_only` | Only an admin can add or remove this row. |
 | `required_by_admin` | An admin grant makes this row required; it cannot be dropped by you. |
-| `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `recipe` — recipes are never stack-subscribable). |
-| `interactive_session_required` | The calling credential (e.g. certain PAT surfaces) cannot perform this mutation; sign in interactively or use a credential that can. |
+| `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `data_app` — a hosted app has no membership action; a `recipe` row IS stack-subscribable, and its actual refusals are `already_member`/`required_by_admin`, never this one). |
+| `interactive_session_required` | The calling principal cannot perform this mutation at all — a restricted, non-dict principal (an agent-scoped run, a co-drive session) rather than an ordinary session/PAT credential. Never returned to the CLI directly (an agent-scoped run cannot call `agnes library` itself); surfaces to a caller that reaches this route through something other than its own credential. |
 
 ## `agnes library upload <path>`
 

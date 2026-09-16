@@ -50855,12 +50855,21 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object"
+                }
               }
             },
             "description": "Row was already a member \u2014 returned unchanged (idempotent)"
           },
           "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
             "description": "Row added to the caller's default agent's stack"
           },
           "401": {

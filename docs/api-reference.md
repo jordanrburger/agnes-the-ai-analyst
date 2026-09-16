@@ -4262,8 +4262,9 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
 
 - `GET /api/library` — the caller's Library. Query params: `tab`
   (`knowledge` | `capabilities`, omit for both), `section` (a section key,
-  e.g. `data_package`), `query` (alias `q`; server-side search over the
-  caller's rows), `filter` (repeatable), `sort`, `in_stack` (bool), `limit`
+  e.g. `data_package`), `query` (server-side search over the caller's rows
+  — the ONLY name the route reads; a `q` parameter is silently ignored, not
+  an alias), `filter` (repeatable), `sort`, `in_stack` (bool), `limit`
   (default 50, capped — over-ceiling answers `400 invalid_query`), `cursor`
   (opaque paging token from `next_cursor`; unrecognized answers `400
   invalid_cursor`). Response: `{generated_for: {account_id, instance_id,
@@ -4304,6 +4305,13 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   `POST` above. Always `200`: a row already not a member is returned
   unchanged (idempotent), same as one this call actually removed. Same
   refusal shape as `POST` when `access.actions.remove` does not offer it.
+
+An agent-scoped PAT is refused on every `/api/library*` route (`401
+agent_pat_wrong_surface` — `/api/library` is deliberately absent from
+`app.auth.pat_resolver._AGENT_PAT_ALLOWED_PREFIXES`). An agent turn reaches
+the Library only through the `library_list`/`library_show`/`library_add`/
+`library_remove` MCP tools, which call these routes with the CALLER's own
+credential, never the agent's.
 
 ### `/api/marketplace` and `/api/marketplaces` — Marketplace
 

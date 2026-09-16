@@ -456,7 +456,15 @@ def test_library_not_exempt_now_that_its_mcp_tools_exist():
     `library_show`/`library_add`/`library_remove` are now registered MCP
     tools (Task 13) and the three `/api/library*` paths moved to `_COHORT`
     above. This asserts the migration actually landed — no leftover
-    `_EXEMPT` entry for a path now covered by `_COHORT`."""
+    `_EXEMPT` entry for a path now covered by `_COHORT`.
+
+    This test REPLACES the prior forcing-function pair
+    (`test_library_cohort_migration_is_enforced_once_mcp_tool_lands` +
+    `test_library_cohort_migration_forcing_function_actually_fires`,
+    task-13-review M-5): those existed to force this exact migration and
+    stop working the moment it lands (their own "still exempt" assumption
+    becomes false), so retiring them here is the debt being paid, not a
+    guard being removed."""
     for path in ("/api/library", "/api/library/{kind}/{item_id}", "/api/library/{kind}/{item_id}/membership"):
         assert path in _COHORT, f"{path} should be in _COHORT now that its MCP tool is registered"
         assert path not in _EXEMPT, f"{path} is in both _COHORT and _EXEMPT — remove the stale _EXEMPT entry"
