@@ -438,7 +438,7 @@
     const note = $('sa-cat-note');
     note.innerHTML = '';
     if (!rows || !rows.length) {
-      el.innerHTML = `<tr><td class="sa-empty">No conversations analysed yet</td></tr>`;
+      el.innerHTML = `<tr><td class="sa-empty">No conversations analyzed yet</td></tr>`;
       return;
     }
     // Ranking by volume alone keeps a rare-but-expensive or rare-but-always-
@@ -785,7 +785,7 @@
   function renderFlagged(rows) {
     const el = $('sa-flagged');
     if (!rows.length) {
-      el.innerHTML = `<tr><td class="sa-empty">Nothing flagged — every verdict is confident, consistent and categorised</td></tr>`;
+      el.innerHTML = `<tr><td class="sa-empty">Nothing flagged — every verdict is confident, consistent and categorized</td></tr>`;
       return;
     }
     // The server names the checks each row trips, evaluated by the same
