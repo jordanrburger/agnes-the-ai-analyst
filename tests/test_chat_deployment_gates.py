@@ -575,6 +575,32 @@ def test_the_resolver_probe_classifies_and_never_raises(monkeypatch):
     assert resolved_host_scope("") == "unknown"
 
 
+def test_the_resolver_probe_survives_thread_exhaustion(monkeypatch):
+    """The "never raises" contract has to hold for the thread machinery too.
+
+    `Thread.start()` raises RuntimeError when the process cannot make another
+    thread — outside the lookup body's own try — and the boot gate calls this
+    inline, so a propagated exception would abort startup over a DNS
+    convenience (Devin Review on #2548).
+    """
+    import threading
+
+    from app.chat.config import resolved_host_scope
+    from app.main import _chat_docker_rails_url_ok
+
+    def _no_threads(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", _no_threads)
+    assert resolved_host_scope("agnes.example.com") == "unknown"
+
+    # ...and the gate above it still answers rather than blowing up the boot.
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://agnes.internal:8000")
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("TESTING", raising=False)
+    assert _chat_docker_rails_url_ok(_docker_cfg(docker_egress_mode="none")) is True
+
+
 def test_the_resolver_probe_does_not_hang_the_boot_or_the_shutdown(monkeypatch):
     """A black-holing resolver must cost the deadline — and nothing after it.
 

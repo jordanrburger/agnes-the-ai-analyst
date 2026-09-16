@@ -696,8 +696,17 @@ def resolved_host_scope(host: str, *, timeout: float = 2.0) -> str:
             box.append(None)
 
     worker = threading.Thread(target=_lookup, name="agnes-rails-dns", daemon=True)
-    worker.start()
-    worker.join(timeout)
+    try:
+        # `start()` raises RuntimeError when the process cannot make another
+        # thread. The lookup body catches its own failures, but this one is
+        # outside it — and an exception here would leave the boot gate to
+        # propagate it and abort startup over a DNS convenience, which is the
+        # opposite of what a probe documented as "never raises" is for
+        # (Devin Review on #2548).
+        worker.start()
+        worker.join(timeout)
+    except Exception:  # noqa: BLE001 — any failure means "cannot tell"
+        return "unknown"
     infos = box[0] if box else None
     if not infos:
         return "unknown"
