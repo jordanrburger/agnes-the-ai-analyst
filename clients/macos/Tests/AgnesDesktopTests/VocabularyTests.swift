@@ -155,6 +155,12 @@ final class VocabularyTests: XCTestCase {
       // "Load more" row — same web control (`activity_center.html`'s
       // `ds.button('Load more', ...)`), two independent lists.
       ["chats.load_more", "library.load_more"],
+      // Deferred wave, B8: the developer-only protocol inspector's field
+      // labels are the plain English words for what they show, coinciding
+      // with an existing chrome string by accident of vocabulary, not by
+      // any relationship between the two surfaces.
+      ["desktop_only:chats.column_agent", "desktop_only:desktop.inspector_agent"],
+      ["desktop_only:desktop.inspector_state", "desktop_only:desktop.library_detail_state"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {
@@ -211,17 +217,17 @@ final class VocabularyTests: XCTestCase {
       "permanent — developer-only protocol inspector",
     "Views/AgentMarkdownView.swift":
       "permanent — renders agent content, holds no chrome strings",
-    "Views/ChatInspectorView.swift":
-      "deferred to the final fix wave — developer-only protocol debug labels "
-        + "(Turn/Session/Raw fields); gated behind Developer mode by Task 9 but its own "
-        + "~15 field labels are not yet in the vocabulary catalog (fix round 1, Important 4)",
   ]
 
   /// Only decreases. A task migrating one of the entries above to
   /// `Vocabulary` must delete its `exempt` row AND lower this number in the
   /// same diff — the guard cannot go quietly vacuous again (fix round 1,
   /// Important 5).
-  private static let exemptCount = 4
+  ///
+  /// Deferred wave, B8: `Views/ChatInspectorView.swift`'s ~15 field labels
+  /// are now `desktop_only` catalog entries — its exempt row is gone and
+  /// this count drops from 4 to 3.
+  private static let exemptCount = 3
 
   /// Spec 4: "views use keys, never literals." Recursively walks the whole
   /// `Sources/AgnesDesktop` tree (not just `Views/`, and not just its top

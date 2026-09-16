@@ -1528,6 +1528,91 @@
       "text": "Type a message to send.",
       "vars": [],
       "rationale": "Deferred wave, B5: SendBlockedReason.emptyDraft — the ordinary empty-composer disabled reason."
+    },
+    "desktop.inspector_tab_turn": {
+      "text": "Turn",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_tab_session": {
+      "text": "Session",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_tab_raw": {
+      "text": "Raw",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_state": {
+      "text": "State",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_pending_cancel": {
+      "text": "Pending cancel",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_pending_upload": {
+      "text": "Pending upload",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_pending_history": {
+      "text": "Pending history",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_execution_may_continue": {
+      "text": "Execution may continue",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_agent": {
+      "text": "Agent",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_resumed": {
+      "text": "Resumed",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_retained_stdout": {
+      "text": "Retained stdout",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_history_truncated": {
+      "text": "History truncated",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_fatal": {
+      "text": "Fatal",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_disconnected": {
+      "text": "Disconnected",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_stderr_tail": {
+      "text": "stderr tail",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_no_raw_title": {
+      "text": "No raw records yet",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
+    },
+    "desktop.inspector_no_raw_message": {
+      "text": "Tool calls, unknown events and refused commands appear here.",
+      "vars": [],
+      "rationale": "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."
     }
   }
 }

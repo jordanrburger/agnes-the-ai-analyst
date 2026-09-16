@@ -287,6 +287,23 @@ public enum Vocabulary {
   public static let desktopSendBlockedCancelPending = "Waiting for the cancel to be acknowledged."
   public static let desktopSendBlockedUploadPending = "Waiting for the upload to finish."
   public static let desktopSendBlockedEmptyDraft = "Type a message to send."
+  public static let desktopInspectorTabTurn = "Turn"
+  public static let desktopInspectorTabSession = "Session"
+  public static let desktopInspectorTabRaw = "Raw"
+  public static let desktopInspectorState = "State"
+  public static let desktopInspectorPendingCancel = "Pending cancel"
+  public static let desktopInspectorPendingUpload = "Pending upload"
+  public static let desktopInspectorPendingHistory = "Pending history"
+  public static let desktopInspectorExecutionMayContinue = "Execution may continue"
+  public static let desktopInspectorAgent = "Agent"
+  public static let desktopInspectorResumed = "Resumed"
+  public static let desktopInspectorRetainedStdout = "Retained stdout"
+  public static let desktopInspectorHistoryTruncated = "History truncated"
+  public static let desktopInspectorFatal = "Fatal"
+  public static let desktopInspectorDisconnected = "Disconnected"
+  public static let desktopInspectorStderrTail = "stderr tail"
+  public static let desktopInspectorNoRawTitle = "No raw records yet"
+  public static let desktopInspectorNoRawMessage = "Tool calls, unknown events and refused commands appear here."
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
@@ -378,5 +395,22 @@ public enum Vocabulary {
     VocabularyException(key: "desktop.send_blocked_cancel_pending", text: "Waiting for the cancel to be acknowledged.", rationale: "Deferred wave, B5: SendBlockedReason.cancelPending — the desktop protocol's own cancel-acknowledgement window."),
     VocabularyException(key: "desktop.send_blocked_upload_pending", text: "Waiting for the upload to finish.", rationale: "Deferred wave, B5: SendBlockedReason.uploadPending — the desktop's own attachment-upload gate on the composer."),
     VocabularyException(key: "desktop.send_blocked_empty_draft", text: "Type a message to send.", rationale: "Deferred wave, B5: SendBlockedReason.emptyDraft — the ordinary empty-composer disabled reason."),
+    VocabularyException(key: "desktop.inspector_tab_turn", text: "Turn", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_tab_session", text: "Session", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_tab_raw", text: "Raw", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_state", text: "State", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_pending_cancel", text: "Pending cancel", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_pending_upload", text: "Pending upload", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_pending_history", text: "Pending history", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_execution_may_continue", text: "Execution may continue", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_agent", text: "Agent", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_resumed", text: "Resumed", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_retained_stdout", text: "Retained stdout", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_history_truncated", text: "History truncated", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_fatal", text: "Fatal", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_disconnected", text: "Disconnected", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_stderr_tail", text: "stderr tail", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_no_raw_title", text: "No raw records yet", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
+    VocabularyException(key: "desktop.inspector_no_raw_message", text: "Tool calls, unknown events and refused commands appear here.", rationale: "Deferred wave, B8: ChatInspectorView is a developer-only protocol debug surface (Developer mode, Task 9) with no web equivalent — the web has no such inspector."),
   ]
 }
