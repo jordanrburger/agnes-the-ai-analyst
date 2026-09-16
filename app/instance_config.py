@@ -1564,8 +1564,8 @@ def get_theme() -> dict:
 # too, not just the legacy chrome. `radius` and `font_primary` have no
 # single `--ds-*` counterpart (the design system splits radius into
 # `--ds-radius-btn`/`--ds-radius-pill`, and the font stack is more than a
-# swap-in-one-value change) so they stay legacy-only. `font_url` isn't a
-# CSS variable at all — it drives a `<link rel="stylesheet">` tag — and is
+# swap-in-one-value change) so they stay legacy-only. `font_url` (a retired
+# stylesheet URL nothing renders) isn't a CSS variable at all and is
 # intentionally absent here.
 #
 # The design system's status vocabulary is named "warn"/"danger", not

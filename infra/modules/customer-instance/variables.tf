@@ -103,21 +103,6 @@ variable "prod_instance" {
     # to the VM from it any more — drop the line from your root when convenient.
     ui_layout = optional(string, "")
     theme     = optional(string, "")
-    # Experience preset (app >= 0.83.1). `redesign` flips the app-side
-    # DEFAULTS of the coupled knobs (theme -> paper, features.
-    # stack_auto_membership -> on); any per-knob setting — the `theme` field
-    # above, or instance.yaml — still wins, so don't set both this and
-    # `theme` unless you mean to pin a divergence. Chrome layout is NO LONGER
-    # part of the coupling: the rail is unconditional.
-    # First-boot seed only (D1, 2026-08): a non-empty value is written into
-    # instance.yaml's `instance.experience` the FIRST time this VM boots
-    # (never on a later apply/recreate) — the admin UI
-    # (`/admin/server-config`) owns it from day 2 onward. Empty (the default)
-    # seeds nothing, so the instance keeps whatever `instance.experience`
-    # already says in instance.yaml, or the app's `redesign` default.
-    #   experience: "" | "redesign" (app default)
-    # `classic` is RETIRED and rejected below — same reasoning as ui_layout.
-    experience = optional(string, "")
     # Container memory caps written to /opt/agnes/.env and read by
     # docker-compose.yml (mem_limit: $${AGNES_APP_MEM_LIMIT:-4g}). "auto"
     # (the default, TCRD-296) defers sizing to the box the startup script
@@ -404,8 +389,8 @@ variable "prod_instance" {
     # text_primary / text_secondary -> --ds-text-primary / --ds-text-secondary,
     # success / warning / error -> --ds-accent-{success,warn,danger}-ink); see
     # THEME_CSS_VAR_MAP in app/instance_config.py. font_primary / radius stay
-    # legacy-only (no single --ds-* equivalent) and font_url is a stylesheet URL,
-    # not a CSS variable. Values are free-form CSS (hex, rgba(), font stacks) —
+    # legacy-only (no single --ds-* equivalent). Values are free-form CSS (hex,
+    # rgba(), font stacks) —
     # only the keys you set are written. This generic recolor is independent of
     # the named `theme` preset above and composes with it: a preset picks the
     # base palette, theme_colors overrides individual tokens on top.
@@ -422,7 +407,6 @@ variable "prod_instance" {
       warning        = optional(string)
       error          = optional(string)
       font_primary   = optional(string)
-      font_url       = optional(string)
       radius         = optional(string)
     }), {})
 
@@ -468,11 +452,6 @@ variable "prod_instance" {
     error_message = "prod_instance.theme must be \"\", \"blue\", \"navy\", \"dark\", \"auto\" or \"paper\"."
   }
 
-  # Same silent-fallback hazard: the app resolves an unrecognised preset
-  # value to `redesign` without a word (see get_experience / the `experience`
-  # entry in app/switches.py), so a typo here would look applied and do
-  # nothing. Catch it at plan time. `classic` is retired for the same reason
-  # `topnav` is above — it names a behavior the app no longer has.
   # The app resolves an unknown chat.provider by REFUSING the ChatManager at
   # boot (app/main.py provider allowlist) — loud, but only at runtime on the
   # VM. Catch the typo (and the engine-less kai-agent pin, which would refuse
@@ -485,11 +464,6 @@ variable "prod_instance" {
   validation {
     condition     = var.prod_instance.chat_provider != "kai-agent" || var.prod_instance.kai_agent_enabled
     error_message = "prod_instance.chat_provider = \"kai-agent\" requires kai_agent_enabled = true on the same VM — web chat pinned onto an engine the VM does not run refuses every session."
-  }
-
-  validation {
-    condition     = contains(["", "redesign"], var.prod_instance.experience)
-    error_message = "prod_instance.experience must be \"\" or \"redesign\". The \"classic\" experience was retired (Wave 0, 2026-08) — remove the line."
   }
 
   validation {
@@ -567,9 +541,6 @@ variable "dev_instances" {
     # type, so a bare entry in a caller's list would never reach the module.
     ui_layout = optional(string, "")
     theme     = optional(string, "")
-    # Experience preset — see prod_instance.experience (one-line redesign
-    # adoption; per-knob settings win; reaches the VM on creation/recreate).
-    experience = optional(string, "")
     # Role label used by per-VM OAuth secret naming
     # (var.oauth_secret_name_template `{role}` placeholder), VM tagging in
     # downstream cron/log filters, and dev_defaults selection. Defaults to
@@ -667,7 +638,6 @@ variable "dev_instances" {
       warning        = optional(string)
       error          = optional(string)
       font_primary   = optional(string)
-      font_url       = optional(string)
       radius         = optional(string)
     }), {})
     custom_scripts = optional(list(object({
@@ -705,14 +675,6 @@ variable "dev_instances" {
     error_message = "each dev_instances[].theme must be \"\", \"blue\", \"navy\", \"dark\", \"auto\" or \"paper\"."
   }
 
-  # Same silent-fallback hazard as prod_instance.experience above, and the
-  # same retirement of "classic".
-  validation {
-    condition = alltrue([
-      for i in var.dev_instances : contains(["", "redesign"], i.experience)
-    ])
-    error_message = "each dev_instances[].experience must be \"\" or \"redesign\". The \"classic\" experience was retired (Wave 0, 2026-08) — remove the line."
-  }
 
   # Same plan-time guards as prod_instance.chat_provider — see there.
   validation {

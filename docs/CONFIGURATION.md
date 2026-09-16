@@ -72,7 +72,7 @@ by design (they're bootstrap secrets, not admin-owned presentation choices).
 A separate, THIRD path exists for knobs that are UI-owned but still need a
 day-1 value from Terraform: the **first-boot instance.yaml seed** (see
 [Config ownership map](#config-ownership-map) below). `home_route`, `theme`,
-`experience`, `studio_enabled` and (D1 residual, 2026-08) `data_source.type`
+`studio_enabled` and (D1 residual, 2026-08) `data_source.type`
 are the canonical examples — the module writes them into
 `/data/state/instance.yaml` the very first time a VM boots and never again,
 so `/admin/server-config` is the sole owner from day 2 onward. This is
@@ -124,7 +124,7 @@ change stick" has one place to check. Four owner shapes:
 | `instance.theme` (UI palette) | first-boot-seed (was bootstrap-env before D1) | `/admin/server-config` → Branding & UI (after day 1); `prod_instance.theme` / `dev_instances[].theme` (day-1 seed only) | `AGNES_INSTANCE_THEME` env (if hand-set) > `instance.yaml` > default |
 | `instance.home_route` | first-boot-seed (was bootstrap-env before D1) | `/admin/server-config` (after day 1); `var.home_route` (day-1 seed only, module-wide) | `AGNES_HOME_ROUTE` env (if hand-set) > `instance.yaml` > default |
 | `studio.enabled` | first-boot-seed (was bootstrap-env before D1) | `/admin/server-config` (after day 1); `var.studio_enabled` (day-1 seed only, module-wide — defaults to `false` now, and seeds only when explicitly `true`, since the app default flipped) | `AGNES_STUDIO_ENABLED` env (if hand-set) > `instance.yaml` > default |
-| `instance.experience` | nobody — retired and inert | nothing to change: the value is fixed at `redesign`. A key or env var left over from before is ignored with a one-time startup warning, and the Terraform day-1 seed for it is equally inert | n/a |
+| `instance.experience` | nobody — retired and inert | nothing to change: the value is fixed at `redesign`. A key or env var left over from before is ignored with a one-time startup warning; the Terraform module no longer accepts the field (a leftover `experience` in a caller's object is dropped by Terraform's type conversion) | n/a |
 | `instance.{brand,brand_short,subtitle,copyright,logo_svg,favicon,custom_scripts}` | first-boot-seed (unchanged — the pattern D1 extends) | `/admin/server-config` (after day 1); the matching `prod_instance`/`dev_instances[]` fields (day-1 seed only) | env (per-field, if hand-set) > `instance.yaml` > default |
 | `theme:` colour overrides (`theme.primary`, etc. — distinct from `instance.theme` above) | first-boot-seed (unchanged) | `/admin/server-config` (after day 1); `prod_instance.theme_colors` / `dev_instances[].theme_colors` (day-1 seed only) | `instance.yaml` > default (YAML-only, no env override) |
 | `database.backend` | first-boot-seed (unchanged — the A1 pattern D1 follows) | the DB backend state machine / migration UI (after day 1); seeded `side_car` on a fresh VM | state-machine-managed; not a plain env/YAML precedence |

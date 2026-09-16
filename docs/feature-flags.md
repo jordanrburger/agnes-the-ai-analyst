@@ -262,7 +262,8 @@ chrome, pre-redesign pages, legacy chat) no longer exists, so there is
 nothing left for the preset to switch between.
 
 It is therefore no longer a switch: the registry entry, the
-`/admin/server-config` field and the flag-inventory row were all removed, and
+`/admin/server-config` field, the flag-inventory row and the customer-instance
+module's per-VM `experience` field were all removed, and
 `get_experience()` returns `redesign` unconditionally. A leftover
 `instance.experience` key or `AGNES_INSTANCE_EXPERIENCE` env var is ignored
 with a one-time startup warning, so an older `instance.yaml` still boots.
