@@ -413,6 +413,27 @@ def test_the_window_is_the_same_instant_for_every_route_in_a_request_cycle():
     from app.api.admin_session_analysis import _since
 
     assert _since(30) == _since(30)
-    a, b = _since(7), _since(30)
+    a = _since(7)
     assert a.hour == a.minute == a.second == a.microsecond == 0
-    assert (a - b).days == 23
+
+
+def test_a_window_covers_exactly_that_many_calendar_days():
+    """Pin the START DATE, not the gap between two windows.
+
+    The first version of this test asserted only that `_since(7)` and
+    `_since(30)` were 23 days apart — a property that holds whether or not
+    the window is off by one, which is why it passed while "last 7 days"
+    reached back over EIGHT calendar dates. Today counts as one of the days,
+    so a 7-day window starts 6 midnights ago.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from app.api.admin_session_analysis import _since
+
+    today = datetime.now(UTC).date()
+    for days in (1, 7, 30, 90):
+        since = _since(days)
+        assert since.date() == today - timedelta(days=days - 1), f"{days}d window starts on the wrong date"
+        # Inclusive lower bound (`conversation_start >= since`) over whole
+        # days, so the count of dates the window can touch IS `days`.
+        assert (today - since.date()).days + 1 == days

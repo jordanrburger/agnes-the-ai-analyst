@@ -40,4 +40,6 @@
   response and outside another. Truncating to midnight makes every request in
   the same day compute the same instant, and lines the window up with the
   daily trend's buckets — the earliest bar is now a whole day rather than a
-  partial one that shrinks as the day goes on.
+  partial one that shrinks as the day goes on. A window of N days is today
+  plus the N-1 dates before it, so "last 7 days" covers seven calendar
+  dates.

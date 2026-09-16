@@ -62,9 +62,16 @@ def _since(days: int) -> datetime:
     also lines the window up with `daily_trend`'s buckets, which group by
     day: the earliest bar is now a whole day rather than a partial one that
     shrinks as the day goes on.
+
+    `days - 1`, because today is one of the days. Aligning to midnight and
+    still subtracting a full `days` spans `days + 1` calendar dates — "last
+    7 days" would reach back over eight of them, and the trend chart would
+    draw eight bars — since the filter is `conversation_start >= since` and
+    the current, partial day counts too. The window is today plus the
+    `days - 1` dates before it.
     """
     start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-    return start_of_today - timedelta(days=days)
+    return start_of_today - timedelta(days=days - 1)
 
 
 def _resolved_model(cfg: dict | None) -> str:
