@@ -122,6 +122,7 @@ jobs:
           echo "Rollback target: $TARGET"
 
       - name: Re-tag :stable + :rapid to target, mark failed image deprecated
+        id: retag
         env:
           FAILED: ${{ inputs.failed_image_tag }}
           TARGET: ${{ steps.target.outputs.target }}
@@ -179,11 +180,12 @@ jobs:
 
       - name: Open tracking issue
         # Also after a failed re-tag: a half-finished rollback is exactly when
-        # someone has to look, and the run link in the body shows which alias
-        # did not move.
+        # someone has to look. The report then says it did NOT complete rather
+        # than claiming a recovery that may not have happened.
         if: ${{ !cancelled() && steps.target.outputs.target != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETAG_OUTCOME: ${{ steps.retag.outcome }}
           FAILED: ${{ inputs.failed_image_tag }}
           TARGET: ${{ steps.target.outputs.target }}
           REPO_SLUG: ${{ github.repository }}
@@ -195,19 +197,29 @@ jobs:
           # Same channel-prefix strip as the re-tag step, so the issue body
           # shows the deprecated tag name that was actually pushed.
           DEPRECATED="deprecated-${FAILED#stable-}"
+          if [ "$RETAG_OUTCOME" = "success" ]; then
+            TITLE="Rollback: :stable and :rapid reverted from $FAILED to $TARGET"
+            STATE="- Rolled back to: \`ghcr.io/${REPO_SLUG}:${TARGET}\` (\`:stable\` and \`:rapid\`, digest verified)
+          - Deprecated tag: \`ghcr.io/${REPO_SLUG}:${DEPRECATED}\`"
+            NEXT="Investigate before re-deploying."
+          else
+            TITLE="Rollback INCOMPLETE: $FAILED -> $TARGET did not finish"
+            STATE="- Intended target: \`ghcr.io/${REPO_SLUG}:${TARGET}\`
+          - **The re-tag step failed.** \`:stable\` and \`:rapid\` may still point at the failed build, or at different builds, and \`:${DEPRECATED}\` may not exist. The run log names which alias did not move."
+            NEXT="Re-run this workflow with the same inputs; instances following :stable or :rapid may still be on the failed build until both aliases verify."
+          fi
           gh issue create \
-            --title "Rollback: :stable reverted from $FAILED to $TARGET" \
+            --title "$TITLE" \
             --body "$(cat <<EOF
           ## Rollback report
 
           - Failed image: \`ghcr.io/${REPO_SLUG}:${FAILED}\`
           - Commit: \`${SHA}\`
-          - Deprecated tag: \`ghcr.io/${REPO_SLUG}:${DEPRECATED}\`
-          - Rolled back to: \`ghcr.io/${REPO_SLUG}:${TARGET}\`
+          ${STATE}
           - Triggered by: ${EVENT}
           - Run: ${SERVER_URL}/${REPO_SLUG}/actions/runs/${RUN_ID}
 
-          Investigate before re-deploying.
+          ${NEXT}
           EOF
           )" \
             --label "bug" || echo "::warning::Failed to open rollback tracking issue — check gh auth / labels"
