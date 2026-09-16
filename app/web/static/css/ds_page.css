@@ -357,6 +357,42 @@
   }
   .sp-scopes th { color: var(--ds-text-muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.02em; }
   .sp-scopes td { color: var(--ds-text-primary); }
+
+  /* Scopes list — grouping, filter, and the facts hoisted out of the table.
+     A connection can carry hundreds of folders whose Since/Access/Anonymize
+     are identical on every one; those are stated once here and their
+     columns dropped, so the table shows what actually differs.
+     Spacing in px like the rest of this file — there is no --ds-space scale
+     (the few `var(--ds-space-*)` uses above resolve to nothing). */
+  .sp-scopes__uniform {
+    margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 14px;
+    align-items: baseline; font-size: 12.5px; color: var(--ds-text-secondary);
+  }
+  .sp-scopes__fact { display: inline-flex; align-items: baseline; gap: 5px; }
+  .sp-scopes__fact-k {
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.02em;
+    color: var(--ds-text-muted); font-weight: 600;
+  }
+  .sp-scopes__filterbar { margin: 0 0 8px; }
+  .sp-scopes__filter {
+    width: 100%; max-width: 320px; padding: 6px 10px; font-size: 12.5px;
+    color: var(--ds-text-primary); background: var(--ds-surface);
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+  }
+  .sp-scopes__group + .sp-scopes__group { margin-top: 8px; }
+  .sp-scopes__group-head {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 6px 8px; text-align: left; cursor: pointer; font-size: 12.5px;
+    color: var(--ds-text-primary); background: var(--ds-surface-dim);
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+  }
+  .sp-scopes__group-head:hover { border-color: var(--ds-primary); }
+  .sp-scopes__group-caret { color: var(--ds-text-muted); width: 1em; }
+  .sp-scopes__group-name { font-weight: 600; }
+  .sp-scopes__group-count {
+    margin-left: auto; color: var(--ds-text-muted); font-variant-numeric: tabular-nums;
+  }
+
   .sp-scope-since-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 
   /* Run now ▾ popover and Map site groups form — both an inline

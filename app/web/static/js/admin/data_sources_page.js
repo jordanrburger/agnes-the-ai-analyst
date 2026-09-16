@@ -14,8 +14,11 @@ const API_REGISTER_TABLE = "/api/admin/register-table";
 // Server-rendered by the shared icon macro, read once and interpolated into
 // the JS-built cards. Trusted markup by construction — it never touches user
 // input — and it keeps this page from growing a private copy of two glyphs.
-const ICO_CHEVRON = document.getElementById("ds-ico-chevron").innerHTML;
-const ICO_CARET = document.getElementById("ds-ico-caret").innerHTML;
+// The package builder loads this script for the wizard it shares with this
+// page (#2516) but has no connections list of its own, so these two
+// <template> tags don't exist there — guarded rather than assumed present.
+const ICO_CHEVRON = document.getElementById("ds-ico-chevron")?.innerHTML || "";
+const ICO_CARET = document.getElementById("ds-ico-caret")?.innerHTML || "";
 
 function showToast(msg, ok) {
   const el = document.getElementById("ds-toast");
@@ -541,7 +544,15 @@ function _sharepointIdentityLine(config) {
   bits.push(tenantId ? `<code>${_esc(tenantId.slice(0, 8))}…</code>` : "(no tenant configured)");
   const scopes = Array.isArray(config.scopes) ? config.scopes : [];
   if (scopes.length) {
-    const sites = new Set(scopes.map((s) => String((s && s.display_path) || "").split(" / ")[0]));
+    // `display_path` has two producers with DIFFERENT separators: Graph
+    // search joins with " / " (connectors/sharepoint/graph_client.py), while
+    // a child scope is built as `parent/child` with a bare "/"
+    // (acl_sync.py). Splitting on " / " alone therefore left the bare-"/"
+    // paths whole, so every path counted as its own site and a connection
+    // with ONE site could read "388 scopes · 388 sites" on the card.
+    // Splitting on "/" and trimming handles both, and is exactly what the
+    // server's own `scope_rel_root` does with the same field.
+    const sites = new Set(scopes.map((s) => String((s && s.display_path) || "").split("/")[0].trim()).filter(Boolean));
     const siteLabel = sites.size === 1 ? [...sites][0] : `${sites.size} sites`;
     bits.push(`${scopes.length} scope${scopes.length === 1 ? "" : "s"} · ${_esc(siteLabel)}`);
   } else {
@@ -784,16 +795,160 @@ async function _spLoadScopesAndAccess(connId) {
   }
 }
 
+/* Per-connection view state for the scopes table: which parent folders are
+   expanded, and the current filter text. Kept out of the DOM so a re-render
+   (a filter keystroke, a group toggle) rebuilds from `_spScopesCache`
+   instead of hiding hundreds of rows that were built anyway. */
+const _spScopesView = {};
+
+function _spScopesViewState(connId) {
+  if (!_spScopesView[connId]) _spScopesView[connId] = { open: new Set(), q: "" };
+  return _spScopesView[connId];
+}
+
+/* The parent folder a scope hangs under — its path minus the last segment.
+   "Clients/Region One/Acme Corp" groups under "Clients/_Private
+   Equity"; "Clients/Region Two" under "Clients". */
+function _spScopeGroupKey(s) {
+  const parts = String((s && s.display_path) || "").split("/").filter(Boolean);
+  return parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+}
+
+function _spScopeLeafName(s) {
+  const parts = String((s && s.display_path) || "").split("/").filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : s.source_scope_id || "";
+}
+
+/* Columns whose value is the SAME on every scope say nothing per row — they
+   are a property of the connection wearing a table column. On a real
+   instance this is most of the table: 388 folders, and all 388 identical on
+   Since / Access / Anonymize, so 1 164 cells repeated one fact three times.
+   Report each such fact ONCE above the table and drop its column; a column
+   whose rows actually differ stays, so a mixed connection loses nothing. */
+function _spScopeUniformColumns(scopes) {
+  const cols = [
+    { key: "since", label: "Crawl filter", render: _spScopeMinModifiedBadge,
+      blank: "none — the whole folder" },
+    { key: "access", label: "Access", render: _spAccessBadge, blank: "unset" },
+    { key: "anonymize", label: "Anonymize", render: _spAnonymizeBadge, blank: "none" },
+  ];
+  const uniform = {};
+  if (scopes.length < 2) return uniform;
+  for (const col of cols) {
+    const rendered = new Set(scopes.map((s) => col.render(s)));
+    if (rendered.size === 1) {
+      const only = [...rendered][0];
+      // An em dash or an empty badge is "nothing set" — say that in words
+      // rather than hoisting a dash nobody can read as a fact.
+      // A dropped column must still SAY what it dropped: every row being
+      // "not anonymized" is a fact about the connection, and hiding both
+      // the column and the words leaves the reader unable to tell the
+      // feature is even off rather than missing.
+      const isBlank = !only || only === "&mdash;";
+      uniform[col.key] = { label: col.label, html: isBlank ? _esc(col.blank) : only, blank: isBlank };
+    }
+  }
+  return uniform;
+}
+
 function _spScopesTableHtml(connId, scopes) {
   if (!scopes.length) return `<div class="ds-empty">No confirmed scopes yet.</div>`;
-  const rows = scopes.map((s) => _spScopeTableRowHtml(connId, s)).join("");
+  const uniform = _spScopeUniformColumns(scopes);
+  const facts = Object.keys(uniform)
+    .map((k) => `<span class="sp-scopes__fact"><span class="sp-scopes__fact-k">${_esc(uniform[k].label)}</span> ${uniform[k].html}</span>`)
+    .join("");
+  const summary = facts
+    ? `<p class="sp-scopes__uniform">Same on all ${scopes.length} folders: ${facts}</p>`
+    : "";
+  // A handful of folders reads fine as one flat list; the filter and the
+  // grouping only start paying for themselves when the list stops fitting
+  // on screen.
+  const filter = scopes.length > 12
+    ? `<div class="sp-scopes__filterbar">
+         <input type="search" class="sp-scopes__filter" id="sp-scopes-filter-${_esc(connId)}"
+                placeholder="Filter folders…" aria-label="Filter folders"
+                value="${_esc(_spScopesViewState(connId).q)}"
+                oninput="spScopesFilterChanged('${_esc(connId)}')">
+       </div>`
+    : "";
+  return `${summary}${filter}<div id="sp-scopes-list-${_esc(connId)}">${_spScopesListHtml(connId, scopes, uniform)}</div>`;
+}
+
+/* The list itself — rebuilt on every filter keystroke and group toggle. */
+function _spScopesListHtml(connId, scopes, uniform) {
+  const st = _spScopesViewState(connId);
+  const q = st.q.trim().toLowerCase();
+  const matched = q
+    ? scopes.filter((s) => String(s.display_path || "").toLowerCase().includes(q))
+    : scopes;
+  if (!matched.length) {
+    return `<div class="ds-empty">No folder matches “${_esc(st.q)}”.</div>`;
+  }
+  // Flat for a short list, and flat while filtering — a search result is
+  // already the answer, and hiding it behind a group the reader then has to
+  // open would undo the search.
+  if (matched.length <= 12 || q) {
+    return _spScopesTableShellHtml(connId, matched, uniform, { showFullPath: true });
+  }
+  const groups = new Map();
+  for (const s of matched) {
+    const key = _spScopeGroupKey(s);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+  const keys = [...groups.keys()].sort((a, b) => a.localeCompare(b));
+  return keys
+    .map((key) => {
+      const rows = groups.get(key);
+      const open = st.open.has(key);
+      const label = key || "(top level)";
+      return `
+      <div class="sp-scopes__group">
+        <button type="button" class="sp-scopes__group-head" aria-expanded="${open}"
+                onclick="spScopesToggleGroup('${_esc(connId)}', '${_esc(key)}')">
+          <span class="sp-scopes__group-caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
+          <span class="sp-scopes__group-name">${_esc(label)}</span>
+          <span class="sp-scopes__group-count">${rows.length}</span>
+        </button>
+        ${open ? _spScopesTableShellHtml(connId, rows, uniform, { showFullPath: false }) : ""}
+      </div>`;
+    })
+    .join("");
+}
+
+function _spScopesTableShellHtml(connId, scopes, uniform, opts) {
+  const heads = ["<th>Folder</th>"];
+  if (!uniform.since) heads.push("<th>Since</th>");
+  heads.push("<th>Collection</th>");
+  if (!uniform.access) heads.push("<th>Access</th>");
+  if (!uniform.anonymize) heads.push("<th>Anonymize</th>");
+  heads.push("<th></th>");
+  const rows = scopes.map((s) => _spScopeTableRowHtml(connId, s, uniform, opts)).join("");
   return `
   <table class="sp-scopes">
-    <thead>
-      <tr><th>Folder</th><th>Since</th><th>Collection</th><th>Access</th><th>Anonymize</th><th></th></tr>
-    </thead>
+    <thead><tr>${heads.join("")}</tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
+}
+
+function spScopesToggleGroup(connId, key) {
+  const st = _spScopesViewState(connId);
+  if (st.open.has(key)) st.open.delete(key);
+  else st.open.add(key);
+  _spScopesRerender(connId);
+}
+
+function spScopesFilterChanged(connId) {
+  const el = document.getElementById(`sp-scopes-filter-${connId}`);
+  _spScopesViewState(connId).q = el ? el.value : "";
+  _spScopesRerender(connId);
+}
+
+function _spScopesRerender(connId) {
+  const host = document.getElementById(`sp-scopes-list-${connId}`);
+  const scopes = _spScopesCache[connId] || [];
+  if (!host) return;
+  host.innerHTML = _spScopesListHtml(connId, scopes, _spScopeUniformColumns(scopes));
 }
 
 function _spAccessBadge(s) {
@@ -815,12 +970,17 @@ function _spAnonymizeBadge(s) {
     : `<span class="ds-badge badge-warn">Requested</span>`;
 }
 
-function _spScopeTableRowHtml(connId, s) {
+function _spScopeTableRowHtml(connId, s, uniform, opts) {
   const id = s.source_scope_id || "";
   const rowKey = `${connId}::${id}`;
-  return `
-  <tr>
-    <td><button type="button" class="ds-sp-scope-row" onclick="openSpWizardForConnection('${_esc(connId)}', { highlightScopeId: '${_esc(id)}' })">${_esc(s.display_path || id)}</button></td>
+  uniform = uniform || {};
+  // Inside a group the parent folder is already the heading above the table,
+  // so repeating it on every row buries the one part that differs. Filtered
+  // and flat lists keep the full path — there is no heading to read it from.
+  const showFull = !opts || opts.showFullPath !== false;
+  const name = showFull ? (s.display_path || id) : _spScopeLeafName(s);
+  const nameTitle = showFull ? "" : ` title="${_esc(s.display_path || id)}"`;
+  const sinceCell = uniform.since ? "" : `
     <td>
       <span class="sp-scope-since-view" id="sp-scope-since-view-${_esc(rowKey)}">
         ${_spScopeMinModifiedBadge(s)}
@@ -837,10 +997,14 @@ function _spScopeTableRowHtml(connId, s) {
         <button type="button" class="btn btn-sm btn-primary" onclick="saveSpScopeSince('${_esc(connId)}', '${_esc(id)}')">Save</button>
         <button type="button" class="btn btn-sm btn-secondary" onclick="toggleSpScopeSinceEdit('${_esc(connId)}', '${_esc(id)}')">Cancel</button>
       </span>
-    </td>
+    </td>`;
+  return `
+  <tr>
+    <td><button type="button" class="ds-sp-scope-row"${nameTitle} onclick="openSpWizardForConnection('${_esc(connId)}', { highlightScopeId: '${_esc(id)}' })">${_esc(name)}</button></td>
+    ${sinceCell}
     <td>${s.collection ? `<a href="/library/${_esc(s.collection.slug)}">${_esc(s.collection.name)}</a>` : `<span class="ds-badge badge-unset">no collection yet</span>`}</td>
-    <td>${_spAccessBadge(s)}</td>
-    <td>${_spAnonymizeBadge(s)}</td>
+    ${uniform.access ? "" : `<td>${_spAccessBadge(s)}</td>`}
+    ${uniform.anonymize ? "" : `<td>${_spAnonymizeBadge(s)}</td>`}
     <td><button type="button" class="btn btn-sm btn-secondary" onclick="openSpWizardForConnection('${_esc(connId)}', { highlightScopeId: '${_esc(id)}' })">Edit folder&hellip;</button></td>
   </tr>`;
 }
@@ -1840,6 +2004,11 @@ function _connectionCardHtml(row) {
 
 async function loadConnections() {
   const list = document.getElementById("ds-conn-list");
+  // The package builder loads this script for the wizard (#2516) but has no
+  // connections list to populate — every caller below awaits this, so
+  // returning early here (rather than only guarding the call site) is what
+  // keeps all of them from dereferencing a null `list`.
+  if (!list) return;
   try {
     // No `?source_type=` filter. This list is EVERY source — the page used to
     // ask for Keboola alone while its own Add drawer registered BigQuery
@@ -5957,7 +6126,9 @@ function isSourceOpen(id) {
   return !!body && !body.hidden;
 }
 
-document.getElementById("ds-conn-list").addEventListener("click", (e) => {
+// The package builder loads this script for the wizard (#2516) but renders
+// no connections list of its own — guarded rather than assumed present.
+document.getElementById("ds-conn-list")?.addEventListener("click", (e) => {
   const caret = e.target.closest("[data-disclose]");
   if (caret) {
     setSourceOpen(caret.dataset.disclose, !isSourceOpen(caret.dataset.disclose));
@@ -6068,14 +6239,25 @@ window.addEventListener("resize", closeSourceMenu);
 
 /* ── Event wiring ────────────────────────────────────────────────────────── */
 
-document.getElementById("ds-add-btn").addEventListener("click", () => openWizard());
+// "+ Add source" lives on the connections list only — the package builder
+// opens the same wizard overlay from its own button instead (#2516).
+document.getElementById("ds-add-btn")?.addEventListener("click", () => openWizard());
 document.getElementById("ds-wizard-close").addEventListener("click", closeWizard);
 document.getElementById("ds-wizard-cancel").addEventListener("click", closeWizard);
 
 // Step 1: the connector picker swaps the connect form. SharePoint runs its
 // own drawer (own 3-step flow, own endpoints) rather than a form inside this
-// one — picking it closes this wizard and opens that one instead.
+// one — picking it closes this wizard and opens that one instead. That
+// drawer's own markup (`#sp-wizard-overlay` and everything inside it) is
+// only rendered on /admin/data-sources, so the package builder disables the
+// tile instead of opening a wizard `openSpWizard()` cannot initialise (#2516).
+const _spWizardAvailable = !!document.getElementById("sp-wizard-overlay");
 document.querySelectorAll("[data-wsrc]").forEach((opt) => {
+  if (opt.dataset.wsrc === "sharepoint" && !_spWizardAvailable) {
+    opt.disabled = true;
+    opt.title = "Connecting SharePoint from here isn't available yet — use \"+ Add source\" on Data sources.";
+    return;
+  }
   opt.addEventListener("click", () => {
     if (opt.dataset.wsrc === "sharepoint") {
       closeWizard();

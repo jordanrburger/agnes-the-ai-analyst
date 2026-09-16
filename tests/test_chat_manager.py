@@ -2473,13 +2473,15 @@ def test_spawn_stages_wheel_and_context_for_a_bind_mounting_provider(manager: Ch
 
 
 def test_agnes_server_url_resolution_chain(monkeypatch):
-    """SERVER_URL → AGNES_INTERNAL_URL → loopback; the same chain feeds both
-    the sandbox env (AGNES_SERVER) and the workspace seed (WorkdirManager)."""
+    """Public-first for a remote sandbox: SERVER_URL → AGNES_INTERNAL_URL →
+    loopback. The same chain feeds the sandbox env (AGNES_SERVER) and the
+    workspace seed (WorkdirManager), so the two can never drift."""
     from app.chat.manager import agnes_server_url
 
     monkeypatch.setenv("SERVER_URL", "https://agnes.example.com/")
     monkeypatch.setenv("AGNES_INTERNAL_URL", "http://10.0.0.5:8000")
     assert agnes_server_url() == "https://agnes.example.com"
+    assert agnes_server_url("kai-agent") == "https://agnes.example.com"
 
     monkeypatch.delenv("SERVER_URL", raising=False)
     assert agnes_server_url() == "http://10.0.0.5:8000"
@@ -2492,6 +2494,83 @@ def test_agnes_server_url_resolution_chain(monkeypatch):
     monkeypatch.setenv("SERVER_URL", "")
     monkeypatch.setenv("AGNES_INTERNAL_URL", "http://10.0.0.5:8000")
     assert agnes_server_url() == "http://10.0.0.5:8000"
+
+
+def test_docker_rails_prefer_the_container_reachable_url(monkeypatch):
+    """#2418: for provider=docker the order INVERTS — AGNES_INTERNAL_URL wins.
+
+    A domain instance derives SERVER_URL=https://<domain>, which a sandbox on
+    the internal no-route-out bridge can neither resolve nor reach; the
+    operator must not have to give up the public origin (OAuth redirects,
+    magic links, the MCP issuer all resolve from it) to make chat work.
+    """
+    from app.chat.manager import agnes_server_url
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000/")
+    assert agnes_server_url("docker") == "http://app:8000"
+    # ...while the remote-sandbox answer for the very same environment is
+    # still the public one. One environment, two correct answers.
+    assert agnes_server_url("kai-agent") == "https://agnes.example.com"
+
+    # Fall back to the public origin when no internal address is configured —
+    # an `open`-mode sandbox is on a routable bridge and that URL works.
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    assert agnes_server_url("docker") == "https://agnes.example.com"
+
+    # Empty is unset on this side of the fork too.
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "   ")
+    assert agnes_server_url("docker") == "https://agnes.example.com"
+
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    assert agnes_server_url("docker") == "http://127.0.0.1:8000"
+
+
+def test_rails_source_env_var_names_the_winner(monkeypatch):
+    """Diagnostics must name the variable that WON — naming the loser is how
+    an operator "fixes" a value nothing reads (Devin Review on #1148)."""
+    from app.chat.config import rails_source_env_var
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000")
+    assert rails_source_env_var("docker") == "AGNES_INTERNAL_URL"
+    assert rails_source_env_var("kai-agent") == "SERVER_URL"
+
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    assert rails_source_env_var("docker") == "SERVER_URL"
+
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    # Neither set: no source to name, which is what the boot gate keys its
+    # "set one of these" refusal on.
+    assert rails_source_env_var("docker") == ""
+    assert rails_source_env_var() == ""
+
+
+def test_spawn_agnes_server_prefers_internal_url_over_a_public_one(manager: ChatManager, tmp_path, monkeypatch):
+    """End to end on the env the sandbox actually receives: the docker
+    provider's AGNES_SERVER is the container-reachable address even when a
+    public SERVER_URL is set (the shape every domain instance has)."""
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000")
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    assert captured["env"]["AGNES_SERVER"] == "http://app:8000"
 
 
 # ---------------------------------------------------------------------------
@@ -4762,6 +4841,280 @@ def test_replaying_a_pending_card_re_derives_who_is_attending(manager: ChatManag
     asyncio.run(_run())
 
 
+def test_confirmation_required_nudges_slack_when_no_web_client_is_watching(manager: ChatManager, monkeypatch):
+    """The silent-stall bug: when the runner stops a turn at its per-turn
+    tool-call budget, `app/web/static/js/chat.js` renders a visible system
+    note — but that only reaches a LIVE web browser. A session whose only
+    sink is the Slack bridge (no `supports_approvals` sink attached) used to
+    get nothing at all: the turn just parked forever waiting on a "continue"
+    nobody knew to send. The confirmation_required frame must now post a
+    visible, actionable nudge to the originating Slack thread."""
+
+    async def _run():
+        from services.slack_bot import sink as sink_mod
+
+        posts: list[str] = []
+
+        async def fake_send(ch, ts, text):
+            posts.append(text)
+
+        monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+        slack = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1", chat_id="chat_1")
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", slack, surface=Surface.SLACK_DM.value)
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+        await _wait_until(lambda: bool(posts))
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+        assert posts, "the Slack-only session was told nothing when the turn stopped at its tool budget"
+        assert "continue" in posts[0].lower()
+        assert "50" in posts[0]
+
+    asyncio.run(_run())
+
+
+def test_confirmation_required_stays_quiet_when_a_web_client_is_watching(manager: ChatManager, monkeypatch):
+    """A live web browser already renders `chat.js`'s system note — nudging
+    the Slack thread too would be noise for someone actively watching."""
+
+    async def _run():
+        from services.slack_bot import sink as sink_mod
+
+        posts: list[str] = []
+
+        async def fake_send(ch, ts, text):
+            posts.append(text)
+
+        monkeypatch.setattr(sink_mod, "send_thread_reply", fake_send)
+
+        slack = sink_mod.SlackSinkBridge(channel="C1", thread_ts="1.1", chat_id="chat_1")
+        web = FakeWS()
+        web.supports_approvals = True
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", slack, surface=Surface.SLACK_DM.value, extra_sinks=(web,)
+        )
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+        await _wait_until(lambda: any(f.get("type") == "confirmation_required" for f in web.sent))
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+        assert posts == [], "a live web client is already showing the note; the Slack nudge is redundant"
+
+    asyncio.run(_run())
+
+
+async def _pump_one_confirmation_required(mgr: ChatManager, live):
+    """Run the pump over a single confirmation_required frame and stop."""
+    pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+    live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+    await _wait_until(lambda: live.pending_confirmation is not None)
+    pump.cancel()
+    try:
+        await pump
+    except asyncio.CancelledError:
+        pass
+
+
+def test_a_dead_web_sink_does_not_suppress_the_confirmation_required_nudge(manager: ChatManager):
+    """Same dead-sink gap as approval/question cards (Devin Review on #1157),
+    now confirmed for the tool-call-budget stall (review on #2460): a
+    browser that dropped without a clean close is still in `live.sinks` at
+    stamp time, so the frame went out marked attended, the Slack bridge
+    stayed quiet, and the very same broadcast then pruned the dead sink."""
+
+    class DeadWeb:
+        supports_approvals = True
+
+        async def send_json(self, frame):
+            raise ConnectionError("socket went away without a close frame")
+
+    class RecordingSlack:
+        def __init__(self):
+            self.nudges = []
+
+        async def send_json(self, frame):
+            pass
+
+        async def _post_confirmation_required(self, data):
+            self.nudges.append(data)
+
+    async def _run():
+        slack = RecordingSlack()
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", DeadWeb(), surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
+        )
+        await _pump_one_confirmation_required(manager, live)
+
+        assert slack.nudges, "the dead web sink suppressed the nudge and nobody was told"
+        assert slack.nudges[0]["attended"] is False
+        assert live.pending_confirmation is not None
+        assert live.pending_confirmation["attended"] is False, "the stored frame still claims someone is holding it"
+
+    asyncio.run(_run())
+
+
+def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(manager: ChatManager):
+    """The post-broadcast correction only covers the pump iteration that
+    raised the frame. A browser that leaves LATER — while the turn is still
+    parked at its tool-call budget — would otherwise leave nobody holding it
+    and nobody told (review on #2460, same wider-window gap as
+    #1157's approval/question fix)."""
+
+    class RecordingSlack:
+        def __init__(self):
+            self.nudges = []
+
+        async def send_json(self, frame):
+            pass
+
+        async def _post_confirmation_required(self, data):
+            self.nudges.append(data)
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        web = FakeWS()
+        web.supports_approvals = True
+        slack = RecordingSlack()
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(
+            manager, s.id, "u@x", web, surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
+        )
+        await _pump_one_confirmation_required(manager, live)
+        assert slack.nudges == [], "a browser was watching — no nudge expected yet"
+
+        # The browser goes away while the turn is still parked.
+        await manager.detach_sink(s.id, web)
+
+        assert slack.nudges, "nobody can see the stall any more and nobody was told"
+        assert slack.nudges[0]["attended"] is False
+        # Idempotent: a second detach must not re-post.
+        await manager.detach_sink(s.id, web)
+        assert len(slack.nudges) == 1
+
+    asyncio.run(_run())
+
+
+def test_a_late_attaching_sink_is_told_about_a_pending_confirmation_required(manager: ChatManager):
+    """A Slack bridge (or a fresh browser tab) attaching WHILE the turn is
+    parked at its budget must learn that on attach, not stay silent until
+    some later unrelated frame happens to reveal it (review on #2460,
+    same posture as the approval/question card replay from #1157)."""
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS(), surface=Surface.SLACK_DM.value)
+        await _pump_one_confirmation_required(manager, live)
+        assert live.pending_confirmation is not None
+
+        late = FakeWS()
+        await manager.add_sink(s.id, late, participant_email="u@x")
+        replayed = [f for f in late.sent if f.get("type") == "confirmation_required"]
+        assert replayed, "the newly attached sink was never told about the pending stall"
+
+    asyncio.run(_run())
+
+
+def test_a_resuming_user_message_clears_the_pending_confirmation(manager: ChatManager):
+    """Unlike an approval/question card, a tool-call-budget stall has no
+    decision frame to resolve it — the runner just un-parks on the user's
+    NEXT message, whatever it says. `pending_confirmation` must follow that
+    same rule rather than linger and cause a stale renotify later
+    (review on #2460)."""
+
+    async def _run():
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS(), surface=Surface.SLACK_DM.value)
+        await _pump_one_confirmation_required(manager, live)
+        assert live.pending_confirmation is not None
+
+        await manager._deliver_local_user_message(live, "continue")
+        assert live.pending_confirmation is None
+
+    asyncio.run(_run())
+
+
+def test_a_fast_continuation_during_a_slow_broadcast_does_not_resurrect_the_stall(manager: ChatManager):
+    """`_broadcast` can await a slow sink for a while. `pending_confirmation`
+    is registered BEFORE that fan-out (not after — see the sibling test
+    above) precisely so a user message reaching `_deliver_local_user_message`
+    on a DIFFERENT task, WHILE the broadcast is still stuck on the slow sink,
+    can clear it right away. This test proves the other half: once the slow
+    sink finally returns, the pump's post-broadcast bookkeeping must not
+    write the now-stale frame back (review on #2460) — that would nudge
+    someone to "continue" a turn that already has.
+    """
+
+    async def _run():
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        class SlowWeb:
+            supports_approvals = False
+
+            async def send_json(self, frame):
+                if frame.get("type") == "confirmation_required":
+                    entered.set()
+                    await release.wait()
+
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", SlowWeb(), surface=Surface.SLACK_DM.value)
+
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 50})
+        await entered.wait()
+        # The broadcast is stuck inside the slow sink's send_json right now.
+        # Registration happens before the fan-out, so it is visible already.
+        assert live.pending_confirmation is not None
+
+        # The resuming message arrives on a DIFFERENT task while that
+        # broadcast is still in flight.
+        await manager._deliver_local_user_message(live, "continue")
+        assert live.pending_confirmation is None, "the resuming message must clear it immediately"
+
+        release.set()
+        await asyncio.sleep(0.05)  # let the pump's post-broadcast bookkeeping run
+        assert live.pending_confirmation is None, "the finishing broadcast resurrected an already-resolved stall"
+
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(_run())
+
+
 def test_the_kill_switch_is_settable_again(manager: ChatManager):
     """`docs/cloud-chat.md` advertises `AGNES_APPROVALS=off` as the operator
     kill-switch and the runner still honours it, but the sandbox environment is
@@ -4880,6 +5233,55 @@ def test_a_rebuilt_slack_bridge_learns_about_a_pending_card(manager: ChatManager
 
         cards = [f for f in seen if f.get("type") == "approval_request"]
         assert cards, "the rebuilt bridge never heard about the pending card"
+
+    asyncio.run(_run())
+
+
+def test_a_rebuilt_slack_bridge_does_not_replay_a_pending_confirmation(manager: ChatManager):
+    """`_ensure_slack_sink`'s only caller (`_inbound_consumer_loop`) rebuilds
+    the bridge because a forwarded user message is about to be delivered to
+    this same session right after — the very message that resolves a
+    pending tool-call-budget stall. Replaying the "reply `continue`" nudge
+    here would tell the user to continue a turn their own message is about
+    to resume (review on #2460). Approval/question cards are
+    unaffected — their own reply doesn't resolve the gate that raised them,
+    so they still replay (see the sibling test above)."""
+
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(
+            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS(), surface=Surface.SLACK_DM.value)
+        await _pump_one_confirmation_required(manager, live)
+        assert live.pending_confirmation is not None, "a stall should be waiting"
+
+        seen = []
+
+        class Bridge:
+            def __init__(self, **kw):
+                pass
+
+            async def send_json(self, frame):
+                seen.append(frame)
+
+        import services.slack_bot.sink as sink_mod
+
+        original = sink_mod.SlackSinkBridge
+        sink_mod.SlackSinkBridge = Bridge
+        try:
+            await manager._ensure_slack_sink(live, {"channel": "C1", "thread_ts": None})
+        finally:
+            sink_mod.SlackSinkBridge = original
+
+        replayed = [f for f in seen if f.get("type") == "confirmation_required"]
+        assert not replayed, "the resolving message is about to land — the rebuilt bridge must not renudge"
+        # The state itself is untouched — only the REPLAY to this one
+        # rebuilt sink is skipped; the caller's very next line still clears
+        # it via _deliver_local_user_message, exactly as the plain
+        # already-attached-sink path does.
+        assert live.pending_confirmation is not None
 
     asyncio.run(_run())
 
@@ -5329,7 +5731,9 @@ def test_a_resolved_approval_is_recorded_on_the_tool_call_it_gated():
     assert all("approval" not in f or f["tool_use_id"] == "call-2" for f in buffer if f["type"] == "tool_call")
 
     # A turn that ended before anyone answered says nothing on the row.
-    _record_approval_on_tool_call(buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"})
+    _record_approval_on_tool_call(
+        buffer, {"type": "approval_resolved", "request_id": "call-1", "decision": "cancelled"}
+    )
     assert "approval" not in buffer[1]
 
     # Denials and timeouts are recorded too — the row says what happened.

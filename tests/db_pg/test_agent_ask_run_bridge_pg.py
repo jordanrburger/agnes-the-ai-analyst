@@ -3,16 +3,22 @@ degrade back to a run a non-admin caller can actually resolve (#2493).
 
 The gap: `agent_ask` (MCP) is sync-only, and past `timeout_s` the server
 degrades to a background job, replying with `{"job_id": ...}` and no
-`answer`. The only tool that could resolve a `job_id` was `admin_job_get`,
-which mirrors the ADMIN-gated `GET /api/jobs/{job_id}` — unreachable to a
-non-admin MCP caller. The existing non-admin `agent_run_get` tool IS keyed
-on `run_id`, not `job_id`, and nothing bridged the two.
+`answer`. The existing non-admin `agent_run_get` tool IS keyed on `run_id`,
+not `job_id`, and nothing bridged the two — so the 202 handed back an
+identifier with no non-admin surface keyed on it.
 
 Fix: the run row (`agent_runs`) is already opened BEFORE dispatch on both
 202 paths (`_open_response_run`, called before either `jobs_repo().enqueue`
 branch) — so `run_id` is threaded into the 202 body alongside `job_id`, and
 `agent_run_get` / `GET /api/v1/agents/{slug}/runs/{run_id}` (already
-owner-or-runnable-grantee scoped) closes the loop.
+owner-or-runnable-grantee scoped) resolves it.
+
+Scope note: this is the RUN handle, not the answer path. An `agent_response`
+run closes with a capped `summary` and a null `outcome_json`
+(`app/chat/agent_run_close.py::close_agent_run_for_job`), so the full result
+is read through the owner-scoped `GET /api/v1/jobs/{job_id}` — MCP
+`agent_job_get`, covered by `tests/test_agent_job_get_mcp.py`. The two
+surfaces answer different questions and this file only covers the first.
 
 `agent_runs` is Postgres-only (A3 ratchet, `CLAUDE.md` -> "Dual-backend
 discipline"), so this is necessarily a PG-only test — the DuckDB backend

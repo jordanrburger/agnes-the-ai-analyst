@@ -626,13 +626,18 @@ async def _create_agent_response_impl(
             status_code = 202
             result_body: dict = {"job_id": job["id"]}
             # `run_id` rides along whenever the row could be opened (Postgres
-            # app-state only, see `_open_response_run`) — it is what makes
-            # this job resolvable by a NON-admin caller: `agent_run_get` /
+            # app-state only, see `_open_response_run`) — it hands a NON-admin
+            # caller a handle on the RUN: `agent_run_get` /
             # `GET /api/v1/agents/{slug}/runs/{run_id}` are owner-or-runnable-
             # grantee scoped, unlike the admin-only generic `GET
-            # /api/jobs/{job_id}` (#2493). Included even if the bind below
-            # fails and abandons the run — the row still exists, and its
-            # `error_code` then explains why it went no further.
+            # /api/jobs/{job_id}` (#2493). It is not the answer path — this
+            # run kind closes with a capped `summary` and leaves
+            # `outcome_json` null (`app/chat/agent_run_close.py`), so the
+            # result itself comes from the owner-scoped
+            # `GET /api/v1/jobs/{job_id}` (MCP `agent_job_get`). Included even
+            # if the bind below fails and abandons the run — the row still
+            # exists, and its `error_code` then explains why it went no
+            # further.
             if run_id:
                 result_body["run_id"] = run_id
                 _bind_run_to_job(run_id, job["id"])
@@ -679,8 +684,8 @@ async def _create_agent_response_impl(
                 status_code = 202
                 result_body = {"job_id": job["id"]}
                 # See the `body.background` branch above for why `run_id`
-                # rides along here too (#2493) — same non-admin resolution
-                # path, this time for the sync-timeout degrade.
+                # rides along here too (#2493) — same non-admin run handle,
+                # this time for the sync-timeout degrade.
                 if run_id:
                     result_body["run_id"] = run_id
                     _bind_run_to_job(run_id, job["id"])
@@ -1081,4 +1086,18 @@ async def get_agent_job(
     if pat_agent_id is not None and pat_agent_id != _job_payload_agent_id(job):
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
+    # Self-audited rather than left to AuditFallbackMiddleware: PAT
+    # resolution can independently write its own `token.first_use_new_ip`
+    # row earlier in this same request
+    # (MCP transport auth records no client IP, so the localhost self-call
+    # `agent_job_get` makes looks like a new IP to the token) -- relying on
+    # AuditFallbackMiddleware alone would then see a nonzero counter and
+    # silently skip this route's declared `agent.job_read` action exactly for
+    # the PAT-over-MCP path this tool exists for. Writing it here makes the
+    # disclosure audit unconditional on what else fired first.
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.job_read",
+        resource=f"/api/v1/jobs/{{job_id}} job_id={job_id}",
+    )
     return _serialize_job(job)

@@ -489,18 +489,32 @@ to the hostname you are leaving and Caddy serves it too, with its own cert:
   string, and reflecting it into the HTML of a page served by the *legacy*
   origin — one browsers still hold cookies for — would be a markup-injection
   vector.
-- **Everything else** — the CLI, MCP clients, `agnes pull` — gets a **308**
-  (permanent, method- and body-preserving; a 301 would turn a `POST` into a
-  `GET` with the body dropped, breaking `agnes push` and MCP JSON-RPC).
+- **The MCP connector surface** (`/api/mcp/http`, `/api/mcp/sse`,
+  `/api/mcp/messages/*`, the `/.well-known/oauth-*` and
+  `/.well-known/openid-configuration` discovery documents) is served here
+  directly instead of redirected. A cross-host redirect silently drops the
+  client's `Authorization` header (Fetch standard, whatwg/fetch#1544), and
+  some MCP SDKs refuse to follow a cross-origin redirect at all, so the 308
+  that works for every other API call would just break the connector. Only
+  the OAuth *browser* leg (`/api/mcp/http/authorize`) still 308s to `DOMAIN`:
+  login, the session cookie and the consent form's same-origin check all live
+  on the canonical host only, so a *new* sign-in hands the browser to `DOMAIN`
+  for login and consent and the flow completes from there. The authorization *server*
+  itself — issuer, token endpoint, every URL inside the discovery documents —
+  stays canonical on both hostnames; only the *resource* identifier follows
+  whichever hostname the client dialled.
+- **Everything else** — other API clients, the CLI, `agnes pull` — gets a
+  **308** (permanent, method- and body-preserving; a 301 would turn a `POST`
+  into a `GET` with the body dropped, breaking `agnes push`).
 
   Be clear about what that buys, though: the `agnes` CLI does **not** follow
   redirects (`cli/client.py` builds its `httpx.Client` without
   `follow_redirects`, and the parquet download path refuses them outright), and
   even a client that did would have `Authorization` stripped on a cross-host
   hop. So for the CLI the alias converts a TLS-handshake failure into a legible
-  HTTP error — an improvement, but not transparent operation. **Repoint CLI and
-  connector configs at `DOMAIN`;** the alias buys time to notice, not a reprieve
-  from the work.
+  HTTP error — an improvement, but not transparent operation. **Repoint CLI
+  configs at `DOMAIN`;** the alias buys time to notice, not a reprieve from the
+  work.
 
 ```
 DOMAIN=agnes.new.example.com
@@ -518,11 +532,12 @@ as a single malformed address), which is why this is a separate knob.
 
 The redirect is a **308**, not a 301, so `POST`/`PUT`/`PATCH` keep their method
 and body — clients re-issue a 301 as a `GET` with the body dropped, which would
-break `agnes push` and MCP JSON-RPC, the two things this knob exists to carry
-through a cutover. What a redirect cannot fix: clients strip `Authorization`
-when following one to a different host, so API callers still have to be
-repointed at the new hostname. Treat the alias as a browser-grade safety net
-that buys you time, not a transparent API proxy.
+break `agnes push`, one of the things the "everything else" branch exists to
+carry through a cutover. What a redirect cannot fix: clients strip `Authorization`
+when following one to a different host, so those API callers still have to be
+repointed at the new hostname. Treat that branch as a browser-grade safety net
+that buys you time, not a transparent API proxy — the MCP connector surface
+above is the one exception, served directly rather than redirected.
 
 `DOMAIN_ALIAS` must differ from `DOMAIN`. Setting them equal gives Caddy two
 site blocks with the same address, which it refuses to parse — taking the
@@ -535,17 +550,48 @@ even when `CADDY_TLS` points the primary site elsewhere. On a **corporate-PKI
 deployment** (certs on disk, no public ACME reachability) put both names on
 one SAN cert instead of setting `DOMAIN_ALIAS`.
 
-Three things do **not** follow `DOMAIN` and must be changed in the same pass:
+Three things behave differently after a `DOMAIN` change and are worth checking
+in the same pass — the first two must be changed immediately, the third keeps
+working on its own but is worth tracking:
 
-- **`SERVER_URL`** (and `PUBLIC_URL` / `server.public_url` in
-  `instance.yaml`, if set) — pins the public origin used for OAuth redirects,
-  magic links, the MCP issuer, and the sandbox's `AGNES_SERVER`. A stale value
-  leaves the MCP consent POST failing its same-origin check.
+- **The two MCP origin pins — `AGNES_BASE_URL` (takes precedence when set)
+  and `SERVER_URL`** — fix the public origin used for the MCP issuer, the
+  consent form's same-origin check, magic links and the sandbox's
+  `AGNES_SERVER`, and they are what activates the alias-aware metadata above.
+  A stale value leaves the MCP consent POST failing its same-origin check and
+  defeats the alias passthrough: the app treats the pinned origin as the
+  canonical host, so a pin still naming the *old* host keeps the MCP issuer
+  there and turns the alias-aware metadata into a no-op. `SERVER_URL` is
+  **sticky across a reboot** — the startup script preserves an existing
+  `.env` value rather than regenerating it — so after a cutover confirm every
+  pin that is set already names the *new* host; only a VM recreate is
+  guaranteed to pick up a change made elsewhere. `PUBLIC_URL` /
+  `server.public_url` in `instance.yaml` are a *separate* setting for public
+  links (Slack deep links, the `/mcp-connect` snippets, data-app URLs); update
+  them too if set, but they do not stand in for the two pins above.
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
-- **Already-connected MCP clients** — the issuer changes, so existing
-  registrations stop validating and users reconnect once.
+- **Existing MCP connectors** configured with the *old* hostname keep working
+  through the passthrough above — nothing forces a reconnect. Repoint them at
+  `DOMAIN` anyway before the old DNS record is retired; the alias is a bridge,
+  not a permanent second name. Their tokens carry the old hostname as their
+  RFC 8707 resource, which the token check accepts only while `DOMAIN_ALIAS`
+  names it — retiring the alias makes those clients sign in once more (the
+  refresh is refused with `invalid_grant`, which is the re-authorize signal
+  every MCP client understands). One caveat: a client that already failed
+  between the cutover and the release that added this passthrough may need a
+  manual remove/re-add rather than just resuming on its next call — the MCP
+  TypeScript SDK (the engine behind Claude clients) caches discovery state
+  from its first attempt and does not re-validate `resource` against a fresh
+  fetch. The liveness signal for retiring the alias is the Caddy alias's own
+  access log (a site-scoped `log` directive, so `docker compose logs caddy |
+  grep '"host":"<old-domain>"'` isolates it): it goes quiet once every
+  connector has moved. The `resource` column of `oauth_refresh_tokens` is
+  inventory, not liveness — rows are never deleted and rotation preserves the
+  original value, so a query for non-revoked, unexpired refresh tokens naming
+  the old hostname lists the grants that *could* still come back, not the
+  ones in use.
 
 On module-provisioned VMs `domain` / `domain_alias` are per-VM fields on
 `prod_instance` / `dev_instances`; note that a running VM keeps its `.env`
@@ -933,32 +979,29 @@ most one in-flight job per connection, so raising `concurrency` only lets
 *different* connections extract concurrently — it does not shard one large
 connection into parallel chunks (that is a separate, unimplemented
 direction; see the design note in the PR that introduced this setting).
-Each slot is a full producer subprocess (its own crawl workers plus an LLM
-pass), so this is memory/CPU math, not a free lunch: the
-`extraction-worker` compose service's default 4g/2cpu
+Each slot is one full extraction run inside the worker process — the crawl,
+the document conversion and the LLM pass all run in-process (there is no
+external subprocess; the pipeline is built in) — so this is memory/CPU math,
+not a free lunch: the `extraction-worker` compose service's default 4g/2cpu
 (`AGNES_EXTRACTION_WORKER_MEM_LIMIT`/`AGNES_EXTRACTION_WORKER_CPUS`) is
-sized for exactly ONE concurrent producer run. `concurrency: 3` on a
-producer that peaks around 1.2 GiB/run wants roughly `AGNES_EXTRACTION_
+sized for exactly ONE concurrent run. `concurrency: 3` on connections whose
+runs peak around 1.2 GiB each wants roughly `AGNES_EXTRACTION_
 WORKER_MEM_LIMIT=6g` (headroom over the naive 3.6 GiB, not just the raw
 multiple) and `AGNES_EXTRACTION_WORKER_CPUS` raised to match — measure your
-own producer's footprint rather than assuming this example holds.
+own runs' footprint rather than assuming this example holds.
 
-`extraction.producer.command`/`.module`/`.env_passthrough`,
-`extraction.schedule` and `extraction.timeout_s` are all editable from
+`extraction.schedule` and `extraction.timeout_s` are editable from
 `/admin/server-config` (or `agnes admin server-config`), reversing the
 `extraction` section's original deploy-time-only stance — the connector's
 own on/off state lives separately on `sharepoint.enabled`
-(`AGNES_SHAREPOINT_ENABLED`), not in this section. This does not weaken the
-TF-first posture above: `producer.command` and `producer.module` each
-still honor their env var (`AGNES_EXTRACTION_PRODUCER_COMMAND` /
-`_PRODUCER_MODULE`) ahead of a web save, exactly the resolution order every
-other switch uses. On a Terraform-provisioned instance the panel shows
-those two leaves as read-only ("set by deployment (Terraform)") and a
-`POST` touching one 409s (`field_locked_by_deployment`) rather than
-persisting a value the running process would never read — clear the env
-var on the deployment side first if you need to hand-edit it here.
-`schedule`/`timeout_s`/`env_passthrough` carry no such override and are
-always plain writable fields, on every deployment shape.
+(`AGNES_SHAREPOINT_ENABLED`), not in this section. Neither leaf carries a
+deploy-time env override: the `AGNES_EXTRACTION_PRODUCER_*` locks went away
+with the external producer mode they pinned (`extraction.producer.*` keys
+are no longer read — see `config/instance.yaml.example`), so both are plain
+writable fields on every deployment shape. The panel's read-only
+"set by deployment (Terraform)" rendering and the `409
+field_locked_by_deployment` refusal remain the general mechanism for any
+leaf a deployment pins via an env var; no `extraction` leaf is one today.
 
 ### Coordination backend
 

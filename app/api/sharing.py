@@ -42,7 +42,7 @@ from __future__ import annotations
 import logging
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import BackgroundTasks, APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import is_user_admin
@@ -147,6 +147,7 @@ async def put_share_state(
     resource_id: str,
     payload: SetSharesRequest,
     response: Response,
+    background: BackgroundTasks,
     user: dict = Depends(get_current_user),
 ):
     """Set which groups a Library item is shared with (idempotent).
@@ -191,6 +192,24 @@ async def put_share_state(
     # so it correctly does NOT trip this milestone until an admin approves.
     if result["visibility"] != "private":
         mark_journey(user.get("id"), catalog_discovered=True)
+        # A store entity uploaded as Private defers its guardrail review,
+        # because review decides who OTHER than the owner may reach a bundle.
+        # "These groups" reaches this route as exactly that: a private row
+        # plus grants. This is the instant it stops being owner-only, and the
+        # only place in the app where that transition happens — so the
+        # deferred review is released here, before anybody in those groups can
+        # install it. No-op for every other resource type and for an entity
+        # that was never deferred (Devin Review on #2434).
+        if resource_type == "store_entity":
+            from app.api.store import release_deferred_review
+
+            try:
+                release_deferred_review(resource_id, background)
+            except Exception:
+                # Sharing succeeded; a review that could not be queued is an
+                # operational problem, not the author's, and the entity stays
+                # behind the same gate it was already behind.
+                logger.exception("sharing: could not release deferred review for %s", resource_id)
     if result["queued_group_ids"]:
         response.status_code = 202
     return {

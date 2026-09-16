@@ -741,6 +741,17 @@ Sections `auth` and `server` are "danger zones" — mutating them requires sendi
 `confirm_danger: true` in the request body, since incorrect values can lock
 administrators out of the instance.
 
+An env-var reference (`${VAR}`) is accepted only in a credential field (a key
+such as `api_key`, `client_secret` or `password`) outside `connectors`, and only
+for an env var bound to that exact field: `ai.api_key` → `ANTHROPIC_API_KEY`,
+`LLM_API_KEY` or `OPENROUTER_API_KEY`, `ai.anthropic_api_key` →
+`ANTHROPIC_API_KEY`, `auth.keboola.client_secret` →
+`KEBOOLA_OAUTH_CLIENT_SECRET`, unless the operator replaces these bindings with
+`AGNES_CONFIG_OVERLAY_ENV_REFS` (`<dotted.key.path>=<ENV_VAR>` entries). Any
+other reference is rejected with 422 naming its path. The config loader applies
+the same rule to the overlay file itself, so a reference it would reject is
+served as literal text, never as the variable's value.
+
 ### 5.2 Export/apply the overlay as reviewable YAML
 
 `GET /api/admin/server-config/overlay` returns the raw on-disk overlay
@@ -1322,6 +1333,27 @@ the owner route does.
 - /api/admin/sessions/list
 - /api/admin/sessions/{username}/{session_file}/download
 - /api/admin/sessions/{username}/{session_file}/transcript
+
+### `/api/admin/session-analysis` — Conversation facet analysis (admin)
+
+Aggregates over `session_facets` for the `/admin/session-analysis` page,
+plus the management surface that page's strip drives. Postgres-only: on a
+DuckDB app-state instance these answer a typed `501
+requires_postgres_backend`.
+
+`status` reports whether the feature is on, which model actually resolved
+(a blank `session_analysis.model` inherits `ai.model`), the enabled corpora,
+the cadence, and the current row count. `run` processes one batch now
+instead of waiting for the schedule — it takes the same per-processor lock
+as the scheduled pass and honours the same batch caps, so it cannot
+double-spend against a tick already in flight. It costs one LLM call per
+conversation processed.
+
+- /api/admin/session-analysis/summary
+- /api/admin/session-analysis/facets
+- /api/admin/session-analysis/status
+- /api/admin/session-analysis/backfill/estimate
+- /api/admin/session-analysis/run
 
 ### `/api/admin/activity` — Activity feed
 
@@ -4292,7 +4324,9 @@ interactive OAuth browser flow. The token is returned once and must be saved by 
 - /api/me/elevation
 - /api/me/external-identity
 - /api/me/home-stats
+- /api/me/onboarding-status
 - /api/me/onboarded
+- /api/me/setup-code
 - /api/me/stats/queries
 - /api/me/stats/sessions
 - /api/me/stats/sync
@@ -4625,9 +4659,9 @@ Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]
 
 ### `/api/v1/agents/{slug}/responses` and `/api/v1/jobs/{job_id}` — Agent-as-API runtime (one-shot)
 
-`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and is what a non-admin caller resolves the degrade through: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493 — a non-admin MCP caller has no tool for the latter). Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`.
+`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`.
 
-`GET /api/v1/jobs/{job_id}` — owner-scoped read of a background/degraded job (`404` unless the caller owns it). Maps internal job status to `queued|in_progress|completed|failed`; a `completed` job's `result` carries the same `{answer, session_id, usage}` shape the synchronous 200 response does. CLI (`agnes agent ask`) polls this directly; a non-admin MCP caller instead follows `run_id` above to `GET /api/v1/agents/{slug}/runs/{run_id}`.
+`GET /api/v1/jobs/{job_id}` — owner-scoped read of a background/degraded job (`404` unless the caller owns it). Maps internal job status to `queued|in_progress|completed|failed`; a `completed` job's `result` carries the same `{answer, session_id, usage}` shape the synchronous 200 response does — this is the endpoint that returns the ANSWER after a degrade. Mirrors the `agent_job_get` MCP tool — a single, non-blocking status/result read (the non-admin counterpart to `admin_job_get`, which reads the separate admin-only worker queue instead). CLI (`agnes agent ask`) polls it directly. The `202`'s `run_id` is a handle on the run ROW, not a second answer path: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) reports the run's status, usage, cost and attention state and keeps the answer only as a capped `summary` — `outcome` stays null for an `agent_response` run, since `close_agent_run_for_job` writes the summary and the usage rather than the full result.
 
 - /api/v1/agents/{slug}/responses
 - /api/v1/jobs/{job_id}
