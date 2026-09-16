@@ -91,6 +91,18 @@
   that raises it (`app/auth/dependencies.py`, `app/api/initial_workspace.py`,
   `app/api/data_apps.py`, `app/api/data_apps_proxy.py`) and by the CLI, so
   the classification cannot drift apart silently.
+- **`agnes library upload <path> [--as <name>] [--json]`** (spec §5.10) — the
+  CLI leg of the web's Library "+ Add -> Upload a file" modal. No new
+  endpoint: it composes the same two calls the modal itself posts to
+  (`POST /api/collections` then `POST /api/collections/{id}/files`, already
+  exercised by `agnes collections create`/`upload`) and reads the resulting
+  row back through `GET /api/library/{kind}/{id}` (5.2), so the output is
+  the exact wire shape `agnes library list|show` already render. Distinct
+  from the chat composer's "Attach a file" (#2488), which puts a file into
+  one conversation's workspace rather than the caller's own Library. A file
+  the server rejects (unsupported type, over the size cap, …) or any other
+  typed refusal from either call stops the command before anything else
+  happens and prints the server's own reason, never a fabricated one.
 
 ### Fixed
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly

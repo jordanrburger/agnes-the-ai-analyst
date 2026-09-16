@@ -11,12 +11,13 @@ column's `available`/`reason`, the paging, the default page size).
 from __future__ import annotations
 
 import json as json_lib
+from pathlib import Path
 from typing import NoReturn
 
 import typer
 
 from cli.auth_errors import AuthError, emit
-from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json
+from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json, api_post_multipart
 
 library_app = typer.Typer(
     help=(
@@ -236,3 +237,95 @@ def library_remove(
 ):
     """Remove a Library row from what your agents can use."""
     _membership(kind, item_id, adding=False, as_json=as_json)
+
+
+def _rejected_upload_error(exc: V2ClientError) -> tuple[str, str, str | None] | None:
+    """Recover a typed error from `POST /api/collections/{id}/files`'s own
+    422 shape (spec §5.10 upload; `app/api/collections.py::upload_files`).
+
+    That endpoint never raises a plain `{"error", "message"}` detail (the
+    shape `_unwrap_typed_error` understands) — a rejected file (oversize,
+    unsupported extension, …) instead comes back as **the whole per-file
+    result LIST**, each row carrying `processing_status` and a
+    `processing_detail` (JSON text) naming why. `agnes library upload`
+    always sends exactly one file, so the first (only) entry is the one
+    that matters. Returns `None` when `exc` is not this shape at all (a
+    caller falls back to `_unwrap_typed_error`/`_render_typed_error`).
+    """
+    if not isinstance(exc.body, list) or not exc.body:
+        return None
+    row = exc.body[0]
+    if not isinstance(row, dict) or row.get("processing_status") != "rejected":
+        return None
+    detail = row.get("processing_detail")
+    if isinstance(detail, str):
+        try:
+            detail = json_lib.loads(detail)
+        except (json_lib.JSONDecodeError, TypeError):
+            detail = None
+    reason = detail.get("reason") if isinstance(detail, dict) else None
+    filename = row.get("filename", "the file")
+    message = f"{filename} was rejected" + (f" ({reason})" if reason else "")
+    return "upload_rejected", message, reason
+
+
+@library_app.command("upload")
+def library_upload(
+    path: Path = typer.Argument(
+        ...,
+        exists=True,
+        file_okay=True,
+        dir_okay=False,
+        readable=True,
+        help="Local file to upload into your Library",
+    ),
+    name: str | None = typer.Option(None, "--as", help="Name for the Library row (default: the file name)"),
+    as_json: bool = typer.Option(False, "--json", help="Emit the new Library row as JSON"),
+):
+    """Upload a file to your Library — yours alone, and your agents can search it.
+
+    This is NOT the chat composer's "Attach a file" (spec §5.10): that puts
+    a file into one conversation's workspace. This stores it as your own
+    artifact, visible in Library -> Artifacts (web's "+ Add -> Upload a
+    file"). No new endpoint: it composes the same two calls `agnes
+    collections create` + `agnes collections upload` make (`POST
+    /api/collections` then `POST /api/collections/{id}/files`) and reads
+    the resulting row back through `GET /api/library/{kind}/{id}` so the
+    output is the exact wire shape `agnes library list|show` render.
+
+    The collection's name defaults to the file's own name; `--as` overrides
+    it without changing what's actually uploaded (the file on disk keeps
+    its own filename in the multipart body). A file the server rejects
+    (unsupported type, over the size cap, …) or a caller whose Library
+    refuses the upload outright both stop before anything else happens and
+    print the server's own typed reason — this command never invents one.
+    """
+    title = name or path.name
+    try:
+        collection = api_post_json("/api/collections", {"name": title})
+        api_post_multipart(
+            f"/api/collections/{collection['id']}/files",
+            files={"files": (path.name, path.read_bytes(), "application/octet-stream")},
+        )
+        body = api_get_json(f"/api/library/files/{collection['id']}")
+    except V2ClientError as exc:
+        rejected = _rejected_upload_error(exc)
+        if rejected is not None:
+            code, message, reason = rejected
+            if as_json:
+                out: dict = {"error": code, "message": message}
+                if reason:
+                    out["reason"] = reason
+                typer.echo(json_lib.dumps(out))
+            else:
+                typer.echo(f"{message} ({reason or code})", err=True)
+            raise typer.Exit(1) from None
+        _render_typed_error(exc, as_json=as_json)
+    except AuthError as exc:
+        _render_typed_error(exc, as_json=as_json)
+
+    row = body["row"]
+    if as_json:
+        typer.echo(json_lib.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"Uploaded {path.name} -> {row['name']} [{row['kind']}/{row['id']}]")
