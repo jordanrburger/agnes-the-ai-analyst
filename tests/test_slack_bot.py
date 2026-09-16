@@ -904,8 +904,12 @@ def _seed_channel_bound_agent(conn, channel="C_OK", *, owner="uid_U_OK", slug="r
     router's lookup target. Uses the repo factory like the handler does.
 
     ``knowledge`` (design doc §12 tests) is a list of data_package ids the
-    agent is grounded in — encoded exactly like the `/agents` builder
-    encodes it (opaque JSON text on the `knowledge` column)."""
+    agent is grounded in — written exactly like the `/agents` builder writes
+    it: opaque JSON text on the `knowledge` column AND one
+    ``('data_package', id)`` scope row per id (`_sync_builder_scope`). The
+    runtime's authority comes from the rows alone, and so does the Slack
+    policy notice, so a seed that wrote only the column would model an agent
+    the runtime hands no tables to."""
     import json
 
     from src.repositories import agents_repo
@@ -925,7 +929,10 @@ def _seed_channel_bound_agent(conn, channel="C_OK", *, owner="uid_U_OK", slug="r
         memory_mode="selected",
         knowledge=json.dumps(knowledge or []),
     )
-    agents_repo().set_scope(agent_id, [("slack_channel", channel)])
+    agents_repo().set_scope(
+        agent_id,
+        [("slack_channel", channel)] + [("data_package", pkg) for pkg in (knowledge or [])],
+    )
     return agent_id
 
 
