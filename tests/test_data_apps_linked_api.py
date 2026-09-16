@@ -410,6 +410,10 @@ def test_link_requires_a_url(linked_env):
         "/apps/relative",  # not absolute: would resolve against Agnes' own origin
         "bi.example.com",  # scheme-less
         "http://",  # scheme but no host
+        "https://@/x",  # userinfo-only authority — names no host
+        "https://:443/x",  # port-only authority — same
+        "https://user:pw@/x",
+        "https://example.com:abc/x",  # a port no browser will dial
         "https://" + "a" * 3000,  # past MAX_EXTERNAL_URL_LEN
     ],
 )

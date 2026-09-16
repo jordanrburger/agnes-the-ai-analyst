@@ -49,4 +49,7 @@
 - The `external_url` scheme gate moved out of the Keboola ingest adapter into
   `src/data_apps/external_url.py`, so both writers of the column share one
   definition instead of the create path having to remember the check that used
-  to live inside one connector. It now also requires a host and caps the length.
+  to live inside one connector. It now also caps the length and requires a real
+  host: an authority that names none (`https://@/x`, `https://:443/x`,
+  `https://user:pw@/x`) still has a truthy `netloc`, so the rule is `hostname`
+  — plus a port a browser would actually dial.

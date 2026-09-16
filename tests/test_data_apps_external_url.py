@@ -52,6 +52,48 @@ def test_everything_else_is_refused(url):
     assert safe_external_url(url) == ""
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://@/x",  # userinfo only — netloc "@" is truthy
+        "https://user@/x",
+        "https://user:pw@/x",
+        "https://:443/x",  # port only — netloc ":443" is truthy
+        "https://@:443/x",
+        "https:///x",  # empty authority
+        "http://@/x",
+    ],
+)
+def test_an_authority_that_names_no_host_is_refused(url):
+    """The netloc is the WHOLE authority — userinfo and port included — so it
+    is truthy for authorities naming no host at all, and each of these passed
+    a `bool(netloc)` check and became a live href on every surface that lists
+    apps (security review on #2549). `hostname` is the parsed host alone."""
+    assert is_safe_external_url(url) is False
+    assert safe_external_url(url) == ""
+
+
+@pytest.mark.parametrize("url", ["https://example.com:abc/x", "https://example.com:99999/x"])
+def test_an_unusable_port_is_refused(url):
+    """`.hostname` ignores the port entirely, so these carry a real host and
+    would otherwise pass — but no browser will dial them, and this column
+    exists to hold an address someone can open."""
+    assert is_safe_external_url(url) is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user@bi.example.com/",  # userinfo WITH a host stays valid
+        "https://example.com:8080/x",
+        "https://[2001:db8::1]:8443/x",
+    ],
+)
+def test_a_real_host_survives_the_authority_checks(url):
+    """The tightening must not take legitimate authorities with it."""
+    assert is_safe_external_url(url) is True
+
+
 def test_surrounding_whitespace_is_stripped_not_smuggled():
     assert safe_external_url("  https://example.com/x  ") == "https://example.com/x"
     # …and whitespace cannot be used to sneak a scheme past the check
@@ -65,11 +107,12 @@ def test_length_is_capped():
     assert is_safe_external_url(ok + "a") is False
 
 
-def test_a_malformed_url_is_refused_not_raised():
-    """`urlparse` raises on some inputs (a bad IPv6 literal) rather than
-    returning an empty result — a validator that propagates that turns a bad
-    request into a 500."""
-    assert is_safe_external_url("https://[not-an-ipv6/x") is False
+@pytest.mark.parametrize("url", ["https://[not-an-ipv6/x", "https://[::1/x"])
+def test_a_malformed_url_is_refused_not_raised(url):
+    """`urlparse` raises on an unterminated IPv6 literal rather than returning
+    an empty result — a validator that propagates that turns a bad request
+    into a 500."""
+    assert is_safe_external_url(url) is False
 
 
 def test_the_keboola_ingest_adapter_uses_this_gate():

@@ -29,17 +29,32 @@ _ALLOWED_SCHEMES = ("http", "https")
 
 def is_safe_external_url(value: str) -> bool:
     """True when *value* is an absolute ``http(s)`` URL with a host, within
-    :data:`MAX_EXTERNAL_URL_LEN`."""
+    :data:`MAX_EXTERNAL_URL_LEN`.
+
+    "With a host" is ``parsed.hostname``, never ``parsed.netloc``. The netloc
+    is the whole authority — userinfo and port included — so it is truthy for
+    authorities that name no host at all: ``https://@/x`` has netloc ``"@"``,
+    ``https://:443/x`` has ``":443"``, and ``https://user:pw@/x`` has
+    ``"user:pw@"``. Each passed a netloc check and became a live href on every
+    surface that lists apps (security review on #2549). ``hostname`` is the
+    parsed host alone, so all of them read as ``None``.
+    """
     v = (value or "").strip()
     if not v or len(v) > MAX_EXTERNAL_URL_LEN:
         return False
     try:
         parsed = urlparse(v)
+        host = parsed.hostname
+        # Reading `.port` is the check: it raises for a non-numeric or
+        # out-of-range port, which `.hostname` happily ignores. A URL no
+        # browser will dial is not an app address, whatever it looks like.
+        _ = parsed.port
     except ValueError:
-        # urlparse raises on a few malformed inputs (e.g. an invalid IPv6
-        # literal in the netloc) rather than returning an empty result.
+        # `urlparse` raises on an unterminated IPv6 literal and `.port` on a
+        # bad port, rather than returning an empty result — a validator that
+        # propagates that turns a bad request into a 500.
         return False
-    return parsed.scheme.lower() in _ALLOWED_SCHEMES and bool(parsed.netloc)
+    return parsed.scheme.lower() in _ALLOWED_SCHEMES and bool(host)
 
 
 def safe_external_url(value: str) -> str:
