@@ -1846,3 +1846,14 @@ def test_list_server_events_pages_with_a_keyset_cursor_and_emit_is_idempotent_by
     assert first == second == "nao_fixed"
     rows = repo.list_server_events("chat.next_action.offer", since, limit=100)
     assert [r["id"] for r in rows].count("nao_fixed") == 1
+
+
+def test_get_server_event_reads_one_row_by_its_idempotent_id(usage_repo):
+    repo, _raw, _backend = usage_repo
+    repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u1", username="x", props={"item_id": "km_1"}, event_id="nao_one"
+    )
+    got = repo.get_server_event("nao_one")
+    assert got is not None and got["id"] == "nao_one" and got["props"] == {"item_id": "km_1"} and got["user_id"] == "u1"
+    assert repo.get_server_event("nao_missing") is None
+    assert repo.get_server_event("") is None

@@ -205,3 +205,12 @@ def test_run_reads_the_whole_window_through_the_cursor(monkeypatch):
     monkeypatch.setattr(mod, "usage_repo", lambda: _PagedUsage())
     assert mod.run_next_action_mining({})["scanned_events"] == 0
     assert calls == [(5000, None)], "paged through src.usage_events, not a single capped read"
+
+
+def test_aggregate_consumes_a_generator_once_and_the_run_counts_streamed_events(monkeypatch):
+    events = [_ev(u, s, "Break it down by country") for u, s in (("u1", "s1"), ("u2", "s2"), ("u3", "s3"))]
+    agg = mod.aggregate((e for e in events), _load)
+    assert agg["table:fin_revenue"]["break it down by country"].users == {"u1", "u2", "u3"}
+    knowledge = _Knowledge()
+    _wire(monkeypatch, events, knowledge)
+    assert mod.run_next_action_mining({})["scanned_events"] == 3

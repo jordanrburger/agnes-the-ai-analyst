@@ -47,8 +47,11 @@ def test_assistant_contents_since_counts_only_the_asked_surface(sessions, messag
     messages.append_message(session_id=web.id, role="assistant", content="no chips here", turn_id="t-web2")
     messages.append_message(session_id=web.id, role="user", content=FENCED)
     messages.append_message(session_id=slack.id, role="assistant", content=FENCED, turn_id="t-slack")
-    assert messages.assistant_contents_since(None, limit=10, surface="web") == [FENCED]
-    assert len(messages.assistant_contents_since(None, limit=10)) == 2, "unfiltered: every surface"
+    upper = FENCED.replace("```next_actions", "```NEXT_ACTIONS")
+    messages.append_message(session_id=web.id, role="assistant", content=upper, turn_id="t-web3")
+    got = messages.assistant_contents_since(None, limit=10, surface="web")
+    assert sorted(got) == sorted([FENCED, upper]), "the fence name is matched case-insensitively, like the extractor"
+    assert len(messages.assistant_contents_since(None, limit=10)) == 3, "unfiltered: every surface"
     assert messages.assistant_contents_since(None, limit=10, surface="api") == []
 
 

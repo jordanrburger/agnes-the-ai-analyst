@@ -50,7 +50,13 @@ class _Recorder:
 
     def emit_server_event(self, **kw):
         self.events.append(kw)
-        return "evt"
+        return kw.get("event_id") or "evt"
+
+    def get_server_event(self, event_id):
+        for e in self.events:
+            if e.get("event_id") == event_id:
+                return {"id": event_id, "user_id": e.get("user_id"), "props": e.get("props") or {}}
+        return None
 
 
 @pytest.fixture
@@ -202,3 +208,30 @@ def test_memory_endpoint_is_501_on_duckdb_and_serves_past_the_gate(client, pg_fa
         client.get(f"/api/chat/sessions/{chat_id}/next-actions/memory", params={"turn_id": "elsewhere"}).status_code
         == 404
     )
+
+
+def test_a_memory_chip_that_changed_after_it_was_shown_is_still_accepted(client, pg_faked, monkeypatch):
+    """The offer event is the record of what the reader SAW. An admin editing
+    or re-ranking the follow-up between the chip and Enter must not turn a
+    genuine accept into a silent 400."""
+    chat_id = _create_session(client)
+    import app.api.chat as chat_api
+
+    client.app.dependency_overrides[chat_api._follow_ups_repo] = lambda: object()
+    monkeypatch.setattr(
+        "app.api.chat.follow_ups_for_turn",
+        lambda **kw: [
+            {"text": "Compare margin", "item_id": "km_9", "item_title": "T", "domains": [], "applies_to": []}
+        ],
+    )
+    assert client.get(f"/api/chat/sessions/{chat_id}/next-actions/memory", params={"turn_id": "t1"}).status_code == 200
+    # Memory moved on: the live recomputation no longer offers km_9 at all.
+    monkeypatch.setattr("app.api.chat._memory_offers_for_turn", lambda request, chat_id, message, session, user: [])
+    r = _accept(client, chat_id, source="memory", item_id="km_9", text="compare MARGIN")
+    assert r.status_code == 200, r.text
+    accept = [e for e in pg_faked.events if e["event_type"] == "chat.next_action.accept"][-1]
+    assert accept["props"]["text"] == "Compare margin" and accept["props"]["item_id"] == "km_9"
+    # A text that was never shown under this turn is still refused, and so
+    # is another reader's offer: the id is derived from the reader too.
+    assert _accept(client, chat_id, source="memory", item_id="km_9", text="Something else").status_code == 400
+    assert _accept(client, chat_id, source="memory", item_id="km_8", text="Compare margin").status_code == 400

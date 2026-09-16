@@ -1348,6 +1348,22 @@ class UsagePgRepository:
             for r in rows
         ]
 
+    def get_server_event(self, event_id: str) -> dict | None:
+        """See ``UsageRepository.get_server_event`` (DuckDB)."""
+        if not event_id:
+            return None
+        with self._engine.connect() as conn:
+            r = conn.execute(
+                sa.text(
+                    """SELECT id, user_id, username, occurred_at, friction_tags
+                       FROM usage_events WHERE id = :id AND source = 'server'"""
+                ),
+                {"id": event_id},
+            ).fetchone()
+        if r is None:
+            return None
+        return {"id": r[0], "user_id": r[1], "username": r[2], "occurred_at": r[3], "props": _decode_props(r[4])}
+
     def upsert_summary(self, summary: dict, *, processor_version: int) -> None:
         """Upsert on session_file PK.
 

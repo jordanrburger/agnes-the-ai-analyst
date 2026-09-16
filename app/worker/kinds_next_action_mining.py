@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -51,8 +51,10 @@ def proposal_item_id(ref: str) -> str:
     return "km_" + hashlib.sha1(f"next-action:{ref}".encode()).hexdigest()[:12]
 
 
-def aggregate(events: list[dict], load_message: Callable[[str, str], Any]) -> dict[str, dict[str, Candidate]]:
-    """``{typed ref: {normalised text: Candidate}}`` over unedited accepts."""
+def aggregate(events: Iterable[dict], load_message: Callable[[str, str], Any]) -> dict[str, dict[str, Candidate]]:
+    """``{typed ref: {normalised text: Candidate}}`` over unedited accepts.
+    ``events`` may be a generator: the window is consumed once, in order,
+    and only the aggregate is kept."""
     out: dict[str, dict[str, Candidate]] = {}
     refs_cache: dict[tuple[str, str], list[str]] = {}
     for ev in events:
@@ -128,11 +130,20 @@ def run_next_action_mining(payload: dict) -> dict:
     min_users = min_distinct_users_from(payload)
     window_days = WINDOW_DAYS
     since = datetime.now(UTC) - timedelta(days=window_days)
-    # Keyset-paged: the whole window, newest included — one page would drop
-    # exactly the recent accepts a newly popular follow-up needs.
-    events = list(iter_server_events(usage_repo(), ACCEPT_EVENT, since))
+    # Keyset-paged and STREAMED: the whole window, newest included — one page
+    # would drop exactly the recent accepts a newly popular follow-up needs —
+    # but never materialised; only the per-ref aggregate lives in memory.
+    scanned = [0]
+
+    def _counted(events):
+        for ev in events:
+            scanned[0] += 1
+            yield ev
+
     messages = chat_message_repo()
-    agg = aggregate(events, messages.assistant_message_for_turn)
+    agg = aggregate(
+        _counted(iter_server_events(usage_repo(), ACCEPT_EVENT, since)), messages.assistant_message_for_turn
+    )
     knowledge = knowledge_repo()
     follow_ups = knowledge_follow_ups_repo()
     created = updated = skipped = 0
@@ -186,7 +197,7 @@ def run_next_action_mining(payload: dict) -> dict:
             # re-propose, delete the item.
             skipped += 1
     result = {
-        "scanned_events": len(events),
+        "scanned_events": scanned[0],
         "refs_with_candidates": refs_with_candidates,
         "created": created,
         "updated": updated,

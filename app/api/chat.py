@@ -590,6 +590,37 @@ def _assistant_message_for_turn_or_404(repo: ChatRepository, chat_id: str, turn_
     return m
 
 
+def _offer_event_id(user_id: str | None, chat_id: str, turn_id: str, item_id: str) -> str:
+    """The deterministic id of the ``chat.next_action.offer`` event for one
+    reader, session, turn and item — what makes the offer idempotent on
+    reload, and what the accept endpoint looks up to verify a memory chip
+    against what THIS reader was actually shown."""
+    identity = f"{user_id}|{chat_id}|{turn_id}|{item_id}"
+    return "nao_" + hashlib.sha1(identity.encode()).hexdigest()[:32]
+
+
+def _recorded_memory_offer(user: dict, chat_id: str, turn_id: str, item_id: str | None) -> str | None:
+    """The text of the memory follow-up recorded as offered to this reader
+    under this turn, or None. A memory item may be edited, withdrawn or
+    re-ranked between the chip being drawn and the reader pressing Enter;
+    the offer event is the record of what was on screen, so it is checked
+    first and the live recomputation is only the fallback."""
+    if not item_id:
+        return None
+    try:
+        evt = usage_repo().get_server_event(_offer_event_id(user.get("id"), chat_id, turn_id, item_id))
+    except Exception:  # noqa: BLE001 - a telemetry read must not decide a 500
+        logger.warning("offer event lookup failed (session %s turn %s)", chat_id, turn_id)
+        return None
+    if not evt:
+        return None
+    props = evt.get("props") or {}
+    if props.get("item_id") != item_id or props.get("session_id") != chat_id or props.get("turn_id") != turn_id:
+        return None
+    text = str(props.get("text") or "").strip()
+    return text or None
+
+
 def _memory_offers_for_turn(
     request: Request, chat_id: str, message, session, user: dict
 ) -> list[tuple[str | None, str]]:
@@ -641,7 +672,12 @@ async def accept_next_action(
     if body.source == "model":
         offered: list[tuple[str | None, str]] = [(None, t) for t in extract_next_actions(message.content or "")]
     else:
-        offered = _memory_offers_for_turn(request, chat_id, message, s, user)
+        # What this reader was SHOWN (the recorded offer) comes first; the
+        # live recomputation only backs it up when no offer was recorded.
+        recorded = _recorded_memory_offer(user, chat_id, body.turn_id, body.item_id)
+        offered = [(body.item_id, recorded)] if recorded else []
+        if not offered:
+            offered = _memory_offers_for_turn(request, chat_id, message, s, user)
     for item_id, text in offered:
         if (body.source == "model" or item_id == body.item_id) and normalize_suggestion(text) == key:
             canonical = text
@@ -705,7 +741,6 @@ async def memory_next_actions(
         try:
             # One offer per reader, turn and item: the client re-fetches on
             # every history reload, and a reload is not a new impression.
-            identity = f"{user.get('id')}|{chat_id}|{turn_id}|{r['item_id']}"
             usage_repo().emit_server_event(
                 event_type="chat.next_action.offer",
                 user_id=user.get("id"),
@@ -717,7 +752,7 @@ async def memory_next_actions(
                     "source": "memory",
                     "item_id": r["item_id"],
                 },
-                event_id="nao_" + hashlib.sha1(identity.encode()).hexdigest()[:32],
+                event_id=_offer_event_id(user.get("id"), chat_id, turn_id, r["item_id"]),
             )
         except Exception:  # noqa: BLE001 - telemetry never breaks the read
             logger.warning("usage_events emit failed for chat.next_action.offer (session %s)", chat_id)

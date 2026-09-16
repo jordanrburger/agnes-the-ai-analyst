@@ -429,7 +429,9 @@ class ChatMessagePgRepository:
         a Slack or API answer carries the trailer too, but nobody can accept
         it there). Content only: the caller wants the fenced trailer, not the
         rows."""
-        clauses = ["m.role = 'assistant'", "m.content LIKE :needle"]
+        # ILIKE: the extractor (and the browser) match the fence name
+        # case-insensitively, so the prefilter must too.
+        clauses = ["m.role = 'assistant'", "m.content ILIKE :needle"]
         params: dict = {"needle": "%```next_actions%", "limit": limit}
         if since is not None:
             clauses.append("m.created_at >= :since")

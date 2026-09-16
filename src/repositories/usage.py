@@ -1409,6 +1409,22 @@ class UsageRepository:
             for r in rows
         ]
 
+    def get_server_event(self, event_id: str) -> dict | None:
+        """One server-emitted event by id — the read behind an idempotent
+        ``event_id`` (see ``emit_server_event``): a caller that derived the id
+        can check what was recorded without walking a window. Same row shape
+        as ``list_server_events``. Mirrors ``UsagePgRepository.get_server_event``."""
+        if not event_id:
+            return None
+        r = self.conn.execute(
+            """SELECT id, user_id, username, occurred_at, friction_tags
+               FROM usage_events WHERE id = ? AND source = 'server'""",
+            [event_id],
+        ).fetchone()
+        if r is None:
+            return None
+        return {"id": r[0], "user_id": r[1], "username": r[2], "occurred_at": r[3], "props": _decode_props(r[4])}
+
     def delete_older_than(self, days: int) -> int:
         """Retention prune — DELETE events older than now - days."""
         # DuckDB DELETE without RETURNING reports rowcount = -1, so count the
