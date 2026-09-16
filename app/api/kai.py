@@ -85,6 +85,7 @@ from pydantic import BaseModel
 from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_resource_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
+from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
@@ -1271,6 +1272,52 @@ def _agent_workspace_members(session: Any) -> Dict[str, bytes]:
         return {}
 
 
+def _memory_rule_members(session: Any, conn: Any = None) -> Dict[str, bytes]:
+    """The caller's corporate-memory rules for this session's tarball, keyed
+    by arcname — ``.claude/rules/km_*.md``, the directory Claude Code loads as
+    project rules.
+
+    The native providers get these from the user's chat workspace, which
+    ``WorkdirManager`` converges and then links into the session dir
+    (``app/chat/workdir.py::_reconcile_corporate_memory``). This provider
+    mounts nothing — the tarball IS its project scope — so without this the
+    same admin-granted, *required* item would reach a docker sandbox and not
+    this one. That asymmetry is the bug class #1552 was, and #2293 is the same
+    bug one directory over: before it, the item reached NEITHER chat surface.
+
+    Rendered for the session's USER, and for agent sessions too, which is what
+    the native surface does: the workspace carries one server-managed
+    ``km_*.md`` directory per user. Same posture as the rendered Workspace
+    Prompt above — static advisory text is user-scoped, and an agent's
+    declared scope is enforced live at the tool seams (``AgentPrincipal``),
+    including ``knowledge_search``. A co-session gets nothing: it links no
+    personal workspace by design and "the caller's granted memory" has no
+    single answer for a session several people drive.
+
+    The clock is PINNED to the session's start for the same reason the prompt
+    render is: the approved tier is confidence×recency-ranked, and the engine
+    re-fetches this archive on every SDK respawn, so an unpinned rank could
+    reorder the rollup at a UTC date rollover and churn the whole sandbox tree
+    over it.
+
+    ``conn`` is the route's own request-scoped DuckDB connection (``None`` on
+    Postgres, where the repository factory resolves instead) — threaded like
+    ``_marketplace_components``'s rather than opening a second one mid-request.
+
+    Best-effort like every other overlay here — the renderer never raises, and
+    an empty bundle contributes nothing.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        return {}
+    user_email = getattr(session, "user_email", None)
+    if not user_email:
+        return {}
+    from app.chat.memory_rules import render_memory_rule_files
+
+    files = render_memory_rule_files(user_email, conn=conn, now=getattr(session, "started_at", None))
+    return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
+
+
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
 #: have to end up, since this shape has no installed plugin to carry them.
 _SETTINGS_ARCNAME = ".claude/settings.json"
@@ -1536,6 +1583,12 @@ def _build_workspace_archive(
     with ``_materialize_profile``), the identity skill, and the agent's
     active memories at ``.claude/agent-memory.md``.
 
+    Every solo session also gets the caller's corporate memory as
+    ``.claude/rules/km_*.md`` (:func:`_memory_rule_members`) — the same files
+    ``agnes pull`` writes on a laptop and ``WorkdirManager`` now converges into
+    a native sandbox's workspace, so an item marked *required* is required on
+    every surface (#2293).
+
     ...except in override mode, where the git template's ``CLAUDE.md`` is
     authoritative verbatim and the admin Workspace Prompt is mutually exclusive
     with it by design (``run_init``'s OVERRIDE MODE branch in
@@ -1622,6 +1675,14 @@ def _build_workspace_archive(
     # replacing it, so an operator's settings survive; a synthesized arcname
     # wins over a same-named tree/overlay file at pack time.
     synthesized: Dict[str, bytes] = dict(agent_members)
+    # Corporate memory: distinct arcnames from every other overlay (the
+    # `km_*.md` namespace is server-managed and nothing else writes it), so
+    # order against the agent overlay does not matter. The template's own
+    # `km_*.md`, if an operator's override repo vendors any, is dropped rather
+    # than shipped alongside: the native surface prunes that namespace on every
+    # convergence, and "server-managed" has to mean the same thing here.
+    paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
+    synthesized.update(_memory_rule_members(session, conn))
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: Dict[str, Any] = dict(hooks)

@@ -2066,6 +2066,32 @@ async def lifespan(app):
                         if conn is not None:
                             conn.close()
 
+                def _materialize_memory_rules(user_email: str, workspace: Path) -> int:
+                    """Write the user's granted corporate memory into the chat
+                    workspace as `.claude/rules/km_*.md` — the same channel
+                    `agnes pull` writes on a laptop, so an item marked
+                    *required* is required on the web chat too (#2293).
+
+                    Delegates for the same reason `_render_workspace_prompt`
+                    does: the embedded `kai-agent` engine ships these files
+                    inside its workspace tarball (`app/api/kai.py`) and must
+                    not drift from what the native sandbox gets.
+
+                    Conn resolution mirrors the two hooks above — handed in
+                    under DuckDB, None on Postgres, where opening the system
+                    DuckDB is a forbidden invariant.
+                    """
+                    from app.chat.memory_rules import materialize_memory_rules
+                    from src.db import get_system_db
+                    from src.repositories import use_pg
+
+                    conn = None if use_pg() else get_system_db()
+                    try:
+                        return materialize_memory_rules(user_email, workspace, conn=conn)
+                    finally:
+                        if conn is not None:
+                            conn.close()
+
                 workdir_mgr = WorkdirManager(
                     data_dir=_chat_data_dir,
                     repo=app.state.chat_repo,
@@ -2077,6 +2103,7 @@ async def lifespan(app):
                     fetch_template_zip=_fetch_local_template_zip,
                     render_workspace_prompt=_render_workspace_prompt,
                     export_marketplace=_export_marketplace,
+                    materialize_memory_rules=_materialize_memory_rules,
                     marketplace_sha_debounce_seconds=app.state.chat_config.marketplace_sha_debounce_seconds,
                 )
                 if app.state.chat_config.provider == "docker":

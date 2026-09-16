@@ -528,6 +528,42 @@ All users (not just admins) can flag any visible item:
 - Revoked items → automatically removed on next sync
 - User doesn't need to do anything for mandatory knowledge — it just appears
 
+---
+
+## Where the rules actually land (all surfaces)
+
+The delivery channel is `<workspace>/.claude/rules/km_*.md` — one
+`km_<id>.md` per required item plus a `km_approved.md` rollup — which Claude
+Code loads at session start. Three surfaces write it, all rendering through
+`src/memory_rules.py` so a note reads identically wherever an agent meets it:
+
+| Surface | Writer | When |
+|---|---|---|
+| Analyst laptop | `agnes pull` (`cli/lib/pull.py`) | every sync |
+| Chat sandbox (native / docker) | `WorkdirManager` (`app/chat/memory_rules.py`) | every session, at workspace convergence |
+| Chat sandbox (embedded `kai-agent` engine) | the workspace tarball (`app/api/kai.py`) | every payload fetch |
+
+All three select through one function — `app.api.memory.build_agent_bundle`,
+the body of `GET /api/memory/bundle` — so audience groups, domain grants, the
+personal opt-out, `distribution_mode` and the token budget are applied once.
+The `km_*.md` namespace is server-managed on every surface: each run prunes
+what it did not write, which is how a revoked item leaves.
+
+Two boundaries worth stating plainly:
+
+- **Co-drive sessions get no `km_*.md`.** They link no personal workspace by
+  design, and "the caller's granted memory" has no single answer for a session
+  several people drive. They reach the library through `knowledge_search`,
+  which is intersection-gated.
+- **The files are user-scoped, agent sessions included.** An agent's declared
+  `memory_mode` scope is enforced live at the tool seams (`AgentPrincipal`,
+  including `knowledge_search`); the static rule text a session starts with is
+  the session user's own, the same rule the rendered workspace prompt follows.
+
+Before #2293 only the laptop writer existed: an item an admin approved, marked
+required and granted reached every analyst workspace and no chat session at
+all, while `GET /api/stack` reported the domain `materialized: true`.
+
 ### For the AI (Haiku)
 
 Extraction logic stays the same. The AI does **not** self-report a

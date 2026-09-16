@@ -1998,37 +1998,34 @@ def _build_per_domain_markdown(slug: str, user: dict, conn: duckdb.DuckDBPyConne
     return Response(content=body, media_type="text/markdown; charset=utf-8")
 
 
-@router.get("/bundle")
-async def get_bundle(
-    domain: Optional[str] = None,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Token-budgeted bundle of knowledge items for AI agent injection.
+def build_agent_bundle(user, conn=None, *, now=None) -> dict:
+    """The token-budgeted bundle of knowledge items this caller receives.
 
-    Mandatory items are always included regardless of the token budget.
-    Approved items are first narrowed to whichever ones
-    ``corporate_memory.distribution_mode`` grants this caller
-    (``select_distributable_items``, #1573 — the same predicate the
-    per-domain markdown and manifest md5 use), then confidence×recency-ranked
-    and included until the budget is exhausted. Audience-filtered by the
-    caller's group memberships (admins see everything RBAC-wise; distribution
-    mode narrows on top of that for everyone, admins included).
+    The whole of ``GET /api/memory/bundle``'s selection, lifted out of the
+    route so a SERVER-side caller can compute the same answer without an HTTP
+    round trip: ``app/chat/memory_rules.py`` materializes a chat sandbox's
+    ``.claude/rules/km_*.md`` from exactly this, which is what makes "required"
+    mean the same thing on a laptop and in the web chat (#2293). Every
+    narrowing stays in one place — RBAC audience + domain grants, the personal
+    opt-out, ``distribution_mode``, the ranking and the token budget — because
+    a second implementation is how the two surfaces would start disagreeing
+    about what a caller is entitled to.
 
-    v49: when ``?domain=<slug>`` is supplied the response shape switches
-    to ``text/markdown`` containing a deterministic per-domain bundle —
-    that's what ``agnes pull`` writes to ``~/.claude/memory/<slug>/bundle.md``.
-    RBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the domain
-    (admins bypass per ``can_access``). The markdown body sorts items
-    alphabetically by title and includes both required and approved
-    items (required first, with a marker) so the bundle md5 in the
-    manifest matches what the CLI re-renders.
+    ``user`` is the caller's user row or a restricted principal, exactly as the
+    route's dependency resolves it; ``conn`` is optional (the helpers below
+    fall back to the repository factory, which is what a Postgres instance
+    needs).
+
+    ``now`` pins the recency clock the approved tier is ranked by. Leave it
+    unset for a request; pin it when the same inputs must produce the same
+    bytes — the sandbox tarball is re-fetched on every engine respawn, so an
+    unpinned rank could reorder the rollup at a UTC date rollover.
+
+    Returns the route's response body: ``mandatory``, ``approved``,
+    ``token_estimate``, ``token_budget``. Audit logging stays with the route —
+    this function only reads.
     """
     from datetime import datetime, timezone
-
-    # ----- Per-domain markdown variant (v49) -----
-    if domain:
-        return _build_per_domain_markdown(domain, user, conn)
 
     repo = knowledge_repo()
     effective_groups = _effective_groups(user, conn)
@@ -2080,7 +2077,9 @@ async def get_bundle(
     # who just reviewed and corrected it, making it more trustworthy than an
     # older untouched item. This differs from confidence.py which decays from
     # created_at — the two scores serve different purposes (credibility vs freshness).
-    now = datetime.now(timezone.utc)
+    ranked_at = now or datetime.now(timezone.utc)
+    if ranked_at.tzinfo is None:
+        ranked_at = ranked_at.replace(tzinfo=timezone.utc)
 
     def _rank(item: dict) -> float:
         confidence = float(item["confidence"]) if item.get("confidence") is not None else 0.5
@@ -2097,7 +2096,7 @@ async def get_bundle(
                     from datetime import timezone as tz
 
                     updated = updated.replace(tzinfo=tz.utc)
-                age_days = max((now - updated).days, 0)
+                age_days = max((ranked_at - updated).days, 0)
             except Exception:
                 age_days = 365
         else:
@@ -2119,16 +2118,55 @@ async def get_bundle(
         approved_included.append(item)
         budget_remaining -= cost
 
-    user_id, _email = identity_for_audit(user)
-    log_safe(
-        user_id=user_id,
-        action="memory.bundle_download",
-        resource="memory:bundle",
-        params={"mandatory_count": len(mandatory), "approved_count": len(approved_included)},
-    )
     return {
         "mandatory": mandatory,
         "approved": approved_included,
         "token_estimate": BUNDLE_TOKEN_BUDGET - budget_remaining,
         "token_budget": BUNDLE_TOKEN_BUDGET,
     }
+
+
+@router.get("/bundle")
+async def get_bundle(
+    domain: Optional[str] = None,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Token-budgeted bundle of knowledge items for AI agent injection.
+
+    Mandatory items are always included regardless of the token budget.
+    Approved items are first narrowed to whichever ones
+    ``corporate_memory.distribution_mode`` grants this caller
+    (``select_distributable_items``, #1573 — the same predicate the
+    per-domain markdown and manifest md5 use), then confidence×recency-ranked
+    and included until the budget is exhausted. Audience-filtered by the
+    caller's group memberships (admins see everything RBAC-wise; distribution
+    mode narrows on top of that for everyone, admins included).
+
+    The selection itself lives in :func:`build_agent_bundle` — a chat sandbox
+    materializes the same bundle server-side without coming through this route
+    (#2293).
+
+    v49: when ``?domain=<slug>`` is supplied the response shape switches
+    to ``text/markdown`` containing a deterministic per-domain bundle —
+    that's what ``agnes pull`` writes to ``~/.claude/memory/<slug>/bundle.md``.
+    RBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the domain
+    (admins bypass per ``can_access``). The markdown body sorts items
+    alphabetically by title and includes both required and approved
+    items (required first, with a marker) so the bundle md5 in the
+    manifest matches what the CLI re-renders.
+    """
+    # ----- Per-domain markdown variant (v49) -----
+    if domain:
+        return _build_per_domain_markdown(domain, user, conn)
+
+    bundle = build_agent_bundle(user, conn)
+
+    user_id, _email = identity_for_audit(user)
+    log_safe(
+        user_id=user_id,
+        action="memory.bundle_download",
+        resource="memory:bundle",
+        params={"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])},
+    )
+    return bundle

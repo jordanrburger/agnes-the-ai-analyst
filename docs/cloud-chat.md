@@ -359,6 +359,31 @@ PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay
 routes no marketplace path. Shipping the marketplace as files is what makes the
 install offline, and therefore possible.
 
+### Corporate memory in a chat session
+
+A knowledge item that is approved, marked **required** and whose domain is
+granted to one of the caller's groups reaches their session as
+`.claude/rules/km_<id>.md`, with the optional (approved) tier rolled up into
+`km_approved.md` — the directory Claude Code loads at session start. The
+selection is the body of `GET /api/memory/bundle`
+(`app.api.memory.build_agent_bundle`), so a sandbox never receives an item the
+caller's own `agnes pull` would not, and the rendering is the module
+`agnes pull` renders through (`src/memory_rules.py`), so a note reads
+identically on both surfaces.
+
+| Provider | How |
+|---|---|
+| `docker` | written into the user's workspace at every convergence (`app/chat/workdir.py` → `app/chat/memory_rules.py`), so the session's `.claude` link/copy carries it |
+| `kai-agent` | packed into the workspace tarball as `.claude/rules/km_*.md` (`app/api/kai.py`) — this provider mounts no workspace |
+
+The namespace is server-managed on both: each run prunes the `km_*.md` it did
+not write, so a revoked item leaves the sandbox. Co-drive sessions get none
+(they link no personal workspace, and the caller's granted memory has no single
+answer for a session several people drive) and reach the library through the
+intersection-gated `knowledge_search`. Before #2293 neither provider delivered
+these files at all — `agnes pull` was the only writer, and the sandbox is told
+never to run it, so "required" was inert on the surface most users are on.
+
 ## Security model
 
 Single-tenant: all users in one Agnes instance trust each other. FS /

@@ -1178,6 +1178,109 @@ def test_workspace_agent_overlay_defaults_to_nothing(seeded_app, kai_env):
     assert baseline == agented
 
 
+def _seed_required_memory(item_id: str, *, audience=None) -> None:
+    from src.db import get_system_db
+    from src.repositories.knowledge import KnowledgeRepository
+
+    conn = get_system_db()
+    KnowledgeRepository(conn).create(
+        id=item_id,
+        title=f"Rule {item_id}",
+        content=f"Body of {item_id}",
+        category="engineering",
+        status="approved",
+        is_required=True,
+    )
+    if audience is not None:
+        conn.execute("UPDATE knowledge_items SET audience = ? WHERE id = ?", [audience, item_id])
+    conn.close()
+
+
+def test_workspace_carries_the_callers_corporate_memory(seeded_app, kai_env):
+    """#2293: this provider mounts nothing, so the tarball is the only channel
+    a `.claude/rules/km_*.md` can take. Without it an item an admin marked
+    *required* reached a docker sandbox and not this one — and before the same
+    change, neither."""
+    import tarfile as _tarfile
+
+    _seed_required_memory("ki_kai1")
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200
+
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        assert ".claude/rules/km_ki_kai1.md" in tar.getnames()
+        rule = tar.extractfile(".claude/rules/km_ki_kai1.md").read().decode("utf-8")
+    assert "Body of ki_kai1" in rule
+    assert "corporate memory" in rule, "the provenance header rides along, not just the note"
+
+
+def test_workspace_corporate_memory_respects_the_callers_audience(seeded_app, kai_env):
+    """The selection is the bundle endpoint's, so an item addressed to a group
+    the caller is not in cannot arrive by this channel either."""
+    import tarfile as _tarfile
+
+    _seed_required_memory("ki_kai_mine")
+    _seed_required_memory("ki_kai_theirs", audience="group:Finance")
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert ".claude/rules/km_ki_kai_mine.md" in names
+    assert ".claude/rules/km_ki_kai_theirs.md" not in names
+
+
+def test_workspace_corporate_memory_pins_the_rank_clock_to_the_session(seeded_app, kai_env, monkeypatch):
+    """The approved tier is confidence×recency-ranked and the engine re-fetches
+    this archive on every SDK respawn, so the clock is pinned to the session's
+    start — an unpinned rank could reorder the rollup at a UTC date rollover
+    and churn the whole sandbox tree over a tie-break."""
+    import datetime as _dt
+
+    import app.chat.memory_rules as memrules
+
+    seen = {}
+    started = _dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=_dt.timezone.utc)
+
+    def _spy(user_email, **kwargs):
+        seen.update({"user_email": user_email, **kwargs})
+        return {}
+
+    monkeypatch.setattr(memrules, "render_memory_rule_files", _spy)
+
+    class _Session:
+        user_email = "analyst@test.com"
+        is_co_session = False
+        started_at = started
+
+    from app.api.kai import _memory_rule_members
+
+    assert _memory_rule_members(_Session()) == {}
+    assert seen == {"user_email": "analyst@test.com", "conn": None, "now": started}
+
+
+def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_env):
+    """A co-drive session links no personal workspace by design, and "the
+    caller's granted memory" has no single answer for a session several people
+    drive — they reach the library through the intersection-gated
+    `knowledge_search` instead."""
+    from app.api.kai import _memory_rule_members
+
+    _seed_required_memory("ki_kai_co")
+
+    class _Solo:
+        user_email = "analyst@test.com"
+        is_co_session = False
+        started_at = None
+
+    class _Co(_Solo):
+        is_co_session = True
+
+    assert _memory_rule_members(_Solo()), "a solo session is the case that must work"
+    assert _memory_rule_members(_Co()) == {}
+
+
 def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkeypatch):
     """The flattened marketplace overlay must resolve for the session's
     EFFECTIVE identity: a scoped agent takes the intersection-filtered

@@ -1,0 +1,399 @@
+"""#2293 — corporate memory reaches a chat sandbox, not only `agnes pull`.
+
+An admin curates the library, approves an item, marks it *required* and grants
+its domain to a group. On a laptop `agnes pull` writes it into
+`<workspace>/.claude/rules/km_*.md`, which Claude Code loads at session start.
+In the web chat nothing wrote those files and the sandbox is told never to run
+`agnes pull` — so "required" was required for analysts on a laptop and inert
+for everyone on the surface most users are on, while `GET /api/stack` reported
+the domain `materialized: true`.
+
+Three layers are pinned here, because the gap was in the seams between them:
+
+1. the shared renderer (`src/memory_rules.py`) both surfaces write through;
+2. the server-side selection (`app/chat/memory_rules.py`), which must be the
+   same RBAC answer `GET /api/memory/bundle` gives the same caller;
+3. the native delivery seam (`WorkdirManager`), where the files have to land
+   early enough — and on EVERY convergence, not only at workspace init.
+
+The embedded engine's half of layer 3 (the workspace tarball) lives beside its
+own harness in `tests/test_kai_host.py`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from app.chat.memory_rules import materialize_memory_rules, render_memory_rule_files
+from app.chat.persistence import ChatRepository
+from app.chat.workdir import WorkdirManager
+from src.db import _ensure_schema
+from src.memory_rules import (
+    WRITER_PULL,
+    WRITER_SANDBOX,
+    render_rule_files,
+    write_rule_files,
+)
+
+REQUIRED = {"id": "ki_req1", "title": "Revenue rule", "content": "Exclude test accounts."}
+APPROVED = {"id": "ki_ok1", "title": "Naming", "content": "Prefix staging tables with stg_."}
+
+
+# ---------------------------------------------------------------------------
+# 1. the shared renderer — one module, both surfaces
+# ---------------------------------------------------------------------------
+
+
+def test_a_required_item_becomes_its_own_rule_file():
+    files = render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX)
+    assert set(files) == {"km_ki_req1.md"}
+    assert "Exclude test accounts." in files["km_ki_req1.md"]
+
+
+def test_approved_items_roll_up_into_one_file():
+    files = render_rule_files([], [APPROVED], writer=WRITER_SANDBOX)
+    assert set(files) == {"km_approved.md"}
+    assert "Prefix staging tables with stg_." in files["km_approved.md"]
+
+
+def test_an_unsafe_item_id_is_skipped_rather_than_sanitized():
+    """The id is a filename on one surface and a tar arcname on the other;
+    an escaping scheme is a thing to get subtly wrong, so a bad id contributes
+    no file at all."""
+    files = render_rule_files(
+        [{"id": "../../etc/passwd", "title": "T", "content": "C"}, REQUIRED],
+        [],
+        writer=WRITER_SANDBOX,
+    )
+    assert set(files) == {"km_ki_req1.md"}
+
+
+def test_the_two_surfaces_differ_only_in_the_sentence_that_names_the_writer(tmp_path):
+    """The whole point of the shared module: a note must read identically
+    wherever an agent meets it. The one honest difference is who wrote the file
+    and when it is regenerated — on a laptop the reader can re-run the writer,
+    in a sandbox they cannot."""
+    laptop = render_rule_files([REQUIRED], [APPROVED], writer=WRITER_PULL)
+    sandbox = render_rule_files([REQUIRED], [APPROVED], writer=WRITER_SANDBOX)
+
+    assert set(laptop) == set(sandbox)
+    for name, text in laptop.items():
+        assert text.replace(WRITER_PULL, "") == sandbox[name].replace(WRITER_SANDBOX, "")
+
+
+def test_the_sandbox_file_never_tells_the_agent_to_run_agnes_pull():
+    """The sandbox CLAUDE.md says "Do NOT run `agnes pull`" — a provenance
+    line pointing at it would send the agent at a command it must not run."""
+    for text in render_rule_files([REQUIRED], [APPROVED], writer=WRITER_SANDBOX).values():
+        assert "agnes pull" not in text
+
+
+def test_a_required_sandbox_note_states_the_record_as_required_not_approved():
+    """Same claim the laptop file makes, and the same reason it has to hold:
+    the required tier is selected on `is_required` alone, so a required item
+    ships whatever its status."""
+    text = render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX)["km_ki_req1.md"]
+    assert "marked *required*" in text
+    assert "approved" not in text
+
+
+def test_an_empty_bundle_creates_nothing(tmp_path):
+    """Lazy mkdir: no `.claude/rules/` shell for a caller with no memory."""
+    assert write_rule_files(tmp_path / ".claude" / "rules", {}) == 0
+    assert not (tmp_path / ".claude").exists()
+
+
+def test_an_empty_bundle_still_prunes_a_directory_that_exists(tmp_path):
+    """Revoking the last required item is exactly when the stale file has to
+    go. An earlier version returned before the prune on an empty bundle, so a
+    workspace that had once received rules kept them forever."""
+    rules = tmp_path / ".claude" / "rules"
+    write_rule_files(rules, render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX))
+    assert write_rule_files(rules, {}) == 0
+    assert not (rules / "km_ki_req1.md").exists()
+    assert rules.is_dir(), "an existing directory is pruned, not removed"
+
+
+def test_a_revoked_item_leaves_the_directory_on_the_next_write(tmp_path):
+    """The `km_*.md` namespace is server-managed — a run prunes whatever it
+    did not just write, which is what makes a revoked item disappear from a
+    sandbox rather than linger for the life of the workspace."""
+    rules = tmp_path / ".claude" / "rules"
+    write_rule_files(rules, render_rule_files([REQUIRED], [APPROVED], writer=WRITER_SANDBOX))
+    assert (rules / "km_ki_req1.md").exists()
+    assert (rules / "km_approved.md").exists()
+
+    write_rule_files(rules, render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX))
+    assert (rules / "km_ki_req1.md").exists()
+    assert not (rules / "km_approved.md").exists()
+
+
+def test_a_write_leaves_no_temp_file_behind(tmp_path):
+    """Writes are atomic because the sandbox path rewrites this directory
+    while the user's other sessions may be reading it."""
+    rules = tmp_path / ".claude" / "rules"
+    write_rule_files(rules, render_rule_files([REQUIRED], [APPROVED], writer=WRITER_SANDBOX))
+    assert sorted(p.name for p in rules.iterdir()) == ["km_approved.md", "km_ki_req1.md"]
+
+
+def test_a_foreign_file_in_the_directory_survives(tmp_path):
+    """`ka_*.md` (maintained digests) and `access_policies.md` share this
+    directory and have their own writers — pruning is scoped to `km_*.md`."""
+    rules = tmp_path / ".claude" / "rules"
+    rules.mkdir(parents=True)
+    (rules / "ka_sales.md").write_text("digest", encoding="utf-8")
+    write_rule_files(rules, render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX))
+    assert (rules / "ka_sales.md").read_text() == "digest"
+
+
+# ---------------------------------------------------------------------------
+# 2. the server-side selection — same RBAC answer as GET /api/memory/bundle
+# ---------------------------------------------------------------------------
+
+
+def _seed_required(conn, item_id: str, *, audience: str | None = None) -> None:
+    from src.repositories.knowledge import KnowledgeRepository
+
+    KnowledgeRepository(conn).create(
+        id=item_id,
+        title=f"Rule {item_id}",
+        content=f"Body of {item_id}",
+        category="engineering",
+        status="approved",
+        is_required=True,
+    )
+    if audience is not None:
+        conn.execute("UPDATE knowledge_items SET audience = ? WHERE id = ?", [audience, item_id])
+
+
+def test_a_required_item_reaches_the_callers_rule_files(seeded_app):
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_chat1")
+    conn.close()
+
+    files = render_memory_rule_files("analyst@test.com")
+    assert "km_ki_chat1.md" in files
+    assert "Body of ki_chat1" in files["km_ki_chat1.md"]
+
+
+def test_the_sandbox_gets_exactly_what_the_bundle_endpoint_gives_the_same_caller(seeded_app):
+    """Not a re-implementation of the selection: the files are rendered from
+    `build_agent_bundle`, the one `GET /api/memory/bundle` answers with. A
+    second implementation is how the two would start disagreeing about what a
+    caller is entitled to."""
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_chat2")
+    conn.close()
+
+    resp = seeded_app["client"].get(
+        "/api/memory/bundle",
+        headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+    )
+    assert resp.status_code == 200
+    endpoint_ids = {i["id"] for i in resp.json()["mandatory"]}
+
+    files = render_memory_rule_files("analyst@test.com")
+    rendered_ids = {n[len("km_") : -len(".md")] for n in files if n != "km_approved.md"}
+    assert rendered_ids == endpoint_ids
+
+
+def test_an_item_addressed_to_another_group_does_not_reach_the_caller(seeded_app):
+    """RBAC is not re-derived here — it is the bundle's audience filter. The
+    analyst is Everyone-only, so a `group:Finance` item must stay out of their
+    sandbox."""
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_mine")
+    _seed_required(conn, "ki_theirs", audience="group:Finance")
+    conn.close()
+
+    files = render_memory_rule_files("analyst@test.com")
+    assert "km_ki_mine.md" in files
+    assert "km_ki_theirs.md" not in files
+
+
+def test_an_unknown_user_is_unknown_not_empty(seeded_app):
+    """``None`` (unknown), never ``{}`` (genuinely no memory) — the empty dict
+    is what prunes the files on disk."""
+    assert render_memory_rule_files("nobody@test.com") is None
+
+
+def test_a_broken_selection_costs_the_memory_not_the_session(seeded_app, monkeypatch):
+    """Never raises into spawn — the same posture as the agent-memory seam
+    next door."""
+    import app.api.memory as memory_api
+
+    def _boom(*a, **kw):
+        raise RuntimeError("repo down")
+
+    monkeypatch.setattr(memory_api, "build_agent_bundle", _boom)
+    assert render_memory_rule_files("analyst@test.com") is None
+
+
+def test_a_failed_render_does_not_strip_the_rules_already_on_disk(seeded_app, monkeypatch, tmp_path):
+    """A query that times out must not be read as "this user has no corporate
+    memory" — that would prune a working set off disk. The rules stay until a
+    render actually succeeds."""
+    import app.api.memory as memory_api
+
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_keep")
+    conn.close()
+    assert materialize_memory_rules("analyst@test.com", tmp_path) == 1
+
+    monkeypatch.setattr(memory_api, "build_agent_bundle", lambda *a, **kw: 1 / 0)
+    assert materialize_memory_rules("analyst@test.com", tmp_path) == 0
+    assert (tmp_path / ".claude" / "rules" / "km_ki_keep.md").exists()
+
+
+def test_revoking_the_last_item_empties_an_existing_rules_directory(seeded_app, tmp_path):
+    """The other half of the same distinction: an EMPTY bundle is an answer,
+    and it has to take the stale file with it."""
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_gone")
+    conn.close()
+    assert materialize_memory_rules("analyst@test.com", tmp_path) == 1
+
+    conn = get_system_db()
+    conn.execute("DELETE FROM knowledge_items WHERE id = 'ki_gone'")
+    conn.close()
+
+    assert materialize_memory_rules("analyst@test.com", tmp_path) == 0
+    assert not (tmp_path / ".claude" / "rules" / "km_ki_gone.md").exists()
+
+
+def test_materialize_writes_the_files_into_a_workspace(seeded_app, tmp_path):
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    _seed_required(conn, "ki_ws1")
+    conn.close()
+
+    written = materialize_memory_rules("analyst@test.com", tmp_path)
+    assert written == 1
+    assert "Body of ki_ws1" in (tmp_path / ".claude" / "rules" / "km_ki_ws1.md").read_text()
+
+
+# ---------------------------------------------------------------------------
+# 3. the native seam — WorkdirManager converges the workspace
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def workdir(tmp_path):
+    """A WorkdirManager plus a recording corporate-memory hook."""
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    bundled = tmp_path / "bundled"
+    (bundled / ".claude").mkdir(parents=True)
+    (bundled / "CLAUDE.md").write_text("bundled", encoding="utf-8")
+
+    calls: list[tuple[str, Path]] = []
+    state: dict[str, dict[str, str]] = {"files": {"km_ki_a.md": "rule A\n"}}
+
+    def hook(user_email: str, workspace: Path) -> int:
+        calls.append((user_email, workspace))
+        return write_rule_files(workspace / ".claude" / "rules", state["files"])
+
+    def build(**overrides):
+        kwargs = dict(
+            data_dir=tmp_path / "data",
+            repo=ChatRepository(conn),
+            bundled_template_dir=bundled,
+            server_url="https://example",
+            agnes_version="0.1.0",
+            get_marketplace_sha=lambda: "sha-1",
+            get_template_status=lambda: None,
+            materialize_memory_rules=hook,
+        )
+        kwargs.update(overrides)
+        return WorkdirManager(**kwargs)
+
+    yield {"build": build, "calls": calls, "state": state}
+    conn.close()
+
+
+def _rules(mgr: WorkdirManager, email: str) -> Path:
+    return mgr.user_workspace(email) / ".claude" / "rules"
+
+
+def test_a_fresh_workspace_gets_the_rules(workdir):
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("u@x")
+    assert (_rules(mgr, "u@x") / "km_ki_a.md").read_text() == "rule A\n"
+
+
+def test_an_already_current_workspace_gets_them_too(workdir):
+    """The bug class the marketplace reconcile already had: an admin marking
+    an item required changes nothing `needs_reinit` compares, so a convergence
+    that skips run_init must still converge the memory — otherwise the item
+    waits for the next Agnes upgrade."""
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("u@x")
+    assert not mgr.needs_reinit("u@x")
+
+    workdir["state"]["files"] = {"km_ki_b.md": "rule B\n"}
+    mgr.ensure_user_workdir("u@x")
+
+    assert len(workdir["calls"]) == 2
+    assert (_rules(mgr, "u@x") / "km_ki_b.md").exists()
+    assert not (_rules(mgr, "u@x") / "km_ki_a.md").exists(), "a revoked item must leave"
+
+
+def test_no_hook_configured_leaves_the_tree_alone(workdir):
+    """A half-configured manager must not prune rules it cannot re-render."""
+    mgr = workdir["build"](materialize_memory_rules=None)
+    mgr.ensure_user_workdir("u@x")
+    stray = _rules(mgr, "u@x")
+    stray.mkdir(parents=True, exist_ok=True)
+    (stray / "km_old.md").write_text("kept", encoding="utf-8")
+    mgr.ensure_user_workdir("u@x")
+    assert (stray / "km_old.md").read_text() == "kept"
+    assert workdir["calls"] == []
+
+
+def test_a_failing_hook_does_not_deny_the_session(workdir):
+    def boom(user_email, workspace):
+        raise RuntimeError("bundle unavailable")
+
+    mgr = workdir["build"](materialize_memory_rules=boom)
+    assert mgr.ensure_user_workdir("u@x").is_dir()
+
+
+def test_the_rules_reach_a_plain_session_directory(workdir):
+    """A plain session symlinks `.claude` from the workspace, so one write
+    reaches every session of that user."""
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("u@x")
+    sdir = mgr.prepare_session_dir("u@x", "chat-1")
+    assert (sdir / ".claude" / "rules" / "km_ki_a.md").read_text() == "rule A\n"
+
+
+def test_the_rules_reach_a_profiled_session_directory(workdir):
+    """A profiled (agent persona) session COPIES `.claude` instead — the copy
+    happens after the convergence, so the rules are in it."""
+    from app.chat.profiles import ChatProfile
+
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("u@x")
+    profile = ChatProfile(
+        slug="p",
+        claude_md="persona",
+        skill_name="agnes-agent-context",
+        skill_body="skill",
+    )
+    sdir = mgr.prepare_session_dir("u@x", "chat-2", profile=profile)
+    assert not (sdir / ".claude").is_symlink()
+    assert (sdir / ".claude" / "rules" / "km_ki_a.md").read_text() == "rule A\n"

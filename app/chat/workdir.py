@@ -283,6 +283,7 @@ class WorkdirManager:
         fetch_template_zip: Optional[Callable[[], bytes]] = None,
         render_workspace_prompt: Optional[Callable[[str], Optional[str]]] = None,
         export_marketplace: Optional[Callable[[str, Path], "list[str]"]] = None,
+        materialize_memory_rules: Optional[Callable[[str, Path], int]] = None,
         marketplace_sha_debounce_seconds: int = 0,
     ) -> None:
         self._data_dir = data_dir
@@ -311,6 +312,15 @@ class WorkdirManager:
         # is skipped entirely, leaving whatever is on disk alone rather than
         # pruning it on a half-configured manager.
         self._export_marketplace = export_marketplace
+        # Optional ``(user_email, workspace) -> file count`` hook: writes the
+        # caller's granted corporate memory into ``<workspace>/.claude/rules/
+        # km_*.md`` — the channel Claude Code loads as project rules, and the
+        # one ``agnes pull`` writes on a laptop. Injected like the two hooks
+        # above so this module stays free of DB/RBAC coupling. ``None`` means
+        # "no corporate-memory wiring on this instance": nothing is written and
+        # nothing on disk is pruned, rather than a half-configured manager
+        # deleting rules it cannot re-render.
+        self._materialize_memory_rules = materialize_memory_rules
         # Debounce cache for the marketplace-SHA lookup. Operators set
         # ``marketplace_sha_debounce_seconds`` in instance.yaml to bound
         # how often the (potentially-slow) SHA source is consulted; this
@@ -399,6 +409,7 @@ class WorkdirManager:
                 ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
             )
             self._reconcile_marketplace(ws, user_email)
+            self._reconcile_corporate_memory(ws, user_email)
             return ws
 
         self.run_init(user_email, ws)
@@ -406,6 +417,7 @@ class WorkdirManager:
             ws, self._bundled_template_dir, allow_restore=not self._template_override_active()
         )
         self._reconcile_marketplace(ws, user_email)
+        self._reconcile_corporate_memory(ws, user_email)
         return ws
 
     def _reconcile_marketplace(self, ws: Path, user_email: str) -> None:
@@ -428,6 +440,39 @@ class WorkdirManager:
             _reconcile_marketplace_tree(ws, lambda dest: export(user_email, dest))
         except Exception:
             logger.warning("workdir: marketplace reconcile failed for %s", user_email, exc_info=True)
+
+    def _reconcile_corporate_memory(self, ws: Path, user_email: str) -> None:
+        """Converge this workspace's ``.claude/rules/km_*.md`` — best-effort.
+
+        Both convergence branches call it, for the reason the marketplace
+        reconcile gives: an admin approving an item, marking it required or
+        granting its domain changes nothing ``needs_reinit`` compares, and the
+        next session is when the item has to be there.
+
+        Workspace-level rather than per-session, exactly where ``agnes pull``
+        writes on a laptop: the session dir links (or, for a profiled session,
+        copies) ``.claude`` from here, so one write reaches every shape of
+        session — and the ``km_*.md`` namespace stays one server-managed
+        directory with one writer instead of a copy per conversation.
+
+        Co-drive sessions get nothing: ``prepare_ephemeral_session_dir`` links
+        no personal workspace by design, and "the caller's granted memory" has
+        no single answer for a session several people drive. They reach
+        corporate memory through ``knowledge_search``, which is
+        intersection-gated.
+
+        A failure must never deny someone their chat session — they lose their
+        corporate memory for this spawn, not the session.
+        """
+        materialize = self._materialize_memory_rules
+        if materialize is None:
+            return
+        try:
+            written = materialize(user_email, ws)
+            if written:
+                logger.info("workdir: materialized %d corporate-memory rule file(s) for %s", written, user_email)
+        except Exception:
+            logger.warning("workdir: corporate-memory reconcile failed for %s", user_email, exc_info=True)
 
     def run_init(self, user_email: str, workspace: Optional[Path] = None) -> None:
         ws = workspace or self.user_workspace(user_email)
