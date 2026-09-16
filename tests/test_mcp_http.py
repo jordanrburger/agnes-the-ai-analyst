@@ -1319,7 +1319,7 @@ class TestServerInfoTool:
 
         assert "is_admin" not in result
 
-    def test_every_path_it_reads_is_one_the_app_actually_serves(self):
+    def test_every_path_it_reads_is_one_the_app_actually_serves(self, shared_app):
         """The regression this class missed for its whole life.
 
         Both transports read ``/api/me`` for the caller's email — a path the
@@ -1331,9 +1331,7 @@ class TestServerInfoTool:
         import ast
         import re
 
-        from app.main import create_app
-
-        served = {getattr(r, "path", "") for r in create_app().routes} - {""}
+        served = {getattr(r, "path", "") for r in shared_app.routes} - {""}
 
         def _paths_read_by_server_info(module_path: str) -> list[str]:
             """Every ``/api/...`` literal in ``server_info``'s executable body.

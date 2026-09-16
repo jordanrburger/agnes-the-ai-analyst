@@ -87,21 +87,43 @@ class TestSandboxRender:
         """
         assert _render(is_sandbox=True, is_admin=True) == _render(is_sandbox=True, is_admin=False)
 
-    def test_admin_section_points_at_the_tool_that_can_actually_answer(self):
+    def test_admin_section_points_at_a_tool_every_sandbox_actually_has(self):
         """P4/P5 — point at authority the agent can look up, not at a claim.
 
-        The tool named has to be one that answers the question. ``server_info``
-        does not: it returns health and an ``is_admin`` flag, and has never
-        carried group names. ``effective_access`` mirrors
-        ``GET /api/me/effective-access``, whose ``is_admin`` is resolved
-        through the choke point every admin gate is built on.
+        The tool has to answer the question AND exist on the surface doing the
+        asking. ``server_info`` is the only one that does both: it is in the
+        `agnes mcp` stdio server (`cli/mcp/server.py`) that the native Docker
+        chat spawns, and this PR gave it an `is_admin` read.
+        ``effective_access`` carries a richer payload but lives only in the
+        server-side transports (`app/api/mcp/foundation_tools.py`), so naming
+        it here would have advertised a tool the default chat does not have —
+        the same defect as naming one that cannot answer.
         """
         md = _render(is_sandbox=True, is_admin=False)
-        assert "effective_access" in md
+        assert "server_info" in md
+        assert "effective_access" not in md, "not on the stdio surface the native chat uses"
         assert "https://example.com/admin" in md
         assert "not in the Admin group" not in md
         # The old pointer promised group names no surface exposes.
         assert "the groups it belongs to" not in md
+
+    def test_the_gate_wording_covers_approvals_being_switched_off(self):
+        """`chat.approvals_enabled=false` is a supported operator switch, and
+        with it off the gate DENIES immediately (`AGNES_APPROVALS=off`,
+        `app/chat/runner.py`) rather than raising a card. Prose promising a
+        pause is wrong on that deployment, and the prompt carries no switch
+        context — so the wording has to cover both outcomes."""
+        md = " ".join(_render(is_sandbox=True).split())
+        assert "either" in md and "pauses" in md and "refused outright" in md
+        assert "each one pauses for the person" not in md
+
+    def test_the_no_tool_claim_is_about_management_not_inspection(self):
+        """`admin_access_picture` really does answer group and package-grant
+        questions for an admin, so an unconditional "no tool for groups or
+        grants" hid a capability. The claim is now scoped to management."""
+        md = " ".join(_render(is_sandbox=True).split())
+        assert "managing users, group membership or grants" in md
+        assert "admin_access_picture" in md
 
     def test_the_cli_claim_follows_has_cli_rather_than_being_absolute(self):
         """P3 — "there is no `agnes` binary" is true for a CLI-less sandbox
@@ -232,7 +254,9 @@ class TestAdminAuthorityIsResolvedNotGuessed:
 
         md = render_sandbox_workspace_prompt("admin@test.com", server_url="https://example.com")
         assert md is not None
-        assert "effective_access" in md
-        # Normalized: the template hard-wraps this sentence, so the phrase
-        # spans a newline in the rendered output.
-        assert "not available as a tool here" in " ".join(md.split())
+        assert "server_info" in md
+        # Normalized: the template hard-wraps these sentences, so the phrases
+        # span a newline in the rendered output.
+        flat = " ".join(md.split())
+        assert "not available as a tool here" in flat
+        assert "absent, not `false`" in flat

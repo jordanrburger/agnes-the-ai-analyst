@@ -12,7 +12,22 @@
   advertised `user_email` was never populated — in both the streamable tool and
   the `agnes mcp` stdio twin. Both now report `is_admin` from
   `GET /api/me/effective-access` (absent, never `false`, when that read fails)
-  and no longer advertise an email they cannot obtain.
+  and no longer advertise an email they cannot obtain. `server_info` is also
+  what the prompt now names, because it is the only authority-capable tool
+  present on EVERY sandbox surface: the native Docker chat spawns the `agnes
+  mcp` stdio server, which has no `effective_access`, and the embedded engine
+  gets foundation tools only when `kai.broker_mcp_enabled` is on (off by
+  default).
+- **The prompt no longer promises an approval card on a deployment that has
+  switched them off.** `chat.approvals_enabled=false` makes the gate deny a
+  mutating admin call outright rather than raise a card, and the rendered
+  prompt carries no switch context — so it now says the action is gated and
+  names both outcomes instead of asserting a pause.
+- **The prompt no longer hides `admin_access_picture`.** "No tool here for
+  users, groups or access grants" was too broad: that tool answers which
+  groups are granted which data package, and what each group can see, for an
+  admin identity. The claim is now scoped to *managing* users, membership and
+  grants, with inspection pointed at the tool that does it.
 - **The sandbox prompt claimed there is no `agnes` binary.** True only for a
   CLI-less sandbox image; the default one stages the CLI wheel per spawn, so the
   claim contradicted the same document's own `agnes catalog` / `agnes query`
