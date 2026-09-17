@@ -42,6 +42,18 @@ def test_missing_package_grants_empty_when_nothing_missing():
     assert result == {}
 
 
+def test_missing_package_grants_everyone_sentinel_satisfies_every_group():
+    """A package granted to Everyone is represented by the EVERYONE_TARGET_ID
+    sentinel, not by every concrete group id (Devin Review on #2599) — a
+    named group being absent from that sentinel-only audience must not read
+    as a missing grant."""
+    from src.grant_scopes import EVERYONE_TARGET_ID
+
+    with patch("src.grant_scopes.group_ids_for_resource", return_value=[EVERYONE_TARGET_ID]):
+        result = missing_package_grants(["pkg_sales"], ["analysts", "engineering"])
+    assert result == {}
+
+
 def test_missing_package_grants_short_circuits_on_empty_inputs():
     with patch("src.grant_scopes.group_ids_for_resource") as mock_fn:
         assert missing_package_grants([], ["grp_1"]) == {}

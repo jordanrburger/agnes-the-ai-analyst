@@ -94,11 +94,15 @@ def missing_package_grants(package_ids: list[str], group_ids: list[str]) -> dict
     """
     if not package_ids or not group_ids:
         return {}
-    from src.grant_scopes import group_ids_for_resource
+    from src.grant_scopes import EVERYONE_TARGET_ID, group_ids_for_resource
 
     missing: dict[str, list[str]] = {}
     for package_id in package_ids:
         granted = group_ids_for_resource("data_package", package_id)
+        # An Everyone-scoped grant is the sentinel, not every concrete group
+        # id — it satisfies every requested audience, named group or not.
+        if EVERYONE_TARGET_ID in granted:
+            continue
         lacking = [g for g in group_ids if g not in granted]
         if lacking:
             missing[package_id] = lacking
