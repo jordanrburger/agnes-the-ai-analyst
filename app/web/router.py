@@ -594,8 +594,10 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
     # Same reasoning as memory_domain: /apps 302s into the Library under
-    # rail; apps live in the Files band, so back opens that section.
-    "data_app": ("/library?section=files", "Library"),
+    # rail. Apps USED to live in the Files band and this pointed there; they
+    # have had their own band since, so back now opens the band the reader
+    # actually came from.
+    "data_app": ("/library?section=data_app", "All apps"),
     "plugin": ("/library?section=plugin", "All plugins"),
     "skill": ("/library?section=skill", "All skills"),
     # "All agents" pointed at the templates band — the one link most likely
@@ -2451,6 +2453,45 @@ def _library_row_base(
         "owner_key": owner_key or "",
         "search": " ".join(s for s in (title, description, type_label, owner_label, extra_search) if s).lower(),
     }
+
+
+def _library_entry_tab(
+    *,
+    requested_tab: str | None,
+    requested_section: str | None,
+    scope: str,
+    section_tab: dict[str, str],
+    available_by_tab: dict[str, int],
+    default: str,
+) -> str:
+    """Which Library tab opens, in precedence order.
+
+    1. ``?tab=`` — the caller said so explicitly, and nothing outranks that.
+    2. ``?section=`` — a detail page's back link (``router._detail_back``)
+       must land on the tab that HOLDS that section, or "back" goes to a page
+       where the reader's row is filtered out.
+    3. ``?scope=available`` — the Marketplace entry. Its filter is "not added
+       yet", so a tab holding nothing addable cannot answer it. When the
+       default tab has no addable rows and the other one does, open there.
+    4. Otherwise the default.
+
+    Rule 3 exists because the product's front door opened on Knowledge while
+    every addable plugin sat in Capabilities, so a fully-stocked instance
+    greeted the reader with "Nothing matches these filters". It is deliberately
+    the narrowest possible rescue: it fires only for the acquisition entry,
+    only when the tab it would have picked is empty *of addable rows*, and
+    only when the other tab is not — so it can never override a real choice or
+    move a reader whose tab has something to show.
+    """
+    if requested_tab in available_by_tab:
+        return requested_tab  # type: ignore[return-value]
+    if requested_section in section_tab:
+        return section_tab[requested_section]  # type: ignore[index]
+    if scope == "available" and not available_by_tab.get(default, 0):
+        for key, n in available_by_tab.items():
+            if key != default and n:
+                return key
+    return default
 
 
 def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
@@ -4410,12 +4451,30 @@ async def library_page(
     # so what reaches the page's JS is never caller text.
     _requested_tab = request.query_params.get("tab")
     _requested_section = request.query_params.get("section")
-    if _requested_tab in _tab_counts:
-        library_active_tab = _requested_tab
-    elif _requested_section in _SECTION_TAB:
-        library_active_tab = _SECTION_TAB[_requested_section]
-    else:
-        library_active_tab = _TAB_KNOWLEDGE
+    #: The entry filter, validated against the two legal values so what
+    #: reaches the page's JS is one of ours and never caller text. Read here
+    #: rather than only in the context call below, because the tab choice
+    #: needs it too (see :func:`_library_entry_tab`).
+    _library_scope = request.query_params.get("scope") or ""
+    if _library_scope not in ("mine", "available"):
+        _library_scope = ""
+    #: Addable rows per tab — what the Marketplace entry's "not added yet"
+    #: filter can actually act on, which is NOT the same as the tab's
+    #: inventory: a tab can hold fifty rows and none of them addable.
+    _avail_by_tab: dict[str, int] = dict.fromkeys(_tab_counts, 0)
+    for _row in items:
+        if _row.get("stack_state") == "available":
+            _t = _SECTION_TAB.get(_row.get("type_key") or "")
+            if _t in _avail_by_tab:
+                _avail_by_tab[_t] += 1
+    library_active_tab = _library_entry_tab(
+        requested_tab=_requested_tab,
+        requested_section=_requested_section,
+        scope=_library_scope,
+        section_tab=_SECTION_TAB,
+        available_by_tab=_avail_by_tab,
+        default=_TAB_KNOWLEDGE,
+    )
 
     # WHICH emptiness, when there is nothing to list. The grant-backed kinds
     # this branch is about (data packages, memory, recipes, plugins) stay
@@ -4537,9 +4596,14 @@ async def library_page(
         # Validated against the two legal values, so what reaches the page's
         # JS is one of ours and never caller text; anything else falls back
         # to `all`, which is what the Library opens on.
-        library_scope=(
-            request.query_params.get("scope") if request.query_params.get("scope") in ("mine", "available") else ""
-        ),
+        library_scope=_library_scope,
+        #: What the named entry the reader came through is CALLED, so the page
+        #: can confirm the arrival. Resolved here from `_SECTION_LABELS` — the
+        #: same map the bands themselves are labelled from — rather than a
+        #: second copy in the template, so the eyebrow and the band it points
+        #: at can never disagree about a section's name. Empty for an
+        #: unrecognised value, so caller text never reaches the page.
+        library_section_label=_SECTION_LABELS.get(_requested_section or "", ""),
         # Default OFF (upgrade parity): an unverified Store item is marked by
         # the absence of a marker unless the instance opts into the positive
         # trust vocabulary. Must stay in step with the FEATURE_FLAGS registry
@@ -7529,7 +7593,11 @@ async def data_apps_list_page(
             for r in data_apps_repo().list(include_drafts=False, limit=100000)
         )
         if _visible_any:
-            return RedirectResponse(url="/library?section=files", status_code=302)
+            # ``data_app`` is its own band (see `_SECTION_LABELS`); apps only
+            # lived in Files before that split. Pointing here at Files sent an
+            # Apps caller to a section that is not theirs — invisible while
+            # the page named nothing, and wrong the moment it names the entry.
+            return RedirectResponse(url="/library?section=data_app", status_code=302)
 
     cfg = get_data_apps_config()
     apps: list[dict] = []
