@@ -130,6 +130,26 @@ match (`ALTER SYSTEM SET max_connections = ...; SELECT pg_reload_conf();` —
 reload) — the module's constant is a safe default for the common case, not a
 hard ceiling.
 
+### Pinning the proxy and Postgres images
+
+The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
+app-state `postgres`, plus `kai-agent-pg` and `dispatcher-pg` where enabled)
+runs `postgres:16-alpine`. To run exact references instead, typically a
+digest in a registry you control, set the module variables `caddy_image` and
+`postgres_image`:
+
+```hcl
+caddy_image    = "<registry>/caddy@sha256:<digest>"
+postgres_image = "<registry>/postgres:16-alpine@sha256:<digest>"
+```
+
+Each lands in `/opt/agnes/.env` as `AGNES_CADDY_IMAGE` / `AGNES_POSTGRES_IMAGE`
+only when set; unset, compose keeps the literal defaults. A reference must
+carry a `:tag`, an `@sha256:` digest or both, and is refused at plan time
+otherwise. Keep Postgres on the major version its data directory was
+initialised with. An existing VM picks the value up on its next recreate. On a
+Compose self-host, set the same two keys in `.env`.
+
 ### Host monitoring with Datadog
 
 Off by default. `enable_datadog = true` makes the module install a pinned

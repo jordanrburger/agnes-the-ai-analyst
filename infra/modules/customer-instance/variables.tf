@@ -827,6 +827,63 @@ variable "image_repo" {
   default     = "ghcr.io/keboola/agnes-the-ai-analyst"
 }
 
+# The value is written unquoted into /opt/agnes/.env, which bash sources and
+# docker compose interpolates, so the validation admits nothing beyond a plain
+# lowercase reference. Terraform 1.7 validations cannot share a local: keep the
+# two copies of the pattern identical (tests/test_third_party_image_pins.py).
+variable "caddy_image" {
+  description = <<-EOT
+    Exact image reference for the Caddy reverse proxy (the `caddy` compose
+    service), e.g. "<registry>/caddy@sha256:<digest>". Empty (the default)
+    keeps the compose files' own `caddy:2-alpine`.
+
+    When set, written into /opt/agnes/.env as AGNES_CADDY_IMAGE, which docker
+    compose interpolates at boot and on every agnes-auto-upgrade tick. Like
+    every startup-script input it reaches an existing VM on its next recreate.
+    Must carry a `:tag`, an `@sha256:` digest, or both.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.caddy_image == "" || can(regex("^[a-z0-9][a-z0-9._-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.caddy_image))
+    error_message = "caddy_image must be empty or a lowercase image reference with a :tag and/or an @sha256:<64 hex> digest (e.g. registry.example/caddy@sha256:<digest>), with no whitespace or other characters."
+  }
+}
+
+variable "postgres_image" {
+  description = <<-EOT
+    Exact image reference for every Postgres side-car the module runs — the
+    app-state `postgres` service and, where enabled, `kai-agent-pg` and
+    `dispatcher-pg` — e.g. "<registry>/postgres@sha256:<digest>". Empty (the
+    default) keeps `postgres:16-alpine`. Pin the same major version the data
+    directory was initialised with: Postgres does not start on a data
+    directory from another major version.
+
+    When set, written into /opt/agnes/.env as AGNES_POSTGRES_IMAGE, which
+    docker compose interpolates at boot and on every agnes-auto-upgrade tick.
+    Like every startup-script input it reaches an existing VM on its next
+    recreate. Must carry a `:tag`, an `@sha256:` digest, or both. Keep the
+    repository's last path segment `postgres`: the opt-in Datadog check
+    recognises the side-cars by that image name.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("^[a-z0-9][a-z0-9._-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.postgres_image))
+    error_message = "postgres_image must be empty or a lowercase image reference with a :tag and/or an @sha256:<64 hex> digest (e.g. registry.example/postgres@sha256:<digest>), with no whitespace or other characters."
+  }
+}
+
 variable "compose_ref" {
   # RETIRED. This never pinned anything: it was threaded to the startup script
   # as COMPOSE_REF and then never read. Compose files are extracted from the
