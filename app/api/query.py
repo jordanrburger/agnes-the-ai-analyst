@@ -63,9 +63,9 @@ from src.remote_engines import (
     name_reference_re,
     qualified_path_re,
     rewrite_bare_names,
-    strip_one_trailing_semicolon,
 )
 from src.remote_query import _strip_leading_sql_comments
+from src.sql_masking import strip_trailing_statement_separator
 from src.repositories import (
     audit_repo,
     table_registry_repo,
@@ -1743,6 +1743,24 @@ def _has_sql_string_table_function(sql: str) -> bool:
     return False
 
 
+def _strip_trailing_semicolon_outside_comments(sql: str) -> str:
+    """Blank exactly one trailing `;` from *sql* — the normalized form every
+    caller downstream of ``_assert_select_only`` must agree on, so a
+    statement the guard accepted embeds identically wherever it is later
+    re-used (e.g. the BQ dry-run rewrite / jobs-API wrap in
+    ``execute_query`` below).
+
+    Stripped against a comments-masked copy, never the raw text: the LAST
+    `;` in ``"select 1; -- generated;"`` lives INSIDE the trailing comment,
+    and blindly removing that one would leave the real terminator in place —
+    refusing a routine trailing-comment statement as multi-statement. Case
+    is irrelevant to comment/literal detection, so this is safe to call on
+    either the lower-cased guard input or the original-case ``request.sql``
+    and get the same offset back.
+    """
+    return strip_trailing_statement_separator(sql, _mask_sql_for_guard(sql, mask_comments=True))
+
+
 def _assert_select_only(sql_lower: str) -> None:
     """Raise HTTPException(400) unless ``sql_lower`` is a single SELECT/WITH
     query free of the blocked keywords/functions. ``sql_lower`` MUST already
@@ -1751,7 +1769,7 @@ def _assert_select_only(sql_lower: str) -> None:
     # (LLM-generated queries, most CLI/DB clients) rather than a second
     # statement. A ";" that remains after stripping it is a genuine
     # multi-statement attempt and still blocked below.
-    body = strip_one_trailing_semicolon(sql_lower)
+    body = _strip_trailing_semicolon_outside_comments(sql_lower)
     # The blocklist below scans for plain substrings, so it must run over a
     # copy with string/dollar-quoted literals blanked first — otherwise a
     # literal that merely CONTAINS an ordinary word like "load " or "delete "
@@ -1893,7 +1911,7 @@ def execute_query(
     # Accepted/rejected outcomes do not change: the guard above has already
     # ruled on the statement, and `sql_lower` is recomputed from the
     # normalized text so every check below reads the same string that runs.
-    request.sql = strip_one_trailing_semicolon(request.sql)
+    request.sql = _strip_trailing_semicolon_outside_comments(request.sql)
     sql_lower = request.sql.strip().lower()
 
     # ----- Internal-source short-circuit ----------------------------------

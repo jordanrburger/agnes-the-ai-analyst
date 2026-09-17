@@ -13,3 +13,16 @@
   header comment no longer fails the guard, and a leading `#` comment no longer
   defeats the SELECT/WITH check. DuckDB-path queries are unaffected — DuckDB
   does not treat `#` as a comment.
+- **Security fix:** the BigQuery remote-query guard's `;` scan now lexes SQL
+  with BigQuery's own comment/string rules instead of DuckDB's. DuckDB nests
+  block comments, has no backslash-escaped string quotes, and ends a line
+  comment only at `\n` — none of which is true for BigQuery, so a statement
+  shaped to exploit one of those differences (a non-nesting block comment, a
+  `\'`-escaped quote ahead of a `#`, or a bare `\r` ending a comment) could
+  carry a live second statement past the guard undetected. BigQuery SQL is now
+  lexed with the engine-accurate scanner already used elsewhere for remote
+  rewrites.
+- A trailing `;` immediately followed by a comment that itself contains a `;`
+  (e.g. `SELECT 1; -- generated;`) is now accepted instead of refused: the
+  guard previously stripped the LAST `;` in the raw text, which picked the one
+  inside the comment and left the real terminator in place.
