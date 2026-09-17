@@ -461,3 +461,35 @@ def test_the_conflict_hint_still_names_resolve_for_an_open_report(state_backend,
 
     assert r.status_code == 409
     assert "agnes admin issue resolve" in r.json()["detail"]["hint"]
+
+
+def test_the_conflict_hint_is_read_fresh_not_from_the_pre_clear_row(state_backend, seeded_app_both, monkeypatch):
+    """The handler reads the report, then clears. A report with no key is one
+    a concurrent local Resolve can close in that window, and a hint formatted
+    from the pre-clear row then sends the admin to a Resolve that answers
+    `409 already_resolved`.
+
+    The race cannot be staged against a live database, so the interleaving is
+    staged instead: `clear_external_link` resolves the report as a side effect
+    before raising, which is precisely the state the handler would find. This
+    proves the handler re-reads — it is not a claim about database
+    concurrency, and the docstring says so rather than implying otherwise.
+    """
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+    from src.repositories.issue_reports_pg import IssueNotExternallyManaged, IssueReportsPgRepository
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+
+    def _resolve_then_refuse(self, issue_id: str):
+        issue_reports_repo().resolve(issue_id, resolved_by="other@example.com", resolution_note="beat you to it")
+        raise IssueNotExternallyManaged(issue_id)
+
+    monkeypatch.setattr(IssueReportsPgRepository, "clear_external_link", _resolve_then_refuse)
+
+    r = _unlink(c, row["id"], seeded_app_both["admin_token"])
+
+    assert r.status_code == 409
+    assert r.json()["detail"]["error"] == "not_externally_managed"
+    assert "agnes admin issue resolve" not in (r.json()["detail"].get("hint") or "")
