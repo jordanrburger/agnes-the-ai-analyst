@@ -629,7 +629,12 @@ async def session_cost(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
-    rows = repo.cost_breakdown(session_id=chat_id, since=since, limit=50)
+    # Uncapped, deliberately: this is ONE conversation's total, and the cap
+    # is applied after `GROUP BY (session, model)`, so a session that has run
+    # on more models than the cap would report a total missing its oldest ones
+    # with nothing saying so (Devin review). `session_id` is what bounds the
+    # result — a conversation's models, not its messages.
+    rows = repo.cost_breakdown(session_id=chat_id, since=since, limit=None)
     return build_chat_cost_payload(rows, window=window, since=since)
 
 

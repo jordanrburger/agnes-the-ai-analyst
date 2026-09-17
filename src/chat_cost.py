@@ -46,6 +46,15 @@ def price_session_row(r: dict) -> dict[str, Any]:
     per-token arithmetic) and the two honesty markers — ``cache_accounting``
     and ``timing_accounting`` — that say when a zero is a real measurement
     versus a column that simply predates recording it.
+
+    ``cost_usd`` comes back at FULL precision. Rounding is the wire's
+    business and :func:`build_payload` does it, last, because rounding is
+    not additive: summing six-decimal rows loses every sub-microdollar row
+    entirely, so two rows of $0.0000004 would total $0.000000 where the
+    unrounded sum rounds to $0.000001. The admin readout this logic was
+    extracted from summed the raw value and rounded once, and the
+    extraction has to keep that or it changes an existing endpoint's total
+    (Devin review on PR #2562).
     """
     row_cost = cost_usd(
         model=r.get("model"),
@@ -90,7 +99,7 @@ def price_session_row(r: dict) -> dict[str, Any]:
         "output_tokens": int(r.get("tokens_out") or 0),
         "cache_read_tokens": int(r.get("cache_read_tokens") or 0),
         "cache_creation_tokens": int(r.get("cache_creation_tokens") or 0),
-        "cost_usd": round(row_cost, 6),
+        "cost_usd": row_cost,
         "timing_recorded_messages": timing_recorded,
         "timing_accounting": timing_accounting,
         "llm_calls": llm_calls,
@@ -121,7 +130,11 @@ def _empty_totals() -> dict[str, Any]:
 def build_totals(sessions: list[dict[str, Any]]) -> dict[str, Any]:
     """Aggregate totals over already-priced ``sessions`` rows (from
     :func:`price_session_row`) — one sum, plus the derived shares/averages
-    that only make sense on the whole window."""
+    that only make sense on the whole window.
+
+    Call this BEFORE anything rounds the rows: it sums their ``cost_usd``,
+    and :func:`price_session_row` leaves that at full precision precisely
+    so this sum is of the real numbers (see its docstring)."""
     totals = _empty_totals()
     for row in sessions:
         totals["timing_recorded_messages"] += row["timing_recorded_messages"]
@@ -172,6 +185,11 @@ def build_payload(rows: list[dict], *, window: str, since: Optional[datetime]) -
     sessions = [price_session_row(r) for r in rows]
     totals = build_totals(sessions)
     notes = build_notes(totals, had_rows=bool(rows))
+    # Round for the wire only now — after the totals summed the raw values.
+    # The other way round, the total is the sum of displayed numbers, which
+    # is a different (and smaller) number than the cost.
+    for row in sessions:
+        row["cost_usd"] = round(row["cost_usd"], 6)
     return {
         "window": window,
         "since": since,

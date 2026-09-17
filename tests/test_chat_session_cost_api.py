@@ -22,6 +22,7 @@ system.db.
 
 from __future__ import annotations
 
+import pytest
 from fastapi import Depends
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
@@ -177,7 +178,11 @@ def test_cost_returns_the_shared_builders_payload(monkeypatch):
     # Scoped to THIS session — never the caller's user_email filter, which
     # would be a second, looser authorization path than the explicit
     # ownership check the route already did.
-    assert calls == [{"session_id": chat_id, "since": None, "user_email": None, "limit": 50}]
+    # Scoped to this session, and UNCAPPED. The cap is applied after
+    # `GROUP BY (session, model)`, so a session that ran on more models than
+    # the cap would report a lifetime total missing its oldest ones, with
+    # nothing in the payload saying it had been truncated (Devin review).
+    assert calls == [{"session_id": chat_id, "since": None, "user_email": None, "limit": None}]
 
     assert body["sessions"][0]["session_id"] == chat_id
     assert body["sessions"][0]["cost_usd"] == 3.0  # 1M input tokens @ $3/Mtok
@@ -230,3 +235,25 @@ def test_cost_no_rows_reports_the_no_activity_note(monkeypatch):
     body = r.json()
     assert body["sessions"] == []
     assert any("No assistant messages" in note for note in body["notes"])
+
+
+def test_uncapped_cost_breakdown_refuses_to_run_without_a_session_filter():
+    """``limit=None`` is "this query is bounded by something else".
+
+    It is bounded by ``session_id`` — one conversation's models. Without that
+    filter the same call is an uncapped group-by over every session the
+    instance has ever held, which is a table scan wearing a readout's name,
+    so the repository refuses it rather than trusting the caller to pass a
+    cap (Devin review on PR #2562). Raised before the engine is touched, so
+    no connection is needed to prove it.
+    """
+    from src.repositories.chat_messages_pg import ChatMessagePgRepository
+
+    repo = ChatMessagePgRepository(engine=None)  # never reached
+    with pytest.raises(ValueError, match="session_id"):
+        repo.cost_breakdown(limit=None)
+
+    # …and the paired, legal call gets past the guard (it fails later, on the
+    # None engine, which is what proves the guard let it through).
+    with pytest.raises(AttributeError):
+        repo.cost_breakdown(session_id="s1", limit=None)

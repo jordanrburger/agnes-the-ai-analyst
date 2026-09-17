@@ -296,7 +296,7 @@ class ChatMessagePgRepository:
         since: Optional[datetime] = None,
         user_email: Optional[str] = None,
         session_id: Optional[str] = None,
-        limit: int = 50,
+        limit: Optional[int] = 50,
     ) -> list[dict]:
         """Per-(session, model) token sums, newest session activity first —
         the measured input for "what did this workflow actually cost".
@@ -315,6 +315,16 @@ class ChatMessagePgRepository:
         already checked the caller owns that session before calling here, so
         this filter alone is not an authorization boundary.
 
+        ``limit`` caps the (session, model) GROUPS, applied after the
+        ``GROUP BY``, and ``None`` removes the cap. A cap is right for the
+        admin readout, which shows the newest N sessions of a window and says
+        so; it is wrong for a caller reporting ONE conversation's lifetime
+        total, where dropping the oldest groups understates the total with
+        nothing marking the truncation (Devin review on PR #2562). ``None``
+        is legal only together with ``session_id``, which bounds the result
+        to one conversation's models — uncapped across every session is a
+        table scan, not a readout.
+
         USD is deliberately NOT computed here: pricing belongs to
         ``src/llm_pricing.py``, which the caller applies per row using that
         row's own ``model``.
@@ -327,8 +337,10 @@ class ChatMessagePgRepository:
         completions never transited the broker, has no timing, and that is
         "unknown", not "instant".
         """
+        if limit is None and session_id is None:
+            raise ValueError("cost_breakdown(limit=None) requires session_id — see the note on `limit` above")
         clauses = ["m.role = 'assistant'"]
-        params: dict = {"limit": limit}
+        params: dict = {} if limit is None else {"limit": limit}
         if since is not None:
             clauses.append("m.created_at >= :since")
             params["since"] = since
@@ -359,7 +371,7 @@ class ChatMessagePgRepository:
                         "JOIN chat_sessions s ON m.session_id = s.id "
                         f"WHERE {where} "
                         "GROUP BY m.session_id, s.user_email, m.model "
-                        "ORDER BY last_message_at DESC LIMIT :limit"
+                        "ORDER BY last_message_at DESC" + ("" if limit is None else " LIMIT :limit")
                     ),
                     params,
                 )
