@@ -9,16 +9,16 @@ import subprocess
 import threading
 import time
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Optional, List
+from typing import Any
 
+import duckdb
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-import duckdb
 
 from app.auth.access import require_admin
-from app.auth.dependencies import get_current_user, _get_db
+from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import distribution_signed_urls_mode
 from app.job_correlation import stamp_request_id
 from app.utils import get_data_dir as _get_data_dir
@@ -26,9 +26,6 @@ from src.audit_helpers import client_kind_from_user, log_safe
 from src.distribution import cached_mirror_index
 from src.object_store import ObjectStore, object_store
 from src.rbac import get_accessible_tables
-from src.scheduler import filter_due_tables, is_table_due
-from src.sync_state_key import resolve_sync_state_key_for_row
-
 from src.repositories import (
     audit_repo,
     connection_secrets_repo,
@@ -44,6 +41,8 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
+from src.scheduler import filter_due_tables, is_table_due
+from src.sync_state_key import resolve_sync_state_key_for_row
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -94,7 +93,7 @@ def _file_hash(path: Path) -> str:
     return h.hexdigest()
 
 
-def _parse_extractor_stats(stdout: Optional[str]) -> Optional[dict]:
+def _parse_extractor_stats(stdout: str | None) -> dict | None:
     """Parse the Keboola extractor subprocess's stats dict back out of its
     stdout (#754).
 
@@ -135,8 +134,8 @@ def _materialize_table(
     sql: str,
     bq,
     output_dir: str,
-    max_bytes: Optional[int],
-    fetch_timeout_s: Optional[float] = None,
+    max_bytes: int | None,
+    fetch_timeout_s: float | None = None,
 ) -> dict:
     """Thin wrapper around `connectors.bigquery.extractor.materialize_query`
     so the trigger pass can be unit-tested by patching this seam without
@@ -160,8 +159,8 @@ def _materialize_databricks_table(
     client,
     catalog: str,
     output_dir: str,
-    max_bytes: Optional[int],
-    statement_timeout_s: Optional[float] = None,
+    max_bytes: int | None,
+    statement_timeout_s: float | None = None,
 ) -> dict:
     """Thin wrapper around `connectors.databricks.extractor.materialize_query`
     so the trigger pass can be unit-tested by patching this seam without a
@@ -208,7 +207,7 @@ class _KeboolaCredentialError(Exception):
     the WRONG project's data instead of failing loudly (#B2)."""
 
 
-def _resolve_keboola_credentials(conn_id: Optional[str]) -> tuple:
+def _resolve_keboola_credentials(conn_id: str | None) -> tuple:
     """Resolve ``(stack_url, token)`` for a Keboola sync pass.
 
     ``conn_id=None`` resolves the instance-level/global credential —
@@ -260,8 +259,8 @@ def _resolve_keboola_credentials(conn_id: Optional[str]) -> tuple:
 def _run_materialized_pass(
     conn: duckdb.DuckDBPyConnection,
     bq,
-    tables: Optional[List[str]] = None,
-    source_type: Optional[str] = None,
+    tables: list[str] | None = None,
+    source_type: str | None = None,
 ) -> dict:
     """Walk `table_registry` for `query_mode='materialized'` rows and run any
     that are due, dispatching by ``source_type`` to the correct connector's
@@ -430,12 +429,12 @@ def _run_materialized_pass(
     # constructs it; a misconfigured instance yields per-row errors instead
     # of failing the whole pass (mirrors the Keboola client cache below).
     databricks_client = None
-    databricks_client_error: Optional[str] = None
+    databricks_client_error: str | None = None
     databricks_catalog = ""
 
     # Lazily-resolved Snowflake settings — first snowflake row resolves once.
-    sf_settings: Optional[dict] = None
-    sf_settings_error: Optional[str] = None
+    sf_settings: dict | None = None
+    sf_settings_error: str | None = None
 
     registry = table_registry_repo()
     state = sync_state_repo()
@@ -452,7 +451,7 @@ def _run_materialized_pass(
     # who passes either form (the registry id slug, or the human-friendly
     # name) gets the same result. `None` means "no filter — process all
     # due materialized rows".
-    target_set: Optional[set] = set(tables) if tables is not None else None
+    target_set: set | None = set(tables) if tables is not None else None
 
     for row in registry.list_all():
         if row.get("query_mode") != "materialized":
@@ -817,9 +816,9 @@ def _record_extractor_crash(*, table_configs: list, returncode: int, stderr: str
 
 
 def _invoke_keboola_extractor_subprocess(
-    table_configs: List[dict],
+    table_configs: list[dict],
     env: dict,
-    collected_errors: List[dict],
+    collected_errors: list[dict],
     synced_table_names: set,
     merge: bool = False,
 ) -> None:
@@ -1189,10 +1188,10 @@ def _pass_covers_surface(table_configs: list, surface_rows: list) -> bool:
 
 
 def _run_sync(
-    tables: Optional[List[str]] = None,
-    source_type_filter: Optional[str] = None,
-    result_sink: Optional[dict] = None,
-) -> Optional[bool]:
+    tables: list[str] | None = None,
+    source_type_filter: str | None = None,
+    result_sink: dict | None = None,
+) -> bool | None:
     """Run extractor as subprocess + orchestrator rebuild.
 
     Reads table configs from DuckDB (in main process which has the shared
@@ -1267,7 +1266,7 @@ def _run_sync(
     # Accumulates per-table failures across the sync (materialized pass +
     # extractor) so both the per-table operator alert below and the fatal-path
     # alert in the outer `except` can report the same context.
-    collected_errors: List[dict] = []
+    collected_errors: list[dict] = []
 
     # Names of tables THIS run actually attempted-and-succeeded syncing
     # (extractor-driven local tables minus any per-table failure, plus
@@ -1282,7 +1281,7 @@ def _run_sync(
     # `_run_materialized_pass`'s summary (#1620) — surfaced via
     # `result_sink` below. Stays None if the pass never ran or blew up
     # before returning (see the `except Exception` around the call).
-    mat_summary_result: Optional[dict] = None
+    mat_summary_result: dict | None = None
 
     try:
         from app.instance_config import get_data_source_type
@@ -1364,7 +1363,7 @@ def _run_sync(
             # sync_schedule.
             if not os.environ.get("KEBOOLA_STORAGE_TOKEN"):
                 try:
-                    from app.datasource_secrets import datasource_secret as _ds  # noqa: PLC0415
+                    from app.datasource_secrets import datasource_secret as _ds
 
                     _kbc_token_available = bool(_ds("KEBOOLA_STORAGE_TOKEN"))
                 except Exception:
@@ -1693,7 +1692,7 @@ def _run_sync(
         # system.duckdb lock semantics stay single-writer: the worker
         # returns the profile dict, the parent persists it.
         try:
-            from src._subprocess_runner import run_subprocess_job, SubprocessJobError
+            from src._subprocess_runner import SubprocessJobError, run_subprocess_job
 
             data_dir = Path(os.environ.get("DATA_DIR", "./data"))
             extracts_dir = data_dir / "extracts"
@@ -1847,7 +1846,7 @@ def _run_sync(
 _SIGNED_URL_TTL_S = 900
 
 
-def _resolve_signed_url_context() -> tuple[Optional[ObjectStore], dict]:
+def _resolve_signed_url_context() -> tuple[ObjectStore | None, dict]:
     """Resolve the object store + its (TTL-cached) mirror index ONCE per
     manifest build — never per-table.
 
@@ -1877,7 +1876,7 @@ def _apply_signed_url(
     *,
     query_mode: str,
     server_only: bool,
-    store: Optional[ObjectStore],
+    store: ObjectStore | None,
     mirror_index: dict,
 ) -> None:
     """Mutate *entry* in place, adding ``signed_url`` / ``signed_url_expires_at``
@@ -1922,7 +1921,7 @@ def _apply_signed_url(
     if not md5 or mirror_index.get(table_id) != md5:
         return
     entry["signed_url"] = store.presign_get(f"{table_id}.parquet", ttl_s=_SIGNED_URL_TTL_S)
-    entry["signed_url_expires_at"] = (datetime.now(timezone.utc) + timedelta(seconds=_SIGNED_URL_TTL_S)).isoformat()
+    entry["signed_url_expires_at"] = (datetime.now(UTC) + timedelta(seconds=_SIGNED_URL_TTL_S)).isoformat()
 
 
 def _compute_manifest_policy_fingerprint(reg: dict, principal) -> "str | None":
@@ -2054,9 +2053,9 @@ def _build_data_packages_section(conn, user, registry_by_name: dict, states_by_t
     per caller. The package itself still surfaces (that is what carries the
     grant); only its internal members are withheld.
     """
+    from app.auth.session_principal import PRINCIPAL_TYPES
     from app.resource_types import ResourceType
     from app.services.stack_resolver import StackResolver
-    from app.auth.session_principal import PRINCIPAL_TYPES
     from connectors.internal.access import is_internal_table
 
     resolver = StackResolver(conn)
@@ -2222,14 +2221,14 @@ def _build_memory_domains_section(conn, user) -> list:
     Phase 7 will need it; for now we emit the URL the future endpoint
     will live at so older clients keep parsing the manifest cleanly.
     """
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
-    from app.auth.session_principal import PRINCIPAL_TYPES
     from app.api.memory import (
+        _caller_upvoted_item_ids,
         resolve_distribution_mode,
         select_distributable_items,
-        _caller_upvoted_item_ids,
     )
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
     from src.repositories import knowledge_repo
 
     resolver = StackResolver(conn)
@@ -2493,12 +2492,44 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     return {
         "tables": tables,
         "assets": assets,
-        "server_time": datetime.now(timezone.utc).isoformat(),
+        "server_time": datetime.now(UTC).isoformat(),
         "data_packages": data_packages,
         "memory_domains": memory_domains,
         "direct_tables": direct_tables,
         "knowledge_artifacts": knowledge_artifacts,
+        # #2536 (follow-up to #1979) — resolved cost cap for `agnes pull`'s
+        # auto-snapshot of an access-policied `server_only` table, mirroring
+        # `data_source.bigquery.max_bytes_per_materialize`'s own pattern
+        # (single source of truth: `app.instance_config.get_value`). The
+        # CLI runs on the analyst's laptop with no access to instance.yaml,
+        # so the resolved value rides the manifest instead of a config file
+        # lookup. `0` disables auto-snapshot entirely (today's plain skip,
+        # no scan attempted); a pre-this-feature CLI simply ignores the key.
+        "access_policy_auto_snapshot_max_bytes": _resolve_access_policy_auto_snapshot_max_bytes(),
     }
+
+
+def _resolve_access_policy_auto_snapshot_max_bytes() -> int:
+    """``access_policies.max_bytes_per_auto_snapshot`` (default 10 GiB),
+    coerced to a non-negative int. Mirrors the BigQuery materialize
+    guardrail's own coercion (see ``_run_materialized_pass`` above):
+    ``0``/``None``/non-numeric all resolve to ``0`` (disabled) rather than
+    raising, since a malformed operator value must never break every
+    subsequent ``agnes pull``.
+    """
+    from app.instance_config import get_value
+
+    raw = get_value("access_policies", "max_bytes_per_auto_snapshot", default=10 * 2**30)
+    try:
+        n = int(raw) if raw is not None else 0
+    except (TypeError, ValueError):
+        logger.warning(
+            "access_policies.max_bytes_per_auto_snapshot is not numeric (%r); "
+            "auto-snapshot disabled. Set an integer or 0 to disable.",
+            raw,
+        )
+        n = 0
+    return max(0, n)
 
 
 @router.get("/manifest")
@@ -2545,7 +2576,7 @@ def sync_manifest(
     if not isinstance(user, PRINCIPAL_TYPES):
         try:
             if not viewing_as:
-                users_repo().update(user["id"], last_pull_at=datetime.now(timezone.utc))
+                users_repo().update(user["id"], last_pull_at=datetime.now(UTC))
             # Also emit an audit_log row so /me/stats Sync activity has a
             # timeline of pulls (the column UPDATE only retains the most
             # recent one). Action `manifest.fetch` covers both `agnes pull`
@@ -2600,10 +2631,10 @@ class PullConfirmRequest(BaseModel):
     versions that don't track a section emit nothing for it.
     """
 
-    duration_ms: Optional[int] = None
-    direct_tables: Optional[PullConfirmTypeReport] = None
-    data_packages: Optional[PullConfirmTypeReport] = None
-    memory_domains: Optional[PullConfirmTypeReport] = None
+    duration_ms: int | None = None
+    direct_tables: PullConfirmTypeReport | None = None
+    data_packages: PullConfirmTypeReport | None = None
+    memory_domains: PullConfirmTypeReport | None = None
     errors: int = 0
 
 
@@ -2692,8 +2723,8 @@ _DATA_REFRESH_IDEMPOTENCY_KEY = "sync"
 
 @router.post("/trigger")
 def trigger_sync(
-    body: Optional[Any] = Body(None),
-    source: Optional[str] = Query(
+    body: Any | None = Body(None),
+    source: str | None = Query(
         None,
         description=(
             "Restrict the rebuild to one registered source_type (e.g. `keboola`, `bigquery`). Omit for a full sweep."
@@ -2757,7 +2788,7 @@ def trigger_sync(
     actually inserted (``deduped=False``) gets 200.
     """
     if body is None:
-        tables: Optional[List[str]] = None
+        tables: list[str] | None = None
     elif isinstance(body, list):
         tables = list(body)
     elif isinstance(body, dict):
@@ -2823,7 +2854,7 @@ def trigger_sync(
                 action="sync.trigger",
                 resource=resource,
                 params={
-                    "requested_at": datetime.now(timezone.utc).isoformat(),
+                    "requested_at": datetime.now(UTC).isoformat(),
                     "tables": tables,
                     "source": source,
                     "job_id": job["id"],
@@ -2854,7 +2885,7 @@ def trigger_sync(
             action="sync.trigger",
             resource=resource,
             params={
-                "requested_at": datetime.now(timezone.utc).isoformat(),
+                "requested_at": datetime.now(UTC).isoformat(),
                 "tables": tables,
                 "source": source,
                 "job_id": job["id"],

@@ -45,7 +45,9 @@ import httpx
 
 from cli.client import api_get, api_post, stream_download
 from cli.config import get_sync_state, save_sync_state
-from cli.snapshot_meta import list_snapshots
+from cli.query_hints import policied_auto_snapshot_skip_hint
+from cli.snapshot_meta import SnapshotMeta, list_snapshots, read_meta, snapshot_lock, write_meta
+from cli.v2_client import api_post_arrow_with_headers, api_post_json
 from src.distribution import CONTENT_MD5_HEADER
 from src.object_store import OBJECT_STORE_MD5_METADATA_HEADER
 from src.parquet_publish import retire_superseded_parquet
@@ -96,6 +98,14 @@ class PullResult:
     - `semantic_models_removed`: count of model directories pruned under
       `<workspace>/semantic/` this run because the model left the caller's
       accessible set (revoked grant, deleted model, source re-sync).
+    - `access_policy_auto_snapshots`: table ids auto-fetched into
+      `user/snapshots/<table_id>.parquet` this run (#2536) because they carry
+      an access policy, had no existing local copy, and their estimated scan
+      fit under `access_policies.max_bytes_per_auto_snapshot`.
+    - `access_policy_auto_snapshot_skipped`: policied tables `pull` declined
+      to auto-fetch this run (cost cap exceeded, or the estimate was
+      unavailable) — never a silent skip, see `cli/query_hints.py::
+      policied_auto_snapshot_skip_hint`.
     - `duration_s`: wall time of the call.
     - `errors`: list of `{"table": ..., "error": ...}` (or
       `{"stage": "memory_bundle", "error": ...}` /
@@ -134,6 +144,18 @@ class PullResult:
     # server_only). Empty on every ordinary pull; non-empty is the audit
     # trail for a name that would otherwise have resolved to stale rows.
     snapshot_views_blocked: list[str] = field(default_factory=list)
+    # #2536 (follow-up to #1979) — table ids `agnes pull` auto-fetched into
+    # `user/snapshots/<table_id>.parquet` this run because they carry an
+    # access policy, have no existing local copy, and their estimated scan
+    # fit under `access_policies.max_bytes_per_auto_snapshot`. Empty on
+    # every ordinary pull (no policied table with a gap to fill).
+    access_policy_auto_snapshots: list[str] = field(default_factory=list)
+    # Companion to the above: policied tables `pull` declined to
+    # auto-fetch because the estimate exceeded the cost cap, or because the
+    # table's engine cannot price a scan at all — never a silent skip, each
+    # entry is ``{"table", "reason", "hint", "estimated_scan_bytes"?}`` with
+    # ``reason`` one of ``"cost_cap_exceeded"`` / ``"estimate_unavailable"``.
+    access_policy_auto_snapshot_skipped: list[dict] = field(default_factory=list)
     # v49 (Phase 7, Task 7.5) — per-type stack-sync result. Populated when
     # the manifest carries any of ``direct_tables`` / ``data_packages`` /
     # ``memory_domains``. Kept off the constructor signature (None default)
@@ -1037,6 +1059,26 @@ def run_pull(
         non_remote_total = 0
         materialized_skipped = 0
         parquet_dir = workspace / "server" / "parquet"
+        # #2536 (follow-up to #1979) — the typed `data_packages[].tables[]`
+        # section is the only manifest section carrying `access_policy`
+        # (flat `tables{}` never does, same reasoning as
+        # `_manifest_policy_fingerprints`), so the policied-name set is
+        # resolved once, up front, from that section.
+        policied_names = set(_policied_table_names_from_manifest(manifest))
+        snap_dir = workspace / "user" / "snapshots"
+        # Server-resolved cost cap (`access_policies.max_bytes_per_auto_
+        # snapshot`), rides the manifest since the CLI has no access to
+        # instance.yaml. Missing key (pre-this-feature server) defaults to
+        # the same 10 GiB the server itself defaults to; `0` (or a
+        # non-numeric value) disables auto-snapshot entirely — today's
+        # plain skip, no scan attempted, no message.
+        try:
+            access_policy_auto_snapshot_max_bytes = int(
+                manifest.get("access_policy_auto_snapshot_max_bytes", 10 * 2**30) or 0
+            )
+        except (TypeError, ValueError):
+            access_policy_auto_snapshot_max_bytes = 0
+        policied_auto_snapshot_candidates: list[str] = []
         for tid, info in server_tables.items():
             if info.get("query_mode") == "remote":
                 continue
@@ -1085,6 +1127,23 @@ def run_pull(
             # _build_data_packages_section`). Subscribing (`agnes stack add`)
             # clears it on the next manifest fetch.
             if info.get("server_only"):
+                # #2536 — an access-policied server_only table is never
+                # plain-distributable (the server-side interlock guarantees
+                # it, `app/api/admin.py`'s `PoliciedRowDistributionError`),
+                # but that is no longer a dead end: the FIRST time there is
+                # no existing local snapshot under this table's own bare
+                # name, queue it for an auto-fetch of the caller's own
+                # filtered slice via the same mechanism `agnes snapshot
+                # create` uses. `read_meta(...) is not None` is exactly
+                # "already have a copy" — the manual-refresh-only cadence
+                # (design decision 2) means an existing auto-snapshot is
+                # left alone on every later pull, never re-scanned here.
+                if (
+                    access_policy_auto_snapshot_max_bytes > 0
+                    and tid in policied_names
+                    and read_meta(snap_dir, tid) is None
+                ):
+                    policied_auto_snapshot_candidates.append(tid)
                 continue
             # Partitioned tables (partitioned distribution) are a directory of
             # parts under parquet_dir/{tid}/, synced per-part below — NOT via
@@ -1389,6 +1448,30 @@ def run_pull(
                     # Parts are fetched via the app-served `?part=` route, so
                     # keep the per-route breakdown summing to tables_updated.
                     result.tables_via_app += 1
+
+        # 4a-policy (#2536, follow-up to #1979) — auto-snapshot for
+        # access-policied `server_only` tables. Candidates were queued in
+        # the main per-table loop above (server_only + access_policy + no
+        # existing local copy). Runs after ordinary downloads and before
+        # the view rebuild (step 8) so a freshly-fetched slice is visible
+        # this same pull. A cost-cap-exceeded / estimate-unavailable
+        # outcome is an expected, advisory skip (never silent — see
+        # `access_policy_auto_snapshot_skipped`); any other failure
+        # (transport error, 403 race, etc.) is a genuine pull error, same
+        # posture as a failed ordinary table download above.
+        for tid in policied_auto_snapshot_candidates:
+            fetched, skip_info = _auto_snapshot_policied_table(
+                tid,
+                snap_dir=snap_dir,
+                max_bytes=access_policy_auto_snapshot_max_bytes,
+            )
+            if fetched:
+                result.access_policy_auto_snapshots.append(tid)
+            elif skip_info is not None:
+                if skip_info.get("reason") in ("cost_cap_exceeded", "estimate_unavailable"):
+                    result.access_policy_auto_snapshot_skipped.append(skip_info)
+                else:
+                    result.errors.append({"table": tid, "error": skip_info.get("error") or skip_info.get("reason")})
 
         # 4b. #506 — prune local parquets that left the authorized typed
         # stack. Runs only when the manifest carries typed sections (else
@@ -2511,6 +2594,99 @@ def _fetch_and_write_rules(workspace: Path) -> int:
             existing.unlink()
 
     return len(written)
+
+
+def _auto_snapshot_policied_table(
+    table_id: str,
+    *,
+    snap_dir: Path,
+    max_bytes: int,
+) -> tuple[bool, dict | None]:
+    """Fetch ``table_id``'s caller-scoped slice via the same ``/api/v2/scan``
+    mechanism ``agnes snapshot create`` uses (#2536, follow-up to #1979),
+    claiming the table's OWN bare name — modeled directly on
+    ``cli/commands/snapshot.py::_create_snapshot``'s scan-and-materialize
+    path, minus every bit of Typer UI (this runs inside ``run_pull``, which
+    never raises for a single table's failure).
+
+    No ``--select``/``--where`` — the whole point is "give me what I'm
+    allowed to see", and the access policy itself is the filter (design
+    doc, "What changes" §1).
+
+    Returns ``(fetched, skip_info)``:
+    - ``(True, None)`` on success — the parquet + ``SnapshotMeta`` sidecar
+      are written under ``snap_dir/<table_id>.{parquet,meta.json}``.
+    - ``(False, {"table", "reason", "hint", ...})`` when the estimate
+      exceeded ``max_bytes`` (``reason="cost_cap_exceeded"``) or the
+      table's engine cannot price a scan at all
+      (``reason="estimate_unavailable"``) — an EXPECTED, advisory outcome,
+      never a silent skip (design decision 1).
+    - ``(False, {"table", "error": ...})`` — no ``"reason"`` key — on any
+      other failure (estimate/scan call raised): a genuine pull error, for
+      the caller to fold into ``PullResult.errors`` exactly like a failed
+      ordinary table download.
+    """
+    req = {"table_id": table_id}
+
+    try:
+        est = api_post_json("/api/v2/scan/estimate", req)
+    except Exception as exc:
+        return False, {"table": table_id, "error": str(exc)}
+
+    scan_bytes = est.get("estimated_scan_bytes")
+    if scan_bytes is None or scan_bytes > max_bytes:
+        return False, {
+            "table": table_id,
+            "reason": "estimate_unavailable" if scan_bytes is None else "cost_cap_exceeded",
+            "estimated_scan_bytes": scan_bytes,
+            "hint": policied_auto_snapshot_skip_hint(table_id, estimated_scan_bytes=scan_bytes),
+        }
+
+    try:
+        table, resp_headers = api_post_arrow_with_headers("/api/v2/scan", req)
+    except Exception as exc:
+        return False, {"table": table_id, "error": str(exc)}
+
+    # Table access policies §3.4/§10.3 — stamped exactly like a manual
+    # `agnes snapshot create` (design decision 3), so the existing
+    # staleness sweep on the NEXT pull (`_stale_policy_snapshot_names`)
+    # treats this identically to a hand-created one.
+    policy_fingerprint = resp_headers.get("X-Agnes-Policy-Fingerprint") or None
+    policy_table_id = resp_headers.get("X-Agnes-Policy-Table-Id") or None
+
+    import pyarrow.parquet as pq
+
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    parquet_path = snap_dir / f"{table_id}.parquet"
+    with snapshot_lock(snap_dir):
+        # Re-check under the lock — a concurrent `agnes pull` (or a manual
+        # `agnes snapshot create <table_id>`) may have raced us to this
+        # exact name between the caller's read and here.
+        if read_meta(snap_dir, table_id) is not None:
+            return False, {"table": table_id, "error": "a concurrent create/pull already fetched this snapshot"}
+        pq.write_table(table, parquet_path)
+        result_hash = hashlib.md5(parquet_path.read_bytes()[:1_000_000]).hexdigest()
+        now = datetime.now(UTC).isoformat()
+        meta = SnapshotMeta(
+            name=table_id,
+            table_id=table_id,
+            select=None,
+            where=None,
+            limit=None,
+            order_by=None,
+            fetched_at=now,
+            effective_as_of=now,
+            rows=int(table.num_rows),
+            bytes_local=parquet_path.stat().st_size,
+            estimated_scan_bytes_at_fetch=int(scan_bytes or 0),
+            result_hash_md5=result_hash,
+            expires_at=None,
+            policy_fingerprint=policy_fingerprint,
+            policy_table_id=policy_table_id,
+        )
+        write_meta(snap_dir, meta)
+
+    return True, None
 
 
 def _policied_table_names_from_manifest(manifest: dict) -> list[str]:

@@ -151,6 +151,16 @@ Each table has a `query_mode` that determines how data is accessed:
 - **`local`**: Data is downloaded to parquet files on the Agnes server. Suitable for tables that fit in local storage.
 - **`remote`**: Data stays in the external source; DuckDB extension ATTACHes at query time. Suitable for large tables where only query results are transferred.
 
+Any mode can additionally be marked `server_only` — kept queryable but never
+synced by `agnes pull`. A `server_only` table that also carries an [access
+policy](table-access-policies.md) is not a dead end for `agnes pull`, though:
+the first time an analyst has no local copy, `pull` auto-fetches their own
+filtered slice the same way `agnes snapshot create` would, gated by the
+`access_policies.max_bytes_per_auto_snapshot` cost cap (default 10 GiB,
+mirroring `data_source.bigquery.max_bytes_per_materialize`'s own default; `0`
+disables it). See [`table-access-policies.md`](table-access-policies.md) →
+*`agnes pull` auto-snapshot* for the full behavior.
+
 ## Keboola Connector
 
 Syncs tables from Keboola Storage API using the DuckDB Keboola extension.

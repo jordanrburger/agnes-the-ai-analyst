@@ -1,0 +1,348 @@
+"""#2536 (follow-up to #1979) — `agnes pull` auto-snapshots an access-policied
+`server_only` table instead of silently skipping it, the first time there is
+no local copy.
+
+Mirrors the stubbed-manifest style of `tests/test_pull_server_only.py` and
+`tests/test_access_policy_snapshot_fingerprint.py`: `cli.lib.pull.api_get` /
+`api_post_json` / `api_post_arrow_with_headers` are monkeypatched directly on
+the `cli.lib.pull` module namespace (imported there at module scope), no real
+network or FastAPI app involved. The end-to-end proof against a real server
+lives in `tests/test_rls_pilot_e2e.py`.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import pyarrow as pa
+import pytest
+
+from cli.lib.pull import run_pull
+
+POLICIED_MANIFEST = {
+    "tables": {
+        "orders": {
+            "hash": "",
+            "rows": 0,
+            "size_bytes": 0,
+            "query_mode": "materialized",
+            "server_only": True,
+        },
+    },
+    "data_packages": [
+        {
+            "id": "pkg_1",
+            "slug": "pkg-1",
+            "name": "Pkg",
+            "tables": [
+                {
+                    "id": "orders",
+                    "name": "orders",
+                    "access_policy": True,
+                    "access_policy_fingerprint": "fp1",
+                    "hash": "",
+                    "query_mode": "materialized",
+                }
+            ],
+            "total_size_bytes": 0,
+        }
+    ],
+    "access_policy_auto_snapshot_max_bytes": 10 * 2**30,
+}
+
+
+@pytest.fixture(autouse=True)
+def _isolate_config_dir(tmp_path, monkeypatch):
+    cfg_dir = tmp_path / "_agnes_cfg"
+    cfg_dir.mkdir()
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(cfg_dir))
+
+
+def _canned_manifest_api_get(manifest, memory=None):
+    memory = memory if memory is not None else {"mandatory": [], "approved": []}
+
+    def _api_get(path, *args, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status = lambda: None
+        if path == "/api/sync/manifest":
+            resp.json.return_value = manifest
+        elif path == "/api/memory/bundle":
+            resp.json.return_value = memory
+        else:
+            resp.json.return_value = {}
+        return resp
+
+    return _api_get
+
+
+def _no_stream_download(path, target_path, progress_callback=None):
+    raise AssertionError(f"a server_only table's parquet must never be downloaded via stream_download: {path!r}")
+
+
+class TestAutoSnapshotFetchesOnFirstPull:
+    def test_no_local_copy_triggers_auto_snapshot(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        table = pa.table({"id": [1, 2, 3], "country": ["CZ", "CZ", "CZ"]})
+        estimate_calls = []
+        scan_calls = []
+
+        def _estimate(path, payload):
+            estimate_calls.append((path, payload))
+            return {"estimated_scan_bytes": 1024}
+
+        def _scan(path, payload):
+            scan_calls.append((path, payload))
+            return table, {"X-Agnes-Policy-Fingerprint": "fp1", "X-Agnes-Policy-Table-Id": "orders"}
+
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _estimate, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _scan, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert estimate_calls == [("/api/v2/scan/estimate", {"table_id": "orders"})]
+        assert scan_calls == [("/api/v2/scan", {"table_id": "orders"})]
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert result.access_policy_auto_snapshot_skipped == []
+        assert result.errors == []
+
+        parquet = tmp_path / "user" / "snapshots" / "orders.parquet"
+        assert parquet.exists()
+
+        from cli.snapshot_meta import read_meta
+
+        meta = read_meta(tmp_path / "user" / "snapshots", "orders")
+        assert meta is not None
+        assert meta.name == "orders"
+        assert meta.table_id == "orders"
+        assert meta.rows == 3
+        assert meta.policy_fingerprint == "fp1"
+        assert meta.policy_table_id == "orders"
+
+        # The bare table name resolves in the rebuilt local DuckDB — the
+        # whole point of claiming the table's own name (design decision 4).
+        import duckdb
+
+        conn = duckdb.connect(str(tmp_path / "user" / "duckdb" / "analytics.duckdb"))
+        try:
+            assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 3
+        finally:
+            conn.close()
+
+    def test_existing_local_copy_is_not_re_fetched(self, tmp_path, monkeypatch):
+        """Manual-refresh-only cadence (design decision 2): a snapshot that
+        already exists under the table's bare name must not be re-scanned on
+        a subsequent pull."""
+        from cli.snapshot_meta import SnapshotMeta, write_meta
+
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        (snap_dir / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 100 + b"PAR1")
+        write_meta(
+            snap_dir,
+            SnapshotMeta(
+                name="orders",
+                table_id="orders",
+                select=None,
+                where=None,
+                limit=None,
+                order_by=None,
+                fetched_at="2026-01-01T00:00:00+00:00",
+                effective_as_of="2026-01-01T00:00:00+00:00",
+                rows=3,
+                bytes_local=108,
+                estimated_scan_bytes_at_fetch=1024,
+                result_hash_md5="x",
+                policy_fingerprint="fp1",
+                policy_table_id="orders",
+            ),
+        )
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        def _fail_estimate(*a, **k):
+            pytest.fail("must not re-estimate an existing auto-snapshot")
+
+        def _fail_scan(*a, **k):
+            pytest.fail("must not re-scan an existing auto-snapshot")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _fail_estimate, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail_scan, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert result.errors == []
+
+
+class TestUnpolicedServerOnlyStillJustSkips:
+    def test_no_access_policy_marker_never_triggers_auto_snapshot(self, tmp_path, monkeypatch):
+        manifest = {
+            "tables": {
+                "internal_metrics": {
+                    "hash": "",
+                    "rows": 0,
+                    "size_bytes": 0,
+                    "query_mode": "local",
+                    "server_only": True,
+                },
+            },
+            "data_packages": [],
+            "access_policy_auto_snapshot_max_bytes": 10 * 2**30,
+        }
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(manifest), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        def _fail(*a, **k):
+            pytest.fail("an unpolicied server_only table must never trigger a scan/estimate call")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _fail, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert result.access_policy_auto_snapshot_skipped == []
+        assert not (tmp_path / "user" / "snapshots" / "internal_metrics.parquet").exists()
+
+
+class TestCostGuardSkipPath:
+    def test_estimate_over_cap_skips_with_a_message_not_silently(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json",
+            lambda path, payload: {"estimated_scan_bytes": 999 * 2**30},  # far over the 10 GiB default cap
+            raising=False,
+        )
+
+        def _fail_scan(*a, **k):
+            pytest.fail("must not run the actual scan once the estimate exceeds the cap")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail_scan, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert result.errors == []
+        assert len(result.access_policy_auto_snapshot_skipped) == 1
+        skipped = result.access_policy_auto_snapshot_skipped[0]
+        assert skipped["table"] == "orders"
+        assert skipped["reason"] == "cost_cap_exceeded"
+        assert "agnes snapshot create" in skipped["hint"]
+        assert not (tmp_path / "user" / "snapshots" / "orders.parquet").exists()
+
+    def test_estimate_unavailable_skips_with_a_message_not_silently(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json",
+            lambda path, payload: {"estimated_scan_bytes": None},
+            raising=False,
+        )
+
+        def _fail_scan(*a, **k):
+            pytest.fail("must not run the actual scan when the estimate is unavailable")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail_scan, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        skipped = result.access_policy_auto_snapshot_skipped[0]
+        assert skipped["reason"] == "estimate_unavailable"
+        assert "agnes snapshot create" in skipped["hint"]
+
+    def test_zero_cap_disables_auto_snapshot_entirely_no_network_call(self, tmp_path, monkeypatch):
+        """`0` disables the feature outright — today's plain-skip behavior,
+        no estimate call, no message."""
+        manifest = dict(POLICIED_MANIFEST, access_policy_auto_snapshot_max_bytes=0)
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(manifest), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        def _fail(*a, **k):
+            pytest.fail("disabled cost guard (0) must skip without any network call")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _fail, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert result.access_policy_auto_snapshot_skipped == []
+        assert result.errors == []
+
+    def test_scan_failure_is_recorded_as_a_pull_error_not_a_cost_skip(self, tmp_path, monkeypatch):
+        """A genuine transport/HTTP failure fetching the slice is a pull
+        error like any other failed table (exit-1-worthy) — distinct from
+        the deliberate, expected cost-cap skip."""
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json",
+            lambda path, payload: {"estimated_scan_bytes": 1024},
+            raising=False,
+        )
+
+        def _boom(path, payload):
+            raise RuntimeError("503 upstream unavailable")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _boom, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert result.access_policy_auto_snapshot_skipped == []
+        assert len(result.errors) == 1
+        assert result.errors[0]["table"] == "orders"
+
+
+class TestManifestCarriesTheResolvedCap:
+    """The CLI has no access to `instance.yaml`, so the server resolves
+    `access_policies.max_bytes_per_auto_snapshot` and rides it on the
+    manifest (`app.api.sync._resolve_access_policy_auto_snapshot_max_bytes`).
+    """
+
+    def test_default_is_ten_gib(self, monkeypatch):
+        from app.api.sync import _resolve_access_policy_auto_snapshot_max_bytes
+
+        monkeypatch.setattr(
+            "app.instance_config.get_value",
+            lambda *args, **kwargs: kwargs.get("default"),
+        )
+        assert _resolve_access_policy_auto_snapshot_max_bytes() == 10 * 2**30
+
+    def test_zero_disables(self, monkeypatch):
+        from app.api.sync import _resolve_access_policy_auto_snapshot_max_bytes
+
+        monkeypatch.setattr(
+            "app.instance_config.get_value",
+            lambda *args, **kwargs: 0 if args[-1] == "max_bytes_per_auto_snapshot" else kwargs.get("default"),
+        )
+        assert _resolve_access_policy_auto_snapshot_max_bytes() == 0
+
+    def test_non_numeric_disables_rather_than_raising(self, monkeypatch):
+        from app.api.sync import _resolve_access_policy_auto_snapshot_max_bytes
+
+        monkeypatch.setattr(
+            "app.instance_config.get_value",
+            lambda *args, **kwargs: (
+                "not-a-number" if args[-1] == "max_bytes_per_auto_snapshot" else kwargs.get("default")
+            ),
+        )
+        assert _resolve_access_policy_auto_snapshot_max_bytes() == 0
+
+    def test_custom_value_is_honored(self, monkeypatch):
+        from app.api.sync import _resolve_access_policy_auto_snapshot_max_bytes
+
+        monkeypatch.setattr(
+            "app.instance_config.get_value",
+            lambda *args, **kwargs: 5 * 2**30 if args[-1] == "max_bytes_per_auto_snapshot" else kwargs.get("default"),
+        )
+        assert _resolve_access_policy_auto_snapshot_max_bytes() == 5 * 2**30

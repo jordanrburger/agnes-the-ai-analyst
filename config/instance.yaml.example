@@ -1056,6 +1056,23 @@ catalog:
   categories: {}
   order: []
 
+# --- Table access policies (row/column-level filtering, off by default) ---
+# access_policies:
+#   enabled: false                    # AGNES_ACCESS_POLICIES_ENABLED overrides. Gates ATTACHING a policy;
+#                                      # a table already carrying one keeps enforcing regardless.
+#   max_bytes_per_auto_snapshot: 10737418240
+#                                      # Cost guardrail (bytes) for `agnes pull`'s auto-snapshot of an
+#                                      # access-policied `server_only` table (#2536, follow-up to #1979):
+#                                      # the first time an analyst has no local copy, `pull` fetches their
+#                                      # own filtered slice via the same mechanism `agnes snapshot create`
+#                                      # uses, gated by this estimate check (mirrors
+#                                      # `data_source.bigquery.max_bytes_per_materialize`). Exceeding the cap
+#                                      # -- or the table's engine being unable to price the scan at all --
+#                                      # never silently skips: `agnes pull` names the table and points at
+#                                      # `agnes snapshot create <table> --select ... --where ...` instead.
+#                                      # Default 10 GiB (10737418240). Set 0 to disable auto-snapshot
+#                                      # entirely (falls back to the plain skip).
+
 # --- Data profiler (optional) ---
 # profiler:
 #   sample_size: 500000              # If table > this, sample this many rows; otherwise use all
