@@ -143,6 +143,13 @@ class PullResult:
     # ordinary pull; always empty against a pre-this-feature server whose
     # manifest carries no `server_only` marker at all.
     server_only_removed: list[str] = field(default_factory=list)
+    # Subset of `server_only_removed` whose manifest row also carries
+    # `access_policy: true` -- `server_only` alone does NOT imply a policy is
+    # attached (a registry table can be globally server_only, or a package
+    # can simply be unsubscribed for this analyst), so `agnes pull`'s hint
+    # must not claim a `snapshot create` fetch is "policy-applied" for a
+    # table with no policy to apply (Devin review, PR #2519).
+    server_only_policied: list[str] = field(default_factory=list)
     # v49 (Phase 7, Task 7.5) — per-type stack-sync result. Populated when
     # the manifest carries any of ``direct_tables`` / ``data_packages`` /
     # ``memory_domains``. Kept off the constructor signature (None default)
@@ -1420,6 +1427,11 @@ def run_pull(
         # before the admin flipped the flag keeps a local view alive and the
         # table stays locally queryable despite server-only distribution.
         server_only_names = {tid for tid, info in server_tables.items() if info.get("server_only")}
+        # `server_only` alone doesn't mean a policy is attached (a registry
+        # table can be globally server_only with no policy at all) -- kept
+        # separate so the pull hint below doesn't call an unpolicied
+        # snapshot fetch "policy-applied" (Devin review, PR #2519).
+        policied_names = {tid for tid in server_only_names if server_tables[tid].get("access_policy")}
         # #1129 review — names a snapshot view must NOT take. The prune above
         # makes a de-authorized or server_only id unresolvable by deleting its
         # parquet and letting the step 6 rebuild skip it. That leaves the name
@@ -1468,6 +1480,7 @@ def run_pull(
                 local_tables.pop(tid, None)
                 result.tables_removed += 1
             result.server_only_removed.extend(sorted(newly_server_only))
+            result.server_only_policied.extend(sorted(newly_server_only & policied_names))
 
         # Computed AFTER the prune, so "still resolves locally" is the truth and
         # not a prediction — and persisted, because the signal it is derived

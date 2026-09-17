@@ -198,8 +198,6 @@ def render_semantic_cache(
         yaml_header = _yaml_header(**header_kw)
         md_header = _md_header(**header_kw)
 
-        files[f"{slug}/_brief.md"] = md_header + "\n" + _brief_body(row, models, datasets, metrics)
-
         for dataset in datasets:
             dname = str(dataset["name"]).strip()
             if not dname:
@@ -214,6 +212,19 @@ def render_semantic_cache(
 
         if glossary:
             files[f"{slug}/glossary.md"] = md_header + "\n" + _glossary_body(glossary)
+
+        # `_brief.md` is inserted LAST for this slug (dict order == write
+        # order in `cli/lib/pull.py::_sync_semantic_cache`, which writes
+        # sequentially with no rename-into-place step). `cache-status` treats
+        # `_brief.md`'s header as a proxy for the whole model directory, so
+        # writing it first would let a pull interrupted mid-model leave a
+        # fresh brief header next to stale table/metric files and report
+        # "fresh" while an agent reads old definitions (Devin review, PR
+        # #2519). Writing it last means an interruption before every member
+        # file lands leaves the OLD brief in place too — `cache-status` still
+        # sees the old (self-consistent) generation and correctly treats it
+        # as due for re-verification.
+        files[f"{slug}/_brief.md"] = md_header + "\n" + _brief_body(row, models, datasets, metrics)
 
     return files
 

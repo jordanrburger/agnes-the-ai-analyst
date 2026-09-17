@@ -100,6 +100,25 @@ class TestCacheStatus:
         assert payload[0]["checked"] == "local+server"
         assert "503" in payload[0]["error"]
 
+    def test_verification_network_exception_reports_failed_not_a_crash(self, tmp_path):
+        """Devin review (PR #2519): `api_get` raises `AgnesTransportError` for
+        a connection/DNS/timeout failure rather than returning a response
+        (`cli/client.py`) — a network outage must land as a
+        `verification_failed` entry, same as an HTTP error, not escape as an
+        uncaught exception that gives `--json` callers no array at all."""
+        from cli.client import AgnesTransportError
+
+        _write_cache(tmp_path, "retail", content_hash="h1", generated_at="2020-01-01T00:00:00Z", ttl_seconds=1)
+        with patch(
+            "cli.commands.semantic_model.api_get",
+            side_effect=AgnesTransportError("connection refused"),
+        ):
+            result = runner.invoke(app, ["semantic-model", "cache-status", "retail", "--json"])
+        assert result.exit_code == 1
+        payload = json.loads(result.stdout)
+        assert payload[0]["status"] == "verification_failed"
+        assert "connection refused" in payload[0]["error"]
+
     def test_no_local_cache_exits_zero(self, tmp_path):
         with patch("cli.commands.semantic_model.api_get") as m:
             result = runner.invoke(app, ["semantic-model", "cache-status", "retail"])

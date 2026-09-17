@@ -6,7 +6,7 @@ database, mirrors `tests/test_data_semantics_scaffold.py`'s posture.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import yaml
 
@@ -73,6 +73,20 @@ def test_renders_brief_tables_and_metrics_for_one_model():
     assert "# retail" in files["retail/_brief.md"]
     assert "orders" in files["retail/_brief.md"]
     assert "revenue" in files["retail/_brief.md"]
+
+
+def test_brief_is_last_in_write_order_for_each_slug():
+    """Devin review (PR #2519): `cli/lib/pull.py::_sync_semantic_cache`
+    writes `files.items()` sequentially with no atomic rename step, and
+    `cache-status` treats `_brief.md`'s header as a proxy for the whole
+    model directory. If `_brief.md` were written FIRST, a pull interrupted
+    partway through a model would leave a fresh brief header next to stale
+    table/metric files, and `cache-status` would wrongly report "fresh".
+    Writing it last means dict (== write) order always finishes a slug's
+    other files before its brief header is the one on disk."""
+    files = render_semantic_cache([_row()], generated_at=GENERATED_AT)
+    keys = list(files.keys())
+    assert keys[-1] == "retail/_brief.md", f"_brief.md must be the last file written for its slug, got order {keys}"
 
 
 def test_no_glossary_file_when_document_declares_no_terms():
@@ -172,9 +186,7 @@ def test_empty_rows_list_renders_nothing():
 
 
 def test_read_cache_header_round_trips_yaml_style_header(tmp_path):
-    files = render_semantic_cache(
-        [_row(content_hash="deadbeef")], generated_at=GENERATED_AT, ttl_seconds=3600
-    )
+    files = render_semantic_cache([_row(content_hash="deadbeef")], generated_at=GENERATED_AT, ttl_seconds=3600)
     path = tmp_path / "orders.yml"
     path.write_text(files["retail/tables/orders.yml"])
 
@@ -189,9 +201,7 @@ def test_read_cache_header_round_trips_yaml_style_header(tmp_path):
 
 
 def test_read_cache_header_round_trips_md_style_header(tmp_path):
-    files = render_semantic_cache(
-        [_row(content_hash="deadbeef")], generated_at=GENERATED_AT, ttl_seconds=3600
-    )
+    files = render_semantic_cache([_row(content_hash="deadbeef")], generated_at=GENERATED_AT, ttl_seconds=3600)
     path = tmp_path / "_brief.md"
     path.write_text(files["retail/_brief.md"])
 
@@ -211,9 +221,7 @@ def test_read_cache_header_missing_file_returns_none(tmp_path):
 
 def test_read_cache_header_missing_key_returns_none(tmp_path):
     path = tmp_path / "_brief.md"
-    path.write_text(
-        "<!--\ngenerated_at: 2026-08-26T12:00:00Z\ncontent_hash: abc\nsource_slug: retail\n-->\n\nbody\n"
-    )
+    path.write_text("<!--\ngenerated_at: 2026-08-26T12:00:00Z\ncontent_hash: abc\nsource_slug: retail\n-->\n\nbody\n")
     assert read_cache_header(path) is None
 
 
@@ -223,13 +231,13 @@ def test_read_cache_header_missing_key_returns_none(tmp_path):
 
 
 def test_cache_is_stale_false_when_freshly_generated():
-    now = datetime(2026, 8, 26, 12, 30, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 26, 12, 30, 0, tzinfo=UTC)
     header = {"generated_at": GENERATED_AT, "content_hash": "h", "source_slug": "retail", "ttl_seconds": 3600}
     assert cache_is_stale(header, now=now) is False
 
 
 def test_cache_is_stale_true_once_ttl_has_elapsed():
-    now = datetime(2026, 8, 26, 12, 0, 0, tzinfo=timezone.utc) + timedelta(seconds=3601)
+    now = datetime(2026, 8, 26, 12, 0, 0, tzinfo=UTC) + timedelta(seconds=3601)
     header = {"generated_at": GENERATED_AT, "content_hash": "h", "source_slug": "retail", "ttl_seconds": 3600}
     assert cache_is_stale(header, now=now) is True
 

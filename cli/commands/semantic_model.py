@@ -32,7 +32,7 @@ from pathlib import Path
 
 import typer
 
-from cli.client import api_get, api_post, error_detail
+from cli.client import AgnesTransportError, api_get, api_post, error_detail
 from cli.commands import admin_semantic as _admin
 from cli.deprecation import deprecated_alias, deprecation_notice
 
@@ -544,12 +544,29 @@ def cache_status(
             continue
 
         if model_hashes is None and verification_error is None:
-            resp = api_get("/api/semantic-models/context", params={"selections": json.dumps([])})
-            if resp.status_code != 200:
+            # `api_get` raises `AgnesTransportError` for a connection/DNS/
+            # timeout/protocol failure rather than returning a response
+            # (`cli/client.py`) — those never reached the status-code check
+            # below, so a network outage crashed the command instead of
+            # producing a `verification_failed` entry (Devin review: `--json`
+            # callers got no array at all). A malformed 200 body is folded in
+            # here too, same treatment as an HTTP error: no evidence, not
+            # "changed".
+            try:
+                resp = api_get("/api/semantic-models/context", params={"selections": json.dumps([])})
+            except AgnesTransportError as exc:
                 any_hard_failure = True
-                verification_error = f"HTTP {resp.status_code}"
+                verification_error = str(exc)
             else:
-                model_hashes = resp.json().get("model_hashes") or {}
+                if resp.status_code != 200:
+                    any_hard_failure = True
+                    verification_error = f"HTTP {resp.status_code}"
+                else:
+                    try:
+                        model_hashes = resp.json().get("model_hashes") or {}
+                    except ValueError:
+                        any_hard_failure = True
+                        verification_error = "malformed response"
 
         # `checked: "local+server"` from here down — the command-UX contract
         # (docs/command-ux.md's "Output labels result origin") requires every

@@ -220,6 +220,64 @@ def test_pull_reports_server_only_removed_when_a_table_flips(tmp_path, monkeypat
     result2 = run_pull(server_url="http://x", token="t", workspace=tmp_path)
     assert result2.server_only_removed == ["so_tbl"]
     assert not (parquet_dir / "so_tbl.parquet").exists()
+    # Devin review (PR #2519): this manifest carries no `access_policy`
+    # marker at all -- `server_only_policied` must stay empty so the pull
+    # hint doesn't call the resulting snapshot "policy-applied".
+    assert result2.server_only_policied == []
+
+
+def test_pull_reports_server_only_policied_when_manifest_marks_a_policy(tmp_path, monkeypatch):
+    """`PullResult.server_only_policied` names the subset of
+    `server_only_removed` whose manifest row also carries `access_policy:
+    true` -- `server_only` alone does not imply a policy (Devin review, PR
+    #2519)."""
+
+    def _manifest(server_only: bool):
+        return {
+            "direct_tables": [{"name": "so_tbl", "query_mode": "local"}],
+            "tables": {
+                "so_tbl": {
+                    "hash": "h_so",
+                    "rows": 0,
+                    "size_bytes": 0,
+                    "query_mode": "local",
+                    "server_only": server_only,
+                    "access_policy": True,
+                },
+            },
+        }
+
+    canned_memory = {"mandatory": [], "approved": []}
+    state = {"manifest": _manifest(server_only=False)}
+
+    def _api_get(path, *args, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        if path == "/api/sync/manifest":
+            resp.json.return_value = state["manifest"]
+        elif path == "/api/memory/bundle":
+            resp.json.return_value = canned_memory
+        resp.raise_for_status = lambda: None
+        return resp
+
+    def _stream_download(path, target_path, progress_callback=None):
+        from pathlib import Path as _P
+
+        _P(target_path).write_bytes(b"PAR1" + b"\x00" * 100 + b"PAR1")
+        return 108
+
+    monkeypatch.setattr("cli.lib.pull.api_get", _api_get, raising=False)
+    monkeypatch.setattr("cli.lib.pull.stream_download", _stream_download, raising=False)
+    monkeypatch.setattr("cli.lib.pull._is_valid_parquet", lambda p: True, raising=False)
+    monkeypatch.setattr("cli.lib.pull._file_md5", lambda p: "h_so", raising=False)
+
+    result1 = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert result1.server_only_policied == []
+
+    state["manifest"] = _manifest(server_only=True)
+    result2 = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+    assert result2.server_only_removed == ["so_tbl"]
+    assert result2.server_only_policied == ["so_tbl"]
 
 
 def test_pull_reports_server_only_removed_once_for_flat_and_partitioned_collision(tmp_path, monkeypatch):

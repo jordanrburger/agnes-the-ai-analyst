@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -29,7 +28,6 @@ from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.lib.pull import PullResult, run_pull
 from cli.query_hints import policied_table_snapshot_hint
-
 
 pull_app = typer.Typer(help="Refresh registered data from the server")
 
@@ -49,7 +47,7 @@ def pull(
             "for a fast first init when an analyst only needs --remote access."
         ),
     ),
-    workspace_str: Optional[str] = typer.Option(
+    workspace_str: str | None = typer.Option(
         None,
         "--workspace",
         help=(
@@ -243,6 +241,7 @@ def pull(
                     "rules_count": result.rules_count,
                     "snapshot_views_blocked": list(getattr(result, "snapshot_views_blocked", []) or []),
                     "server_only_removed": list(getattr(result, "server_only_removed", []) or []),
+                    "server_only_policied": list(getattr(result, "server_only_policied", []) or []),
                     # WF-4 (wave 2H) — provenance counters. `getattr` with a
                     # 0 default keeps this endpoint tolerant of duck-typed
                     # `PullResult` stand-ins in tests that predate these
@@ -281,6 +280,7 @@ def pull(
         )
 
     newly_server_only = sorted(getattr(result, "server_only_removed", []) or [])
+    policied_ids = set(getattr(result, "server_only_policied", []) or [])
     if newly_server_only:
         shown, rest = newly_server_only[:3], newly_server_only[3:]
         typer.echo(
@@ -288,7 +288,7 @@ def pull(
             err=True,
         )
         for t in shown:
-            typer.echo(policied_table_snapshot_hint(t), err=True)
+            typer.echo(policied_table_snapshot_hint(t, policied=t in policied_ids), err=True)
         if rest:
             typer.echo(f"  (+{len(rest)} more -- see `agnes catalog` for the full list)", err=True)
 
