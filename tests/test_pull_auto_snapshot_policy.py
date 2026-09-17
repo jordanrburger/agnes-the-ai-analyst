@@ -327,7 +327,16 @@ class TestManifestCarriesTheResolvedCap:
         )
         assert _resolve_access_policy_auto_snapshot_max_bytes() == 0
 
-    def test_non_numeric_disables_rather_than_raising(self, monkeypatch):
+    def test_non_numeric_falls_back_to_the_switchs_own_default_rather_than_raising(self, monkeypatch):
+        """A malformed operator value must never break every subsequent
+        `agnes pull`. Resolution now goes through `app.switches.switch_value`
+        (the single env var > server-config overlay > instance.yaml > default
+        path every switch shares), whose own `kind="int"` coercion already
+        falls back to the switch's declared default (10 GiB, i.e. auto-snapshot
+        stays enabled at the normal cap) on a non-numeric value -- not to `0`
+        (disabled). This mirrors every other int switch's behavior rather than
+        inventing a bespoke "invalid -> disabled" rule for this one.
+        """
         from app.api.sync import _resolve_access_policy_auto_snapshot_max_bytes
 
         monkeypatch.setattr(
@@ -336,7 +345,7 @@ class TestManifestCarriesTheResolvedCap:
                 "not-a-number" if args[-1] == "max_bytes_per_auto_snapshot" else kwargs.get("default")
             ),
         )
-        assert _resolve_access_policy_auto_snapshot_max_bytes() == 0
+        assert _resolve_access_policy_auto_snapshot_max_bytes() == 10 * 2**30
 
     def test_custom_value_is_honored(self, monkeypatch):
         from app.api.sync import _resolve_access_policy_auto_snapshot_max_bytes
