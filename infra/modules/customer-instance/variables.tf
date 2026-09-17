@@ -827,6 +827,92 @@ variable "image_repo" {
   default     = "ghcr.io/keboola/agnes-the-ai-analyst"
 }
 
+# The value is written unquoted into /opt/agnes/.env, which bash sources and
+# docker compose interpolates, so the validation admits nothing beyond a
+# lowercase Docker reference, [host[:port]/]path[:tag]@sha256:<digest>.
+# Terraform 1.7 validations cannot share a local: keep the two copies of each
+# pattern identical (tests/test_third_party_image_pins.py).
+variable "caddy_image" {
+  description = <<-EOT
+    Digest-pinned image reference for the Caddy reverse proxy (the `caddy`
+    compose service), e.g. "<registry>/caddy@sha256:<digest>". Empty (the
+    default) keeps the compose files' own `caddy:2-alpine`.
+
+    When set, written into /opt/agnes/.env as AGNES_CADDY_IMAGE, which docker
+    compose interpolates at boot and on every agnes-auto-upgrade tick. Like
+    every startup-script input it reaches an existing VM on its next recreate.
+    Must end in an `@sha256:` digest, optionally after a `:tag`. A tag-only
+    reference is refused: agnes-auto-upgrade pulls a moved tag but does not
+    recreate the container for it, so a tag would not be a pin.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.caddy_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.caddy_image))
+    error_message = "caddy_image must be empty or a lowercase Docker image reference, [host[:port]/]path[:tag]@sha256:<64 hex> (e.g. registry.example/caddy@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.caddy_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.caddy_image))
+    error_message = "caddy_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
+  }
+}
+
+variable "postgres_image" {
+  description = <<-EOT
+    Digest-pinned image reference for every Postgres side-car the module
+    runs — the app-state `postgres` service and, where enabled,
+    `kai-agent-pg` and `dispatcher-pg` — e.g.
+    "<registry>/postgres@sha256:<digest>". Empty (the default) keeps
+    `postgres:16-alpine`.
+
+    The digest must be of the Alpine variant of the official `postgres`
+    image, or of an image with the same `postgres` user (uid 70) and the
+    same entrypoint, at the major version the instance already runs. The
+    module creates and owns the data directories of the `postgres`,
+    `dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image
+    whose `postgres` user has another uid (the Debian variants use 999)
+    cannot open them, and Postgres does not start on a data directory from
+    another major version.
+
+    When set, written into /opt/agnes/.env as AGNES_POSTGRES_IMAGE, which
+    docker compose interpolates at boot and on every agnes-auto-upgrade tick.
+    Like every startup-script input it reaches an existing VM on its next
+    recreate. Must end in an `@sha256:` digest, optionally after a `:tag`. A
+    tag-only reference is refused: agnes-auto-upgrade pulls a moved tag but
+    does not recreate the container for it, so a tag would not be a pin. The
+    repository's last path component must be exactly `postgres` (refused at
+    plan time otherwise): the opt-in Datadog check and its monitoring-role
+    bootstrap recognise the side-cars by that image name.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.postgres_image))
+    error_message = "postgres_image must be empty or a lowercase Docker image reference, [host[:port]/]path[:tag]@sha256:<64 hex> (e.g. registry.example/postgres@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.postgres_image))
+    error_message = "postgres_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
+  }
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("(^|/)postgres([:@][^/]*)?$", var.postgres_image))
+    error_message = "postgres_image must name a repository whose last path component is exactly postgres (e.g. registry.example/mirror/postgres@sha256:<digest>): the Datadog Postgres check and its monitoring-role bootstrap recognise the side-cars by that image name, so any other name silently loses database monitoring."
+  }
+}
+
 variable "compose_ref" {
   # RETIRED. This never pinned anything: it was threaded to the startup script
   # as COMPOSE_REF and then never read. Compose files are extracted from the

@@ -760,6 +760,8 @@ resource "google_compute_instance" "vm" {
   metadata_startup_script = templatefile("${path.module}/startup-script.sh.tpl", {
     customer_name             = var.customer_name
     image_repo                = var.image_repo
+    caddy_image               = var.caddy_image
+    postgres_image            = var.postgres_image
     image_tag                 = each.value.image_tag
     app_mem_limit             = each.value.app_mem_limit
     scheduler_mem_limit       = each.value.scheduler_mem_limit

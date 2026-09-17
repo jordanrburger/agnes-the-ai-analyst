@@ -21,6 +21,9 @@ BASE_VARS: dict = {
     "customer_name": "acme",
     "image_repo": "example.registry/agnes",
     "image_tag": "stable",
+    # Pinned third-party images; "" keeps the compose defaults.
+    "caddy_image": "",
+    "postgres_image": "",
     "app_mem_limit": "4g",
     "scheduler_mem_limit": "1g",
     "app_cpus": "2.0",
