@@ -341,7 +341,33 @@ def _mint_engine_files_token(user_email: str, chat_id: str) -> str:
 
 
 class ConcurrencyCapHit(Exception):
-    """Raised when a user already has the maximum allowed active sessions."""
+    """Raised when a user already has the maximum allowed active sessions.
+
+    Carries the two NUMBERS, and the ids they were counted from, alongside
+    the sentence. The sentence was the only thing a caller could reach, so
+    every surface that wanted to say "3 of 3" either parsed it back out or —
+    what actually happened — said nothing and left the reader with a refusal
+    they could not act on (#2593). ``str(exc)`` is unchanged: it is what the
+    logs and the ``hint`` field have always carried.
+
+    ``session_ids`` is what the cap counted, so a client can name the
+    conversations holding the slots rather than telling the reader to go and
+    find them. Empty on the producer-side path, which counts leases without
+    enumerating them.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        active: int = 0,
+        cap: int = 0,
+        session_ids: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.active = active
+        self.cap = cap
+        self.session_ids = session_ids
 
 
 class SessionNotFound(Exception):
@@ -1297,7 +1323,16 @@ class ChatManager:
         # See app/chat/config.concurrency_cap.
         cap = concurrency_cap(self._config)
         if active >= cap:
-            raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {cap}")
+            raise ConcurrencyCapHit(
+                f"user {user_email} has {active} active sessions; cap = {cap}",
+                active=active,
+                cap=cap,
+                # Sorted so the refusal names the same conversations in the
+                # same order on a retry — a set's iteration order is not, and
+                # a list that reshuffles between two identical refusals reads
+                # as two different facts.
+                session_ids=tuple(sorted(open_ids)),
+            )
         created = self._repo.create_session(
             user_email=user_email,
             surface=surface,
@@ -6818,7 +6853,14 @@ def resolve_or_create_slack_session(
         active = 0
     cap = concurrency_cap(config)
     if active >= cap:
-        raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {cap}")
+        raise ConcurrencyCapHit(
+            f"user {user_email} has {active} active sessions; cap = {cap}",
+            active=active,
+            cap=cap,
+            # No ids: this path counts leases (count_foreign_lease_sessions)
+            # without enumerating them, and the Slack surfaces it serves have
+            # no conversation list to name them into anyway.
+        )
     return repo.create_session(
         user_email=user_email,
         surface=surface,
