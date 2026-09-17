@@ -20,12 +20,6 @@ only on the next `agnes init`. (Initial Workspace Template workspaces get
 `CLAUDE.md` from the template repo instead — see
 [`initial-workspace-override.md`](initial-workspace-override.md).)
 
-To skip writing CLAUDE.md on init:
-
-```bash
-agnes init --server-url https://agnes.example.com --no-claude-md
-```
-
 **Analysts who ran setup while CLAUDE.md generation was temporarily absent** will
 have their file written on the next `agnes init` or `agnes update` run. Any
 existing `CLAUDE.md` is backed up (by `agnes update`) and replaced with the
@@ -38,7 +32,8 @@ overwritten — it is the analyst's personal customisation space.
 
 Admins configure the template via:
 
-- **Admin UI:** `/admin/workspace-prompt` — Jinja2 markdown editor with a
+- **Admin UI:** `/admin/workspace-prompt` (redirects to the consolidated
+  `/admin/prompts` editor) — Jinja2 markdown editor with a
   placeholder cheatsheet, live preview (rendered against the calling admin's
   RBAC context), and save/reset actions.
 - **REST API:**

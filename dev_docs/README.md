@@ -17,6 +17,7 @@ This folder contains documentation for **developers and server administrators** 
   visual standard is `.claude/skills/agnes-conventions/references/design-system.md`.
 - `insights.md` — Activity Center dashboard feature documentation
 - `session_explore.md` — session exploration tooling
+- `POC-mcp-universal.md` — **historical** proof-of-concept walkthrough for the universal MCP source type
 
 Jira webhook integration and server-side processing is documented in
 [`../connectors/jira/README.md`](../connectors/jira/README.md).

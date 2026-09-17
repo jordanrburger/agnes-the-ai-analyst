@@ -102,7 +102,7 @@ agnes admin register-table snowflake_orders \
 
 ## Update an existing entry
 
-No CLI command for this — use REST directly:
+`agnes admin update-table <table_id> --description "…" --query-mode remote` (same fields as the REST body below), or use REST directly:
 
 ```bash
 # change description, source-table, or query-mode on a registered entry
@@ -116,6 +116,8 @@ curl -sS -X PUT \
 Only fields you include in the JSON body are updated — unspecified fields keep prior values.
 
 ## Remove a table
+
+`agnes admin unregister-table <table_id>`, or via REST:
 
 ```bash
 curl -sS -X DELETE \

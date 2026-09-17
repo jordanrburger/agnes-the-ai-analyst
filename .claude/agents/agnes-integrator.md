@@ -17,7 +17,7 @@ commit per task), passed by the parent.
 ## Procedure
 
 1. **Order.** Topologically sort tasks by `depends_on`. The `migration_task_id`
-   (if any) is applied **LAST** — the `SCHEMA_VERSION` ladder is serial, so a
+   (if any) is applied **LAST** — the Alembic `down_revision` chain is serial, so a
    migration must land after all other schema-touching work.
 2. **Bring in each task** in order. For each worktree, apply its commits to the
    target branch (e.g. `git cherry-pick <range>` or `git merge --no-ff` the task

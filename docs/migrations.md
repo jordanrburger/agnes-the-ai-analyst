@@ -25,7 +25,7 @@ migrations/                              ; revision chain
     0003_rbac.py                         ; users + user_groups + members + grants
     0004_ops_triad.py                    ; table_registry + sync_state + sync_history
     0005_config_and_pat.py               ; metric_definitions + instance_templates + PATs
-    0006_lookup.py                       ; view_ownership + column_metadata + bq_cache + sync_settings
+    0006_lookup.py                       ; view_ownership + column_metadata + bq_metadata_cache + user_sync_settings
 
 src/db_pg.py                             ; engine + session singleton
 src/models/                              ; SQLAlchemy 2.0 models (one file per cluster)
@@ -445,7 +445,7 @@ POPULATED from an existing, already-huge table, that backfill itself is the
 expensive part — and the same "don't run it inside the migration's own
 boot-time transaction" reasoning applies.
 
-`migrations/versions/0104_fact_collection_stats.py` (TCRD-296 synthesis
+`migrations/versions/0105_fact_collection_stats.py` (TCRD-296 synthesis
 E.21) is the worked example: `fact_collection_stats`/`fact_collection_
 membership`/`edge_collection_membership` are a maintained summary over
 `claims` (already at 2M+ rows on a live instance), and the migration

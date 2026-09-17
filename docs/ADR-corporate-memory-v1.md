@@ -8,6 +8,10 @@ This ADR records the architectural decisions made to address the three
 high-severity findings raised before V1 of the corporate-memory feature
 ships. V1.5 follow-ups are tracked separately in `docs/TODO.md`.
 
+> **Note (2026-09):** `docs/TODO.md` was never committed to this repository;
+> every `docs/TODO.md` reference below is a historical pointer with no
+> current target. Follow-ups are tracked as GitHub issues instead.
+
 ---
 
 ## Change set overview

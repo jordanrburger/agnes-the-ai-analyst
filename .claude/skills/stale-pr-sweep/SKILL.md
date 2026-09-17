@@ -111,9 +111,10 @@ PRs needing a manual approval, superseded bot PRs to close, and dependabot PRs
 that can never go green (a pin bump that leaves `uv.lock` stale fails `lock-check`
 forever). Add any PR the bridge log never mentioned, as unknown rather than guessed.
 
-Lead with anything blocking releases. `daily-cut.yml` skips while **any open PR
-carries the `release-cut` label** — the label, not a `release:` title — so one
-unapproved cut freezes every release behind it. Check it directly:
+Lead with anything blocking releases. `daily-cut.yml` skips while **an open PR
+carries the `release-cut` label on a `release-cut/v*` branch** — the label, not
+a `release:` title — so an unapproved cut freezes every release behind it until
+the next run closes and re-cuts it after three days (#2330). Check it directly:
 
 ```bash
 gh pr list --label release-cut --state open --json number,title,updatedAt

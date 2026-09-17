@@ -37,11 +37,11 @@ Operator playbook for bootstrapping and running an Agnes instance with full tele
 - Scheduler clones/fetches nightly at 03:00 UTC via `POST /api/marketplaces/sync-all` (admin-only, authed via `SCHEDULER_API_TOKEN`).
 - Manual re-sync: "Sync now" in the admin UI, or `POST /api/marketplaces/{id}/sync`.
 - After sync, `src/marketplace.py` parses `.claude-plugin/marketplace.json` and caches plugin metadata in `marketplace_plugins`.
-- Plugins are served to analysts via `/marketplace.zip` or `/marketplace.git/*` (both PAT-gated, RBAC-filtered). See `CLAUDE.md` → **Claude Code marketplace endpoint** for registration instructions.
+- Plugins are served to analysts via `/marketplace.zip` or `/marketplace.git/*` (both PAT-gated, RBAC-filtered). See `CLAUDE.md` → **Marketplace** and `docs/marketplace.md` for registration instructions.
 
 ### Flea market (community uploads)
 - Analysts upload plugins via `/store/new`. Submissions go through `src/store_guardrails/` LLM-gated approval before becoming visible.
-- Schema v37 tables: `store_entities`, `store_submissions`, `user_store_installs`.
+- DuckDB tables: `store_entities`, `store_submissions`, `user_store_installs`.
 - Admin approves or rejects via `/admin/store`. Approved entities appear on the flea tab and gain attribution in telemetry.
 - No per-team ACL in v1 — guardrails + admin approval are the gatekeepers.
 
@@ -90,7 +90,7 @@ Streamed downloads, audit-logged with row count.
 
 ```bash
 # API
-GET /api/admin/usage/export?format=csv|json|parquet&since=2026-01-01&until=2026-05-01&user_id=42&source=session
+GET /api/admin/telemetry/export?format=csv|json|parquet&since=2026-01-01&until=2026-05-01&user_id=42&source=session
 
 # CLI
 agnes admin usage export --format csv --since 7d --out /tmp/usage.csv
@@ -105,7 +105,7 @@ Manual prune:
 ```bash
 agnes admin usage prune
 # or
-POST /api/admin/usage/prune
+POST /api/admin/telemetry/prune
 ```
 
 ### Ask (LLM Text-to-SQL)
@@ -127,7 +127,7 @@ After a `USAGE_PROCESSOR_VERSION` bump or a schema migration:
 ```bash
 agnes admin usage reprocess
 # or
-POST /api/admin/usage/reprocess
+POST /api/admin/telemetry/reprocess
 ```
 
 This clears `session_processor_state` rows for `processor_name IN ('usage', 'marketplace_rollup_30d')`, `usage_events`, `usage_session_summary`, `usage_tool_daily`, `usage_marketplace_item_daily`, and `usage_marketplace_item_window` in one transaction, then triggers fresh extraction. The verification processor is untouched.

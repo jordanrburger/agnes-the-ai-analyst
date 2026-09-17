@@ -243,7 +243,7 @@ The pipeline writes to two columns and they mean different things:
 
 | Axis        | Column                              | Values                                                                                                | Mutability |
 |-------------|-------------------------------------|-------------------------------------------------------------------------------------------------------|------------|
-| **Verdict** | `store_submissions.status`          | `pending_inline`, `blocked_inline`, `pending_llm`, `approved`, `blocked_llm`, `review_error`, `overridden`, `deleted` | Immutable forensic record of what was decided at review time. Set once, never re-flipped to track later lifecycle changes. |
+| **Verdict** | `store_submissions.status`          | `pending_inline`, `blocked_inline`, `pending_llm`, `unpublished`, `approved`, `blocked_llm`, `review_error`, `overridden`, `deleted` | Immutable forensic record of what was decided at review time. Set once, never re-flipped to track later lifecycle changes. |
 | **Lifecycle** | `store_entities.visibility_status` | `pending`, `approved`, `hidden`, `archived`                                                           | Live state. Flipped by Archive (owner soft-delete), admin override (un-archive), rescan, future bulk ops. |
 
 `'deleted'` is the one verdict value that does double duty —
@@ -438,8 +438,10 @@ Three ways:
 
 1. `guardrails.enabled: false` in `instance.yaml` — explicit operator
    choice. Inline checks still run; LLM step + pending hold are skipped.
-2. Don't set `ANTHROPIC_API_KEY` / `LLM_API_KEY` — auto-falls back to
-   disabled with a startup warning.
+2. ~~Don't set `ANTHROPIC_API_KEY` / `LLM_API_KEY`~~ — this is **not** a
+   way to disable it: with `guardrails.enabled: true` and no provider key,
+   submissions are held at `pending_llm` for an admin retry (fail-CLOSED, see
+   the matrix above) and a boot-time warning is logged. Use option 1.
 3. Per-submission admin override — for known-good uploads that trip a
    false positive.
 

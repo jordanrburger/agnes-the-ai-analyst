@@ -1,5 +1,7 @@
 # Notifications — How notifications work
 
+> **Note:** the `da scripts …` commands and `agnes auth telegram-link` below are not part of the current `agnes` CLI (no `scripts` or `telegram-link` command is registered under `cli/`). Telegram linking happens in the web UI via `POST /api/telegram/verify` (`app/api/telegram.py`; see `dev_docs/telegram_bot.md`).
+
 ## Architecture
 1. User creates a Python script (locally or via Claude Code)
 2. Script queries local DuckDB and produces output

@@ -191,7 +191,7 @@ userinfo stripped first.
 
 `enabled: false` (`--disabled` on `add`, or `PUT .../sources/{id}` with
 `enabled: false`) excludes a source from **both** this scheduled sweep and the
-manual `agnes admin semantic-source sync <id>` / `POST .../sources/{id}/sync`
+manual `agnes admin semantic source sync <id>` / `POST .../sources/{id}/sync`
 — a disabled source's manual sync now answers `409 source_disabled` instead of
 running. Re-enable it (`enabled: true`) to bring it back into rotation for
 both paths.

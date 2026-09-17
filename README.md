@@ -52,8 +52,8 @@ The orchestrator scans `/data/extracts/*/extract.duckdb`, attaches each into `an
 | Mode | Distribution | Sources | Use when |
 |------|--------------|---------|----------|
 | **Batch pull** (`local`) | Parquet on disk, scheduled | Keboola | Source has a native bulk-export and the table fits on disk |
-| **Materialized SQL** (`materialized`) | Parquet on disk, scheduled query | BigQuery, Keboola | Source table is too large to mirror as-is; you want a curated subset / aggregate on disk |
-| **Remote attach** (`remote`) | View only, no download | BigQuery | Table is too large to materialize; latency cost of remote query is acceptable |
+| **Materialized SQL** (`materialized`) | Parquet on disk, scheduled query | BigQuery, Keboola, Databricks, Snowflake | Source table is too large to mirror as-is; you want a curated subset / aggregate on disk |
+| **Remote attach** (`remote`) | View only, no download | BigQuery, Databricks, Snowflake | Table is too large to materialize; latency cost of remote query is acceptable |
 | **Real-time push** | Incremental parquet | Jira | Source is event-driven and you need sub-minute freshness |
 
 The first three modes are what `agnes pull` distributes to analysts. The fourth is server-side only — analysts query Jira data through the same `agnes pull`-distributed parquets.
@@ -126,7 +126,7 @@ agnes admin register-table orders_90d \
     --source-type bigquery \
     --query-mode materialized \
     --query @docs/queries/orders_90d.sql \
-    --schedule "every 6h"
+    --sync-schedule "every 6h"
 ```
 
 The scheduler runs the query through the DuckDB BigQuery extension on each tick that's due, writes the result as a parquet, and the analyst picks it up on the next `agnes pull`. Cost guardrail: `data_source.bigquery.max_bytes_per_materialize` (default 10 GiB) — operations exceeding the BQ dry-run estimate are skipped.
@@ -138,7 +138,7 @@ The scheduler runs the query through the DuckDB BigQuery extension on each tick 
 python3 -m venv .venv && source .venv/bin/activate
 
 # Install dependencies
-uv pip install ".[dev,server]"
+uv pip install ".[dev,server,extraction,session-analysis]"
 
 # Run FastAPI locally with hot reload
 uvicorn app.main:app --reload
@@ -160,12 +160,15 @@ pytest tests/ connectors/ -v                         # everything, ~12 min
 ├── app/                    # FastAPI application
 │   ├── main.py             # App setup, router registration
 │   ├── api/                # REST API (sync, data, catalog, admin, auth)
-│   ├── auth/               # Auth providers (Google OAuth, email magic link, desktop JWT)
+│   ├── auth/               # Auth providers (Google, Microsoft, Keboola, generic SSO, email magic link, password, desktop JWT)
 │   └── web/                # HTML dashboard routes
 ├── connectors/             # Data source connectors (extract.duckdb contract)
 │   ├── keboola/            # Keboola: extractor.py (DuckDB extension) + client.py (fallback)
 │   ├── bigquery/           # BigQuery: extractor.py (remote-only via DuckDB BQ extension)
-│   └── jira/               # Jira: webhook + incremental parquet → extract.duckdb
+│   ├── jira/               # Jira: webhook + incremental parquet → extract.duckdb
+│   ├── databricks/         # Databricks: SQL-warehouse materialization + per-query remote execution
+│   ├── snowflake/          # Snowflake: materialized extracts + per-query remote execution
+│   └── sharepoint/, mcp/, internal/, llm/  # documents, universal MCP, self-telemetry, LLM extraction client
 ├── cli/                    # CLI tool (`agnes pull`, `agnes query`, `agnes admin`)
 ├── services/               # Standalone services (scheduler, telegram_bot, apps_runner sidecar, etc.)
 ├── scripts/                # Utility + migration scripts

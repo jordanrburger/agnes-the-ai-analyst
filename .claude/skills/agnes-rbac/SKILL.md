@@ -44,9 +44,10 @@ Both imports live in `app.auth.access`.
 
 ## Admin layer is the source of truth for auto-sync
 
-For `agnes pull`: `query_mode IN ('local', 'materialized')` plus a
-`resource_grants` row for one of the analyst's groups → table appears in
-their manifest. There is no per-user sync config.
+For `agnes pull`: a `query_mode IN ('local', 'materialized')` table added to a
+data package that is granted to one of the analyst's groups → table appears in
+their manifest (per-table `resource_grants` rows no longer surface tables —
+`app/api/sync.py`). There is no per-user sync config.
 
 ## Auth providers
 

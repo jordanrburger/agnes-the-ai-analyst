@@ -18,7 +18,7 @@ configure root.
 | Env | Handler | Format |
 |-----|---------|--------|
 | `DEBUG=1` | `rich.logging.RichHandler` | colored, clickable file:line, pretty tracebacks |
-| (default) | stdlib `StreamHandler` | JSON to stderr (`ts`, `lvl`, `logger`, `service`, `msg`, optional `request_id`) |
+| (default) | stdlib `StreamHandler` | JSON to stderr (`time`, `severity`, `logger`, `service`, `env`, `replica`, `message`, optional `request_id`) |
 
 `LOG_LEVEL` overrides the level (default `DEBUG` when `DEBUG=1`, else `INFO`).
 
@@ -43,7 +43,7 @@ Per-request HTML overlay that surfaces what the server did to produce the
 page in front of you — headers, routes matched, every DuckDB query, log
 records, timing — without leaving the browser. Powered by
 [`fastapi-debug-toolbar`](https://github.com/mongkok/fastapi-debug-toolbar)
-plus a custom `DuckDBPanel` (see `app/debug_panels/duckdb_panel.py`) that
+plus a custom `DuckDBPanel` (see `app/debug/duckdb_panel.py`) that
 intercepts every `con.execute(sql, params)` from `src/db.py`.
 
 The toolbar is mounted innermost so it sees raw HTML before
@@ -126,7 +126,7 @@ block, JSON 500 body).
 ### Source
 
 - Mount + show-callback: `app/main.py` (search for `DebugToolbarMiddleware`)
-- DuckDB panel: `app/debug_panels/duckdb_panel.py`
+- DuckDB panel: `app/debug/duckdb_panel.py`
 - Dev throw routes: `app/web/router.py` (`/_debug/throw/...`)
 
 ## Running locally
@@ -143,7 +143,7 @@ Open `http://localhost:8000/dashboard`.
 The telegram bot writes to stdout (captured by Docker). Read its logs with:
 
 ```bash
-docker compose logs -f notify-bot
+docker compose logs -f telegram-bot
 ```
 
 (Previously bots wrote to `/data/notifications/bot.log` via a FileHandler. That

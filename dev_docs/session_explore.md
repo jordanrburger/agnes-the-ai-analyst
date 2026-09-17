@@ -7,7 +7,7 @@ Guide for exploring Claude Code session transcripts to identify friction points 
 **Server:** `your-server` (alias: `kids`)
 **Path:** `/data/user_sessions/`
 
-Sessions are collected by systemd service `session-collector.timer` (runs every 30 minutes).
+Sessions are collected by the `session-collector` job, which the scheduler enqueues every `SCHEDULER_SESSION_COLLECTOR_INTERVAL` seconds (default 600 = 10 minutes) via `POST /api/admin/run-session-collector` (`services/session_collector/collector.py`).
 
 ### Directory Structure
 

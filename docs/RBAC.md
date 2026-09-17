@@ -31,7 +31,7 @@ analyst visibility into that table — ordinary analyst access is entirely
 Data-Package-mediated (`src/rbac.py::can_access_table` / `get_accessible_tables`).
 What a direct `TABLE` grant still does is set the ceiling that **agent
 scoping** (`tables_mode='selected'`, `src/agent_scope_intersection.py::
-compute_agent_intersection`) and **co-session** grant intersection
+resolve_agent_authority`) and **co-session** grant intersection
 (`src/grant_intersection.py::compute_grant_intersection`) narrow against —
 both read `app.auth.access._allowed_ids_for_user(owner_id, 'table')`, a raw
 `resource_grants` lookup that never expands through a Data Package.
@@ -44,7 +44,7 @@ true with the one-agent-model change (`docs/superpowers/plans/
 
 What is true: the data axis resolves to `raw TABLE grants ∪ tables in the
 identity's data packages` (`src/agent_scope_intersection.py`
-`_axis_allowed_ids`, the `base | _package_table_ids(pkgs)` branch). A
+`_owner_ids_for_type`, the `base | _package_table_ids(pkgs)` branch). A
 declared `data_package` scope row stands for its member tables and is
 expanded LIVE per request, so a package edit reaches every agent scoped to
 it without a re-save. The `/agents` builder only ever declares packages,

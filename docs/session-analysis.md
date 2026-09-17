@@ -63,6 +63,7 @@ All keys live under `session_analysis:` in `instance.yaml`:
 | `model` | `""` (blank) | Blank means **the instance's own `ai.model`** — whatever the rest of Agnes uses, which may be a frontier model. It is not a cheap default. Because this feature makes one call per conversation, pinning a small structured-extraction model here is the cost control: measured locally, a small model costs roughly $0.0024/conversation. `/admin/session-analysis` shows the model actually resolved. |
 | `corpora` | `[]` (both) | Subset of `["chat", "analyst"]`. An empty list, an absent key, or a list containing only unrecognized values all mean "run both corpora". An unrecognized entry inside an otherwise-valid list is silently dropped, not rejected. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
+| `interval_minutes` | `60` | Clamped to `[5, 1440]`. How often the scheduler fires both facet rows (see [Scheduling](#scheduling)); the `SCHEDULER_SESSION_FACETS_INTERVAL` env var, when set, overrides it. |
 | `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
 
 `get_session_analysis_config()` (`app/instance_config.py`) is the single
@@ -105,12 +106,13 @@ answers `400` for an unregistered processor and would otherwise paint
 | `session-processor:facets` | `analyst` | `POST /api/admin/run-session-processor?processor=facets` |
 | `session-facets` | `chat` | `POST /api/jobs` with `{"kind": "session-facets"}` (LIGHT lane worker job) |
 
-Both fire on `SCHEDULER_SESSION_FACETS_INTERVAL` (seconds; default `3600`,
-i.e. `every 1h`). That env var is the **only** thing that sets the cadence:
-`FacetsProcessor.cadence_minutes = 60` mirrors the default and satisfies the
-`SessionProcessor` contract, but nothing reads it — no processor's real
-cadence is derived from that attribute. Hourly is deliberate: every tick can
-spend real LLM money, so this runs an order of magnitude less often than the
+Both fire on `session_analysis.interval_minutes` (default `60`, i.e.
+`every 1h`); the `SCHEDULER_SESSION_FACETS_INTERVAL` env var (seconds), when
+set, overrides it for one deployment. Those two are the **only** things that
+set the cadence: `FacetsProcessor.cadence_minutes = 60` mirrors the default
+and satisfies the `SessionProcessor` contract, but nothing reads it — no
+processor's real cadence is derived from that attribute. Hourly is
+deliberate: every tick can spend real LLM money, so this runs an order of magnitude less often than the
 cheap local processors.
 
 Each tick is additionally bounded by `max_conversations_per_run` (see
@@ -130,7 +132,8 @@ mid-turn at tick time is left for the next tick rather than extracted twice.
 ## Incremental caching
 
 Facet extraction costs one LLM call per conversation, so both drivers cache
-on the pair **(source, thread_id, conversation_end)**. `conversation_end`
+on the pair **(source, thread_id, conversation_end)** (plus `prompt_version`,
+see below). `conversation_end`
 plays double duty: it is a reporting field on the stored row, and it is the
 cache key. A driver reads the current `(thread_id -> conversation_end)` map
 for its corpus once per tick (`SessionFacetsPgRepository.get_cache_keys`,
@@ -146,14 +149,16 @@ Two things invalidate the whole cache, not just one conversation:
 
 - **A processor `version` bump.** `FacetsProcessor.version` is read by the
   analyst-corpus session-pipeline framework; incrementing it reprocesses
-  every session regardless of its cached `conversation_end`. There is no
-  equivalent lever on the chat-corpus worker job today — see
-  [Known limitations](#known-limitations).
+  every session regardless of its cached `conversation_end`. The
+  chat-corpus worker job has no processor `version`; its equivalent lever is
+  the `PROMPT_VERSION` bump below.
 - **A `PROMPT_VERSION` bump** (`src/session_analysis/record.py`). This
-  constant is stored on every row (`prompt_version`) but nothing currently
-  reads it back to force a re-extraction — bumping it is a signal for a
-  human doing a deliberate prompt change to also force a backfill (see
-  [Known limitations](#known-limitations)), not an automatic trigger. Bump
+  constant is stored on every row (`prompt_version`) and read back on every
+  tick: `already_extracted` (`record.py`) treats a stored row as current only
+  when its `prompt_version` is at this generation or newer, and the chat
+  driver's watermark is versioned (`session_facets:v{PROMPT_VERSION}`), so a
+  bump re-walks and re-extracts the whole corpus automatically (see
+  [Known limitations](#known-limitations)). Bump
   it **only** for a deliberate prompt change: every existing row becomes
   stale project-wide the moment you do, and reprocessing the backlog costs
   real LLM money.

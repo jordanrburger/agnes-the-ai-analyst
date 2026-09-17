@@ -8,7 +8,7 @@ Single source of truth for working on Agnes against `localhost`. Covers the dev-
 make local-dev
 ```
 
-Then open <http://localhost:8000>. You land on `/dashboard` already logged in as `dev@localhost` (role `admin`) and your `/me/profile` shows two mocked Workspace groups. No login screen, no `.env` file, no SMTP, no GCP project — just code.
+Then open <http://localhost:8000>. You land on `/dashboard` already logged in as `dev@localhost` (role `admin`). No login screen, no `.env` file, no SMTP, no GCP project — just code.
 
 On Windows (or anywhere GNU Make / bash aren't available), `scripts\run-local-dev.ps1` is the feature-equivalent sibling — same compose stack, same `LOCAL_DEV_GROUPS` default. Verified on Docker Desktop for Windows.
 
@@ -50,6 +50,13 @@ NEVER enable this in a deployment reachable from the internet.
 If you don't see that banner at boot, dev mode isn't on — check `LOCAL_DEV_MODE=1` made it into the container's env.
 
 ## Mocking Google Workspace groups
+
+> **Status (verified against current code):** `session.google_groups` no longer exists — the OAuth
+> callback now writes Workspace memberships into `user_group_members` (`app/auth/group_sync.py`), and
+> `/me/profile` lists those memberships, not session groups. Today `LOCAL_DEV_GROUPS` is parsed by
+> `app/auth/dependencies.py::get_local_dev_groups` and reported in the startup banner only; nothing
+> else reads it, so the mocked groups do not reach `/me/profile` or any group-aware code path. The
+> rest of this section describes the pre-v12 behaviour.
 
 `/me/profile` and any future group-aware code path read `session.google_groups`. In production that field gets populated by the OAuth callback (`app/auth/providers/google.py`) from a Cloud Identity `searchTransitiveGroups` call. In dev there's no OAuth round-trip, so the field stays empty unless we mock it.
 

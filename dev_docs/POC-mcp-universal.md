@@ -1,3 +1,5 @@
+> **Historical (2026-09 note):** proof-of-concept walkthrough kept for the record. The feature has since shipped and moved on (e.g. `mcp_sources` is documented at v64+ with `scope`/`connect_hint` columns); read `docs/` and the code for current behavior. Only broken file links below were fixed.
+
 # Universal MCP — POC walkthrough
 
 > **Status:** Proof-of-concept on branch `zs/universal-mcp-poc` (off `mf/agnes-cowork`).
@@ -68,7 +70,7 @@ UPSTREAM MCP SERVER                   AGNES (this branch)             AI CLIENTS
 | Inbound connector | `connectors/mcp/{__init__,client,classifier,extractor}.py` |
 | Outbound generator | `app/api/mcp/{__init__,tools_generator}.py`, hooked into `app/api/mcp_http.py:make_sse_app()` |
 | Admin REST | `app/api/admin_mcp.py` (16 routes under `/api/admin/mcp-sources` + `/api/admin/mcp-tools`) |
-| Admin UI | `app/web/templates/admin_mcp_{sources,source_detail,tool_grants}.html` + `app/web/router.py` shell routes + nav entry in `app/web/templates/_app_header.html` |
+| Admin UI | `app/web/templates/admin_mcp_{sources,source_detail,tool_grants}.html` + `app/web/router.py` shell routes + nav entry in `app/web/templates/_app_rail.html` (was `_app_header.html`, deleted with the topnav chrome) |
 | Admin CLI | `cli/commands/admin_mcp.py` — `agnes admin mcp source/tool …` |
 | Mock fixture | `scripts/dev/mock_crm_mcp_server.py` — 15 mock accounts, 20 contacts; tools: `listAccounts`, `searchContacts`, `getAccount` |
 | Headless e2e demo | `scripts/dev/poc_mcp_e2e.py` — runs the whole pipeline without a live server (for CI / smoke) |

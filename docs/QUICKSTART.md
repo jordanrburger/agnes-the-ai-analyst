@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- Python 3.10+
+- Python 3.11+ (`requires-python = ">=3.11,<3.14"` in `pyproject.toml`)
 - Docker + Docker Compose (for production deployment)
 - Data source credentials (Keboola token, BigQuery project, etc.)
 

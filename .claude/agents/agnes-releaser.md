@@ -58,9 +58,11 @@ Triggered by the user / main agent saying "review the release-cut PR" or
    - **Report:** print the version, the branch/PR, and tell the user: "cut PR
      opened. Merge it yourself when ready."
 
-You do NOT run `gh pr merge` — on the cut PR, `daily-cut.yml` already armed
-auto-merge when it opened it, so the PR needs an approving review and nothing
-else. Report it as awaiting approval, and never approve it yourself.
+You do NOT run `gh pr merge` — `daily-cut.yml` deliberately does not arm
+auto-merge; `release-cut-approve.yml` approves the cut once its content
+verifies and queues it in the same run (without `RELEASE_CUT_APPROVE_TOKEN`
+it needs one human approval). Report it as awaiting approval, and never
+approve it yourself.
 
 ## Phase 2 — post-merge (now automatic; this is the repair path)
 
@@ -106,8 +108,8 @@ PR has merged.
 
 ## Never do
 
-- Never run `gh pr merge` (the cut PR already has auto-merge armed) and never
-  approve the cut PR yourself.
+- Never run `gh pr merge` (queueing the cut PR is `release-cut-approve.yml`'s
+  job) and never approve the cut PR yourself.
 - Never `git push --force`.
 - Never amend commits that are already on `main`.
 - Never tag before merge.

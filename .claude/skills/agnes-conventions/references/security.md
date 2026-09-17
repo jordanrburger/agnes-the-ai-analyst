@@ -17,7 +17,7 @@ values, so `?`-params don't apply. Bare `f'"{name}"'` lets a `"` in the name
 break out.
 
 - ❌ `sql = f'SELECT COUNT("{col_name}") FROM {view}'`
-- ✅ `from src.profiler import quote_ident` → `quote_ident(col_name)` (doubles `"`).
+- ✅ `from src.sql_ident import quote_ident` → `quote_ident(col_name)` (doubles `"`; `src.profiler` re-exports it).
 
 Any new `f'"{...}"'` around an untrusted identifier is a finding. Column names
 from `DESCRIBE`/`information_schema` over an uploaded file ARE untrusted.

@@ -20,7 +20,8 @@ unclear.
 
 ## Thread safety
 
-All write paths take `self._rebuild_lock` (a `threading.Lock`). New write
+All write paths take the module-level `_rebuild_lock` (a `threading.Lock` in
+`src/orchestrator.py`, held together with the cross-process `rebuild_lease()`). New write
 paths — anything that DETACHes / re-ATTACHes / updates `sync_state` — MUST
 hold the lock. Read paths must not hold it.
 
@@ -58,14 +59,17 @@ source so views like `kbc."bucket"."table"` resolve.
 
 ## Schema migrations
 
-`src/db.py` auto-migrates from `v1 → vN` on startup. Per-version notes live
-in `CHANGELOG.md`. Adding a schema version means:
+`src/db.py` auto-migrates existing DuckDB files from `v1 → vN` on startup,
+but that ladder is **frozen** at `FROZEN_DUCKDB_SCHEMA_VERSION` (A3 —
+`CLAUDE.md` → "Dual-backend discipline"; gate:
+`tests/test_db_schema_version_frozen.py`). A new schema change is an Alembic
+revision only — see `agnes-conventions/references/migration.md`:
 
-1. Bumping the version constant in `src/db.py`.
-2. Adding the `vN-1 → vN` migration step.
-3. Adding a CHANGELOG fragment (`changelog.d/<slug>.md`, `### Internal`) that names the version.
-4. Updating documentation that references the schema version (search for
-   "schema v" in `docs/` + `CLAUDE.md`).
+1. `migrations/versions/00NN_<desc>.py` chained to the current head, its id
+   appended to `migrations/shipped_revision_ids.txt`.
+2. `src/db_pg.py` `Base.metadata` updated to match.
+3. A CHANGELOG fragment (`changelog.d/<slug>.md`, `### Internal`).
+4. Do NOT bump `SCHEMA_VERSION` or add a `_vN_to_v(N+1)` step.
 
 ## Files NOT to modify
 

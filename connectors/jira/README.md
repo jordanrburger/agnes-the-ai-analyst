@@ -20,7 +20,7 @@ Real-time sync of Jira support tickets for AI-powered analysis.
 │                    (your-instance.example.com)                              │
 │                                                                             │
 │  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │  Flask Webapp (/webhooks/jira)                                      │   │
+│  │  FastAPI app  (/webhooks/jira)                                      │   │
 │  │                                                                     │   │
 │  │  1. Verify HMAC-SHA256 signature                                    │   │
 │  │  2. Log raw webhook event                                           │   │
@@ -46,7 +46,7 @@ Real-time sync of Jira support tickets for AI-powered analysis.
 │                                        │                                    │
 │                                        ▼                                    │
 │  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │  incremental_jira_transform.py (called automatically)               │   │
+│  │  incremental_transform.py (called automatically)                    │   │
 │  │                                                                     │   │
 │  │  • Load saved issue JSON                                            │   │
 │  │  • Extract fields, convert ADF to plain text                        │   │
@@ -127,13 +127,13 @@ one tombstoned the *whole* issue.
 
 ### 2. Webhook Receiver
 
-**File:** `connectors/jira/webhook.py`
+**File:** `app/api/jira_webhooks.py`
 
-Flask blueprint that handles incoming webhooks:
+FastAPI router (prefix `/webhooks`) that handles incoming webhooks:
 
 ```python
-@jira_bp.route("/jira", methods=["POST"])
-def receive_jira_webhook():
+@router.post("/jira")
+async def receive_jira_webhook(request: Request):
     # 1. Verify HMAC signature
     # 2. Parse JSON payload
     # 3. Log event to webhook_events/
@@ -145,8 +145,7 @@ def receive_jira_webhook():
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/webhooks/jira` | POST | Receive webhooks from Jira |
-| `/webhooks/jira/health` | GET | Health check, shows config status |
-| `/webhooks/jira/test` | POST | Manual issue fetch (debug mode only) |
+| `/webhooks/jira/health` | GET | Health check, shows config status (admin) |
 
 ### 3. Jira Service
 
