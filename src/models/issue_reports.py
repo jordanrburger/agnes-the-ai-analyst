@@ -64,6 +64,32 @@ class IssueReport(Base):
     resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     webhook_delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # -- external tracker mirror (migration 0122) ----------------------
+    #
+    # Vendor-neutral by requirement (``CONTRIBUTING.md`` -> "Vendor-agnostic
+    # public repo"): a configured external endpoint, never a named product.
+    # An instance with no tracker configured leaves every one of these NULL
+    # for ever.
+    #
+    # Nullable with no default ON PURPOSE. The ABSENCE of a delivery marker
+    # is the retry queue: a failed send leaves ``external_key`` NULL and the
+    # next tick re-sends, which is safe because the receiving side keys
+    # idempotency on the Agnes id. ``external_error`` is for genuinely
+    # non-retryable failures only and must stay clearable, or one transient
+    # blip strands a report for ever.
+    external_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_filed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    external_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: The tracker's classification after triage. NULL means nobody has
+    #: looked at it yet, and renders as nothing rather than as a default.
+    external_category: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: The ordering fence for inbound changes, and SEPARATE from
+    #: ``updated_at`` because the two measure different clocks:
+    #: ``updated_at`` is bumped by every local write, so reusing it would
+    #: make the first local comment newer than every later snapshot and
+    #: every inbound change would be ignored from then on.
+    external_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     __table_args__ = (
         Index("idx_issue_reports_status", "status"),
         Index("idx_issue_reports_created_by", "created_by"),
@@ -91,7 +117,35 @@ class IssueComment(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
 
+    # -- external tracker mirror (migration 0122) ----------------------
+    #: Both the echo guard and the deduplication key. A comment Agnes sent
+    #: carries the id the tracker gave it, so the next inbound snapshot
+    #: skips it; a comment that arrived carries the id it came with, so a
+    #: re-push of the same thread inserts nothing. Authorship cannot do this
+    #: job: both reply channels produce reporter-authored comments.
+    external_comment_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Who wrote it, as the tracker names them. ``author_kind`` only decides
+    #: which side of the conversation a comment renders on; this is the
+    #: attribution. A synced comment has no ``author_email`` and no
+    #: ``author_id``, so without this the page shows no author at all.
+    author_display_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     __table_args__ = (
         Index("idx_issue_comments_issue_created", "issue_id", "created_at"),
         Index("idx_issue_comments_owner", "issue_owner_id"),
+        # Partial + unique: the deduplication read and the insert that
+        # follows it are two steps, and two inbound pushes for one report
+        # can run concurrently. This is what makes the deduplication total
+        # rather than merely likely — the loser aborts, the endpoint answers
+        # non-2xx, and the sender re-pushes into a state the read can see.
+        # Partial because a locally authored comment has no external id and
+        # several such NULLs on one issue are the ordinary case.
+        Index(
+            "uq_issue_comments_external_id",
+            "issue_id",
+            "external_comment_id",
+            unique=True,
+            postgresql_where=text("external_comment_id IS NOT NULL"),
+        ),
     )
