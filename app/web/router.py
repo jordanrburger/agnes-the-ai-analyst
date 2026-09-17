@@ -5152,6 +5152,14 @@ async def semantic_layer_list(
     # removes the misleading card. Full disambiguation (both reachable) needs a
     # unique-per-row URL, the follow-up noted on `_readable_model_by_slug`.
     readable_rows = readable_semantic_model_rows(user, conn, surface="/semantic-layer")
+    #: Unfiltered — every registry below (the flat metric/glossary tabs, and
+    #: the Model facet's labels) needs the FULL declaring-model index
+    #: regardless of `source_ref`, since a metric or term declared by a model
+    #: from a different source still has to attribute and link correctly even
+    #: while the Models tab itself is narrowed (Devin #2534: filtering this
+    #: set fed a half-populated index to `DeclaringModels`, so a metric from
+    #: the OTHER source silently lost its model link and read as "Defined
+    #: directly").
     newest_by_slug = newest_rows_by_slug(readable_rows)
 
     # `source_ref` (#2534) narrows the Models tab to one CONFIGURED semantic
@@ -5161,11 +5169,19 @@ async def semantic_layer_list(
     # narrow what the caller could already read, never widen it. An unknown
     # or empty-provenance value simply matches nothing, rendering the page's
     # existing empty state rather than erroring.
+    #
+    # Filtered BEFORE the slug dedupe, not after (Devin #2534): a slug is
+    # unique only per (source, source_ref), so two different sources can own
+    # a same-slug model. Deduping first and filtering second would let a
+    # NEWER row from another source win the slug and then get discarded by
+    # the filter, silently hiding the requested source's own (older) row even
+    # though its own count on `/admin/semantic-sources` says it owns one.
     source_ref_filter = (source_ref or "").strip() or None
     if source_ref_filter:
-        newest_by_slug = {
-            slug: row for slug, row in newest_by_slug.items() if row.get("source_ref") == source_ref_filter
-        }
+        filtered_rows = [row for row in readable_rows if row.get("source_ref") == source_ref_filter]
+        models_by_slug = newest_rows_by_slug(filtered_rows)
+    else:
+        models_by_slug = newest_by_slug
 
     #: Resolved once, only when needed, for the banner below — the source's own
     #: display name when `source_ref` still names a configured source, the raw
@@ -5181,7 +5197,7 @@ async def semantic_layer_list(
             source_ref_name = str(src_row["name"])
 
     models = []
-    for row in newest_by_slug.values():
+    for row in models_by_slug.values():
         model = model_of(row)
         models.append(
             {

@@ -1148,6 +1148,18 @@
     // query sitting in the box, describing a filter that was not applied.
     const INITIAL_Q = new URLSearchParams(window.location.search).get('q') || '';
 
+    // #2534: same reasoning as INITIAL_Q above, read before the engine's
+    // first apply() can rewrite the address. `source_ref` is a SERVER-side
+    // filter (the client facet engine has no per-configured-source
+    // dimension — see the banner's own note), so nothing here ever changes
+    // its value; it only has to survive being rebuilt by syncUrl() below.
+    // Before this fix, the very first apply() replaceState'd it straight out
+    // of the URL, so the page stayed filtered (the rendered rows never
+    // change) while a reload or a copied link silently opened the whole list
+    // (Devin review, #2534). Clearing it is the chip's `x`, which navigates
+    // to the bare URL rather than going through this function at all.
+    const INITIAL_SOURCE_REF = new URLSearchParams(window.location.search).get('source_ref') || '';
+
     function syncUrl() {
         const active = document.querySelector('#sl-tabs .fbar-seg__btn.is-active');
         const tab = (active && active.getAttribute('data-own')) || 'models';
@@ -1157,6 +1169,7 @@
         // page, so a link to it and a click on its own tab agree.
         if (tab !== 'models') p.set('tab', tab);
         if (q) p.set('q', q);
+        if (INITIAL_SOURCE_REF) p.set('source_ref', INITIAL_SOURCE_REF);
         // …and whatever conversation the reader arrived from (#2258). This
         // rebuilds the query from scratch, so anything not re-set here is
         // erased from the address on the first apply: the back link kept

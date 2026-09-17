@@ -398,6 +398,75 @@ class TestSourceRefFilter:
         assert r.status_code == 200
         assert "Showing models from" not in r.text
 
+    def test_the_filter_survives_the_clients_own_url_rewrite(self, seeded_app):
+        """Devin review, #2534: the shared filter engine's first `apply()`
+        rebuilds the address bar from scratch (`syncUrl()`), and it knew
+        nothing about `source_ref` — so the very first render replaced the
+        URL WITHOUT it, even though the rendered rows stayed filtered. A
+        reload or a copied link then silently opened every model. `syncUrl`
+        must re-set `source_ref` from the value the page loaded with, the
+        same way it already does for `q` (`INITIAL_Q`)."""
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "INITIAL_SOURCE_REF" in r.text
+        assert "p.set('source_ref', INITIAL_SOURCE_REF)" in r.text
+
+    def test_a_duplicate_slug_from_another_source_does_not_hide_the_requested_row(self, seeded_app):
+        """Devin review, #2534: a slug is unique only per ``(source,
+        source_ref)``, so two different sources can own a same-slug model.
+        Deduping to one row per slug BEFORE applying the filter let a NEWER
+        row from another source win the slug and then get discarded by the
+        filter — hiding the requested source's own (older) row even though
+        its own count on `/admin/semantic-sources` says it owns one. The
+        filter must run before the dedupe, not after."""
+        _seed_model(id="manual/_/older", slug="dup", source="ossie_git", source_ref="src-a")
+        _seed_model(id="manual/_/newer", slug="dup", source="ossie_upload", source_ref="src-b")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert 'href="/semantic-layer/dup"' in r.text, "source A's own row must still render a card"
+
+    def test_source_ref_filter_does_not_starve_other_sources_glossary_attribution(self, seeded_app):
+        """Devin review, #2534: narrowing the Models tab to one source must
+        not narrow `DeclaringModels` too. A term declared by a model from a
+        DIFFERENT (filtered-out) source must still resolve to that model on
+        the All-glossary tab, not fall back to "Defined directly" — the two
+        registries render together on this page regardless of which tab is
+        active, so a half-populated declaring-index corrupts a tab the
+        `source_ref` filter was never meant to touch."""
+        from src.repositories import glossary_repo, semantic_model_repo
+
+        # Only model-a's document declares "ARR" (the shared `_document_json`
+        # fixture's own custom_extensions glossary). model-b is seeded with a
+        # bare document that declares nothing, so any attribution of "ARR" to
+        # it (or to neither) would be this bug, not a coincidence of the
+        # shared fixture content.
+        _seed_model(id="manual/_/model-a", slug="model-a", source="ossie_git", source_ref="src-a")
+        semantic_model_repo().upsert(
+            id="manual/_/model-b",
+            slug="model-b",
+            name="model-b",
+            description=None,
+            document="# fixture, not schema-authored",
+            document_json={"semantic_model": [{"name": "model-b", "datasets": []}]},
+            spec_version="0.2.0.dev0",
+            content_hash="hash-model-b",
+            source="ossie_upload",
+            source_ref="src-b",
+            status="valid",
+            validation_errors=None,
+            validated_at=None,
+        )
+        glossary_repo().create(id="g1", term="ARR", definition="Annual recurring revenue.", source="manual")
+
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=all_glossary&source_ref=src-b", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert 'class="sl-row__prov">model-a<' in r.text
+        assert "Defined directly" not in r.text
+
 
 class TestAModelIdPinsWhichSameSlugRowOpens:
     """Devin on #2467: a link that names ONE row cannot be built from its slug

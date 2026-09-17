@@ -100,7 +100,21 @@ class TestOwnedModelCountColumn:
         renderer = body.split("function fmtOwnedModels")[1].split("\nfunction ")[0]
         positive = renderer.split("if (n > 0)")[1]
         assert "source_ref=" in positive
-        assert "encodeURIComponent(s.id)" in positive
+        assert "encodeURIComponent(ref)" in positive
+
+    def test_the_link_uses_the_resolved_ref_not_the_bare_source_id(self, seeded_app):
+        """#2534 (Devin review): a migrated source's models are stamped under
+        its RESOLVED provenance ref, which can differ from its own row id —
+        `owned_model_count` already resolves this to get the count right, and
+        the link must use the same value (`owned_model_source_ref`,
+        `src/semantic/ownership.py`) or a migrated source's own link opens an
+        empty list while its cell states a positive count. `s.id` survives
+        only as the fallback for the (already-`null`-count) unresolvable
+        case."""
+        body = self._body(seeded_app)
+        renderer = body.split("function fmtOwnedModels")[1].split("\nfunction ")[0]
+        positive = renderer.split("if (n > 0)")[1]
+        assert "s.owned_model_source_ref || s.id" in positive
 
     def test_a_count_of_zero_is_not_a_link(self, seeded_app):
         """Nothing to open. A link landing on a list this source contributed
