@@ -123,8 +123,12 @@ class ChatRun:
 #: attention badge at once. Both messages say the turn MAY have continued
 #: where this process could no longer watch it — the same honesty
 #: ``app/chat/agent_run_close.py`` applies to an exhausted wait, rather than
-#: asserting an ending nobody observed. A sandbox that crashed for good is a
-#: real ``failed``: that turn is not continuing anywhere.
+#: asserting an ending nobody observed. ``session_ended`` — a kill, which
+#: destroys the sandbox — makes no such claim: nothing is continuing, but the
+#: agent did not fail either, so it is a ``cancelled`` that points at the
+#: partial answer ``_partial_save`` has just written. A sandbox that crashed
+#: for good is the one real ``failed``: that turn is not continuing anywhere
+#: and nothing chose to end it.
 CLOSE_REASONS: dict[str, tuple[str, str, str]] = {
     "session_paused": (
         "cancelled",
@@ -137,6 +141,12 @@ CLOSE_REASONS: dict[str, tuple[str, str, str]] = {
         "gateway_handover",
         "another gateway took this session over mid-turn; the turn may have continued there — "
         "open the session to see what arrived",
+    ),
+    "session_ended": (
+        "cancelled",
+        "session_ended",
+        "the session was torn down with this turn in flight; whatever had arrived is saved in the "
+        "transcript, marked interrupted",
     ),
     "runner_gone": (
         "failed",

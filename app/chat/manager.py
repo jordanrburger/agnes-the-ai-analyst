@@ -4336,8 +4336,21 @@ class ChatManager:
                 return
             session = self._repo.get_session(live.chat_id)
             if session is None:
+                # The session row went away under us, so there is no respawn
+                # to make — and with it no redelivery, which is what would
+                # otherwise have closed a turn still in flight on its way to
+                # opening the replacement.
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 return
-            new_handle = await self._spawn_runner(session, session_dir)
+            try:
+                new_handle = await self._spawn_runner(session, session_dir)
+            except BaseException:
+                # Same gap, other cause: the respawn raised, so nothing
+                # downstream will ever reach this turn's run again. Closed
+                # before the failure propagates, exactly as the give-up
+                # branch above does.
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                raise
             await self._install_runner(live, new_handle)
             live.state = SessionState.ACTIVE
             # Refresh the persisted refs or a later pause/resume cycle would
@@ -5872,7 +5885,13 @@ class ChatManager:
         self._flush_pending_tool_audits(live)
         # This path clears `turn_in_flight` outside the pump, so it owes the
         # turn span its end too — an unended span is never exported at all.
-        self._close_turn(live, {"type": "done"})
+        #
+        # `session_ended`, not the `no_answer` a bare synthesized `done`
+        # would imply: a teardown is not the agent failing, and an idle reap
+        # or a capacity eviction must not put a red mark (and an owner's
+        # attention badge) on every conversation it collects. The partial
+        # answer this method just persisted is what the run points at.
+        self._close_turn(live, {"type": "done"}, reason="session_ended")
         live.turn_buffer.clear()
         live.turn_in_flight = False
         # A turn that died without a ``done`` never reaches the pump's status

@@ -201,6 +201,19 @@ class TestHowATurnsEndBecomesARunStatus:
             # ...and each says plainly that it did not watch the ending.
             assert "may have continued" in (message or ""), reason
 
+    def test_a_teardown_is_not_the_agent_failing(self):
+        """An idle reap or a capacity eviction collects conversations by the
+        dozen. Marking each one failed would put a red row — and an owner's
+        attention badge — on every one of them."""
+        from src.agent_runs import ATTENTION_STATUSES
+
+        status, code, message = chat_run_outcome(
+            {"type": "done"}, error_kind=None, turn_outcome=None, reason="session_ended"
+        )
+        assert (status, code) == ("cancelled", "session_ended")
+        assert status not in ATTENTION_STATUSES
+        assert "transcript" in (message or ""), "it must point at the partial answer that was saved"
+
     def test_a_dead_sandbox_is_a_real_failure(self):
         # Nothing is continuing anywhere for this one.
         status, code, _ = chat_run_outcome({"type": "done"}, error_kind=None, turn_outcome=None, reason="runner_gone")
@@ -839,6 +852,57 @@ class TestATurnThisProcessCanNoLongerSeeStillEnds:
         assert "may have continued" in closed["error_message"]
 
 
+class TestEveryRespawnFailureEndsTheRunToo:
+    """The watcher keeps a run open across the first two crashes because a
+    successful respawn redelivers the turn and closes it on the way. Every
+    path that does NOT reach that redelivery owes the run a close."""
+
+    def _crashing(self, manager, monkeypatch):
+        from app.chat import routing
+
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: routing.this_gateway_id())
+
+    def test_a_vanished_session_row_does_not_strand_the_run(self, manager, runs_repo, monkeypatch):
+        self._crashing(manager, monkeypatch)
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            await manager._deliver_local_user_message(live, "q")
+            assert live.turn_run is not None
+            # First crash — a respawn would normally follow, but the row is
+            # gone, so the watcher returns without one.
+            monkeypatch.setattr(manager._repo, "get_session", lambda _cid: None)
+            live.handle.killed = True
+            await manager._wait_for_exit_and_respawn(live, session_dir=None)
+            assert live.turn_run is None
+
+        asyncio.run(_run())
+        (closed,) = runs_repo.closed
+        assert closed["status"] == "failed" and closed["error_code"] == "subprocess_crashed"
+
+    def test_a_respawn_that_raises_closes_before_it_propagates(self, manager, runs_repo, monkeypatch):
+        self._crashing(manager, monkeypatch)
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            await manager._deliver_local_user_message(live, "q")
+
+            async def _boom(*a, **kw):
+                raise RuntimeError("no sandbox capacity")
+
+            monkeypatch.setattr(manager, "_spawn_runner", _boom)
+            live.handle.killed = True
+            with pytest.raises(RuntimeError, match="no sandbox capacity"):
+                await manager._wait_for_exit_and_respawn(live, session_dir=None)
+            assert live.turn_run is None
+
+        asyncio.run(_run())
+        assert len(runs_repo.closed) == 1
+        assert runs_repo.closed[0]["error_code"] == "subprocess_crashed"
+
+
 class TestTwoParticipantsSendingAtOnce:
     """`LiveSession` holds exactly ONE turn. Whichever delivery installs its
     turn last is the one the session is in — so that order has to be the
@@ -898,6 +962,25 @@ class TestTwoParticipantsSendingAtOnce:
         # taking over — never left open and never closed twice.
         assert len(runs_repo.closed) == 1
         assert runs_repo.closed[0]["id"] == at_write[0][0]
+
+
+class TestATornDownSessionEndsItsRunGently:
+    def test_killing_a_session_mid_turn_does_not_file_a_failure(self, manager, runs_repo):
+        """`kill()` reaches `_partial_save`, which saves whatever arrived and
+        marks it interrupted. The run must say the same thing."""
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            await manager._deliver_local_user_message(live, "q")
+            assert live.turn_run is not None
+            manager._partial_save(live, reason="idle_reap")
+            assert live.turn_run is None
+
+        asyncio.run(_run())
+        (closed,) = runs_repo.closed
+        assert closed["status"] == "cancelled" and closed["error_code"] == "session_ended"
+        assert runs_repo.acknowledged == [], "a cancel never asks for attention in the first place"
 
 
 class TestRecordingARunNeverCostsTheTurn:
