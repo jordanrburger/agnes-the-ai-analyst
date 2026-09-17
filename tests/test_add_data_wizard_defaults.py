@@ -326,6 +326,49 @@ class TestAPackageIsNamedOrItIsNotCreated:
         # suggest — and suggests nothing rather than a placeholder.
         assert got["one"] == [""]
 
+    def test_renaming_a_tray_mid_creation_cannot_create_it_twice(self):
+        """Regression (Devin on #2621): the create button's `disabled` stopped
+        being a lock the moment `_updateBundleCta` started writing it, because
+        the rename handler calls that on every keystroke. Typing while the
+        POSTs are in flight re-enabled the button, and a second click re-entered
+        the loop over the same trays — `committed` is only stamped once a
+        response lands — creating the package twice, the second time under the
+        409 suffix slug."""
+        got = run_js(
+            f"""
+            _wizardTables = {TABLES};
+            _seedBoard("none");
+            __checked = ["orders"];
+            _moveSelected("__new");
+            _wizardBoard.trays[0].name = "Sales";
+            _updateBundleCta();
+            // A create that has not answered yet, and a rename landing during
+            // it. Only the package POST is held open — the table-attach calls
+            // that follow it must still resolve, or `first` never settles.
+            const releases = [];
+            const ok = {{ ok: true, status: 200, json: async () => ({{ id: "pkg1" }}) }};
+            __fetchImpl = (url) => (url === "/api/admin/data-packages"
+              ? new Promise((r) => releases.push(() => r(ok)))
+              : Promise.resolve(ok));
+            const nCreates = () => __calls.fetch.filter((f) => f.url === "/api/admin/data-packages").length;
+            const first = _createPackagesAndContinue();
+            _wizardBoard.trays[0].name = "Sales core";
+            _updateBundleCta();                       // what the input handler does
+            const midFlight = __el("ds-wizard-bundle-btn").disabled;
+            const second = _createPackagesAndContinue();   // the second click
+            // Counted BEFORE releasing: a second click that got through has
+            // already issued its own POST by now. Reading it here keeps the
+            // unguarded failure an assertion rather than a hung promise.
+            const creates = nCreates();
+            releases.forEach((r) => r());
+            await first; await second;
+            OUT = {{ midFlight, creates, after: __el("ds-wizard-bundle-btn").disabled }};
+            """
+        )
+        assert got["midFlight"] is True, "the button must stay shut while a create is in flight"
+        assert got["creates"] == 1, "a second click created the package again"
+        assert got["after"] is False
+
     @pytest.mark.parametrize("failing_status", [400, 500])
     def test_a_failed_creation_leaves_the_admin_on_the_board(self, failing_status):
         """Unchanged behaviour, re-pinned because the CTA now owns the

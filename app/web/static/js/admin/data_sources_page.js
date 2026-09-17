@@ -5926,6 +5926,16 @@ function _focusLastTrayName() {
 const _unnamedPendingTrays = () =>
   _wizardBoard.trays.filter((t) => t.tables.length && !t.committed && !t.existing && !t.name.trim());
 
+/* The create button's `disabled` is no longer a lock, because
+   `_updateBundleCta` writes it too — and the rename handler calls that on
+   every keystroke, including while `_createPackagesAndContinue` is awaiting
+   its POSTs. Typing in a tray name mid-flight would hand the button back and
+   a second click would re-enter the loop over the SAME trays (`committed` is
+   only stamped once a response lands), creating the package twice: once
+   under its slug, once under the 409 suffix. So the in-flight state is its
+   own flag, and the CTA never enables against it. */
+let _bundleInFlight = false;
+
 function _setBundleError(msg) {
   const el = document.getElementById("ds-bundle-error");
   if (!el) return;
@@ -5943,7 +5953,7 @@ function _updateBundleCta() {
   // missing — a disabled primary with no explanation is the failure mode
   // this page already learned once (see the step-2 error in the foot).
   const unnamed = _unnamedPendingTrays().length;
-  btn.disabled = unnamed > 0;
+  btn.disabled = _bundleInFlight || unnamed > 0;
   btn.title = unnamed ? "Every package needs a name before it can be created." : "";
   if (unnamed) {
     btn.textContent = `Name ${unnamed === 1 ? "the package" : `all ${unnamed} packages`} to continue`;
@@ -5975,6 +5985,8 @@ async function _createPackagesAndContinue() {
   // to-be-created package has no name, but the button is not the only way a
   // caller can get here, and "New package" as a real package name is the
   // defect (#2572) — refuse it at the only place that writes one.
+  // Re-entry guard, not just a disabled button: see `_bundleInFlight`.
+  if (_bundleInFlight) return;
   const unnamed = _unnamedPendingTrays();
   if (unnamed.length) {
     _setBundleError(unnamed.length === 1
@@ -5984,6 +5996,7 @@ async function _createPackagesAndContinue() {
     return;
   }
   _setBundleError("");
+  _bundleInFlight = true;
   btn.disabled = true;
   try {
     // Only trays that are not already packages — re-entering this step from
@@ -6046,6 +6059,8 @@ async function _createPackagesAndContinue() {
     _setWizStep(4);
     await _renderShareStep();
   } finally {
+    // Clear the flag BEFORE the CTA recomputes — it reads the flag.
+    _bundleInFlight = false;
     btn.disabled = false;
     // …and then let the CTA have the last word: on the failure path the
     // admin is still on step 3, where an unnamed tray must keep the button
