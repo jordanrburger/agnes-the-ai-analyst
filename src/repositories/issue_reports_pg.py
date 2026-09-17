@@ -46,6 +46,15 @@ class IssueExternallyManaged(Exception):
         self.external_key = external_key
 
 
+class IssueNotExternallyManaged(Exception):
+    """``clear_external_link()`` on a report no external tracker holds.
+
+    Not a silent success: a no-op 200 would put an audit row on the record
+    describing an unlink that released nothing, and two admins racing on one
+    stuck report would both be told they fixed it.
+    """
+
+
 def _row(mapping: Any) -> dict[str, Any]:
     d = dict(mapping)
     ctx = d.get("context_json")
@@ -419,6 +428,77 @@ class IssueReportsPgRepository:
         absence of the key IS the retry queue.
         """
         self._update(issue_id, "external_key = :key, external_filed_at = current_timestamp", {"key": external_key})
+
+    #: Every column that describes the external link, cleared together. The
+    #: fence is in here for a reason of its own: left behind, a timestamp
+    #: from the link that was just removed keeps refusing every later
+    #: snapshot that is not newer than it, which is the same "stuck for
+    #: ever" failure the unlink exists to end, one layer down. A sender bug
+    #: that stamped a FUTURE timestamp is the worst version of it.
+    #:
+    #: ``issue_comments.external_comment_id`` is deliberately NOT in here:
+    #: repairing a thread merged onto the wrong report is a different
+    #: repair, and clearing those ids would orphan comments the tracker
+    #: still owns and re-arm them for sending.
+    _EXTERNAL_COLUMNS = (
+        "external_key",
+        "external_filed_at",
+        "external_updated_at",
+        "external_error",
+        "external_category",
+    )
+
+    def clear_external_link(self, issue_id: str) -> dict[str, Any] | None:
+        """Release a report from the external tracker that owns its status.
+
+        Returns the refreshed row plus ``cleared_external_key``; ``None``
+        when there is no such report; raises
+        :class:`IssueNotExternallyManaged` when nothing was linked.
+
+        **The counterpart to ``resolve()``'s ``external_key IS NULL``
+        guard.** Setting the key hands a report's status to the tracker, and
+        until this existed nothing could hand it back: a sender pushing a
+        wrong ``issue_id``, or a tracker that no longer exists, left the
+        report unresolvable on every surface with SQL as the only recovery.
+
+        **It RELEASES rather than severs.** A tracker that still holds the
+        item re-asserts it on its next push (``apply_external_change``
+        COALESCEs the key back on), so an unnecessary unlink undoes itself.
+        Nothing tombstones the report against a re-link, on purpose: that
+        would trade this trap for a report that can never be linked again.
+
+        **``SELECT … FOR UPDATE`` first, which is the opposite of
+        ``resolve()``** and not an oversight. ``resolve()`` cannot read
+        first because two admins would both see ``status='open'`` and both
+        win; the guarded UPDATE is what makes the database the arbiter
+        there. Here the OLD key is the point — it is what the audit row and
+        the admin's confirmation name, and Postgres cannot ``RETURNING`` a
+        value the same statement overwrote. The row lock is what makes the
+        read-then-write atomic: a concurrent unlink, or an inbound push
+        re-linking, blocks until this transaction commits instead of
+        interleaving with it.
+        """
+        # Built from a class constant, never from caller input.
+        assignments = ", ".join(f"{column} = NULL" for column in self._EXTERNAL_COLUMNS)
+        with self._engine.begin() as conn:
+            current = (
+                conn.execute(
+                    sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+                )
+                .mappings()
+                .first()
+            )
+            if current is None:
+                return None
+            cleared = current["external_key"]
+            if not cleared:
+                raise IssueNotExternallyManaged(issue_id)
+            conn.execute(
+                sa.text(f"UPDATE issue_reports SET {assignments}, updated_at = current_timestamp WHERE id = :id"),
+                {"id": issue_id},
+            )
+        row = self.get(issue_id)
+        return None if row is None else {**row, "cleared_external_key": cleared}
 
     def mark_comment_external(self, comment_id: str, *, external_comment_id: str) -> None:
         """Record the id the tracker gave a comment Agnes sent.

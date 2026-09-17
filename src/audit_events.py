@@ -1619,6 +1619,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    "issue.external_unlinked": AuditEvent(
+        "issue.external_unlinked",
+        "mutation",
+        "An admin released an issue report from the external tracker that owned its status",
+    ),
     # The external support tracker pushing a snapshot back (POST
     # /api/support/changes). No actor: the caller is a machine holding the
     # instance's push secret, not a user, so `user_id` is None and the
