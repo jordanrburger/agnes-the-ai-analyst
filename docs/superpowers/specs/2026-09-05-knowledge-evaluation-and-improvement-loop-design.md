@@ -411,10 +411,16 @@ that the operator declines the revert, it is that nobody ever sees the offer
 and the count silently stays at zero. The revert action still exists; it is
 just no longer the only thing carrying the fact that something broke.
 
-The targeted batch is enqueued **by the approve handler**, not by a schedule.
-There is no event-triggered cadence in `agent_schedules` (the grammar is
-`every` / `daily` / `cron`), and a change's verdict should not wait for the
-next tick.
+The targeted batch is enqueued **by the landing write itself**, not by a
+schedule. There is no event-triggered cadence in `agent_schedules` (the
+grammar is `every` / `daily` / `cron`), and a change's verdict should not wait
+for the next tick. "The landing write" and not "the approve endpoint" for the
+same reason the agent-path guard sits there (§"the gate is split by check
+kind"): a domain's live state is reachable from several endpoints, so an
+enqueue hung off the approve handler alone silently skips the others — an
+admin who promotes a still-`pending` memory item with `mark-mandatory` lands a
+change and gets no replay. One repository-level transition per domain carries
+both the agent path's refusal and the human path's enqueue.
 
 **Agent-proposed change → gate before landing.** A proposal from the
 improvement loop (Part 4) does not reach the admin's queue until its targeted
@@ -464,20 +470,45 @@ caveat:
   is the one the gate actually exists for: **an admin must not be able to
   ACT on a candidate before its evidence exists.** Visibility is not the
   hazard — work in flight being visible is good — premature approval is. So a
-  candidate carries an `evaluating` marker, and the **approve handler** of
-  each domain refuses while it is set, with the queue row saying why. Three
-  enforcement points, named because "enforced everywhere" is the kind of
-  invariant that rots: the `authoring_suggestions` approve path, the store's
-  promote-on-approved path, and the memory queue's approve path. Lists need no
-  change.
+  candidate carries an `evaluating` marker, and the transition that makes a
+  row **live or deliverable** refuses while it is set, with the queue row
+  saying why. Lists need no change.
 
-  This is the weaker of the two designs and the spec should say so. The
-  alternative — a separate pre-queue candidate store that no moderation list
-  can read, promoted atomically once the batch finishes — keeps the original
-  promise intact and costs a second store plus a promotion path per domain.
-  W2 picks the marker; the choice is recorded as an open question below
-  rather than presented as settled, because it is the kind of decision a
-  reviewer should be able to reverse cheaply.
+  **That guard belongs on the repository write, not on the approve handler**,
+  because two of the three domains have no single approve handler to put it
+  on. Audited on `main`:
+
+  - **Memory has four, and one of them never passes through approval at
+    all.** `admin_approve` (`app/api/memory.py:828`), `admin_mandate`
+    (`:869`), `mark_mandatory` (`:923`) and `admin_batch` (`:1023`, actions
+    `approve` and `mandate`). `mark_mandatory` sets `is_required` without
+    touching `status` — and the bundle's required tier is assembled with no
+    `status` predicate whatsoever (`list_items(is_required=True,
+    exclude_statuses=WITHDRAWN_STATUSES)`, `app/api/memory.py:2126`), while
+    only the *approved* tier filters on `statuses=['approved']`. So marking a
+    still-`pending` candidate mandatory distributes it, and an approve-only
+    check would never run.
+  - **The store has two** writes of `set_visibility(entity_id, 'approved')`:
+    the submission approve path (`app/api/admin.py:12098`) and the
+    visibility setter (`:12284`).
+  - **`authoring_suggestions` has exactly one** —
+    `approve_suggestion` → `resolve(sid, status='approved')`
+    (`app/api/authoring_suggestions.py:330`). Which is the point rather than
+    the counter-example: one endpoint today is a fact about today, and the
+    guard should not be the thing that has to be remembered when a second one
+    is added.
+
+  So W2 guards **one repository-level transition per domain** — the write
+  that flips a row to live/deliverable, in the knowledge, store-entities and
+  authoring-suggestions repositories respectively — and every endpoint,
+  present and future, inherits it. Enumerating handlers was the error: an
+  invariant maintained per call site rots at the next endpoint, and in the
+  memory domain this one had rotted before it was written down. A domain
+  whose live state is *not* reachable through a single repository write
+  cannot be guarded this way, and that is the condition under which the
+  marker has to give way to the alternative design (a separate pre-queue
+  candidate store, promoted atomically once the batch finishes) — see the
+  open questions.
 - **`question` checks are replayed against the baseline, and reported as
   exactly that.** The replay's job pre-landing is to establish that the
   reported failure is real and reproducible under a pinned identity — worth
@@ -567,7 +598,7 @@ through the same run history, with no code change required to retune it.
 The third row is not a schedule and must not be written as one: `agent_schedules`
 accepts `every` / `daily` / `cron` and nothing event-driven. The editor's
 submit path enqueues the adversary's `agent_response` job directly, the same
-way the approve handler enqueues a targeted batch. A poll would work and is
+way the landing write enqueues a targeted batch. A poll would work and is
 strictly worse — it adds latency to every proposal to save a line of code in
 one call site.
 
@@ -854,7 +885,9 @@ holds (access policies). It also de-risks the `question` kind by settling the
 storage, CRUD, batch and reporting surfaces against the simple case first.
 
 **W2 — the gate.** `retrieval_set` capture, the affected-subset selection,
-post-approve targeted replay enqueued by the approve handler, durable
+post-landing targeted replay enqueued by the guarded repository transition
+(one per domain, carrying both the enqueue and the `evaluating` refusal),
+durable
 unresolved regressions, and promotion of a resolved `semantic_feedback` into a
 check — which carries the one schema prerequisite this spec owes, the nullable
 `semantic_feedback.chat_message_id` (Alembic only, PG-only, per A3).
@@ -917,8 +950,9 @@ paragraph is the reason the roll-up is labelled *grounding*.
 
 ## Open questions
 
-Four were open in the first draft; the review settled three (see Part 5 for
-budget and cadence, and "Variance is a result" for quarantine). What remains:
+Four were open in the first draft and review settled three of them (see Part 5
+for budget and cadence, and "Variance is a result" for quarantine). One of the
+four survives — `must_contain` — and later rounds added two more. What remains:
 
 1. **Does `must_contain` still earn its place, now that it is constrained?**
    Kept in this revision because a `reasoning_gap` fix often has no new id to
@@ -929,17 +963,20 @@ budget and cadence, and "Variance is a result" for quarantine). What remains:
    outcome now produces one, but "who would know" is not something the system
    currently models. Domain ownership on `memory_domains` is the obvious
    candidate and does not exist yet.
-3. **Marker or separate store for a candidate under evaluation?** W2 uses an
-   `evaluating` marker on the row in its domain's existing review state, with
-   three named approve handlers refusing while it is set. That keeps one store
-   per domain and makes work-in-flight visible, at the cost of an invariant
-   spread over three call sites. A separate pre-queue store that no moderation
-   list can read would keep the gate's original "not in the queue until
-   evaluated" promise structurally rather than by convention, and cost a
-   second store and a promotion path per domain. Worth settling before W2 is
-   implemented rather than during.
-4. **How is a `reasoning_gap` fix scored at all?** A skill edit changes
+3. **How is a `reasoning_gap` fix scored at all?** A skill edit changes
    behaviour across every question, not one; the affected subset derived from
    retrieval history is weakest exactly here, and the honest answer may be that
    reasoning changes always trigger a full run (as Part 5 already does for the
    loop agents' own instructions).
+
+**Settled in the 2026-09-17 round — marker or separate store for a candidate
+under evaluation?** The marker, and the reason it was open no longer holds.
+The cost entered against it was "an invariant spread over three call sites";
+the finding that the mandate and batch endpoints bypass an approve-only check
+showed that count was both wrong and unstable, which is what moved the guard
+onto the repository transition (Part 4). At one guarded write per domain the
+marker's only remaining difference from a separate pre-queue store is that
+work in flight stays visible in the moderation list — which this design
+argues *for*. The reversal condition is named rather than left to judgement:
+a domain whose live state is not reachable through a single repository write
+needs the separate store, because there the marker cannot be guarded at all.
