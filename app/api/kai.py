@@ -1354,6 +1354,48 @@ def _memory_rule_members(
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
+def _upload_members(session: Any) -> Dict[str, Path]:
+    """The caller's chat uploads for this session's tarball, keyed by arcname
+    — ``uploads/<name>``, the path the composer's own message names.
+
+    The native providers get these from the session workdir: ``uploads`` is in
+    ``WORKSPACE_LINK_ENTRIES``, so it is symlinked at the live workspace
+    directory and a file pasted mid-session is simply there. This provider
+    mounts nothing — the tarball IS its project scope — so without this the
+    upload surface 1.0.0 shipped as a headline reached a docker sandbox and
+    not this one, and the failure was invisible until the answer arrived: the
+    upload succeeded, the toast said ``uploads/<name>``, and the model
+    correctly reported that no such path existed (#2589). Same bug class as
+    #2567 one directory over, and the one member of that family the user
+    creates by hand.
+
+    Spawn-scoped, like the whole archive — the engine fetches it once per SDK
+    process spawn — so this is what a sandbox is BUILT with. A file that
+    appears afterwards rides the turn instead
+    (``app/chat/sandbox_uploads.py``); the two channels are complementary and
+    that module holds the reasoning.
+
+    Skipped for a co-session, matching ``_memory_rule_members`` beside it and
+    the native side it mirrors: ``prepare_ephemeral_session_dir`` links no
+    workspace entries at all, so a co-drive sandbox has never had the owner's
+    uploads and must not start now.
+
+    Budgeted (``MAX_ARCHIVE_UPLOAD_BYTES``) and newest-first: a per-file cap
+    of 20 MiB times a workspace's accumulated uploads would otherwise walk
+    into the engine's 100 MiB ceiling and turn a slow first token into a
+    failed turn.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        return {}
+    user_email = getattr(session, "user_email", None)
+    if not user_email:
+        return {}
+    from app.chat.sandbox_uploads import archive_members
+    from app.chat.workdir import user_uploads_dir
+
+    return archive_members(user_uploads_dir(user_email))
+
+
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
 #: have to end up, since this shape has no installed plugin to carry them.
 _SETTINGS_ARCNAME = ".claude/settings.json"
@@ -1568,6 +1610,11 @@ def _build_workspace_archive(
     Overwriting there would make the engine the only surface that merges two
     override mechanisms the platform deliberately keeps apart.
 
+    Every solo session also gets the caller's chat uploads as
+    ``uploads/<name>`` (:func:`_upload_members`) — the directory the docker
+    provider symlinks into its session dir, and the path the composer's own
+    message names when a file is attached.
+
     The caller's RBAC-filtered marketplace skills are overlaid into
     ``.claude/skills/<name>/`` on top of the template
     (:func:`_marketplace_skill_members`) — which is how a stack skill becomes
@@ -1639,6 +1686,11 @@ def _build_workspace_archive(
                     paths[rel.as_posix()] = path
     except Exception:
         logger.exception("kai workspace: preview skill overlay failed")
+
+    # The caller's own uploads, last of the path-backed overlays: they are the
+    # user's file at the path the user's own message names, so they win any
+    # collision with a template or marketplace member spelled `uploads/...`.
+    paths.update(_upload_members(session))
 
     # Synthesized members: the agent overlay (persona CLAUDE.md, identity
     # skill, memories), the rendered prompt, plus the two config files a
@@ -1783,7 +1835,11 @@ async def kai_workspace(
     rendered document carries a date and is therefore pinned to
     ``started_at``. That stability is what the engine's re-fetch on every SDK
     respawn relies on; a stack change (a plugin subscribed or dropped) is a
-    configuration change and is meant to move the bytes.
+    configuration change and is meant to move the bytes. So is an upload: the
+    caller's ``uploads/`` rides this payload, and a file they attached is
+    content they expect the next sandbox to hold, not churn. Stability is
+    per-STATE, not per-session-forever — two packs of the same workspace are
+    byte-identical however far apart, which is all the re-fetch needs.
     """
 
     # One hop off the event loop for the whole payload: rendering the prompt is

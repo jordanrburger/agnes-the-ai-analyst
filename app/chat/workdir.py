@@ -269,6 +269,26 @@ def _safe_email_dir(email: str) -> str:
     return "".join(c if c.isalnum() or c in "._-@" else "_" for c in email.lower())
 
 
+def user_uploads_dir(user_email: str) -> Path:
+    """Where ``POST /api/chat/uploads`` writes for ``user_email``.
+
+    The one place an uploads directory is resolved from an email: the WRITER
+    (``app/api/chat_uploads.py``) and every DELIVERY path — the docker
+    provider's symlink (``WORKSPACE_LINK_ENTRIES`` above) and the engine
+    provider's tarball + per-turn attachments
+    (``app/chat/sandbox_uploads.py``) — go through it. The writer and the
+    linker already had to name the same directory or an upload lands
+    somewhere no agent can reach; more readers make that a function rather
+    than a convention.
+
+    Does NOT create the directory: a reader must be able to ask about a
+    workspace that has never received an upload without conjuring one.
+    """
+    from app.utils import get_data_dir
+
+    return get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace" / UPLOADS_DIRNAME
+
+
 class WorkdirManager:
     def __init__(
         self,

@@ -34,7 +34,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from pydantic import BaseModel
 
 from app.auth.access import require_resource_access
-from app.chat.workdir import UPLOADS_DIRNAME, _safe_email_dir
+from app.chat.workdir import UPLOADS_DIRNAME, _safe_email_dir, user_uploads_dir
 from app.corpus_ingest import create_single_file_artefact
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
@@ -105,13 +105,14 @@ class ChatUploadResponse(BaseModel):
 def _user_uploads_dir(email: str) -> Path:
     """Return (and ensure) the uploads sub-directory in the user workspace.
 
-    ``UPLOADS_DIRNAME`` comes from ``app.chat.workdir`` because that module is
-    what symlinks this directory into every chat session dir — the writer and
-    the linker must name the same directory or an upload lands somewhere the
-    agent cannot reach.
+    The path itself comes from ``app.chat.workdir`` because that module is
+    what makes this directory REACHABLE — it symlinks it into every chat
+    session dir and the kai-agent provider delivers it into an engine
+    sandbox — so the writer and every reader must resolve one directory or an
+    upload lands somewhere no agent can see. This function adds only the
+    "ensure it exists" half, which is the writer's business alone.
     """
-    slug = _safe_email_dir(email)
-    uploads = get_data_dir() / "users" / slug / "workspace" / UPLOADS_DIRNAME
+    uploads = user_uploads_dir(email)
     uploads.mkdir(parents=True, exist_ok=True)
     return uploads
 

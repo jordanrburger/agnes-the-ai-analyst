@@ -1,0 +1,233 @@
+"""Getting a chat workspace's ``uploads/`` into an engine-backed sandbox.
+
+``POST /api/chat/uploads`` writes what the user hands in — a pasted
+screenshot, a CSV from the "+" menu, a deck — into the caller's workspace
+``uploads/`` (``app/chat/workdir.py``), and the composer then names the file
+in the message it sends: *"[Attached file: uploads/<name> …]"*. Making that
+path true in the sandbox is the provider's job, and the two providers do it
+very differently:
+
+* the **docker** provider bind-mounts the session dir, whose ``uploads``
+  entry is a symlink to the live workspace directory, so a file is there the
+  moment it lands — including one pasted mid-session;
+* the **kai-agent engine** provider mounts nothing. Its sandbox is filled
+  from the host over exactly two channels, and NEITHER of them carried
+  ``uploads/`` before #2589: the upload succeeded, the toast was reassuring,
+  and the model correctly reported that the path in its own prompt did not
+  exist.
+
+This module is the shared, side-effect-free half of filling both channels.
+They are complementary, not alternatives, because of where each one is
+bounded:
+
+``GET /api/kai/workspace`` (the per-session tarball)
+    Carries whole files — its cap is 100 MiB — but the engine fetches it
+    only on a turn that starts a FRESH SDK process (``fetchPayload`` is
+    spawn-scoped; a turn that reconnects to the running process does no
+    workspace work at all). So it delivers every upload that exists when a
+    sandbox is built or rebuilt, and nothing that appears afterwards.
+
+the turn's own ``file`` message parts
+    Written into ``<workspace>/uploads/<name>`` by the engine on EVERY turn,
+    spawn or reconnect, and ordered after workspace materialization so the
+    user's own file always wins a name collision. This is the only channel
+    that reaches a live sandbox mid-conversation — but the engine caps
+    ``/api/*`` request bodies at 1 MiB, and a data URL is base64, so only a
+    small attachment fits.
+
+Hence :data:`MAX_TURN_UPLOAD_BYTES` (what may ride a turn) and
+:data:`MAX_ARCHIVE_UPLOAD_BYTES` (what may ride the tarball) are different
+numbers for different reasons, and an upload too big for the first and
+arriving after the second is delivered by neither — which is what
+:func:`undeliverable_note` exists to say out loud rather than let the model
+be blamed for a missing file.
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+#: Raw bytes of attachments allowed to ride ONE turn as ``file`` parts.
+#:
+#: The engine caps ``/api/*`` request bodies at 1 MiB (``API_BODY_LIMIT_BYTES``)
+#: and a data URL inflates by 4/3, so 640 KiB of file leaves ~875 KiB of
+#: base64 plus room for the message text and the JSON envelope. Deliberately
+#: not derived from ``MAX_CHAT_UPLOAD_BYTES`` (20 MiB): that is what an upload
+#: may WEIGH, this is what one turn may CARRY, and they are set by different
+#: systems.
+MAX_TURN_UPLOAD_BYTES = 640 * 1024
+
+#: Raw bytes of uploads allowed into one workspace tarball.
+#:
+#: Well under ``_MAX_WORKSPACE_ARCHIVE_BYTES`` (100 MiB, the engine's own cap,
+#: enforced on the wire AND on the summed member sizes before extraction): the
+#: rest of the archive is the workspace template plus overlays, and the engine
+#: re-fetches the whole thing on every SDK spawn, so uploads must leave room
+#: for the tree rather than crowd it out. A workspace that has accumulated
+#: more than this ships its newest uploads and logs what it dropped.
+MAX_ARCHIVE_UPLOAD_BYTES = 48 * 1024 * 1024
+
+#: Files under ``uploads/`` that Agnes wrote itself and no sandbox here can
+#: use. ``extract.duckdb`` is the workspace-local table registration
+#: ``POST /api/chat/uploads`` builds for ``agnes query`` — and the engine's
+#: sandbox has no ``agnes`` CLI at all (the workspace prompt is rendered with
+#: ``has_cli=False``), so shipping it would spend megabytes of every spawn's
+#: archive on a file nothing there can open. The CSV it was built FROM still
+#: ships; that is the file the user attached.
+_DERIVED_PREFIX = "extract.duckdb"
+
+
+@dataclass(frozen=True)
+class UploadEntry:
+    """One file in a workspace's ``uploads/``, as the delivery paths see it."""
+
+    name: str
+    path: Path
+    size: int
+    mtime_ns: int
+
+    @property
+    def stamp(self) -> tuple[int, int]:
+        """Identity for "has this exact file already been delivered?".
+
+        Size AND mtime, not the name alone: re-uploading under the same name
+        is how a user corrects a file, and a delivery path that remembers
+        names would leave the sandbox holding the superseded one.
+        """
+        return (self.size, self.mtime_ns)
+
+
+def list_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
+    """Every deliverable file in ``uploads_dir``, newest first.
+
+    Top-level regular files only. A symlink is skipped whatever it points at
+    (the engine rejects the whole tarball on a non-file member, and nothing
+    writes one here); a subdirectory is skipped because the engine's uploads
+    namespace is flat — it sanitizes separators out of the name it writes.
+
+    Newest first is the budget order: when a workspace holds more than a
+    channel may carry, what the user just attached is what they are asking
+    about. Ties break on name so the result is deterministic for a given
+    directory state — the tarball's byte-stability promise depends on it.
+    """
+    if uploads_dir is None:
+        return []
+    try:
+        children = sorted(uploads_dir.iterdir())
+    except (OSError, ValueError):
+        # No uploads dir is the common case (a workspace nobody has attached
+        # to), not an error; an unreadable one must degrade to "no uploads"
+        # rather than fail a turn.
+        return []
+    entries: list[UploadEntry] = []
+    for child in children:
+        if child.name.startswith(_DERIVED_PREFIX):
+            continue
+        try:
+            if child.is_symlink() or not child.is_file():
+                continue
+            stat = child.stat()
+        except OSError:
+            continue
+        entries.append(UploadEntry(name=child.name, path=child, size=stat.st_size, mtime_ns=stat.st_mtime_ns))
+    entries.sort(key=lambda e: (-e.mtime_ns, e.name))
+    return entries
+
+
+def within_budget(entries: list[UploadEntry], budget_bytes: int) -> tuple[list[UploadEntry], list[UploadEntry]]:
+    """Split ``entries`` into (fits, dropped) against a raw-byte budget.
+
+    Order is preserved, so a caller that passed :func:`list_uploads`'s output
+    keeps newest-first. A single file larger than the whole budget is dropped
+    rather than truncated — half a spreadsheet is not a smaller answer, it is
+    a wrong one — and the walk CONTINUES past it, so one oversized file does
+    not shadow the small ones behind it.
+    """
+    fits: list[UploadEntry] = []
+    dropped: list[UploadEntry] = []
+    used = 0
+    for entry in entries:
+        if used + entry.size <= budget_bytes:
+            fits.append(entry)
+            used += entry.size
+        else:
+            dropped.append(entry)
+    return fits, dropped
+
+
+def archive_members(uploads_dir: Path | None) -> dict[str, Path]:
+    """``{arcname: path}`` for the workspace tarball, under the archive budget.
+
+    The arcnames are ``uploads/<name>`` — the same path the composer's message
+    names and ``app/chat/workdir.py`` links, so one promise is kept by both
+    providers.
+    """
+    entries = list_uploads(uploads_dir)
+    fits, dropped = within_budget(entries, MAX_ARCHIVE_UPLOAD_BYTES)
+    if dropped:
+        logger.warning(
+            "kai workspace: %d upload(s) over the %d-byte archive budget not shipped: %s",
+            len(dropped),
+            MAX_ARCHIVE_UPLOAD_BYTES,
+            ", ".join(e.name for e in dropped),
+        )
+    return {f"uploads/{e.name}": e.path for e in fits}
+
+
+def pending_turn_uploads(
+    uploads_dir: Path | None,
+    delivered: dict[str, tuple[int, int]],
+) -> tuple[list[UploadEntry], list[UploadEntry]]:
+    """``(ship_now, too_big)`` for one turn, given what this sandbox already has.
+
+    ``delivered`` maps name → :attr:`UploadEntry.stamp` for files this handle
+    has already put in the sandbox. Everything else is new to it: it rides the
+    turn if it fits :data:`MAX_TURN_UPLOAD_BYTES`, and otherwise can only be
+    named — the caller says so with :func:`undeliverable_note`.
+    """
+    fresh = [e for e in list_uploads(uploads_dir) if delivered.get(e.name) != e.stamp]
+    return within_budget(fresh, MAX_TURN_UPLOAD_BYTES)
+
+
+def file_part(entry: UploadEntry) -> dict[str, str]:
+    """One engine ``file`` message part carrying ``entry``'s bytes.
+
+    The media type is ``application/octet-stream`` for every attachment, and
+    that is a routing decision rather than a description. The engine
+    partitions a turn's files: an ``image/*`` or ``application/pdf`` part
+    becomes a native content block in the prompt and is NOT written to disk,
+    while everything else is written to ``uploads/<name>``. Only the second
+    makes the path in the user's own message true, and only the second matches
+    what the docker provider does with the same file — so every attachment
+    takes it. Nothing is lost by it: the agent's Read tool renders an image or
+    a PDF from disk.
+    """
+    return {
+        "type": "file",
+        "filename": entry.name,
+        "mediaType": "application/octet-stream",
+        "url": "data:application/octet-stream;base64," + base64.b64encode(entry.path.read_bytes()).decode("ascii"),
+    }
+
+
+def undeliverable_note(names: list[str]) -> str:
+    """The line appended to a turn whose attachments could not be delivered.
+
+    Addressed to the agent, in the message rather than a log, because the
+    alternative is the failure #2589 reported: a prompt that names a path the
+    sandbox does not have, and a model that looks like it is lying about its
+    own attachments when it says so. Told plainly, it can say what actually
+    happened and what the user can do about it.
+    """
+    listed = ", ".join(names)
+    return (
+        f"[Agnes: {listed} could not be delivered to this session's sandbox — "
+        "too large to send mid-conversation. Do not claim to have read it. "
+        "Tell the user it will be available in a new conversation, where the "
+        "whole workspace is loaded at once.]"
+    )

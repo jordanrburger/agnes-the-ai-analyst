@@ -28,6 +28,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import time
 import uuid
 from pathlib import Path
@@ -226,6 +227,247 @@ async def _read_trailing(handle, quiet_for: float = 0.2) -> list[dict]:
         if not line:
             return frames
         frames.append(json.loads(line))
+
+
+# ---------------------------------------------------------------------------
+# chat uploads (#2589)
+# ---------------------------------------------------------------------------
+
+
+def _session_dir_with_uploads(tmp_path, monkeypatch):
+    """A session dir shaped like ``prepare_session_dir``'s, under a DATA_DIR
+    of its own. Returns (session_dir, workspace_uploads).
+
+    The ``uploads`` symlink is written RELATIVE to the server's CWD, which is
+    what ``prepare_session_dir`` does (``DATA_DIR`` is commonly a relative
+    path in development) — so it does not resolve from inside the session dir.
+    A delivery path that opens the link instead of the workspace directory it
+    was made from silently finds nothing, which is exactly how the first cut
+    of this fix passed its tests and delivered no file at all.
+    """
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    workspace_uploads = tmp_path / "users" / "u@x" / "workspace" / "uploads"
+    workspace_uploads.mkdir(parents=True)
+    session_dir = tmp_path / "users" / "u@x" / "sessions" / "s1"
+    session_dir.mkdir(parents=True)
+    os.symlink("users/u@x/workspace/uploads", session_dir / "uploads")
+    return session_dir, workspace_uploads
+
+
+def _file_parts(request_body: dict) -> list[dict]:
+    return [p for p in request_body["message"]["parts"] if p.get("type") == "file"]
+
+
+def _text_part(request_body: dict) -> str:
+    return next(p["text"] for p in request_body["message"]["parts"] if p.get("type") == "text")
+
+
+def test_an_upload_pasted_mid_conversation_rides_the_turn(tmp_path, monkeypatch):
+    """#2589. The workspace tarball is fetched only on a turn that starts a
+    fresh SDK process, so a file attached to a RUNNING conversation has one
+    route left: the turn's own file parts, which the engine writes into
+    ``<workspace>/uploads/<name>`` on every turn, reconnect included.
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        (uploads / "before.txt").write_bytes(b"predates the sandbox")
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+
+        (uploads / "pasted.csv").write_bytes(b"region,revenue\nCZ,42\n")
+        await _send(handle, {"type": "user_msg", "text": "what is in the file?"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        # The first turn ships too: whether its tarball is fetched at all is
+        # the engine's call (a rebuilt handle reconnects instead), so the
+        # choice is between re-sending bounded bytes and losing a file.
+        assert [p["filename"] for p in _file_parts(engine.chat_requests[0]["body"])] == ["before.txt"]
+        (part,) = _file_parts(engine.chat_requests[1]["body"])
+        assert part["filename"] == "pasted.csv"
+        assert base64.b64decode(part["url"].split(",", 1)[1]) == b"region,revenue\nCZ,42\n"
+
+    asyncio.run(_run())
+
+
+def test_an_upload_is_not_re_sent_on_every_later_turn(tmp_path, monkeypatch):
+    """Each turn pays for its own attachments in engine request body; a file
+    the sandbox already holds must not be paid for again."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(3)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        (uploads / "notes.txt").write_bytes(b"content")
+        await _send(handle, {"type": "user_msg", "text": "read it"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "and again"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert len(_file_parts(engine.chat_requests[1]["body"])) == 1
+        assert _file_parts(engine.chat_requests[2]["body"]) == []
+
+    asyncio.run(_run())
+
+
+def test_an_attachment_too_big_for_a_turn_is_flagged_not_silently_dropped(tmp_path, monkeypatch):
+    """The failure #2589 reported is a prompt naming a path the sandbox does
+    not have, and a model that looks like it is lying about its own
+    attachments when it says so. Told plainly, it can say what happened."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        (uploads / "huge.pptx").write_bytes(b"x" * 64)
+        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        body = engine.chat_requests[1]["body"]
+        assert _file_parts(body) == []
+        text = _text_part(body)
+        assert text.startswith("summarize the deck")
+        assert "huge.pptx" in text and "Do not claim to have read it" in text
+
+    asyncio.run(_run())
+
+
+def test_the_first_turn_does_not_warn_about_a_file_the_tarball_may_carry(tmp_path, monkeypatch):
+    """Before this handle has posted a turn, the engine may still be about to
+    build a sandbox and materialize the workspace payload — which carries even
+    the big file. A false alarm about a file the agent can in fact read is its
+    own kind of wrong answer."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        (uploads / "deck.pptx").write_bytes(b"x" * 64)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert _text_part(engine.chat_requests[0]["body"]) == "summarize the deck"
+
+    asyncio.run(_run())
+
+
+def test_a_co_session_delivers_no_uploads(tmp_path, monkeypatch):
+    """``prepare_ephemeral_session_dir`` links no workspace entries, so a
+    co-drive session dir has no ``uploads`` symlink — and the owner's files
+    must not start arriving in a session several people drive."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads").mkdir(parents=True)
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads" / "owned.txt").write_bytes(b"the owner's file")
+        ephemeral = tmp_path / "co"
+        ephemeral.mkdir()
+        # A plain directory of the same name is the agent's own scratch, not
+        # the user's inbox — it must not be mistaken for the link.
+        (ephemeral / "uploads").mkdir()
+        (ephemeral / "uploads" / "scratch.txt").write_bytes(b"agent wrote this")
+
+        handle = await provider.spawn(
+            workdir=ephemeral,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "again"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert all(_file_parts(r["body"]) == [] for r in engine.chat_requests)
+
+    asyncio.run(_run())
+
+
+def test_resume_carries_the_co_session_flag_rather_than_guessing(tmp_path, monkeypatch):
+    """``resume`` gets env, not a session dir, so the absent symlink cannot
+    answer for it — resolving uploads from ``user_email`` alone would hand a
+    co-session its OWNER's files."""
+
+    async def _run():
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=FakeEngine())
+        chat_id = str(uuid.uuid4())
+        base = {"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"}
+
+        solo = await provider.resume(sandbox_id=f"kai-engine:{chat_id}", runner_pid=1, env=base)
+        co = await provider.resume(
+            sandbox_id=f"kai-engine:{chat_id}", runner_pid=1, env={**base, "AGNES_CO_SESSION": "1"}
+        )
+        try:
+            from app.chat.workdir import user_uploads_dir
+
+            assert solo._uploads_dir == user_uploads_dir("u@x")
+            assert co._uploads_dir is None
+        finally:
+            await solo.kill()
+            await co.kill()
+
+    asyncio.run(_run())
+
+
+def test_manager_resume_env_states_whether_the_session_is_co_driven():
+    """The provider cannot ask the row on every resume; the manager, which
+    already holds the session, says so on env."""
+    from app.chat.manager import ChatManager
+
+    mgr = ChatManager.__new__(ChatManager)
+    mgr._config = SimpleNamespace(approval_timeout_seconds=1, question_timeout_seconds=2, approvals_enabled=True)
+    solo = SimpleNamespace(id="s", user_email="u@x", is_co_session=False)
+    co = SimpleNamespace(id="s", user_email="u@x", is_co_session=True)
+
+    assert mgr._provider_resume_env(solo)["AGNES_CO_SESSION"] == ""
+    assert mgr._provider_resume_env(co)["AGNES_CO_SESSION"] == "1"
 
 
 # ---------------------------------------------------------------------------
