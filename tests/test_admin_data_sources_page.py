@@ -298,16 +298,19 @@ class TestWizardRegisterPayloadContract:
         The pre-fix wizard hardcoded `query_mode: "materialized"` for every
         Keboola row, so live (`remote`) Keboola tables were API-only even
         though the backend accepts them. The payload must read the row's
-        select, defaulting to materialized so an untouched row behaves
-        exactly as before.
+        select.
+
+        Which mode a row STARTS on is the renderer's `defaultMode` argument
+        (default `_DEFAULT_TABLE_MODE`), asserted by running the renderer in
+        `tests/test_add_data_wizard_defaults.py`.
         """
         tpl = self._template_text()
         # The per-row control, rendered inside the bucket-browser row…
         picker_row = tpl.split('data-table-bare="${_esc(bare)}"', 1)[1].split("ds-bucket-group", 1)[0]
         assert "data-kb-mode" in picker_row
-        assert '<option value="materialized" selected>' in picker_row
-        assert '<option value="remote">' in picker_row
-        # …and the payload reads it, keeping the old behavior as fallback.
+        assert "_MODE_OPTIONS.map(" in picker_row
+        # …and the payload reads it, keeping the old behavior as fallback for
+        # a surface that renders no select at all.
         assert 'query_mode: modeSel ? modeSel.value : "materialized"' in tpl
         # The regression: the mode hardcoded in the KEBOOLA register payload
         # specifically — scoped to that one `fetch` body (not the whole
