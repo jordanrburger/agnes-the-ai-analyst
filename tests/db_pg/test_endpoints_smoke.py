@@ -2470,6 +2470,10 @@ class TestViewAsSmoke:
 
 _ISSUE_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
+#: Must clear `app.support_config.MIN_SECRET_LENGTH` (32) or the receiver
+#: treats it as unset and answers 503 where this test expects 200/401.
+_SMOKE_PUSH_SECRET = "smoke-push-secret-" + "x" * 20
+
 
 def _assert_issue_501(r):
     assert r.status_code == 501, r.text
@@ -2496,6 +2500,7 @@ class TestIssueReportsSmoke:
         "GET /api/issues/{issue_id}/screenshot",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
+        "POST /api/support/changes",
     }
 
     def _file(self, s, title="Smoke: tables render raw while streaming"):
@@ -2580,6 +2585,38 @@ class TestIssueReportsSmoke:
         assert done.status_code == 200 and done.json()["status"] == "resolved", done.text
         again = s["client"].post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_admin_headers(s))
         assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved", again.text
+
+    def test_support_changes_receiver(self, seeded_app_both, monkeypatch):
+        """The inbound receiver, on both backends.
+
+        Three postures, and the ORDER of the first two is the point: with no
+        push secret configured the route answers 503 on BOTH backends
+        without resolving a repository, which is why it needs no
+        ``_PG_ONLY_ROUTE_EXEMPTIONS`` entry in the mutation parity sweep. It
+        is only once a caller authenticates that the backend matters, and
+        there DuckDB owes the typed 501 like every other PG-only route.
+        """
+        s = seeded_app_both
+
+        def push(tok):
+            return s["client"].post(
+                "/api/support/changes",
+                json={"contract_version": 1, "changes": []},
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+
+        monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
+        assert push("anything").status_code == 503
+
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", _SMOKE_PUSH_SECRET)
+        assert push("wrong").status_code == 401
+
+        answered = push(_SMOKE_PUSH_SECRET)
+        if s["backend"] != "pg":
+            _assert_issue_501(answered)
+            return
+        assert answered.status_code == 200, answered.text
+        assert answered.json()["ok"] is True
 
 
 KNOWN_UNTESTED = {
@@ -4337,9 +4374,7 @@ class TestAgentRunsSmoke:
         assert attention.status_code == 200, attention.text
         assert attention.json()["count"] == 1
 
-        acked = env["client"].post(
-            "/api/v1/agents/run-smoke/runs/run_smoke_1/acknowledge", headers=headers
-        )
+        acked = env["client"].post("/api/v1/agents/run-smoke/runs/run_smoke_1/acknowledge", headers=headers)
         assert acked.status_code == 200, acked.text
         # Acknowledging is about the reader — the run still failed.
         assert acked.json()["status"] == "failed"
@@ -4357,9 +4392,7 @@ class TestAgentRunsSmoke:
 
         from src.repositories import agents_repo
 
-        agents_repo().create(
-            id=str(_uuid.uuid4()), owner_user_id="admin1", name="Not Yours", slug="not-yours"
-        )
+        agents_repo().create(id=str(_uuid.uuid4()), owner_user_id="admin1", name="Not Yours", slug="not-yours")
         r = env["client"].get("/api/v1/agents/not-yours/runs", headers=self._headers(env))
         assert r.status_code == 404, r.text
 
@@ -4368,9 +4401,7 @@ class TestAgentRunsSmoke:
         if env["backend"] == "duckdb":
             pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         self._seed_agent(env)
-        r = env["client"].get(
-            "/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env)
-        )
+        r = env["client"].get("/api/v1/agents/run-smoke/runs/run_nope", headers=self._headers(env))
         assert r.status_code == 404, r.text
         assert r.json()["detail"]["code"] == "run_not_found"
 

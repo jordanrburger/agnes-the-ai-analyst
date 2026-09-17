@@ -4359,7 +4359,10 @@ def register_foundation_tools(
         Mirrors ``POST /api/admin/issues/{issue_id}/resolve`` and
         ``agnes admin issue resolve``. A report already resolved answers
         ``409 already_resolved`` — the first resolver's note is not
-        overwritten by a second call.
+        overwritten by a second call. A report mirrored to a configured
+        support tracker answers ``409 externally_managed``: that tracker is
+        the system of record for its status, so it is closed there and the
+        change syncs back. Do not retry either one.
 
         Requires an admin PAT and the Postgres app-state backend.
         """

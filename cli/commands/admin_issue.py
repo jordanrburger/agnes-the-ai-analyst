@@ -120,7 +120,10 @@ def show_issue(
     typer.echo("")
     typer.echo(f"--- {len(comments)} comment{'' if len(comments) == 1 else 's'}")
     for c in comments:
-        typer.echo(f"[{c.get('author_kind')}] {c.get('author_email') or c.get('author_id')} {c.get('created_at')}")
+        # `author_display_name` first — a synced comment has no local
+        # identity, so the other two are None and this printed "None".
+        _who = c.get("author_display_name") or c.get("author_email") or c.get("author_id") or "—"
+        typer.echo(f"[{c.get('author_kind')}] {_who} {c.get('created_at')}")
         typer.echo(f"  {c.get('body')}")
 
 
@@ -154,6 +157,14 @@ def resolve(
     if resp.status_code == 404:
         typer.echo(f"No issue {issue_id!r}.", err=True)
         typer.echo("  Find it: agnes admin issue list", err=True)
+        raise typer.Exit(1)
+    # 409 covers two different conflicts and they need different next steps:
+    # somebody already resolved it, or a support tracker owns its status.
+    if resp.status_code == 409:
+        detail = resp.json().get("detail", {})
+        typer.echo(detail.get("message", "Could not resolve it."), err=True)
+        if detail.get("hint"):
+            typer.echo(f"  {detail['hint']}", err=True)
         raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)

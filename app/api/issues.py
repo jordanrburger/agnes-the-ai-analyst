@@ -485,7 +485,7 @@ async def resolve_issue(
     repository's guarded transition refuses to overwrite the first admin's
     note, so the queue never loses who actually fixed the thing.
     """
-    from src.repositories.issue_reports_pg import IssueAlreadyResolved
+    from src.repositories.issue_reports_pg import IssueAlreadyResolved, IssueExternallyManaged
 
     row = repo.get(issue_id)
     if row is None:
@@ -494,6 +494,26 @@ async def resolve_issue(
         done = repo.resolve(
             row["id"], resolved_by=admin.get("email") or admin.get("id"), resolution_note=_clean(body.resolution_note)
         )
+    except IssueExternallyManaged as owned:
+        # A report mirrored to a configured external tracker is that
+        # tracker's to close. Resolving it here would produce a state nothing
+        # sends onward, and the next inbound push would carry the tracker's
+        # own status with a newer timestamp, clear the fence, and flip the
+        # report back — losing the resolution and stranding the note on a
+        # report that reads as open.
+        #
+        # Decided by the repository's guarded UPDATE, not by a read here: the
+        # outbound filing that sets `external_key` can commit between a check
+        # and the write. Refused exactly when it would be overwritten — a
+        # report with no key (no tracker configured, before the cutover, or a
+        # send that has not landed) still resolves locally, which is what
+        # keeps this usable on an instance that mirrors nothing.
+        raise _err(
+            409,
+            "externally_managed",
+            f"#{row['number']} is tracked as {owned.external_key} and is resolved there, not here.",
+            hint="Close it in the support tracker; the change syncs back automatically.",
+        ) from owned
     except IssueAlreadyResolved:
         # Re-read: `row` was fetched while the report was still open, so it
         # carries no resolver and no timestamp. Formatting the conflict from

@@ -1619,6 +1619,15 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    # The external support tracker pushing a snapshot back (POST
+    # /api/support/changes). No actor: the caller is a machine holding the
+    # instance's push secret, not a user, so `user_id` is None and the
+    # counts in `params` are what a reader has to go on.
+    "issue.external_changes_applied": AuditEvent(
+        "issue.external_changes_applied",
+        "mutation",
+        "An external support tracker pushed status, category and comment changes onto issue reports",
+    ),
     # Reads that return somebody's words. A reporter paging their OWN list is
     # ui_support noise, but an admin opening the queue or a single report is
     # reading another person's report body, their identity and the page they
