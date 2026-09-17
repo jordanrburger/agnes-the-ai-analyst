@@ -9,7 +9,14 @@ import {
 } from "./chat_onboarding.js";
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
-import { chatErrorCopy, chatErrorTone, requestErrorCopy, requestErrorTone, SAY } from "./chat_errors.js";
+import {
+  chatErrorCopy,
+  chatErrorTone,
+  refusalCopy,
+  requestErrorCopy,
+  requestErrorTone,
+  SAY,
+} from "./chat_errors.js";
 import {
   CITATION_PANEL_KINDS,
   closeCitationPanel,
@@ -2272,10 +2279,16 @@ async function api(path, init = {}) {
     // do. The body already says which (`detail.kind` / `detail.code`), and
     // discarding it here is what forced every 429 into one wrong sentence.
     let code = "";
+    // …and the whole structured body, for the refusals that carry numbers as
+    // well as a name. `concurrency_cap` sends `open`/`cap`/`sessions`
+    // (app/api/chat.py), and a code alone cannot say "3 of 3" or name the
+    // conversations holding the slots — which is the only part of that
+    // refusal the reader can act on (#2593).
+    let detail = null;
     try {
       const body = await r.json();
       const d = body && body.detail;
-      if (d && typeof d === "object") code = String(d.kind || d.code || "");
+      if (d && typeof d === "object") { code = String(d.kind || d.code || ""); detail = d; }
       else if (typeof d === "string") code = d;
     } catch (_) { /* empty or non-JSON error body — the status is all we have */ }
     // `message` keeps its exact previous text — a dozen callers interpolate
@@ -2285,6 +2298,7 @@ async function api(path, init = {}) {
     const err = new Error(`${r.status} ${r.statusText}`);
     err.status = r.status;
     err.code = code;
+    err.detail = detail;
     throw err;
   }
   // 204 No Content (and any empty 2xx) — DELETE /sessions/{id} returns
@@ -3769,6 +3783,70 @@ function _agentStartMessage(err) {
     return chatErrorCopy(msg, code);
   }
   return "Could not start a chat with that agent.";
+}
+
+/** What the LANDING says when a send could not start a conversation, and what
+ *  to list under it.
+ *
+ *  This catch used to say one sentence for every failure — "Agnes couldn't be
+ *  reached just now" — which is an OUTAGE, and most of what reaches it is not
+ *  one. The per-user concurrency cap is the case that made this a bug worth
+ *  fixing (#2593): the server refuses with a structured, explained 429, the
+ *  reader gets told the product is unreachable while every other part of the
+ *  page plainly works, and the actual reason — three conversations open, cap
+ *  of three — reached the browser console and nowhere else. Several minutes
+ *  of "is the page broken?" each time, three times in one acceptance run.
+ *
+ *  So: a refusal the server NAMED is described with the shared copy every
+ *  other surface uses (`chat_errors.js`), and only an unexplained failure
+ *  keeps the outage sentence. The tone comes from the same module's
+ *  classifier, because a cap the reader can clear is a caution, not a fault.
+ *
+ *  `items` names the conversations holding the slots, resolved from the
+ *  sidebar cache — the rail beside the empty state is already showing those
+ *  same rows, so this names what the reader can see rather than sending them
+ *  to look. Ids the cache does not know are skipped rather than guessed at:
+ *  the cap counts a CO-SESSION the reader joined but does not own, and the
+ *  rail's `GET /api/chat/sessions` lists owned rows only, so that slot is
+ *  counted in the numbers and left unnamed. Deliberate — a raw uuid, or a
+ *  label invented for a conversation somebody else titled, is worse than a
+ *  list one line shorter than the count above it. */
+function _submitFailureNotice(err) {
+  const status = err && typeof err.status === "number" ? err.status : 0;
+  const code = String((err && err.code) || "");
+  const detail = (err && err.detail) || null;
+  // "Your question is back in the box" is true on every path out of the catch
+  // — the composer is refilled a few lines above — so it is appended to
+  // whichever cause we name rather than being a sentence of its own.
+  const BACK = "Your question is back in the box.";
+  // The sentence for a failure NOBODY explained: a socket that never opened, a
+  // dropped connection, a fetch that threw. This is what the catch used to say
+  // for every failure, and it is right for exactly these.
+  const UNREACHABLE = "Agnes couldn't be reached just now.";
+  const cause = refusalCopy({ ...(detail || {}), status, code }, UNREACHABLE);
+  return {
+    message: `${cause} ${BACK}`,
+    // `requestErrorTone` reads the status and the code the same way every
+    // other surface does, so a cap is a caution here and in the upload
+    // dialogs, not red in one and amber in the other.
+    tone: cause === UNREACHABLE ? "error" : requestErrorTone(status, code),
+    // Only the cap names anything: it is the one refusal whose next step
+    // ("delete one") needs to say WHICH.
+    items: code === "concurrency_cap" ? _openConversationTitles(detail && detail.sessions) : [],
+  };
+}
+
+/** Titles for the session ids a cap refusal named, in the refusal's own order.
+ *  At most three: the list is a pointer into the rail, not a second rail. */
+function _openConversationTitles(ids) {
+  if (!Array.isArray(ids) || !ids.length) return [];
+  const out = [];
+  for (const id of ids) {
+    const row = _sessionsCache.find((s) => s.id === id);
+    if (row) out.push(row.title || "Untitled chat");
+    if (out.length === 3) break;
+  }
+  return out;
 }
 
 /** Let go of the conversation we are leaving, IF there is nothing in it.
@@ -8547,10 +8625,11 @@ async function submitUserMessage(text, { echo = true } = {}) {
     // means the reader cannot chat at all — a retry under the row is an
     // invitation to press the same wall twice.
     if (!authFailed) {
-      showSuggestionFailure(
-        "Agnes couldn't be reached just now. Your question is back in the box.",
-        () => submitUserMessage(text),
-      );
+      const notice = _submitFailureNotice(err);
+      showSuggestionFailure(notice.message, () => submitUserMessage(text), {
+        tone: notice.tone,
+        items: notice.items,
+      });
     }
     return;
   }

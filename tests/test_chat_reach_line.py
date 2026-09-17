@@ -43,6 +43,7 @@ function mkEl(tag) {
       _own: new Set(),
       add(c) { this._own.add(c); },
       remove(c) { this._own.delete(c); },
+      toggle(c, on) { if (on) this._own.add(c); else this._own.delete(c); },
       contains(c) { return this._own.has(c); },
     },
     appendChild(c) { this.children.push(c); return c; },
@@ -346,7 +347,7 @@ def _failure(*, retry: bool) -> dict:
             "REGISTRY['rdb-actions'] = mkEl('section');",
             "REGISTRY['rdb-actions'].hidden = true;",
             "REGISTRY['rdb-actions-list'] = mkEl('ul');",
-            _slice(src, "export function showSuggestionFailure(message, onRetry) {"),
+            _slice(src, "export function showSuggestionFailure(message, onRetry, opts) {"),
             _slice(src, "function _clearSuggestionFailure() {"),
             "let retried = 0;",
             "showSuggestionFailure('Agnes could not be reached.', %s);"

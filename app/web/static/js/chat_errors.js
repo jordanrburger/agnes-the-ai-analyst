@@ -62,6 +62,30 @@ export const SAY = {
   serverFault: "Agnes couldn't process that. Try again in a moment.",
 };
 
+/** The cap sentence WITH the numbers, when the refusal carried them.
+ *
+ *  `SAY.conversationCap` has to be true on every surface that shows it, so it
+ *  can only say "the maximum" — and "the maximum" is the one thing a reader
+ *  at the cap already knows. The server counts both numbers at the moment it
+ *  refuses (`ConcurrencyCapHit.active` / `.cap`) and now sends them, so the
+ *  surfaces that get them say which maximum: three open, three allowed, and
+ *  the way out is the same either way.
+ *
+ *  Falls back to the plain sentence whenever the numbers are absent or not
+ *  finite — an older server, a body that did not parse, an upload dialog
+ *  that never had them. A count of zero is not a cap anyone can be at, so it
+ *  falls back too rather than printing "0 of 0".
+ */
+export function conversationCapCopy(open, cap) {
+  const n = Number(open);
+  const c = Number(cap);
+  if (!Number.isFinite(n) || !Number.isFinite(c) || n < 1 || c < 1) return SAY.conversationCap;
+  return (
+    `You have ${n} conversation${n === 1 ? "" : "s"} running and this workspace allows ${c} at a time. ` +
+    "Delete one you're finished with from the sidebar, then try again."
+  );
+}
+
 // Plain-language copy for a failed turn. Chat pasted `frame.kind` +
 // `frame.message` straight into the stream, so the product's core action
 // failed with "Something went wrong: engine_error — engine turn failed:
@@ -86,28 +110,45 @@ export const SAY = {
  *  surfaced only when it looks like prose (it contains a space) — a bare
  *  `access_denied` is not an explanation. */
 export async function requestErrorCopy(res, fallback) {
-  let code = "";
-  let detailText = "";
+  let refusal = { status: res.status };
   try {
     const body = await res.json();
     const d = body && body.detail;
-    if (d && typeof d === "object") {
-      code = String(d.kind || d.code || "");
-      detailText = String(d.hint || d.message || "");
-    } else if (typeof d === "string") {
-      detailText = d;
-    }
+    if (d && typeof d === "object") refusal = { ...d, status: res.status };
+    else if (typeof d === "string") refusal = { status: res.status, hint: d };
   } catch (_) { /* empty or non-JSON error body */ }
-  if (res.status === 429) {
-    if (code === "concurrency_cap") return SAY.conversationCap;
+  return refusalCopy(refusal, fallback);
+}
+
+/** The same mapping, for a caller that already HAS the parsed refusal rather
+ *  than a `Response` to read it off.
+ *
+ *  `chat.js`'s `api()` parses every error body once and throws an `Error`
+ *  carrying `status`, `code` and `detail` — the body is gone by the time a
+ *  catch runs, so `requestErrorCopy` is unreachable there and the landing's
+ *  send path grew its own single sentence instead ("Agnes couldn't be reached
+ *  just now", for every failure including ones the server had explained in
+ *  full — #2593). Splitting the parse from the mapping is what lets both
+ *  callers share one set of sentences, which is this module's entire reason
+ *  for existing.
+ *
+ *  `refusal` is `{status, kind|code, hint|message, open, cap}` — whatever the
+ *  body carried, all optional. */
+export function refusalCopy(refusal, fallback) {
+  const r = refusal || {};
+  const status = typeof r.status === "number" ? r.status : 0;
+  const code = String(r.kind || r.code || "");
+  const detailText = String(r.hint || r.message || "");
+  if (status === 429) {
+    if (code === "concurrency_cap") return conversationCapCopy(r.open, r.cap);
     if (/budget/i.test(code)) return SAY.monthlyBudget;
     // Agnes's own sender throttle answers 429 too, and it is the one 429 that
     // really is about how fast the reader is going.
     if (code === "rate_limit") return SAY.senderThrottle;
     return SAY.upstreamRateLimit;
   }
-  if (res.status === 403) return SAY.noAccess;
-  if (res.status >= 500) return SAY.serverFault;
+  if (status === 403) return SAY.noAccess;
+  if (status >= 500) return SAY.serverFault;
   if (detailText && detailText.includes(" ")) return detailText;
   return fallback;
 }

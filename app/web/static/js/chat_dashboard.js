@@ -448,14 +448,28 @@ function _renderSuggestionNote(list, state) {
   return true;
 }
 
-/** A clicked suggestion that could not start. The composer's own failures show
- *  in the status pill at the top of the surface; a suggestion's cannot, because
- *  the reader is looking at the bottom of a 700px column and the pill is off in
- *  the opposite corner. So the failure lands where the click did.
+/** A clicked suggestion, or a send, that could not start. The composer's own
+ *  failures show in the status pill at the top of the surface; a suggestion's
+ *  cannot, because the reader is looking at the bottom of a 700px column and
+ *  the pill is off in the opposite corner. So the failure lands where the
+ *  click did.
  *
  *  Never a silent return: every path out of `_runAction` that does not start a
- *  turn comes through here. */
-export function showSuggestionFailure(message, onRetry) {
+ *  turn comes through here.
+ *
+ *  `opts.tone` is "error" (the default, and what this box has always been) or
+ *  "warn". The distinction is chat_errors.js's, and it is the reader's rather
+ *  than the protocol's: red means "broken, and not yours to fix". A refusal
+ *  the reader can clear themselves — the per-user conversation cap is the one
+ *  that prompted this — is not that, and arriving in the same red as a crashed
+ *  runner is what taught readers to distrust the product over things it
+ *  handled correctly.
+ *
+ *  `opts.items` are short strings listed under the sentence. The cap refusal
+ *  uses them to NAME the conversations holding the slots: "delete one" is only
+ *  actionable if the reader knows which ones are counted, and four answered
+ *  conversations left open look identical to four that are not. */
+export function showSuggestionFailure(message, onRetry, opts) {
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");
   if (!section || !list) return;
@@ -469,10 +483,23 @@ export function showSuggestionFailure(message, onRetry) {
     section.appendChild(box);
   }
   box.textContent = "";
+  box.classList.toggle("is-warn", !!(opts && opts.tone === "warn"));
   const text = document.createElement("span");
   text.className = "rdb-actions-failure-text";
   text.textContent = message;
   box.append(text);
+  const items = (opts && opts.items) || [];
+  if (items.length) {
+    const ul = document.createElement("ul");
+    ul.className = "rdb-actions-failure-list";
+    for (const item of items) {
+      const li = document.createElement("li");
+      // User-authored conversation titles — textContent, never innerHTML.
+      li.textContent = item;
+      ul.append(li);
+    }
+    box.append(ul);
+  }
   if (onRetry) {
     const again = document.createElement("button");
     again.type = "button";
@@ -491,6 +518,9 @@ function _clearSuggestionFailure() {
   const box = $("rdb-actions-failure");
   if (box) {
     box.textContent = "";
+    // The tone is part of the message, not of the box: left behind, the next
+    // failure inherits whichever colour the last one happened to use.
+    box.classList.remove("is-warn");
     box.hidden = true;
   }
 }
