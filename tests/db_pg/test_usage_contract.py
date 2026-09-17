@@ -1810,7 +1810,9 @@ def test_tokens_by_model_for_users_groups_both_backends_the_same(usage_repo):
     priced into a dollar figure an admin reads — so a split that groups
     differently on one backend shows a different bill on that instance. Drives
     both through one assertion: grouping, the user filter, the window, and the
-    `<synthetic>` exclusion every other usage read applies.
+    POPULATION — which for a pricing read includes `<synthetic>` rows, empty
+    placeholders among them. `REAL_SESSION_PREDICATE` is the adoption reads'
+    convention, not this one; see the comments on the seeded rows below.
     """
     repo, _, _ = usage_repo
     now = datetime.now(timezone.utc)
