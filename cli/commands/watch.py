@@ -48,12 +48,42 @@ def _snapshot(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _print_changes(previous: dict[str, dict[str, Any]], current: dict[str, dict[str, Any]]) -> None:
+    # `last_sync` is only ever bumped by `SyncStateRepository.update_sync()`
+    # (status defaults "ok"); `set_error`/`set_skipped` update `status`/`error`
+    # in place and never touch `last_sync`. So a changed `last_sync` here
+    # always means a real write happened — `last_sync_status` is printed
+    # alongside for the rare case that write itself recorded a non-"ok"
+    # status, not to gate whether this counts as "changed".
     for table_id, state in current.items():
         prev_state = previous.get(table_id)
         if prev_state is None:
             continue  # new table this tick — not a "changed" sync, no baseline to diff against
         if state["last_sync"] and state["last_sync"] != prev_state["last_sync"]:
             typer.echo(f"[synced] {state['name']}: last_sync={state['last_sync']} status={state['last_sync_status']}")
+
+
+def _carry_forward_degraded(
+    previous: dict[str, dict[str, Any]], current: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """The catalog endpoint returns HTTP 200 with every ``last_sync`` blanked
+    to ``None`` when its own ``sync_state`` read fails (by design — a
+    transient read hiccup must not 500 a polling client). If that degraded
+    snapshot became the new baseline as-is, the next successful poll would
+    see a real timestamp reappear where the baseline had ``None`` and
+    misreport it as a brand-new completion, even though nothing changed
+    since the last *good* read. Retain the previous known-good state for
+    any table whose current read looks degraded (``last_sync`` missing but
+    a real one was known before) so the baseline only moves forward on
+    genuinely fresh data.
+    """
+    merged = {}
+    for table_id, state in current.items():
+        prev_state = previous.get(table_id)
+        if state["last_sync"] is None and prev_state and prev_state["last_sync"] is not None:
+            merged[table_id] = prev_state
+        else:
+            merged[table_id] = state
+    return merged
 
 
 def watch_command(
@@ -75,6 +105,8 @@ def watch_command(
             typer.echo(json.dumps(body, indent=2))
         else:
             typer.echo(f"{body.get('count', 0)} table(s) in catalog")
+            for state in _snapshot(body).values():
+                typer.echo(f"{state['name']}: last_sync={state['last_sync']} status={state['last_sync_status']}")
         return
 
     previous: dict[str, dict[str, Any]] = {}
@@ -88,7 +120,7 @@ def watch_command(
                 typer.echo(f"Watching {len(current)} table(s) for sync completion (Ctrl-C to stop)...")
             else:
                 _print_changes(previous, current)
-            previous = current
+            previous = current if not previous else _carry_forward_degraded(previous, current)
             time.sleep(POLL_INTERVAL_SECONDS)
     except KeyboardInterrupt:
         raise typer.Exit(0) from None

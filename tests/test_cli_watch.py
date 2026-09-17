@@ -48,6 +48,17 @@ class TestWatchOnce:
         parsed = json.loads(result.output)
         assert parsed["count"] == 1
 
+    def test_once_without_json_prints_per_table_sync_state(self):
+        """Devin review (PR #2545): `--once` promised current state but only
+        printed the table count. It must show each table's last_sync/status
+        too — the whole point of a one-shot check."""
+        with patch("cli.commands.watch.api_get", return_value=_resp(200, _body([_TABLE_ORDERS]))):
+            result = runner.invoke(app, ["watch", "--once"])
+        assert result.exit_code == 0, result.output
+        assert "orders" in result.output
+        assert "2026-09-16T10:00:00+00:00" in result.output
+        assert "status=ok" in result.output
+
 
 class TestWatchLoop:
     def test_stops_cleanly_on_keyboard_interrupt(self):
@@ -73,6 +84,27 @@ class TestWatchLoop:
         assert result.exit_code == 0, result.output
         assert "orders" in result.output
         assert "2026-09-16T10:05:00+00:00" in result.output
+
+    def test_recovery_after_degraded_read_does_not_produce_a_false_notification(self):
+        """Devin review (PR #2545): the catalog endpoint returns HTTP 200
+        with `last_sync=None` for every table when its own `sync_state` read
+        fails, rather than 500ing. A table synced at T0, seen with `None`
+        on a degraded poll, then seen with T0 again once the read recovers,
+        must NOT be reported as newly synced — nothing changed since the
+        last *good* read."""
+        good = _TABLE_ORDERS  # last_sync = "2026-09-16T10:00:00+00:00", status "ok"
+        degraded = dict(_TABLE_ORDERS, last_sync=None, last_sync_status="pending")
+        recovered = dict(_TABLE_ORDERS)  # same last_sync as `good`
+        with (
+            patch(
+                "cli.commands.watch.api_get",
+                side_effect=[_resp(200, _body([good])), _resp(200, _body([degraded])), _resp(200, _body([recovered]))],
+            ),
+            patch("cli.commands.watch.time.sleep", side_effect=[None, None, KeyboardInterrupt()]),
+        ):
+            result = runner.invoke(app, ["watch"])
+        assert result.exit_code == 0, result.output
+        assert "synced" not in result.output.lower()
 
     def test_unchanged_table_produces_no_notification(self):
         with (
