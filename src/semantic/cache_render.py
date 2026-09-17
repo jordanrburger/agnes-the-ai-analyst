@@ -48,9 +48,9 @@ without a database.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from src.data_semantics_scaffold import _dump_yaml, humanize
 from src.semantic.projection import _glossary_entries
@@ -69,7 +69,7 @@ _HEADER_KEYS = ("generated_at", "content_hash", "source_slug", "ttl_seconds")
 __all__ = ["DEFAULT_TTL_SECONDS", "cache_is_stale", "read_cache_header", "render_semantic_cache"]
 
 
-def _header_fields(*, generated_at: str, content_hash: str, source_slug: str, ttl_seconds: int) -> List[str]:
+def _header_fields(*, generated_at: str, content_hash: str, source_slug: str, ttl_seconds: int) -> list[str]:
     return [
         f"generated_at: {generated_at}",
         f"content_hash: {content_hash or ''}",
@@ -94,14 +94,14 @@ def _truncate(text: str, limit: int = 80) -> str:
     return text[: limit - 1].rstrip() + "…"
 
 
-def _brief_body(row: Dict[str, Any], models: List[dict], datasets: List[dict], metrics: List[dict]) -> str:
+def _brief_body(row: dict[str, Any], models: list[dict], datasets: list[dict], metrics: list[dict]) -> str:
     slug = row.get("slug") or ""
     name = row.get("name") or slug or humanize(slug)
     description = (row.get("description") or "").strip()
     if not description and models:
         description = (models[0].get("description") or "").strip()
 
-    lines: List[str] = [f"# {name} — Semantic Model", ""]
+    lines: list[str] = [f"# {name} — Semantic Model", ""]
     if description:
         lines += [description, ""]
 
@@ -134,8 +134,8 @@ def _brief_body(row: Dict[str, Any], models: List[dict], datasets: List[dict], m
     return "\n".join(lines)
 
 
-def _glossary_body(entries: List[dict]) -> str:
-    lines: List[str] = ["# Glossary", ""]
+def _glossary_body(entries: list[dict]) -> str:
+    lines: list[str] = ["# Glossary", ""]
     for entry in entries:
         term = entry.get("term")
         if not term:
@@ -153,11 +153,11 @@ def _glossary_body(entries: List[dict]) -> str:
 
 
 def render_semantic_cache(
-    rows: Optional[List[Dict[str, Any]]],
+    rows: list[dict[str, Any]] | None,
     *,
     generated_at: str,
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
-) -> Dict[str, str]:
+) -> dict[str, str]:
     """Render ``rows`` (semantic_models rows, RBAC-filtering already applied
     by the caller — see ``app/api/semantic_models.py::semantic_models_bundle``)
     into ``{relpath: content}``.
@@ -169,7 +169,7 @@ def render_semantic_cache(
     of this document-reading surface — ``src/semantic_context.py``,
     ``src/semantic_validation.py``).
     """
-    files: Dict[str, str] = {}
+    files: dict[str, str] = {}
     for row in rows or []:
         if not isinstance(row, dict):
             continue
@@ -181,9 +181,9 @@ def render_semantic_cache(
         raw_models = document_json.get("semantic_model") if isinstance(document_json, dict) else None
         models = [m for m in (raw_models or []) if isinstance(m, dict)]
 
-        datasets: List[dict] = []
-        metrics: List[dict] = []
-        glossary: List[dict] = []
+        datasets: list[dict] = []
+        metrics: list[dict] = []
+        glossary: list[dict] = []
         for model in models:
             datasets.extend(d for d in (model.get("datasets") or []) if isinstance(d, dict) and d.get("name"))
             metrics.extend(m for m in (model.get("metrics") or []) if isinstance(m, dict) and m.get("name"))
@@ -218,7 +218,7 @@ def render_semantic_cache(
     return files
 
 
-def read_cache_header(path: Path) -> Optional[Dict[str, Any]]:
+def read_cache_header(path: Path) -> dict[str, Any] | None:
     """The read-side counterpart of ``_header_fields``: parse
     ``generated_at``/``content_hash``/``source_slug``/``ttl_seconds`` back
     out of a file this module wrote.
@@ -233,10 +233,10 @@ def read_cache_header(path: Path) -> Optional[Dict[str, Any]]:
     """
     try:
         lines = path.read_text().splitlines()[:10]
-    except OSError:
+    except (OSError, UnicodeError):
         return None
 
-    found: Dict[str, str] = {}
+    found: dict[str, str] = {}
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("#"):
@@ -266,7 +266,7 @@ def read_cache_header(path: Path) -> Optional[Dict[str, Any]]:
     }
 
 
-def cache_is_stale(header: Dict[str, Any], *, now: Optional[datetime] = None) -> bool:
+def cache_is_stale(header: dict[str, Any], *, now: datetime | None = None) -> bool:
     """Is ``header`` (as returned by :func:`read_cache_header`) at or past
     ``generated_at + ttl_seconds``?
 
@@ -287,10 +287,10 @@ def cache_is_stale(header: Dict[str, Any], *, now: Optional[datetime] = None) ->
     except (TypeError, ValueError):
         return True
     if generated_dt.tzinfo is None:
-        generated_dt = generated_dt.replace(tzinfo=timezone.utc)
+        generated_dt = generated_dt.replace(tzinfo=UTC)
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
+        now = now.replace(tzinfo=UTC)
 
     return now >= generated_dt + timedelta(seconds=ttl_seconds)

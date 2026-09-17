@@ -501,6 +501,9 @@ def cache_status(
     - stale AND changed — the hash differs (or the slug dropped out of
       `model_hashes` entirely, e.g. a revoked grant); re-run `agnes pull`
       before trusting the file.
+    - verification failed — the live round trip itself errored (network,
+      5xx, …), so there is no evidence either way; this is NOT reported as
+      "changed", since that would claim a comparison that never happened.
 
     Exit code is `1` only for at least one "stale AND changed" slug (or a
     hard failure verifying one) — scriptable for a hook/CI without parsing
@@ -519,27 +522,52 @@ def cache_status(
 
     entries: list[dict] = []
     model_hashes: dict | None = None
+    # Set once, the first (and only) time the live round trip fails — kept
+    # distinct from `model_hashes == {}` (a successful response reporting no
+    # models) so every stale slug after the failure is marked "verification
+    # failed" rather than incorrectly compared against an empty map and
+    # reported as "changed" (Devin review: an outage was indistinguishable
+    # from every model actually disappearing).
+    verification_error: str | None = None
     any_hard_failure = False
 
     for slug in target_slugs:
         header = read_cache_header(semantic_dir / slug / "_brief.md")
         if header is None:
-            entries.append({"slug": slug, "status": "no_cache"})
+            entries.append({"slug": slug, "status": "no_cache", "checked": "local"})
             continue
 
         if not cache_is_stale(header):
             entries.append(
-                {"slug": slug, "status": "fresh", "generated_at": header["generated_at"]}
+                {"slug": slug, "status": "fresh", "checked": "local", "generated_at": header["generated_at"]}
             )
             continue
 
-        if model_hashes is None:
+        if model_hashes is None and verification_error is None:
             resp = api_get("/api/semantic-models/context", params={"selections": json.dumps([])})
             if resp.status_code != 200:
                 any_hard_failure = True
-                model_hashes = {}
+                verification_error = f"HTTP {resp.status_code}"
             else:
                 model_hashes = resp.json().get("model_hashes") or {}
+
+        # `checked: "local+server"` from here down — the command-UX contract
+        # (docs/command-ux.md's "Output labels result origin") requires every
+        # verdict to name whether it came from the local header alone or
+        # included the live round trip (Devin review: the two were
+        # indistinguishable in the output).
+        if verification_error is not None:
+            entries.append(
+                {
+                    "slug": slug,
+                    "status": "verification_failed",
+                    "checked": "local+server",
+                    "generated_at": header["generated_at"],
+                    "ttl_seconds": header["ttl_seconds"],
+                    "error": verification_error,
+                }
+            )
+            continue
 
         live_hash = model_hashes.get(slug)
         if live_hash is not None and live_hash == header["content_hash"]:
@@ -547,6 +575,7 @@ def cache_status(
                 {
                     "slug": slug,
                     "status": "stale_unchanged",
+                    "checked": "local+server",
                     "generated_at": header["generated_at"],
                     "ttl_seconds": header["ttl_seconds"],
                 }
@@ -556,6 +585,7 @@ def cache_status(
                 {
                     "slug": slug,
                     "status": "stale_changed",
+                    "checked": "local+server",
                     "generated_at": header["generated_at"],
                     "ttl_seconds": header["ttl_seconds"],
                 }
@@ -570,11 +600,16 @@ def cache_status(
             if status == "no_cache":
                 typer.echo(f"`{slug}`: no local cache — run `agnes pull`.")
             elif status == "fresh":
-                typer.echo(f"`{slug}`: fresh (generated {entry['generated_at']}).")
+                typer.echo(f"`{slug}`: fresh (generated {entry['generated_at']}, local check only).")
             elif status == "stale_unchanged":
                 typer.echo(
-                    f"`{slug}`: stale by clock ({entry['ttl_seconds']}s elapsed), but content unchanged — "
-                    "safe to keep using."
+                    f"`{slug}`: stale by clock ({entry['ttl_seconds']}s elapsed), but content unchanged "
+                    "(checked against server) — safe to keep using."
+                )
+            elif status == "verification_failed":
+                typer.echo(
+                    f"`{slug}`: stale by clock, but server verification failed ({entry['error']}) — "
+                    "unknown whether content changed."
                 )
             else:
                 typer.echo(f"`{slug}`: stale AND changed — run `agnes pull` before trusting this file.")

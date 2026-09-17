@@ -1432,6 +1432,13 @@ def run_pull(
         # working — but it makes the sentence above ("the view rebuild would
         # resurrect it") true of the server copy and false of the name.
         #
+        # Accumulated in a set, not appended straight onto `result.
+        # server_only_removed`: a table that changed sync strategy can leave
+        # BOTH a flat `<id>.parquet` and a partitioned `<id>/` on disk (see
+        # `resolve_local_parquet_glob` in app/utils.py), so both loops below
+        # can hit the same id — appending from each would double it (Devin
+        # review: a single switched table counted, and reported, twice).
+        newly_server_only: set[str] = set()
         if parquet_dir.exists() and (authorized_names is not None or server_only_names):
             for pq_file in sorted(parquet_dir.glob("*.parquet")):
                 stem = pq_file.stem
@@ -1439,7 +1446,7 @@ def run_pull(
                 if authorized and stem not in server_only_names:
                     continue
                 if authorized and stem in server_only_names:
-                    result.server_only_removed.append(stem)
+                    newly_server_only.add(stem)
                 pq_file.unlink(missing_ok=True)
                 local_tables.pop(stem, None)
                 result.tables_removed += 1
@@ -1456,10 +1463,11 @@ def run_pull(
                 if authorized and tid not in server_only_names:
                     continue
                 if authorized and tid in server_only_names:
-                    result.server_only_removed.append(tid)
+                    newly_server_only.add(tid)
                 shutil.rmtree(tdir, ignore_errors=True)
                 local_tables.pop(tid, None)
                 result.tables_removed += 1
+            result.server_only_removed.extend(sorted(newly_server_only))
 
         # Computed AFTER the prune, so "still resolves locally" is the truth and
         # not a prediction — and persisted, because the signal it is derived
