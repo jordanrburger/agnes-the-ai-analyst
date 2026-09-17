@@ -964,6 +964,17 @@
     background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
     border-bottom-color: var(--ds-accent-warn-line);
   }
+  /* Same holding tray before any package exists — the board's opening state,
+     which is "not sorted yet", not a warning about a decision (#2572). */
+  .ds-btray.unpacked { border-style: dashed; }
+  .ds-btray.unpacked .ds-btray-hd { color: var(--ds-text-secondary); }
+  /* A package that cannot be created until it is named: the field carries
+     the refusal, so the disabled primary is never unexplained. */
+  .ds-tray-name.is-unnamed {
+    outline: 1.5px dashed var(--ds-accent-warn-line);
+    background: var(--ds-accent-warn-bg);
+  }
+  .ds-tray-name.is-unnamed::placeholder { color: var(--ds-accent-warn-ink); opacity: 0.85; }
   .ds-movebar {
     position: sticky; bottom: 0; z-index: 5;
     display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
