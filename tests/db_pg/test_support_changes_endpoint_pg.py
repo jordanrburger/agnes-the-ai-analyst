@@ -368,8 +368,15 @@ class TestBlankOptionalFields:
     refused — naming the empty string as the place to go and close it.
     """
 
-    @pytest.mark.parametrize("blank", ["", "   "])
+    @pytest.mark.parametrize("blank", ["", "   ", " " * 400])
     def test_a_blank_issue_key_does_not_make_a_report_look_mirrored(self, state_backend, seeded_app_both, blank):
+        """The 400-char case is the ordering half of this guard.
+
+        Blank-is-absent has to be decided BEFORE the length check, or a
+        whitespace-only value past its cap is rejected over content that
+        means nothing — and the sender re-pushes every 400, so it would
+        retry that snapshot for ever.
+        """
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _file_report(c, tok)

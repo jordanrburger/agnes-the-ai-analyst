@@ -177,15 +177,21 @@ def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> 
         return None
     if not isinstance(value, str) or (required and not value.strip()):
         raise _Invalid(f"{field} must be a non-empty string" if required else f"{field} must be a string or null")
-    if len(value) > max_length:
-        raise _Invalid(f"{field} must be at most {max_length} characters")
-    # A blank OPTIONAL value means absent, not present-and-empty. Storing
-    # `""` in `external_key` would make the report look mirrored to
-    # `resolve()`'s `external_key IS NULL` guard, which then refuses the
-    # local Resolve on a report no tracker actually holds — and tells the
-    # admin to go close it under a key that is the empty string.
+    # Blank-is-absent is decided BEFORE the length check, and the order is
+    # the point. A whitespace-only optional value carries no content at any
+    # length, so measuring it first rejects a snapshot over a field that
+    # means nothing — and since the sender re-pushes every 400, it would
+    # retry that snapshot for ever.
+    #
+    # Blank OPTIONAL means absent, not present-and-empty: storing `""` in
+    # `external_key` would make the report look mirrored to `resolve()`'s
+    # `external_key IS NULL` guard, which then refuses the local Resolve on
+    # a report no tracker holds, naming the empty string as where to close
+    # it instead.
     if not required and not value.strip():
         return None
+    if len(value) > max_length:
+        raise _Invalid(f"{field} must be at most {max_length} characters")
     return value
 
 
