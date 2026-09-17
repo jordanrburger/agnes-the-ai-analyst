@@ -1079,7 +1079,17 @@ def run_pull(
             )
         except (TypeError, ValueError):
             access_policy_auto_snapshot_max_bytes = 0
-        policied_auto_snapshot_candidates: list[str] = []
+        # tid -> the manifest's own `size_bytes` for it (or None when the
+        # manifest entry has none). `/api/v2/scan/estimate` always reports
+        # `estimated_scan_bytes: 0` for a local/materialized row (there is
+        # no BILLABLE upstream scan to price -- app/api/v2_scan.py's estimate
+        # endpoint says so explicitly), which made every such table pass the
+        # cost cap regardless of size (Devin review, PR #2618, finding 1).
+        # The manifest's `size_bytes` -- already resolved for every table in
+        # `server_tables` above, same field the ordinary download path sizes
+        # its own transfers by -- is the size signal that actually bounds
+        # what this fetch will pull into memory and write to disk.
+        policied_auto_snapshot_candidates: dict[str, int | None] = {}
         for tid, info in server_tables.items():
             if info.get("query_mode") == "remote":
                 continue
@@ -1135,16 +1145,23 @@ def run_pull(
                 # no existing local snapshot under this table's own bare
                 # name, queue it for an auto-fetch of the caller's own
                 # filtered slice via the same mechanism `agnes snapshot
-                # create` uses. `read_meta(...) is not None` is exactly
-                # "already have a copy" — the manual-refresh-only cadence
-                # (design decision 2) means an existing auto-snapshot is
-                # left alone on every later pull, never re-scanned here.
+                # create` uses. `_has_recoverable_local_snapshot(...)` is
+                # exactly "already have a USABLE copy" — the manual-refresh-
+                # only cadence (design decision 2) means an existing
+                # auto-snapshot is left alone on every later pull, never
+                # re-scanned here. Deliberately NOT a bare
+                # `read_meta(...) is not None`: an orphaned sidecar whose
+                # parquet was deleted (or a corrupted sidecar) must read as
+                # "no usable copy, fetch one" rather than as "already have
+                # it forever" or an unhandled exception that would abort
+                # every other table's pull too (Devin review, PR #2618,
+                # findings 2 and 4).
                 if (
                     access_policy_auto_snapshot_max_bytes > 0
                     and tid in policied_names
-                    and read_meta(snap_dir, tid) is None
+                    and not _has_recoverable_local_snapshot(snap_dir, tid)
                 ):
-                    policied_auto_snapshot_candidates.append(tid)
+                    policied_auto_snapshot_candidates[tid] = info.get("size_bytes")
                 continue
             # Partitioned tables (partitioned distribution) are a directory of
             # parts under parquet_dir/{tid}/, synced per-part below — NOT via
@@ -1460,11 +1477,12 @@ def run_pull(
         # `access_policy_auto_snapshot_skipped`); any other failure
         # (transport error, 403 race, etc.) is a genuine pull error, same
         # posture as a failed ordinary table download above.
-        for tid in policied_auto_snapshot_candidates:
+        for tid, known_size_bytes in policied_auto_snapshot_candidates.items():
             fetched, skip_info = _auto_snapshot_policied_table(
                 tid,
                 snap_dir=snap_dir,
                 max_bytes=access_policy_auto_snapshot_max_bytes,
+                known_size_bytes=known_size_bytes,
             )
             if fetched:
                 result.access_policy_auto_snapshots.append(tid)
@@ -1544,7 +1562,16 @@ def run_pull(
             authorized_names,
             server_only_names,
             previously_local=previously_local,
-            still_local=set(local_tables),
+            # `set(local_tables)` alone misses a table that just turned
+            # policied + server_only THIS pull: its raw parquet was pruned
+            # above, but a fresh, caller-scoped auto-snapshot was written
+            # for it under its own name (step 4a-policy, earlier in this
+            # function) — that name resolves locally again as of this same
+            # run and must not be withheld by `newly_revoked` (Devin review,
+            # PR #2618, finding 3). The pre-existing policy/group-membership
+            # staleness check (`_stale_policy_snapshot_names`) is a
+            # completely separate mechanism and is unaffected by this.
+            still_local=set(local_tables) | set(result.access_policy_auto_snapshots),
             remembered=set(local_state.get("snapshot_blocked") or []),
         )
         local_state["snapshot_blocked"] = sorted(blocked_snapshot_names)
@@ -1997,6 +2024,32 @@ def _is_valid_parquet(path: Path) -> bool:
         return False
 
 
+def _has_recoverable_local_snapshot(snap_dir: Path, table_id: str) -> bool:
+    """Is there an existing, usable local snapshot for ``table_id`` under
+    ``snap_dir``? (Devin review, PR #2618, findings 2 and 4.)
+
+    Deliberately stricter than ``read_meta(...) is not None``, which the
+    auto-snapshot candidate check used at first: metadata and parquet are
+    separate files, so a sidecar can outlive a deleted or corrupted
+    parquet, and ``read_meta`` itself does not catch malformed JSON (unlike
+    ``list_snapshots``). Either failure mode must read as "no usable copy,
+    go fetch one" rather than as either "already have it" (a deleted
+    parquet with orphaned metadata would then never re-fetch) or an
+    unhandled exception that aborts every OTHER table's pull too (a single
+    corrupted sidecar).
+    """
+    try:
+        meta = read_meta(snap_dir, table_id)
+    except (OSError, ValueError, TypeError):
+        # json.JSONDecodeError is a ValueError subclass; TypeError covers a
+        # meta.json whose keys don't match SnapshotMeta's constructor (a
+        # future/incompatible format).
+        return False
+    if meta is None:
+        return False
+    return _is_valid_parquet(snap_dir / f"{table_id}.parquet")
+
+
 def _blocked_snapshot_names(
     server_tables: dict,
     authorized_names: set[str] | None,
@@ -2438,6 +2491,7 @@ def _auto_snapshot_policied_table(
     *,
     snap_dir: Path,
     max_bytes: int,
+    known_size_bytes: int | None = None,
 ) -> tuple[bool, dict | None]:
     """Fetch ``table_id``'s caller-scoped slice via the same ``/api/v2/scan``
     mechanism ``agnes snapshot create`` uses (#2536, follow-up to #1979),
@@ -2450,12 +2504,22 @@ def _auto_snapshot_policied_table(
     allowed to see", and the access policy itself is the filter (design
     doc, "What changes" §1).
 
+    ``known_size_bytes`` is the manifest's own ``size_bytes`` for this table
+    (Devin review, PR #2618, finding 1): ``/api/v2/scan/estimate`` always
+    reports ``estimated_scan_bytes: 0`` for a local/materialized row —
+    there is no BILLABLE upstream scan to price when the parquet already
+    sits on the server (``app/api/v2_scan.py``'s estimate endpoint says so
+    explicitly) — so the cost cap must also weigh the table's actual size,
+    or every local/materialized policied table would pass an 80 GiB fetch
+    under a 10 GiB cap. The effective estimate is the LARGER of the two
+    signals; only "both absent" counts as unpriceable.
+
     Returns ``(fetched, skip_info)``:
     - ``(True, None)`` on success — the parquet + ``SnapshotMeta`` sidecar
       are written under ``snap_dir/<table_id>.{parquet,meta.json}``.
     - ``(False, {"table", "reason", "hint", ...})`` when the estimate
-      exceeded ``max_bytes`` (``reason="cost_cap_exceeded"``) or the
-      table's engine cannot price a scan at all
+      exceeded ``max_bytes`` (``reason="cost_cap_exceeded"``) or neither
+      signal could price the fetch at all
       (``reason="estimate_unavailable"``) — an EXPECTED, advisory outcome,
       never a silent skip (design decision 1).
     - ``(False, {"table", "error": ...})`` — no ``"reason"`` key — on any
@@ -2471,11 +2535,23 @@ def _auto_snapshot_policied_table(
         return False, {"table": table_id, "error": str(exc)}
 
     scan_bytes = est.get("estimated_scan_bytes")
-    if scan_bytes is None or scan_bytes > max_bytes:
+    # Falsy (`None` or `0`) counts as "no usable signal" for `known_size_bytes`
+    # too: an unsynced/never-materialized row's manifest entry defaults
+    # `size_bytes` to `0` the same way `scan_bytes: 0` from a genuinely-priced
+    # BQ scan is a REAL, trusted zero -- so treat "have a scan estimate" as
+    # the primary signal (an explicit `0` there IS trusted) and fall back to
+    # `known_size_bytes` only to catch what the estimate endpoint structurally
+    # cannot price (a local/materialized row, finding 1), not to second-guess
+    # an estimate the endpoint already committed to.
+    have_estimate = scan_bytes is not None
+    effective_bytes = max(scan_bytes or 0, known_size_bytes or 0)
+    if (not have_estimate and not known_size_bytes) or effective_bytes > max_bytes:
         return False, {
             "table": table_id,
-            "reason": "estimate_unavailable" if scan_bytes is None else "cost_cap_exceeded",
-            "estimated_scan_bytes": scan_bytes,
+            "reason": "estimate_unavailable" if not have_estimate and not known_size_bytes else "cost_cap_exceeded",
+            "estimated_scan_bytes": effective_bytes
+            if (scan_bytes is not None or known_size_bytes is not None)
+            else None,
             "hint": policied_auto_snapshot_skip_hint(table_id, estimated_scan_bytes=scan_bytes),
         }
 
@@ -2493,35 +2569,66 @@ def _auto_snapshot_policied_table(
 
     import pyarrow.parquet as pq
 
+    from src.parquet_publish import atomic_publish
+
     snap_dir.mkdir(parents=True, exist_ok=True)
     parquet_path = snap_dir / f"{table_id}.parquet"
     with snapshot_lock(snap_dir):
         # Re-check under the lock — a concurrent `agnes pull` (or a manual
         # `agnes snapshot create <table_id>`) may have raced us to this
-        # exact name between the caller's read and here.
-        if read_meta(snap_dir, table_id) is not None:
-            return False, {"table": table_id, "error": "a concurrent create/pull already fetched this snapshot"}
-        pq.write_table(table, parquet_path)
-        result_hash = hashlib.md5(parquet_path.read_bytes()[:1_000_000]).hexdigest()
-        now = datetime.now(UTC).isoformat()
-        meta = SnapshotMeta(
-            name=table_id,
-            table_id=table_id,
-            select=None,
-            where=None,
-            limit=None,
-            order_by=None,
-            fetched_at=now,
-            effective_as_of=now,
-            rows=int(table.num_rows),
-            bytes_local=parquet_path.stat().st_size,
-            estimated_scan_bytes_at_fetch=int(scan_bytes or 0),
-            result_hash_md5=result_hash,
-            expires_at=None,
-            policy_fingerprint=policy_fingerprint,
-            policy_table_id=policy_table_id,
-        )
-        write_meta(snap_dir, meta)
+        # exact name between the caller's read and here. A winner having
+        # already landed a USABLE copy IS the outcome this call exists to
+        # produce, so it is success, not an error to surface (Devin review,
+        # PR #2618, finding 6) — but this must be the SAME recoverability
+        # check the candidate selection uses (findings 2/4), not a bare
+        # `read_meta(...) is not None`: an orphaned or corrupt sidecar left
+        # by a still-in-flight concurrent write is not a real copy, and
+        # must fall through to actually fetch one rather than falsely
+        # reporting success with nothing on disk.
+        if _has_recoverable_local_snapshot(snap_dir, table_id):
+            return True, None
+        try:
+            # Publish so no concurrent reader (another process's `agnes
+            # query` against the DuckDB view this same directory backs)
+            # ever observes a partial parquet — same protocol
+            # `src/parquet_publish.py` requires for every non-connector
+            # parquet writer (Devin review, PR #2618, finding 5;
+            # CONTRIBUTING.md sync-map). Metadata is written only after the
+            # parquet is fully committed, so a crash between the two leaves
+            # an orphaned-but-harmless sidecar-less parquet rather than
+            # metadata pointing at a partial file.
+            with atomic_publish(parquet_path) as tmp:
+                pq.write_table(table, tmp)
+                result_hash = hashlib.md5(tmp.read_bytes()[:1_000_000]).hexdigest()
+            now = datetime.now(UTC).isoformat()
+            meta = SnapshotMeta(
+                name=table_id,
+                table_id=table_id,
+                select=None,
+                where=None,
+                limit=None,
+                order_by=None,
+                fetched_at=now,
+                effective_as_of=now,
+                rows=int(table.num_rows),
+                bytes_local=parquet_path.stat().st_size,
+                estimated_scan_bytes_at_fetch=int(effective_bytes),
+                result_hash_md5=result_hash,
+                expires_at=None,
+                policy_fingerprint=policy_fingerprint,
+                policy_table_id=policy_table_id,
+            )
+            write_meta(snap_dir, meta)
+        except Exception as exc:
+            # A write/hash/meta failure here must read exactly like the
+            # estimate/scan network failures above -- a genuine error for
+            # THIS table, never an unhandled exception that aborts every
+            # other candidate and the rest of `run_pull` (the same "one bad
+            # table can't take down the pull" posture as findings 2 and 4).
+            # `atomic_publish` has already cleaned up its own temp file on
+            # this path, so `parquet_path` is left exactly as it was before
+            # this call -- no partial file, no orphaned metadata.
+            return False, {"table": table_id, "error": str(exc)}
 
     return True, None
 

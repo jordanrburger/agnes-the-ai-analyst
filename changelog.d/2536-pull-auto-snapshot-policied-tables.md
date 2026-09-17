@@ -14,4 +14,12 @@
   `agnes pull` names the table and points at `agnes snapshot create <table>
   --select ... --where ...` for a narrower fetch. See
   [`docs/table-access-policies.md`](../docs/table-access-policies.md) →
-  *`agnes pull` auto-snapshot*.
+  *`agnes pull` auto-snapshot*. The cost cap also weighs the table's known
+  size, not only the upstream scan estimate (which is always `0` for a
+  local/materialized row, since there's no billable scan to price); a
+  damaged or orphaned local snapshot sidecar is treated as recoverable and
+  re-fetched rather than either blocking forever or aborting the whole
+  pull; the parquet write is atomic (no reader ever observes a partial
+  file); and a table that turns policied the same pull it was previously
+  distributed correctly shows its fresh auto-snapshot instead of leaving it
+  blocked.

@@ -355,3 +355,298 @@ class TestManifestCarriesTheResolvedCap:
             lambda *args, **kwargs: 5 * 2**30 if args[-1] == "max_bytes_per_auto_snapshot" else kwargs.get("default"),
         )
         assert _resolve_access_policy_auto_snapshot_max_bytes() == 5 * 2**30
+
+
+class TestDevinReviewFixes:
+    """Regression coverage for the six findings from Devin's automated review
+    of PR #2618 (this feature's PR): https://github.com/keboola/
+    agnes-the-ai-analyst/pull/2618#pullrequestreview — see the fixes in
+    `cli/lib/pull.py::_auto_snapshot_policied_table` and its call sites for
+    the reasoning behind each.
+    """
+
+    def test_a_large_local_table_is_capped_by_its_known_size_not_just_the_unpriceable_scan_estimate(
+        self, tmp_path, monkeypatch
+    ):
+        """Finding 1: `/api/v2/scan/estimate` always reports 0 for a
+        local/materialized row (no billable upstream scan to price), which
+        must not be read as "free" — the manifest's own `size_bytes` bounds
+        what the fetch will actually pull and write."""
+        manifest = {
+            "tables": {
+                "orders": {
+                    "hash": "",
+                    "rows": 0,
+                    "size_bytes": 80 * 2**30,  # 80 GiB, over the 10 GiB default cap
+                    "query_mode": "materialized",
+                    "server_only": True,
+                },
+            },
+            "data_packages": [
+                {
+                    "id": "pkg_1",
+                    "slug": "pkg-1",
+                    "name": "Pkg",
+                    "tables": [
+                        {
+                            "id": "orders",
+                            "name": "orders",
+                            "access_policy": True,
+                            "access_policy_fingerprint": "fp1",
+                            "hash": "",
+                            "query_mode": "materialized",
+                        }
+                    ],
+                    "total_size_bytes": 0,
+                }
+            ],
+            "access_policy_auto_snapshot_max_bytes": 10 * 2**30,
+        }
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(manifest), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json",
+            lambda path, payload: {"estimated_scan_bytes": 0},  # what the real endpoint reports for local/materialized
+            raising=False,
+        )
+
+        def _fail_scan(*a, **k):
+            pytest.fail("must not run the actual scan once the known table size exceeds the cap")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail_scan, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        skipped = result.access_policy_auto_snapshot_skipped[0]
+        assert skipped["reason"] == "cost_cap_exceeded"
+        assert skipped["estimated_scan_bytes"] == 80 * 2**30
+
+    def test_an_orphaned_metadata_sidecar_with_no_parquet_is_recoverable(self, tmp_path, monkeypatch):
+        """Finding 2: metadata and parquet are separate files. A sidecar
+        outliving a deleted/never-written parquet must not be read as
+        "already have a copy" forever — it must re-fetch."""
+        from cli.snapshot_meta import SnapshotMeta, write_meta
+
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        write_meta(
+            snap_dir,
+            SnapshotMeta(
+                name="orders",
+                table_id="orders",
+                select=None,
+                where=None,
+                limit=None,
+                order_by=None,
+                fetched_at="2026-01-01T00:00:00+00:00",
+                effective_as_of="2026-01-01T00:00:00+00:00",
+                rows=3,
+                bytes_local=108,
+                estimated_scan_bytes_at_fetch=1024,
+                result_hash_md5="x",
+                policy_fingerprint="fp1",
+                policy_table_id="orders",
+            ),
+        )
+        # No matching .parquet written -- the orphaned-sidecar case.
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert (snap_dir / "orders.parquet").exists()
+
+    def test_corrupt_metadata_json_does_not_abort_the_whole_pull(self, tmp_path, monkeypatch):
+        """Finding 4: `read_meta` (unlike `list_snapshots`) doesn't catch
+        malformed JSON. One damaged sidecar must not abort every other
+        table's pull -- it must read as "no usable copy" and re-fetch."""
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        (snap_dir / "orders.meta.json").write_text("{not valid json", encoding="utf-8")
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert result.errors == []
+
+    def test_a_table_that_just_turned_policied_gets_its_fresh_auto_snapshot_visible_not_blocked(
+        self, tmp_path, monkeypatch
+    ):
+        """Finding 3: a table that was ordinarily distributed yesterday and
+        turns policied + server_only today gets its old parquet pruned AND
+        a fresh caller-scoped auto-snapshot fetched in the same pull -- the
+        distribution-revocation block (`_blocked_snapshot_names`) must not
+        then withhold the name it was just re-populated under."""
+        manifest = {
+            "tables": {
+                "orders": {
+                    "hash": "newhash",
+                    "rows": 3,
+                    "size_bytes": 1024,
+                    "query_mode": "materialized",
+                    "server_only": True,
+                },
+            },
+            "data_packages": [
+                {
+                    "id": "pkg_1",
+                    "slug": "pkg-1",
+                    "name": "Pkg",
+                    "tables": [
+                        {
+                            "id": "orders",
+                            "name": "orders",
+                            "access_policy": True,
+                            "access_policy_fingerprint": "fp1",
+                            "hash": "newhash",
+                            "query_mode": "materialized",
+                        }
+                    ],
+                    "total_size_bytes": 1024,
+                }
+            ],
+            "access_policy_auto_snapshot_max_bytes": 10 * 2**30,
+        }
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(manifest), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        # `orders` was an ordinary distributed table as of the last pull.
+        parquet_dir = tmp_path / "server" / "parquet"
+        parquet_dir.mkdir(parents=True)
+        (parquet_dir / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 20 + b"PAR1")
+        state_dir = tmp_path / "user" / "state"
+        state_dir.mkdir(parents=True)
+        (state_dir / "sync_state.json").write_text(
+            '{"tables": {"orders": {"hash": "oldhash", "file_size_bytes": 24}}}', encoding="utf-8"
+        )
+
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers",
+            # Fingerprint matches the manifest's "fp1" so the UNRELATED
+            # policy-fingerprint staleness check (`_stale_policy_snapshot_names`)
+            # doesn't also block this name -- this test isolates finding 3
+            # (the distribution-revocation block), not staleness.
+            lambda path, payload: (table, {"X-Agnes-Policy-Fingerprint": "fp1", "X-Agnes-Policy-Table-Id": "orders"}),
+            raising=False,
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert "orders" not in (result.snapshot_views_blocked or [])
+
+    def test_a_concurrent_winner_reads_as_success_not_an_error(self, tmp_path, monkeypatch):
+        """Finding 6: two pulls can both pass the estimate check before
+        either acquires `snapshot_lock`. The loser finding the winner's
+        already-completed snapshot IS the desired outcome (a local copy
+        exists) and must not be reported as a pull error."""
+        from cli.snapshot_meta import SnapshotMeta, write_meta
+
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+
+        def _scan_but_another_process_wins_first(path, payload):
+            # Simulate a concurrent writer landing its snapshot between this
+            # call's estimate check and its own scan-lock acquisition.
+            snap_dir.mkdir(parents=True, exist_ok=True)
+            (snap_dir / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 20 + b"PAR1")
+            write_meta(
+                snap_dir,
+                SnapshotMeta(
+                    name="orders",
+                    table_id="orders",
+                    select=None,
+                    where=None,
+                    limit=None,
+                    order_by=None,
+                    fetched_at="2026-01-01T00:00:00+00:00",
+                    effective_as_of="2026-01-01T00:00:00+00:00",
+                    rows=1,
+                    bytes_local=28,
+                    estimated_scan_bytes_at_fetch=1024,
+                    result_hash_md5="x",
+                    policy_fingerprint="fp1",
+                    policy_table_id="orders",
+                ),
+            )
+            return pa.table({"id": [1], "country": ["CZ"]}), {}
+
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", _scan_but_another_process_wins_first, raising=False
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert result.errors == []
+        assert result.access_policy_auto_snapshot_skipped == []
+
+    def test_the_final_parquet_is_never_a_partial_file_on_disk(self, tmp_path, monkeypatch):
+        """Finding 5: a crash mid-write must never leave a partial parquet
+        visible at the final path a concurrent reader's DuckDB view globs --
+        the atomic-publish protocol (temp file + os.replace) applies here
+        exactly as it does to every other new parquet-writing path."""
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        import pyarrow.parquet as pq
+
+        original_write_table = pq.write_table
+        written_paths = []
+
+        def _write_then_blow_up(tbl, path, *a, **k):
+            written_paths.append(str(path))
+            original_write_table(tbl, path, *a, **k)
+            raise RuntimeError("simulated crash mid-write")
+
+        monkeypatch.setattr("pyarrow.parquet.write_table", _write_then_blow_up)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        final_path = tmp_path / "user" / "snapshots" / "orders.parquet"
+        assert not final_path.exists(), "a crash mid-write must not leave a partial file at the final path"
+        # The write happened somewhere OTHER than the final path (the temp
+        # staging file the atomic-publish protocol writes through).
+        assert written_paths and written_paths[0] != str(final_path)
+        assert result.access_policy_auto_snapshots == []
+        assert any(e.get("table") == "orders" for e in result.errors)
