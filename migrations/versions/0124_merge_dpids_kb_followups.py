@@ -19,16 +19,20 @@ The two lineages touch disjoint tables — ``data_apps`` on this side,
 ``knowledge_item_follow_ups`` (or similar) on main's — so the order they
 converge in changes nothing.
 
-Revision ID: 0124_merge_data_package_ids_and_knowledge_follow_ups
+Revision ID: 0124_merge_dpids_kb_followups
 Revises: 0123_data_apps_data_package_ids, 0123_knowledge_item_follow_ups
 Create Date: 2026-09-17
+
+Note: kept short (``alembic_version.version_num`` is ``VARCHAR(32)`` — a
+longer id fails to write with a truncation error at migrate time, not at
+authoring time).
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-revision: str = "0124_merge_data_package_ids_and_knowledge_follow_ups"
+revision: str = "0124_merge_dpids_kb_followups"
 down_revision: str | Sequence[str] | None = (
     "0123_data_apps_data_package_ids",
     "0123_knowledge_item_follow_ups",
