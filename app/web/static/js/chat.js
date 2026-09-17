@@ -10411,6 +10411,41 @@ const ChatAttachments = (() => {
       const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (f) onFile(f);
     });
+
+    // …and anywhere else in the dialog, which is the other half of the same
+    // gesture. The zone is a modest box inside a full-screen overlay, and a
+    // file released a few pixels outside it used to VANISH: the page-level
+    // drop handler (§5b `_onDrop`) declines every drop that lands on an open
+    // upload overlay — correctly, since the dialog owns it — and then had
+    // nobody to hand it to, so it cancelled the browser's default and
+    // returned. No chip, no toast, no error, no request: the exact "I picked
+    // a file and nothing happened" this dialog was reported for (#2592).
+    // Treated as a drop on the zone itself so there is one code path, and
+    // the file shows up in the zone where the reader is looking.
+    const panel = dropEl.closest ? dropEl.closest(".cloud-chat-upload-panel") : null;
+    if (panel) {
+      panel.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        // The zone lights up for a drag anywhere in the dialog, because the
+        // zone is where the file is about to land — an affordance that is
+        // missing exactly where the reader most needs telling.
+        dropEl.classList.add("is-dragover");
+      });
+      panel.addEventListener("dragleave", (e) => {
+        if (panel.contains && panel.contains(e.relatedTarget)) return;
+        dropEl.classList.remove("is-dragover");
+      });
+      panel.addEventListener("drop", (e) => {
+        dropEl.classList.remove("is-dragover");
+        // Already handled by the zone's own listener above — this one only
+        // exists for the rest of the panel.
+        if (dropEl === e.target || (dropEl.contains && dropEl.contains(e.target))) return;
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!f) return;
+        e.preventDefault();
+        onFile(f);
+      });
+    }
   }
 
   function showDropFile(dropEl, filenameEl, file) {
