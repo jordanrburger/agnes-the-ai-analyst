@@ -312,25 +312,46 @@ def test_the_new_chat_gesture_does_not_take_the_landing_down_first():
     assert "showCapabilities();" in body[body.index("} catch (err) {") :]
 
 
+def _new_chat_body() -> str:
+    return _slice(_chat(), "async function newChat(agentSlug) {", "\n}\n")
+
+
 def test_new_chat_draws_the_landing_as_soon_as_the_session_exists():
     """The created session is empty by construction, so its landing is known the
     moment the POST returns — not two round trips later, after
     `loadAndRenderHistory` has wiped the transcript ahead of its own fetch and
-    left the composer alone at the bottom. Drawn right after the title reset,
-    before the sidebar fetch; skipped for an agent with an authored greeting,
-    which the reload renders in place of the hero."""
-    body = _slice(_chat(), "async function newChat(agentSlug) {", "\n}\n")
+    left the composer alone at the bottom. Drawn right after the open is
+    started, before the sidebar fetch; skipped for an agent with an authored
+    greeting, which the history render shows in place of the hero."""
+    body = _new_chat_body()
     create = body.index('await api("/api/chat/sessions"')
     title = body.index("setThreadTitle(null);")
+    opened = body.index("openSession(created.id, created.ws_url);")
     show = body.index("showCapabilities();")
     sidebar = body.index("await loadSidebar();")
-    assert create < title < show < sidebar
+    assert create < title < opened < show < sidebar
     greeting_guard = body[body.rindex("_agentById(created.agent_id)") : show]
     assert "agent.greeting" in greeting_guard
     # Decided on settled agent data: the `/chat?agent=` deep link reaches this
     # while the agents fetch is still in flight, and an empty cache must not
     # paint the landing for an agent that greets.
     settle = body.index("await _agentsLoaded;")
-    assert title < settle < body.rindex("_agentById(created.agent_id)")
-    # The wipe rides along, so a thread being left does not sit under the hero.
-    assert body.index('$("chat-messages").innerHTML = "";') < show
+    assert opened < settle < body.rindex("_agentById(created.agent_id)")
+
+
+def test_new_chat_makes_the_created_session_current_before_any_further_wait():
+    """`openSession`'s synchronous prefix claims `currentChatId` and closes the
+    previous socket. It used to run after the sidebar fetch, so for that round
+    trip a prompt typed into the new chat's composer was routed to the
+    conversation being left. Nothing may be awaited between the create and
+    the open — and the cache row the open reads its agent id from has to be
+    there first."""
+    body = _new_chat_body()
+    create = body.index('await api("/api/chat/sessions"')
+    create_end = body.index("});", create)
+    opened = body.index("openSession(created.id, created.ws_url);")
+    assert create_end < opened < body.index("await loadSidebar();")
+    assert "await" not in body[create_end:opened]
+    cache_row = body.index("_sessionsCache.unshift({")
+    assert create_end < cache_row < opened
+    assert "message_count: 0," in body[cache_row:opened]

@@ -3847,16 +3847,39 @@ async function newChat(agentSlug) {
   // yet, so the empty-state should show the capability panel and not
   // a stale label from the previous conversation.
   setThreadTitle(null);
-  // …and draw that empty state NOW, in the same step. The session was created
-  // a moment ago and has nothing in it, so the landing it opens onto is known
-  // here. `openSession` → `loadAndRenderHistory` used to be the first thing to
-  // show it, two round trips later (the sidebar fetch below, then the history
-  // fetch) — and `loadAndRenderHistory` wipes the transcript BEFORE its fetch,
-  // so the panel sat empty with the composer at its foot for one of them and
-  // the hero then popped in. The reload re-derives this identical state and
-  // paints nothing new. An agent that opens with an authored greeting is left
-  // to that reload: it would hide the hero again to render the greeting, which
-  // is exactly the flash this block exists to prevent.
+  // The created session becomes the ROUTING TARGET before anything else here
+  // waits on the network. `openSession`'s synchronous prefix does that: it
+  // claims `currentChatId`, closes the previous conversation's socket and
+  // wipes the transcript ahead of its own history fetch. It used to run only
+  // after the sidebar fetch below, and for that whole round trip the composer
+  // was live while `currentChatId` (and an OPEN socket) still named the
+  // conversation being left — a fast first prompt went there (review on this
+  // change). The cache row is what `openSession` reads the agent id from (the
+  // greeting decision in `loadAndRenderHistory`); `loadSidebar` replaces it
+  // with the server's copy a moment later, and it is empty, so `_showsInRail`
+  // keeps it out of the list either way.
+  _sessionsCache.unshift({
+    id: created.id,
+    surface: created.surface,
+    title: created.title || null,
+    agent_id: created.agent_id || null,
+    started_at: new Date().toISOString(),
+    last_message_at: null,
+    message_count: 0,
+    pinned: false,
+    pinned_at: null,
+    paused: false,
+    status: null,
+  });
+  openSession(created.id, created.ws_url);
+  // …and show the landing NOW. The session has nothing in it by construction,
+  // so what it opens onto is known here, while `loadAndRenderHistory` (started
+  // by the call above) shows it only once its fetch returns — the panel it has
+  // just wiped sat empty with the composer at its foot until then, and the
+  // hero popped in. The reload re-derives this identical state and paints
+  // nothing new. An agent that opens with an authored greeting is left to that
+  // reload: it would hide the hero again to render the greeting, which is
+  // exactly the flash this block exists to prevent.
   //
   // Decided on SETTLED agent data: `initAgentSelect` runs at boot without being
   // awaited, and the `/chat?agent=` deep link reaches this line while its
@@ -3866,14 +3889,8 @@ async function newChat(agentSlug) {
   // way (it never rejects), and after the first paint it is already resolved.
   await _agentsLoaded;
   const agent = _agentById(created.agent_id);
-  if (!(agent && agent.greeting)) {
-    $("chat-messages").innerHTML = "";
-    _endToolGroup();
-    clearThinkingPlaceholder();
-    showCapabilities();
-  }
+  if (!(agent && agent.greeting)) showCapabilities();
   await loadSidebar();
-  openSession(created.id, created.ws_url);
 }
 
 /** What the transcript on screen was rendered FROM — the conversation and a
@@ -4342,8 +4359,8 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   setThreadTitle(meta && meta.title ? meta.title : null);
   // Who this conversation runs as. Read from the sidebar row (agent_id is
   // projected by GET /api/chat/sessions) rather than a per-open round-trip;
-  // newChat() refreshes that cache before calling us, so a just-created
-  // session is present too. Set BEFORE loadAndRenderHistory so the empty-
+  // newChat() puts the created row into that cache before calling us, so a
+  // just-created session is present too. Set BEFORE loadAndRenderHistory so the empty-
   // transcript branch can render the agent's greeting.
   _currentAgentId = (meta && meta.agent_id) || null;
   // Only a genuinely different conversation starts out "no turns yet";

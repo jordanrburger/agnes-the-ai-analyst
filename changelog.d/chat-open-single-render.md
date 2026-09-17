@@ -19,3 +19,8 @@
   again after the create, sidebar and history round trips, so the input
   jumped to the foot of an empty panel and back. The landing now stays put
   (or, from a thread, is drawn the moment the create returns).
+- **A prompt typed right after "+ New chat" can no longer land in the
+  previous conversation.** The created session became the active one only
+  after the sidebar refresh; for that round trip the composer was live while
+  the old conversation's socket was still the target. The new session is
+  made current the moment it exists.
