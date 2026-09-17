@@ -307,15 +307,34 @@ class CorpusFilesRepository:
                 params.extend(extra_file_ids)
             where.append("(" + " OR ".join(scope_clauses) + ")")
         like_clauses = []
+        # Ranked so an EXACT name wins the LIMIT window before any mere
+        # substring hit. Without it the cap is spent alphabetically: twenty
+        # accessible `A Report draft NN.pdf` sort ahead of two real
+        # `Report.pdf`, the repository returns only the drafts, every one of
+        # them fails the caller's normalized-equality check, and a citation
+        # with two perfectly good matches is reported as naming nothing
+        # (Devin Review on #2591). The rank is a cheap SQL approximation of
+        # that Python check — it need only pull the right rows INTO the
+        # window; the caller still decides what actually matches.
+        exact_clauses: list[str] = []
+        exact_params: list[Any] = []
         for n in needles:
             like_clauses.append("(LOWER(filename) LIKE LOWER(?) ESCAPE '\\' OR LOWER(path) LIKE LOWER(?) ESCAPE '\\')")
             pattern = f"%{self._escape_like(n)}%"
             params.extend([pattern, pattern])
+            exact_clauses.append(
+                "(LOWER(filename) = LOWER(?) OR LOWER(path) = LOWER(?) OR LOWER(path) LIKE LOWER(?) ESCAPE '\\')"
+            )
+            exact_params.extend([n, n, f"%/{self._escape_like(n)}"])
         where.append("(" + " OR ".join(like_clauses) + ")")
+        rank = "CASE WHEN " + " OR ".join(exact_clauses) + " THEN 0 ELSE 1 END"
         sql = (
             f"SELECT {self._SELECT} FROM corpus_files WHERE {' AND '.join(where)} "
-            "ORDER BY LOWER(filename) ASC, id ASC LIMIT ?"
+            f"ORDER BY {rank} ASC, LOWER(filename) ASC, id ASC LIMIT ?"
         )
+        # ORDER BY is rendered after WHERE, so its placeholders bind after the
+        # WHERE ones and before LIMIT — the order below is load-bearing.
+        params.extend(exact_params)
         params.append(limit)
         rows = self.conn.execute(sql, params).fetchall()
         return [self._decode_row(dict(zip(self._COLS, r))) for r in rows]
