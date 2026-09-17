@@ -134,7 +134,10 @@ in the same pass, because each would otherwise keep treating it as live: the
 master view, the `sync_state` row (`_build_manifest_for_user` defaults a
 registry-less sync_state row to `query_mode='local'`, so it would advertise a
 parquet to `agnes pull` that does not exist) and the `view_ownership` claim
-(which would park the view name so no live source could ever take it). This
+(which would park the view name so no live source could ever take it). A
+`sync_state` row an earlier rebuild already wrote is **deleted**, not merely
+left unwritten — `_update_sync_state` only upserts, so an instance already
+carrying the orphan would otherwise keep advertising it forever. This
 applies on both analytics backends — the legacy `_attach_and_create_views` and
 the DuckLake `_ingest_source_ducklake`, which would otherwise re-claim the
 names its own pre-scan had just released. Local and materialized rows in the

@@ -925,3 +925,79 @@ class TestPartialUnregistration:
         SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
 
         assert "attach" in sf_egress
+
+
+class TestStaleSyncStateIsCleared:
+    """Filtering the input to `_update_sync_state` stops a REWRITE, not a row
+    an earlier rebuild already wrote (Devin review, PR #2600).
+
+    `_update_sync_state` only upserts. The reported instance was already in
+    exactly this state — a `sync_state` row for a table whose registry row is
+    long gone — and `_build_manifest_for_user` defaults a registry-less row to
+    `query_mode='local'`, so `agnes pull` kept being offered a parquet that
+    does not exist.
+    """
+
+    def _rebuild(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "analytics").mkdir(parents=True, exist_ok=True)
+        return SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb")).rebuild()
+
+    def _orphan_with_stale_state(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        _write_extract(
+            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
+            alias="ext",
+            extension="httpfs",
+            url="https://example.invalid",
+            token_env="",
+            meta_rows=[("sales", "remote"), ("cached", "local")],
+        )
+        from src.repositories import sync_state_repo
+
+        sync_state_repo().update_sync("sales", rows=100, file_size_bytes=10, hash="abc")
+        sync_state_repo().update_sync("cached", rows=5, file_size_bytes=1, hash="def")
+
+    def test_the_orphans_stale_row_is_deleted(self, tmp_path, monkeypatch):
+        from src.repositories import sync_state_repo
+
+        self._orphan_with_stale_state(tmp_path, monkeypatch)
+        _registry(monkeypatch, [])
+        assert sync_state_repo().get_table_state("sales") is not None
+
+        self._rebuild(tmp_path, monkeypatch)
+
+        assert sync_state_repo().get_table_state("sales") is None
+
+    def test_a_local_row_in_the_same_extract_keeps_its_state(self, tmp_path, monkeypatch):
+        from src.repositories import sync_state_repo
+
+        self._orphan_with_stale_state(tmp_path, monkeypatch)
+        _registry(monkeypatch, [])
+
+        self._rebuild(tmp_path, monkeypatch)
+
+        assert sync_state_repo().get_table_state("cached") is not None
+
+    def test_an_unreadable_registry_deletes_nothing(self, tmp_path, monkeypatch):
+        """ "Unknown" is not "gone", and unlike a withheld view — which the next
+        rebuild puts back — a deleted sync_state row is unrecoverable."""
+        from src.repositories import sync_state_repo
+
+        self._orphan_with_stale_state(tmp_path, monkeypatch)
+        _registry(monkeypatch, [], raises=True)
+
+        self._rebuild(tmp_path, monkeypatch)
+
+        assert sync_state_repo().get_table_state("sales") is not None
+
+    def test_a_registered_remote_row_keeps_its_state(self, tmp_path, monkeypatch):
+        """Positive control."""
+        from src.repositories import sync_state_repo
+
+        self._orphan_with_stale_state(tmp_path, monkeypatch)
+        _registry(monkeypatch, [_remote_row("snowflake", "sales")])
+
+        self._rebuild(tmp_path, monkeypatch)
+
+        assert sync_state_repo().get_table_state("sales") is not None

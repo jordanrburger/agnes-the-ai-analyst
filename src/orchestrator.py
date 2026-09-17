@@ -1216,6 +1216,7 @@ class SyncOrchestrator:
             else [row for row in meta_rows if row[0] not in refused_remote_names]
         )
         self._update_sync_state(sync_meta_rows, source_name)
+        self._clear_refused_remote_sync_state(refused_remote_names, source_name, remote_gate)
         return tables
 
     def _sync_ducklake_remote_views(
@@ -1616,11 +1617,72 @@ class SyncOrchestrator:
                 else [row for row in meta_rows if row[0] not in refused_remote_names]
             )
             self._update_sync_state(sync_meta_rows, source_name)
+            self._clear_refused_remote_sync_state(refused_remote_names, source_name, remote_gate)
 
         except Exception as e:
             logger.error("Failed to attach %s: %s", source_name, e)
 
         return tables
+
+    def _clear_refused_remote_sync_state(
+        self,
+        refused_names: set,
+        source_name: str,
+        remote_gate: RemoteAttachGate,
+    ) -> None:
+        """Delete the ``sync_state`` rows of remote ``_meta`` rows the gate refused.
+
+        #2587 (Devin review on PR #2600) — filtering them out of
+        :meth:`_update_sync_state`'s input stops them being *rewritten*, but
+        `_update_sync_state` only upserts; it deletes nothing. A row an earlier
+        rebuild already wrote survives, and
+        ``app/api/sync.py::_build_manifest_for_user`` tolerates a
+        registry-less sync_state row by defaulting it to ``query_mode='local'``
+        — so an admin's manifest keeps advertising a downloadable parquet that
+        does not exist. That is the state the reported instance was already in
+        before any of this ran, and no rebuild would ever have cleared it.
+
+        Only when the registry read SUCCEEDED. On an unreadable registry the
+        refusal means "unknown", not "gone", and deleting bookkeeping on it
+        would be unrecoverable — unlike withholding a view, which the next
+        rebuild puts back.
+
+        Keyed by the table's name, which is what
+        :func:`src.sync_state_key.resolve_sync_state_key_for_row` resolves to
+        for a table with no registry row — i.e. exactly the key this rebuild
+        would otherwise have republished under. A row still keyed by an OLD
+        registry id that differs from the name is not reached here; that one is
+        `unregister_table`'s to clear, and it has the id.
+
+        Best-effort: a failure here leaves a stale manifest entry, which is the
+        status quo, and must not take down the rebuild.
+        """
+        if not refused_names or not remote_gate.registry_known():
+            return
+        try:
+            from src.repositories import sync_state_repo
+
+            repo = sync_state_repo()
+        except Exception as e:  # noqa: BLE001 - bookkeeping cleanup is never fatal
+            logger.warning("Could not open sync_state to clear refused remote rows of %s: %s", source_name, e)
+            return
+        for table_name in sorted(refused_names):
+            try:
+                if repo.clear_for_table(table_name):
+                    logger.info(
+                        "Cleared stale sync_state for %s.%s — no table_registry row registers "
+                        "it as a query_mode='remote' table, so the manifest must stop "
+                        "advertising it",
+                        source_name,
+                        table_name,
+                    )
+            except Exception as e:  # noqa: BLE001
+                logger.warning(
+                    "Could not clear sync_state for refused remote row %s.%s: %s",
+                    source_name,
+                    table_name,
+                    e,
+                )
 
     def _attach_remote_extensions(
         self,

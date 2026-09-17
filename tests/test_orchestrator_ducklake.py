@@ -420,12 +420,18 @@ class TestDucklakeRebuild:
             ],
         )
 
+        # A row an EARLIER rebuild already wrote: filtering the input to
+        # `_update_sync_state` stops a rewrite, not a delete, so the DuckLake
+        # path needs the same reconcile the legacy one got.
+        sync_state_repo().update_sync("sales", rows=100, file_size_bytes=10, hash="abc")
+
         SyncOrchestrator().rebuild()
 
         repo = view_ownership_repo()
         assert repo.get_owner("sales") is None, "an unregistered remote row must claim no name"
         assert repo.get_owner("cached") == "snowflake", "the local row in the same extract is unaffected"
         assert sync_state_repo().get_table_state("sales") is None
+        assert sync_state_repo().get_table_state("cached") is not None
 
     def test_writer_creates_remote_wrapper_view_for_registered_remote_table(self, ducklake_env):
         """A registered query_mode='remote' table gets its
