@@ -5062,8 +5062,9 @@ def register_foundation_tools(
         """What one of your agents has been doing — every run, newest first.
 
         One list whatever started each run: a schedule coming due, an
-        inbound call, another agent delegating, or you pressing Run.
-        ``trigger_kind`` narrows it; it is not a separate surface.
+        inbound call, another agent delegating, a turn you typed at the
+        agent in chat, or you pressing Run. ``trigger_kind`` narrows it; it
+        is not a separate surface.
 
         Use this to answer "how did last night go" before digging into a
         single run with ``agent_run_get``. A run whose ``needs_attention``
@@ -5075,8 +5076,10 @@ def register_foundation_tools(
             slug:         Agent slug (from ``agent_list``).
             status:       Optional filter — queued/running/succeeded/failed/
                           needs_input/cancelled/expired.
-            trigger_kind: Optional filter — manual/schedule/webhook/
-                          delegation/api.
+            trigger_kind: Optional filter — manual/chat/schedule/webhook/
+                          delegation/api. ``chat`` is a turn taken in a
+                          conversation (web, Slack, Telegram); ``manual`` is
+                          a one-shot call made with a session credential.
             limit:        Max runs to return (default 20).
             cursor:       ``next_cursor`` from a previous call, to page back
                           through older runs.

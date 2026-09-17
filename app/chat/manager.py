@@ -20,6 +20,7 @@ from uuid import uuid4
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
 from app.chat import agent_profile, inbound, routing, runner
+from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
@@ -38,6 +39,7 @@ from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
+from src.agent_runs import summarize_answer
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
 from src.repositories import (
@@ -532,6 +534,14 @@ class LiveSession:
     #: The ``kind`` of this turn's error frame, if one arrived — the turn
     #: span's status. A label, never the message.
     turn_error_kind: str | None = None
+    #: The open ``agent_runs`` row this turn is being recorded as (#2594),
+    #: or ``None`` when the turn opens none — a session with no agent, the
+    #: ``api`` surface (whose runs ``app/api/agent_runtime.py`` already
+    #: records), or a DuckDB-backed instance where the table does not
+    #: exist. Taken off the session by ``_close_turn``, which is what makes
+    #: the close idempotent across the ``assistant_message`` + ``done``
+    #: pair that both end one turn.
+    turn_run: ChatRun | None = None
     #: The last ``(state, outcome)`` pair published on the owner's session
     #: status channel (see ``app/chat/session_status.py``), or ``None``
     #: before the first publish. Change detection lives here rather than in
@@ -1089,18 +1099,27 @@ class ChatManager:
     # here would cost the session its answer — a measurement is never worth
     # that.
 
-    def _open_turn(self, live: LiveSession, *, message_id: str | None) -> None:
-        """Open the turn span and publish the turn record. Never raises."""
+    def _open_turn(self, live: LiveSession, *, message_id: str | None, prompt: str = "") -> None:
+        """Open the turn span, publish the turn record, and open this turn's
+        ``agent_runs`` row. Never raises.
+
+        The two identity lookups are resolved BEFORE the tracing block
+        rather than inside it, because the run record needs the same pair —
+        and because a tracer that raises must not be able to take the run
+        record down with it. A chat turn that leaves no run is the defect
+        this method exists to have fixed (#2594); it would be a poor fix
+        that an OTLP hiccup could undo.
+        """
+        user_id = None
+        with contextlib.suppress(Exception):
+            # Best-effort, like every other identity read on this path:
+            # a turn from an address with no `users` row is still worth
+            # tracing, just unattributed.
+            user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
+        agent_id = None
+        with contextlib.suppress(Exception):
+            agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
         try:
-            user_id = None
-            with contextlib.suppress(Exception):
-                # Best-effort, like every other identity read on this path:
-                # a turn from an address with no `users` row is still worth
-                # tracing, just unattributed.
-                user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
-            agent_id = None
-            with contextlib.suppress(Exception):
-                agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
             surface = str(getattr(live.surface, "value", live.surface) or "")
             workload = workload_for_surface(surface)
             live.turn_span = _otel.start_turn_span(
@@ -1128,6 +1147,44 @@ class ChatManager:
             )
         except Exception:
             logger.debug("turn open failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        self._open_agent_run(live, agent_id=agent_id, user_id=user_id, prompt=prompt)
+
+    def _open_agent_run(
+        self,
+        live: LiveSession,
+        *,
+        agent_id: str | None,
+        user_id: str | None,
+        prompt: str,
+    ) -> None:
+        """Record that this chat turn is a run of ``agent_id`` (#2594).
+
+        A no-op for a session with no agent and for the ``api`` surface,
+        which is the ``POST /responses`` / delegation path — that one opens
+        its own row at dispatch (``app/api/agent_runtime.py``), and a second
+        one here would file every API run twice.
+
+        ``user_id`` is the SESSION OWNER's, resolved once by ``_open_turn``
+        for the turn span — so in a co-session a participant's turn is
+        attributed to the owner rather than to whoever typed it. Same
+        attribution the span and the ``usage_turns`` row already use, and
+        the same reason: an assistant turn has no sender of its own, and
+        one definition across the three is worth more than a better one in
+        only this place.
+
+        Never raises and never blocks the turn: ``open_chat_run`` swallows
+        its own failures and answers ``None``, which simply means this turn
+        leaves no run — the same (degraded, not wrong) behaviour every chat
+        turn had before this existed.
+        """
+        if not agent_id or str(getattr(live.surface, "value", live.surface) or "") == Surface.API.value:
+            return
+        live.turn_run = open_chat_run(
+            agent_id=str(agent_id),
+            session_id=live.chat_id,
+            prompt=prompt,
+            triggered_by_user_id=user_id,
+        )
 
     @staticmethod
     def _tool_key(frame: dict, live: LiveSession) -> str:
@@ -1160,21 +1217,20 @@ class ChatManager:
             logger.debug("tool span close failed for %s (non-fatal)", live.chat_id, exc_info=True)
 
     def _close_turn(self, live: LiveSession, frame: dict) -> None:
-        """End the turn span with what the turn cost. Idempotent (the span is
+        """End the turn span with what the turn cost, and close the
+        ``agent_runs`` row this turn opened. Idempotent (both handles are
         taken off the session first, so a ``done`` following an
         ``assistant_message`` closes nothing twice) and never raises."""
+        # Taken off the session BEFORE the span bookkeeping, which returns
+        # early when there is no span to end: a run whose span never opened
+        # (a tracer that raised) still has to be closed. Nothing else will
+        # ever write that row — no job, no worker, no later request knows it
+        # exists — so it would sit `running` forever, a phantom in-flight
+        # turn on every surface that reads runs.
+        run, live.turn_run = live.turn_run, None
+        usage: dict | None = None
+        cost: float | None = None
         try:
-            span, live.turn_span = live.turn_span, None
-            if span is None:
-                return
-            # A tool still open at turn end (the turn was cancelled, or the
-            # provider never sent the result) would otherwise never be
-            # exported at all — an unended span is invisible.
-            for tool_span in live.turn_tool_spans.values():
-                _otel.end_tool_span(tool_span, is_error=False)
-            live.turn_tool_spans = {}
-            usage = None
-            cost = None
             # Not spelled as the `assistant_message` persist branch below:
             # tests/test_chat_sources_verdict.py locates that branch by its
             # first occurrence in this file.
@@ -1197,16 +1253,65 @@ class ChatManager:
                     ),
                     6,
                 )
-            _otel.end_turn_span(
-                span,
-                tool_calls=live.turn_tool_calls,
-                usage=usage,
-                cost_usd=cost,
-                error_kind=live.turn_error_kind,
-            )
-            self._mark_turn_closed(live)
+        except Exception:
+            logger.debug("turn cost derivation failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        try:
+            span, live.turn_span = live.turn_span, None
+            if span is not None:
+                # A tool still open at turn end (the turn was cancelled, or
+                # the provider never sent the result) would otherwise never
+                # be exported at all — an unended span is invisible.
+                for tool_span in live.turn_tool_spans.values():
+                    _otel.end_tool_span(tool_span, is_error=False)
+                live.turn_tool_spans = {}
+                _otel.end_turn_span(
+                    span,
+                    tool_calls=live.turn_tool_calls,
+                    usage=usage,
+                    cost_usd=cost,
+                    error_kind=live.turn_error_kind,
+                )
+                self._mark_turn_closed(live)
         except Exception:
             logger.debug("turn close failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        self._close_agent_run(live, run, frame, usage, cost)
+
+    def _close_agent_run(
+        self,
+        live: LiveSession,
+        run: ChatRun | None,
+        frame: dict,
+        usage: dict | None,
+        cost: float | None,
+    ) -> None:
+        """Close this turn's ``agent_runs`` row with how the turn went.
+
+        A no-op when the turn opened no run. The status is derived from the
+        same two fields the turn span's own status is
+        (``turn_error_kind`` / ``last_turn_outcome``, see
+        ``app.chat.agent_run_chat.chat_run_outcome``), so a run and its trace
+        can never disagree about one turn — and the usage and cost handed in
+        are the SAME figures the span and the ``usage_turns`` row carry,
+        derived once above rather than measured a second time here.
+        """
+        if run is None:
+            return
+        status, error_code, error_message = chat_run_outcome(
+            frame,
+            error_kind=live.turn_error_kind,
+            turn_outcome=live.last_turn_outcome,
+        )
+        close_chat_run(
+            run,
+            status=status,
+            # Only a turn that produced an answer has one to summarize; a
+            # failed turn must not have a "what I did" invented for it.
+            summary=summarize_answer(frame.get("content")) if status == "succeeded" else None,
+            error_code=error_code,
+            error_message=error_message,
+            usage=usage,
+            cost_usd=cost,
+        )
 
     def _mark_turn_closed(self, live: LiveSession) -> None:
         """Re-publish the turn record with ``ended_at`` set (same key, same
@@ -4283,7 +4388,7 @@ class ChatManager:
         # Open the span and publish the turn record BEFORE the runner can
         # see the message (#2365 review) — a completion racing the drain
         # below must find a turn to join, not an empty key.
-        self._open_turn(live, message_id=message_id)
+        self._open_turn(live, message_id=message_id, prompt=text)
         try:
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))

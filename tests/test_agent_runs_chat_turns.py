@@ -1,0 +1,538 @@
+"""A chat turn taken with an agent is a run of that agent (#2594).
+
+Before this, `agent_runs` had exactly two writers — `POST /responses` and
+the scheduler — so `GET /api/v1/agents/{slug}/runs` was blind to the surface
+most people use: asking an agent a question in web chat left `/runs` empty
+while `/usage` counted the same turn's tokens. Two metering surfaces, two
+different answers to "has this agent ever run".
+
+Three layers here, cheapest first:
+
+* the pure outcome mapping (no backend, no manager);
+* the module's two write calls against a fake repository — including every
+  way they are allowed to decline, because `agent_runs` is Postgres-only and
+  recording a run must never cost the turn it describes;
+* the manager's real turn seam, driven end to end through the same
+  `_deliver_local_user_message` + frame-pump harness `tests/
+  test_chat_turn_spans.py` uses. That layer is what actually answers the
+  issue's acceptance criterion, and it is the only one that can tell a run
+  that is opened from one that is merely openable.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import duckdb
+import pytest
+
+from app.chat.agent_run_chat import CHAT_TRIGGER_KIND, ChatRun, chat_run_outcome, close_chat_run, open_chat_run
+from app.chat.config import ChatConfig
+from app.chat.manager import ChatManager, LiveSession, SinkEntry
+from app.chat.persistence import ChatRepository
+from app.chat.types import SessionState, Surface
+from app.chat.workdir import WorkdirManager
+from app.coordination.factory import reset_coordination_for_tests
+from src.db import _ensure_schema
+from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
+
+_ASSISTANT = {
+    "type": "assistant_message",
+    "content": "Revenue is up 4%.\nHere is the breakdown.",
+    "tokens_in": 2746,
+    "tokens_out": 24,
+    "cache_read_tokens": 100,
+    "cache_creation_tokens": 32_706,
+    "model": "claude-sonnet-5",
+}
+
+
+# ── fakes ──────────────────────────────────────────────────────────────
+
+
+class FakeRunsRepo:
+    """Records every write the chat path makes, and can be told to raise."""
+
+    def __init__(self, *, raises: bool = False):
+        self.opened: list[dict] = []
+        self.closed: list[dict] = []
+        self.acknowledged: list[tuple[str, str]] = []
+        self._raises = raises
+
+    def open_run(self, **kw):
+        if self._raises:
+            raise RuntimeError("agent_runs is unreachable")
+        self.opened.append(kw)
+
+    def close_run(self, run_id, status, **kw):
+        if self._raises:
+            raise RuntimeError("agent_runs is unreachable")
+        self.closed.append({"id": run_id, "status": status, **kw})
+        return True
+
+    def acknowledge(self, run_id, user_id):
+        self.acknowledged.append((run_id, user_id))
+        return True
+
+
+class FakeAgentsRepo:
+    def __init__(self, row: dict | None):
+        self._row = row
+
+    def get_by_id(self, agent_id):
+        return self._row
+
+
+@pytest.fixture
+def runs_repo(monkeypatch):
+    """Point the module's late-bound repository lookups at fakes.
+
+    `app/chat/agent_run_chat.py` imports from `src.repositories` inside each
+    function (the established pattern in this package), so patching the
+    factory module is what the call site actually resolves.
+    """
+    from src import repositories
+
+    repo = FakeRunsRepo()
+    monkeypatch.setattr(repositories, "use_pg", lambda: True)
+    monkeypatch.setattr(repositories, "agent_runs_repo", lambda: repo)
+    monkeypatch.setattr(
+        repositories,
+        "agents_repo",
+        lambda: FakeAgentsRepo({"id": "ag_1", "owner_user_id": "owner_1"}),
+    )
+    return repo
+
+
+# ── 1. the outcome mapping ─────────────────────────────────────────────
+
+
+class TestHowATurnsEndBecomesARunStatus:
+    """The run's status is derived from the same two fields the turn SPAN's
+    status is, so a run and its trace can never disagree about one turn."""
+
+    def test_an_assistant_frame_is_a_success(self):
+        assert chat_run_outcome(dict(_ASSISTANT), error_kind=None, turn_outcome="completed") == (
+            "succeeded",
+            None,
+            None,
+        )
+
+    def test_an_error_frame_wins_over_a_late_answer(self):
+        # The span already treats `turn_error_kind` as decisive; a turn that
+        # reported an error is not a success because some text followed.
+        status, code, _ = chat_run_outcome(dict(_ASSISTANT), error_kind="turn_idle_timeout", turn_outcome="error")
+        assert (status, code) == ("failed", "turn_idle_timeout")
+
+    def test_an_error_kind_is_stored_as_a_label_not_a_message(self):
+        _, code, message = chat_run_outcome({"type": "done"}, error_kind="x" * 400, turn_outcome="error")
+        assert code is not None and len(code) <= 120
+        assert message is None, "the error MESSAGE is not the kind repeated back"
+
+    def test_a_cancel_is_cancelled_not_failed(self):
+        from src.agent_runs import ATTENTION_STATUSES
+
+        status, code, _ = chat_run_outcome({"type": "done"}, error_kind=None, turn_outcome="cancelled")
+        assert (status, code) == ("cancelled", "cancelled")
+        # The agent did not fail, the person stopped it — so it must not ask
+        # anyone for attention afterwards.
+        assert status not in ATTENTION_STATUSES
+
+    def test_a_budget_stall_is_named_rather_than_lumped_in(self):
+        status, code, message = chat_run_outcome({"type": "done"}, error_kind=None, turn_outcome="budget")
+        assert (status, code) == ("failed", "tool_budget_stalled")
+        assert "new run" in (message or ""), "the recoverable case must say how it is recovered"
+
+    def test_a_turn_that_simply_produced_nothing_says_so(self):
+        status, code, _ = chat_run_outcome({"type": "done"}, error_kind=None, turn_outcome="completed")
+        assert (status, code) == ("failed", "no_answer")
+
+    def test_every_outcome_is_terminal(self):
+        """Nothing else will ever write this row — no job, no worker, no
+        later request knows it exists — so a non-terminal status here is a
+        run parked in-flight forever."""
+        from src.agent_runs import TERMINAL_STATUSES
+
+        for outcome in ("completed", "error", "budget", "cancelled", None):
+            for frame in ({"type": "done"}, dict(_ASSISTANT)):
+                status, _, _ = chat_run_outcome(frame, error_kind=None, turn_outcome=outcome)
+                assert status in TERMINAL_STATUSES, (outcome, frame["type"], status)
+
+
+# ── 2. the two write calls ─────────────────────────────────────────────
+
+
+class TestOpeningAChatRun:
+    def test_it_records_the_turn_as_a_chat_run_of_that_agent(self, runs_repo):
+        run = open_chat_run(
+            agent_id="ag_1",
+            session_id="chat_abc",
+            prompt="how did revenue do?",
+            triggered_by_user_id="user_9",
+        )
+        assert run is not None and run.run_id.startswith("run_")
+        (opened,) = runs_repo.opened
+        assert opened["trigger_kind"] == CHAT_TRIGGER_KIND
+        assert opened["agent_id"] == "ag_1"
+        assert opened["session_id"] == "chat_abc", "the transcript must stay reachable from the run"
+        assert opened["prompt"] == "how did revenue do?"
+        assert opened["triggered_by_user_id"] == "user_9"
+        # Whose AUTHORITY the run held — the agent's owner, not whoever
+        # happens to be chatting with a shared agent.
+        assert opened["owner_user_id"] == "owner_1"
+
+    def test_it_opens_running_rather_than_queued(self, runs_repo):
+        """A chat turn goes straight to a live sandbox. There is no job and
+        no queue, so nothing would ever move it off `queued`."""
+        open_chat_run(agent_id="ag_1", session_id="c1", prompt="hi", triggered_by_user_id="u1")
+        assert runs_repo.opened[0]["status"] == "running"
+
+    def test_the_acknowledging_actor_falls_back_to_the_owner(self, runs_repo):
+        # A Slack-only participant has no `users` row; the run still has to
+        # be acknowledgeable by someone real when it ends badly.
+        run = open_chat_run(agent_id="ag_1", session_id="c1", prompt="hi", triggered_by_user_id=None)
+        assert run is not None and run.actor_user_id == "owner_1"
+        assert runs_repo.opened[0]["triggered_by_user_id"] is None
+
+    def test_a_duckdb_instance_writes_nothing_and_stays_quiet(self, monkeypatch):
+        from src import repositories
+
+        def never():  # pragma: no cover - must not run
+            raise AssertionError("a DuckDB app-state instance has no agent_runs table to reach for")
+
+        monkeypatch.setattr(repositories, "use_pg", lambda: False)
+        monkeypatch.setattr(repositories, "agent_runs_repo", never)
+        monkeypatch.setattr(repositories, "agents_repo", never)
+        assert open_chat_run(agent_id="ag_1", session_id="c1", prompt="hi", triggered_by_user_id="u1") is None
+
+    def test_an_agent_with_no_owner_is_not_misattributed(self, monkeypatch, runs_repo):
+        from src import repositories
+
+        monkeypatch.setattr(repositories, "agents_repo", lambda: FakeAgentsRepo(None))
+        assert open_chat_run(agent_id="ag_1", session_id="c1", prompt="hi", triggered_by_user_id="u1") is None
+        assert runs_repo.opened == [], "owner_user_id is NOT NULL — inventing one is worse than no row"
+
+    def test_a_failing_repository_never_reaches_the_caller(self, monkeypatch):
+        from src import repositories
+
+        monkeypatch.setattr(repositories, "use_pg", lambda: True)
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: FakeRunsRepo(raises=True))
+        monkeypatch.setattr(repositories, "agents_repo", lambda: FakeAgentsRepo({"owner_user_id": "owner_1"}))
+        assert open_chat_run(agent_id="ag_1", session_id="c1", prompt="hi", triggered_by_user_id="u1") is None
+
+
+class TestClosingAChatRun:
+    def test_the_turns_own_usage_and_cost_are_what_is_stored(self, runs_repo):
+        close_chat_run(
+            ChatRun(run_id="run_1", actor_user_id="u1"),
+            status="succeeded",
+            summary="Revenue is up 4%.",
+            usage={
+                "input_tokens": 2746,
+                "output_tokens": 24,
+                "cache_read_tokens": 100,
+                "cache_creation_tokens": 32_706,
+            },
+            cost_usd=0.236843,
+        )
+        (closed,) = runs_repo.closed
+        assert closed["status"] == "succeeded"
+        assert closed["summary"] == "Revenue is up 4%."
+        assert closed["tokens_input"] == 2746 and closed["tokens_output"] == 24
+        assert closed["tokens_cache_creation"] == 32_706
+        assert closed["cost_usd"] == 0.236843
+
+    def test_a_failed_chat_run_is_acknowledged_as_it_closes(self, runs_repo):
+        """`needs_attention` means "waiting for a person". A chat turn had
+        one, watching it fail — badging the owner for an error they just saw
+        is how an attention badge stops being worth clicking."""
+        close_chat_run(ChatRun(run_id="run_1", actor_user_id="u1"), status="failed", error_code="no_answer")
+        assert runs_repo.acknowledged == [("run_1", "u1")]
+
+    def test_a_successful_run_is_not_acknowledged(self, runs_repo):
+        # Acknowledgement is only meaningful for a run that would otherwise
+        # be asking; writing it on every turn would be noise in the column.
+        close_chat_run(ChatRun(run_id="run_1", actor_user_id="u1"), status="succeeded")
+        assert runs_repo.acknowledged == []
+
+    def test_a_cancelled_run_is_not_acknowledged(self, runs_repo):
+        close_chat_run(ChatRun(run_id="run_1", actor_user_id="u1"), status="cancelled", error_code="cancelled")
+        assert runs_repo.acknowledged == []
+
+    def test_an_error_message_is_bounded(self, runs_repo):
+        from app.chat.agent_run_chat import ERROR_MESSAGE_MAX_CHARS
+
+        close_chat_run(
+            ChatRun(run_id="run_1", actor_user_id="u1"),
+            status="failed",
+            error_code="boom",
+            error_message="x" * 9000,
+        )
+        assert len(runs_repo.closed[0]["error_message"]) == ERROR_MESSAGE_MAX_CHARS
+
+    def test_a_failing_repository_never_reaches_the_caller(self, monkeypatch):
+        from src import repositories
+
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: FakeRunsRepo(raises=True))
+        close_chat_run(ChatRun(run_id="run_1", actor_user_id="u1"), status="succeeded")
+
+
+# ── 3. the manager's real turn seam ────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _reset_coordination():
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
+
+
+@pytest.fixture
+def manager(tmp_path: Path) -> ChatManager:
+    conn = duckdb.connect(":memory:")
+    _ensure_schema(conn)
+    repo = ChatRepository(conn)
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("d")
+    workdir_mgr = WorkdirManager(
+        data_dir=tmp_path / "data",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example",
+        agnes_version="0.55.0",
+        get_marketplace_sha=lambda: "sha-1",
+        get_template_status=lambda: None,
+    )
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    return ChatManager(
+        provider=provider,
+        workdir_mgr=workdir_mgr,
+        repo=repo,
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
+    )
+
+
+def _attach_live(mgr: ChatManager, chat_id: str, user_email: str, *, surface: str = Surface.WEB.value):
+    live = LiveSession(
+        chat_id=chat_id,
+        user_email=user_email,
+        state=SessionState.ACTIVE,
+        handle=FakeHandle(),
+        started_at=datetime.now(UTC),
+        last_activity=datetime.now(UTC),
+        surface=surface,
+        sinks=[SinkEntry(participant_email=user_email, sink=FakeWS())],
+    )
+    mgr._live[chat_id] = live
+    return live
+
+
+async def _pump(manager: ChatManager, live: LiveSession, frames: list[dict]):
+    pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+    for frame in frames:
+        live.handle.emit(frame)
+    await _wait_until(lambda: not live.turn_in_flight)
+    pump_task.cancel()
+    try:
+        await pump_task
+    except asyncio.CancelledError:
+        pass
+
+
+async def _one_turn(
+    manager: ChatManager,
+    *,
+    agent_id: str | None,
+    surface: Surface,
+    frames: list[dict],
+    prompt: str = "how did revenue do?",
+) -> LiveSession:
+    session = await manager.create_session(user_email="u@x", surface=surface, agent_id=agent_id)
+    live = _attach_live(manager, session.id, "u@x", surface=surface.value)
+    await manager._deliver_local_user_message(live, prompt, message_id="msg_1")
+    await _pump(manager, live, frames)
+    return live
+
+
+class TestAWebChatTurnIsRecordedAsARun:
+    def test_one_question_in_web_chat_lands_in_the_run_history(self, manager, runs_repo):
+        """The issue's acceptance criterion, end to end on the real seam."""
+
+        async def _run():
+            live = await _one_turn(manager, agent_id="ag_1", surface=Surface.WEB, frames=[dict(_ASSISTANT)])
+            assert live.turn_run is None, "the run must be taken off the session when it closes"
+
+        asyncio.run(_run())
+
+        (opened,) = runs_repo.opened
+        assert opened["trigger_kind"] == CHAT_TRIGGER_KIND
+        assert opened["prompt"] == "how did revenue do?"
+        (closed,) = runs_repo.closed
+        assert closed["status"] == "succeeded"
+        assert closed["id"] == opened["id"], "the row opened is the row closed"
+        # The outcome AND the cost — `/usage` already had these numbers; the
+        # whole point is that `/runs` now carries the same ones.
+        assert closed["summary"] == "Revenue is up 4%."
+        assert closed["tokens_input"] == 2746 and closed["tokens_output"] == 24
+        assert closed["tokens_cache_creation"] == 32_706
+        assert closed["cost_usd"] and closed["cost_usd"] > 0
+
+    def test_the_run_points_back_at_the_conversation(self, manager, runs_repo):
+        async def _run():
+            live = await _one_turn(manager, agent_id="ag_1", surface=Surface.WEB, frames=[dict(_ASSISTANT)])
+            return live.chat_id
+
+        chat_id = asyncio.run(_run())
+        assert runs_repo.opened[0]["session_id"] == chat_id
+
+    def test_the_pair_of_frames_that_end_one_turn_closes_it_once(self, manager, runs_repo):
+        """`assistant_message` and the `done` behind it both end the turn."""
+
+        async def _run():
+            await _one_turn(manager, agent_id="ag_1", surface=Surface.WEB, frames=[dict(_ASSISTANT), {"type": "done"}])
+
+        asyncio.run(_run())
+        assert len(runs_repo.opened) == 1
+        assert len(runs_repo.closed) == 1, runs_repo.closed
+
+    def test_a_second_turn_is_a_second_run(self, manager, runs_repo):
+        """One row per TURN — a long conversation is many runs, not one."""
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            await manager._deliver_local_user_message(live, "first")
+            await _pump(manager, live, [dict(_ASSISTANT)])
+            await manager._deliver_local_user_message(live, "second")
+            await _pump(manager, live, [dict(_ASSISTANT)])
+
+        asyncio.run(_run())
+        assert [o["prompt"] for o in runs_repo.opened] == ["first", "second"]
+        assert len({o["id"] for o in runs_repo.opened}) == 2
+        assert len(runs_repo.closed) == 2
+
+
+class TestWhichTurnsAreNotRecorded:
+    def test_a_session_with_no_agent_opens_no_run(self, manager, runs_repo):
+        async def _run():
+            await _one_turn(manager, agent_id=None, surface=Surface.WEB, frames=[dict(_ASSISTANT)])
+
+        asyncio.run(_run())
+        assert runs_repo.opened == [] and runs_repo.closed == []
+
+    def test_the_api_surface_is_left_to_the_responses_path(self, manager, runs_repo):
+        """`Surface.API` IS `POST /responses` and delegation, which open
+        their own row at dispatch — a second one here would file every API
+        run twice and double its cost in any roll-up."""
+
+        async def _run():
+            await _one_turn(manager, agent_id="ag_1", surface=Surface.API, frames=[dict(_ASSISTANT)])
+
+        asyncio.run(_run())
+        assert runs_repo.opened == [], "the responses path already recorded this run"
+
+
+class TestATurnThatEndsBadlyStillEndsItsRun:
+    def test_an_error_frame_closes_the_run_failed_with_its_kind(self, manager, runs_repo):
+        async def _run():
+            await _one_turn(
+                manager,
+                agent_id="ag_1",
+                surface=Surface.WEB,
+                frames=[{"type": "error", "kind": "turn_idle_timeout", "message": "gave up"}, {"type": "done"}],
+            )
+
+        asyncio.run(_run())
+        (closed,) = runs_repo.closed
+        assert closed["status"] == "failed" and closed["error_code"] == "turn_idle_timeout"
+        assert closed["summary"] is None, "a failed turn must not have a 'what I did' invented for it"
+        # And the person who watched it fail is who it counts as seen by.
+        assert runs_repo.acknowledged == [(closed["id"], "owner_1")]
+
+    def test_a_cancelled_turn_is_cancelled_rather_than_failed(self, manager, runs_repo):
+        """The agent did not fail — the person stopped it. It must not then
+        ask that same person for attention about it."""
+
+        async def _run():
+            await _one_turn(
+                manager,
+                agent_id="ag_1",
+                surface=Surface.WEB,
+                frames=[{"type": "cancelled"}, {"type": "done"}],
+            )
+
+        asyncio.run(_run())
+        (closed,) = runs_repo.closed
+        assert closed["status"] == "cancelled" and closed["error_code"] == "cancelled"
+        assert runs_repo.acknowledged == []
+
+    def test_a_turn_that_produced_no_answer_is_not_left_running(self, manager, runs_repo):
+        async def _run():
+            await _one_turn(manager, agent_id="ag_1", surface=Surface.WEB, frames=[{"type": "done"}])
+
+        asyncio.run(_run())
+        (closed,) = runs_repo.closed
+        assert closed["status"] == "failed" and closed["error_code"] == "no_answer"
+
+    def test_the_next_turn_closes_a_run_the_previous_one_left_open(self, manager, runs_repo):
+        """A co-driver's message landing mid-turn ends the turn in flight.
+        Its run has no other writer and must not survive into the next one."""
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            await manager._deliver_local_user_message(live, "first")
+            first_run = live.turn_run
+            assert first_run is not None
+            await manager._deliver_local_user_message(live, "second")
+            assert live.turn_run is not None and live.turn_run.run_id != first_run.run_id
+            return first_run.run_id
+
+        first_run_id = asyncio.run(_run())
+        assert [c["id"] for c in runs_repo.closed] == [first_run_id]
+        assert runs_repo.closed[0]["status"] == "failed"
+
+    def test_a_turn_whose_span_never_opened_still_closes_its_run(self, manager, runs_repo, monkeypatch):
+        """The span and the run are independent: a tracer that raises must
+        not leave a run `running` forever, which is the very shape of the
+        bug this whole file exists to have fixed."""
+        from src.observability import otel as _otel
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            monkeypatch.setattr(
+                _otel, "start_turn_span", MagicMock(side_effect=RuntimeError("the tracer is misconfigured"))
+            )
+            await manager._deliver_local_user_message(live, "hello")
+            assert live.turn_run is not None, "tracing must not decide whether a run is recorded"
+            await _pump(manager, live, [dict(_ASSISTANT)])
+
+        asyncio.run(_run())
+        assert len(runs_repo.closed) == 1 and runs_repo.closed[0]["status"] == "succeeded"
+
+
+class TestRecordingARunNeverCostsTheTurn:
+    def test_a_repository_that_raises_leaves_the_answer_untouched(self, manager, monkeypatch):
+        from src import repositories
+
+        monkeypatch.setattr(repositories, "use_pg", lambda: True)
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: FakeRunsRepo(raises=True))
+        monkeypatch.setattr(repositories, "agents_repo", lambda: FakeAgentsRepo({"owner_user_id": "owner_1"}))
+
+        async def _run():
+            live = await _one_turn(manager, agent_id="ag_1", surface=Surface.WEB, frames=[dict(_ASSISTANT)])
+            return manager._repo.list_messages(live.chat_id)
+
+        messages = asyncio.run(_run())
+        # `_deliver_local_user_message` is the delivery seam, not the persist
+        # one (`send_user_message` writes the user row), so the assistant
+        # message is the whole transcript here — and it is the part that
+        # would be lost if a bookkeeping write could escape.
+        assert [m.role for m in messages] == ["assistant"]
+        assert messages[-1].content == _ASSISTANT["content"]
