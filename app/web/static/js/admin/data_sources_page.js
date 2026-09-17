@@ -3626,12 +3626,32 @@ async function toggleBrowse(id) {
   }
 }
 
+/* One list for the native select and its branded twin — they must offer the
+   same three modes in the same order, or the paper theme's overlay button
+   would write a value the select never had. */
+const _DEFAULT_TABLE_MODE = "materialized";
+const _MODE_OPTIONS = [
+  { value: "materialized", label: "materialized" },
+  { value: "local", label: "local" },
+  { value: "remote", label: "live" },
+];
+
 /* Buckets render CLOSED. On a real project this list is dozens of buckets and
    hundreds of tables; open, it is a wall nobody can navigate, and the one
    thing an admin always knows is which bucket they want. The exception is a
    single-bucket project, where a closed accordion is a click that asks
-   nothing. */
-function _renderBucketPicker(connId, buckets) {
+   nothing.
+
+   `defaultMode` is the per-row query_mode a row starts on, and both call
+   sites take the same one today. Issue #2572 asked for the wizard's step 2
+   to start on `remote` (live) so a first connection copies nothing to the
+   server until asked; that is held back until Keboola `remote` works for a
+   row attributed to a NAMED connection, which is what the wizard registers.
+   It does not: `_create_remote_attach_table` hard-codes the single `kbc`
+   alias to the instance-wide `KEBOOLA_STORAGE_TOKEN` and the finish-time
+   sync selects `list_local()`, so such a row gets no view and no credential.
+   The argument is here so that fix has one line to change. */
+function _renderBucketPicker(connId, buckets, defaultMode = _DEFAULT_TABLE_MODE) {
   if (!buckets.length) {
     return `<div class="ds-empty">No buckets/tables visible to this token.</div>`;
   }
@@ -3671,12 +3691,9 @@ function _renderBucketPicker(connId, buckets) {
         <span class="ds-table-rows">${(t.rows ?? 0).toLocaleString()} rows</span>
         <span class="ds-table-mode-wrap" title="materialized = scheduled copy on the server (DuckDB extension); local = Storage API direct extract, supports incremental sync; live = every query goes to Keboola Storage, nothing syncs">
           <select id="${modeId}" class="ds-table-mode ds-dropdown-native" data-kb-mode aria-label="How ${_esc(t.name)} is served">
-            <option value="materialized" selected>materialized</option>
-            <option value="local">local</option>
-            <option value="remote">live</option>
+            ${_MODE_OPTIONS.map((o) => `<option value="${o.value}"${o.value === defaultMode ? " selected" : ""}>${o.label}</option>`).join("")}
           </select>
-          ${_dropdownMarkupHtml(`${modeId}-dd`, modeId, `How ${t.name} is served`,
-            [{ value: "materialized", label: "materialized" }, { value: "local", label: "local" }, { value: "remote", label: "live" }], "materialized")}
+          ${_dropdownMarkupHtml(`${modeId}-dd`, modeId, `How ${t.name} is served`, _MODE_OPTIONS, defaultMode)}
         </span>
         <span class="ds-table-status" id="ds-tstatus-${connId}-${bi}-${ti}"></span>
       </div>`;
@@ -4094,6 +4111,9 @@ function _setWizStep(step) {
   // and the CTA count only recomputes on a live step-3 render — so entering
   // the step is the moment the label must catch up.
   if (step === 3) _updateBundleCta();
+  // Step 3's refusal shares the sticky foot with step 2's — it must not
+  // still be on screen two steps later.
+  if (step !== 3) _setBundleError("");
   // Each step starts at its own top. The drawer's BODY is the scroll
   // container (its head, steps strip and actions row never scroll), so
   // this is the element to reset — the panel itself does not scroll.
@@ -5826,11 +5846,22 @@ async function _registerStepTwo() {
    split by bucket) are one-click STARTING POINTS, not modes — everything is
    editable after: tick tables → move bar, inline rename, ＋ New package, and
    a warn-styled "Leave out" tray whose tables land in the standing
-   unpackaged tray on /admin/data-packages rather than vanishing. */
+   unpackaged tray on /admin/data-packages rather than vanishing.
+
+   The board OPENS on the `"none"` seed (#2572): every registered table
+   unpackaged, no tray. Bundling every table of a just-connected project into
+   one package was the old opening state, and since the package also needed
+   no name to be created, two clicks shipped the whole project as "New
+   package". Making a package is now something the admin does, not something
+   they undo. */
 
 function _seedBoard(kind) {
   _wizardTrayIdSeq = 0;
-  if (kind === "bucket") {
+  if (kind === "none") {
+    // Nothing bundled: the tables sit in the holding tray, which is also
+    // where "Leave out" puts them — one place for "not in a package".
+    _wizardBoard = { trays: [], out: _wizardTables.slice() };
+  } else if (kind === "bucket") {
     const byBucket = new Map();
     for (const t of _wizardTables) {
       if (!byBucket.has(t.bucket)) byBucket.set(t.bucket, []);
@@ -5852,7 +5883,11 @@ function _seedBoard(kind) {
     _wizardBoard = {
       trays: [{
         id: "t" + (++_wizardTrayIdSeq),
-        name: (conn && conn.name) ? conn.name : "New package",
+        // No placeholder name: a package the admin never named is exactly
+        // the "New package" holding every table that #2572 is about. The
+        // connection's own name is a real suggestion; anything else is the
+        // admin's to type before Finish will run.
+        name: (conn && conn.name) ? conn.name : "",
         tables: _wizardTables.slice(),
       }],
       out: [],
@@ -5868,19 +5903,29 @@ function _seedBoard(kind) {
    the registry would be a lie. Renames, merges and splits belong to
    /admin/data-packages from that point on — which the lede already says. */
 function _renderBoard() {
+  // The holding tray means two different things and must not look like one.
+  // Before any package exists it is simply "not sorted yet" — the state the
+  // board OPENS in (#2572), which a warn-toned "Leave out" would read as a
+  // decision the admin never made. Once a package is on the board, leaving a
+  // table here IS the decision, and the warn tone is earned.
+  const nothingPackagedYet = !_wizardBoard.trays.length;
   const trayHtml = (tray, out) => `
-    <div class="ds-btray ${out ? "out" : ""}${tray.committed ? " is-created" : ""}" data-tray="${tray.id}">
+    <div class="ds-btray ${out ? (nothingPackagedYet ? "unpacked" : "out") : ""}${tray.committed ? " is-created" : ""}" data-tray="${tray.id}">
       <div class="ds-btray-hd">
         ${out
-          ? '<b style="font-size:13px;">Leave out</b>'
-          : `<input class="ds-tray-name" value="${_esc(tray.name)}" aria-label="Package name"${tray.committed || tray.existing ? " readonly" : ""}>`}
+          ? `<b style="font-size:13px;">${nothingPackagedYet ? "Not in a package yet" : "Leave out"}</b>`
+          : `<input class="ds-tray-name${tray.name.trim() ? "" : " is-unnamed"}" value="${_esc(tray.name)}"
+                 placeholder="Name this package…" aria-label="Package name"
+                 ${tray.committed || tray.existing ? " readonly" : ""}>`}
         <span class="cnt">${tray.tables.length} table${tray.tables.length === 1 ? "" : "s"}</span>
         ${tray.committed
           ? `<span class="ds-tray-created" title="${tray.existing ? "Added — the package already had its own tables and sharing." : "Already created — rename, merge or split it on Data packages."}">✓ ${tray.existing ? "added" : "created"}</span>`
           : tray.existing
             ? '<span class="ds-tray-exist" title="This package already exists — Finish adds these tables to it and changes nothing else about it. Its name is edited on the package’s own page.">→ adds to existing</span>'
             : ""}
-        ${out ? '<span class="cnt" style="margin-left:auto; font-weight:500;">they wait in the unpackaged tray — nobody can pull them until packaged</span>' : ""}
+        ${out ? `<span class="cnt" style="margin-left:auto; font-weight:500;">${nothingPackagedYet
+          ? "tick tables and choose ＋ New package — nobody can pull a table until it is in one"
+          : "they wait in the unpackaged tray — nobody can pull them until packaged"}</span>` : ""}
       </div>
       ${tray.tables.map((t) => `
         <div class="ds-btray-row">
@@ -5920,8 +5965,13 @@ function _updateMovebar() {
   document.getElementById("ds-movebar-targets").innerHTML =
     // Created packages are not move targets: the package already exists with
     // the tables it was created from, and this board can no longer add to it.
+    // A tray that has not been named yet is still a real target — it just
+    // has nothing to print. Without a stand-in LABEL (never a name: the
+    // package must still be named before Finish will create it, #2572) the
+    // move bar shows a blank button the admin cannot read.
     _wizardBoard.trays.filter((t) => !t.committed)
-      .map((t) => `<button type="button" class="btn btn-secondary" data-wmove="${t.id}">${_esc(t.name)}</button>`).join("") +
+      .map((t) => `<button type="button" class="btn btn-secondary" data-wmove="${t.id}">${
+        t.name.trim() ? _esc(t.name) : "<i>Unnamed package</i>"}</button>`).join("") +
     '<button type="button" class="btn btn-secondary" data-wmove="out">Leave out</button>' +
     '<button type="button" class="btn btn-secondary" data-wmove="__new">＋ New package</button>';
 }
@@ -5935,7 +5985,9 @@ function _moveSelected(target) {
   }
   _wizardBoard.out = _wizardBoard.out.filter((t) => (sel.has(t.id) ? (moved.push(t), false) : true));
   if (target === "__new") {
-    _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "New package", tables: moved });
+    // Unnamed on purpose (#2572) — Finish refuses a nameless package, and
+    // the focus below puts the cursor in the field that is now blocking it.
+    _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "", tables: moved });
   } else if (target === "out") {
     _wizardBoard.out.push(...moved);
   } else {
@@ -5943,6 +5995,39 @@ function _moveSelected(target) {
     if (tray) tray.tables.push(...moved);
   }
   _renderBoard();
+  if (target === "__new") _focusLastTrayName();
+}
+
+/* A package that has just come into existence on the board has no name yet,
+   and the one thing to do next is type one. Shared by both ways of making
+   one: the move bar's ＋ New package and the step's own button. */
+function _focusLastTrayName() {
+  const names = document.querySelectorAll(".ds-tray-name:not([readonly])");
+  const last = names[names.length - 1];
+  if (last) { last.focus(); last.select(); }
+}
+
+/* Trays this Finish would CREATE (not attach-only, not already committed)
+   that still have no name. A package is named or it is not created — the
+   whole of #2572 is what an unnamed one turned into. */
+const _unnamedPendingTrays = () =>
+  _wizardBoard.trays.filter((t) => t.tables.length && !t.committed && !t.existing && !t.name.trim());
+
+/* The create button's `disabled` is no longer a lock, because
+   `_updateBundleCta` writes it too — and the rename handler calls that on
+   every keystroke, including while `_createPackagesAndContinue` is awaiting
+   its POSTs. Typing in a tray name mid-flight would hand the button back and
+   a second click would re-enter the loop over the SAME trays (`committed` is
+   only stamped once a response lands), creating the package twice: once
+   under its slug, once under the 409 suffix. So the in-flight state is its
+   own flag, and the CTA never enables against it. */
+let _bundleInFlight = false;
+
+function _setBundleError(msg) {
+  const el = document.getElementById("ds-bundle-error");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.style.display = msg ? "block" : "none";
 }
 
 function _updateBundleCta() {
@@ -5951,6 +6036,16 @@ function _updateBundleCta() {
   const creates = pending.filter((t) => !t.existing).length;
   const adds = pending.filter((t) => t.existing).length;
   const btn = document.getElementById("ds-wizard-bundle-btn");
+  // Refused before it is pressed, and the button says which thing is
+  // missing — a disabled primary with no explanation is the failure mode
+  // this page already learned once (see the step-2 error in the foot).
+  const unnamed = _unnamedPendingTrays().length;
+  btn.disabled = _bundleInFlight || unnamed > 0;
+  btn.title = unnamed ? "Every package needs a name before it can be created." : "";
+  if (unnamed) {
+    btn.textContent = `Name ${unnamed === 1 ? "the package" : `all ${unnamed} packages`} to continue`;
+    return;
+  }
   if (!pending.length && _wizardPackages.length) {
     // Stepped back into a Bundle whose packages already exist and were not
     // changed — the button is a way forward, not a second creation.
@@ -5973,6 +6068,22 @@ const _slugify = (name) =>
 
 async function _createPackagesAndContinue() {
   const btn = document.getElementById("ds-wizard-bundle-btn");
+  // Belt as well as braces: the CTA above is already disabled while a
+  // to-be-created package has no name, but the button is not the only way a
+  // caller can get here, and "New package" as a real package name is the
+  // defect (#2572) — refuse it at the only place that writes one.
+  // Re-entry guard, not just a disabled button: see `_bundleInFlight`.
+  if (_bundleInFlight) return;
+  const unnamed = _unnamedPendingTrays();
+  if (unnamed.length) {
+    _setBundleError(unnamed.length === 1
+      ? "Name the package before creating it."
+      : `${unnamed.length} packages still need a name.`);
+    _focusFirstUnnamedTray(unnamed[0].id);
+    return;
+  }
+  _setBundleError("");
+  _bundleInFlight = true;
   btn.disabled = true;
   try {
     // Only trays that are not already packages — re-entering this step from
@@ -6001,7 +6112,7 @@ async function _createPackagesAndContinue() {
       let resp = await fetch("/api/admin/data-packages", {
         method: "POST", credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: tray.name.trim() || "Package", slug }),
+        body: JSON.stringify({ name: tray.name.trim(), slug }),
       });
       if (resp.status === 409) {
         // slug_exists — suffix and retry once rather than failing the flow.
@@ -6009,7 +6120,7 @@ async function _createPackagesAndContinue() {
         resp = await fetch("/api/admin/data-packages", {
           method: "POST", credentials: "include",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: tray.name.trim() || "Package", slug }),
+          body: JSON.stringify({ name: tray.name.trim(), slug }),
         });
       }
       if (!resp.ok) {
@@ -6035,11 +6146,22 @@ async function _createPackagesAndContinue() {
     _setWizStep(4);
     await _renderShareStep();
   } finally {
+    // Clear the flag BEFORE the CTA recomputes — it reads the flag.
+    _bundleInFlight = false;
     btn.disabled = false;
+    // …and then let the CTA have the last word: on the failure path the
+    // admin is still on step 3, where an unnamed tray must keep the button
+    // shut rather than have this `finally` hand it back.
+    _updateBundleCta();
     // In `finally`: a tray that failed halfway still created the packages
     // before it, and the Feeds cell behind the drawer is stale either way.
     await refreshSourcePipelines();
   }
+}
+
+function _focusFirstUnnamedTray(trayId) {
+  const el = document.querySelector(`.ds-btray[data-tray="${trayId}"] .ds-tray-name`);
+  if (el) { el.focus(); el.scrollIntoView({ block: "center" }); }
 }
 
 /* ── Step 4: share — one card per created package, same grant rows as the
@@ -6438,19 +6560,19 @@ document.getElementById("ds-wizard-register-btn").addEventListener("click", asyn
     }
     if (!_wizardBoard) {
       _wizardTables = result.ok;
-      _seedBoard("one");
+      // Nothing bundled to start with (#2572) — "One package" and "Split by
+      // bucket" are one click away and are now a choice, not the state the
+      // admin has to notice and undo.
+      _seedBoard("none");
     } else {
       // Stepped back to add more tables. The board the admin already arranged
-      // survives; only what is genuinely new joins it, in a tray of its own so
-      // it is obvious what just arrived.
+      // survives; only what is genuinely new joins it — unpackaged, like
+      // every other table arrives, rather than silently joining whichever
+      // package happened to be open.
       const known = new Set([..._wizardBoard.trays.flatMap((t) => t.tables), ..._wizardBoard.out].map((t) => t.id));
       const fresh = result.ok.filter((t) => !known.has(t.id));
       _wizardTables = [..._wizardTables, ...fresh];
-      if (fresh.length) {
-        const open = _wizardBoard.trays.find((t) => !t.committed);
-        if (open) open.tables.push(...fresh);
-        else _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "New package", tables: fresh });
-      }
+      if (fresh.length) _wizardBoard.out.push(...fresh);
       _renderBoard();
     }
     _setWizStep(3);
@@ -6482,11 +6604,9 @@ document.getElementById("ds-wizard-step-bundle").addEventListener("click", (e) =
   const mv = e.target.closest("[data-wmove]");
   if (mv) { _moveSelected(mv.dataset.wmove); return; }
   if (e.target.closest("#ds-new-tray-btn")) {
-    _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "New package", tables: [] });
+    _wizardBoard.trays.push({ id: "t" + (++_wizardTrayIdSeq), name: "", tables: [] });
     _renderBoard();
-    const names = document.querySelectorAll(".ds-tray-name");
-    const last = names[names.length - 1];
-    if (last) { last.focus(); last.select(); }
+    _focusLastTrayName();
   }
 });
 document.getElementById("ds-wizard-step-bundle").addEventListener("change", (e) => {
@@ -6536,6 +6656,11 @@ document.getElementById("ds-wizard-step-bundle").addEventListener("input", (e) =
   if (e.target.classList.contains("ds-tray-name")) {
     const tray = _wizardBoard.trays.find((t) => t.id === e.target.closest(".ds-btray").dataset.tray);
     if (tray) tray.name = e.target.value;
+    // Not a re-render — that would take the cursor out of the field being
+    // typed in. Only the two things the name controls are refreshed.
+    e.target.classList.toggle("is-unnamed", !e.target.value.trim());
+    if (e.target.value.trim()) _setBundleError("");
+    _updateBundleCta();
   }
 });
 
