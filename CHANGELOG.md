@@ -20,6 +20,254 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Internal
 
+## [1.0.1] - 2026-09-17
+
+### Added
+- A design spec for per-agent permission rules over Agnes tools
+  (`docs/superpowers/specs/2026-09-02-chat-admin-authority-signalling-design.md`),
+  ported from the Claude Code permission model. Nothing implements it yet.
+- **A collection now says which connected system it mirrors.** Every
+  collection surface carries a `source` — `{type, type_label, connection_name,
+  paths, label}` for a collection a connector feeds (SharePoint today), `null`
+  for a hand-uploaded one — on `GET /api/collections` and
+  `GET /api/collections/{id}`, in the MCP `collections_list` /
+  `collection_get` results, as a SOURCE column in `agnes collections list`
+  and a `Source:` line in `agnes collections show`, on the Library folder row
+  and in the collection page's rail. Derived from the connection's own scope
+  pointer at read time, never stored on the row, so an orphaned collection
+  drops it at once and any future file connector gets it for free
+  (`src/collection_sources.py`). A collection minted by the SharePoint bulk-add
+  wizard also gets a `SharePoint · <connection>` description instead of none.
+- **The Workspace Prompt lists the caller's collections with their source.**
+  The "Documents" section opens with an RBAC-filtered inventory
+  (`collections.items` / `collections.total` placeholders, mirrors first,
+  capped at 15 with a pointer to `collections_list` for the rest), so the
+  collection name and the system it mirrors sit in one line before the first
+  tool call.
+
+### Changed
+- **The adoption leaderboard prices a whole page in one query per grain.**
+  Each row called the per-user pricing read, and each of those did three
+  reads — one a Python fold over that user's ENTIRE session list, because the
+  windowed by-model split had no repository aggregate. A `limit=100` page
+  therefore issued hundreds of sequential queries and a hundred unpaginated
+  history reads. `usage.tokens_by_model_for_users` (both backends of the
+  frozen `usage` pair, with a contract test) supplies the windowed
+  `(user, model)` split directly, and `usage_stats.costs_for_users` prices
+  the page from it. The per-model groups are priced and summed rather than a
+  lump total being priced, because prices differ per model, and the bulk read
+  selects the same SESSIONS the per-user pricing path does — no
+  `REAL_SESSION_PREDICATE`, which belongs to the adoption reads that count
+  activity and is applied by none of the four summary reads that price. With
+  it, the leaderboard's cost column dropped a token-bearing `<synthetic>`
+  placeholder the drill-down still priced, and one user showed two different
+  costs for one window.
+- **The bulk path keeps the drill-down's pricing GRAIN, not just its
+  arithmetic.** Pricing a page from the session summaries alone would have
+  changed the figure on a Postgres instance: the summaries carry one
+  `primary_model` per session, while the per-user drill-down prefers the
+  finer `usage_turns` split whenever that ledger accounts for exactly the
+  tokens being reported. A session spanning two models would therefore have
+  cost one thing on the leaderboard and another on the user's own page. The
+  bulk path now applies the same reconciliation, decided per user rather than
+  per page (`usage_turns.totals_by_model_for_users`, PG-only under the A3
+  ratchet — a DuckDB instance issues the single summary read it always did and
+  keeps the grain it always had). The reconciliation is deliberately the same
+  as the drill-down's rather than a better one: it compares two aggregates
+  that window on different columns, so equal totals do not prove the turn rows
+  belong to the windowed sessions. That unsoundness is unchanged from before
+  and is fixable only by moving both surfaces in one change; this one changes
+  how many queries the page costs, not what it says.
+- **The release tags and publishes itself.** `tag-release.yml` was
+  dispatch-only, so at this repo's throughput the tag, the GitHub Release and
+  the `server.json` publish to the MCP registry simply did not happen — nobody
+  was going to run a workflow by hand after every cut. It now also triggers on
+  a push to `main` touching `pyproject.toml`, and a new `detect` job proceeds
+  only when that push actually changed the version, so an unrelated dependency
+  or tool-table edit is a no-op. It tags `github.sha` rather than main's HEAD,
+  so a PR merging seconds after the cut cannot make it tag the wrong commit.
+  Manual dispatch still works and stays the repair path.
+- **The daily cut deliberately does NOT arm auto-merge.** Auto-merge is a
+  standing instruction to merge whenever the gates pass, and `main` does not
+  dismiss reviews on push, so a force-push after approval would inherit both.
+  `release-cut-approve.yml` queues the PR itself, in the run that verified it,
+  against the commit it verified. The cut PR's own body, the `release-cut` label description and the
+  release agent's instructions were all rewritten to match, instead of still
+  telling operators to merge by hand and dispatch the tag themselves.
+- **A new `release-cut-approve.yml` approves the cut**, so the release needs
+  nobody at all. A cut is a *generated* diff with a known shape, so it is
+  checked structurally rather than trusted: the workflow approves only an
+  open, non-draft `release-cut` PR authored by `github-actions[bot]` on a
+  `release-cut/vX.Y.Z` branch **whose CONTENT
+  `scripts/ci/verify_release_cut.py` confirms is a cut** — the version moves
+  upward and nothing else differs in `pyproject.toml`, `server.json` or
+  `uv.lock`, with `changelog.d/` deletions only. A path allowlist alone was
+  the first version's flaw: `pyproject.toml` and `uv.lock` have to be on it,
+  so a writer force-pushing the open cut branch could keep every path allowed
+  and still add a dependency or repoint a locked package. It approves with its own secret, the `devin-bridge`
+  environment's `RELEASE_CUT_APPROVE_TOKEN` (deliberately not the Devin
+  bridge's — the two approvers need opposite identities, so sharing one breaks
+  whichever it does not suit), because GitHub will not let an account
+  approve its own pull request; **without that secret it does nothing and says
+  so**, and the cut needs one human approval exactly as before. Approval is
+  not merge: the queue still builds and tests `main` + the PR. The approval covers a
+  **commit**, not a pull request: it is granted with an explicit `commit_id`,
+  every poll withdraws it the moment the head differs, and the cut is queued
+  in the same run that verified it so the queue entry pins that commit.
+  `daily-cut.yml` therefore does not arm auto-merge, which would be a standing
+  instruction a later force-push inherits along with the approval. Every
+  failure — a review lookup, the verifier, a dismissal — fails the run rather
+  than leaving a live approval on content nothing checked. The gate also requires the diff to BE a cut: `pyproject.toml` and
+  `CHANGELOG.md` must both move, so neither an empty diff, a CHANGELOG-only
+  one, nor a version-fields-only one passes by vacuity (each per-file rule
+  fires only when that file changed). The identity checks match the
+  documentation rather than approximating it — the author'"'"'s `__typename` must
+  be `Bot`, and the branch must be `release-cut/vX.Y.Z` exactly. `docs/RELEASING.md` carries the
+  four-step setup.
+- **Releases are serialized.** `tag-release.yml` had no concurrency group,
+  which was harmless while it was dispatch-only but not once it fires on every
+  cut: two overlapping runs each decide the "Latest" badge from the tags
+  present in their own checkout, so an older run finishing second would take
+  the badge from a newer release. Deciding it before creating the release is
+  not atomic with creating it, and neither is comparing atomic with editing —
+  a run can read the tags, pause while a newer release claims the badge, then
+  resume and take it back with a stale answer. Every release is now created as
+  not-latest and a separate, serialized `reconcile-latest` job asks *which
+  published release is highest* rather than *am I highest*, re-reading
+  immediately before it writes. That question cannot go stale, so every
+  interleaving lands on the higher version. Its concurrency group is keyed per release rather than
+  workflow-wide: an Actions group holds one running and one pending run and a
+  new run REPLACES the pending one, so a single group would have let an
+  unrelated `pyproject.toml` push evict a queued release, which would then
+  never be tagged or published at all.
+- **A release cut can no longer be frozen by one nobody approved.**
+  `daily-cut.yml` skips while any open PR carries the `release-cut` label, so a
+  single unapproved cut used to block every following one indefinitely — 137
+  fragments were stacked up behind #2330. An open cut older than three days is
+  now closed by the next scheduled run, which cuts fresh on current `main`.
+  Nothing is lost: its fragments are still in `changelog.d/` and ride the
+  replacement.
+- **The Marketplace, Data Packages and Memory rail rows are opt-in.** They
+  were rendering unconditionally for every signed-in caller on every
+  instance. They now show only when the new `rail_library_bands` switch is
+  on (`AGNES_RAIL_LIBRARY_BANDS` / `library.rail_bands` in `instance.yaml`,
+  default off). The three sections stay reachable at their existing URLs
+  (`/library?scope=available`, `?section=data_package`,
+  `?section=memory_domain`) and are listed inside the Library page itself;
+  with the rows hidden, the rail's Library entry highlights for all three
+  instead of lighting nothing.
+- **The agent is told that connected file sources ARE collections.** The
+  shipped Workspace Prompt, the persona document rails, the MCP
+  `collections_list` wire description and the MCP server instructions now
+  say the same thing: content "in SharePoint" or "the shared drive" is
+  reachable only through the collection tools; there is no mount, connector
+  CLI or Microsoft 365 MCP server to look for, and finding none says nothing
+  about access. Fixes the live incident where an agent asked for an SOW in a
+  SharePoint-mirrored collection checked `/mnt` and `rclone`, found nothing
+  and told the user it had no SharePoint access (TEAG-21).
+
+### Fixed
+- **`agnes update` no longer stops upgrading analysts when a release cut is
+  late.** `agnes self-upgrade` installs only when the server's wheel version is
+  strictly newer than the installed one, and that version moved only when a
+  human approved the daily release-cut PR. A cut PR is authored by
+  `github-actions[bot]`, which `devin-clean-approves.yml` excludes by design,
+  so one sat unapproved for nine days (#2330) while every push to `main` kept
+  publishing a newer wheel under the same version: the SessionStart hook ran,
+  found `installed == latest`, and silently did nothing for nine days of CLI
+  changes. `release.yml` now appends the CalVer build id it already claims to
+  the package version as a PEP 440 local segment before `uv build`
+  (`0.101.0+2026.09.124`, via `scripts/ci/stamp_build_version.py` and the
+  Dockerfile's `AGNES_BUILD_ID`), so the wheel is strictly newer on every push
+  and a late cut is only a documentation delay. `pyproject.toml` still owns the
+  product version a human chooses, a real cut still outranks every build of the
+  previous version, and a server rollback still never prompts a downgrade.
+  Every workflow that publishes an image stamps — release, rich and
+  keboola-deploy — all deriving the build number from the same source, the
+  Actions run id, so a CLI installed from one channel still sees a later build
+  of another as an upgrade. (Not the commit timestamp: it is author-controlled
+  and this repository's history already contains both a duplicate and a
+  decrease along first-parent, either of which would freeze the upgrade.) A plain local `docker build` does not
+  stamp.
+- **The generated CLI installer announces the real version instead of `dev`.**
+  `GET /cli/install.sh` validated `AGNES_VERSION` against an allowlist with no
+  `+` in it, so every build-stamped version failed it and silently fell back to
+  the literal string `dev`.
+
+- **`agnes self-upgrade` compares stamped versions correctly even where
+  `packaging` is not installed.** The comparison prefers
+  `packaging.version.Version` and fell back to splitting on `.` and `int()`-ing
+  every part — which raises on the `+` of a stamped version and returned
+  "not newer". `packaging` was not a core dependency of the CLI wheel, so an
+  isolated `uv tool install` hit that fallback and would have stopped
+  upgrading forever: the exact failure the stamp exists to prevent, through a
+  different door. The fallback now understands the local segment, and
+  `packaging` is a core dependency so the precise PEP 440 path is the one that
+  normally runs.
+- **The chat sandbox prompt no longer tells every caller they are not an
+  admin.** `resolve_prompt_user()` resolves admin authority through
+  `is_user_admin` — the choke point every admin gate is built on, so a prompt
+  rendered under an active view-as describes that authority — instead of
+  reading an `is_admin` column the `users` table does not have, which made the
+  shipped template's admin branch unreachable and told admins they were not
+  admins while `admin_*` tools worked in the same session. The admin section is
+  now identical for every account and points the agent at `effective_access`
+  rather than stating its authority as fact.
+- **`server_info` read `/api/me`, a path the server does not serve**, so its
+  advertised `user_email` was never populated — in both the streamable tool and
+  the `agnes mcp` stdio twin. Both now report `is_admin` from
+  `GET /api/me/effective-access` (absent, never `false`, when that read fails)
+  and no longer advertise an email they cannot obtain. `server_info` is also
+  what the prompt now names, because it is the only authority-capable tool
+  present on EVERY sandbox surface: the native Docker chat spawns the `agnes
+  mcp` stdio server, which has no `effective_access`, and the embedded engine
+  gets foundation tools only when `kai.broker_mcp_enabled` is on (off by
+  default).
+- **`GET /api/me/effective-access` 500'd for every agent, chat-session and
+  data-app-viewer principal.** `get_current_user` hands the route one of three
+  frozen dataclasses on those surfaces and they have no `__getitem__`, so the
+  route's `user["id"]` raised `TypeError`. It now answers `is_admin: false` —
+  a definite no, and the truthful answer, since none of the three takes the
+  Admin god-mode short-circuit — with the table diagnosis resolved from the
+  principal's OWN live intersection and only the legacy per-group grant
+  breakdown left empty (that one is the owner's graph, which a restricted
+  principal does not hold). Reporting no tables would have understated the
+  access, and `effective_access` reads a missing entry as `granted: false`.
+  The route is what `server_info` above reads, and `server_info` turns a
+  non-200 into an ABSENT `is_admin`, so the crash reached a caller asking
+  about its own authority as "could not tell".
+- **The prompt no longer promises an approval card on a deployment that has
+  switched them off.** `chat.approvals_enabled=false` makes the gate deny a
+  mutating admin call outright rather than raise a card, and the rendered
+  prompt carries no switch context — so it now says the action is gated and
+  names both outcomes instead of asserting a pause.
+- **The prompt no longer hides `admin_access_picture`.** "No tool here for
+  users, groups or access grants" was too broad: that tool answers which
+  groups are granted which data package, and what each group can see, for an
+  admin identity. The claim is now scoped to *managing* users, membership and
+  grants, with inspection pointed at the tool that does it.
+- **The sandbox prompt claimed there is no `agnes` binary.** True only for a
+  CLI-less sandbox image; the default one stages the CLI wheel per spawn, so the
+  claim contradicted the same document's own `agnes catalog` / `agnes query`
+  workflow. The statement now follows `has_cli`, and the CLI render names the
+  call that really is refused for every account — an admin mutation
+  (`admin_mutations_require_interactive_auth`) — instead.
+
+### Removed
+
+### Internal
+- **CLAUDE.md's dev setup installs the extras the test lanes need** —
+  `extraction` and `session-analysis`, which the image already installs.
+  Without them ~31 tests fail locally with `extraction_dependencies_missing`
+  while CI is green, which reads as a broken diff.
+- **CLAUDE.md's test-lane snippet now activates the venv.** `.venv/bin/pytest`
+  alone is not enough: some tests shell out to host scripts that ask whichever
+  `python3` is on `PATH` for PyYAML, so without activation
+  `tests/test_startup_chat_egress_profile.py` fails locally for environment
+  reasons while CI is green. The unrelated-failure guidance also no longer
+  suggests a bare `git stash`, which is unsafe with the shared stash stack
+  across worktrees.
+
 ## [1.0.0] - 2026-09-16
 
 ### Added
