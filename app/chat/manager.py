@@ -4344,11 +4344,22 @@ class ChatManager:
                 return
             try:
                 new_handle = await self._spawn_runner(session, session_dir)
-            except BaseException:
+            except Exception:
                 # Same gap, other cause: the respawn raised, so nothing
                 # downstream will ever reach this turn's run again. Closed
                 # before the failure propagates, exactly as the give-up
                 # branch above does.
+                #
+                # `Exception`, deliberately not `BaseException`: this task is
+                # cancelled on purpose by `_pause_live`, `kill()` and
+                # `_respawn_co_runner`, and a `CancelledError` caught here
+                # would file those as sandbox crashes. It is also not this
+                # frame's business to close the run for them — the first two
+                # close it themselves with the reason they actually know
+                # (`session_paused` / `session_ended`), and after the third
+                # the same `LiveSession` keeps serving the turn, so its run
+                # is closed by the next delivery exactly as any other
+                # mid-turn respawn's is.
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 raise
             await self._install_runner(live, new_handle)

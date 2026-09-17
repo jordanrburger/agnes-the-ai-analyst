@@ -902,6 +902,38 @@ class TestEveryRespawnFailureEndsTheRunToo:
         assert len(runs_repo.closed) == 1
         assert runs_repo.closed[0]["error_code"] == "subprocess_crashed"
 
+    def test_cancelling_the_watcher_is_not_recorded_as_a_crash(self, manager, runs_repo, monkeypatch):
+        """`_pause_live`, `kill()` and `_respawn_co_runner` all cancel this
+        task on purpose. Catching that here would file an intentional pause
+        as a sandbox failure — and would close the run with the wrong reason
+        just before the canceller closes it with the right one."""
+        self._crashing(manager, monkeypatch)
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            await manager._deliver_local_user_message(live, "q")
+
+            started = asyncio.Event()
+
+            async def _hang(*a, **kw):
+                started.set()
+                await asyncio.Event().wait()  # never completes
+
+            monkeypatch.setattr(manager, "_spawn_runner", _hang)
+            live.handle.killed = True
+            watcher = asyncio.create_task(manager._wait_for_exit_and_respawn(live, session_dir=None))
+            await started.wait()
+            watcher.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await watcher
+            # Still open, for whoever did the cancelling to close with the
+            # reason they actually know.
+            assert live.turn_run is not None
+
+        asyncio.run(_run())
+        assert runs_repo.closed == [], "a cancellation is not a sandbox crash"
+
 
 class TestTwoParticipantsSendingAtOnce:
     """`LiveSession` holds exactly ONE turn. Whichever delivery installs its
