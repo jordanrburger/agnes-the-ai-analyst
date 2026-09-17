@@ -38,7 +38,34 @@ def test_chat_table_header_is_not_sticky():
     )
 
 
-def test_the_wrap_still_has_no_vertical_scroll_to_stick_inside():
+def test_tool_result_tables_keep_a_sticky_header_at_their_own_top():
+    """The opposite case, and the reason the override cannot be blanket.
+
+    A tool-result table's wrap IS a 280px vertical scroller and an expanded
+    result runs to `_TOOL_RESULT_FULL_ROWS_MAX` rows, so it is exactly where a
+    sticky header earns its keep. It must stick at `top: 0` — inside a scroll
+    container `top` is measured from the container, so `.ds-table`'s
+    `var(--app-header-height)` left the header floating ~56px down inside a
+    280px box with the first rows behind it.
+    """
+    decls = _block(
+        ".cloud-chat-tool-result.is-table .cloud-chat-table-wrap .cloud-chat-table thead th"
+    )
+    assert "position: sticky" in decls
+    assert "top: 0" in decls
+    assert "app-header-height" not in decls, (
+        "a header sticking inside its own scroller must not offset by the app header"
+    )
+
+
+def test_the_tool_result_wrap_is_the_scroller_this_depends_on():
+    """The premise of the rule above."""
+    decls = _block(".cloud-chat-tool-result.is-table .cloud-chat-table-wrap")
+    assert "max-height: 280px" in decls
+    assert "overflow: auto" in decls
+
+
+def test_the_message_wrap_still_has_no_vertical_scroll_to_stick_inside():
     """The premise of the override — if this ever changes, revisit it."""
     decls = _block(".cloud-chat-table-wrap")
     assert "overflow-x: auto" in decls
