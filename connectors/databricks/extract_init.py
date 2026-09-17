@@ -208,31 +208,44 @@ def init_extract(
     return stats
 
 
+def _default_output_dir() -> str:
+    return str(Path(os.environ.get("DATA_DIR", "./data")) / "extracts" / "databricks")
+
+
 def rebuild_from_registry(output_dir: str | None = None) -> Dict[str, Any]:
     """Regenerate the Databricks remote extract from the current registry.
 
-    Returns ``{"skipped": True, "reason": …}`` without touching disk whenever
-    the instance has not opted in, is not configured, or has no remote rows —
-    the three states in which writing a ``_remote_attach`` row would arm an
-    ATTACH nobody asked for.
+    Returns ``{"skipped": True, "reason": …}`` whenever the instance has not
+    opted in, is not configured, or has no remote rows — the three states in
+    which writing a ``_remote_attach`` row would arm an ATTACH nobody asked
+    for. In each of them any ``_remote_attach`` ALREADY on disk is disarmed,
+    since the same three states say it should not be there either (issue
+    #2587: an orphaned extract kept authenticating to the warehouse long after
+    the source was disconnected in the UI).
     """
     from connectors.databricks.attach import attach_enabled
     from connectors.databricks.semantic_layer import resolve_databricks_settings
+    from src.remote_attach_cleanup import disarm_remote_attach
     from src.repositories import table_registry_repo
 
+    target_dir = output_dir or _default_output_dir()
+
     if not attach_enabled():
+        disarm_remote_attach(target_dir, source="databricks")
         return {"skipped": True, "reason": "attach_disabled", "tables_registered": 0, "errors": []}
 
     settings = resolve_databricks_settings()
     if settings is None or not settings.get("catalog"):
+        disarm_remote_attach(target_dir, source="databricks")
         return {"skipped": True, "reason": "not_configured", "tables_registered": 0, "errors": []}
 
     rows = [r for r in table_registry_repo().list_by_source("databricks") if (r.get("query_mode") or "") == "remote"]
     if not rows:
+        disarm_remote_attach(target_dir, source="databricks")
         return {"skipped": True, "reason": "no_remote_rows", "tables_registered": 0, "errors": []}
 
     if output_dir is None:
-        output_dir = str(Path(os.environ.get("DATA_DIR", "./data")) / "extracts" / "databricks")
+        output_dir = target_dir
 
     result = init_extract(
         output_dir,

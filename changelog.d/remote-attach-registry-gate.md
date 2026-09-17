@@ -1,0 +1,8 @@
+### Fixed
+
+- **Disconnecting a remote data source now actually stops all traffic to it.** After an admin unregistered every table of a remote source and cleared its `data_source.<source>` connection, the leftover `${DATA_DIR}/extracts/<source>/extract.duckdb` kept its `_remote_attach` row — and every `rebuild()`, every app start, and (on the legacy analytics backend) every read-only connection open replayed it: a login to the customer's warehouse with the stored credential plus `information_schema` catalog discovery, visible in their query history and billed as warehouse wake-ups weeks after the UI said "disconnected". `table_registry` is now the source of truth for which sources may re-attach (`src/remote_attach_gate.py`): a `_remote_attach` whose `source_type` has no registered `query_mode='remote'` row is skipped with one warning naming the orphan directory, on all three paths (rebuild, query, startup prewarm). The gate fails closed when the registry is unreadable, except in the prewarm, which only `INSTALL`s an extension and sends no credential.
+
+### Changed
+
+- `DELETE /api/admin/registry/{table_id}` drops a materialized row's canonical parquet for **every** connector, not just `bigquery` / `keboola`, and removes `extracts/<source_type>/` when it unregisters the source's last registry row and that extract carries a `_remote_attach`. A batch extract with no `_remote_attach` is never removed. The audit row records `orphan_extract_removed`.
+- Every connector's `rebuild_from_registry` (BigQuery, Databricks, Snowflake) now strips a stale `_remote_attach` on the branches where it has nothing to build — no remote rows, connection cleared, ATTACH disabled — instead of returning `skipped` and leaving the file armed.

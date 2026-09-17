@@ -1,0 +1,663 @@
+"""Issue #2587 — ``table_registry`` decides which extract source may re-attach.
+
+An admin unregistered every table of a remote source and cleared its
+``data_source.<source>`` connection. The extract directory survived, and with
+it a ``_remote_attach`` row naming the account, the warehouse and the env var
+holding the private key. Every ``rebuild()`` and — on the legacy analytics
+backend — every read-only connection open replayed it: a login to the
+customer's warehouse plus ``information_schema`` discovery, showing up in
+their query history and billing them for warehouse wake-ups, weeks after they
+had "disconnected" in the UI.
+
+The fix inverts the source of truth: the registry says which sources need a
+remote attach, and the extract directory is derived state that may be stale.
+This file pins that, on all three paths that used to trust the file alone
+(rebuild, query, startup prewarm), plus the two cleanups that stop the orphan
+existing in the first place.
+
+The positive controls matter as much as the refusals here: a gate that denies
+everything would also make every assertion below pass.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import duckdb
+import pytest
+
+from src.db import _reattach_remote_extensions
+from src.orchestrator import SyncOrchestrator
+from src.remote_attach_cleanup import (
+    disarm_remote_attach,
+    extract_has_remote_attach,
+    remove_orphan_remote_extract,
+)
+from src.remote_extension_prewarm import prewarm_remote_attach_extensions
+
+
+class _FakeRegistry:
+    reads = 0
+
+    def __init__(self, rows, raises: bool = False):
+        self._rows = rows
+        self._raises = raises
+
+    def list_all(self):
+        type(self).reads += 1
+        if self._raises:
+            raise RuntimeError("registry unreachable")
+        return list(self._rows)
+
+
+def _registry(monkeypatch, rows, *, raises: bool = False) -> None:
+    """Point the gate's registry read at *rows*.
+
+    Patched at ``src.repositories.table_registry_repo`` rather than at the gate
+    itself, so :func:`src.remote_attach_gate.registered_remote_sources` — the
+    part that decides what "registered remote row" means — is under test too.
+    """
+    _FakeRegistry.reads = 0
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _FakeRegistry(rows, raises))
+
+
+def _remote_row(source_type: str, name: str = "orders") -> dict:
+    return {"name": name, "source_type": source_type, "query_mode": "remote"}
+
+
+def _write_extract(
+    path: Path,
+    *,
+    alias: str = "sf",
+    extension: str = "snowflake",
+    url: str = "account=acme&database=DB&warehouse=WH&user=svc",
+    token_env: str = "SNOWFLAKE_PRIVATE_KEY",
+    meta_rows: list[tuple[str, str]] | None = None,
+) -> Path:
+    """An extract.duckdb with one ``_remote_attach`` row, as a connector writes it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    c = duckdb.connect(str(path))
+    c.execute("CREATE TABLE _remote_attach (alias VARCHAR, extension VARCHAR, url VARCHAR, token_env VARCHAR)")
+    c.execute("INSERT INTO _remote_attach VALUES (?, ?, ?, ?)", [alias, extension, url, token_env])
+    c.execute(
+        """CREATE TABLE _meta (
+            table_name VARCHAR, description VARCHAR, rows BIGINT,
+            size_bytes BIGINT, extracted_at TIMESTAMP, query_mode VARCHAR
+        )"""
+    )
+    for table_name, query_mode in meta_rows or []:
+        c.execute(
+            "INSERT INTO _meta VALUES (?, '', 0, 0, current_timestamp, ?)",
+            [table_name, query_mode],
+        )
+        c.execute(f'CREATE TABLE "{table_name}_data" (id INTEGER)')
+        c.execute(f'CREATE VIEW "{table_name}" AS SELECT * FROM "{table_name}_data"')
+    c.close()
+    return path
+
+
+@pytest.fixture
+def captured_conn():
+    """A duckdb-connection-like mock recording every ``execute()`` string.
+
+    Mirrors ``tests/test_orchestrator_remote_attach_security.py`` so the two
+    files make their assertions about the rebuild path the same way.
+    """
+    sql_calls: list[str] = []
+    conn = MagicMock()
+    rows_buffer: list[tuple] = [("sf", "snowflake", "account=acme", "SNOWFLAKE_PRIVATE_KEY")]
+
+    def execute_side_effect(sql, *args, **kwargs):
+        sql_calls.append(sql)
+        result = MagicMock()
+        if "information_schema.tables" in sql and "_remote_attach" in sql:
+            result.fetchall.return_value = [("_remote_attach",)]
+        elif "FROM" in sql and "_remote_attach" in sql:
+            result.fetchall.return_value = list(rows_buffer)
+        elif "duckdb_databases" in sql:
+            result.fetchall.return_value = []
+        else:
+            result.fetchall.return_value = []
+        return result
+
+    conn.execute.side_effect = execute_side_effect
+    return conn, sql_calls
+
+
+def _egress_sql(sql_calls: list[str]) -> list[str]:
+    """The statements that would reach the external warehouse."""
+    return [s for s in sql_calls if s.startswith(("ATTACH ", "INSTALL ", "LOAD ", "CREATE OR REPLACE SECRET"))]
+
+
+@pytest.fixture
+def sf_egress(monkeypatch):
+    """Everything the Snowflake attach path needs, recorded instead of performed.
+
+    Without this the refusals below would pass for the wrong reason: with no
+    ``SNOWFLAKE_PRIVATE_KEY`` in the environment the attach path bails out at
+    "token_env not resolvable" long before it reaches the gate's subject
+    matter. With it, the gate is the only thing standing between the extract
+    on disk and a login to the warehouse — which is the claim being made.
+    """
+    calls: list[str] = []
+    monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY", "private-key-material")
+    monkeypatch.setattr(
+        "connectors.snowflake.attach.install_snowflake_adbc_driver",
+        lambda: calls.append("install_driver"),
+    )
+    monkeypatch.setattr(
+        "connectors.snowflake.attach.attach_snowflake",
+        lambda *a, **k: calls.append("attach"),
+    )
+    return calls
+
+
+class TestRebuildPath:
+    def test_orphan_source_issues_no_attach(self, monkeypatch, captured_conn, sf_egress):
+        """The whole bug in one assertion: the extract still names a warehouse
+        and the credential resolves, but the registry no longer names the
+        source — so nothing goes out."""
+        conn, sql_calls = captured_conn
+        _registry(monkeypatch, [{"name": "orders", "source_type": "keboola", "query_mode": "local"}])
+
+        SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
+
+        assert _egress_sql(sql_calls) == []
+        assert sf_egress == []
+
+    def test_orphan_source_warns_once_naming_the_directory(self, monkeypatch, captured_conn, caplog):
+        conn, _ = captured_conn
+        _registry(monkeypatch, [])
+
+        with caplog.at_level(logging.WARNING):
+            SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
+            SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
+
+        orphan_warnings = [r for r in caplog.records if "extracts/snowflake" in r.message]
+        assert len(orphan_warnings) == 2, "each call owns its own gate, so each warns once"
+
+    def test_one_gate_per_rebuild_warns_once_for_a_repeated_source(self, monkeypatch, captured_conn, caplog):
+        """``_do_rebuild`` threads one gate through every source so an orphan
+        produces one log line per rebuild, not one per call."""
+        from src.remote_attach_gate import RemoteAttachGate
+
+        conn, _ = captured_conn
+        _registry(monkeypatch, [])
+        gate = RemoteAttachGate(context="rebuild remote_attach")
+
+        with caplog.at_level(logging.WARNING):
+            SyncOrchestrator()._attach_remote_extensions(conn, "snowflake", gate=gate)
+            SyncOrchestrator()._attach_remote_extensions(conn, "snowflake", gate=gate)
+
+        assert len([r for r in caplog.records if "extracts/snowflake" in r.message]) == 1
+
+    def test_registered_source_still_attaches(self, monkeypatch, captured_conn, sf_egress):
+        """Positive control — the gate must not be denying everything. Same
+        extract, same credential, one registry row's difference."""
+        conn, sql_calls = captured_conn
+        _registry(monkeypatch, [_remote_row("snowflake")])
+
+        SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
+
+        assert any(s.startswith("INSTALL snowflake") for s in sql_calls)
+        assert "attach" in sf_egress
+
+    def test_unreadable_registry_fails_closed(self, monkeypatch, captured_conn, sf_egress, caplog):
+        """A gate that cannot prove the source is registered must not send the
+        credential. A remote query failing is recoverable; the egress is not."""
+        conn, sql_calls = captured_conn
+        _registry(monkeypatch, [], raises=True)
+
+        with caplog.at_level(logging.WARNING):
+            SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
+
+        assert _egress_sql(sql_calls) == []
+        assert sf_egress == []
+        assert any("unreadable" in r.message for r in caplog.records)
+
+
+class TestRebuildMasterViews:
+    """The other half of what the extract left behind: 39 master views over
+    tables that were no longer registered."""
+
+    def _extract(self, tmp_path, meta_rows):
+        # A BUILT-IN extension, so the rebuild's attach path never reaches
+        # `INSTALL … FROM community` — these tests must not touch the network.
+        return _write_extract(
+            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
+            alias="ext",
+            extension="httpfs",
+            url="https://example.invalid",
+            token_env="",
+            meta_rows=meta_rows,
+        )
+
+    def _rebuild(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "analytics").mkdir(parents=True, exist_ok=True)
+        orch = SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb"))
+        return orch.rebuild()
+
+    def test_an_orphan_sources_remote_meta_rows_get_no_master_view(self, tmp_path, monkeypatch):
+        self._extract(tmp_path, [("sales", "remote")])
+        _registry(monkeypatch, [])
+
+        result = self._rebuild(tmp_path, monkeypatch)
+
+        assert result.get("snowflake", []) == []
+
+    def test_a_registered_sources_rows_are_unaffected(self, tmp_path, monkeypatch):
+        """Positive control. The inner object here is a plain view over a local
+        table rather than a real remote one, so this asserts only that the gate
+        does not suppress a source the registry still vouches for."""
+        self._extract(tmp_path, [("sales", "remote")])
+        _registry(monkeypatch, [_remote_row("snowflake", "sales")])
+
+        result = self._rebuild(tmp_path, monkeypatch)
+
+        assert result.get("snowflake") == ["sales"]
+
+    def test_a_purely_local_source_is_never_warned_about(self, tmp_path, monkeypatch, caplog):
+        """The gate is asked only about a source that declares remote content.
+
+        A Keboola/local extract has no ``_remote_attach`` and no remote
+        ``_meta`` row, so asking anyway would print an orphan warning naming a
+        remote attach that source never had — on every rebuild, forever.
+        """
+        d = tmp_path / "extracts" / "keboola"
+        d.mkdir(parents=True)
+        c = duckdb.connect(str(d / "extract.duckdb"))
+        c.execute(
+            """CREATE TABLE _meta (
+                table_name VARCHAR, description VARCHAR, rows BIGINT,
+                size_bytes BIGINT, extracted_at TIMESTAMP, query_mode VARCHAR
+            )"""
+        )
+        c.execute("INSERT INTO _meta VALUES ('orders', '', 0, 0, current_timestamp, 'local')")
+        c.execute("CREATE TABLE orders (id INTEGER)")
+        c.close()
+        _registry(monkeypatch, [])
+
+        with caplog.at_level(logging.WARNING):
+            result = self._rebuild(tmp_path, monkeypatch)
+
+        assert result.get("keboola") == ["orders"]
+        assert [r for r in caplog.records if "extracts/keboola" in r.message] == []
+
+    def test_a_local_row_in_the_same_extract_survives(self, tmp_path, monkeypatch):
+        """Only the remote half is derived from the connection that is gone."""
+        self._extract(tmp_path, [("sales", "remote"), ("cached", "local")])
+        _registry(monkeypatch, [])
+
+        result = self._rebuild(tmp_path, monkeypatch)
+
+        assert result.get("snowflake") == ["cached"]
+
+
+class TestQueryPath:
+    """``src.db._reattach_remote_extensions`` runs on every read-only connection
+    open under the legacy analytics backend — the orphan cost one warehouse
+    login per API request there, not one per rebuild."""
+
+    def _attach_and_call(self, extracts_dir: Path, source: str):
+        conn = duckdb.connect()
+        conn.execute(f"ATTACH '{extracts_dir / source / 'extract.duckdb'}' AS {source} (READ_ONLY)")
+        _reattach_remote_extensions(conn, extracts_dir)
+        return conn
+
+    def test_orphan_source_takes_no_step_toward_the_warehouse(self, tmp_path, monkeypatch, sf_egress, caplog):
+        """``install_snowflake_adbc_driver`` is the first thing the Snowflake
+        branch does once a row is accepted — before the ``LOAD``, before the
+        ATTACH. Not reaching it is the crisp signal that the gate stopped the
+        row rather than a later step failing for an unrelated reason."""
+        extracts = tmp_path / "extracts"
+        _write_extract(extracts / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [])
+
+        with caplog.at_level(logging.WARNING):
+            conn = self._attach_and_call(extracts, "snowflake")
+
+        assert sf_egress == []
+        attached = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        assert "sf" not in attached
+        assert any("extracts/snowflake" in r.message for r in caplog.records)
+
+    def test_registered_source_reaches_the_snowflake_branch(self, tmp_path, monkeypatch, sf_egress):
+        """Positive control for the assertion above: one registry row's
+        difference and the same extract gets as far as preparing the driver."""
+        extracts = tmp_path / "extracts"
+        _write_extract(extracts / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [_remote_row("snowflake")])
+
+        self._attach_and_call(extracts, "snowflake")
+
+        assert "install_driver" in sf_egress
+
+    def test_registered_source_reaches_the_allowlist(self, tmp_path, monkeypatch, caplog):
+        """Positive control: with the source registered, the request gets past
+        the gate and is judged by the extension allowlist instead — which is
+        what refuses ``httpfs`` here, one layer further in."""
+        extracts = tmp_path / "extracts"
+        _write_extract(extracts / "src1" / "extract.duckdb", alias="ext_alias", extension="httpfs", token_env="")
+        _registry(monkeypatch, [_remote_row("src1")])
+
+        with caplog.at_level(logging.ERROR):
+            conn = self._attach_and_call(extracts, "src1")
+
+        attached = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        assert "ext_alias" not in attached
+        assert any("not in allowlist" in r.message for r in caplog.records)
+
+    def test_unreadable_registry_fails_closed(self, tmp_path, monkeypatch, sf_egress, caplog):
+        extracts = tmp_path / "extracts"
+        _write_extract(extracts / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [], raises=True)
+
+        with caplog.at_level(logging.WARNING):
+            self._attach_and_call(extracts, "snowflake")
+
+        assert sf_egress == []
+
+    def test_an_already_attached_alias_costs_no_registry_read(self, tmp_path, monkeypatch, sf_egress):
+        """The gate guards a NEW attach only.
+
+        ``src.ducklake_session._refresh_bq_secrets`` calls this function on
+        EVERY read request against the long-lived DuckLake reader, and its
+        docstring names "does not scan table_registry" as the property that
+        keeps that affordable. An alias that is already attached passed the
+        gate when it was attached; re-asking would move a registry round-trip
+        onto the per-request path.
+        """
+        extracts = tmp_path / "extracts"
+        _write_extract(extracts / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [])
+
+        conn = duckdb.connect()
+        conn.execute(f"ATTACH '{extracts / 'snowflake' / 'extract.duckdb'}' AS snowflake (READ_ONLY)")
+        conn.execute("ATTACH ':memory:' AS sf")
+        _reattach_remote_extensions(conn, extracts)
+
+        assert _FakeRegistry.reads == 0
+        assert sf_egress == []
+
+
+class TestPrewarm:
+    def test_orphan_source_extension_is_not_installed(self, tmp_path, monkeypatch):
+        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [])
+        installed: list[str] = []
+        monkeypatch.setattr("src.remote_extension_prewarm._install_extension", installed.append)
+
+        result = prewarm_remote_attach_extensions(tmp_path)
+
+        assert installed == []
+        assert result["installed"] == []
+
+    def test_registered_source_extension_is_installed(self, tmp_path, monkeypatch):
+        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [_remote_row("snowflake")])
+        installed: list[str] = []
+        monkeypatch.setattr("src.remote_extension_prewarm._install_extension", installed.append)
+
+        prewarm_remote_attach_extensions(tmp_path)
+
+        assert installed == ["snowflake"]
+
+    def test_unreadable_registry_fails_open(self, tmp_path, monkeypatch):
+        """Unlike the two attach paths: ``INSTALL`` sends no credential to
+        anyone, and a registry blip at boot must not leave every remote row
+        answering ``Catalog "sf" does not exist`` for the life of the process."""
+        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [], raises=True)
+        installed: list[str] = []
+        monkeypatch.setattr("src.remote_extension_prewarm._install_extension", installed.append)
+
+        prewarm_remote_attach_extensions(tmp_path)
+
+        assert installed == ["snowflake"]
+
+
+class TestDisarm:
+    def test_removes_remote_attach_and_remote_meta_but_keeps_local(self, tmp_path):
+        db = _write_extract(
+            tmp_path / "snowflake" / "extract.duckdb",
+            meta_rows=[("sales", "remote"), ("cached", "local")],
+        )
+
+        outcome = disarm_remote_attach(db.parent, source="snowflake")
+
+        assert outcome["disarmed"] is True
+        c = duckdb.connect(str(db), read_only=True)
+        objects = {r[0] for r in c.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+        assert "_remote_attach" not in objects
+        assert "sales" not in objects
+        assert "cached" in objects
+        assert [r[0] for r in c.execute("SELECT table_name FROM _meta").fetchall()] == ["cached"]
+        c.close()
+
+    def test_is_a_no_op_without_an_extract(self, tmp_path):
+        assert disarm_remote_attach(tmp_path / "nothing", source="snowflake")["disarmed"] is False
+
+    def test_is_a_no_op_on_a_purely_local_extract(self, tmp_path):
+        d = tmp_path / "keboola"
+        d.mkdir(parents=True)
+        c = duckdb.connect(str(d / "extract.duckdb"))
+        c.execute("CREATE TABLE _meta (table_name VARCHAR, query_mode VARCHAR)")
+        c.execute("INSERT INTO _meta VALUES ('orders', 'local')")
+        c.close()
+
+        outcome = disarm_remote_attach(d, source="keboola")
+
+        assert outcome == {"disarmed": False, "reason": "nothing_to_disarm"}
+
+
+class TestOrphanExtractRemoval:
+    def test_removes_a_remote_capable_extract(self, tmp_path):
+        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
+
+        outcome = remove_orphan_remote_extract(tmp_path, "snowflake")
+
+        assert outcome["removed"] is True
+        assert not (tmp_path / "snowflake").exists()
+
+    def test_leaves_a_batch_extract_alone(self, tmp_path):
+        """Narrow on purpose: a Keboola/local extract carries no credential
+        reference, so deleting an admin's parquets buys nothing."""
+        d = tmp_path / "keboola"
+        (d / "data").mkdir(parents=True)
+        duckdb.connect(str(d / "extract.duckdb")).close()
+
+        outcome = remove_orphan_remote_extract(tmp_path, "keboola")
+
+        assert outcome == {"removed": False, "reason": "not_remote_capable"}
+        assert d.exists()
+
+    def test_refuses_a_source_type_that_is_not_an_identifier(self, tmp_path):
+        assert remove_orphan_remote_extract(tmp_path, "../etc")["reason"] == "unsafe_source_type"
+
+    def test_refuses_a_symlink_that_leaves_the_extracts_root(self, tmp_path):
+        outside = tmp_path / "outside"
+        _write_extract(outside / "extract.duckdb")
+        extracts = tmp_path / "extracts"
+        extracts.mkdir()
+        (extracts / "snowflake").symlink_to(outside, target_is_directory=True)
+
+        outcome = remove_orphan_remote_extract(extracts, "snowflake")
+
+        assert outcome["reason"] == "outside_extracts_root"
+        assert (outside / "extract.duckdb").exists()
+
+    def test_probe_reports_false_for_a_missing_extract(self, tmp_path):
+        assert extract_has_remote_attach(tmp_path / "nope") is False
+
+
+class TestUnregisterLastTableCleansUpTheExtract:
+    """``DELETE /api/admin/registry/{id}`` — the manual remediation the issue
+    reporter had to perform by hand, done by the endpoint."""
+
+    @staticmethod
+    def _auth(token: str) -> dict:
+        return {"Authorization": f"Bearer {token}"}
+
+    def test_last_remote_row_takes_the_extract_directory_with_it(self, seeded_app):
+        from src.repositories import table_registry_repo
+
+        data_dir = seeded_app["env"]["data_dir"]
+        _write_extract(data_dir / "extracts" / "snowflake" / "extract.duckdb")
+        table_registry_repo().register(
+            id="sales",
+            name="sales",
+            source_type="snowflake",
+            bucket="DB.PUBLIC",
+            source_table="SALES",
+            query_mode="remote",
+        )
+
+        c = seeded_app["client"]
+        r = c.delete("/api/admin/registry/sales", headers=self._auth(seeded_app["admin_token"]))
+
+        assert r.status_code == 204, r.text
+        assert not (data_dir / "extracts" / "snowflake").exists()
+
+    def test_a_source_that_still_has_rows_keeps_its_extract(self, seeded_app):
+        from src.repositories import table_registry_repo
+
+        data_dir = seeded_app["env"]["data_dir"]
+        _write_extract(data_dir / "extracts" / "snowflake" / "extract.duckdb")
+        for table_id in ("sales", "orders"):
+            table_registry_repo().register(
+                id=table_id,
+                name=table_id,
+                source_type="snowflake",
+                bucket="DB.PUBLIC",
+                source_table=table_id.upper(),
+                query_mode="remote",
+            )
+
+        c = seeded_app["client"]
+        r = c.delete("/api/admin/registry/sales", headers=self._auth(seeded_app["admin_token"]))
+
+        assert r.status_code == 204, r.text
+        assert (data_dir / "extracts" / "snowflake" / "extract.duckdb").exists()
+
+    def test_the_materialized_parquet_goes_for_any_connector(self, seeded_app):
+        """Pre-#2587 the parquet drop was gated on
+        ``source_type in ("bigquery", "keboola")``, so a materialized Snowflake
+        or Databricks row left its parquet behind on every unregistration."""
+        from src.repositories import table_registry_repo
+
+        data_dir = seeded_app["env"]["data_dir"]
+        parquet = data_dir / "extracts" / "snowflake" / "data" / "rollup.parquet"
+        parquet.parent.mkdir(parents=True, exist_ok=True)
+        parquet.write_bytes(b"PAR1")
+        table_registry_repo().register(
+            id="rollup",
+            name="rollup",
+            source_type="snowflake",
+            query_mode="materialized",
+        )
+
+        c = seeded_app["client"]
+        r = c.delete("/api/admin/registry/rollup", headers=self._auth(seeded_app["admin_token"]))
+
+        assert r.status_code == 204, r.text
+        assert not parquet.exists()
+
+
+class TestRebuildFromRegistryDisarms:
+    """Every connector that WRITES a ``_remote_attach`` also removes it.
+
+    Each of these paths used to ``return {"skipped": True}`` without touching
+    disk, which is precisely how the orphan outlived the disconnection: the one
+    routine that knows the source has nothing to attach any more was also the
+    one that left the instruction to attach it in place.
+    """
+
+    class _EmptyRegistry:
+        def list_by_source(self, source):
+            return []
+
+        def list_all(self):
+            return []
+
+    def test_snowflake_with_no_remote_rows(self, tmp_path, monkeypatch):
+        from connectors.snowflake import extract_init
+
+        _write_extract(tmp_path / "extract.duckdb", meta_rows=[("sales", "remote")])
+        monkeypatch.setattr(
+            "connectors.snowflake.settings.resolve_snowflake_settings",
+            lambda: {
+                "account": "acme",
+                "database": "DB",
+                "warehouse": "WH",
+                "user": "svc",
+                "role": "R",
+            },
+        )
+        monkeypatch.setattr("src.repositories.table_registry_repo", self._EmptyRegistry)
+
+        result = extract_init.rebuild_from_registry(str(tmp_path))
+
+        assert result["reason"] == "no_remote_rows"
+        assert extract_has_remote_attach(tmp_path) is False
+
+    def test_snowflake_with_the_connection_cleared(self, tmp_path, monkeypatch):
+        """The reported sequence: unregister the tables, then clear
+        ``data_source.snowflake`` — after which the settings no longer resolve
+        at all and the old code returned before looking at the extract."""
+        from connectors.snowflake import extract_init
+
+        _write_extract(tmp_path / "extract.duckdb")
+        monkeypatch.setattr("connectors.snowflake.settings.resolve_snowflake_settings", lambda: None)
+
+        result = extract_init.rebuild_from_registry(str(tmp_path))
+
+        assert result["reason"] == "not_configured"
+        assert extract_has_remote_attach(tmp_path) is False
+
+    def test_databricks_with_attach_disabled(self, tmp_path, monkeypatch):
+        from connectors.databricks import extract_init
+
+        _write_extract(tmp_path / "extract.duckdb", alias="uc", extension="uc_catalog")
+        monkeypatch.setattr("connectors.databricks.attach.attach_enabled", lambda: False)
+
+        result = extract_init.rebuild_from_registry(str(tmp_path))
+
+        assert result["reason"] == "attach_disabled"
+        assert extract_has_remote_attach(tmp_path) is False
+
+    def test_bigquery_with_no_registered_rows(self, tmp_path, monkeypatch):
+        from connectors.bigquery import extractor
+
+        _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
+        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+        monkeypatch.setattr("src.repositories.table_registry_repo", self._EmptyRegistry)
+
+        result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
+
+        assert result["skipped"] is True
+        assert extract_has_remote_attach(tmp_path) is False
+
+    def test_a_configured_source_with_rows_is_left_armed(self, tmp_path, monkeypatch):
+        """Positive control — disarming must be reachable only from the
+        nothing-to-build branches."""
+        from connectors.bigquery import extractor
+
+        _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
+        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+
+        class _OneRow(self._EmptyRegistry):
+            def list_by_source(self, source):
+                return [{"name": "orders", "source_type": "bigquery", "query_mode": "remote"}]
+
+        monkeypatch.setattr("src.repositories.table_registry_repo", _OneRow)
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor.init_extract", lambda *a, **k: {"tables_registered": 1, "errors": []}
+        )
+
+        result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
+
+        assert result["skipped"] is False
+        assert extract_has_remote_attach(tmp_path) is True

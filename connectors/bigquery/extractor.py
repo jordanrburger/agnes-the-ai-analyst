@@ -1255,18 +1255,25 @@ def rebuild_from_registry(
         repo = table_registry_repo()
     tables = repo.list_by_source("bigquery")
 
+    if output_dir is None:
+        data_dir = Path(os.environ.get("DATA_DIR", "./data"))
+        output_dir = str(data_dir / "extracts" / "bigquery")
+
     if not tables:
         logger.warning("No BigQuery tables registered in table_registry")
+        # Issue #2587 — leaving the extract untouched here is what let a
+        # disconnected source keep re-attaching: `_remote_attach` survives
+        # the unregistration of every row that justified it. Strip it (and
+        # the remote `_meta` rows) instead of skipping silently.
+        from src.remote_attach_cleanup import disarm_remote_attach
+
+        disarm_remote_attach(output_dir, source="bigquery")
         return {
             "project_id": project_id,
             "tables_registered": 0,
             "errors": [],
             "skipped": True,
         }
-
-    if output_dir is None:
-        data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-        output_dir = str(data_dir / "extracts" / "bigquery")
 
     # Resolve init_extract via this module so tests that monkey-patch it
     # (e.g. tests/test_admin_bq_register.py) see the patched callable.

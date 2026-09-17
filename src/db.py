@@ -2877,9 +2877,20 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
     Called from get_analytics_db_readonly() after ATTACHing extract.duckdb files so
     that remote views (e.g. BigQuery) resolve correctly.  Uses LOAD only — no INSTALL —
     to avoid touching the network in read-only query paths.
+
+    Registry-gated since issue #2587: a ``_remote_attach`` row is only replayed
+    for a source that still has a registered ``query_mode='remote'`` table. On
+    the legacy analytics backend this function runs on EVERY read-only
+    connection open, so an orphaned extract left behind by unregistering a
+    source meant one warehouse login per request, forever. See
+    :mod:`src.remote_attach_gate`.
     """
+    from src.remote_attach_gate import RemoteAttachGate
+
     if not extracts_dir.exists():
         return
+
+    gate = RemoteAttachGate(context="query-path remote_attach")
 
     try:
         attached_dbs = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
@@ -2969,6 +2980,23 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
                 )
                 continue
             already_attached = alias in attached_dbs
+
+            # Issue #2587 — `table_registry`, not the file on disk, decides
+            # whether this source may be attached at all.
+            #
+            # Scoped to a NEW attach on purpose. An alias that is already
+            # attached passed this same gate when it was attached, and the
+            # only work left for it here is refreshing BigQuery's expiring
+            # secret. Asking again would put a registry scan on
+            # `src.ducklake_session._refresh_bq_secrets`, which runs on EVERY
+            # read request against the long-lived DuckLake reader and whose
+            # docstring names "does not scan table_registry" as the property
+            # that keeps it cheap. The legacy path is unaffected: it opens a
+            # fresh connection per request, so nothing is ever already
+            # attached there and the gate is consulted every time.
+            if not already_attached and not gate.allows(ext_dir.name):
+                continue
+
             # Non-BQ remote extensions carry no expiring credential — the
             # existing ATTACH (from an earlier call on this same
             # connection) is still good, nothing to refresh. BQ is

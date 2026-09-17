@@ -101,6 +101,21 @@ default off) gives DuckDB a local view.
 
 Extractors with `query_mode='remote'` tables include a `_remote_attach` table in `extract.duckdb` (`alias`, `extension`, `url`, `token_env`) so the orchestrator can re-ATTACH the external DuckDB extension at query time — installing/loading the extension, fetching the token (via `token_env` lookup, or an extension-specific auth path when `token_env=''`, e.g. BigQuery's GCE metadata server), creating a session-scoped SECRET when required, and ATTACHing the source so views like `kbc."bucket"."table"` resolve. The mechanism is generic — any connector can plug in.
 
+**`table_registry` decides which source may replay it, not the file**
+(`src/remote_attach_gate.py`). The extract directory is derived state and
+outlives its registrations: unregistering every table of a source left the
+`_remote_attach` behind, and rebuild, the legacy read path and the startup
+prewarm all kept authenticating to the customer's warehouse from it — for
+weeks after the UI said "disconnected" (#2587). A row whose `source_type` has
+no registered `query_mode='remote'` table is now skipped with one warning
+naming the orphan, and the gate fails **closed** on an unreadable registry
+everywhere except the prewarm (which only `INSTALL`s, so it sends nothing).
+Two cleanups stop the orphan existing at all: `DELETE /api/admin/registry/
+{id}` removes `extracts/<source_type>/` when the source's last row goes and
+that extract is remote-capable, and every connector's `rebuild_from_registry`
+disarms the row (`src/remote_attach_cleanup.py`) on its nothing-to-build
+branches rather than returning `skipped` with the file untouched.
+
 Deeper architecture notes: [`docs/architecture.md`](docs/architecture.md).
 
 ### Semantic layer (Apache Ossie documents)

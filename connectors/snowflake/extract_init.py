@@ -193,21 +193,35 @@ def init_extract(
     return stats
 
 
+def _default_output_dir() -> str:
+    return str(Path(os.environ.get("DATA_DIR", "./data")) / "extracts" / "snowflake")
+
+
 def rebuild_from_registry(output_dir: str | None = None) -> dict[str, Any]:
-    """Rebuild the Snowflake remote extract from all ``query_mode='remote'`` registry rows."""
+    """Rebuild the Snowflake remote extract from all ``query_mode='remote'`` registry rows.
+
+    When there is nothing to build — the connection is gone, or the last remote
+    row was unregistered — the extract is *disarmed* rather than left as it
+    was: issue #2587 saw an instance keep logging into a customer's warehouse
+    for weeks on the strength of a ``_remote_attach`` row nobody had asked to
+    keep. See :func:`src.remote_attach_cleanup.disarm_remote_attach`.
+    """
     from connectors.snowflake.settings import resolve_snowflake_settings
+    from src.remote_attach_cleanup import disarm_remote_attach
     from src.repositories import table_registry_repo
 
     settings = resolve_snowflake_settings()
     if settings is None:
+        disarm_remote_attach(output_dir or _default_output_dir(), source="snowflake")
         return {"skipped": True, "reason": "not_configured", "tables_registered": 0, "errors": []}
 
     rows = [r for r in table_registry_repo().list_by_source("snowflake") if (r.get("query_mode") or "") == "remote"]
     if not rows:
+        disarm_remote_attach(output_dir or _default_output_dir(), source="snowflake")
         return {"skipped": True, "reason": "no_remote_rows", "tables_registered": 0, "errors": []}
 
     if output_dir is None:
-        output_dir = str(Path(os.environ.get("DATA_DIR", "./data")) / "extracts" / "snowflake")
+        output_dir = _default_output_dir()
 
     token = settings.get("password") or settings.get("private_key") or ""
     token_env = (

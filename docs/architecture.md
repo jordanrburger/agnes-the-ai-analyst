@@ -117,6 +117,25 @@ The orchestrator installs/loads the extension, reads the token from the environm
 ATTACHes the external source so remote views resolve correctly. This mechanism is generic —
 any connector can use it. Auth credentials are never stored in `extract.duckdb`.
 
+**`table_registry` gates the replay, not the file** (`src/remote_attach_gate.py`).
+A `_remote_attach` row is only obeyed for a `source_type` that still has at least
+one registered `query_mode='remote'` table. The extract directory is derived state
+and outlives the registration: unregistering every table of a source (and clearing
+its `data_source.<source>` connection) used to leave the row behind, and every
+`rebuild()`, every read-only connection open on the legacy analytics backend, and
+every app start kept logging into the external warehouse with the stored credential
+and running catalog discovery (#2587). An orphan is now skipped with one warning
+naming the directory; the gate fails **closed** when the registry cannot be read —
+except in the startup extension prewarm, which only `INSTALL`s and sends no
+credential anywhere.
+
+Two things also stop the orphan existing. `DELETE /api/admin/registry/{table_id}`
+removes `extracts/<source_type>/` when it unregisters the source's last row and
+that extract carries a `_remote_attach` (a batch extract with none is left alone),
+and each connector's `rebuild_from_registry` strips the row
+(`src/remote_attach_cleanup.py::disarm_remote_attach`) on the
+nothing-to-build branches instead of returning `skipped` with the file untouched.
+
 ---
 
 ## SyncOrchestrator
@@ -134,6 +153,7 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 3. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
 4. For each source: `ATTACH '{db_file}' AS {source_name} (READ_ONLY)`.
 5. Handle `_remote_attach` — install extension, read token from env, ATTACH external source.
+   Skipped for a source with no registered `query_mode='remote'` row (see above).
 6. Read `_meta`, validate each `table_name` identifier, create `CREATE OR REPLACE VIEW`.
 7. Update `sync_state` in `system.duckdb` (mtime-based hash, no full file read).
 8. `CHECKPOINT` and close the temp connection.

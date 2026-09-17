@@ -10444,7 +10444,23 @@ async def unregister_table(
     manifest endpoint kept advertising the dropped table to `agnes pull`
     (sync_state-driven) and the orchestrator's next rebuild could
     resurrect a master view from the leftover parquet (E2E sub-agent
-    finding 2026-05-01).
+    finding 2026-05-01). That parquet drop used to be limited to an
+    allowlist of `source_type in ("bigquery", "keboola")`; it is not any
+    more (#2587) — a materialized Snowflake or Databricks row left its
+    parquet behind on every unregistration, for no reason the allowlist
+    ever expressed.
+
+    When the row was the LAST one registered for its `source_type` and
+    that source's extract carries a `_remote_attach`, the whole
+    `${DATA_DIR}/extracts/<source_type>/` directory goes too (#2587).
+    A remote-capable extract is a standing instruction to log into the
+    customer's warehouse with a stored credential: on the reported
+    instance it kept doing so for weeks after the admin had unregistered
+    every table and cleared the connection in the UI, visible in their
+    query history and billed as warehouse wake-ups.
+    `src.remote_attach_gate` makes that orphan inert regardless; this is
+    what stops it existing. Narrow on purpose — a batch extract with no
+    `_remote_attach` (Keboola, a local drop) is never removed.
 
     The table's `data_package_tables` memberships and `resource_grants`
     rows go with it — cleared inside `TableRegistryRepository.unregister`
@@ -10524,7 +10540,7 @@ async def unregister_table(
     # gone, and the orphan parquet will not produce a master view at
     # next rebuild because the orchestrator's _meta-driven scan never
     # picks up bare parquet files.
-    if was_materialized and source_type in ("bigquery", "keboola"):
+    if was_materialized and source_type:
         try:
             data_dir = Path(os.environ.get("DATA_DIR", "./data"))
             base = data_dir / "extracts" / source_type / "data"
@@ -10571,6 +10587,32 @@ async def unregister_table(
             e,
         )
 
+    # #2587 — the source's last row just went. A leftover remote-capable
+    # extract is not inert state: `rebuild()` and (on the legacy analytics
+    # backend) every read-only connection open replay its `_remote_attach`,
+    # authenticating to the customer's warehouse and running catalog
+    # discovery. Best-effort: the registry is already the source of truth for
+    # whether that replay happens (`src.remote_attach_gate`), so a failure
+    # here costs tidiness, not safety.
+    orphan_extract_removed = False
+    if source_type:
+        try:
+            from src.remote_attach_cleanup import remove_orphan_remote_extract
+
+            if not repo.list_by_source(source_type):
+                data_dir = Path(os.environ.get("DATA_DIR", "./data"))
+                outcome = remove_orphan_remote_extract(data_dir / "extracts", source_type)
+                orphan_extract_removed = bool(outcome.get("removed"))
+        except Exception as e:
+            logger.warning(
+                "Failed to clean up the extract directory for source %s after unregistering "
+                "its last table (%s) — the attach is refused either way, but remove "
+                "extracts/%s by hand to be rid of the stale credential reference",
+                source_type,
+                e,
+                source_type,
+            )
+
     audit_repo().log(
         user_id=user.get("id"),
         action="unregister_table",
@@ -10581,6 +10623,7 @@ async def unregister_table(
                 "source_type": existing.get("source_type"),
                 "bucket": existing.get("bucket"),
                 "source_table": existing.get("source_table"),
+                "orphan_extract_removed": orphan_extract_removed,
                 **cascade,
             }
         ),

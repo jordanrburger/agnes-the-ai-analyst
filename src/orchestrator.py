@@ -51,6 +51,7 @@ from src.orchestrator_security import (
     resolve_remote_attach_token,
 )
 from src.parquet_publish import partition_dir_supersedes_flat, retire_superseded_parquet
+from src.remote_attach_gate import RemoteAttachGate
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -705,6 +706,10 @@ class SyncOrchestrator:
         # Track every (source, view) pair this rebuild successfully claims.
         claimed_pairs: list[tuple] = []
 
+        # One registry read for the whole rebuild — and one warning per
+        # orphaned extract directory, not one per `_remote_attach` row.
+        remote_gate = RemoteAttachGate(context="rebuild remote_attach")
+
         result = {}
         # Write to temp file then rename — avoids lock conflict with query endpoint
         tmp_path = self._db_path + ".tmp"
@@ -754,6 +759,7 @@ class SyncOrchestrator:
                     existing_owners=existing_owners,
                     claimed_pairs=claimed_pairs,
                     view_repo=view_repo,
+                    remote_gate=remote_gate,
                 )
                 if tables:
                     result[ext_dir.name] = tables
@@ -1284,6 +1290,7 @@ class SyncOrchestrator:
         existing_owners: dict[str, str] | None = None,
         claimed_pairs: list[tuple] | None = None,
         view_repo=None,
+        remote_gate: RemoteAttachGate | None = None,
     ) -> list[str]:
         """ATTACH extract.duckdb, read _meta, create views in master.
 
@@ -1301,7 +1308,16 @@ class SyncOrchestrator:
             conn.execute(f"ATTACH '{db_path}' AS {source_name} (READ_ONLY)")
 
             # Re-ATTACH external extensions needed by remote views
-            self._attach_remote_extensions(conn, source_name)
+            if remote_gate is None:
+                remote_gate = RemoteAttachGate(context="rebuild remote_attach")
+            self._attach_remote_extensions(conn, source_name, gate=remote_gate)
+            # #2587 — with no registered remote row for this source, its
+            # `_meta` remote rows name tables nobody asked for any more, and
+            # the attach they need was just refused; their master views go
+            # with it. Resolved lazily on the first remote `_meta` row rather
+            # than here: a purely local source must not be asked about (and
+            # warned about) a remote attach it never declared.
+            remote_rows_allowed: bool | None = None
 
             # Read _meta to know what's available
             meta_rows = conn.execute(
@@ -1325,6 +1341,17 @@ class SyncOrchestrator:
             for table_name, rows, size_bytes, query_mode in meta_rows:
                 if not _validate_identifier(table_name, "table_name"):
                     continue
+                if (query_mode or "") == "remote":
+                    if remote_rows_allowed is None:
+                        remote_rows_allowed = remote_gate.allows(source_name)
+                    if not remote_rows_allowed:
+                        logger.info(
+                            "Skipping master view for %s.%s — the source has no registered "
+                            "query_mode='remote' table, so its remote attach was refused",
+                            source_name,
+                            table_name,
+                        )
+                        continue
                 if table_name not in inner_objects:
                     # `_meta` row without an inner object. Post-#160 the
                     # BigQuery extractor no longer emits these for unsupported
@@ -1521,8 +1548,26 @@ class SyncOrchestrator:
 
         return tables
 
-    def _attach_remote_extensions(self, conn: duckdb.DuckDBPyConnection, source_name: str) -> None:
-        """Read _remote_attach from extract.duckdb and ATTACH external sources."""
+    def _attach_remote_extensions(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        source_name: str,
+        gate: RemoteAttachGate | None = None,
+    ) -> None:
+        """Read _remote_attach from extract.duckdb and ATTACH external sources.
+
+        Registry-gated since issue #2587: the ``_remote_attach`` row is only
+        replayed for a source that still has a registered
+        ``query_mode='remote'`` table. Without that gate an extract directory
+        left behind by unregistering a source kept logging into the customer's
+        warehouse on every rebuild — see :mod:`src.remote_attach_gate`.
+
+        ``gate`` is threaded in by :meth:`_do_rebuild` so one registry read
+        (and one warning per orphan) covers the whole rebuild; a caller that
+        passes nothing gets its own.
+        """
+        if gate is None:
+            gate = RemoteAttachGate(context="rebuild remote_attach")
         try:
             # DuckDB attached-DB layout: ATTACH 'extract.duckdb' AS <alias>
             # exposes information_schema.tables with table_catalog=<alias>
@@ -1539,6 +1584,11 @@ class SyncOrchestrator:
             if not tables:
                 return
         except Exception:
+            return
+
+        # Checked AFTER the probe above so the gate's lazy registry read only
+        # happens on an instance that actually carries a `_remote_attach`.
+        if not gate.allows(source_name):
             return
 
         rows = conn.execute(f"SELECT alias, extension, url, token_env FROM {source_name}._remote_attach").fetchall()

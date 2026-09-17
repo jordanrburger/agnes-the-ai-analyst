@@ -638,6 +638,20 @@ valid here: the orchestrator refuses them before any ATTACH, so a connector
 can never direct one to its own `url`. Pin the destination hosts credentials
 may be sent to with `AGNES_REMOTE_ATTACH_HOST_ALLOWLIST`.
 
+**The row is only obeyed while the registry agrees** (`src/remote_attach_gate.py`,
+#2587). Rebuild, the query path and the startup extension prewarm each replay
+`_remote_attach` only for a `source_type` with at least one registered
+`query_mode='remote'` row; an extract whose registrations are all gone is an
+orphan and is skipped with a warning. Two obligations follow for a new
+connector:
+
+- Your `rebuild_from_registry` (or equivalent) must *disarm* the extract —
+  `src.remote_attach_cleanup.disarm_remote_attach` — on every branch where it
+  has nothing to build (no remote rows, connection cleared, feature switched
+  off), instead of returning early and leaving the row on disk.
+- Never treat the presence of `_remote_attach` as proof a source is connected.
+  The file outlives the registration; `table_registry` does not.
+
 ### Identifier validation
 
 Import shared validators from `src/identifier_validation.py`:
