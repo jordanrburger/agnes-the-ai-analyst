@@ -93,8 +93,8 @@ Streamed downloads, audit-logged with row count.
 GET /api/admin/telemetry/export?format=csv|json|parquet&since=2026-01-01&until=2026-05-01&user_id=42&source=session
 
 # CLI
-agnes admin usage export --format csv --since 7d --out /tmp/usage.csv
-agnes admin usage export --format parquet --since 30d
+agnes admin telemetry export --format csv --since 7d --out /tmp/usage.csv
+agnes admin telemetry export --format parquet --since 30d
 ```
 
 ### Retention
@@ -103,7 +103,7 @@ agnes admin usage export --format parquet --since 30d
 
 Manual prune:
 ```bash
-agnes admin usage prune
+agnes admin telemetry prune
 # or
 POST /api/admin/telemetry/prune
 ```
@@ -125,7 +125,7 @@ The server translates the question to SELECT SQL, runs it read-only, and returns
 After a `USAGE_PROCESSOR_VERSION` bump or a schema migration:
 
 ```bash
-agnes admin usage reprocess
+agnes admin telemetry reprocess
 # or
 POST /api/admin/telemetry/reprocess
 ```
@@ -141,7 +141,7 @@ This clears `session_processor_state` rows for `processor_name IN ('usage', 'mar
   > **Important — `mark-private` is not retroactive.**
   > - It prevents the **current** session from being uploaded by `agnes push`.
   > - It does **not** remove previously-uploaded sessions from the server. Once a session reaches the server, the `UsageProcessor` will extract its events and admins can access it via `/admin/users/<id>/sessions`.
-  > - If you need to redact a previously-uploaded session, contact your operator — they can delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin usage reprocess` to wipe extracted events.
+  > - If you need to redact a previously-uploaded session, contact your operator — they can delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin telemetry reprocess` to wipe extracted events.
 - **Audit log**: every admin action, every telemetry export, and every `agnes admin ask` query is written to `audit_log`. Visible at `/admin/activity`.
 - **Structured logs**: one JSON object per line on stdout (`severity`, `message`, `time`, `service`, `env`, `request_id`), so whatever already collects the container's output can filter them. No telemetry account to configure — see [`observability.md`](observability.md).
 
