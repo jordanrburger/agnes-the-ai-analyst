@@ -479,24 +479,36 @@ def test_the_aggregate_routes_stay_exempt():
 
 
 def test_the_estimate_never_quotes_under_a_real_conversations_cost(seeded_app, monkeypatch):
-    """The estimate must err HIGH, and the bound is knowable, not a guess.
+    """The estimate must err HIGH, in both directions it can be wrong.
 
-    `MAX_TRANSCRIPT_CHARS` caps the transcript, so input tokens SATURATE
-    rather than trailing off. Measured against real Claude Code transcripts
-    (2026-09-16, claude-haiku-4-5): 2889 input mean, 2943 max, 446 output max.
-    The original 2000/400 under-quoted a real backlog by ~10%, which is the
-    wrong direction for a guardrail — `src/llm_pricing.py` prices an unknown
-    model at the most expensive tier precisely so a guess stops work sooner
-    rather than later.
+    Output has a TRUE bound — `MAX_RESPONSE_TOKENS` is the cap the extractor
+    hands the model, so pricing anything less than it would quote under a
+    response the code itself permits. Pinned to that constant so the two
+    cannot drift apart.
+
+    Input has no token cap, only `MAX_TRANSCRIPT_CHARS`, and chars-to-tokens
+    has no fixed ratio — so this half is empirical, and the assertion is only
+    that it clears the measured ceiling. The char cap is what makes that safe
+    to size against: input SATURATES rather than trailing off. Measured
+    against real Claude Code transcripts (2026-09-16, claude-haiku-4-5): 2889
+    input mean, 2943 max. The original 2000/400 under-quoted a real backlog by
+    ~10%, which is the wrong direction for a guardrail — `src/llm_pricing.py`
+    prices an unknown model at the most expensive tier precisely so a guess
+    stops work sooner rather than later.
     """
     import app.api.admin_session_analysis as mod
+    from src.session_analysis.extract import MAX_RESPONSE_TOKENS
 
-    observed_max_input, observed_max_output = 2943, 446
+    assert mod._EST_OUTPUT_TOKENS == MAX_RESPONSE_TOKENS, (
+        "a response is capped at MAX_RESPONSE_TOKENS, so anything less quotes "
+        "under a response the extractor would happily accept"
+    )
+
+    observed_max_input = 2943
     assert mod._EST_INPUT_TOKENS >= observed_max_input, (
         f"estimate assumes {mod._EST_INPUT_TOKENS} input tokens but real transcripts "
         f"reached {observed_max_input} — the quote would land under the bill"
     )
-    assert mod._EST_OUTPUT_TOKENS >= observed_max_output
 
 
 def test_run_on_duckdb_does_not_claim_the_chat_corpus_started(seeded_app, monkeypatch):

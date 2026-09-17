@@ -35,7 +35,7 @@ from app.auth.access import require_admin
 from app.instance_config import get_session_analysis_config
 from src.llm_pricing import cost_usd
 from src.repositories import session_facets_repo
-from src.repositories import use_pg as _use_pg
+from src.session_analysis.extract import MAX_RESPONSE_TOKENS
 from src.session_analysis.llm_model import extractor_model
 
 logger = logging.getLogger(__name__)
@@ -45,19 +45,42 @@ router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-an
 #: Per-conversation token shape, used only for the backfill estimate: a
 #: bounded transcript plus the context block in, a 16-field JSON object out.
 #:
-#: Sized from MEASUREMENT, not a guess, and deliberately at the ceiling rather
-#: than the mean. `MAX_TRANSCRIPT_CHARS` bounds the transcript, so input tokens
-#: SATURATE — they do not have a long tail. Measured over real Claude Code
-#: transcripts (2026-09-16, claude-haiku-4-5): mean 2889 input, max 2943; short
-#: conversations came in around 1236. Output ran 305 mean, 446 max.
+#: Both values err HIGH on purpose. `src/llm_pricing.py`'s posture is that a
+#: guardrail which must guess should guess in the direction that stops sooner,
+#: and an operator sizing a backfill should find the bill at or under the
+#: quote. The previous 2000/400 was set before anything had run and
+#: under-quoted a real backlog by ~10% ($0.00441 actual against $0.004
+#: quoted) — wrong in the direction that matters.
 #:
-#: The previous 2000/400 was set before anything had run, and under-quoted a
-#: real backlog by ~10% ($0.00441 actual against $0.004 quoted) — wrong in the
-#: direction that matters, since `src/llm_pricing.py`'s whole posture is that a
-#: guardrail which must guess should guess in the direction that stops sooner.
-#: An operator sizing a backfill should find the bill at or under the quote.
+#: Output is a TRUE bound: `MAX_RESPONSE_TOKENS` is the cap the extractor
+#: passes to the model, so no single response can be priced short. Taken from
+#: that constant rather than restated, so the two cannot drift apart.
+#:
+#: Input is EMPIRICAL and deliberately above the measured ceiling, not a
+#: proven bound — `MAX_TRANSCRIPT_CHARS` caps characters, and chars-to-tokens
+#: has no fixed ratio, so token-dense content can sit higher than anything
+#: observed. What makes it safe to size against is that the char cap means
+#: input SATURATES rather than trailing off: measured over real Claude Code
+#: transcripts (2026-09-16, claude-haiku-4-5) it ran 2889 mean against a 2943
+#: max, with short conversations around 1236. Re-measure rather than re-guess
+#: if `MAX_TRANSCRIPT_CHARS` or the prompt scaffolding changes.
 _EST_INPUT_TOKENS = 3000
-_EST_OUTPUT_TOKENS = 450
+_EST_OUTPUT_TOKENS = MAX_RESPONSE_TOKENS
+
+
+def _use_pg() -> bool:
+    """Resolve the active app-state backend.
+
+    Function-local import, matching `app/startup_guards.py` and every other
+    `use_pg` call site in this codebase. `tests/db_pg` flips backends with
+    `importlib.reload(src.repositories)`, and while that reload re-executes
+    in the same module dict — so even a stale alias would still read current
+    globals — resolving the name per call keeps this module off that
+    reasoning entirely.
+    """
+    from src.repositories import use_pg
+
+    return use_pg()
 
 
 def _since(days: int) -> datetime:
