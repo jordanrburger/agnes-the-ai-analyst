@@ -4648,6 +4648,16 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
     sql_lower = (sql or "").strip().lower()
     _assert_select_only(sql_lower)
 
+    # Normalize the tolerated trailing terminator away HERE too, exactly as
+    # `execute_query` does — same guard, same downstream embeds (the BQ
+    # dry-run rewrite, the jobs-API wrap, `wrap_with_limit` on the Databricks
+    # arm), so a statement the guard accepted must reach them in the same
+    # shape from either entry point. Without this, `--from-query` was the one
+    # accepted-but-unnormalized path: `SELECT 1; -- generated;` passed the
+    # guard here and then failed at the engine inside a subquery wrap.
+    sql = _strip_trailing_semicolon_outside_comments(sql or "")
+    sql_lower = sql.strip().lower()
+
     # Internal-source SQL (agnes_sessions/usage/audit) isn't a BQ snapshot
     # source — refuse rather than silently mis-route.
     if find_internal_refs(sql):

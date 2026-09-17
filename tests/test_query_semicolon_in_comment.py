@@ -264,3 +264,71 @@ class TestHashNotACommentOnDuckDbPath:
         # refused as a second statement.
         with pytest.raises(RemoteQueryError):
             _validate_sql("# drop this table\n; select 1")
+
+
+class TestSnapshotFromQueryNormalizesTerminator:
+    """`run_remote_select_to_arrow` (the `--from-query` snapshot path) shares
+    `/api/query`'s SELECT-only guard, so it must also share the guard's
+    NORMALIZATION: a statement the guard accepted with a tolerated trailing
+    terminator gets embedded downstream (BQ dry-run rewrite, jobs-API wrap,
+    the Databricks `wrap_with_limit`) exactly as `execute_query` embeds it.
+    Validating without normalizing was the one accepted-but-unnormalized
+    entry point."""
+
+    def _captured_sql(self, monkeypatch, sql):
+        import app.api.query as q
+
+        seen = {}
+
+        class _Stop(Exception):
+            pass
+
+        def _capture(candidate):
+            seen["sql"] = candidate
+            raise _Stop
+
+        monkeypatch.setattr(q, "find_internal_refs", _capture)
+        with pytest.raises(_Stop):
+            q.run_remote_select_to_arrow(None, {"id": "u1", "email": "u@example.com"}, sql, None, None)
+        return seen["sql"]
+
+    def test_trailing_terminator_is_blanked_before_any_downstream_use(self, monkeypatch):
+        assert self._captured_sql(monkeypatch, "SELECT 1 AS x;") == "SELECT 1 AS x "
+
+    def test_terminator_before_trailing_comment_is_the_one_blanked(self, monkeypatch):
+        # The LAST `;` in the raw text is the inert one inside the comment;
+        # the REAL terminator is the one that must go.
+        assert self._captured_sql(monkeypatch, "SELECT 1 AS x; -- generated;") == "SELECT 1 AS x  -- generated;"
+
+
+class TestDatabricksWrapStripsTheRealTerminator:
+    """`wrap_with_limit` embeds the statement inside `SELECT * FROM (...)`,
+    where a terminator ends it early. Stripping the LAST `;` in the raw text
+    picks the inert one inside a trailing comment and leaves the real one to
+    break the wrap at the warehouse."""
+
+    def _body(self, wrapped):
+        return wrapped.split("(\n", 1)[1].rsplit("\n)", 1)[0]
+
+    def test_plain_trailing_terminator_removed(self):
+        from connectors.databricks.remote import wrap_with_limit
+
+        assert self._body(wrap_with_limit("SELECT 1 AS x;", 10)) == "SELECT 1 AS x"
+
+    def test_terminator_before_trailing_comment_removed_comment_kept(self):
+        from connectors.databricks.remote import wrap_with_limit
+
+        assert self._body(wrap_with_limit("SELECT 1 AS x; -- generated;", 10)) == "SELECT 1 AS x  -- generated;"
+
+    def test_semicolon_inside_string_literal_is_not_a_terminator(self):
+        from connectors.databricks.remote import wrap_with_limit
+
+        assert self._body(wrap_with_limit("SELECT ';' AS x", 10)) == "SELECT ';' AS x"
+
+    def test_unterminated_literal_falls_back_to_the_raw_rule(self):
+        # Nothing to mask coherently — keep the one-character rule this site
+        # had before rather than raising inside a wrapper; the warehouse
+        # rejects the unterminated statement itself.
+        from connectors.databricks.remote import wrap_with_limit
+
+        assert self._body(wrap_with_limit("SELECT 'oops;", 10)) == "SELECT 'oops"

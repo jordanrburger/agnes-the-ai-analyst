@@ -37,3 +37,10 @@
   starting with SELECT/WITH — the guard's comment-stripping now matches
   BigQuery's own line-ending rule for this comment style. DuckDB-path
   queries are unaffected.
+- The snapshot `--from-query` path now normalizes the tolerated trailing `;`
+  away exactly as `/api/query` does, so a statement its guard accepted reaches
+  the engine in the same shape from either entry point — `SELECT 1; -- note;`
+  no longer passed the guard and then failed at the warehouse inside the
+  Databricks subquery wrap, which now also picks the real terminator rather
+  than the last `;` in the raw text (it strips against a Spark-SQL-masked
+  copy).

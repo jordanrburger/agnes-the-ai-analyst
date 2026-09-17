@@ -932,10 +932,14 @@ def execute_internal_query(
     # The SELECT-only guard upstream (_assert_select_only) tolerates one
     # trailing semicolon, but it would terminate the CTE-wrapped subquery
     # below early; strip the same single trailing semicolon here.
-    # TODO: `_assert_select_only` is comment-aware, but this raw
-    # `strip_one_trailing_semicolon` is not, so a `;` hidden inside a
-    # trailing comment can still be normalized incorrectly here — unlike the
-    # server query paths, which mask comments before stripping.
+    # Raw (not comment-aware) is enough HERE, and only here: the single
+    # caller is `/api/query`'s `execute_query`, which already normalized the
+    # real terminator away against a comments-masked copy before routing an
+    # internal-source statement to this function. What reaches this strip is
+    # therefore at most a `;` left inside a trailing comment, where removing
+    # it changes comment text and nothing else. This stays as a second,
+    # defensive pass rather than being deleted — the wrap below must never
+    # embed a terminator, whatever a future caller hands in.
     sql = strip_one_trailing_semicolon(sql)
 
     refs = find_internal_refs(sql)

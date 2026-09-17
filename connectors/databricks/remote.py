@@ -40,6 +40,11 @@ from src.remote_engines import (
     rewrite_bare_names,
     strip_one_trailing_semicolon,
 )
+from src.sql_masking import (
+    UnterminatedSqlLiteralError,
+    mask_engine_sql,
+    strip_trailing_statement_separator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -638,12 +643,22 @@ def wrap_with_limit(sql: str, limit: int) -> str:
     ``SELECT 1 -- generated;`` -> ``SELECT 1 -- generated``) from swallowing
     the wrap's own closing paren and ``LIMIT``.
 
-    TODO: this path has no comment-aware SELECT-only validator in front of
-    it, so `strip_one_trailing_semicolon` (raw, not comment-aware) can still
-    normalize the wrong `;` when one hides inside a trailing comment —
-    unlike the server query paths, which mask comments before stripping.
+    The strip runs against a Spark-SQL-masked copy, not the raw text: in
+    ``SELECT 1; -- generated;`` the LAST `;` is the inert one inside the
+    comment, and removing that one would leave the real terminator in place
+    to end the statement early inside the wrap. Masking with the engine's
+    own lexer (`mask_engine_sql`) is what makes "the last `;` that is really
+    a terminator" answerable here. A statement whose literals or block
+    comments do not close cannot be masked coherently; that falls back to
+    the raw one-character rule, which is what this site did before — the
+    warehouse then rejects the unterminated SQL itself.
     """
-    body = strip_one_trailing_semicolon(sql)
+    try:
+        masked = mask_engine_sql(sql, dialect="databricks")
+    except UnterminatedSqlLiteralError:
+        body = strip_one_trailing_semicolon(sql)
+    else:
+        body = strip_trailing_statement_separator(sql, masked).rstrip()
     return f"SELECT * FROM (\n{body}\n) AS agnes_remote_q LIMIT {int(limit)}"
 
 
