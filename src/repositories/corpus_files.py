@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any, List, Optional
+from typing import Any
 
 import duckdb
 
@@ -281,10 +281,13 @@ class CorpusFilesRepository:
         vacuously match every row with no ``corpus_id`` to compare against.
 
         Returns candidate ROWS, not a decision — a substring hit is not the
-        same claim as an equality match. The caller (``resolve_document_url``)
-        re-normalizes ``filename``/``path`` the same way :func:`app.chat.
-        sources.verify` does and treats more than one distinct file id as no
-        match at all, rather than guessing.
+        same claim as an equality match. The caller
+        (``app.chat.document_links.resolve_document_matches``) re-normalizes
+        ``filename``/``path`` the same way :func:`app.chat.sources.verify`
+        does; ``resolve_document_url`` still links only when exactly one
+        distinct file id survives, but more than one is no longer collapsed
+        to "no match" — it is reported as an ambiguous list for the caller to
+        pick from (#2591), never guessed at.
         """
         if not needles:
             return []
@@ -468,9 +471,7 @@ class CorpusFilesRepository:
             [status, detail_json, file_id],
         )
 
-    def move_to_corpus(
-        self, file_id: str, target_corpus_id: str, *, expected_corpus_id: Optional[str] = None
-    ) -> bool:
+    def move_to_corpus(self, file_id: str, target_corpus_id: str, *, expected_corpus_id: str | None = None) -> bool:
         """Reparent a file into another corpus (the Library's drag-and-drop).
 
         Returns False if the file doesn't exist. ``path`` is cleared: it is
@@ -493,7 +494,7 @@ class CorpusFilesRepository:
         if expected_corpus_id is not None and row.get("corpus_id") != expected_corpus_id:
             return False
         sql = "UPDATE corpus_files SET corpus_id = ?, path = NULL, updated_at = current_timestamp WHERE id = ?"
-        params: List[Any] = [target_corpus_id, file_id]
+        params: list[Any] = [target_corpus_id, file_id]
         if expected_corpus_id is not None:
             sql += " AND corpus_id = ?"
             params.append(expected_corpus_id)
