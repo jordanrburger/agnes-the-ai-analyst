@@ -885,6 +885,16 @@ class TestReattachRemoteExtensionsBQ:
     refresh BQ token from GCE metadata when extension='bigquery' (secret is
     session-scoped, so it has to be recreated on every readonly-conn open)."""
 
+    @pytest.fixture(autouse=True)
+    def _registry_gate_open(self, monkeypatch):
+        """#2587 — the attach is registry-gated now. These tests hand-build an
+        extract with no matching `table_registry` row, so say the source is
+        still registered; what they assert on is the BQ token refresh that
+        happens once a row is accepted. See tests/_remote_attach_gate_util.py."""
+        from tests._remote_attach_gate_util import allow_every_remote_source
+
+        allow_every_remote_source(monkeypatch)
+
     def _make_analytics_db(self, tmp_path):
         analytics_dir = tmp_path / "analytics"
         analytics_dir.mkdir(parents=True, exist_ok=True)
