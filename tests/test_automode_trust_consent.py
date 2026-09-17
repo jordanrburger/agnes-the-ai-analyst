@@ -695,3 +695,116 @@ class TestThePruneContractIsStatedHonestly:
 
         assert prune_stale_loopback_declarations(settings, "") == []
         assert self._env(settings) == ["$defaults", *marketplace_trust_entries(self.DEAD)]
+
+
+# --------------------------------------------------------------------------
+# The unattended branch talks to an agent. It must not ask it to do the thing
+# it just said is not done unattended.
+# --------------------------------------------------------------------------
+
+# Phrases that address the reader as the one who will execute the command.
+# In the unattended branch that reader is, by construction, not a person.
+_READER_IMPERATIVES = (
+    "re-run with",
+    "re-run it with",
+    "or re-run",
+)
+
+# Phrases that hand the command to a human instead.
+_HUMAN_RUN_MARKERS = (
+    "yourself",
+    "a person",
+    "by hand",
+    "at a shell prompt",
+)
+
+
+class TestTheUnattendedMessageDoesNotSendTheAgentIntoAWall:
+    """Reported from a real install: the agent relayed the opt-in, the human
+    said "I approve it", and the command could not run.
+
+    The unattended branch exists precisely because the reader is an agent
+    relaying a script. Its first half says the write "applies to every project
+    on this machine, so it is not done unattended" — and its second half told
+    that same reader to re-run a command that performs exactly that write.
+    Claude Code's auto mode blocks it for the stated reason, so the path the
+    message offered as the alternative is unreachable from where the message
+    is read. The human then has an approval they cannot spend.
+
+    The command stays in the message — it is the real way to opt in. What
+    changes is who the message says runs it.
+    """
+
+    def _sentence(self, url="https://agnes.example.com"):
+        from cli.commands.init import _unattended_trust_optin_sentence
+
+        return _unattended_trust_optin_sentence(url)
+
+    def test_the_sentence_still_carries_the_whole_command(self):
+        """Re-framing must not strip the information, same rule as the
+        trust entries above."""
+        sentence = self._sentence()
+        assert "agnes init --force --trust-marketplace-host" in sentence
+        assert "--server-url https://agnes.example.com" in sentence
+
+    def test_the_command_is_marked_as_one_a_person_runs(self):
+        lowered = self._sentence().lower()
+        assert any(m in lowered for m in _HUMAN_RUN_MARKERS), (
+            f"nothing tells the reader a human runs this: {self._sentence()!r}"
+        )
+
+    def test_the_message_does_not_ask_its_reader_to_run_it(self):
+        lowered = self._sentence().lower()
+        offenders = [p for p in _READER_IMPERATIVES if p in lowered]
+        assert not offenders, f"addressed to the agent as an action: {offenders}"
+
+    def test_it_says_why_the_agent_cannot_just_run_it(self):
+        """Without the reason the agent tries anyway and reports a bare
+        refusal, which reads as a broken install rather than a design."""
+        lowered = self._sentence().lower()
+        assert "auto mode" in lowered
+        assert any(w in lowered for w in ("refuse", "block", "cannot run", "will not run"))
+
+    def test_the_classifier_is_not_promised_to_stop_it(self):
+        """Measured, not assumed: an interactive Claude Code session refused
+        the write, and a headless `claude -p --permission-mode auto` run did
+        not — it let an agent hand-write its own invented trust line into the
+        real user-scope settings. So "auto mode WILL block it" is false on a
+        surface we ship. The sentence carries the norm (whose write it is) and
+        at most a possibility; promising a block that may not come is how this
+        branch earned its first defect."""
+        lowered = self._sentence().lower()
+        overpromises = [p for p in ("will block", "will refuse", "always block", "cannot write") if p in lowered]
+        assert not overpromises, f"states the classifier's behaviour as certain: {overpromises}"
+        assert "yours to" in lowered or "not an agent" in lowered or "rather than an agent" in lowered
+
+    def test_the_real_unattended_output_carries_it(self, init_env, monkeypatch):
+        monkeypatch.setattr("cli.commands.init._stdin_is_interactive", lambda: False)
+
+        result = _run_init(init_env["workspace"])
+
+        assert "Not declaring" in result.output, result.output
+        lowered = result.output.lower()
+        assert any(m in lowered for m in _HUMAN_RUN_MARKERS), result.output
+        assert not any(p in lowered for p in _READER_IMPERATIVES), result.output
+
+
+class TestTheInteractiveFailurePathStillTalksToAPerson:
+    """Non-vacuity for the class above: the re-framing is scoped, not global.
+
+    When the write fails after someone answered "yes" at the prompt, a human
+    is at the keyboard by construction. Telling *them* to re-run the command
+    is correct, and turning that into "run it yourself" everywhere would be
+    cargo-culting the fix into the one place it does not apply.
+    """
+
+    def test_a_failed_write_still_tells_the_operator_to_re_run(self, init_env, monkeypatch):
+        monkeypatch.setattr("cli.commands.init._stdin_is_interactive", lambda: True)
+        monkeypatch.setattr("typer.confirm", lambda *a, **k: True)
+        init_env["settings"].parent.mkdir(parents=True, exist_ok=True)
+        init_env["settings"].write_text("{not json")
+
+        result = _run_init(init_env["workspace"])
+
+        assert "nothing was saved" in result.output, result.output
+        assert "agnes init --force --trust-marketplace-host" in result.output, result.output

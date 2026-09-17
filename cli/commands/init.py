@@ -289,6 +289,37 @@ def _trust_optin_command(server_url: str = "") -> str:
     return f"{base} --server-url {server_url}" if server_url else base
 
 
+def _unattended_trust_optin_sentence(server_url: str = "") -> str:
+    """The same command, addressed to a person rather than to its reader.
+
+    The unattended branch exists because the reader is an agent relaying a
+    script. Telling *that* reader to "re-run with `<command>`" sent it at a
+    machine-wide settings write — the one Claude Code's auto mode may refuse
+    outright, for the reason the sentence before had just given. So the
+    message offered, as its alternative, a path that is not the reader's to
+    take: the agent relayed the command, the human said "I approve it", and
+    the approval had nowhere to go.
+
+    Naming who runs it costs one clause and removes the wall. The reason is
+    part of the fix, not decoration — an agent told only "run it yourself"
+    still tries, then reports a bare refusal that reads as a broken install.
+
+    The reason is stated as a norm ("yours to make") plus a possibility ("may
+    refuse"), never as a prediction. Whether the classifier actually stops the
+    write depends on the surface: an interactive Claude Code session refused
+    it, a headless `claude -p --permission-mode auto` run did not — it let an
+    agent hand-write its own invented trust line into the user's real
+    user-scope settings. A message promising a block that does not always come
+    is the failure mode this branch already has once.
+    """
+    return (
+        "Declaring it once instead is that same machine-wide settings write, so it is yours to "
+        f"make rather than an agent's: run `{_trust_optin_command(server_url)}` yourself at a "
+        "shell prompt. Approving it in chat does not hand it to the agent — auto mode may "
+        "refuse the write on your behalf."
+    )
+
+
 def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_url: str = "") -> None:
     """Declare *host* in the user-scope ``autoMode.environment`` — if asked to.
 
@@ -362,8 +393,8 @@ def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_ur
                 f"Not declaring {host} as internal infrastructure: that writes to {settings_path}, "
                 "which applies to every project on this machine, so it is not done unattended. "
                 "Claude Code's auto mode may ask before `agnes refresh-marketplace --bootstrap` "
-                "installs plugins — approve it there, or re-run with "
-                f"`{_trust_optin_command(server_url)}` to declare it once."
+                "installs plugins — approve it there. "
+                f"{_unattended_trust_optin_sentence(server_url)}"
             )
             return
         typer.echo("")
