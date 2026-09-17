@@ -908,6 +908,20 @@ class UsageRepository:
         ``(user_id, primary_model)`` because prices are per model, and a
         caller that needs one number sums the priced groups rather than
         pricing a lump total.
+
+        **No ``REAL_SESSION_PREDICATE``, deliberately.** That predicate drops
+        an EMPTY ``<synthetic>`` placeholder (synthetic, no tool calls, no
+        active time) and belongs to the ADOPTION reads — ``adoption_kpis``,
+        ``adoption_top_users``, ``adoption_user_kpis`` and the two series —
+        which count activity. Not one of the four summary reads the per-user
+        pricing path uses applies it (``tokens_totals``, ``tokens_by_model``,
+        ``tokens_daily_series``, ``list_sessions_for_user_self``), so adding
+        it here made the leaderboard's cost column drop a token-bearing
+        placeholder that the drill-down's cost still prices — the two
+        surfaces disagreeing about one user's spend in one window (Devin
+        review on #2520). Whether such a row should be priced at all is a
+        real question; it is the same question for both surfaces and belongs
+        in the change that moves both.
         """
         if not user_ids:
             return []
@@ -923,7 +937,6 @@ class UsageRepository:
               FROM usage_session_summary
              WHERE started_at >= ?
                AND user_id IN ({placeholders})
-               AND {self.REAL_SESSION_PREDICATE}
             GROUP BY user_id, primary_model
             """,
             [since, *user_ids],

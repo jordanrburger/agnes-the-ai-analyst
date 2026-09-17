@@ -8,7 +8,13 @@
   frozen `usage` pair, with a contract test) supplies the windowed
   `(user, model)` split directly, and `usage_stats.costs_for_users` prices
   the page from it. The per-model groups are priced and summed rather than a
-  lump total being priced, because prices differ per model.
+  lump total being priced, because prices differ per model, and the bulk read
+  selects the same SESSIONS the per-user pricing path does — no
+  `REAL_SESSION_PREDICATE`, which belongs to the adoption reads that count
+  activity and is applied by none of the four summary reads that price. With
+  it, the leaderboard's cost column dropped a token-bearing `<synthetic>`
+  placeholder the drill-down still priced, and one user showed two different
+  costs for one window.
 - **The bulk path keeps the drill-down's pricing GRAIN, not just its
   arithmetic.** Pricing a page from the session summaries alone would have
   changed the figure on a Postgres instance: the summaries carry one

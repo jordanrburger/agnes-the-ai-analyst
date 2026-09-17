@@ -1830,17 +1830,25 @@ def test_tokens_by_model_for_users_groups_both_backends_the_same(usage_repo):
                   started_at=old, primary_model="m1", input_tokens=999, output_tokens=0)
     _seed_summary(repo, session_file="bm/c1.jsonl", username="c", user_id="u-c",
                   started_at=now, primary_model="m1", input_tokens=555, output_tokens=0)
-    # A `<synthetic>` row that did real work (the seeding helper gives every
-    # row active_seconds=10). `REAL_SESSION_PREDICATE` drops only the EMPTY
-    # placeholder — synthetic AND no tool calls AND no active time — so this
-    # one counts, and both backends have to agree that it does.
+    # Two `<synthetic>` rows, and this read counts BOTH — which is the
+    # population contract, not an oversight. It is a PRICING read, and none
+    # of the four summary reads the per-user pricing path uses
+    # (`tokens_totals`, `tokens_by_model`, `tokens_daily_series`,
+    # `list_sessions_for_user_self`) applies `REAL_SESSION_PREDICATE`; the
+    # predicate belongs to the ADOPTION reads, which count activity. An
+    # earlier revision applied it here, and the leaderboard's cost column
+    # then dropped a token-bearing placeholder that the drill-down's cost
+    # still priced — the two surfaces disagreeing about one user's spend
+    # (Devin Review on #2520). The cross-surface guard is
+    # `tests/test_usage_surfaces_agree.py`.
     _seed_summary(repo, session_file="bm/syn.jsonl", username="a", user_id="u-a",
                   started_at=now, primary_model="<synthetic>", input_tokens=777, output_tokens=0)
 
-    # …and the EMPTY placeholder, which is the half of the predicate the
-    # inclusion case above cannot prove: synthetic AND no tool calls AND no
-    # active time. Without this the test would pass on a backend that had
-    # dropped the predicate altogether (Devin Review on #2520).
+    # The EMPTY placeholder specifically — synthetic AND no tool calls AND no
+    # active time — the one shape `REAL_SESSION_PREDICATE` would have
+    # dropped. Seeded with a distinctive count so the assertion below proves
+    # which way this read goes on both backends rather than leaving it
+    # untested.
     _seed_summary(repo, session_file="bm/syn-empty.jsonl", username="a", user_id="u-a",
                   started_at=now, primary_model="<synthetic>", input_tokens=424242,
                   output_tokens=0, active_seconds=0, wall_seconds=0)
@@ -1852,15 +1860,17 @@ def test_tokens_by_model_for_users_groups_both_backends_the_same(usage_repo):
     assert got.get(("u-a", "m2")) == (7, 2), "a second model is its own row — prices differ per model"
     assert got.get(("u-b", "m1")) == (100, 0)
     assert ("u-c", "m1") not in got, "a user outside the requested ids must not appear"
-    assert got.get(("u-a", "<synthetic>")) == (777, 0), (
-        "a synthetic row that logged active time is real usage under "
-        "REAL_SESSION_PREDICATE — both backends must price it the same way"
+    # Both synthetic rows, folded into the one `<synthetic>` group: the
+    # working one (777) and the empty placeholder (424242). A pricing read
+    # must see the same rows the per-user pricing path sees, or the
+    # leaderboard and the drill-down report different money for this user.
+    assert got.get(("u-a", "<synthetic>")) == (777 + 424242, 0), (
+        "this is a PRICING read, so its population must match the per-user "
+        "pricing path's — which applies no REAL_SESSION_PREDICATE. Dropping "
+        "the empty placeholder here is what made the two surfaces disagree "
+        "(Devin Review on #2520)."
     )
     assert 999 not in [i for i, _o in got.values()], "a session outside the window must not be counted"
-    assert 424242 not in [i for i, _o in got.values()], (
-        "an EMPTY synthetic placeholder is not usage — REAL_SESSION_PREDICATE "
-        "must drop it on both backends"
-    )
 
 
 def test_tokens_by_model_for_users_is_empty_for_no_ids(usage_repo):
