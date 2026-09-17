@@ -1263,11 +1263,22 @@ class ChatManager:
         except Exception:
             logger.debug("tool span close failed for %s (non-fatal)", live.chat_id, exc_info=True)
 
-    def _close_turn(self, live: LiveSession, frame: dict) -> None:
+    def _close_turn(self, live: LiveSession, frame: dict, *, reason: str | None = None) -> None:
         """End the turn span with what the turn cost, and close the
         ``agent_runs`` row this turn opened. Idempotent (both handles are
         taken off the session first, so a ``done`` following an
-        ``assistant_message`` closes nothing twice) and never raises."""
+        ``assistant_message`` closes nothing twice) and never raises.
+
+        ``reason`` names why a turn is being ended from OUTSIDE its own
+        frame stream — the session parked, the sandbox died for good,
+        another gateway took over. Those callers synthesize a ``done``
+        frame, which on its own is indistinguishable from a turn that simply
+        produced nothing, so the run would otherwise record every one of
+        them as ``no_answer``. It reaches the RUN only
+        (``app.chat.agent_run_chat.CLOSE_REASONS``); the span's status stays
+        whatever ``turn_error_kind`` made it, because none of these is an
+        error the turn itself reported.
+        """
         # Taken off the session BEFORE the span bookkeeping, which returns
         # early when there is no span to end: a run whose span never opened
         # (a tracer that raised) still has to be closed. Nothing else will
@@ -1321,7 +1332,7 @@ class ChatManager:
                 self._mark_turn_closed(live)
         except Exception:
             logger.debug("turn close failed for %s (non-fatal)", live.chat_id, exc_info=True)
-        self._close_agent_run(live, run, frame, usage, cost)
+        self._close_agent_run(live, run, frame, usage, cost, reason=reason)
 
     def _close_agent_run(
         self,
@@ -1330,6 +1341,8 @@ class ChatManager:
         frame: dict,
         usage: dict | None,
         cost: float | None,
+        *,
+        reason: str | None = None,
     ) -> None:
         """Close this turn's ``agent_runs`` row with how the turn went.
 
@@ -1347,6 +1360,7 @@ class ChatManager:
             frame,
             error_kind=live.turn_error_kind,
             turn_outcome=live.last_turn_outcome,
+            reason=reason,
         )
         close_chat_run(
             run,
@@ -2672,14 +2686,21 @@ class ChatManager:
         # A turn still in flight when the session parks has no future writer
         # in THIS process: the run id and the turn span live only in this
         # `LiveSession`, and a pause deliberately hands the sandbox to a
-        # successor that will build a fresh one and redeliver the persisted
-        # user message as a NEW turn. Without this the original `agent_runs`
-        # row sits `running` for ever while the redelivery opens a second —
-        # the phantom in-flight run every other seam is careful to avoid.
-        # `_close_turn` is idempotent, so a session parked between turns
-        # costs nothing here.
+        # successor that builds a fresh one. Without this the original
+        # `agent_runs` row sits `running` for ever — the phantom in-flight
+        # run every other seam is careful to avoid.
+        #
+        # `session_paused` rather than the `no_answer` a bare synthesized
+        # `done` would imply: a pause snapshots the sandbox rather than
+        # ending the turn, so the successor may well resume it and deliver
+        # the answer into the session. The run says exactly that much and
+        # points at the transcript, the same honesty `agent_run_close.py`
+        # applies to an exhausted wait — and it is `cancelled`, so a deploy
+        # that parks every live session does not light every owner's
+        # attention badge at once. `_close_turn` is idempotent, so a session
+        # parked between turns costs nothing here.
         if live.turn_in_flight:
-            self._close_turn(live, {"type": "done"})
+            self._close_turn(live, {"type": "done"}, reason="session_paused")
         self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
 
     def _is_current_protocol(self, session: ChatSession) -> bool:
@@ -3130,6 +3151,14 @@ class ChatManager:
         """
         self._live.pop(chat_id, None)
         live.state = SessionState.DEAD
+        # This process is about to forget the LiveSession, and with it the
+        # only handle on any turn still in flight — its span and its
+        # `agent_runs` row would never be written again by anyone, since the
+        # new owner builds its own. Closed before the state is dropped, and
+        # named a handover rather than a failure: the turn may well be
+        # continuing under the gateway that took over.
+        if live.turn_in_flight:
+            self._close_turn(live, {"type": "done"}, reason="gateway_handover")
         self._known_protocol_sessions.discard(chat_id)
         for t in live.tasks:
             t.cancel()
@@ -4296,7 +4325,13 @@ class ChatManager:
                 live.state = SessionState.DEAD
                 # Given up on respawning: whatever turn was in flight ends
                 # here, with no ``done`` and no teardown to follow, so this
-                # is the only chance to stop the rail row pulsing.
+                # is the only chance to stop the rail row pulsing — and, for
+                # the same reason, the only chance to end that turn's span
+                # and close its `agent_runs` row. Both live solely in this
+                # `LiveSession`, which nothing reads again after this
+                # return. Unlike a pause, this turn is not continuing
+                # anywhere, so it is a real failure.
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
             session = self._repo.get_session(live.chat_id)
@@ -4442,24 +4477,42 @@ class ChatManager:
         already closed as part of establishing the new one.
         """
         payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
-        # A previous turn still open here (a co-driver's message landing
-        # mid-turn) would otherwise have its span orphaned — an unended span
-        # is never exported at all. Closing it first is a no-op in the
-        # ordinary case, where the answer already closed it.
-        self._close_turn(live, {"type": "done"})
-        live.turn_id = turn_id or str(uuid4())
-        live.turn_tool_calls = 0
-        live.turn_tool_spans = {}
-        live.turn_error_kind = None
-        # A fresh turn starts with a clean slate: the previous turn's cancel
-        # or budget stall must not colour the idle status this one ends on.
-        live.last_turn_outcome = None
-        # Open the span and publish the turn record BEFORE the runner can
-        # see the message (#2365 review) — a completion racing the drain
-        # below must find a turn to join, not an empty key.
-        self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
         try:
             async with live._stdin_lock:
+                # Turn bookkeeping runs INSIDE the lock, immediately before
+                # the write it describes. `LiveSession` holds exactly one
+                # turn — one id, one span, one `agent_runs` row — so
+                # whichever delivery installs its turn last is the one the
+                # session is "in". Outside the lock that order was decided
+                # independently of the order the messages actually reached
+                # the runner, so two co-drivers sending at once could have
+                # one participant's turn installed while the other's text
+                # went first: the answer then closed the wrong run, with the
+                # wrong prompt, and the other turn's run was closed as
+                # though it had produced nothing. Serializing the pair makes
+                # "which turn is open" and "whose message the runner has"
+                # the same answer.
+                #
+                # It does NOT weaken the #2365 ordering it was moved from:
+                # the context is still established before the runner can see
+                # the message — now with nothing able to interleave in
+                # between — which is what that review asked for.
+                #
+                # A previous turn still open here (a co-driver's message
+                # landing mid-turn) would otherwise have its span orphaned —
+                # an unended span is never exported at all. Closing it first
+                # is a no-op in the ordinary case, where the answer already
+                # closed it.
+                self._close_turn(live, {"type": "done"})
+                live.turn_id = turn_id or str(uuid4())
+                live.turn_tool_calls = 0
+                live.turn_tool_spans = {}
+                live.turn_error_kind = None
+                # A fresh turn starts with a clean slate: the previous
+                # turn's cancel or budget stall must not colour the idle
+                # status this one ends on.
+                live.last_turn_outcome = None
+                self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
                 # A pending tool-call-budget stall is what this message most

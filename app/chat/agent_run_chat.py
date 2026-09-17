@@ -113,11 +113,45 @@ class ChatRun:
     owner_user_id: str
 
 
+#: How a turn ended when it ended for a reason OUTSIDE its own frame stream
+#: — the session was parked, the sandbox died, another gateway took over.
+#: Each maps to ``(status, error_code, error_message)``.
+#:
+#: The two handover cases are ``cancelled``, not ``failed``, for two reasons:
+#: the agent did not fail (an operator or a takeover stopped it), and a
+#: deployment that pauses every live session must not light every owner's
+#: attention badge at once. Both messages say the turn MAY have continued
+#: where this process could no longer watch it — the same honesty
+#: ``app/chat/agent_run_close.py`` applies to an exhausted wait, rather than
+#: asserting an ending nobody observed. A sandbox that crashed for good is a
+#: real ``failed``: that turn is not continuing anywhere.
+CLOSE_REASONS: dict[str, tuple[str, str, str]] = {
+    "session_paused": (
+        "cancelled",
+        "session_paused",
+        "the session was paused with this turn in flight; it may have continued in the sandbox — "
+        "open the session to see what arrived",
+    ),
+    "gateway_handover": (
+        "cancelled",
+        "gateway_handover",
+        "another gateway took this session over mid-turn; the turn may have continued there — "
+        "open the session to see what arrived",
+    ),
+    "runner_gone": (
+        "failed",
+        "subprocess_crashed",
+        "the sandbox crashed and was not respawned, so this turn ended without an answer",
+    ),
+}
+
+
 def chat_run_outcome(
     frame: dict[str, Any],
     *,
     error_kind: str | None,
     turn_outcome: str | None,
+    reason: str | None = None,
 ) -> tuple[str, str | None, str | None]:
     """``(status, error_code, error_message)`` for a turn that just ended.
 
@@ -132,13 +166,18 @@ def chat_run_outcome(
        message — the span already treats it that way, and a turn that
        reported an error is not a success just because some text arrived
        afterwards.
-    2. **An assistant frame is a success.** This is the ordinary case and
+    2. **An explicit ``reason`` beats what the frames imply.** It is the
+       caller saying why the turn is being closed from OUTSIDE its own
+       frame stream (:data:`CLOSE_REASONS`), which the frames cannot
+       express: a `done` synthesized by a pause looks exactly like a turn
+       that produced nothing, and the two deserve different words.
+    3. **An assistant frame is a success.** This is the ordinary case and
        the only one that produces a summary.
-    3. **A cancel is ``cancelled``, not ``failed``** — the agent did not
+    4. **A cancel is ``cancelled``, not ``failed``** — the agent did not
        fail, the person stopped it. It deliberately does not raise
        attention (``ATTENTION_STATUSES``), same as the responses path's
        refusals.
-    4. **Anything else ended without an answer.** A tool-call-budget stall
+    5. **Anything else ended without an answer.** A tool-call-budget stall
        is named as such because it is recoverable and common; everything
        else (a killed session, a co-driver's message landing mid-turn, a
        delivery that never reached the runner) is ``no_answer``. Both are
@@ -148,6 +187,8 @@ def chat_run_outcome(
     """
     if error_kind:
         return "failed", str(error_kind)[:120], None
+    if reason and reason in CLOSE_REASONS:
+        return CLOSE_REASONS[reason]
     # Not spelled as an `if frame.get("type") == "assistant_message":`
     # branch anywhere in `app/chat/manager.py` — see the note beside the
     # cost derivation there. Here it is free of that constraint.
