@@ -1001,3 +1001,78 @@ class TestStaleSyncStateIsCleared:
         self._rebuild(tmp_path, monkeypatch)
 
         assert sync_state_repo().get_table_state("sales") is not None
+
+
+class TestClaimedNamesSurviveTheSyncStateClear:
+    """`sync_state` is keyed globally; the refusal is keyed `(source, name)`.
+
+    They disagree the moment a name moves between sources (Devin review, PR
+    #2600): an orphaned Snowflake `sales` on disk while a live BigQuery `sales`
+    is registered. Sources are walked in directory order, so BigQuery publishes
+    its state and Snowflake's cleanup would then delete it — the table stays
+    registered and queryable while vanishing from the manifest.
+    """
+
+    def _setup(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        _write_extract(
+            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
+            alias="ext",
+            extension="httpfs",
+            url="https://example.invalid",
+            token_env="",
+            meta_rows=[("sales", "remote")],
+        )
+        from src.repositories import sync_state_repo
+
+        sync_state_repo().update_sync("sales", rows=100, file_size_bytes=10, hash="abc")
+
+    def _rebuild(self, tmp_path):
+        (tmp_path / "analytics").mkdir(parents=True, exist_ok=True)
+        return SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb")).rebuild()
+
+    def test_another_sources_remote_row_keeps_the_name_alive(self, tmp_path, monkeypatch):
+        from src.repositories import sync_state_repo
+
+        self._setup(tmp_path, monkeypatch)
+        _registry(monkeypatch, [_remote_row("bigquery", "sales")])
+
+        self._rebuild(tmp_path)
+
+        assert sync_state_repo().get_table_state("sales") is not None
+
+    def test_a_local_row_anywhere_keeps_the_name_alive(self, tmp_path, monkeypatch):
+        """Not just remote rows — a local or materialized row owns that
+        globally-keyed sync_state entry just as much."""
+        from src.repositories import sync_state_repo
+
+        self._setup(tmp_path, monkeypatch)
+        _registry(monkeypatch, [{"name": "sales", "source_type": "keboola", "query_mode": "local"}])
+
+        self._rebuild(tmp_path)
+
+        assert sync_state_repo().get_table_state("sales") is not None
+
+    def test_a_registry_row_whose_id_is_the_name_keeps_it_alive(self, tmp_path, monkeypatch):
+        """sync_state may be keyed by a registry id rather than a name."""
+        from src.repositories import sync_state_repo
+
+        self._setup(tmp_path, monkeypatch)
+        _registry(
+            monkeypatch, [{"id": "sales", "name": "Sales Report", "source_type": "keboola", "query_mode": "local"}]
+        )
+
+        self._rebuild(tmp_path)
+
+        assert sync_state_repo().get_table_state("sales") is not None
+
+    def test_a_name_nothing_claims_is_still_deleted(self, tmp_path, monkeypatch):
+        """Positive control — the guard must not block every delete."""
+        from src.repositories import sync_state_repo
+
+        self._setup(tmp_path, monkeypatch)
+        _registry(monkeypatch, [{"name": "unrelated", "source_type": "keboola", "query_mode": "local"}])
+
+        self._rebuild(tmp_path)
+
+        assert sync_state_repo().get_table_state("sales") is None

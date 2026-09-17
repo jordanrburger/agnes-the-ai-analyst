@@ -1211,9 +1211,7 @@ class SyncOrchestrator:
         # backend — same call, same contract, as the legacy rebuild path,
         # including the #2587 filter for refused remote rows.
         sync_meta_rows = (
-            meta_rows
-            if not refused_remote_names
-            else [row for row in meta_rows if row[0] not in refused_remote_names]
+            meta_rows if not refused_remote_names else [row for row in meta_rows if row[0] not in refused_remote_names]
         )
         self._update_sync_state(sync_meta_rows, source_name)
         self._clear_refused_remote_sync_state(refused_remote_names, source_name, remote_gate)
@@ -1654,19 +1652,49 @@ class SyncOrchestrator:
         registry id that differs from the name is not reached here; that one is
         `unregister_table`'s to clear, and it has the id.
 
+        **A name still claimed by ANY registry row is never deleted.** The
+        refusal is per ``(source_type, name)`` but ``sync_state`` is keyed
+        globally, so the two disagree the moment a name moves between sources:
+        an orphaned Snowflake ``sales`` row on disk while a live BigQuery
+        ``sales`` is registered. Sources are processed in directory order, so
+        BigQuery publishes its state and Snowflake's cleanup would then delete
+        it — the table stays registered and queryable while vanishing from the
+        manifest (Devin review on PR #2600). Checked against every registry
+        row's ``name`` AND ``id``, not just the remote ones: a local or
+        materialized row owns that key just as much.
+
         Best-effort: a failure here leaves a stale manifest entry, which is the
         status quo, and must not take down the rebuild.
         """
         if not refused_names or not remote_gate.registry_known():
             return
         try:
-            from src.repositories import sync_state_repo
+            from src.repositories import sync_state_repo, table_registry_repo
 
+            registry_rows = table_registry_repo().list_all()
             repo = sync_state_repo()
         except Exception as e:  # noqa: BLE001 - bookkeeping cleanup is never fatal
-            logger.warning("Could not open sync_state to clear refused remote rows of %s: %s", source_name, e)
+            logger.warning(
+                "Could not confirm which sync_state keys are still claimed before clearing "
+                "refused remote rows of %s (%s) — deleting nothing",
+                source_name,
+                e,
+            )
             return
+        claimed: set[str] = set()
+        for row in registry_rows:
+            for key in (row.get("name"), row.get("id")):
+                if key:
+                    claimed.add(str(key))
         for table_name in sorted(refused_names):
+            if table_name in claimed:
+                logger.info(
+                    "Keeping sync_state for %r although %s's remote _meta row for it was "
+                    "refused — a live table_registry row still owns that name",
+                    table_name,
+                    source_name,
+                )
+                continue
             try:
                 if repo.clear_for_table(table_name):
                     logger.info(
