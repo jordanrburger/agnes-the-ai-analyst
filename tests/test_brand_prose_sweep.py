@@ -183,3 +183,74 @@ def test_onboarding_script_reads_the_brand_seam_for_the_copy_it_rewrites():
     )
     assert '"Set up Agnes"' not in code, "a hardcoded product name is back in the onboarding copy"
     assert "Replay Agnes's" not in code, "a hardcoded product name is back in the replay tooltip"
+
+
+# ── #2596: no hardcoded "Agnes" in the first-five-minutes JS surfaces ───────
+#
+# The guided tour (tour.js) and the rail's onboarding checklist
+# (chat_onboarding.js) are what a first-time user meets before anything else
+# — the coach-mark tour, the rail's "Take Agnes to your tools" entry, the
+# first chat greeting. Both files render copy as plain JS strings with no
+# per-request Jinja fallback of their own, so a literal "Agnes" there is
+# invisible to the template-level `{{ instance_brand or 'Agnes' }}` pattern
+# that covers everything else — exactly how the tour and the rail ended up
+# introducing a white-labelled instance as a different company's product.
+#
+# Deliberately scoped to these two files, not the whole static/template
+# tree: a bare `{{ ... or 'Agnes' }}` Jinja fallback is the brand SEAM
+# itself and appears correctly all over the template layer — sweeping that
+# too would be nothing but false positives. tour.js and chat_onboarding.js
+# have no such per-request fallback, which is exactly why a literal here is
+# a real bug and not the designed escape hatch.
+_ONBOARDING_JS_FILES = (
+    "app/web/static/js/tour.js",
+    "app/web/static/js/chat_onboarding.js",
+)
+# The brandShort() seam's own final fallback — `... || "Agnes"` / `... ||
+# 'Agnes'` — is the ONE place the literal product name may legitimately
+# appear in either file: it is what every OTHER string in that file now
+# reads through, for a DOM/window state with nothing configured at all.
+_SEAM_FALLBACK_RE = re.compile(r"""\|\|\s*['"]Agnes['"]""")
+
+
+def _strip_js_comments(src: str) -> str:
+    """Drop `/* ... */` block comments and `//` comments, both full-line and
+    trailing (`code, // comment`). Comments may say "Agnes" freely —
+    explaining history, or the seam mechanism itself — only executable
+    strings are copy a user reads.
+
+    A blind `//...$` truncation would mis-fire on a `://` inside a URL
+    literal; neither target file contains one, so this stays a safe
+    heuristic for this narrow sweep rather than a general JS comment
+    stripper."""
+    without_blocks = re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
+    return "\n".join(re.sub(r"//.*$", "", line) for line in without_blocks.splitlines())
+
+
+@pytest.mark.parametrize("relpath", _ONBOARDING_JS_FILES)
+def test_no_hardcoded_product_name_outside_brand_seam(relpath):
+    from pathlib import Path
+
+    code = _strip_js_comments(Path(relpath).read_text())
+    without_seam_fallback = _SEAM_FALLBACK_RE.sub("", code)
+    assert "Agnes" not in without_seam_fallback, (
+        f"{relpath} names the product directly in rendered copy outside the brandShort() seam — "
+        "a white-labelled instance's tour/rail would introduce itself as Agnes (#2596)"
+    )
+
+
+def test_base_ds_stamps_the_resolved_brand_as_a_window_global():
+    """tour.js has no server-rendered DOM element of its own to read a brand
+    attribute off (unlike chat_onboarding.js's `#railGetStarted`), so it
+    needs the same window-level stamp `base_ds.html` already uses for
+    `window._agTourUrl` / `window._agTelegramBot` — set unconditionally, on
+    every page, before either script can possibly load."""
+    from pathlib import Path
+
+    html = Path("app/web/templates/base_ds.html").read_text()
+    assert "window._agBrandShort" in html, (
+        "base_ds.html no longer stamps window._agBrandShort — tour.js's brandShort() has no seam to read"
+    )
+    assert "instance_brand_short" in html.split("window._agBrandShort", 1)[1][:200], (
+        "window._agBrandShort is not fed from instance_brand_short"
+    )

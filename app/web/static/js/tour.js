@@ -155,7 +155,7 @@ export const TOURS = {
       centered: true,
       finalChoice: true,
       title: 'That\'s the tour',
-      desc: 'Ask questions, add what\'s missing, share what works. Want the same company knowledge in Claude Code, Cursor, and VS Code? Use Take Agnes to my tools below.',
+      desc: `Ask questions, add what's missing, share what works. Want the same company knowledge in Claude Code, Cursor, and VS Code? Use Take ${brandShort()} to my tools below.`,
       points: [],
     },
   ],
@@ -222,7 +222,7 @@ export const TOURS = {
       // leaves the positioner roughly 270px, and the body scrolls its tail out
       // of sight beyond that. Title plus about four lines.
       title: 'Take this knowledge into your own tools',
-      desc: 'Agnes is not only this tab. Point Claude Code, Cursor or VS Code at your connector URL and they answer from the same governed knowledge, under your own permissions.',
+      desc: `${brandShort()} is not only this tab. Point Claude Code, Cursor or VS Code at your connector URL and they answer from the same governed knowledge, under your own permissions.`,
       // No bullets: the section this card rings opens with "Two steps: copy your
       // connector URL, then follow the instructions for your tool" — a bullet
       // repeating it would cost the one line that made the card overflow.
@@ -252,6 +252,28 @@ export const TOURS = {
     },
   ],
 };
+
+// ── The product name is an operator setting ─────────────────────────────────
+// Every string below that NAMES the product reads `window._agBrandShort`
+// (stamped by base_ds.html, fed from `instance_brand_short`) rather than a
+// literal "Agnes" — this module has no server-rendered element of its own
+// to read a brand attribute off (unlike chat_onboarding.js's
+// `#railGetStarted`), and it can be dynamic-imported before any such
+// element exists, so a window-level stamp set unconditionally on every
+// page is the seam (#2596). `TOURS` calls this at module-evaluation time —
+// safe because base_ds.html's inline script sets the global before this
+// module can possibly load, whether from its own resume-tour boot or from
+// a later dynamic `import()` triggered by user interaction.
+function brandShort() {
+  return window._agBrandShort || 'Agnes';
+}
+
+function _escapeHtml(s) {
+  return String(s == null ? '' : s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+}
 
 // ── Persistence helpers ─────────────────────────────────────────────────────
 
@@ -948,7 +970,7 @@ function _buildPopover(step, index, total) {
     <span class="tour-popover-header-orb" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="3.5" fill="currentColor" opacity=".6"/></svg>
     </span>
-    <span class="tour-popover-header-label">Agnes is showing you around</span>`;
+    <span class="tour-popover-header-label">${_escapeHtml(brandShort())} is showing you around</span>`;
 
   // Body
   const body = document.createElement('div');
@@ -1029,7 +1051,7 @@ function _buildPopover(step, index, total) {
     // of the tour; everywhere else the same route is labelled "Take {brand} to
     // your tools". Same phrase, same direction — only the pronoun follows the
     // voice of the surface it sits on.
-    connectBtn.textContent = 'Take Agnes to my tools';
+    connectBtn.textContent = `Take ${brandShort()} to my tools`;
     connectBtn.addEventListener('click', () => {
       markSeen(_active ? _active.id : 'welcome');
       // Navigating to the connect section is exactly what the journey panel's
