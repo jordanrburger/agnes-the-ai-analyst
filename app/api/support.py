@@ -49,7 +49,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
@@ -99,13 +99,20 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"ok": False, "error": code, "message": message}, status_code=status)
 
 
+class _TooLarge(Exception):
+    """Body past the cap. Its own type so the handler can answer in this
+    route's envelope — ``HTTPException`` would return FastAPI's ``detail``
+    shape, and a caller parsing one error shape would find a different one
+    for this single status."""
+
+
 async def _read_bounded_body(request: Request) -> bytes:
     total = 0
     chunks: list[bytes] = []
     async for chunk in request.stream():
         total += len(chunk)
         if total > _MAX_BODY_BYTES:
-            raise HTTPException(status_code=413, detail="payload_too_large")
+            raise _TooLarge
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -172,6 +179,13 @@ def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> 
         raise _Invalid(f"{field} must be a non-empty string" if required else f"{field} must be a string or null")
     if len(value) > max_length:
         raise _Invalid(f"{field} must be at most {max_length} characters")
+    # A blank OPTIONAL value means absent, not present-and-empty. Storing
+    # `""` in `external_key` would make the report look mirrored to
+    # `resolve()`'s `external_key IS NULL` guard, which then refuses the
+    # local Resolve on a report no tracker actually holds — and tells the
+    # admin to go close it under a key that is the empty string.
+    if not required and not value.strip():
+        return None
     return value
 
 
@@ -259,7 +273,10 @@ async def receive_support_changes(request: Request) -> JSONResponse:
         logger.warning("support change push rejected: bad push secret")
         return _error(401, "unauthorized", "Invalid push secret.")
 
-    body = await _read_bounded_body(request)
+    try:
+        body = await _read_bounded_body(request)
+    except _TooLarge:
+        return _error(413, "payload_too_large", f"Body must be under {_MAX_BODY_BYTES // (1024 * 1024)} MiB.")
 
     try:
         changes = _parse(body)

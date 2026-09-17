@@ -358,6 +358,75 @@ class TestFieldBounds:
         assert r.status_code == 400
 
 
+class TestBlankOptionalFields:
+    """Devin review round 2 on #2611 — blank is absent, not present-and-empty.
+
+    Introduced by the round-1 fixes: `_text` accepted `""` for an optional
+    field, so a blank `issue_key` stored a non-NULL `external_key`. The
+    resolve guard is `external_key IS NULL`, so the report then looked
+    mirrored to a tracker that does not hold it, and the local Resolve was
+    refused — naming the empty string as the place to go and close it.
+    """
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_a_blank_issue_key_does_not_make_a_report_look_mirrored(self, state_backend, seeded_app_both, blank):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+
+        assert _push(c, [_change(row["id"], issue_key=blank)]).status_code == 200
+
+        stored = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()
+        assert stored["external_key"] is None, "a blank key must not read as an external key"
+
+    def test_a_blank_key_leaves_local_resolve_working(self, state_backend, seeded_app_both):
+        """The consequence, end to end: the admin can still close it."""
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+        _push(c, [_change(row["id"], status="open", issue_key="")])
+
+        r = c.post(
+            f"/api/admin/issues/{row['id']}/resolve",
+            json={"resolution_note": "fixed"},
+            headers=_auth(seeded_app_both["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+
+    def test_a_blank_category_is_stored_as_null(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+
+        _push(c, [_change(row["id"], category="   ")])
+
+        assert c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["external_category"] is None
+
+
+class TestErrorEnvelopeIsConsistent:
+    def test_an_oversized_body_uses_this_route_s_envelope(self, state_backend, seeded_app_both):
+        """Devin review round 2 — the 413 was FastAPI's `detail` shape.
+
+        Every other error here answers `{ok, error, message}`. A caller
+        parsing one shape should not find a different one for a single
+        status, even though the sender only reads the status code.
+        """
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        oversized = b'{"contract_version": 1, "changes": [' + b"x" * (5 * 1024 * 1024) + b"]}"
+
+        r = c.post(
+            "/api/support/changes",
+            content=oversized,
+            headers={**_auth(SECRET), "Content-Type": "application/json"},
+        )
+
+        assert r.status_code == 413
+        body = r.json()
+        assert body["ok"] is False and body["error"] == "payload_too_large"
+        assert "detail" not in body, "413 fell back to FastAPI's envelope"
+
+
 class TestTimestampsMustCarryAnOffset:
     """Devin review on #2611 — a naive timestamp weakens the fence.
 
