@@ -398,6 +398,52 @@ class TestSourceRefFilter:
         assert r.status_code == 200
         assert "Showing models from" not in r.text
 
+    def test_the_filtered_cards_link_pins_the_exact_row(self, seeded_app):
+        """Devin review, #2534: the slug-only detail route
+        (`_readable_model_for_link`) resolves to the NEWEST readable row
+        sharing a slug, which is right for the unfiltered list and wrong
+        once `source_ref` has chosen an OLDER row to show as the card —
+        without a pin, source A's own card would silently open source B's
+        newer same-slug document."""
+        older = _seed_model(id="manual/_/older", slug="dup", source="ossie_git", source_ref="src-a")
+        _seed_model(id="manual/_/newer", slug="dup", source="ossie_upload", source_ref="src-b")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert f"/semantic-layer/dup?model_id={quote(older['id'])}" in r.text
+
+    def test_the_unfiltered_list_does_not_pin_model_id(self, seeded_app):
+        """The pin is additive to the `source_ref` case — the ordinary
+        browse link must not grow a query param nothing asked for."""
+        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert 'href="/semantic-layer/alpha"' in r.text
+
+    def test_the_admin_links_own_source_id_still_resolves_a_null_ref_source(self, seeded_app, monkeypatch):
+        """Devin review, #2534: the legacy Keboola env-credential path can
+        resolve a source's OWN provenance to a `None` source_ref
+        (`src/semantic/transports.py::resolve_provenance`) — a value no
+        request can encode as a literal query string match. The admin link
+        always sends the configured source's own id, so when that id
+        matches no row's `source_ref` directly, the route must resolve it
+        the same way `owned_model_counts` does and match the RESOLVED
+        `(source, source_ref)` pair, `None` included — not silently render
+        the empty state for a source whose own count is positive."""
+        self._seed_source("ss-legacy", name="Legacy Keboola project")
+        _seed_model(id="manual/_/a", slug="alpha", source="keboola_metastore", source_ref=None)
+
+        from src.semantic import transports
+
+        monkeypatch.setattr(transports, "resolve_provenance", lambda src: ("keboola_metastore", None))
+
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=ss-legacy", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "alpha" in r.text
+        assert "Legacy Keboola project" in r.text
+
     def test_the_filter_survives_the_clients_own_url_rewrite(self, seeded_app):
         """Devin review, #2534: the shared filter engine's first `apply()`
         rebuilds the address bar from scratch (`syncUrl()`), and it knew
@@ -421,12 +467,16 @@ class TestSourceRefFilter:
         filter — hiding the requested source's own (older) row even though
         its own count on `/admin/semantic-sources` says it owns one. The
         filter must run before the dedupe, not after."""
-        _seed_model(id="manual/_/older", slug="dup", source="ossie_git", source_ref="src-a")
+        older = _seed_model(id="manual/_/older", slug="dup", source="ossie_git", source_ref="src-a")
         _seed_model(id="manual/_/newer", slug="dup", source="ossie_upload", source_ref="src-b")
         c = seeded_app["client"]
         r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
-        assert 'href="/semantic-layer/dup"' in r.text, "source A's own row must still render a card"
+        # Pinned by `model_id` (see `test_the_filtered_cards_link_pins_the_exact_row`
+        # below) — the bare slug link would resolve to source B's newer row.
+        assert f"/semantic-layer/dup?model_id={quote(older['id'])}" in r.text, (
+            "source A's own row must still render a card"
+        )
 
     def test_source_ref_filter_does_not_starve_other_sources_glossary_attribution(self, seeded_app):
         """Devin review, #2534: narrowing the Models tab to one source must

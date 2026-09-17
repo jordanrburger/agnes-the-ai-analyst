@@ -5177,30 +5177,57 @@ async def semantic_layer_list(
     # the filter, silently hiding the requested source's own (older) row even
     # though its own count on `/admin/semantic-sources` says it owns one.
     source_ref_filter = (source_ref or "").strip() or None
-    if source_ref_filter:
-        filtered_rows = [row for row in readable_rows if row.get("source_ref") == source_ref_filter]
-        models_by_slug = newest_rows_by_slug(filtered_rows)
-    else:
-        models_by_slug = newest_by_slug
-
-    #: Resolved once, only when needed, for the banner below — the source's own
-    #: display name when `source_ref` still names a configured source, the raw
-    #: value otherwise (the legacy `config.provenance` override case, where
-    #: `source_ref` is not a source id at all).
-    source_ref_name = source_ref_filter
+    #: Looked up once, reused below for both the fallback match and the
+    #: banner's display name — a source whose id happens to equal the
+    #: filter value, which is the common (non-legacy) case.
+    src_row = None
     if source_ref_filter:
         try:
             src_row = semantic_source_repo().get(source_ref_filter)
         except Exception:
             src_row = None
-        if src_row and src_row.get("name"):
-            source_ref_name = str(src_row["name"])
+
+    if source_ref_filter:
+        filtered_rows = [row for row in readable_rows if row.get("source_ref") == source_ref_filter]
+        if not filtered_rows and src_row:
+            # A legacy source's own RESOLVED provenance can carry a `None`
+            # source_ref — the Keboola env-credential path stamps NULL on the
+            # models it owns (`src/semantic/transports.py::resolve_provenance`)
+            # — which no request can name directly as a query value. The
+            # admin link always sends the CONFIGURED source's own id, so when
+            # that id matches no row's `source_ref` literally, resolve it the
+            # same way `owned_model_counts` does and match the resolved
+            # `(source, source_ref)` pair instead — the `None` included
+            # (Devin review, #2534: an exact-id fallback for this case would
+            # silently render zero cards for a source whose own count on
+            # `/admin/semantic-sources` is positive).
+            try:
+                from src.semantic.transports import resolve_provenance
+
+                label, ref = resolve_provenance(src_row)
+                filtered_rows = [
+                    row for row in readable_rows if row.get("source") == label and row.get("source_ref") == ref
+                ]
+            except (ValueError, KeyError):
+                pass
+        models_by_slug = newest_rows_by_slug(filtered_rows)
+    else:
+        models_by_slug = newest_by_slug
+
+    #: The banner's display name — the source's own name when `source_ref`
+    #: still names a configured source, the raw value otherwise (the legacy
+    #: `config.provenance` override case, where `source_ref` is not a source
+    #: id at all).
+    source_ref_name = source_ref_filter
+    if source_ref_filter and src_row and src_row.get("name"):
+        source_ref_name = str(src_row["name"])
 
     models = []
     for row in models_by_slug.values():
         model = model_of(row)
         models.append(
             {
+                "id": row.get("id"),
                 "slug": row["slug"],
                 "name": row.get("name") or model.get("name") or row["slug"],
                 "description": row.get("description") or model.get("description"),

@@ -693,10 +693,21 @@
          m.counts.relationships ~ ' relationship' ~ ('' if m.counts.relationships == 1 else 's') if m.counts.relationships else None,
          m.counts.glossary ~ ' glossary term' ~ ('' if m.counts.glossary == 1 else 's') if m.counts.glossary else None,
        ] | reject('none') | list %}
+    {# #2534 (Devin review): the slug-only detail route always resolves to
+       the NEWEST readable row sharing this slug — right for the unfiltered
+       list, wrong once `source_ref` has picked a specific (possibly older)
+       row to show as this card. Without a pin, a card rendered because
+       source A owns it could open source B's document. `model_id` pins
+       exactly the row this card renders, the same mechanism the Health
+       tab's findings already use (`_readable_model_for_link`). #}
+    {% set _card_href = '/semantic-layer/' ~ m.slug %}
+    {% if source_ref_filter and m.id %}
+    {% set _card_href = _card_href ~ '?model_id=' ~ (m.id | urlencode) %}
+    {% endif %}
     {% set _card = {
          'kind': 'data',
          'title': m.name,
-         'href': '/semantic-layer/' ~ m.slug,
+         'href': _card_href,
          'description': m.description or '',
          'meta': _counts | join(' · '),
          'tags': [] if _is_invalid else (m.dialects or []),
