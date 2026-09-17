@@ -10,7 +10,7 @@ return. This is the same thing for the Data-sources wizard.
 Two contiguous slices, each executed in its real top-level order rather than
 lifted function-by-function:
 
-* ``PICKER``  — the mode-option list, the wizard's mode note, and
+* ``PICKER``  — the default-mode constant, the shared mode-option list and
   ``_renderBucketPicker``.
 * ``BOARD``   — the whole of step 3, from ``_seedBoard`` to
   ``_createPackagesAndContinue``.
@@ -43,7 +43,7 @@ _HELPERS_JS = _ROOT / "app" / "web" / "static" / "js" / "ds_helpers.js"
 #: number.
 _SLICES = {
     "PICKER": (
-        "/* Said once above the list, not per row:",
+        "/* One list for the native select and its branded twin",
         "/* ── Picker interaction",
     ),
     "BOARD": (

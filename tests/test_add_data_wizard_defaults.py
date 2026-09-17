@@ -1,13 +1,21 @@
 """#2572 — what the "Add data source" wizard does before the admin decides.
 
 Reported by a customer: connecting a Keboola project and clicking through
-the wizard extracted every selected table onto the server AND bundled all of
-them into one shared package called "New package". Three defaults did that,
-none of which anyone had chosen:
+the wizard put every selected table on the server AND bundled all of them
+into one shared package called "New package". Three defaults did that, none
+of which anyone had chosen:
 
 1. step 2 registered every Keboola row as ``materialized``;
 2. step 3 opened with all the tables already in one package;
 3. that package needed no name to be created.
+
+**This file covers 2 and 3.** Item 1 — starting step 2 on ``remote`` (live)
+— is held back: a Keboola ``remote`` row attributed to a named connection,
+which is the only kind the wizard registers, never becomes queryable.
+``_create_remote_attach_table`` hard-codes the one ``kbc`` alias to the
+instance-wide ``KEBOOLA_STORAGE_TOKEN``, and the finish-time sync trigger
+selects ``list_local()``, which excludes ``remote``. So the picker's default
+is pinned here as unchanged, deliberately, until that is wired.
 
 These tests run the shipped wizard functions under node (see
 ``tests/helpers/data_sources_page_js.py``) and assert on what they return and
@@ -56,25 +64,30 @@ def _selected_modes(html: str) -> list[str]:
     return re.findall(r'<option value="([a-z]+)" selected>', html)
 
 
-class TestStepTwoRegistersLiveByDefault:
-    """A table the admin has not thought about must not be copied onto the
-    server. `remote` (live) queries Keboola in place and syncs nothing."""
+class TestStepTwoStillRegistersMaterialized:
+    """#2572 asked for `remote` (live) here so a first connection copies
+    nothing to the server by default. It is NOT in this change, and that is
+    load-bearing rather than an oversight: the wizard always registers with a
+    `connection_id`, and a Keboola `remote` row on a named connection has no
+    working query path — the `kbc` `_remote_attach` alias is hard-coded to
+    the instance-wide `KEBOOLA_STORAGE_TOKEN` (first-writer-wins, owned by
+    the global stack) and the wizard's unscoped finish sync selects
+    `list_local()`, which excludes `remote` rows from the extractor. Flipping
+    the default would register tables that never become queryable.
 
-    def test_the_wizard_picker_starts_every_row_on_live(self):
-        got = run_js(
-            f'OUT = _renderBucketPicker("c1", {BUCKETS}, "remote");',
-            slices=("PICKER",),
-        )
-        assert _selected_modes(got) == ["remote", "remote", "remote"]
+    These pin the current default so the flip cannot land as a one-line edit
+    without the backend work that makes it true.
+    """
 
-    def test_the_row_still_offers_materialized_and_local(self):
-        """Live is the default, not the only choice — the admin who wants a
-        copy makes it on the row, without leaving the wizard."""
-        got = run_js(
-            f'OUT = _renderBucketPicker("c1", {BUCKETS}, "remote");',
-            slices=("PICKER",),
-        )
-        first_row = _first_row(got)
+    def test_both_call_sites_start_a_row_on_materialized(self):
+        wizard = run_js(f'OUT = _renderBucketPicker("c1", {BUCKETS});', slices=("PICKER",))
+        assert _selected_modes(wizard) == ["materialized"] * 3
+
+    def test_the_row_offers_all_three_modes(self):
+        """Whatever the default, the admin picks per row without leaving the
+        wizard — including `live`, which is registerable, just not wired for
+        a named connection's query path."""
+        first_row = _first_row(run_js(f'OUT = _renderBucketPicker("c1", {BUCKETS});', slices=("PICKER",)))
         for mode in ("materialized", "local", "remote"):
             assert f'<option value="{mode}"' in first_row
 
@@ -82,27 +95,17 @@ class TestStepTwoRegistersLiveByDefault:
         """The paper theme hides the native select and drives the `.ds-dropdown`
         button instead — if the two disagreed, the visible control would say
         one mode while the submitted value was another."""
-        got = run_js(
-            f'OUT = _renderBucketPicker("c1", {BUCKETS}, "remote");',
-            slices=("PICKER",),
-        )
-        first_row = _first_row(got)
+        first_row = _first_row(run_js(f'OUT = _renderBucketPicker("c1", {BUCKETS});', slices=("PICKER",)))
         checked = re.findall(r'aria-checked="true" tabindex="0" data-value="([a-z]+)"', first_row)
-        assert checked == ["remote"]
-        assert 'class="ds-dropdown-btn-label" id="ds-tmode-c1-0-0-dd-btn-label">live<' in first_row
+        assert checked == ["materialized"]
+        assert 'class="ds-dropdown-btn-label" id="ds-tmode-c1-0-0-dd-btn-label">materialized<' in first_row
 
-    def test_the_browse_panel_on_an_existing_connection_is_unchanged(self):
-        """Out of scope on purpose: adding one table to a source that is
-        already syncing is a deliberate act, and the copy is what is being
-        asked for. The default is the renderer's, so it is worth pinning
-        that the wizard's `remote` did not leak into the other call site."""
-        got = run_js(f'OUT = _renderBucketPicker("c1", {BUCKETS});', slices=("PICKER",))
-        assert _selected_modes(got) == ["materialized"] * 3
-
-    def test_the_step_says_what_the_default_means(self):
-        note = run_js("OUT = _wizardModeNote();", slices=("PICKER",))
-        assert "live" in note
-        assert "nothing is copied to this server" in note
+    def test_the_default_is_one_named_constant_the_flip_can_change(self):
+        """When the remote path is wired, the flip is this constant (or the
+        wizard call site passing past it) — not three edits that can disagree
+        with the branded dropdown."""
+        got = run_js("OUT = _DEFAULT_TABLE_MODE;", slices=("PICKER",))
+        assert got == "materialized"
 
 
 class TestStepThreeStartsWithNothingBundled:

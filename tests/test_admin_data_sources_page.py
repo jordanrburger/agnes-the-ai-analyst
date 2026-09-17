@@ -300,10 +300,9 @@ class TestWizardRegisterPayloadContract:
         though the backend accepts them. The payload must read the row's
         select.
 
-        Which mode a row STARTS on moved to the renderer's `defaultMode`
-        argument in #2572 — the wizard opens on `remote`, the browse panel
-        keeps `materialized`. What each call site passes is asserted by
-        running the renderer, in `tests/test_add_data_wizard_defaults.py`.
+        Which mode a row STARTS on is the renderer's `defaultMode` argument
+        (default `_DEFAULT_TABLE_MODE`), asserted by running the renderer in
+        `tests/test_add_data_wizard_defaults.py`.
         """
         tpl = self._template_text()
         # The per-row control, rendered inside the bucket-browser row…

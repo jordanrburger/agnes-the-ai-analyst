@@ -37,8 +37,8 @@ def test_keboola_mode_select_offers_local_alongside_materialized_and_remote():
     it offered only materialized/remote.
 
     Which of the three a row STARTS on is the renderer's `defaultMode`
-    argument since #2572 (the wizard opens on `remote`) — asserted by running
-    the renderer in `tests/test_add_data_wizard_defaults.py`, not by the
+    argument (default `_DEFAULT_TABLE_MODE`) — asserted by running the
+    renderer in `tests/test_add_data_wizard_defaults.py`, not by the
     `selected` marker, which no longer sits in the source at all."""
     tpl = _template_text()
     picker_row = _picker_row(tpl)

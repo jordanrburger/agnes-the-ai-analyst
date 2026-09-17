@@ -3539,18 +3539,10 @@ async function toggleBrowse(id) {
   }
 }
 
-/* Said once above the list, not per row: the picker's own tooltip explains
-   what the three modes mean, but nothing explained what the DEFAULT now is
-   or why an admin might want to change it. */
-function _wizardModeNote() {
-  return `<div class="ds-scope-note">Tables register as <b>live</b> — every query goes
-    straight to Keboola Storage and nothing is copied to this server. Switch a row to
-    <b>materialized</b> or <b>local</b> if it should be synced here instead.</div>`;
-}
-
 /* One list for the native select and its branded twin — they must offer the
    same three modes in the same order, or the paper theme's overlay button
    would write a value the select never had. */
+const _DEFAULT_TABLE_MODE = "materialized";
 const _MODE_OPTIONS = [
   { value: "materialized", label: "materialized" },
   { value: "local", label: "local" },
@@ -3563,16 +3555,16 @@ const _MODE_OPTIONS = [
    single-bucket project, where a closed accordion is a click that asks
    nothing.
 
-   `defaultMode` is the per-row query_mode a row starts on. The two call
-   sites differ on purpose (#2572): the WIZARD's step 2 starts on `remote`
-   (live) — it is the bulk first-connection screen, where "Select all →
-   Continue" used to mean the server extracted every table in the project
-   before the admin had decided anything, which is what Kofola hit. The
-   browse panel on an existing connection's card keeps `materialized`: it is
-   a deliberate one-or-two-table addition to a source that is already
-   syncing, so the copy is the thing being asked for. Either way the select
-   is right there on every row. */
-function _renderBucketPicker(connId, buckets, defaultMode = "materialized") {
+   `defaultMode` is the per-row query_mode a row starts on, and both call
+   sites take the same one today. Issue #2572 asked for the wizard's step 2
+   to start on `remote` (live) so a first connection copies nothing to the
+   server until asked; that is held back until Keboola `remote` works for a
+   row attributed to a NAMED connection, which is what the wizard registers.
+   It does not: `_create_remote_attach_table` hard-codes the single `kbc`
+   alias to the instance-wide `KEBOOLA_STORAGE_TOKEN` and the finish-time
+   sync selects `list_local()`, so such a row gets no view and no credential.
+   The argument is here so that fix has one line to change. */
+function _renderBucketPicker(connId, buckets, defaultMode = _DEFAULT_TABLE_MODE) {
   if (!buckets.length) {
     return `<div class="ds-empty">No buckets/tables visible to this token.</div>`;
   }
@@ -5294,11 +5286,7 @@ async function _loadWizardTables(connId) {
       body.innerHTML = `<div class="ds-browse-error">Failed to list tables: ${_esc(data.detail || String(r.status))}</div>`;
       return;
     }
-    // `remote` (live) is the wizard's default (#2572) — see the note on
-    // _renderBucketPicker. Nothing is copied to the server until the admin
-    // says so on the row that should be.
-    body.innerHTML = _scopeNote(data) + _wizardModeNote() +
-      _renderBucketPicker(connId, data.buckets || [], "remote");
+    body.innerHTML = _scopeNote(data) + _renderBucketPicker(connId, data.buckets || []);
     // Once per fresh render only — see the matching comment on the other
     // _renderBucketPicker call site above.
     if (window.dsDropdownInit) body.querySelectorAll(".ds-dropdown").forEach(window.dsDropdownInit);
@@ -6497,9 +6485,7 @@ document.getElementById("ds-wizard-finish-early-btn").addEventListener("click", 
   const result = await _registerStepTwo();
   if (result && result.ok.length) {
     _triggerWizardSync();
-    // Mode-neutral: the wizard now defaults to `live` (#2572), where the
-    // sync builds the remote views rather than pulling any data.
-    showToast("Sync started — preparing the newly registered tables.", true);
+    showToast("Sync started — pulling the newly registered tables.", true);
     finishWizard();
   }
 });
