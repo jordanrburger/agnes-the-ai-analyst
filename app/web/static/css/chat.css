@@ -1390,6 +1390,18 @@ pre.code-block-wrap code .hljs-deletion {
 .cloud-chat-table thead th {
   cursor: pointer;
   user-select: none;
+  /* `.ds-table` sticks its header at `top: var(--app-header-height)` so a
+     long page table scrolls under the app header. That rule needs a scroll
+     container the header can stick INSIDE; `.cloud-chat-table-wrap` is not
+     one — it scrolls horizontally only and has no height — so the nearest
+     scrolling ancestor is the conversation itself.
+
+     The result was a header that detached from its own table as the reader
+     scrolled the chat and parked over whichever row happened to be at the
+     app-header line, hiding it. A transcript is read top to bottom and every
+     table in it is short; there is nothing for a sticky header to solve here
+     and a row it covers is a row the reader silently loses. */
+  position: static;
 }
 .cloud-chat-table thead th:hover {
   background: var(--ds-border-light);
