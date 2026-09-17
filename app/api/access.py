@@ -2424,14 +2424,30 @@ async def my_effective_access(
     #
     # `is_admin: False` is that truthful answer and not a convenience:
     # `AgentPrincipal`'s own docstring states it never takes the Admin
-    # god-mode short-circuit, and the same holds for the other two. The
-    # grant breakdown is deliberately empty rather than the owner's — a
-    # restricted principal's authority is an intersection rebuilt per
-    # request, so replaying the owner's grant graph here would overstate it.
+    # god-mode short-circuit, and the same holds for the other two.
+    #
+    # `items` and `tables` diverge here, and the difference is which
+    # authority each one describes. `items` is the legacy per-group
+    # `resource_grants` breakdown — the OWNER's grant graph, which a
+    # restricted principal does not hold: its authority is an intersection
+    # rebuilt live per request, so replaying the owner's rows would
+    # overstate it. `tables` is resolved by `_table_access_diagnoses`
+    # through `get_accessible_tables`, which already branches on
+    # `PRINCIPAL_TYPES` and answers from the principal's OWN intersection
+    # (plus the internal-table carve-out for the kinds that opt in) — so
+    # running it is what makes this reply match the scoped catalog.
+    # Emptying it instead understated the principal's access, and
+    # `effective_access` reads a missing entry as `granted: false`, which
+    # turns an understatement into a wrong answer: exactly the collapse
+    # this PR exists to remove (Devin review on #2102).
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        return EffectiveAccessResponse(is_admin=False, tables=[], items=[])
+        return EffectiveAccessResponse(
+            is_admin=False,
+            tables=_table_access_diagnoses(user, conn),
+            items=[],
+        )
 
     user_id = user["id"]
     # Positive-only here, deliberately: a self-audit answers "what do I

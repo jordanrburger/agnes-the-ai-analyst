@@ -82,3 +82,67 @@ def test_restricted_principal_reads_a_definite_not_admin(client, shared_app, pri
     # here would overstate what this credential actually reaches.
     assert body["items"] == []
     assert body["tables"] == []
+
+
+# ---------------------------------------------------------------------------
+# `items` and `tables` describe DIFFERENT authorities, so they must not be
+# emptied together. `items` is the legacy per-group `resource_grants`
+# breakdown — the OWNER's grant graph, which a restricted principal does not
+# hold. `tables` resolves through `get_accessible_tables`, which already
+# branches on PRINCIPAL_TYPES and answers from the principal's OWN live
+# intersection. Emptying that understated the principal's access, and
+# `effective_access` reads a missing entry as `granted: false` — an
+# understatement turned into a wrong answer (Devin review on #2102).
+# ---------------------------------------------------------------------------
+
+
+def _register_table(client, admin_token, name):
+    r = client.post(
+        "/api/admin/register-table",
+        json={"name": name, "source_type": "keboola", "query_mode": "local", "server_only": True},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _agent_with_tables(*table_ids):
+    return AgentPrincipal(
+        session_id="s1",
+        agent_id="a1",
+        owner_user_id="u1",
+        owner_email="u1@example.com",
+        intersection={"table": frozenset(table_ids)},
+    )
+
+
+def test_a_scoped_principal_sees_the_tables_its_intersection_carries(seeded_app):
+    client = seeded_app["client"]
+    app = client.app
+    table_id = _register_table(client, seeded_app["admin_token"], "scoped_orders")
+
+    app.dependency_overrides[get_current_user] = lambda: _agent_with_tables(table_id)
+    body = client.get("/api/me/effective-access").json()
+
+    assert body["is_admin"] is False
+    # The legacy grant breakdown stays empty — it would be the owner's rows.
+    assert body["items"] == []
+    assert table_id in [t["table_id"] for t in body["tables"]], (
+        "a table in the principal's own intersection must be reported as "
+        "reachable, or `effective_access` calls it granted: false"
+    )
+
+
+def test_an_empty_intersection_does_not_report_a_table_it_cannot_reach(seeded_app):
+    """The other half: `tables` must come from the intersection, not from the
+    registry. Without this the test above would also pass on a branch that
+    simply listed every registered table."""
+    client = seeded_app["client"]
+    app = client.app
+    table_id = _register_table(client, seeded_app["admin_token"], "unreachable_orders")
+
+    app.dependency_overrides[get_current_user] = lambda: _agent_with_tables()
+    body = client.get("/api/me/effective-access").json()
+
+    assert body["is_admin"] is False
+    assert table_id not in [t["table_id"] for t in body["tables"]]

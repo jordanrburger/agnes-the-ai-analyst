@@ -21,13 +21,16 @@
 - **`GET /api/me/effective-access` 500'd for every agent, chat-session and
   data-app-viewer principal.** `get_current_user` hands the route one of three
   frozen dataclasses on those surfaces and they have no `__getitem__`, so the
-  route's `user["id"]` raised `TypeError`. It now answers `is_admin: false`
-  with an empty grant breakdown — a definite no, which is the truthful answer
-  (none of the three takes the Admin god-mode short-circuit), and empty rather
-  than the owner's because a restricted principal's authority is an
-  intersection rebuilt per request. The route is what `server_info` above
-  reads, and `server_info` turns a non-200 into an ABSENT `is_admin`, so the
-  crash reached a caller asking about its own authority as "could not tell".
+  route's `user["id"]` raised `TypeError`. It now answers `is_admin: false` —
+  a definite no, and the truthful answer, since none of the three takes the
+  Admin god-mode short-circuit — with the table diagnosis resolved from the
+  principal's OWN live intersection and only the legacy per-group grant
+  breakdown left empty (that one is the owner's graph, which a restricted
+  principal does not hold). Reporting no tables would have understated the
+  access, and `effective_access` reads a missing entry as `granted: false`.
+  The route is what `server_info` above reads, and `server_info` turns a
+  non-200 into an ABSENT `is_admin`, so the crash reached a caller asking
+  about its own authority as "could not tell".
 - **The prompt no longer promises an approval card on a deployment that has
   switched them off.** `chat.approvals_enabled=false` makes the gate deny a
   mutating admin call outright rather than raise a card, and the rendered
