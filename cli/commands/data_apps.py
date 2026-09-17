@@ -230,10 +230,21 @@ def _detail(resp) -> str:
         )
     detail = body.get("detail", "") if isinstance(body, dict) else str(body)
     if isinstance(detail, dict):
+        code = detail.get("error", "")
+        # `recipient_missing_package_grant` (issue #2554 phase 4) has no
+        # static `_ERROR_MESSAGES` entry — unlike `broad_share_needs_
+        # confirmation` (which keeps its CLI-tailored static message below,
+        # naming the `--confirm-broad-share` flag by its CLI spelling), this
+        # one's value is naming WHICH package/group pair is missing a grant,
+        # which only the server's `missing_package_grants` dict knows. Fall
+        # back to the server's own `hint` sentence rather than printing the
+        # bare code (Devin Review on #2599).
+        if code == "recipient_missing_package_grant" and detail.get("hint"):
+            return detail["hint"]
         # Deploy-time exposure scan (#1946): a structured `{"error": ...}`
         # detail rather than a bare string — look up the code, findings (if
         # any) are printed separately by the caller.
-        detail = detail.get("error", "")
+        detail = code
     if isinstance(detail, str) and detail.startswith(_RUNNER_ERROR_PREFIX):
         code = detail[len(_RUNNER_ERROR_PREFIX) :]
         hint = _RUNNER_HINTS.get(code)

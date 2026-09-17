@@ -1010,6 +1010,39 @@ def test_share_broad_share_needs_confirmation_reports_friendly_message():
     assert "--confirm-broad-share" in output
 
 
+def test_share_recipient_missing_package_grant_reports_the_server_hint():
+    """Issue #2554 phase 4 guardrail: unlike broad_share_needs_confirmation,
+    this error code has no static CLI message — the WHICH package/group pair
+    is missing a grant is only known server-side, so the CLI must surface the
+    server's own hint rather than the bare error code (Devin Review on #2599)."""
+    groups = _mock_response(200, _SHARE_GROUPS)
+    put_resp = _mock_response(
+        409,
+        {
+            "detail": {
+                "error": "recipient_missing_package_grant",
+                "missing_package_grants": {"pkg_sales": ["analysts"]},
+                "hint": (
+                    "This app is already shared broadly, and this update would newly declare data "
+                    "package(s) that one or more of the existing audience's groups do not hold a grant "
+                    "on: pkg_sales (missing for analysts). Resend with confirm_broad_share=true to "
+                    "proceed anyway, or grant those groups access to the missing package(s) first."
+                ),
+            }
+        },
+    )
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=groups),
+        patch("cli.commands.data_apps.api_put", return_value=put_resp),
+    ):
+        result = runner.invoke(app, ["app", "share", "kbc-x", "--group", "analysts"])
+    assert result.exit_code != 0
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "pkg_sales" in output
+    assert "analysts" in output
+    assert "recipient_missing_package_grant" not in output
+
+
 # ---------------------------------------------------------------------------
 # set-data-packages (issue #2554)
 # ---------------------------------------------------------------------------
