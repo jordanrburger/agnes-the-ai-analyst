@@ -41,6 +41,13 @@ logger = logging.getLogger(__name__)
 #: load for no reduction in the time a reporter actually waits.
 DEFAULT_RETRY_INTERVAL_SECONDS = 900
 
+#: Shortest secret this module will accept; anything shorter is treated as
+#: unset. Matches the floor ``APPS_RUNNER_TOKEN`` applies to the other
+#: machine-to-machine shared secret in this codebase. 32 characters is
+#: roughly what ``secrets.token_urlsafe(24)`` produces, so it refuses
+#: hand-typed values without refusing anything a generator emits.
+MIN_SECRET_LENGTH = 32
+
 _ENV_INTAKE_URL = "AGNES_SUPPORT_INTAKE_URL"
 _ENV_INTAKE_SECRET = "AGNES_SUPPORT_INTAKE_SECRET"
 _ENV_PUSH_SECRET = "AGNES_SUPPORT_PUSH_SECRET"
@@ -89,8 +96,31 @@ def _secret(env_name: str) -> str:
     the variable empty has configured nothing rather than configured the
     empty string — a receiver that accepted ``""`` would authenticate any
     caller sending an empty bearer token.
+
+    **A value shorter than :data:`MIN_SECRET_LENGTH` is treated as absent
+    too**, the same rule ``APPS_RUNNER_TOKEN`` already applies to the other
+    machine-to-machine shared secret here (``app/api/data_apps.py::
+    record_runner_event``). The inbound receiver can rewrite the status and
+    the entire comment thread of every report on the instance, it is not
+    rate-limited, and the secret is the only thing in front of that — so a
+    secret short enough for an operator to have typed by hand is a
+    brute-forceable path into every reporter's conversation. Refusing fails
+    CLOSED: the feature reads as unconfigured, the endpoint answers 503, and
+    a warning names the variable. Loud, and impossible to mistake for
+    working.
     """
-    return (os.environ.get(env_name) or "").strip()
+    value = (os.environ.get(env_name) or "").strip()
+    if value and len(value) < MIN_SECRET_LENGTH:
+        _warn_once(
+            f"short_secret:{env_name}",
+            "%s is set but is shorter than %d characters — treating it as UNSET, so the "
+            "feature stays off. Generate one with: "
+            "python -c 'import secrets; print(secrets.token_urlsafe(32))'",
+            env_name,
+            MIN_SECRET_LENGTH,
+        )
+        return ""
+    return value
 
 
 def intake_url() -> str:

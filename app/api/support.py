@@ -51,6 +51,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 
 from app import support_config
 from src.models.issue_reports import COMMENT_AUTHOR_KINDS, ISSUE_STATUSES
@@ -212,9 +213,26 @@ async def receive_support_changes(request: Request) -> JSONResponse:
     from src.repositories import issue_reports_repo
 
     repo = issue_reports_repo()
-    applied = stale = unknown = comments_added = 0
+    applied = stale = unknown = conflicts = comments_added = 0
     for change in changes:
-        result = repo.apply_external_change(**change)
+        try:
+            result = repo.apply_external_change(**change)
+        except IntegrityError:
+            # The partial unique index on (issue_id, external_comment_id)
+            # fired, which means a CONCURRENT push inserted one of these
+            # comments between this call's deduplication read and its
+            # insert. That change's transaction is already rolled back.
+            #
+            # Caught per change rather than left to propagate, for three
+            # reasons: an unhandled error would answer a bare 500 that is
+            # indistinguishable from a crash, it would abandon every later
+            # change in the batch, and it would skip the audit row below.
+            # The batch continues and the response is non-2xx, so the
+            # sender re-pushes; by then the losing comment is present and
+            # the deduplication read sees it.
+            logger.warning("support change for %s lost a concurrent insert; will be re-pushed", change["issue_id"])
+            conflicts += 1
+            continue
         if result["applied"]:
             applied += 1
             comments_added += result["comments_added"]
@@ -234,14 +252,28 @@ async def receive_support_changes(request: Request) -> JSONResponse:
         user_id=None,
         action="issue.external_changes_applied",
         resource="support/changes",
-        params={"applied": applied, "stale": stale, "unknown": unknown, "comments_added": comments_added},
-    )
-    return JSONResponse(
-        {
-            "ok": True,
+        params={
             "applied": applied,
             "stale": stale,
             "unknown": unknown,
+            "conflicts": conflicts,
             "comments_added": comments_added,
-        }
+        },
     )
+    body: dict[str, Any] = {
+        "ok": not conflicts,
+        "applied": applied,
+        "stale": stale,
+        "unknown": unknown,
+        "conflicts": conflicts,
+        "comments_added": comments_added,
+    }
+    if conflicts:
+        # Non-2xx on purpose, and the counts still ride along so an operator
+        # reading the sender's log can see what DID land. A 200 here would
+        # tell the sender everything arrived and it would never re-push the
+        # changes this batch lost — the one failure mode this endpoint is
+        # built to avoid.
+        body["error"] = "apply_conflict"
+        return JSONResponse(body, status_code=409)
+    return JSONResponse(body)

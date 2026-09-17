@@ -812,6 +812,15 @@ issues:
 # They are different credentials in opposite directions — never reuse one for
 # both. Writing ${AGNES_SUPPORT_PUSH_SECRET} as a value below also works, but
 # only because config/loader.py resolves it from the environment first.
+#
+# BOTH MUST BE AT LEAST 32 CHARACTERS. A shorter one is treated as unset —
+# the feature stays off and the endpoint answers 503 — with a warning naming
+# the variable. The inbound receiver can rewrite the status and the whole
+# comment thread of every report on the instance and is not rate-limited, so
+# a hand-typed secret is a brute-forceable path into every reporter's
+# conversation. Generate them with:
+#
+#   python -c 'import secrets; print(secrets.token_urlsafe(32))'
 # support:
 #   intake_url: ""                 # HTTPS endpoint reports are mirrored to.
 #                                  # Empty = outbound off (inbound still works).

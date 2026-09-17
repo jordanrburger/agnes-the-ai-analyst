@@ -11,12 +11,9 @@
   by the push secret alone — never a session or PAT — and 503 when no secret is
   configured. A snapshot older than the one already applied is ignored, comments
   are deduplicated on the tracker's own comment id, and `author_kind` is taken
-  verbatim rather than re-derived.
-
-### Changed
-- **`external_category` replaces `kind` as what a reporter sees on their report**
-  once a tracker has classified it. Null renders as nothing rather than as a
-  default, because "nobody has triaged this yet" is not a category.
+  verbatim rather than re-derived. Both secrets must be at least 32 characters;
+  a shorter one is treated as unset, so a hand-typed secret leaves the feature
+  off rather than guarding it weakly.
 
 ### Removed
 - **BREAKING** Resolving a report that a support tracker owns now answers

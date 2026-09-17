@@ -2470,6 +2470,10 @@ class TestViewAsSmoke:
 
 _ISSUE_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
+#: Must clear `app.support_config.MIN_SECRET_LENGTH` (32) or the receiver
+#: treats it as unset and answers 503 where this test expects 200/401.
+_SMOKE_PUSH_SECRET = "smoke-push-secret-" + "x" * 20
+
 
 def _assert_issue_501(r):
     assert r.status_code == 501, r.text
@@ -2604,10 +2608,10 @@ class TestIssueReportsSmoke:
         monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
         assert push("anything").status_code == 503
 
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "smoke-push-secret")
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", _SMOKE_PUSH_SECRET)
         assert push("wrong").status_code == 401
 
-        answered = push("smoke-push-secret")
+        answered = push(_SMOKE_PUSH_SECRET)
         if s["backend"] != "pg":
             _assert_issue_501(answered)
             return

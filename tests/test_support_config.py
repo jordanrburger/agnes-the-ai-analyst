@@ -19,11 +19,17 @@ The guards under test, each of which protects against something real:
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 import pytest
 
 from app import support_config
+
+#: Long enough to clear `support_config.MIN_SECRET_LENGTH`. Every test that
+#: wants a VALID secret must use one, or the length floor refuses it and the
+#: test fails for a reason it is not about.
+LONG_SECRET = "s3cret-" + "x" * 32
 
 
 @pytest.fixture(autouse=True)
@@ -60,8 +66,8 @@ def config(monkeypatch):
 
 class TestSecretsAreEnvironmentOnly:
     def test_push_secret_comes_from_the_environment(self, monkeypatch, config):
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "s3cret")
-        assert support_config.push_secret() == "s3cret"
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", LONG_SECRET)
+        assert support_config.push_secret() == LONG_SECRET
 
     def test_a_push_secret_in_instance_yaml_is_ignored(self, config):
         """Not a fallback. The overlay is admin-writable at runtime."""
@@ -80,8 +86,55 @@ class TestSecretsAreEnvironmentOnly:
 
     def test_surrounding_whitespace_is_stripped(self, monkeypatch, config):
         """A trailing newline is what `export X=$(cat file)` leaves behind."""
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "  s3cret\n")
-        assert support_config.push_secret() == "s3cret"
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", f"  {LONG_SECRET}\n")
+        assert support_config.push_secret() == LONG_SECRET
+
+
+class TestTheLengthFloor:
+    """A secret short enough to have been typed is treated as unset.
+
+    The receiver can rewrite the status and whole comment thread of every
+    report on the instance and is not rate-limited, so the secret is the
+    only thing in front of that authority. Same floor ``APPS_RUNNER_TOKEN``
+    applies to the other machine-to-machine secret in this codebase.
+    """
+
+    @pytest.mark.parametrize("value", ["test", "hunter2", "push-secret-for-tests", "a" * 31])
+    def test_a_short_secret_is_refused_and_fails_closed(self, monkeypatch, config, value, caplog):
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", value)
+
+        assert support_config.push_secret() == ""
+        assert support_config.configured() is False, "a short secret must leave the feature OFF (503), never half-on"
+
+    def test_the_warning_names_the_variable_and_how_to_fix_it(self, monkeypatch, config, caplog):
+        """Failing closed silently is its own bug: the operator set the thing
+        and would see a 503 with no explanation."""
+        support_config._warned.clear()
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "too-short")
+
+        with caplog.at_level(logging.WARNING):
+            support_config.push_secret()
+
+        assert "AGNES_SUPPORT_PUSH_SECRET" in caplog.text
+        assert "token_urlsafe" in caplog.text
+
+    def test_exactly_the_floor_is_accepted(self, monkeypatch, config):
+        """Boundary, in the direction that matters: a generated secret must
+        not be refused."""
+        at_floor = "a" * support_config.MIN_SECRET_LENGTH
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", at_floor)
+        assert support_config.push_secret() == at_floor
+
+    def test_a_real_generated_secret_passes(self, monkeypatch, config):
+        import secrets as _secrets
+
+        generated = _secrets.token_urlsafe(32)
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", generated)
+        assert support_config.push_secret() == generated
+
+    def test_the_floor_applies_to_the_outbound_secret_too(self, monkeypatch, config):
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "short")
+        assert support_config.intake_secret() == ""
 
 
 class TestConfigured:
@@ -95,7 +148,7 @@ class TestConfigured:
         both would turn the receiver off on an instance that is configured
         purely to mirror inbound.
         """
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "s3cret")
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", LONG_SECRET)
         assert support_config.configured() is True
 
     def test_an_intake_url_alone_does_not_configure_the_receiver(self, monkeypatch, config):

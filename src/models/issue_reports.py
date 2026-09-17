@@ -64,7 +64,7 @@ class IssueReport(Base):
     resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     webhook_delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    # -- external tracker mirror (migration 0122) ----------------------
+    # -- external tracker mirror (migration 0124) ----------------------
     #
     # Vendor-neutral by requirement (``CONTRIBUTING.md`` -> "Vendor-agnostic
     # public repo"): a configured external endpoint, never a named product.
@@ -117,7 +117,7 @@ class IssueComment(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
 
-    # -- external tracker mirror (migration 0122) ----------------------
+    # -- external tracker mirror (migration 0124) ----------------------
     #: Both the echo guard and the deduplication key. A comment Agnes sent
     #: carries the id the tracker gave it, so the next inbound snapshot
     #: skips it; a comment that arrived carries the id it came with, so a
@@ -136,11 +136,19 @@ class IssueComment(Base):
         Index("idx_issue_comments_owner", "issue_owner_id"),
         # Partial + unique: the deduplication read and the insert that
         # follows it are two steps, and two inbound pushes for one report
-        # can run concurrently. This is what makes the deduplication total
-        # rather than merely likely — the loser aborts, the endpoint answers
-        # non-2xx, and the sender re-pushes into a state the read can see.
-        # Partial because a locally authored comment has no external id and
-        # several such NULLs on one issue are the ordinary case.
+        # can run concurrently. The index is what stops that window
+        # producing a duplicate — the loser aborts, the endpoint catches it
+        # and answers 409, and the sender re-pushes into a state the read
+        # can see. Partial because a locally authored comment has no
+        # external id and several such NULLs on one issue are the ordinary
+        # case.
+        #
+        # Tested in two halves, because the race itself cannot be staged
+        # deterministically: the constraint's own behaviour against a live
+        # database in `tests/db_pg/test_issue_reports_external_pg.py`, and
+        # the endpoint's response to it in
+        # `TestConcurrentInsertConflict`. Neither test runs two overlapping
+        # transactions, and no test here should claim to.
         Index(
             "uq_issue_comments_external_id",
             "issue_id",

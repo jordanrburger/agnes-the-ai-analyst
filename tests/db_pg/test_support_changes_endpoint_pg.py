@@ -27,7 +27,10 @@ from __future__ import annotations
 
 import pytest
 
-SECRET = "push-secret-for-tests"
+#: Must clear `support_config.MIN_SECRET_LENGTH` (32). A shorter one is
+#: treated as unset, so every test here would see 503 instead of what it
+#: is actually asserting.
+SECRET = "push-secret-for-tests-" + "x" * 16
 T0 = "2026-09-10T12:00:00+00:00"
 T1 = "2026-09-10T12:05:00+00:00"
 
@@ -78,7 +81,14 @@ class TestAuth:
         row = _file_report(c, seeded_app_both["analyst_token"])
         assert _push(c, [_change(row["id"])]).status_code == 200
 
-    @pytest.mark.parametrize("token", ["wrong-secret", "", "push-secret-for-test", "push-secret-for-testss"])
+    # Each wrong token is ALSO long enough to clear the floor (bar the
+    # empty one), so the 401 proves the comparison rejected it rather
+    # than the length check discarding it first. The two near-misses
+    # differ from SECRET by one character at each end.
+    @pytest.mark.parametrize(
+        "token",
+        ["wrong-secret-" + "x" * 24, "", SECRET[:-1], SECRET + "s"],
+    )
     def test_a_wrong_secret_is_401(self, state_backend, seeded_app_both, token):
         _pg_only(state_backend)
         r = _push(seeded_app_both["client"], [], token=token)
@@ -294,6 +304,85 @@ class TestApplying:
         _pg_only(state_backend)
         r = _push(seeded_app_both["client"], [])
         assert r.status_code == 200 and r.json()["applied"] == 0
+
+
+class TestConcurrentInsertConflict:
+    """What happens when the partial unique index actually fires.
+
+    The index makes deduplication total under concurrent pushes, but the
+    tests around it are all SEQUENTIAL — they prove idempotency across
+    separate pushes, not the race. Two overlapping transactions against one
+    issue are not something a test can stage deterministically, so what is
+    pinned here instead is the half that IS deterministic and was the real
+    risk: that the endpoint answers a designed response when the constraint
+    fires rather than an unhandled 500, keeps going through the rest of the
+    batch, and still writes its audit row.
+
+    The constraint's own behaviour is pinned separately, against a live
+    database, in ``test_issue_reports_external_pg.py``.
+    """
+
+    def _raise_on(self, issue_id: str, real):
+        """Patch the CLASS, so the handler's own freshly-built repo is caught.
+
+        Both parameters matter and both were wrong at first: the patched
+        attribute is an unbound function, so it receives ``repo_self``
+        first, and the endpoint calls ``apply_external_change(**change)``,
+        so ``issue_id`` arrives as a KEYWORD. Getting either wrong makes the
+        fake silently never fire and the test pass against a 200 — which is
+        exactly the shape of test this class exists to avoid.
+        """
+        from sqlalchemy.exc import IntegrityError
+
+        def fake(repo_self, *args, **kw):
+            target = kw.get("issue_id", args[0] if args else None)
+            if target == issue_id:
+                raise IntegrityError("INSERT ...", {}, Exception("duplicate key"))
+            return real(repo_self, *args, **kw)
+
+        return fake
+
+    def test_a_conflict_is_a_409_not_a_500(self, state_backend, seeded_app_both, monkeypatch):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+
+        from src.repositories import issue_reports_repo
+
+        repo = issue_reports_repo()
+        monkeypatch.setattr(
+            type(repo), "apply_external_change", self._raise_on(row["id"], type(repo).apply_external_change)
+        )
+
+        r = _push(c, [_change(row["id"])])
+        assert r.status_code == 409, "an unhandled IntegrityError would be a bare 500"
+        assert r.json()["error"] == "apply_conflict"
+        assert r.json()["ok"] is False, "a 2xx would tell the sender to stop re-pushing"
+
+    def test_a_conflict_does_not_abandon_the_rest_of_the_batch(self, state_backend, seeded_app_both, monkeypatch):
+        """The loop continues, so one lost race does not cost the others.
+
+        They would eventually be re-pushed by the sweep either way, but
+        "eventually" is an hour and the changes are a customer's support
+        thread.
+        """
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        doomed, survivor = _file_report(c, tok), _file_report(c, tok)
+
+        from src.repositories import issue_reports_repo
+
+        repo = issue_reports_repo()
+        monkeypatch.setattr(
+            type(repo), "apply_external_change", self._raise_on(doomed["id"], type(repo).apply_external_change)
+        )
+
+        r = _push(c, [_change(doomed["id"]), _change(survivor["id"])])
+
+        assert r.status_code == 409
+        assert r.json()["conflicts"] == 1 and r.json()["applied"] == 1
+        after = c.get(f"/api/issues/{survivor['id']}", headers=_auth(tok)).json()
+        assert after["status"] == "resolved", "the change after the conflict never ran"
 
 
 class TestIsolation:
