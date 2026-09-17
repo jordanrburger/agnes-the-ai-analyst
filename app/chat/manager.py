@@ -20,6 +20,7 @@ from uuid import uuid4
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
 from app.chat import agent_profile, inbound, routing, runner
+from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
@@ -38,6 +39,7 @@ from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
+from src.agent_runs import summarize_answer
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
 from src.repositories import (
@@ -558,6 +560,14 @@ class LiveSession:
     #: The ``kind`` of this turn's error frame, if one arrived — the turn
     #: span's status. A label, never the message.
     turn_error_kind: str | None = None
+    #: The open ``agent_runs`` row this turn is being recorded as (#2594),
+    #: or ``None`` when the turn opens none — a session with no agent, the
+    #: ``api`` surface (whose runs ``app/api/agent_runtime.py`` already
+    #: records), or a DuckDB-backed instance where the table does not
+    #: exist. Taken off the session by ``_close_turn``, which is what makes
+    #: the close idempotent across the ``assistant_message`` + ``done``
+    #: pair that both end one turn.
+    turn_run: ChatRun | None = None
     #: The last ``(state, outcome)`` pair published on the owner's session
     #: status channel (see ``app/chat/session_status.py``), or ``None``
     #: before the first publish. Change detection lives here rather than in
@@ -1115,18 +1125,58 @@ class ChatManager:
     # here would cost the session its answer — a measurement is never worth
     # that.
 
-    def _open_turn(self, live: LiveSession, *, message_id: str | None) -> None:
-        """Open the turn span and publish the turn record. Never raises."""
+    @staticmethod
+    def _turn_actor_email(live: LiveSession, sender_email: str | None) -> str | None:
+        """Who actually typed this turn, or ``None`` when that is unknowable.
+
+        ``live.user_email`` is the session's OWNER, and it is the sender only
+        when the session has no other participants. In a co-session it is a
+        different person, and the ``agent_runs`` row must not mistake one for
+        the other: both of the run's owner-conditioned rules
+        (``app/chat/agent_run_chat.py``) key on whether the person driving
+        the turn is the AGENT's owner, so handing a participant's turn the
+        session owner's identity would publish their message to every
+        grantee of that agent and let it acknowledge a failure the owner
+        never watched.
+
+        An unattributed delivery on a co-session therefore answers ``None``
+        — the careful side, treated exactly like a Slack-only address with
+        no ``users`` row — rather than guessing the owner. On an ordinary
+        single-participant session the owner IS the only possible sender, so
+        naming them there is exact, not a guess.
+        """
+        if sender_email:
+            return sender_email
+        return None if live.participant_emails else live.user_email
+
+    def _open_turn(
+        self,
+        live: LiveSession,
+        *,
+        message_id: str | None,
+        prompt: str = "",
+        sender_email: str | None = None,
+    ) -> None:
+        """Open the turn span, publish the turn record, and open this turn's
+        ``agent_runs`` row. Never raises.
+
+        The two identity lookups are resolved BEFORE the tracing block
+        rather than inside it, because the run record needs the same pair —
+        and because a tracer that raises must not be able to take the run
+        record down with it. A chat turn that leaves no run is the defect
+        this method exists to have fixed (#2594); it would be a poor fix
+        that an OTLP hiccup could undo.
+        """
+        user_id = None
+        with contextlib.suppress(Exception):
+            # Best-effort, like every other identity read on this path:
+            # a turn from an address with no `users` row is still worth
+            # tracing, just unattributed.
+            user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
+        agent_id = None
+        with contextlib.suppress(Exception):
+            agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
         try:
-            user_id = None
-            with contextlib.suppress(Exception):
-                # Best-effort, like every other identity read on this path:
-                # a turn from an address with no `users` row is still worth
-                # tracing, just unattributed.
-                user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
-            agent_id = None
-            with contextlib.suppress(Exception):
-                agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
             surface = str(getattr(live.surface, "value", live.surface) or "")
             workload = workload_for_surface(surface)
             live.turn_span = _otel.start_turn_span(
@@ -1154,6 +1204,60 @@ class ChatManager:
             )
         except Exception:
             logger.debug("turn open failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        # Who the RUN is attributed to is a different question from the one
+        # the span answers. The span and ``usage_turns`` attribute a turn's
+        # COST to the session owner (who pays for it, and an assistant
+        # message has no sender of its own to bill); ``agent_runs`` records
+        # who CAUSED the run — the distinction
+        # ``migrations/versions/0121_agent_runs.py`` draws between
+        # ``owner_user_id`` and ``triggered_by_user_id``. Here it decides
+        # more than attribution, so it is resolved separately rather than
+        # reusing the span's id (see ``_turn_actor_email``).
+        actor_email = self._turn_actor_email(live, sender_email)
+        actor_user_id: str | None = None
+        if actor_email and actor_email == live.user_email:
+            actor_user_id = user_id  # already resolved above; no second lookup
+        elif actor_email:
+            with contextlib.suppress(Exception):
+                actor_user_id = (users_repo().get_by_email(actor_email) or {}).get("id")
+        self._open_agent_run(live, agent_id=agent_id, user_id=actor_user_id, prompt=prompt)
+
+    def _open_agent_run(
+        self,
+        live: LiveSession,
+        *,
+        agent_id: str | None,
+        user_id: str | None,
+        prompt: str,
+    ) -> None:
+        """Record that this chat turn is a run of ``agent_id`` (#2594).
+
+        A no-op for a session with no agent and for the ``api`` surface,
+        which is the ``POST /responses`` / delegation path — that one opens
+        its own row at dispatch (``app/api/agent_runtime.py``), and a second
+        one here would file every API run twice.
+
+        ``user_id`` is the SESSION OWNER's, resolved once by ``_open_turn``
+        for the turn span — so in a co-session a participant's turn is
+        attributed to the owner rather than to whoever typed it. Same
+        attribution the span and the ``usage_turns`` row already use, and
+        the same reason: an assistant turn has no sender of its own, and
+        one definition across the three is worth more than a better one in
+        only this place.
+
+        Never raises and never blocks the turn: ``open_chat_run`` swallows
+        its own failures and answers ``None``, which simply means this turn
+        leaves no run — the same (degraded, not wrong) behaviour every chat
+        turn had before this existed.
+        """
+        if not agent_id or str(getattr(live.surface, "value", live.surface) or "") == Surface.API.value:
+            return
+        live.turn_run = open_chat_run(
+            agent_id=str(agent_id),
+            session_id=live.chat_id,
+            prompt=prompt,
+            triggered_by_user_id=user_id,
+        )
 
     @staticmethod
     def _tool_key(frame: dict, live: LiveSession) -> str:
@@ -1185,22 +1289,32 @@ class ChatManager:
         except Exception:
             logger.debug("tool span close failed for %s (non-fatal)", live.chat_id, exc_info=True)
 
-    def _close_turn(self, live: LiveSession, frame: dict) -> None:
-        """End the turn span with what the turn cost. Idempotent (the span is
+    def _close_turn(self, live: LiveSession, frame: dict, *, reason: str | None = None) -> None:
+        """End the turn span with what the turn cost, and close the
+        ``agent_runs`` row this turn opened. Idempotent (both handles are
         taken off the session first, so a ``done`` following an
-        ``assistant_message`` closes nothing twice) and never raises."""
+        ``assistant_message`` closes nothing twice) and never raises.
+
+        ``reason`` names why a turn is being ended from OUTSIDE its own
+        frame stream — the session parked, the sandbox died for good,
+        another gateway took over. Those callers synthesize a ``done``
+        frame, which on its own is indistinguishable from a turn that simply
+        produced nothing, so the run would otherwise record every one of
+        them as ``no_answer``. It reaches the RUN only
+        (``app.chat.agent_run_chat.CLOSE_REASONS``); the span's status stays
+        whatever ``turn_error_kind`` made it, because none of these is an
+        error the turn itself reported.
+        """
+        # Taken off the session BEFORE the span bookkeeping, which returns
+        # early when there is no span to end: a run whose span never opened
+        # (a tracer that raised) still has to be closed. Nothing else will
+        # ever write that row — no job, no worker, no later request knows it
+        # exists — so it would sit `running` forever, a phantom in-flight
+        # turn on every surface that reads runs.
+        run, live.turn_run = live.turn_run, None
+        usage: dict | None = None
+        cost: float | None = None
         try:
-            span, live.turn_span = live.turn_span, None
-            if span is None:
-                return
-            # A tool still open at turn end (the turn was cancelled, or the
-            # provider never sent the result) would otherwise never be
-            # exported at all — an unended span is invisible.
-            for tool_span in live.turn_tool_spans.values():
-                _otel.end_tool_span(tool_span, is_error=False)
-            live.turn_tool_spans = {}
-            usage = None
-            cost = None
             # Not spelled as the `assistant_message` persist branch below:
             # tests/test_chat_sources_verdict.py locates that branch by its
             # first occurrence in this file.
@@ -1223,16 +1337,68 @@ class ChatManager:
                     ),
                     6,
                 )
-            _otel.end_turn_span(
-                span,
-                tool_calls=live.turn_tool_calls,
-                usage=usage,
-                cost_usd=cost,
-                error_kind=live.turn_error_kind,
-            )
-            self._mark_turn_closed(live)
+        except Exception:
+            logger.debug("turn cost derivation failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        try:
+            span, live.turn_span = live.turn_span, None
+            if span is not None:
+                # A tool still open at turn end (the turn was cancelled, or
+                # the provider never sent the result) would otherwise never
+                # be exported at all — an unended span is invisible.
+                for tool_span in live.turn_tool_spans.values():
+                    _otel.end_tool_span(tool_span, is_error=False)
+                live.turn_tool_spans = {}
+                _otel.end_turn_span(
+                    span,
+                    tool_calls=live.turn_tool_calls,
+                    usage=usage,
+                    cost_usd=cost,
+                    error_kind=live.turn_error_kind,
+                )
+                self._mark_turn_closed(live)
         except Exception:
             logger.debug("turn close failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        self._close_agent_run(live, run, frame, usage, cost, reason=reason)
+
+    def _close_agent_run(
+        self,
+        live: LiveSession,
+        run: ChatRun | None,
+        frame: dict,
+        usage: dict | None,
+        cost: float | None,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        """Close this turn's ``agent_runs`` row with how the turn went.
+
+        A no-op when the turn opened no run. The status is derived from the
+        same two fields the turn span's own status is
+        (``turn_error_kind`` / ``last_turn_outcome``, see
+        ``app.chat.agent_run_chat.chat_run_outcome``), so a run and its trace
+        can never disagree about one turn — and the usage and cost handed in
+        are the SAME figures the span and the ``usage_turns`` row carry,
+        derived once above rather than measured a second time here.
+        """
+        if run is None:
+            return
+        status, error_code, error_message = chat_run_outcome(
+            frame,
+            error_kind=live.turn_error_kind,
+            turn_outcome=live.last_turn_outcome,
+            reason=reason,
+        )
+        close_chat_run(
+            run,
+            status=status,
+            # Only a turn that produced an answer has one to summarize; a
+            # failed turn must not have a "what I did" invented for it.
+            summary=summarize_answer(frame.get("content")) if status == "succeeded" else None,
+            error_code=error_code,
+            error_message=error_message,
+            usage=usage,
+            cost_usd=cost,
+        )
 
     def _mark_turn_closed(self, live: LiveSession) -> None:
         """Re-publish the turn record with ``ended_at`` set (same key, same
@@ -2552,6 +2718,24 @@ class ChatManager:
             await self.kill(live.chat_id, reason="pause_failed")
             return
         await self._install_runner(live, None)
+        # A turn still in flight when the session parks has no future writer
+        # in THIS process: the run id and the turn span live only in this
+        # `LiveSession`, and a pause deliberately hands the sandbox to a
+        # successor that builds a fresh one. Without this the original
+        # `agent_runs` row sits `running` for ever — the phantom in-flight
+        # run every other seam is careful to avoid.
+        #
+        # `session_paused` rather than the `no_answer` a bare synthesized
+        # `done` would imply: a pause snapshots the sandbox rather than
+        # ending the turn, so the successor may well resume it and deliver
+        # the answer into the session. The run says exactly that much and
+        # points at the transcript, the same honesty `agent_run_close.py`
+        # applies to an exhausted wait — and it is `cancelled`, so a deploy
+        # that parks every live session does not light every owner's
+        # attention badge at once. `_close_turn` is idempotent, so a session
+        # parked between turns costs nothing here.
+        if live.turn_in_flight:
+            self._close_turn(live, {"type": "done"}, reason="session_paused")
         self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
 
     def _is_current_protocol(self, session: ChatSession) -> bool:
@@ -3002,6 +3186,14 @@ class ChatManager:
         """
         self._live.pop(chat_id, None)
         live.state = SessionState.DEAD
+        # This process is about to forget the LiveSession, and with it the
+        # only handle on any turn still in flight — its span and its
+        # `agent_runs` row would never be written again by anyone, since the
+        # new owner builds its own. Closed before the state is dropped, and
+        # named a handover rather than a failure: the turn may well be
+        # continuing under the gateway that took over.
+        if live.turn_in_flight:
+            self._close_turn(live, {"type": "done"}, reason="gateway_handover")
         self._known_protocol_sessions.discard(chat_id)
         for t in live.tasks:
             t.cancel()
@@ -3226,7 +3418,13 @@ class ChatManager:
         # backend (which drops the column on write, A3), carries
         # turn_id=None -- _deliver_local_user_message mints a fresh one in
         # that case exactly as it always has.
-        await self._deliver_local_user_message(live, last.content, turn_id=last.turn_id, message_id=last.id)
+        await self._deliver_local_user_message(
+            live,
+            last.content,
+            turn_id=last.turn_id,
+            message_id=last.id,
+            sender_email=getattr(last, "sender_email", None),
+        )
 
     async def _spawn_runner(self, session: ChatSession, session_dir: Path):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
@@ -4162,13 +4360,43 @@ class ChatManager:
                 live.state = SessionState.DEAD
                 # Given up on respawning: whatever turn was in flight ends
                 # here, with no ``done`` and no teardown to follow, so this
-                # is the only chance to stop the rail row pulsing.
+                # is the only chance to stop the rail row pulsing — and, for
+                # the same reason, the only chance to end that turn's span
+                # and close its `agent_runs` row. Both live solely in this
+                # `LiveSession`, which nothing reads again after this
+                # return. Unlike a pause, this turn is not continuing
+                # anywhere, so it is a real failure.
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 self._publish_status(live, outcome="error", state="idle")
                 return
             session = self._repo.get_session(live.chat_id)
             if session is None:
+                # The session row went away under us, so there is no respawn
+                # to make — and with it no redelivery, which is what would
+                # otherwise have closed a turn still in flight on its way to
+                # opening the replacement.
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 return
-            new_handle = await self._spawn_runner(session, session_dir)
+            try:
+                new_handle = await self._spawn_runner(session, session_dir)
+            except Exception:
+                # Same gap, other cause: the respawn raised, so nothing
+                # downstream will ever reach this turn's run again. Closed
+                # before the failure propagates, exactly as the give-up
+                # branch above does.
+                #
+                # `Exception`, deliberately not `BaseException`: this task is
+                # cancelled on purpose by `_pause_live`, `kill()` and
+                # `_respawn_co_runner`, and a `CancelledError` caught here
+                # would file those as sandbox crashes. It is also not this
+                # frame's business to close the run for them — the first two
+                # close it themselves with the reason they actually know
+                # (`session_paused` / `session_ended`), and after the third
+                # the same `LiveSession` keeps serving the turn, so its run
+                # is closed by the next delivery exactly as any other
+                # mid-turn respawn's is.
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                raise
             await self._install_runner(live, new_handle)
             live.state = SessionState.ACTIVE
             # Refresh the persisted refs or a later pause/resume cycle would
@@ -4266,9 +4494,14 @@ class ChatManager:
         *,
         message_id: str | None = None,
         turn_id: str | None = None,
+        sender_email: str | None = None,
     ) -> None:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
+
+        ``sender_email`` is who actually typed it, which in a co-session is
+        NOT ``live.user_email`` — see :meth:`_turn_actor_email` for why the
+        run record cannot use the owner as a stand-in.
 
         The common tail shared by send_user_message's direct-owner path and
         ``_inbound_consumer_loop``'s per-entry delivery step (wave-2F task
@@ -4303,24 +4536,42 @@ class ChatManager:
         already closed as part of establishing the new one.
         """
         payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
-        # A previous turn still open here (a co-driver's message landing
-        # mid-turn) would otherwise have its span orphaned — an unended span
-        # is never exported at all. Closing it first is a no-op in the
-        # ordinary case, where the answer already closed it.
-        self._close_turn(live, {"type": "done"})
-        live.turn_id = turn_id or str(uuid4())
-        live.turn_tool_calls = 0
-        live.turn_tool_spans = {}
-        live.turn_error_kind = None
-        # A fresh turn starts with a clean slate: the previous turn's cancel
-        # or budget stall must not colour the idle status this one ends on.
-        live.last_turn_outcome = None
-        # Open the span and publish the turn record BEFORE the runner can
-        # see the message (#2365 review) — a completion racing the drain
-        # below must find a turn to join, not an empty key.
-        self._open_turn(live, message_id=message_id)
         try:
             async with live._stdin_lock:
+                # Turn bookkeeping runs INSIDE the lock, immediately before
+                # the write it describes. `LiveSession` holds exactly one
+                # turn — one id, one span, one `agent_runs` row — so
+                # whichever delivery installs its turn last is the one the
+                # session is "in". Outside the lock that order was decided
+                # independently of the order the messages actually reached
+                # the runner, so two co-drivers sending at once could have
+                # one participant's turn installed while the other's text
+                # went first: the answer then closed the wrong run, with the
+                # wrong prompt, and the other turn's run was closed as
+                # though it had produced nothing. Serializing the pair makes
+                # "which turn is open" and "whose message the runner has"
+                # the same answer.
+                #
+                # It does NOT weaken the #2365 ordering it was moved from:
+                # the context is still established before the runner can see
+                # the message — now with nothing able to interleave in
+                # between — which is what that review asked for.
+                #
+                # A previous turn still open here (a co-driver's message
+                # landing mid-turn) would otherwise have its span orphaned —
+                # an unended span is never exported at all. Closing it first
+                # is a no-op in the ordinary case, where the answer already
+                # closed it.
+                self._close_turn(live, {"type": "done"})
+                live.turn_id = turn_id or str(uuid4())
+                live.turn_tool_calls = 0
+                live.turn_tool_spans = {}
+                live.turn_error_kind = None
+                # A fresh turn starts with a clean slate: the previous
+                # turn's cancel or budget stall must not colour the idle
+                # status this one ends on.
+                live.last_turn_outcome = None
+                self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
                 # A pending tool-call-budget stall is what this message most
@@ -5179,7 +5430,16 @@ class ChatManager:
                         # carries neither, and _deliver_local_user_message
                         # mints a fresh turn id exactly as it always has.
                         await self._deliver_local_user_message(
-                            live, text, turn_id=entry.get("turn_id"), message_id=entry.get("message_id")
+                            live,
+                            text,
+                            turn_id=entry.get("turn_id"),
+                            message_id=entry.get("message_id"),
+                            # entry["sender"] joined the envelope for the
+                            # same reason the two above did; an entry from a
+                            # replica that predates it carries no sender and
+                            # the turn is treated as unattributed rather
+                            # than attributed to the owner.
+                            sender_email=entry.get("sender"),
                         )
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
@@ -5438,7 +5698,7 @@ class ChatManager:
         # same id through its own persisted row via the chat-in entry's
         # message_id (#2365 review).
         await self._deliver_local_user_message(
-            live, text, message_id=getattr(user_message, "id", None), turn_id=turn_id
+            live, text, message_id=getattr(user_message, "id", None), turn_id=turn_id, sender_email=sender
         )
 
     async def leave_session(self, chat_id: str, participant_email: str) -> None:
@@ -5671,7 +5931,13 @@ class ChatManager:
         self._flush_pending_tool_audits(live)
         # This path clears `turn_in_flight` outside the pump, so it owes the
         # turn span its end too — an unended span is never exported at all.
-        self._close_turn(live, {"type": "done"})
+        #
+        # `session_ended`, not the `no_answer` a bare synthesized `done`
+        # would imply: a teardown is not the agent failing, and an idle reap
+        # or a capacity eviction must not put a red mark (and an owner's
+        # attention badge) on every conversation it collects. The partial
+        # answer this method just persisted is what the run points at.
+        self._close_turn(live, {"type": "done"}, reason="session_ended")
         live.turn_buffer.clear()
         live.turn_in_flight = False
         # A turn that died without a ``done`` never reaches the pump's status
@@ -6966,4 +7232,7 @@ async def produce_inbound_user_message(
         slack=slack_origin,
         turn_id=turn_id,
         message_id=getattr(user_message, "id", None),
+        # The owning gateway cannot recover this: `live.user_email` there is
+        # the session's owner, not whoever typed on this replica.
+        sender=sender,
     )
