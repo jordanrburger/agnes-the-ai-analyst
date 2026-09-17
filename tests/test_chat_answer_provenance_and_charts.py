@@ -298,6 +298,59 @@ def test_the_say_where_it_came_from_section_does_not_drift():
     )
 
 
+def test_the_section_now_teaches_a_documents_only_worked_example_too():
+    """#2590: the section had exactly one worked example, and it was shaped
+    like a computed figure — `table:`, `metric:`, an `assumption:` line in
+    numeric-analysis language (date range, proxy column), a headcount number
+    in the prose above it. Two acceptance-run answers built entirely out of
+    documents — one naming five files, one quoting a contract's fee and term
+    out of one — still rendered "Sources — none declared": the only example
+    on offer taught the model what this block looks like FOR A FIGURE, and
+    nothing told it the same block is also the complete answer for a prose
+    reply with no figure in it, reached through search or the fact graph
+    rather than an explicit read. This is not the #2495 parser bug (fixed in
+    #2507) — both answers' `assumption:` lines parsed and rendered fine; the
+    model simply never wrote a `document:` line to parse.
+
+    The fix pinned here is the second worked example alone (a prompt cannot
+    be proven by a unit test) — it must have no `table:`, no `metric:`, no
+    `assumption:`, exactly three `document:` lines, and it must actually
+    parse, or it teaches a shape that renders as nothing."""
+    from app.chat.sources import parse_claims
+
+    heading = "Say where every number came from"
+    section = _section(_read(WORKSPACE_CLAUDE_MD), heading)
+    fences = re.findall(r"```sources\n(.*?)```", section, re.DOTALL)
+    assert len(fences) == 2, "expected the original figure example plus one new documents-only example"
+    original, documentary = fences
+
+    assert "document:" in original, "the original example must still show the document kind (unchanged)"
+
+    for word in ("table:", "metric:", "assumption:"):
+        assert word not in documentary, f"the documents-only example must carry no {word!r} — that's the point"
+    doc_lines = [line for line in documentary.splitlines() if line.strip()]
+    assert len(doc_lines) == 3, "the issue asks for three document: lines, no more, no fewer"
+    claims = parse_claims(documentary)
+    assert [c.kind for c in claims] == ["document", "document", "document"], (
+        "every line must actually parse as a document: claim, or the example teaches a dead shape"
+    )
+    # Vendor-neutral, invented filenames only (this is the public distribution) —
+    # never the customer filenames the bug was originally observed against.
+    for ref in (c.ref for c in claims):
+        assert "AIVB" not in ref and "Cuesta" not in ref, "use invented filenames, not the observed corpus"
+
+    checked = _collapse_ws(section)
+    assert re.search(
+        r"[Aa]ny file you name or quote in the prose must appear here as a `document:` line, "
+        r"however you reached it",
+        checked,
+    ), "the section must say plainly that a file the prose names is a document: claim regardless of how it was found"
+    assert "fact_search" not in section, (
+        "facts is off by default (app/instance_config.py) — naming the specific tool here would "
+        "steer every default instance at a tool call that does not exist for it"
+    )
+
+
 def test_the_dashboard_figure_section_does_not_drift():
     """Same pairing and same reason as
     ``test_the_say_where_it_came_from_section_does_not_drift``: the bundled
