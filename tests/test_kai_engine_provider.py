@@ -1524,6 +1524,9 @@ def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
         # The user is told what happened and how to resume, in their words:
         # "no answer provided, type continue for the agent to ask again".
         assert err["message"] == runner.TURN_STOPPED_NO_ANSWER
+        # …and structurally, for the client that turns "type continue" into a
+        # button: the stop landed, so resuming is a safe offer.
+        assert err["resumable"] is True
         for _ in range(60):
             if engine.stop_count:
                 break
@@ -1631,6 +1634,9 @@ def test_a_stop_that_does_not_land_is_not_reported_as_a_stopped_turn():
         assert err["kind"] == "human_input_timeout"
         assert err["message"] == runner.TURN_STOP_FAILED_NO_ANSWER
         assert err["message"] != runner.TURN_STOPPED_NO_ANSWER
+        # The turn may still be running, so no Continue is offered: a second
+        # turn started on top of a live one is the failure this flag prevents.
+        assert err["resumable"] is False
         # And the suppression flag is down again: nothing was interrupted, so
         # a genuine engine error for the rest of this turn must still reach
         # the reader.

@@ -221,7 +221,21 @@ export function requestErrorTone(status, code) {
   return _tone(String(code == null ? "" : code), typeof status === "number" ? status : undefined);
 }
 
-export function chatErrorCopy(raw, kind) {
+/** The no-answer stop, said for a surface that has a Continue control.
+ *
+ *  The server's own sentence (runner.TURN_STOPPED_NO_ANSWER) tells the reader
+ *  to type the word "continue", which is the right instruction everywhere it
+ *  is the ONLY way back — Slack, Telegram, a client too old to draw a button.
+ *  Next to a button that does the same thing it is busywork, which is exactly
+ *  what was reported on it. So the words that describe a control live with
+ *  the control, and the server keeps authoring the text-only version. */
+export const NO_ANSWER_STOP_WITH_ACTION =
+  "No answer provided, so Agnes stopped here. Reply with your answer, or pick up from this point.";
+
+/** `opts.canResume` says a Continue control is being rendered beside this
+ *  sentence — see NO_ANSWER_STOP_WITH_ACTION. Every other caller passes
+ *  nothing and gets the copy it always got. */
+export function chatErrorCopy(raw, kind, opts) {
   const msg = String(raw == null ? "" : raw).trim();
   const k = String(kind == null ? "" : kind).trim();
   const both = `${k} ${msg}`;
@@ -244,9 +258,11 @@ export function chatErrorCopy(raw, kind) {
      because the generic one below blames the reader's question for being
      too broad — here the question was fine and the person was simply away,
      which is the whole point of not guessing. The server's own sentence is
-     authored copy, not engine output or user text, so it is shown verbatim
-     and lives in exactly one place. */
+     authored copy, not engine output or user text, so it is shown verbatim —
+     unless a Continue control is on screen, which is the one case whose
+     wording belongs with the control (NO_ANSWER_STOP_WITH_ACTION). */
   if (/human_input_timeout/i.test(k)) {
+    if (opts && opts.canResume) return NO_ANSWER_STOP_WITH_ACTION;
     return msg || "No answer provided, so Agnes stopped here. " +
       "Reply and it will pick up from this point.";
   }

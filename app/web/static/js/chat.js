@@ -515,11 +515,37 @@ function setStatus(text, kind = "info") {
   if (text) el.classList.add(`is-${kind}`);
 }
 
+/** The one live note action on screen, if any — see `renderSystemNote`.
+ *
+ *  A note's action is an OFFER about the conversation's current tail ("pick up
+ *  from this point"), and the moment a user message lands that tail has moved.
+ *  Disabling it in its own click handler is not enough: an offer nobody
+ *  clicked stays live in scrollback forever, so replying by hand and then
+ *  scrolling back an hour later would fire `continue` into a conversation
+ *  that has long since moved on (Devin Review on #2605). */
+let _liveNoteAction = null;
+
+/** Withdraw the offer. Called wherever a user message is drawn — whoever sent
+ *  it, this client or a co-drive peer — which is the one seam every path to a
+ *  new turn passes through. */
+function _retireNoteAction() {
+  if (!_liveNoteAction) return;
+  _liveNoteAction.remove();
+  _liveNoteAction = null;
+}
+
 /** A short, tinted line IN the transcript for events that end or interrupt a
  *  turn. The status bar clears on the next event; the transcript is what the
  *  reader scrolls back through — a turn that stopped early must say so where
- *  the reader is looking. */
-function renderSystemNote(text, tone) {
+ *  the reader is looking.
+ *
+ *  `action` (optional) is `{ label, onClick }` — the one control that resolves
+ *  what the note says, for a note whose sentence would otherwise ask the
+ *  reader to type something. At most one is ever live: a newer one withdraws
+ *  the one before it, and `_retireNoteAction` withdraws it as soon as any user
+ *  message is drawn. The sentence stays — it is the record of what happened —
+ *  and only the control goes. */
+function renderSystemNote(text, tone, { action } = {}) {
   const kind = tone === "error" ? "error" : "warn";
   // window.agnesNotice (app.js) builds the shared .notice — one icon+message
   // layout for the transcript, the upload dialogs and every toast. The
@@ -536,6 +562,22 @@ function renderSystemNote(text, tone) {
         return n;
       })();
   note.setAttribute("role", "status");
+  if (action) {
+    _retireNoteAction();
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-primary btn-sm notice__action";
+    btn.textContent = action.label;
+    btn.addEventListener("click", () => {
+      // Disabled as well as retired: `onClick` sends, and the send is what
+      // draws the user bubble that calls `_retireNoteAction` — but only
+      // after an await or two, and a double-click is faster than that.
+      btn.disabled = true;
+      action.onClick();
+    });
+    note.appendChild(btn);
+    _liveNoteAction = btn;
+  }
   _endToolGroup();
   $("chat-messages").appendChild(note);
   maybeScrollToBottom();
@@ -4085,6 +4127,9 @@ async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
   // indicator for the rest of that turn.
   inFlightToolCalls.clear();
   _currentTurnToolCards = [];
+  // The wipe detached it; holding the reference would leave `_retireNoteAction`
+  // operating on a node nobody can see.
+  _liveNoteAction = null;
   // Reset recall state for the chat being loaded up front, not after a
   // successful fetch — a failed fetch must not leave ArrowUp/ArrowDown
   // browsing the PREVIOUS conversation's prompts under the new chatId.
@@ -4814,9 +4859,25 @@ function handleFrame(frame) {
       onboardingNoteTurnEnded();
       _collapseFinishedToolCalls();
       break;
-    case "error":
+    case "error": {
       _flushStreamingTail();
-      renderSystemNote(chatErrorCopy(frame.message, frame.kind), chatErrorTone(frame.message, frame.kind));
+      // A turn stopped because nobody answered resumes on the single word
+      // "continue" — so the word goes behind a button rather than being
+      // dictated to the reader, who is looking straight at a composer and a
+      // sentence telling them what to type into it.
+      //
+      // `resumable` is the runner's own claim that the stop LANDED (see the
+      // note beside TURN_STOPPED_NO_ANSWER). The other variant of this same
+      // kind says the turn may still be running, and offering to start a
+      // second one on top of it is the one thing that must not happen here.
+      // An older server sends no flag at all, which reads as false and
+      // leaves the sentence that tells them to type it.
+      const canResume = /human_input_timeout/i.test(String(frame.kind || "")) && frame.resumable === true;
+      renderSystemNote(
+        chatErrorCopy(frame.message, frame.kind, { canResume }),
+        chatErrorTone(frame.message, frame.kind),
+        canResume ? { action: { label: "Continue", onClick: () => submitUserMessage("continue") } } : undefined,
+      );
       // The status line keeps the raw pair: it is the one place a developer
       // or an admin reading over a shoulder can still see `frame.kind`, and
       // it is not the sentence the user is being asked to act on.
@@ -4825,6 +4886,7 @@ function handleFrame(frame) {
       onboardingNoteTurnEnded();
       _collapseFinishedToolCalls();
       break;
+    }
     case "done":
       // A turn that stopped without ever finalizing (interrupt surfaced as
       // an exception — no trailing assistant_message) must not leave the
@@ -5293,6 +5355,10 @@ function renderMessage(m) {
   // optimistic echo of a submit, a streaming answer) cannot be recognised
   // here and still must not be drawn twice in the first place.
   if (m.id && $("chat-messages").querySelector(`[data-message-id="${_attrValue(m.id)}"]`)) return;
+  // Someone said something, so any "pick up from this point" offer standing
+  // above is about a tail that no longer exists. Placed AFTER the duplicate
+  // guard above — a row drawn twice must not count as a second message.
+  if (m.role === "user") _retireNoteAction();
   const parts = Array.isArray(m.parts) && m.parts.length ? m.parts : null;
   //: DOM nodes in the order they will be appended. Built first, appended
   //: after, so the collapse cap can measure a node that is already in the

@@ -486,7 +486,12 @@ reply or type "continue" and it picks up from there*. Both stop channels
 can fail — an SDK control request, an HTTP POST — and both swallow that
 failure so a recovery path cannot be killed by it; the notice does not
 swallow it, and says so (`TURN_STOP_FAILED_NO_ANSWER`) rather than
-claiming a turn stopped while it is still running. Asking the model
+claiming a turn stopped while it is still running. The frame carries
+`resumable` — the runner's own claim that the stop LANDED — so the two
+notices are told apart structurally rather than by matching the sentence:
+the web client turns a resumable one into a **Continue** button that sends
+the word for the reader, where Slack, Telegram and any older client keep
+the sentence's own typed instruction. Asking the model
 nicely to stop is not the same as stopping it, which is the lesson the
 kai-agent engine wrote down after its own write-approval loop (AI-3432):
 a prompt-only "don't retry" nudge did not reliably hold. The old
