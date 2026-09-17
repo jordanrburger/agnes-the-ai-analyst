@@ -129,6 +129,16 @@ naming the directory; the gate fails **closed** when the registry cannot be read
 except in the startup extension prewarm, which only `INSTALL`s and sends no
 credential anywhere.
 
+An orphan's remote `_meta` rows are dropped from three more surfaces in the same
+pass, because each one would otherwise keep treating them as live: the master
+view, the `sync_state` row (`_build_manifest_for_user` defaults a registry-less
+sync_state row to `query_mode='local'`, so it would advertise a parquet to
+`agnes pull` that does not exist) and the `view_ownership` claim (which would
+park the view name so no live source could ever take it). Local and materialized
+rows in the same extract are untouched. An unreadable registry releases **no**
+ownership — that refusal means "unknown", not "gone", so it goes through
+`_scan_meta_pairs`'s existing `clean=False` valve and skips reconcile entirely.
+
 Two things also stop the orphan existing. `DELETE /api/admin/registry/{table_id}`
 removes `extracts/<source_type>/` when it unregisters the source's last row and
 that extract carries a `_remote_attach` (a batch extract with none is left alone),

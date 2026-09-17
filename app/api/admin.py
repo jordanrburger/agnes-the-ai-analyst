@@ -10601,7 +10601,17 @@ async def unregister_table(
 
             if not repo.list_by_source(source_type):
                 data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-                outcome = remove_orphan_remote_extract(data_dir / "extracts", source_type)
+                outcome = remove_orphan_remote_extract(
+                    data_dir / "extracts",
+                    source_type,
+                    # Re-asked immediately before the delete: this check and
+                    # the removal are not atomic (the registry write lock is
+                    # per table id), so a registration of a DIFFERENT table
+                    # under the same source can land in between and rebuild
+                    # the extract we are about to remove. See that function's
+                    # docstring for why the residual window is accepted.
+                    still_orphaned=lambda: not repo.list_by_source(source_type),
+                )
                 orphan_extract_removed = bool(outcome.get("removed"))
         except Exception as e:
             logger.warning(

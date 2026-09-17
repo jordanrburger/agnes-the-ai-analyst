@@ -22,6 +22,7 @@ everything would also make every assertion below pass.
 from __future__ import annotations
 
 import logging
+import pathlib
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -660,4 +661,192 @@ class TestRebuildFromRegistryDisarms:
         result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
 
         assert result["skipped"] is False
+        assert extract_has_remote_attach(tmp_path) is True
+
+
+class TestDevinReviewFollowUps:
+    """Four leaks the first cut of this change left open (Devin review, PR #2600).
+
+    Each one is the same shape: the gate stopped the *attach*, but some other
+    surface kept treating the orphan's `_meta` rows — or its extract file — as
+    live state.
+    """
+
+    def test_view_ownership_is_released_for_an_orphans_remote_rows(self, tmp_path, monkeypatch):
+        """Otherwise the name is parked forever: the pre-scan keeps reporting
+        the pair, reconcile never releases it, and a live source that starts
+        publishing the same name can never claim it."""
+        _write_extract(
+            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
+            alias="ext",
+            extension="httpfs",
+            token_env="",
+            meta_rows=[("sales", "remote"), ("cached", "local")],
+        )
+        _registry(monkeypatch, [])
+        from src.remote_attach_gate import RemoteAttachGate
+
+        pairs, clean = SyncOrchestrator()._scan_meta_pairs(tmp_path / "extracts", RemoteAttachGate(context="test"))
+
+        assert clean is True
+        assert ("snowflake", "cached") in pairs
+        assert ("snowflake", "sales") not in pairs
+
+    def test_an_unreadable_registry_releases_nothing(self, tmp_path, monkeypatch):
+        """ "Unknown" is not "gone". Dropping an ownership on a transient
+        registry outage would let another source take the name, so the refusal
+        goes through the existing ``clean=False`` valve — which skips reconcile
+        for the whole rebuild — instead."""
+        _write_extract(
+            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
+            alias="ext",
+            extension="httpfs",
+            token_env="",
+            meta_rows=[("sales", "remote")],
+        )
+        _registry(monkeypatch, [], raises=True)
+        from src.remote_attach_gate import RemoteAttachGate
+
+        _, clean = SyncOrchestrator()._scan_meta_pairs(tmp_path / "extracts", RemoteAttachGate(context="test"))
+
+        assert clean is False, "reconcile must be skipped, not run against a truncated pair list"
+
+    def test_an_orphans_remote_row_gets_no_sync_state(self, tmp_path, monkeypatch):
+        """`_update_sync_state` skips `materialized` and nothing else, and
+        `_build_manifest_for_user` defaults a registry-less sync_state row to
+        `query_mode='local'` — so an unfiltered orphan became a manifest entry
+        advertising a parquet that does not exist."""
+        _write_extract(
+            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
+            alias="ext",
+            extension="httpfs",
+            token_env="",
+            meta_rows=[("sales", "remote"), ("cached", "local")],
+        )
+        _registry(monkeypatch, [])
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "analytics").mkdir(parents=True, exist_ok=True)
+
+        seen: list[list] = []
+        monkeypatch.setattr(
+            SyncOrchestrator,
+            "_update_sync_state",
+            lambda self, meta_rows, source_name: seen.append(list(meta_rows)),
+        )
+        SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb")).rebuild()
+
+        published = {row[0] for rows in seen for row in rows}
+        assert "cached" in published
+        assert "sales" not in published
+
+    def test_a_registration_that_lands_mid_cleanup_keeps_its_extract(self, tmp_path):
+        """The emptiness check and the delete are not atomic — the registry
+        write lock is per table id. The predicate is re-asked immediately
+        before ``rmtree``."""
+        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
+
+        outcome = remove_orphan_remote_extract(tmp_path, "snowflake", still_orphaned=lambda: False)
+
+        assert outcome == {"removed": False, "reason": "no_longer_orphaned"}
+        assert (tmp_path / "snowflake" / "extract.duckdb").exists()
+
+    def test_an_unanswerable_recheck_does_not_authorise_the_delete(self, tmp_path):
+        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
+
+        def boom():
+            raise RuntimeError("registry unreachable")
+
+        outcome = remove_orphan_remote_extract(tmp_path, "snowflake", still_orphaned=boom)
+
+        assert outcome["reason"] == "recheck_failed"
+        assert (tmp_path / "snowflake" / "extract.duckdb").exists()
+
+    def test_a_confirmed_orphan_is_still_removed(self, tmp_path):
+        """Positive control for the two above."""
+        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
+
+        outcome = remove_orphan_remote_extract(tmp_path, "snowflake", still_orphaned=lambda: True)
+
+        assert outcome["removed"] is True
+        assert not (tmp_path / "snowflake").exists()
+
+    def test_bigquery_disarms_when_the_project_is_cleared(self, tmp_path, monkeypatch):
+        from connectors.bigquery import extractor
+
+        _write_extract(tmp_path / "extract.duckdb", alias="bq", extension="bigquery", token_env="")
+        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "")
+
+        result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
+
+        assert result["project_id"] == ""
+        assert extract_has_remote_attach(tmp_path) is False
+
+    def test_bigquery_disarms_for_a_materialized_only_registry(self, tmp_path, monkeypatch):
+        """`init_extract` writes `_remote_attach` unconditionally but skips
+        every materialized row, so unregistering the last remote row while a
+        materialized one remains re-armed an attach with nothing to attach for.
+        The extract file itself must survive — `rebuild()` skips a source
+        directory with no `extract.duckdb`, and the materialized parquets are
+        discovered through it."""
+        from connectors.bigquery import extractor
+
+        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+
+        class _MaterializedOnly:
+            def list_by_source(self, source):
+                return [{"name": "rollup", "source_type": "bigquery", "query_mode": "materialized"}]
+
+            def list_all(self):
+                return []
+
+        monkeypatch.setattr("src.repositories.table_registry_repo", _MaterializedOnly)
+
+        def _fake_init_extract(output_dir, project_id, tables):
+            _write_extract(
+                pathlib.Path(output_dir) / "extract.duckdb",
+                alias="bq",
+                extension="bigquery",
+                token_env="",
+            )
+            return {"tables_registered": 0, "errors": []}
+
+        monkeypatch.setattr("connectors.bigquery.extractor.init_extract", _fake_init_extract)
+
+        result = extractor.rebuild_from_registry(output_dir=str(tmp_path))
+
+        assert result["skipped"] is False
+        assert (tmp_path / "extract.duckdb").exists(), "the extract must survive for the parquet fallback"
+        assert extract_has_remote_attach(tmp_path) is False
+
+    def test_bigquery_with_a_remote_row_stays_armed(self, tmp_path, monkeypatch):
+        """Positive control for the two BigQuery cases above."""
+        from connectors.bigquery import extractor
+
+        monkeypatch.setattr("connectors.bigquery.extractor._resolve_bq_project_id", lambda: "some-project")
+
+        class _Mixed:
+            def list_by_source(self, source):
+                return [
+                    {"name": "rollup", "source_type": "bigquery", "query_mode": "materialized"},
+                    {"name": "orders", "source_type": "bigquery", "query_mode": "remote"},
+                ]
+
+            def list_all(self):
+                return []
+
+        monkeypatch.setattr("src.repositories.table_registry_repo", _Mixed)
+
+        def _fake_init_extract(output_dir, project_id, tables):
+            _write_extract(
+                pathlib.Path(output_dir) / "extract.duckdb",
+                alias="bq",
+                extension="bigquery",
+                token_env="",
+            )
+            return {"tables_registered": 1, "errors": []}
+
+        monkeypatch.setattr("connectors.bigquery.extractor.init_extract", _fake_init_extract)
+
+        extractor.rebuild_from_registry(output_dir=str(tmp_path))
+
         assert extract_has_remote_attach(tmp_path) is True

@@ -97,6 +97,22 @@ class RemoteAttachGate:
         self._loaded = False
         self._warned: set[str] = set()
 
+    def registry_known(self) -> bool:
+        """Whether the registry read succeeded (forcing it if it has not run).
+
+        Callers that must distinguish "the registry says this source has
+        nothing remote" from "the registry could not be read" use this
+        alongside :meth:`allows`. Both are refusals, but they call for
+        opposite handling wherever the refusal would *release* state rather
+        than withhold it — dropping a view-ownership claim on a transient
+        registry failure would let another source steal the name (see
+        :meth:`src.orchestrator.SyncOrchestrator._scan_meta_pairs`).
+        """
+        if not self._loaded:
+            self._sources = registered_remote_sources()
+            self._loaded = True
+        return self._sources is not None
+
     def allows(self, source_name: str) -> bool:
         """True iff *source_name* still has a registered remote table.
 

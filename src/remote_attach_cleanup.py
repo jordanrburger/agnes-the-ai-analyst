@@ -21,6 +21,7 @@ inert, this is the tidy-up behind it.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -131,7 +132,11 @@ def extract_has_remote_attach(extract_dir: str | Path) -> bool:
             pass
 
 
-def remove_orphan_remote_extract(extracts_root: str | Path, source_type: str) -> dict[str, Any]:
+def remove_orphan_remote_extract(
+    extracts_root: str | Path,
+    source_type: str,
+    still_orphaned: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
     """Delete ``<extracts_root>/<source_type>/`` once the source has nothing
     registered left — the file-side half of the issue-#2587 fix.
 
@@ -146,6 +151,20 @@ def remove_orphan_remote_extract(extracts_root: str | Path, source_type: str) ->
     The path is validated *and* realpath-contained under ``extracts_root``
     before anything is removed, so a ``source_type`` that ever arrives from
     outside the registry cannot walk out of the data directory.
+
+    ``still_orphaned`` is re-asked immediately before the removal. The caller's
+    own "the source has no rows left" check and this delete cannot be one
+    atomic step — the registry write lock is keyed by table id, so a
+    registration of a DIFFERENT table under the same source can land in
+    between, rebuild the extract, and have this function mistake the fresh one
+    for the orphan (Devin review on PR #2600). Re-checking narrows that window
+    to the microseconds between the predicate and ``rmtree``; it does not close
+    it, and deliberately so — a source-level lock spanning registration, the
+    connector rebuild and this cleanup is a much larger change than the
+    consequence warrants. The consequence is self-healing: the racing
+    registration's next ``rebuild_from_registry`` (the admin register handler
+    schedules one) recreates the extract, so the worst case is that its tables
+    are unavailable until then, never lost.
 
     Returns a report; never raises.
     """
@@ -175,6 +194,23 @@ def remove_orphan_remote_extract(extracts_root: str | Path, source_type: str) ->
 
     if not extract_has_remote_attach(target):
         return {"removed": False, "reason": "not_remote_capable"}
+
+    if still_orphaned is not None:
+        try:
+            if not still_orphaned():
+                logger.info(
+                    "orphan extract cleanup: %s acquired a registry row while this "
+                    "cleanup was running — leaving it alone",
+                    resolved_target,
+                )
+                return {"removed": False, "reason": "no_longer_orphaned"}
+        except Exception as exc:  # noqa: BLE001 - an unanswerable re-check is not a licence to delete
+            logger.warning(
+                "orphan extract cleanup: could not re-confirm %s is still unregistered (%s) — not removing it",
+                resolved_target,
+                exc,
+            )
+            return {"removed": False, "reason": "recheck_failed", "error": str(exc)}
 
     try:
         shutil.rmtree(resolved_target)
