@@ -284,6 +284,13 @@
     label.textContent = s.title || "Untitled chat";
     li.appendChild(label);
 
+    // Live status dot, from the same owner chat.js's copy of this renderer
+    // calls (js/chat_session_status.js) — the whole point of having one owner
+    // is that a conversation reads the same off /chat as on it. Guarded: the
+    // module ships beside this script under the same `can_chat` gate, so a
+    // failed load costs the dot and nothing else.
+    if (window.agnesSessionStatus) window.agnesSessionStatus.decorateRow(li, s);
+
     if (s.surface === "slack_dm" || s.surface === "slack_thread") {
       const badge = document.createElement("span");
       badge.className = "cloud-chat-surface-badge";

@@ -385,8 +385,8 @@ YAML
     # Vendor-neutral per-instance branding (logo_svg / brand / subtitle /
     # copyright / favicon / theme colours / custom_scripts) PLUS — since D1,
     # 2026-08 — the presentation knobs that used to be always-wins `.env`
-    # lines: `instance.theme` (palette name), `instance.experience`,
-    # `instance.home_route`, `studio.enabled` and — D1 residual —
+    # lines: `instance.theme` (palette name), `instance.home_route`,
+    # `studio.enabled` and — D1 residual —
     # `data_source.type` (the connector type: keboola/bigquery/local). All
     # of it comes from the Terraform variables, pre-rendered to a base64'd
     # top-level `instance:` + `theme:` + `studio:` + `data_source:` YAML

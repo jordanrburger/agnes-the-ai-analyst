@@ -421,25 +421,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="experience",
-        config_keys=("instance", "experience"),
-        env_var="AGNES_INSTANCE_EXPERIENCE",
+        name="nav_style",
+        config_keys=("instance", "nav_style"),
+        env_var="AGNES_NAV_STYLE",
         kind="select",
-        options=("redesign",),
-        default="redesign",
+        options=("rail", "topbar"),
+        default="rail",
         effect="live",
         category="product",
         editable=True,
         on_invalid="default",
         description=(
-            "Experience preset — retired as a choice; `redesign` is now the only option and "
-            "the default. The entry is kept (rather than removed outright) only so existing "
-            "yaml/env values of `instance.experience` don't error — any value other than "
-            "`redesign` (including the old `classic`) falls back to the default via "
-            '`on_invalid="default"`. Still changes only the DEFAULTS of the coupled knobs '
-            "(instance.theme → paper, features.stack_auto_membership → true); any per-knob "
-            "env/yaml setting still wins. Chrome layout is NOT among them — the rail is "
-            "unconditional, independent of this preset."
+            "Where the navigation sits. `rail` (default) is the left column; `topbar` lays "
+            "the SAME destinations across the top as a 56px bar — one presentation of one "
+            "navigation, not a second chrome: template, markup and scripts are shared, and a "
+            "guard test fails if a rail zone has no declared placement in the bar. In the bar, "
+            "Chats, Agents and the connect link fold behind a \u2026 menu and the setup progress "
+            "collapses to its ring; below 1024px the rail's mobile behaviour applies either "
+            "way. A separate axis from the retired `ui_layout`, which stays inert."
         ),
     ),
     Switch(

@@ -1867,3 +1867,61 @@ def test_tokens_by_model_for_users_is_empty_for_no_ids(usage_repo):
     """An empty page must not turn into an unfiltered scan of the table."""
     repo, _, _ = usage_repo
     assert repo.tokens_by_model_for_users(datetime.now(timezone.utc) - timedelta(days=30), []) == []
+
+
+def test_list_server_events_reads_back_what_emit_wrote(usage_repo):
+    repo, _raw, _backend = usage_repo
+    since = datetime.now(timezone.utc) - timedelta(minutes=1)
+    repo.emit_server_event(
+        event_type="chat.next_action.accept", user_id="u1", username="a@x", props={"turn_id": "t1", "edited": False}
+    )
+    repo.emit_server_event(
+        event_type="chat.next_action.accept", user_id="u2", username="b@x", props={"turn_id": "t2", "edited": True}
+    )
+    repo.emit_server_event(event_type="chat.message", user_id="u1", username="a@x", props={"surface": "web"})
+    rows = repo.list_server_events("chat.next_action.accept", since)
+    assert [r["user_id"] for r in rows] == ["u1", "u2"]
+    assert rows[0]["props"] == {"turn_id": "t1", "edited": False}
+    assert rows[1]["props"]["edited"] is True
+    assert rows[0]["username"] == "a@x"
+    assert repo.list_server_events("chat.next_action.accept", datetime.now(timezone.utc) + timedelta(days=1)) == []
+    assert len(repo.list_server_events("chat.next_action.accept", since, limit=1)) == 1
+
+
+def test_list_server_events_pages_with_a_keyset_cursor_and_emit_is_idempotent_by_id(usage_repo):
+    repo, _raw, _backend = usage_repo
+    since = datetime.now(timezone.utc) - timedelta(minutes=1)
+    ids = [
+        repo.emit_server_event(event_type="chat.next_action.offer", user_id=f"u{i}", username="x", props={"n": i})
+        for i in range(5)
+    ]
+    assert len(set(ids)) == 5
+    page1 = repo.list_server_events("chat.next_action.offer", since, limit=2)
+    assert [r["props"]["n"] for r in page1] == [0, 1]
+    cursor = (page1[-1]["occurred_at"], page1[-1]["id"])
+    page2 = repo.list_server_events("chat.next_action.offer", since, limit=2, after=cursor)
+    assert [r["props"]["n"] for r in page2] == [2, 3]
+    cursor = (page2[-1]["occurred_at"], page2[-1]["id"])
+    page3 = repo.list_server_events("chat.next_action.offer", since, limit=2, after=cursor)
+    assert [r["props"]["n"] for r in page3] == [4]
+    # The same event identity emitted twice is ONE row.
+    first = repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u9", username="x", props={"n": 9}, event_id="nao_fixed"
+    )
+    second = repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u9", username="x", props={"n": 9}, event_id="nao_fixed"
+    )
+    assert first == second == "nao_fixed"
+    rows = repo.list_server_events("chat.next_action.offer", since, limit=100)
+    assert [r["id"] for r in rows].count("nao_fixed") == 1
+
+
+def test_get_server_event_reads_one_row_by_its_idempotent_id(usage_repo):
+    repo, _raw, _backend = usage_repo
+    repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u1", username="x", props={"item_id": "km_1"}, event_id="nao_one"
+    )
+    got = repo.get_server_event("nao_one")
+    assert got is not None and got["id"] == "nao_one" and got["props"] == {"item_id": "km_1"} and got["user_id"] == "u1"
+    assert repo.get_server_event("nao_missing") is None
+    assert repo.get_server_event("") is None

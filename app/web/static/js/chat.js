@@ -1881,6 +1881,50 @@ function renderFactsScopeLine(bubble) {
   _resetFactsTurnEvidence();
 }
 
+//: The suggestion the composer currently holds because a chip put it there —
+//: `{text, source, itemId, turnId}` — or null. Read once by the send path to
+//: record the accept (spec 2026-09-16 §1.1), dropped when the composer is
+//: emptied: a reader who cleared the box and typed afresh is not editing a
+//: suggestion.
+let _composerSeed = null;
+
+/** Replace the composer's text programmatically — history recall, a slash
+ *  pick, a landing starter. None of these came from a suggestion chip, so
+ *  whatever seed the composer held is dropped: sending the recalled prompt
+ *  must not record an accept for a chip the reader did not send. */
+function _setComposerText(ta, value) {
+  ta.value = value;
+  _composerSeed = null;
+}
+
+/** Ask memory for a follow-up under the turn `article` carries and, if one
+ *  comes back, redraw the chips with it appended as a third, badged chip
+ *  (spec 2026-09-16 §2.5). Silent on every failure: a suggestion that could
+ *  not be fetched was never promised. Skipped when the conversation has moved
+ *  on by the time the answer arrives. */
+async function _loadMemoryFollowUp(article, modelActions) {
+  const turnId = article && article.dataset && article.dataset.turnId;
+  if (!turnId || !currentChatId) return;
+  let data = null;
+  try {
+    data = await api(
+      `/api/chat/sessions/${encodeURIComponent(currentChatId)}/next-actions/memory?turn_id=${encodeURIComponent(turnId)}`,
+    );
+  } catch (_) {
+    return;
+  }
+  const fu = data && Array.isArray(data.follow_ups) ? data.follow_ups[0] : null;
+  if (!fu || !fu.text || article !== lastAssistantArticle) return;
+  const bubble = article.querySelector(".msg-bubble");
+  if (!bubble) return;
+  const badgeText = fu.domains && fu.domains.length ? `${fu.domains.join(", ")} memory` : "memory";
+  // The row holds `_NEXT_ACTIONS_MAX` chips and memory is the third: when the
+  // model wrote three, the last model chip yields its slot rather than the
+  // row growing to four.
+  const kept = (modelActions || []).slice(0, Math.max(0, _NEXT_ACTIONS_MAX - 1));
+  renderNextActions(bubble, [...kept, { text: fu.text, source: "memory", item_id: fu.item_id, badge: badgeText }]);
+}
+
 function renderNextActions(bubble, actions, pending = false) {
   _clearNextActions();
   if (!bubble || !actions || actions.length === 0) return;
@@ -1894,7 +1938,16 @@ function renderNextActions(bubble, actions, pending = false) {
   heading.className = "rdb-actions-hd cloud-chat-next-actions-hd";
   heading.textContent = "Suggested actions";
   row.appendChild(heading);
-  for (const action of actions) {
+  for (const entry of actions) {
+    // A model chip arrives as a plain string; a follow-up served from
+    // corporate memory (spec 2026-09-16 §2.5) as `{text, source: "memory",
+    // item_id, badge}`. The provenance rides on the button's dataset so the
+    // send path can say which chip — and whose — the reader took.
+    const action = typeof entry === "string" ? entry : String(entry.text || "");
+    if (!action) continue;
+    const source = typeof entry === "string" ? "model" : entry.source || "model";
+    const itemId = typeof entry === "string" ? null : entry.item_id || null;
+    const badge = typeof entry === "string" ? "" : entry.badge || "";
     // Built as the landing screen's own suggestion chip (`.rdb-action`, see
     // chat_dashboard.css) rather than as a lookalike: these are the same
     // offer — a question you can ask next — and they were reading as two
@@ -1905,6 +1958,8 @@ function renderNextActions(bubble, actions, pending = false) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "rdb-action cloud-chat-next-action";
+    btn.dataset.source = source;
+    if (itemId) btn.dataset.itemId = itemId;
     const icon = document.createElement("span");
     icon.className = "rdb-action-icon";
     icon.setAttribute("aria-hidden", "true");
@@ -1923,6 +1978,15 @@ function renderNextActions(bubble, actions, pending = false) {
     label.className = "rdb-action-title";
     label.textContent = action;
     text.appendChild(label);
+    if (badge) {
+      // Provenance for a memory chip — the item's domain names, or plain
+      // "memory" — as text only, under the title (the wrapper is a column).
+      const b = document.createElement("span");
+      b.className = "rdb-action-badge";
+      b.textContent = badge;
+      text.appendChild(b);
+      btn.setAttribute("aria-label", `${action} — from ${badge}`);
+    }
     btn.appendChild(text);
     // `pending` is the mid-stream draw: the trailer has closed but the turn
     // has not. Showing the row there is the point — the reader learns the
@@ -1939,6 +2003,12 @@ function renderNextActions(bubble, actions, pending = false) {
       if (btn.disabled) return;
       const ta = $("chat-input");
       if (!ta) return;
+      // Remember where the composer's text came from, so that IF the reader
+      // sends it the send path can record the accept — which chip, under
+      // which turn, edited or not. A chip with no turn id (a DuckDB-backed
+      // instance, a synthetic row) records nothing, like it gets no thumbs.
+      const article = bubble.closest("article");
+      _composerSeed = { text: action, source, itemId, turnId: (article && article.dataset.turnId) || null };
       // Pre-fill and stop. NEVER submit from here — see the note above
       // `extractNextActions` for the two live incidents that bought this rule.
       // The reader sees the sentence in their own composer and presses Enter,
@@ -1974,12 +2044,13 @@ function renderAnswerMarkdown(content) {
 }
 
 // ---------- Copy transcript ----------------------------------------------
-// A chat session is owner-only by design: GET /api/chat/sessions/{id}/messages
-// 404s for everyone else, admins included, and /admin/sessions browses the
-// JSONLs collected from the CLI, not web chat. So a user who hits a wrong or
-// broken answer has literally nothing to hand to whoever could look at it —
-// "can I report this session?" had no answer. This is that answer: the whole
-// thread on the clipboard as markdown.
+// A chat session is private to its owner and live co-drive participants by
+// design: GET /api/chat/sessions/{id}/messages 404s for anyone else, admins
+// included, and /admin/sessions browses the JSONLs collected from the CLI,
+// not web chat. So a user who hits a wrong or broken answer has literally
+// nothing to hand to whoever could look at it — "can I report this session?"
+// had no answer. This is that answer: the whole thread on the clipboard as
+// markdown.
 //
 // Read back from the API rather than scraped off the DOM. The rendered bubbles
 // have already been through markdown → HTML, and the endpoint's `tool_calls`
@@ -2178,7 +2249,7 @@ function wireSuggestionButtons() {
       if (!text) return;
       const ta = $("chat-input");
       if (!ta) return;
-      ta.value = text;
+      _setComposerText(ta, text);
       ta.focus();
       // Auto-submit on click to keep the empty-state flow fast.
       const form = $("chat-form");
@@ -2360,6 +2431,15 @@ function _makeSidebarItem(s) {
   label.className = "cloud-chat-list-label";
   label.textContent = s.title || "Untitled chat";
   li.appendChild(label);
+
+  // Live status dot — running · needs your input · finished while you were
+  // away · failed. Owned by js/chat_session_status.js so this renderer and
+  // rail_history.js's copy show the identical indicator, and so a re-render
+  // (this function runs on every pin/rename/delete) reads the module's cached
+  // status rather than dropping the dot until the next frame. Guarded: the
+  // module is loaded from the rail partial gated on `can_chat`, so a page
+  // without it just renders the row it always did.
+  if (window.agnesSessionStatus) window.agnesSessionStatus.decorateRow(li, s);
 
   // Cross-surface origin pill. Slack-originated sessions (slack_dm /
   // slack_thread) get a small, non-interactive "Slack" text pill so the
@@ -2557,6 +2637,9 @@ async function deleteSession(chatId) {
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    // No conversation is open any more — the status module must stop treating
+    // the deleted one as "on screen" (see openSession for the other half).
+    window.agnesSessionStatus?.setCurrent(null);
     // The citation panel is pinned beside ONE answer in this conversation,
     // and the wipe below removes every answer in it. `openSession` closes it
     // on a switch; deletion is the OTHER way an active session ends, and it
@@ -3860,10 +3943,11 @@ async function loadAndRenderHistory(chatId) {
     // trailer from the DOM; re-extract it from the raw content here.
     const lastTurnMsg = [...history].reverse().find(m => m.role === "assistant" || m.role === "user");
     if (lastTurnMsg && lastTurnMsg.role === "assistant" && lastAssistantArticle) {
-      renderNextActions(
-        lastAssistantArticle.querySelector(".msg-bubble"),
-        extractNextActions(lastTurnMsg.content || "").actions,
-      );
+      const modelActions = extractNextActions(lastTurnMsg.content || "").actions;
+      renderNextActions(lastAssistantArticle.querySelector(".msg-bubble"), modelActions);
+      // A newly approved follow-up shows under yesterday's answer on reload —
+      // the chips are about what to do NOW (spec 2026-09-16 §2.4).
+      _loadMemoryFollowUp(lastAssistantArticle, modelActions);
     }
   }
   // Only _historyPos needs re-syncing here — the else branch above grew
@@ -3934,6 +4018,7 @@ function scrollToLatestMessage() {
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
+  window.agnesSessionStatus?.setCurrent(null);
   _syncSessionUrl(null);
   markActiveSidebar(null);
   _markConversationNotStarted();
@@ -4095,6 +4180,16 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   document.dispatchEvent(
     new CustomEvent("agnes:session-open", { detail: { chatId, switching: _switchingSession } })
   );
+  // Opening a conversation IS having seen it: name it as the one on screen (so
+  // the status module stops notifying about the very thing you are reading)
+  // and clear whatever finished/failed marker its row was carrying. Sits with
+  // the announcement above rather than up at the assignment, because it says
+  // the same thing to a different listener — "the conversation changed, and
+  // this is the one".
+  if (window.agnesSessionStatus) {
+    window.agnesSessionStatus.setCurrent(chatId);
+    window.agnesSessionStatus.markSeen(chatId);
+  }
   // Sidebar cache holds the title — look it up so the header reads
   // correctly the moment the session opens, before history hydrates.
   const meta = _sessionsCache.find(s => s.id === chatId);
@@ -5914,9 +6009,11 @@ function _resetStreamingState() {
   enhanceCodeBlocks(body);
   enhanceTables(body);
   renderMermaidBlocks(body);
-  renderNextActions(body.closest(".msg-bubble"), extractNextActions(text).actions);
+  const modelActions = extractNextActions(text).actions;
+  renderNextActions(body.closest(".msg-bubble"), modelActions);
   attachMessageActions(article, stripNextActionsFence(text));
   _markLatestAssistant(article);
+  _loadMemoryFollowUp(article, modelActions);
   maybeMakeCollapsible(article);
 }
 
@@ -6010,12 +6107,16 @@ function finalizeAssistantMessage(frame) {
     const article = _turnSealedArticles[_turnSealedArticles.length - 1];
     const bubble = article.querySelector(".msg-bubble");
     renderSourcesChips(bubble, frame && frame.sources);
-    renderNextActions(bubble, extractNextActions(content).actions);
+    const modelActions = extractNextActions(content).actions;
+    renderNextActions(bubble, modelActions);
     renderFactsScopeLine(bubble);
     // Before attachMessageActions renders the feedback thumbs off it (§3.5).
     if (frame && frame.turn_id) article.dataset.turnId = frame.turn_id;
     attachMessageActions(article, stripNextActionsFence(content));
     _markLatestAssistant(article);
+    // After the tail is marked, so the memory chip lands only if this is
+    // still the conversation's last answer when the fetch returns.
+    _loadMemoryFollowUp(article, modelActions);
     // Every other finish path caps an over-long answer; this one must too, or
     // a turn that ends on a tool card leaves its final segment uncapped.
     maybeMakeCollapsible(article);
@@ -6036,7 +6137,8 @@ function finalizeAssistantMessage(frame) {
     // verdict — stamped onto this frame before the fan-out and recomputed
     // identically by GET /sessions/{id}/messages.
     renderSourcesChips(currentAssistantBody.closest(".msg-bubble"), frame && frame.sources);
-    renderNextActions(currentAssistantBody.closest(".msg-bubble"), extractNextActions(content).actions);
+    const modelActions = extractNextActions(content).actions;
+    renderNextActions(currentAssistantBody.closest(".msg-bubble"), modelActions);
     renderFactsScopeLine(currentAssistantBody.closest(".msg-bubble"));
     // Before attachMessageActions renders the feedback thumbs off it (§3.5).
     if (frame && frame.turn_id) currentAssistantArticle.dataset.turnId = frame.turn_id;
@@ -6044,6 +6146,7 @@ function finalizeAssistantMessage(frame) {
     // but nobody copying "the answer" wants it cut at the last tool card.
     attachMessageActions(currentAssistantArticle, stripNextActionsFence(content));
     _markLatestAssistant(currentAssistantArticle);
+    _loadMemoryFollowUp(currentAssistantArticle, modelActions);
     maybeMakeCollapsible(currentAssistantArticle);
     currentAssistantArticle = null;
     currentAssistantBody = null;
@@ -6066,8 +6169,10 @@ function finalizeAssistantMessage(frame) {
     // renderMessage marked it latest-assistant and stripped the trailer.
     if (lastAssistantArticle) {
       const bubble = lastAssistantArticle.querySelector(".msg-bubble");
-      renderNextActions(bubble, extractNextActions(content).actions);
+      const modelActions = extractNextActions(content).actions;
+      renderNextActions(bubble, modelActions);
       renderFactsScopeLine(bubble);
+      _loadMemoryFollowUp(lastAssistantArticle, modelActions);
     } else {
       // No bubble to attach the line to (renderMessage found nothing) — the
       // tally must still not bleed into the next turn.
@@ -8287,6 +8392,37 @@ function _newSubmitId() {
   return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** Take the suggestion seed the composer holds (spec 2026-09-16 §1.1) —
+ *  read once and cleared, BEFORE the composer is emptied, so the send path
+ *  still knows where the sentence came from. Recording waits for the actual
+ *  send (`_recordNextActionAccept`): an onboarding takeover, a runner that
+ *  never becomes ready or a dropped socket ends the submit without a
+ *  `user_msg`, and a message that never left must not count as an accept. */
+function _takeComposerSeed() {
+  const seed = _composerSeed;
+  _composerSeed = null;
+  return seed;
+}
+
+/** Record that the message just sent came from a suggestion chip. The body
+ *  carries the CHIP's text and whether the reader changed it — never the
+ *  sentence they actually sent. Fire-and-forget: telemetry must never delay
+ *  or fail a send. */
+function _recordNextActionAccept(seed, sentText) {
+  if (!seed || !seed.turnId || !currentChatId) return;
+  const body = {
+    turn_id: seed.turnId,
+    text: seed.text,
+    source: seed.source || "model",
+    item_id: seed.itemId || null,
+    edited: (sentText || "").trim() !== seed.text.trim(),
+  };
+  api(`/api/chat/sessions/${encodeURIComponent(currentChatId)}/next-actions/accept`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
 async function submitUserMessage(text, { echo = true } = {}) {
   const submitId = _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
@@ -8299,6 +8435,10 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // implied by sending it), so an empty box is only empty when nothing came
   // with it.
   if (!text && !pendingAttachments.length) return;
+  // The sentence may have come from a suggestion chip — take the seed before
+  // the composer is cleared below; it is recorded only once `user_msg` has
+  // actually gone out (see `_takeComposerSeed`).
+  const nextActionSeed = _takeComposerSeed();
   // 1. Clear the composer + hide the dashboard SYNCHRONOUSLY so the user
   //    gets immediate visual feedback that their submit was accepted.
   //    Without this they sit watching their typed "ahoj" + the
@@ -8543,6 +8683,11 @@ async function submitUserMessage(text, { echo = true } = {}) {
     return;
   }
   ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));
+  // Only now is it an accept: the message left. Every earlier return above
+  // (onboarding takeover, runner not ready, socket dropped) records nothing.
+  // Compared against the RAW composer text: an attachment reference the
+  // composer appended is not the reader editing the suggestion.
+  _recordNextActionAccept(nextActionSeed, rawText);
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.
@@ -8633,6 +8778,7 @@ async function startNewChatFromGesture() {
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
     currentChatId = null;
+    window.agnesSessionStatus?.setCurrent(null);
     // "New chat" is an explicit ask for the default agent, so a pick from the
     // previous landing must not survive the failed create either.
     _clearPendingAgent();
@@ -8706,7 +8852,7 @@ $("chat-input").addEventListener("keydown", (e) => {
       if (_historyPos === _promptHistory.length) _historyDraft = ta.value;
       _historyPos -= 1;
       _historyBrowsing = true;
-      ta.value = _promptHistory[_historyPos];
+      _setComposerText(ta, _promptHistory[_historyPos]);
       // Caret to the END, matching the ArrowDown branch below and the shell
       // history this is modelled on. Caret-at-0 would put it in the one place
       // a reader recalling a prompt to tweak its tail has to navigate away
@@ -8719,7 +8865,7 @@ $("chat-input").addEventListener("keydown", (e) => {
     } else if (e.key === "ArrowDown" && _historyBrowsing && _historyPos < _promptHistory.length) {
       e.preventDefault();
       _historyPos += 1;
-      ta.value = _historyPos === _promptHistory.length ? _historyDraft : _promptHistory[_historyPos];
+      _setComposerText(ta, _historyPos === _promptHistory.length ? _historyDraft : _promptHistory[_historyPos]);
       if (_historyPos === _promptHistory.length) _historyBrowsing = false;
       const pos = ta.value.length;
       ta.setSelectionRange(pos, pos);
@@ -8737,6 +8883,9 @@ $("chat-input").addEventListener("keydown", (e) => {
   }
 });
 $("chat-input").addEventListener("input", () => {
+  // A composer emptied by hand no longer holds a suggestion: whatever the
+  // reader types next is theirs, not an edit of a chip (spec 2026-09-16 §1.1).
+  if (_composerSeed && !$("chat-input").value.trim()) _composerSeed = null;
   // A manual edit ends history browsing — it becomes the new draft, so the
   // next ArrowUp starts over from the newest entry rather than resuming
   // mid-history with a value that no longer matches what's stored there.
@@ -8874,7 +9023,7 @@ function _slashMenu_selectCurrent() {
   if (!it) return;
   const ta = $("chat-input");
   if (ta) {
-    ta.value = `/${it.name} `;
+    _setComposerText(ta, `/${it.name} `);
     autosizeComposer();
     ta.focus();
     ta.setSelectionRange(ta.value.length, ta.value.length);
@@ -11034,6 +11183,11 @@ const ChatAttachments = (() => {
   wireSuggestionButtons();
   wireCopyTranscript();
   autosizeComposer();
+  // How a browser notification gets back into the conversation it is about.
+  // chat.js is a module, so nothing it defines is reachable from a classic
+  // script — js/chat_session_status.js falls back to a /chat?session= navigation
+  // when this is absent, which is what happens on every page but this one.
+  window.agnesOpenSession = (id) => openSession(id);
   // The agent selector + the "who you are talking to" identity. Not awaited: the
   // fetch behind it must never delay the composer becoming usable, and every
   // failure path leaves the plain chat exactly as it is. Called BEFORE the

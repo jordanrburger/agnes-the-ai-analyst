@@ -1516,3 +1516,202 @@ class TestTheSharedJsonlParserStaysStreaming:
 
         assert parse_jsonl(f) == parse_jsonl_text(raw)
         assert len(parse_jsonl_text(raw)) == 3
+
+
+class TestSystemIdentitySessionsAreNotAnalystSessions:
+    """A chat session Agnes runs AS ITSELF is not an analyst session.
+
+    The semantic-layer auto-draft sweep (``POST /api/admin/semantic-auto-
+    draft-sweep``, every 55 minutes) runs up to three headless
+    ``semantic-model-builder`` chat sessions per tick as the seeded
+    ``semantic-drafter@system.local`` identity. Each one is a perfectly
+    ordinary ``chat_sessions`` row with a resolvable owner, so the F4 bridge
+    used to materialize it like anyone else's conversation -- and
+    ``/admin/sessions`` filled up with dozens of "Semantic Drafter" rows a
+    day, inflating the KPIs, the users dropdown and the usage rollups, and
+    feeding the drafter's own modelling monologue to the corporate-memory
+    verification detector. Nobody is behind a system identity
+    (``src.service_accounts.is_system_identity``, issue #2256), so its
+    sessions never enter the analyst-sessions store at all.
+    """
+
+    @staticmethod
+    def _seed_drafter_session() -> str:
+        from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
+        from src.repositories import chat_message_repo, chat_session_repo
+
+        ensure_semantic_drafter_user()
+        # Surface.API, exactly what ``app.chat.headless.run_one_shot`` spawns.
+        s = chat_session_repo().create_session(user_email=SEMANTIC_DRAFTER_USER_EMAIL, surface=Surface.API)
+        chat_message_repo().append_message(session_id=s.id, role="user", content="Draft a semantic model for orders.")
+        chat_message_repo().append_message(
+            session_id=s.id,
+            role="assistant",
+            content="Filed a minimal draft for review.",
+            model="claude-sonnet-5",
+            tokens_in=30,
+            tokens_out=12,
+            parts=[{"type": "text", "text": "Filed a minimal draft for review."}],
+        )
+        return s.id
+
+    @staticmethod
+    def _drafter_dir_name() -> str:
+        from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL
+        from src.repositories import users_repo
+
+        owner = users_repo().get_by_email(SEMANTIC_DRAFTER_USER_EMAIL)
+        assert owner is not None
+        return owner["id"]
+
+    def test_export_writes_nothing_for_a_system_identity_session(self, seeded_app, tmp_path, monkeypatch):
+        session_dir = tmp_path / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        chat_id = self._seed_drafter_session()
+
+        assert export_chat_session_jsonl(chat_id) is None
+        assert not session_dir.exists()
+
+        # And no audit row claims an export happened.
+        from src.repositories import audit_repo
+
+        rows, _ = audit_repo().query(action="chat.session_exported", limit=50)
+        assert not any(r["resource"] == f"session:{chat_id}" for r in rows)
+
+    def test_sweep_and_admin_surfaces_only_see_the_person(self, seeded_app, tmp_path, monkeypatch):
+        """What the admin actually sees: after a sweep + usage pass, the
+        listing, the KPIs and the users facet carry the analyst and only
+        the analyst -- the drafter's session leaves no file, no summary row,
+        no dropdown entry."""
+        from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL
+
+        session_dir = tmp_path / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        drafter_chat = self._seed_drafter_session()
+        analyst_chat = TestExportChatSessionJsonl._seed_chat_session("analyst@test.com")
+
+        from services.session_pipeline.runner import _sweep_chat_session_exports, run_processor
+        from services.session_processors.usage import UsageProcessor
+        from src.db import get_system_db
+
+        assert _sweep_chat_session_exports(session_dir) == 1
+        assert sorted(p.name for p in session_dir.glob("*/chat-*.jsonl")) == [f"chat-{analyst_chat}.jsonl"]
+        assert not (session_dir / self._drafter_dir_name()).exists()
+
+        run_processor(get_system_db(), UsageProcessor(), session_data_dir=session_dir)
+
+        client = seeded_app["client"]
+        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+        rows = client.get("/api/admin/sessions/list", headers=headers, params={"since_minutes": 10080}).json()["rows"]
+        usernames = {r["username"] for r in rows}
+        assert "analyst@test.com" in usernames
+        assert SEMANTIC_DRAFTER_USER_EMAIL not in usernames
+        assert not any(r["session_file"].endswith(f"chat-{drafter_chat}.jsonl") for r in rows)
+
+        kpis = client.get("/api/admin/sessions/kpis", headers=headers, params={"since_minutes": 10080}).json()
+        assert kpis["sessions_total"] == 1
+        assert kpis["distinct_users"] == 1
+
+        facets = client.get("/api/admin/sessions/facets", headers=headers, params={"since_minutes": 10080}).json()
+        assert SEMANTIC_DRAFTER_USER_EMAIL not in {u["value"] for u in facets["users"]}
+
+    def test_on_demand_freshness_names_the_system_owner(self, seeded_app, tmp_path, monkeypatch):
+        session_dir = tmp_path / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        chat_id = self._seed_drafter_session()
+
+        freshness = ensure_chat_transcript_current(chat_id)
+
+        assert freshness.session_found is True
+        assert freshness.owner_is_system is True
+        assert freshness.path is None
+        assert freshness.message_count == 2
+        assert not session_dir.exists()  # the viewer never writes one either
+
+    def test_transcript_route_404_says_why_not_retry_shortly(self, seeded_app, tmp_path, monkeypatch):
+        """The generic reason would be "not exported yet, retry shortly" --
+        a lie for a session that will never be exported. The 404 names the
+        real reason instead."""
+        session_dir = tmp_path / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        chat_id = self._seed_drafter_session()
+
+        resp = seeded_app["client"].get(
+            f"/api/admin/sessions/{self._drafter_dir_name()}/chat-{chat_id}.jsonl/transcript",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+
+        assert resp.status_code == 404, resp.text
+        assert resp.json()["detail"]["error"] == "chat_transcript_system_identity"
+        assert not session_dir.exists()
+
+    def test_a_legacy_export_is_served_but_labelled_frozen(self, seeded_app, tmp_path, monkeypatch):
+        """A file exported BEFORE system identities were excluded stays
+        readable -- deleting evidence is not this change's job -- but the
+        freshness note must not promise a refresh that will never come."""
+        session_dir = tmp_path / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        chat_id = self._seed_drafter_session()
+
+        # Reproduce the pre-fix export: the predicate answered "person". A
+        # scoped context, not ``monkeypatch.undo()`` -- the test's monkeypatch
+        # instance is shared with the fixtures, so undo() would also revert
+        # the app's DATA_DIR and every lookup below would miss.
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("app.chat.session_export.is_system_identity", lambda _owner: False)
+            legacy = export_chat_session_jsonl(chat_id)
+        assert legacy is not None and legacy.is_file()
+
+        resp = seeded_app["client"].get(
+            f"/api/admin/sessions/{self._drafter_dir_name()}/chat-{chat_id}.jsonl/transcript",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["events"]
+        note = resp.json()["freshness"]
+        assert note["verified"] is False
+        assert note["reason"] == "chat_transcript_system_identity"
+
+    def test_flag_off_still_names_the_system_identity(self, seeded_app, tmp_path, monkeypatch):
+        """Review finding: with `sessions.include_chat` off the route used to
+        answer `chat_transcript_export_disabled` -- whose hint is "an admin
+        can turn it on", a remedy that does nothing for this session. The
+        owner is classified before the flag is consulted, and still nothing
+        is written."""
+        session_dir = tmp_path / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        monkeypatch.setenv("AGNES_SESSIONS_INCLUDE_CHAT", "false")
+        chat_id = self._seed_drafter_session()
+
+        freshness = ensure_chat_transcript_current(chat_id)
+        assert freshness.owner_is_system is True
+        assert freshness.export_disabled is True
+        assert freshness.path is None
+
+        resp = seeded_app["client"].get(
+            f"/api/admin/sessions/{self._drafter_dir_name()}/chat-{chat_id}.jsonl/transcript",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+        assert resp.status_code == 404, resp.text
+        assert resp.json()["detail"]["error"] == "chat_transcript_system_identity"
+        assert not session_dir.exists()
+
+    def test_a_legacy_export_with_the_flag_off_is_labelled_system_not_disabled(self, seeded_app, tmp_path, monkeypatch):
+        session_dir = tmp_path / "user_sessions"
+        monkeypatch.setenv("SESSION_DATA_DIR", str(session_dir))
+        chat_id = self._seed_drafter_session()
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr("app.chat.session_export.is_system_identity", lambda _owner: False)
+            assert export_chat_session_jsonl(chat_id) is not None
+        monkeypatch.setenv("AGNES_SESSIONS_INCLUDE_CHAT", "false")
+
+        resp = seeded_app["client"].get(
+            f"/api/admin/sessions/{self._drafter_dir_name()}/chat-{chat_id}.jsonl/transcript",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        )
+
+        assert resp.status_code == 200, resp.text
+        note = resp.json()["freshness"]
+        assert note["verified"] is False
+        assert note["reason"] == "chat_transcript_system_identity"

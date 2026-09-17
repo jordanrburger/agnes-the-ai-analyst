@@ -70,8 +70,11 @@
      continuous panel, not a second floating box. */
   .cfg-sidenav-sticky {
     position: sticky;
-    top: 68px;
-    height: calc(100vh - 88px);
+    /* 11px under whatever top chrome the page has (0 under the rail, the
+       bar under topbar) — the old literal 68px was 57px of retired topnav
+       header plus this inset, and pinned that far down for nothing. */
+    top: calc(var(--app-header-height, 0px) + 11px);
+    height: calc(100vh - var(--app-header-height, 0px) - 31px);
     /* Promotes this element to its own compositor layer rather than one
        computed jointly with `.cfg-sidenav-col` on every frame. */
     will-change: transform;

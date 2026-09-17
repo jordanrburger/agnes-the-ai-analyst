@@ -21,6 +21,15 @@ pipeline has always stored and admins have always been able to browse at
 no-materialized-copy behavior for an instance that wants chat kept out of
 the filesystem session store entirely.
 
+Never written, flag or no flag, for a session owned by a seeded system
+identity (``src.service_accounts.is_system_identity`` -- the semantic
+drafter's headless auto-draft turns, for one): Agnes talking to itself is
+not an analyst session, and every reader of this store -- the
+``/admin/sessions`` listing with its KPIs and users dropdown, the usage
+rollups, the corporate-memory verification detector -- treats what is in
+it as what people did. Three drafter sessions an hour were burying the
+people in it.
+
 Called from four places, all best-effort (never raises):
   - ``app.chat.manager.ChatManager._kill_locked`` — the session-end/kill
     path every teardown route (archive, delete, idle reaper) funnels
@@ -58,6 +67,7 @@ from typing import Any
 from app.chat.types import ChatMessage
 from app.instance_config import feature_enabled
 from src.audit_helpers import log_safe
+from src.service_accounts import is_system_identity
 
 logger = logging.getLogger(__name__)
 
@@ -462,6 +472,8 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
       - ``sessions.include_chat`` is off,
       - the session doesn't exist or has no messages,
       - the owner email can't be resolved to a ``users.id``,
+      - the owner is a seeded system identity (``is_system_identity``) --
+        a session Agnes runs as itself is not an analyst session,
       - the active app-state backend is DuckDB and a PG-only repo in this
         call path raises ``RequiresPostgresBackend`` (fail clean per the
         A3 ratchet — chat itself doesn't run on such an instance either),
@@ -505,6 +517,18 @@ def export_chat_session_jsonl(chat_id: str) -> Path | None:
             return None
         owner = users_repo().get_by_email(session.user_email)
         if not owner:
+            return None
+        if is_system_identity(owner):
+            # Nobody is behind a system identity, so nothing it said is an
+            # analyst's conversation -- see the module docstring. Decided
+            # here, in the one writer every caller funnels through, so the
+            # kill/archive hooks, the pipeline sweep and the on-demand
+            # viewer cannot disagree about it.
+            logger.debug(
+                "chat session export: %s is owned by system identity %s -- not an analyst session, not exported",
+                chat_id,
+                session.user_email,
+            )
             return None
         messages = _list_all_chat_messages(chat_id, chat_message_repo())
     except RequiresPostgresBackend:
@@ -696,9 +720,13 @@ class ChatTranscriptFreshness:
     current;
     ``export_disabled=True`` means ``sessions.include_chat`` is off (the
     session may well have messages, but this instance never materializes
-    them to disk); ``message_count``/``last_message_at`` describe a
-    session that DOES exist but produced no file for some other reason
-    (owner unresolvable, or the write itself failed).
+    them to disk); ``owner_is_system=True`` means the session belongs to a
+    seeded system identity, whose sessions are deliberately never
+    materialized (see :func:`export_chat_session_jsonl`) -- a caller must
+    not describe that as "pending", because no later tick will ever write
+    it; ``message_count``/``last_message_at`` describe a session that
+    DOES exist but produced no file for some other reason (owner
+    unresolvable, or the write itself failed).
     """
 
     path: Path | None
@@ -708,6 +736,10 @@ class ChatTranscriptFreshness:
     message_count: int
     last_message_at: datetime | None
     raced: bool = False
+    #: The owner is a seeded system identity (``is_system_identity``): the
+    #: session exists, may well have messages, and will never have a
+    #: transcript here by design, not by delay.
+    owner_is_system: bool = False
     #: Digest of the exact transcript this verdict covers, when there is
     #: one -- see :func:`_content_digest`. A caller that renders the file
     #: must confirm the bytes it read still hash to this before repeating
@@ -771,17 +803,30 @@ def ensure_chat_transcript_current(chat_id: str) -> ChatTranscriptFreshness:
         last_message_at=session.last_message_at,
     )
 
-    # Respect the flag even though the session itself resolved fine — an
-    # instance with chat export disabled must never write to disk just
-    # because an admin opened the viewer.
-    if export_disabled:
-        return freshness
-
+    # Who owns the session is settled BEFORE the flag is consulted: a
+    # seeded system identity's session is never exported for a reason the
+    # flag cannot change, and answering `export_disabled` for it would hand
+    # the admin a remedy -- "turn it on" -- that does nothing. The lookup is
+    # a read; nothing below writes until both gates have passed.
     try:
         owner = users_repo().get_by_email(session.user_email)
     except Exception:
         logger.warning("chat transcript freshness: owner lookup failed for %s", chat_id, exc_info=True)
         owner = None
+    if owner and is_system_identity(owner):
+        # Deliberately never exported (see export_chat_session_jsonl):
+        # say so, rather than "pending" or "disabled", and never write on
+        # the viewer's behalf either. A file that already exists from
+        # before the exclusion is the caller's to serve -- labelled frozen,
+        # not refreshed.
+        freshness.owner_is_system = True
+        return freshness
+
+    # Respect the flag even though the session itself resolved fine — an
+    # instance with chat export disabled must never write to disk just
+    # because an admin opened the viewer.
+    if export_disabled:
+        return freshness
     if not owner:
         return freshness
 

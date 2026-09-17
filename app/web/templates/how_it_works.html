@@ -382,7 +382,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    the same level paint in DOM order, so the hub and its two rings painted
    THROUGH the open panel: ring strokes crossing the labels, over an opaque
    backdrop. The panel is a flyout and must own the top layer. */
-.hiw-toc { display: block; position: sticky; top: 24px; font-size: 13px; height: 0; z-index: 20; }
+.hiw-toc { display: block; position: sticky; top: calc(var(--app-header-height, 0px) + 24px); font-size: 13px; height: 0; z-index: 20; }
 .hiw-toc-inner { position: absolute; top: 0; right: 0; display: flex; flex-direction: column; align-items: stretch; padding: 8px 9px; border: 1px solid transparent; border-radius: 10px; transition: background var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), border-color var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), box-shadow var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 /* Open state — a floating layer over the gutter. Backdropped because on a
    narrow window the labels reach across the content column's right margin,

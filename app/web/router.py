@@ -54,6 +54,7 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
+    get_nav_style,
     get_news_enabled,
     get_onboarding_enabled,
     get_privacy_policy_url,
@@ -2950,6 +2951,13 @@ async def library_page(
             _file_counts = cf_repo.count_by_corpus()
         except Exception as e:
             logger.warning("/library: file counts failed: %s", e)
+    # Which connected system each collection MIRRORS (SharePoint …) — one
+    # connections read for the page, shown on the folder row so a reader can
+    # tell a SharePoint mirror from an upload at a glance
+    # (`src/collection_sources.py`, TEAG-21). Fails empty on its own.
+    from src.collection_sources import collection_sources
+
+    _col_sources = collection_sources()
     # What each collection is ABOUT — the values its entity facets slice on.
     # Two bounded batch calls beside the counts above (round 3 of the
     # 2026-09-03 incident: the exact per-caller `facet_values_for_collections`
@@ -3028,6 +3036,9 @@ async def library_page(
                     "fact_count": fact_count,
                 }
             )
+            _src = _col_sources.get(col["id"])
+            if _src:
+                c["meta_text"] = f"{c['meta_text']} · {_src['label']}" if c.get("meta_text") else _src["label"]
             if admin_only:
                 # A user in this same Library would not see this card at
                 # all — say so on the card itself, not just in an audit log
@@ -6009,7 +6020,9 @@ async def library_file_detail(
     # says who manages it instead of offering a control that cannot stick.
     from app.api.collections import source_managing_connection
 
-    managing = source_managing_connection(col["id"])
+    # A GET page: choose controls, never refuse the page — the API keeps
+    # the fail-closed default for the write itself.
+    managing = source_managing_connection(col["id"], fail_soft=True)
     managing_name = (managing.get("name") or managing.get("id")) if managing else None
     ctx = _build_context(
         request,
@@ -6480,8 +6493,11 @@ def library_detail(
     # collection_source_managed on POST .../files) — tell the reader up
     # front instead of rendering a drop zone that can only fail.
     from app.api.collections import source_managing_connection
+    from src.collection_sources import collection_source
 
-    managing = source_managing_connection(col["id"])
+    # A GET page: choose controls, never refuse the page — the API keeps
+    # the fail-closed default for the write itself.
+    managing = source_managing_connection(col["id"], fail_soft=True)
 
     # SharePoint permissions captured as METADATA (TCRD-296 gap #79) — "in
     # SharePoint, this folder is visible to: <names>", admin-only (Agnes's
@@ -6558,6 +6574,13 @@ def library_detail(
         can_manage=is_admin or owner_id == user["id"],
         facts_lazy_url=facts_lazy_url,
         source_managed_by=(managing.get("name") or managing.get("id")) if managing else None,
+        # The same descriptor the API and the agent see (`source` on
+        # /api/collections) — built from EVERY connection feeding this
+        # collection, not just the managing one `managing` names: a site
+        # split's siblings share one collection, and a page built from the
+        # first sibling alone would drop the others' folders and disagree
+        # with the API and the Library index (Devin Review on #2577).
+        collection_source=collection_source(col["id"]) if managing else None,
         sharepoint_permissions_visible_to=sharepoint_permissions_visible_to,
     )
     return templates.TemplateResponse(request, "library_detail.html", ctx)
@@ -7157,10 +7180,15 @@ async def memory_domain_detail(
             -((r.get("created_at") or 0).timestamp() if hasattr(r.get("created_at") or 0, "timestamp") else 0),
         )
     )
-
     # Tag user with is_admin flag for template-side admin affordances.
     user_render = dict(user)
     user_render["is_admin"] = is_user_admin(user["id"], conn)
+
+    # Follow-up prompts (spec 2026-09-16 §2.2) — one bulk read, `[]` per item
+    # on a DuckDB-backed instance; a mined row's evidence counts only for admins.
+    from app.api.memory import _attach_follow_ups
+
+    _attach_follow_ups(items, include_evidence=bool(user_render["is_admin"]))
 
     ctx = _build_context(
         request,
@@ -7339,6 +7367,13 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         "workspace_dir": get_workspace_dir_name(),
         "workspace_launcher_word": get_workspace_launcher_word(),
         "instance_theme": get_instance_theme(),
+        # Nav-chrome variant ("rail" default | "topbar") — independent of the
+        # frozen `ui_layout` knob (see get_ui_layout()'s docstring). Set here,
+        # not only in _build_context, same reasoning as instance_theme above:
+        # this dict is composed into _build_context's context too (#996), so
+        # a chrome-consuming template gets the key on every page that renders
+        # chrome, not only the heavier _build_context ones.
+        "nav_style": get_nav_style(),
         # Resolved to a ready-to-use `<link rel="icon">` href (env/YAML
         # value as-is for a data:/absolute URL, otherwise static_url()-
         # wrapped) — see get_instance_favicon(). Set here, not duplicated in
@@ -14186,34 +14221,15 @@ def _chat_metric_questions(m: dict) -> list[str]:
 def _chat_queryable_tables(*, user: dict, conn: duckdb.DuckDBPyConnection | None) -> set[str] | None:
     """Table ids this caller can actually QUERY, readiness included.
 
-    Two things a data-package grant does not tell you: whether the reader has
-    the package in their effective stack (a classic-membership grant is only
-    "available" until they subscribe), and whether the source behind it can
-    authenticate. `get_accessible_tables` answers the first, the connection
-    readiness map the second, and every suggestion on this page owes both —
-    the promise is a question that can be completed right now, not one the
-    reader is merely entitled to ask.
-
-    ``None`` means "could not tell", and gates nothing: an empty row is the
-    right answer to a broken read, but only when the read actually said so.
+    See ``app.services.chat_reach.queryable_tables`` — the rule moved there
+    so the memory follow-up chip under a chat answer (spec 2026-09-16 §2.3)
+    applies the same reach gate as this landing: the promise is a question
+    that can be completed right now, not one the reader is merely entitled
+    to ask. ``None`` means "could not tell", and gates nothing.
     """
-    try:
-        from app.services.admin_dashboard import readable_connection_ids
-        from src.rbac import get_accessible_tables
-        from src.repositories import table_registry_repo
+    from app.services.chat_reach import queryable_tables
 
-        accessible = get_accessible_tables(user, conn)
-        rows = table_registry_repo().list_all() or []
-        readable = readable_connection_ids()
-        ids = {r["id"] for r in rows} if accessible is None else set(accessible)
-        unreadable = {
-            r["id"] for r in rows
-            if (r.get("connection_id") or "") and r["connection_id"] not in readable
-        }
-        return ids - unreadable
-    except Exception:
-        logger.exception("chat empty state: queryable-table lookup failed")
-        return None
+    return queryable_tables(user=user, conn=conn)
 
 
 def _chat_agent_metric_starters(
