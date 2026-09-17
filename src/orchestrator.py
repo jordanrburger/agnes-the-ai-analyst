@@ -1652,7 +1652,9 @@ class SyncOrchestrator:
         registry id that differs from the name is not reached here; that one is
         `unregister_table`'s to clear, and it has the id.
 
-        **A name still claimed by ANY registry row is never deleted.** The
+        **A name still claimed by ANY registry row is never deleted** — by
+        ``name`` outright, and by ``id`` with a warning, since an id-only match
+        is ambiguous (see the inline comment). The
         refusal is per ``(source_type, name)`` but ``sync_state`` is keyed
         globally, so the two disagree the moment a name moves between sources:
         an orphaned Snowflake ``sales`` row on disk while a live BigQuery
@@ -1681,18 +1683,51 @@ class SyncOrchestrator:
                 e,
             )
             return
-        claimed: set[str] = set()
+        claimed_names: set[str] = set()
+        claimed_ids_only: set[str] = set()
         for row in registry_rows:
-            for key in (row.get("name"), row.get("id")):
-                if key:
-                    claimed.add(str(key))
+            name = str(row.get("name") or "")
+            row_id = str(row.get("id") or "")
+            if name:
+                claimed_names.add(name)
+            if row_id and row_id != name:
+                claimed_ids_only.add(row_id)
         for table_name in sorted(refused_names):
-            if table_name in claimed:
+            if table_name in claimed_names:
                 logger.info(
                     "Keeping sync_state for %r although %s's remote _meta row for it was "
-                    "refused — a live table_registry row still owns that name",
+                    "refused — a live table_registry row is named that",
                     table_name,
                     source_name,
+                )
+                continue
+            if table_name in claimed_ids_only:
+                # Genuinely ambiguous, and deliberately resolved towards
+                # keeping. `sync_state.table_id` holds either a registry id or
+                # (for a table with no registry row) a bare name, with nothing
+                # recording which — so a row keyed `sales` may belong to this
+                # orphan OR to a live row whose id is `sales` and whose name is
+                # something else. `app/api/sync.py::_reg_for` resolves ids
+                # before names, so a preserved orphan is served under the live
+                # row's identity, hash and all (Devin review on PR #2600).
+                #
+                # That hazard predates this cleanup: before it, the orphan's
+                # row was never deleted at all, so every occurrence behaved
+                # this way. Keeping only the ambiguous case narrows it without
+                # introducing the opposite failure — deleting a live table's
+                # bookkeeping, which nothing puts back until its next sync.
+                # Resolving it properly needs provenance on the sync_state row
+                # itself — schema change, PG-first, every writer and the manifest
+                # readers involved: issue #2606.
+                logger.warning(
+                    "Keeping sync_state for %r although %s's remote _meta row for it was "
+                    "refused: a live table_registry row has it as its ID (under a different "
+                    "name), and sync_state records no provenance, so it cannot be told "
+                    "whose row this is. If %r never synced, its manifest entry may carry "
+                    "the orphan's hash — clear it by hand.",
+                    table_name,
+                    source_name,
+                    table_name,
                 )
                 continue
             try:

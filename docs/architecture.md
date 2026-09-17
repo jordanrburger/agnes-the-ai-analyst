@@ -140,7 +140,10 @@ left unwritten — `_update_sync_state` only upserts, so an instance already
 carrying the orphan would otherwise keep advertising it forever. Never a name
 some live registry row still claims, though: `sync_state` is keyed globally
 while the refusal is per `(source_type, name)`, so an orphaned `sales` on one
-source must not delete a freshly registered `sales` on another. This
+source must not delete a freshly registered `sales` on another. A match on a
+registry **id** rather than a name is ambiguous — `sync_state.table_id` holds
+either, with no provenance recorded — and is kept with a warning naming the
+table; see issue #2606 for the schema-level fix. This
 applies on both analytics backends — the legacy `_attach_and_create_views` and
 the DuckLake `_ingest_source_ducklake`, which would otherwise re-claim the
 names its own pre-scan had just released. Local and materialized rows in the

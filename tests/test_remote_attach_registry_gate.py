@@ -1053,8 +1053,21 @@ class TestClaimedNamesSurviveTheSyncStateClear:
 
         assert sync_state_repo().get_table_state("sales") is not None
 
-    def test_a_registry_row_whose_id_is_the_name_keeps_it_alive(self, tmp_path, monkeypatch):
-        """sync_state may be keyed by a registry id rather than a name."""
+    def test_a_registry_row_whose_id_is_the_name_keeps_it_alive(self, tmp_path, monkeypatch, caplog):
+        """sync_state may be keyed by a registry id rather than a name — and an
+        id-only match is genuinely ambiguous, so it is kept AND flagged.
+
+        `sync_state.table_id` holds either a registry id or a bare name, with
+        nothing recording which, so a row keyed `sales` may belong to this
+        orphan or to a live row whose id is `sales` and whose name is
+        `Sales Report`. `app/api/sync.py::_reg_for` resolves ids before names,
+        so keeping the wrong one serves the orphan's hash under the live row's
+        identity (Devin review, PR #2600). That predates this cleanup —
+        before it nothing deleted the orphan's row at all — and resolving it
+        needs provenance on sync_state. Keeping is the recoverable direction:
+        deleting a live table's bookkeeping is not put back until its next
+        sync. The warning is the operator's handle on it.
+        """
         from src.repositories import sync_state_repo
 
         self._setup(tmp_path, monkeypatch)
@@ -1062,9 +1075,11 @@ class TestClaimedNamesSurviveTheSyncStateClear:
             monkeypatch, [{"id": "sales", "name": "Sales Report", "source_type": "keboola", "query_mode": "local"}]
         )
 
-        self._rebuild(tmp_path)
+        with caplog.at_level(logging.WARNING):
+            self._rebuild(tmp_path)
 
         assert sync_state_repo().get_table_state("sales") is not None
+        assert any("records no provenance" in r.message for r in caplog.records)
 
     def test_a_name_nothing_claims_is_still_deleted(self, tmp_path, monkeypatch):
         """Positive control — the guard must not block every delete."""
