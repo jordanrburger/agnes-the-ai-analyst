@@ -155,6 +155,14 @@ def resolve(
         typer.echo(f"No issue {issue_id!r}.", err=True)
         typer.echo("  Find it: agnes admin issue list", err=True)
         raise typer.Exit(1)
+    # 409 covers two different conflicts and they need different next steps:
+    # somebody already resolved it, or a support tracker owns its status.
+    if resp.status_code == 409:
+        detail = resp.json().get("detail", {})
+        typer.echo(detail.get("message", "Could not resolve it."), err=True)
+        if detail.get("hint"):
+            typer.echo(f"  {detail['hint']}", err=True)
+        raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()

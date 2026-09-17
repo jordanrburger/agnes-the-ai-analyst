@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -190,6 +191,180 @@ class IssueReportsPgRepository:
                     return None
                 raise IssueAlreadyResolved(issue_id)
         return self.get(issue_id)
+
+    def apply_external_change(
+        self,
+        issue_id: str,
+        *,
+        status: str,
+        external_key: str | None,
+        external_category: str | None,
+        external_updated_at: datetime,
+        comments: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Apply one inbound snapshot from the external tracker, atomically.
+
+        Returns ``{"applied": bool, "reason": str, "comments_added": int}``.
+        ``reason`` is ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
+
+        **The whole thing is one transaction**, because the caller answers
+        ``200`` on success and the sender treats that as durable and never
+        re-pushes what it believes landed. A partial apply that still
+        answered 200 would lose the rest of the change in silence.
+
+        **The fence is the guarded UPDATE**, deliberately not a ``SELECT``
+        first. Each push carries a whole snapshot, and two events on one
+        ticket within the same second produce two snapshots racing each
+        other; the sender keeps no state to order them with, so the receiver
+        is the only side that can. Reading the rowcount makes the database
+        the arbiter, exactly as ``resolve()`` does for two admins.
+
+        A zero-row update has two causes that are not the same answer, so a
+        follow-up read separates them: no such issue, or a snapshot that is
+        not newer than the one already applied.
+
+        ``external_updated_at`` is compared, never ``updated_at`` — see the
+        column's note in ``src/models/issue_reports.py``.
+        """
+        with self._engine.begin() as conn:
+            applied = conn.execute(
+                sa.text(
+                    """
+                    UPDATE issue_reports
+                       SET status = :status,
+                           external_category = :category,
+                           external_updated_at = :updated_at,
+                           -- COALESCE, not a plain assignment: the key is
+                           -- assigned once and never changes, so a snapshot
+                           -- that omits it must not erase what filing set.
+                           external_key = COALESCE(:external_key, external_key),
+                           -- Stamp the resolution on the transition INTO
+                           -- resolved and clear it on the way out. A later
+                           -- snapshot that still says resolved describes the
+                           -- same resolution, so COALESCE keeps the first
+                           -- time rather than advancing it on every push.
+                           resolved_at = CASE
+                               WHEN :is_resolved THEN COALESCE(resolved_at, :updated_at)
+                               ELSE NULL
+                           END,
+                           -- The payload names nobody, and inventing a
+                           -- resolver would put a false name on the record.
+                           resolved_by = CASE WHEN :is_resolved THEN resolved_by ELSE NULL END,
+                           updated_at = current_timestamp
+                     WHERE id = :id
+                       AND (external_updated_at IS NULL OR external_updated_at < :updated_at)
+                    """
+                ),
+                # `is_resolved` rather than comparing `:status` again: one
+                # bind used as both a varchar assignment and a text
+                # comparison leaves Postgres unable to deduce its type
+                # (`AmbiguousParameter`), and a cast to silence that would
+                # be noise around a question the caller has already answered.
+                {
+                    "id": issue_id,
+                    "status": status,
+                    "is_resolved": status == "resolved",
+                    "external_key": external_key,
+                    "category": external_category,
+                    "updated_at": external_updated_at,
+                },
+            ).rowcount
+            if not applied:
+                exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
+                return {
+                    "applied": False,
+                    "reason": "stale" if exists else "unknown_issue",
+                    "comments_added": 0,
+                }
+
+            owner = conn.execute(
+                sa.text("SELECT created_by FROM issue_reports WHERE id = :id"), {"id": issue_id}
+            ).scalar()
+            # The thread arrives WHOLE, not as a delta — that is what makes
+            # it self-healing — so everything already held is skipped. This
+            # also covers echo: a comment Agnes sent carries the id the
+            # tracker gave it, and authorship cannot do the job because both
+            # reply channels produce reporter-authored comments.
+            seen = {
+                row[0]
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT external_comment_id FROM issue_comments "
+                        "WHERE issue_id = :id AND external_comment_id IS NOT NULL"
+                    ),
+                    {"id": issue_id},
+                ).all()
+            }
+
+            added = 0
+            for comment in comments:
+                external_id = str(comment["id"])
+                if external_id in seen:
+                    continue
+                seen.add(external_id)
+                conn.execute(
+                    sa.text(
+                        """
+                        INSERT INTO issue_comments
+                          (id, issue_id, issue_owner_id, author_id, author_email, author_kind, body,
+                           created_at, external_comment_id, author_display_name)
+                        VALUES
+                          (:id, :issue_id, :owner, NULL, NULL, :author_kind, :body,
+                           :created_at, :external_id, :display_name)
+                        """
+                    ),
+                    {
+                        "id": f"isc_{uuid4().hex[:16]}",
+                        "issue_id": issue_id,
+                        # Denormalized from `issue_reports.created_by` so the
+                        # internal table row-filters without a join. Miss it
+                        # and the reporter cannot see the reply written for
+                        # them (connectors/internal/access.py).
+                        "owner": owner,
+                        # Verbatim. The sender classifies identity-first, so
+                        # a local guess would label a reporter's own emailed
+                        # reply as support in their own thread.
+                        "author_kind": comment["author_kind"],
+                        "body": comment["body"],
+                        # The tracker's timestamp, never `current_timestamp`:
+                        # `list_comments` sorts on this, so stamping it now
+                        # would put an older reply after a newer one.
+                        "created_at": comment["created_at"],
+                        "external_id": external_id,
+                        "display_name": comment.get("author_display_name"),
+                    },
+                )
+                added += 1
+
+            if added:
+                conn.execute(
+                    sa.text("UPDATE issue_reports SET last_activity_at = current_timestamp WHERE id = :id"),
+                    {"id": issue_id},
+                )
+
+        return {"applied": True, "reason": "applied", "comments_added": added}
+
+    def mark_external_filed(self, issue_id: str, *, external_key: str) -> None:
+        """Record that this report now exists in the external tracker.
+
+        Setting ``external_key`` is what hands the report's status over: from
+        here the tracker is the system of record for it, and the local
+        Resolve is refused (``app/api/issues.py``). Until it is set, the
+        absence of the key IS the retry queue.
+        """
+        self._update(issue_id, "external_key = :key, external_filed_at = current_timestamp", {"key": external_key})
+
+    def mark_comment_external(self, comment_id: str, *, external_comment_id: str) -> None:
+        """Record the id the tracker gave a comment Agnes sent.
+
+        This is the echo guard: the next inbound snapshot carries that
+        comment back and skips it on this id.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_comments SET external_comment_id = :ext WHERE id = :id"),
+                {"ext": external_comment_id, "id": comment_id},
+            )
 
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
         self._update(issue_id, "screenshot_path = :v", {"v": relative_path})

@@ -1,0 +1,247 @@
+"""Inbound receiver for an external support tracker — ``POST /api/support/changes``.
+
+The other half of the ``support`` config block (``app/support_config.py``).
+An instance mirrors its issue reports to a configured tracker; when something
+changes there, the tracker pushes a snapshot here and this route applies it to
+``issue_reports`` / ``issue_comments``.
+
+Vendor-neutral throughout (``CONTRIBUTING.md`` -> "Vendor-agnostic public
+repo"): a configured endpoint and a shared secret, never a named product.
+
+Five things about this route, each of which has a failure mode behind it:
+
+* **200 means durably applied.** A non-2xx costs the sender nothing — its
+  sweep re-pushes whatever did not land — while a premature 200 loses the
+  change in silence, because the sender never re-sends what it believes
+  arrived. So the whole batch is validated first and each change is applied
+  in its own transaction before the response is built.
+
+* **The push secret is checked before ANY repository is resolved**, which is
+  deliberately the opposite of ``app/api/issues.py``, where the repo is a
+  FastAPI dependency so a DuckDB instance answers a typed 501 rather than a
+  422. Here auth comes first, so an unauthenticated caller learns nothing
+  about this instance — not even which app-state backend it runs. It is also
+  what keeps the mutation parity sweep clean with no exemption: with no
+  secret configured both backends answer the same 503.
+
+* **Unconfigured is 503**, not 404 and not 401. An operator who has not set
+  ``AGNES_SUPPORT_PUSH_SECRET`` has a misconfiguration; saying so beats
+  pretending the route is absent or that the caller guessed wrong. Same
+  posture as ``app/api/jira_webhooks.py``'s missing-secret branch.
+
+* **``author_kind`` is taken verbatim and refused if unrecognised.** The
+  sender classifies identity-first: on an instance whose reporter holds a
+  staff account, re-deriving the kind locally would label that reporter's own
+  emailed reply as support in their own thread. Defaulting an unknown value
+  picks one of those two lies silently; a 400 is visible.
+
+* **An unknown issue is skipped, not fatal.** A report deleted locally must
+  not wedge the rest of the batch: the sweep would re-push the same batch
+  every hour and every other change in it would fail behind the one that
+  cannot apply.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from app import support_config
+from src.models.issue_reports import COMMENT_AUTHOR_KINDS, ISSUE_STATUSES
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["support"])
+
+#: The only contract this endpoint speaks. A sender on a newer one is refused
+#: rather than best-effort parsed: a field whose meaning changed would be
+#: applied under its old meaning, silently.
+CONTRACT_VERSION = 1
+
+#: A snapshot carries every public comment on a report, each capped at 8000
+#: chars by the local comment API. This is a hard ceiling against a hostile or
+#: misbehaving caller, not a working-set estimate. Enforced by STREAMING the
+#: body, so an oversized one is never buffered whole first — same discipline
+#: as ``app/api/sharepoint_webhooks.py``.
+_MAX_BODY_BYTES = 5 * 1024 * 1024
+
+
+class _Invalid(Exception):
+    """A payload this endpoint will not act on. Carries no caller data."""
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse({"ok": False, "error": code, "message": message}, status_code=status)
+
+
+async def _read_bounded_body(request: Request) -> bytes:
+    total = 0
+    chunks: list[bytes] = []
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > _MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="payload_too_large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _bearer(request: Request) -> str:
+    header = (request.headers.get("authorization") or "").strip()
+    scheme, _, token = header.partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else ""
+
+
+def _authenticated(request: Request, secret: str) -> bool:
+    """Constant-time comparison, on BYTES.
+
+    ``hmac.compare_digest`` raises ``TypeError`` on a non-ASCII ``str``, and
+    the header is fully caller-supplied — comparing the strings directly
+    would turn any non-ASCII bearer into an unhandled 500, which is a
+    different answer from 401 and therefore an oracle.
+    """
+    return hmac.compare_digest(_bearer(request).encode("utf-8"), secret.encode("utf-8"))
+
+
+def _timestamp(value: Any, field: str) -> datetime:
+    if not isinstance(value, str):
+        raise _Invalid(f"{field} must be an ISO-8601 timestamp")
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise _Invalid(f"{field} must be an ISO-8601 timestamp") from exc
+
+
+def _text(value: Any, field: str, *, required: bool = True) -> str | None:
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or (required and not value.strip()):
+        raise _Invalid(f"{field} must be a non-empty string" if required else f"{field} must be a string or null")
+    return value
+
+
+def _comment(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise _Invalid("each comment must be an object")
+    kind = raw.get("author_kind")
+    # Verbatim, but not unchecked: an unrecognised kind is refused rather
+    # than defaulted. See the module docstring.
+    if kind not in COMMENT_AUTHOR_KINDS:
+        raise _Invalid(f"comment author_kind must be one of {', '.join(COMMENT_AUTHOR_KINDS)}")
+    return {
+        "id": _text(raw.get("id"), "comment id"),
+        "body": _text(raw.get("body"), "comment body"),
+        "author_kind": kind,
+        "author_display_name": _text(raw.get("author_display_name"), "comment author_display_name", required=False),
+        "created_at": _timestamp(raw.get("created_at"), "comment created_at"),
+    }
+
+
+def _change(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise _Invalid("each change must be an object")
+    status = raw.get("status")
+    if status not in ISSUE_STATUSES:
+        raise _Invalid(f"status must be one of {', '.join(ISSUE_STATUSES)}")
+    comments = raw.get("comments", [])
+    if not isinstance(comments, list):
+        raise _Invalid("comments must be a list")
+    return {
+        "issue_id": _text(raw.get("issue_id"), "issue_id"),
+        "external_key": _text(raw.get("issue_key"), "issue_key", required=False),
+        "status": status,
+        "external_category": _text(raw.get("category"), "category", required=False),
+        "external_updated_at": _timestamp(raw.get("updated_at"), "updated_at"),
+        "comments": [_comment(c) for c in comments],
+    }
+
+
+def _parse(body: bytes) -> list[dict[str, Any]]:
+    """Validate the WHOLE batch before anything is written.
+
+    A bad change in the middle would otherwise leave the ones before it
+    applied behind a 400, and the sender treats a 400 as "nothing happened".
+    """
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise _Invalid("body must be JSON") from exc
+    if not isinstance(payload, dict):
+        raise _Invalid("body must be a JSON object")
+    version = payload.get("contract_version")
+    # A MISSING or non-integer version is a malformed envelope, not a sender
+    # speaking a newer contract — those are different problems and the
+    # operator reading the log should not have to guess which one happened.
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise _Invalid("contract_version must be an integer")
+    if version != CONTRACT_VERSION:
+        raise _Invalid("unsupported_version")
+    changes = payload.get("changes")
+    if not isinstance(changes, list):
+        raise _Invalid("changes must be a list")
+    return [_change(c) for c in changes]
+
+
+@router.post("/api/support/changes")
+async def receive_support_changes(request: Request) -> JSONResponse:
+    """Apply a batch of external-tracker changes; 200 only once durable."""
+    secret = support_config.push_secret()
+    if not secret:
+        # Fail closed BEFORE looking at the request at all, so an instance
+        # with the feature off never compares anything against an empty
+        # secret (which an empty bearer token would match).
+        logger.warning("AGNES_SUPPORT_PUSH_SECRET is not set — refusing support change push")
+        return _error(503, "not_configured", "This instance does not accept support changes.")
+
+    body = await _read_bounded_body(request)
+    if not _authenticated(request, secret):
+        logger.warning("support change push rejected: bad push secret")
+        return _error(401, "unauthorized", "Invalid push secret.")
+
+    try:
+        changes = _parse(body)
+    except _Invalid as exc:
+        code = "unsupported_version" if str(exc) == "unsupported_version" else "invalid_payload"
+        return _error(400, code, str(exc))
+
+    from src.repositories import issue_reports_repo
+
+    repo = issue_reports_repo()
+    applied = stale = unknown = comments_added = 0
+    for change in changes:
+        result = repo.apply_external_change(**change)
+        if result["applied"]:
+            applied += 1
+            comments_added += result["comments_added"]
+        elif result["reason"] == "unknown_issue":
+            unknown += 1
+        else:
+            stale += 1
+
+    if unknown:
+        # Worth a line: it means the tracker holds an item for a report this
+        # instance no longer has, which nothing else will ever surface.
+        logger.info("support change push referenced %d issue(s) this instance does not have", unknown)
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=None,
+        action="issue.external_changes_applied",
+        resource="support/changes",
+        params={"applied": applied, "stale": stale, "unknown": unknown, "comments_added": comments_added},
+    )
+    return JSONResponse(
+        {
+            "ok": True,
+            "applied": applied,
+            "stale": stale,
+            "unknown": unknown,
+            "comments_added": comments_added,
+        }
+    )

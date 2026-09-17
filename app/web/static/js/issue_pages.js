@@ -367,6 +367,16 @@
         (row.resolution_note ? " — " + row.resolution_note : "");
       banner.hidden = false;
       box.hidden = true;
+    } else if (row.external_key) {
+      // A report mirrored to a configured support tracker is resolved THERE:
+      // that tracker owns its status and pushes the change back. Offering
+      // the box here would promise something the server refuses with a 409,
+      // and even if it did not, the next inbound push would flip the report
+      // straight back open and strand the note.
+      banner.textContent =
+        "Tracked as " + row.external_key + " — resolve it in the support tracker and it syncs back here.";
+      banner.hidden = false;
+      box.hidden = true;
     } else {
       banner.hidden = true;
       box.hidden = false;

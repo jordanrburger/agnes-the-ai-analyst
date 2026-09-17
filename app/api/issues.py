@@ -490,6 +490,22 @@ async def resolve_issue(
     row = repo.get(issue_id)
     if row is None:
         raise _err(404, "issue_not_found", f"No issue {issue_id!r}.", hint="Find the id: agnes admin issue list")
+    # A report that has been mirrored to a configured external tracker is
+    # that tracker's to close. Resolving it here produces a state nothing
+    # sends onward, and the next inbound push carries the tracker's own
+    # status with a newer timestamp, clears the fence, and flips the report
+    # back — losing the resolution and leaving the note on a report that
+    # reads as open. Refused exactly when it would be overwritten: a report
+    # with no `external_key` (no tracker configured, before the cutover, or
+    # a send that has not landed) still resolves locally, which is what
+    # keeps this usable on an instance that mirrors nothing.
+    if row.get("external_key"):
+        raise _err(
+            409,
+            "externally_managed",
+            f"#{row['number']} is tracked as {row['external_key']} and is resolved there, not here.",
+            hint="Close it in the support tracker; the change syncs back automatically.",
+        )
     try:
         done = repo.resolve(
             row["id"], resolved_by=admin.get("email") or admin.get("id"), resolution_note=_clean(body.resolution_note)
