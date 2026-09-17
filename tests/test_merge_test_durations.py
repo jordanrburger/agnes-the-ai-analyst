@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import json
 
-from scripts.ci.merge_test_durations import failed_nodeids, main, merge
+from scripts.ci.merge_test_durations import failed_nodeids, merge
+from scripts.ci.merge_test_durations import main as main_cli
 
 
 class TestFailedTestsDoNotRewriteTheirCost:
@@ -82,7 +83,7 @@ class TestCli:
         cache = tmp_path / ".pytest_cache" / "v" / "cache"
         cache.mkdir(parents=True)
         (cache / "lastfailed").write_text(json.dumps(dict.fromkeys(failed, True)))
-        rc = main(
+        rc = main_cli(
             [
                 "--measured",
                 str(tmp_path / "measured.json"),
@@ -119,7 +120,7 @@ class TestTwoMeasurementPasses:
         (tmp_path / "pg.json").write_text(json.dumps({"tests/db_pg/b.py::t": 2.0}))
         into = tmp_path / ".test_durations"
         into.write_text(json.dumps({"tests/gone.py::t": 9.0, "tests/db_pg/b.py::t": 5.0}))
-        rc = main(
+        rc = main_cli(
             [
                 "--measured",
                 str(tmp_path / "main.json"),
@@ -145,7 +146,7 @@ class TestTwoMeasurementPasses:
             d.mkdir(parents=True)
             (d / "lastfailed").write_text(json.dumps(dict.fromkeys(failed, True)))
             caches += ["--cache-dir", str(tmp_path / name)]
-        main(
+        main_cli(
             [
                 "--measured",
                 str(tmp_path / "main.json"),
@@ -173,3 +174,100 @@ class TestACollectionErrorIsNotAnAbsence:
             prune=True,
         )
         assert merged == {"tests/ok.py::test_b": 1.0, "tests/broken.py::test_a": 3.0}
+
+
+class TestEachPassCarriesItsOwnFloor:
+    """Both pytest commands run under `|| true`, so either can die on its own."""
+
+    def _run(self, tmp_path, main, pg, existing, floors):
+        (tmp_path / "main.json").write_text(json.dumps(main))
+        (tmp_path / "pg.json").write_text(json.dumps(pg))
+        into = tmp_path / ".test_durations"
+        into.write_text(json.dumps(existing))
+        argv = [
+            "--measured",
+            str(tmp_path / "main.json"),
+            "--measured",
+            str(tmp_path / "pg.json"),
+            "--into",
+            str(into),
+        ]
+        for floor in floors:
+            argv += ["--min-measured", str(floor)]
+        rc = main_cli(argv)
+        return rc, json.loads(into.read_text())
+
+    def test_a_healthy_pass_cannot_hide_a_truncated_one(self, tmp_path):
+        # The union clears any single floor; only a per-pass check sees that the
+        # Postgres pass crashed after one test.
+        rc, out = self._run(
+            tmp_path,
+            main={f"tests/a.py::t{i}": 1.0 for i in range(30)},
+            pg={"tests/db_pg/a.py::t": 1.0},
+            existing={"tests/db_pg/b.py::t": 7.0},
+            floors=[25, 5],
+        )
+        assert rc == 0
+        assert out["tests/db_pg/b.py::t"] == 7.0, "a truncated pass must not prune the suite it failed to measure"
+
+    def test_both_passes_healthy_still_prunes(self, tmp_path):
+        _, out = self._run(
+            tmp_path,
+            main={f"tests/a.py::t{i}": 1.0 for i in range(30)},
+            pg={f"tests/db_pg/a.py::t{i}": 1.0 for i in range(10)},
+            existing={"tests/gone.py::t": 7.0},
+            floors=[25, 5],
+        )
+        assert "tests/gone.py::t" not in out
+
+    def test_one_floor_applies_to_every_pass(self, tmp_path):
+        _, out = self._run(
+            tmp_path,
+            main={f"tests/a.py::t{i}": 1.0 for i in range(30)},
+            pg={"tests/db_pg/a.py::t": 1.0},
+            existing={"tests/gone.py::t": 7.0},
+            floors=[5],
+        )
+        assert out["tests/gone.py::t"] == 7.0
+
+    def test_a_floor_count_that_matches_neither_is_refused(self, tmp_path):
+        rc, out = self._run(
+            tmp_path,
+            main={"tests/a.py::t": 1.0},
+            pg={"tests/db_pg/a.py::t": 1.0},
+            existing={"tests/gone.py::t": 7.0},
+            floors=[1, 1, 1],
+        )
+        assert rc == 1
+        assert out == {"tests/gone.py::t": 7.0}
+
+
+class TestAFailedConftestTakesItsSubtreeWithIt:
+    """pytest names only the conftest in `lastfailed`; nothing below it collects."""
+
+    def test_the_whole_directory_keeps_its_timings(self):
+        merged = merge(
+            existing={
+                "tests/db_pg/test_users.py::test_a": 4.0,
+                "tests/db_pg/nested/test_x.py::test_b": 5.0,
+                "tests/other.py::test_c": 6.0,
+            },
+            measured={"tests/ok.py::test_d": 1.0},
+            failed={"tests/db_pg/conftest.py"},
+            prune=True,
+        )
+        assert merged == {
+            "tests/ok.py::test_d": 1.0,
+            "tests/db_pg/test_users.py::test_a": 4.0,
+            "tests/db_pg/nested/test_x.py::test_b": 5.0,
+        }
+        assert "tests/other.py::test_c" not in merged
+
+    def test_a_sibling_directory_with_a_similar_prefix_is_not_protected(self):
+        merged = merge(
+            existing={"tests/db_pg_extra/test_x.py::t": 3.0},
+            measured={"tests/ok.py::t": 1.0},
+            failed={"tests/db_pg/conftest.py"},
+            prune=True,
+        )
+        assert merged == {"tests/ok.py::t": 1.0}

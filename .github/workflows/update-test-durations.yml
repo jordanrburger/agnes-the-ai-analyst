@@ -91,6 +91,13 @@ jobs:
         # entries for tests that no longer exist (`--store-durations` only ever
         # merges, so the file had grown to 36 896 entries / 3.1 MB with nothing
         # ever removed). See the script's docstring.
+        #
+        # One `--min-measured` per `--measured`, in the same order: both pytest
+        # commands run under `|| true`, so a floor on their COMBINED count could
+        # not tell "both passes ran" from "the 32k pass ran and the 4k one died
+        # after one test" — and pruning would then read every unmeasured db_pg
+        # test as deleted. Floors sit well under the real counts (~32k / ~4k);
+        # they catch a collapse, not ordinary drift.
         run: |
           python3 scripts/ci/merge_test_durations.py \
             --measured "$RUNNER_TEMP/measured-main.json" \
@@ -98,7 +105,8 @@ jobs:
             --cache-dir "$RUNNER_TEMP/cache-main" \
             --cache-dir "$RUNNER_TEMP/cache-pg" \
             --into .test_durations \
-            --min-measured 25000
+            --min-measured 25000 \
+            --min-measured 3000
 
       - name: Open PR if durations changed
         run: |

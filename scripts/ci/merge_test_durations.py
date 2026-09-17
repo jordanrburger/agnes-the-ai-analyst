@@ -26,17 +26,20 @@ disk and never removes anything, so entries for deleted and renamed tests
 accumulate forever (25 705 -> 36 896 in three refreshes, 0 removed, 3.1 MB).
 Rebuilding from the measured set drops them.
 
-``--min-measured`` is the seatbelt: if the run died early, we merge without
-pruning rather than committing a file that has forgotten most of the suite.
+``--measured``/``--cache-dir``/``--min-measured`` repeat because the
+regeneration mirrors ``ci.yml``: one pass for ``tests/ connectors/`` without
+``tests/db_pg``, one for ``tests/db_pg`` alone, exactly as the ``test-shard``
+and ``test-pg`` matrices run them. Measuring them in a single session would
+leave a pgserver competing for the runner's two vCPUs during ~35% of the
+non-db_pg tests, whose shards never see one — noise that pytest-split's
+contiguous chunks concentrate rather than average out.
 
-``--measured``/``--cache-dir`` repeat because the regeneration mirrors
-``ci.yml``: one pass for ``tests/ connectors/`` without ``tests/db_pg``, one
-for ``tests/db_pg`` alone, exactly as the ``test-shard`` and ``test-pg``
-matrices run them. Measuring them in a single session would leave a pgserver
-competing for the runner's two vCPUs during ~35% of the non-db_pg tests, whose
-shards never see one — noise that pytest-split's contiguous chunks concentrate
-rather than average out. The union of the passes is the collected suite, so
-pruning is computed across both.
+``--min-measured`` is the seatbelt, and it is checked PER PASS. Both pytest
+commands run under ``|| true``, so either can die early; a floor applied to the
+union cannot tell the difference between "both passes ran" and "the big one ran
+and the small one crashed after one test". The union would clear the floor
+either way, and pruning would then read every unmeasured test of the truncated
+pass as deleted. If any pass falls short we merge without pruning at all.
 """
 
 from __future__ import annotations
@@ -87,9 +90,17 @@ def merge(
     # would silently forget every timing in it. pytest records a collection
     # error under the bare file path, which is the signal that the file's
     # absence from `measured` means "did not run", not "no longer exists".
+    #
+    # A `conftest.py` that fails to import takes its whole DIRECTORY with it —
+    # pytest collects nothing below it — while `lastfailed` names only the
+    # conftest. Matching the bare path exactly would protect nothing (no test
+    # nodeid lives in a conftest) and prune the entire subtree, which for
+    # `tests/db_pg/conftest.py` is every Postgres contract timing there is.
     unimported = {f for f in failed if "::" not in f}
+    blocked_dirs = tuple(f.rsplit("/", 1)[0] + "/" for f in unimported if f.rsplit("/", 1)[-1] == "conftest.py")
     for nodeid, value in existing.items():
-        if nodeid.split("::")[0] in unimported:
+        path = nodeid.split("::")[0]
+        if path in unimported or path.startswith(blocked_dirs):
             merged.setdefault(nodeid, value)
     return merged
 
@@ -110,17 +121,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--min-measured",
         type=int,
-        default=0,
-        help="below this many measured tests the run is treated as truncated: merge, do not prune",
+        action="append",
+        default=None,
+        help=(
+            "below this many measured tests a PASS is treated as truncated and nothing is pruned. "
+            "Give one value to apply to every pass, or one per --measured in the same order."
+        ),
     )
     args = parser.parse_args(argv)
 
+    floors = args.min_measured or [0]
+    if len(floors) == 1:
+        floors = floors * len(args.measured)
+    if len(floors) != len(args.measured):
+        print(f"::error::{len(floors)} --min-measured values for {len(args.measured)} --measured passes")
+        return 1
+
     measured: dict[str, float] = {}
-    for path in args.measured:
+    truncated: list[str] = []
+    for path, floor in zip(args.measured, floors, strict=True):
         one = load_json(path, None)
         if not isinstance(one, dict) or not one:
             print(f"::error::no usable durations at {path} — refusing to rewrite {args.into}")
             return 1
+        if len(one) < floor:
+            truncated.append(f"{path.name} measured {len(one)} < {floor}")
         measured.update(one)
 
     existing = load_json(args.into, {})
@@ -130,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     for cache_dir in args.cache_dir or [Path(".pytest_cache")]:
         failed |= failed_nodeids(cache_dir)
 
-    prune = len(measured) >= args.min_measured
+    prune = not truncated
     merged = merge(existing, measured, failed, prune=prune)
 
     args.into.write_text(json.dumps(merged, sort_keys=True, indent=4) + "\n")
@@ -141,8 +166,8 @@ def main(argv: list[str] | None = None) -> int:
         f"{'pruned' if prune else 'kept'} {dropped} stale entr{'y' if dropped == 1 else 'ies'} "
         f"-> {len(merged)} total"
     )
-    if not prune:
-        print(f"::warning::only {len(measured)} tests measured (< {args.min_measured}) — merged without pruning")
+    if truncated:
+        print(f"::warning::truncated pass ({'; '.join(truncated)}) — merged without pruning")
     return 0
 
 

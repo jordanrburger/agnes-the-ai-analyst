@@ -112,3 +112,13 @@ class TestFailuresDoNotReachTheBalancer:
         for invocation in _pytest_invocations(_run_bodies(REFRESH, "regenerate")):
             assert "--durations-path" in invocation, invocation
             assert ".test_durations" not in invocation, invocation
+
+
+class TestEveryPassIsSeatbelted:
+    def test_each_measured_pass_carries_its_own_floor(self):
+        # A floor on the passes' COMBINED count cannot tell "both ran" from
+        # "the big one ran and the small one died", and pruning would then read
+        # the small pass's whole suite as deleted.
+        body = re.sub(r"\\\s*\n\s*", " ", _run_bodies(REFRESH, "regenerate"))
+        merge = next(line for line in body.splitlines() if "merge_test_durations.py" in line)
+        assert merge.count("--measured") == merge.count("--min-measured"), merge
