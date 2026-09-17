@@ -10651,6 +10651,7 @@ def _source_inventory(user: dict | None = None) -> dict:
     corpus_status_counts: dict[str, dict[str, int]] = {}
     collection_grants_by_id: dict[str, set] = {}
     group_names_by_id: dict[str, str] = {}
+    latest_crawl_by_connection: dict[str, dict] = {}
     if sharepoint_conns:
         try:
             from src.repositories import corpus_files_repo
@@ -10669,6 +10670,20 @@ def _source_inventory(user: dict | None = None) -> dict:
             group_names_by_id = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
         except Exception as e:
             logger.warning("data-sources pipelines: group names unavailable: %s", e)
+        try:
+            # Issue #2595 — every SharePoint connection's newest top-level
+            # run in ONE indexed `DISTINCT ON` (never one round trip per
+            # card), so the card can say "last run 6 min ago" at render
+            # time instead of waiting on, and depending entirely on, the
+            # live status poll. PG-only (A3): a DuckDB-backed instance
+            # leaves this empty and every card's `last_crawl` stays `None`.
+            from src.repositories import extraction_runs_repo
+
+            latest_crawl_by_connection = extraction_runs_repo().list_latest_for_connections(
+                [str(c["id"]) for c in sharepoint_conns]
+            )
+        except Exception as e:
+            logger.debug("data-sources pipelines: latest extraction runs unavailable: %s", e)
 
     now = datetime.now(UTC)
     for conn in [*connections, *derived]:
@@ -10783,6 +10798,7 @@ def _source_inventory(user: dict | None = None) -> dict:
                 corpus_status_counts=corpus_status_counts,
                 collection_grants_by_id=collection_grants_by_id,
                 group_names_by_id=group_names_by_id,
+                latest_crawl_by_connection=latest_crawl_by_connection,
             )
 
         # ── Feeds: packages holding this source's tables → groups granted →
@@ -10898,6 +10914,7 @@ def _sharepoint_pipeline_cell(
     corpus_status_counts: dict[str, dict[str, int]] | None = None,
     collection_grants_by_id: dict[str, set] | None = None,
     group_names_by_id: dict[str, str] | None = None,
+    latest_crawl_by_connection: dict[str, dict] | None = None,
 ) -> dict:
     """The file-source pipeline strip + card rows for a SharePoint connection
     (spec §13.2 "Source card"): crawl → text extraction + scan transcription
@@ -10905,15 +10922,19 @@ def _sharepoint_pipeline_cell(
     above), the static schedule line, the certificate row (origin + set-date,
     never the value), the identity-matching row, and the LAST persisted
     ingest run's error badges — each carrying its itemized detail for the
-    admin's filtered drawer.
+    admin's filtered drawer — and `last_crawl`, the newest top-level
+    `extraction_runs` row (issue #2595; not to be confused with `last_run`
+    below, which is the newest FACTS-INGEST run report and a different
+    table entirely).
 
-    `corpus_status_counts`/`collection_grants_by_id`/`group_names_by_id` are
-    optional PRECOMPUTED batched reads: `_source_inventory` builds each ONCE
-    across every SharePoint connection on the page (rather than once per
-    connection, per scope) and passes them down. Omitting any (any direct/
-    isolated call, e.g. a unit test) falls back to computing it for just this
-    connection — the same answer, at the one-connection cost this function
-    used to pay for every connection on the page. `group_names_by_id` (id →
+    `corpus_status_counts`/`collection_grants_by_id`/`group_names_by_id`/
+    `latest_crawl_by_connection` are optional PRECOMPUTED batched reads:
+    `_source_inventory` builds each ONCE across every SharePoint connection
+    on the page (rather than once per connection, per scope) and passes them
+    down. Omitting any (any direct/isolated call, e.g. a unit test) falls
+    back to computing it for just this connection — the same answer, at the
+    one-connection cost this function used to pay for every connection on
+    the page. `group_names_by_id` (id →
     name, `user_groups_repo().list_all()`) is what lets `identity.
     group_names` name the matched groups without a second round-trip once
     the card is expanded (source-card redesign §8 — the head's `Shared
@@ -10991,6 +11012,49 @@ def _sharepoint_pipeline_cell(
             logger.warning("sharepoint pipeline cell: could not list corpus files: %s", e)
     cell["crawl"] = {"documents": documents}
     cell["extract"] = extracted
+
+    # ── last_crawl: the newest TOP-LEVEL `extraction_runs` row for this
+    # connection, or `None` when it has genuinely never run (issue #2595).
+    #
+    # Server-rendered on purpose. The card's state chip used to learn "has
+    # this ever run" ONLY from the live `…/extraction/status` poll, and its
+    # one healthy rung required `next_run_at` as well — which is `null`
+    # whenever the instance-wide sweep (`extraction.schedule`, shipped
+    # EMPTY) is unconfigured or this connection's own cadence is `off`. On a
+    # stock instance that rung was unreachable, so a connection with a
+    # finished crawl behind it read "Never run" forever: reported against an
+    # instance with 292k files indexed and an 805k-fact graph built out of
+    # them, which is the opposite of an empty state and invites a needless
+    # full re-crawl. The chip now reads this at first paint and the head's
+    # `Last run` tile prints its checkpoint; the poll still overrides both
+    # the moment it lands, being newer and richer.
+    #
+    # Batched by `_source_inventory` across every SharePoint connection on
+    # the page (`list_latest_for_connections`, one indexed `DISTINCT ON`)
+    # and passed in; a direct/isolated call (a unit test) falls back to the
+    # same method scoped to this connection alone. PG-only (A3 ratchet —
+    # `extraction_runs` has no DuckDB sibling), so a DuckDB-backed instance
+    # degrades to `None` here exactly like every other sub-block, never a
+    # 500 for the whole page.
+    cell["last_crawl"] = None
+    try:
+        by_connection = latest_crawl_by_connection
+        if by_connection is None:
+            from src.repositories import extraction_runs_repo
+
+            by_connection = extraction_runs_repo().list_latest_for_connections([str(conn["id"])])
+        run = by_connection.get(str(conn["id"]))
+        if run:
+            cell["last_crawl"] = {
+                "id": run.get("id"),
+                "status": run.get("status"),
+                "started_at": run.get("started_at"),
+                "finished_at": run.get("finished_at"),
+                "checkpoint_at": run.get("checkpoint_at"),
+                "files_done": run.get("files_done"),
+            }
+    except Exception as e:  # noqa: BLE001 — a status cell degrades, never a 500
+        logger.debug("sharepoint pipeline cell: last crawl unavailable for %s: %s", conn.get("id"), e)
 
     # ── facts / graph: NOT computed here (perf follow-up, 2026-09-03 live
     # finding). `count_visible_facts_for_collections`/`count_visible_edges_
