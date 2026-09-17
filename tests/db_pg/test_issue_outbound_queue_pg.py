@@ -1,0 +1,309 @@
+"""The outbound send queue — what the sender and its retry worker select.
+
+There is no queue table. **The absence of a delivery marker IS the queue**: a
+report with no ``external_key`` has not been filed, a reporter comment with no
+``external_comment_id`` has not been sent, and the next worker tick picks up
+whatever the immediate background send did not finish. That is safe because
+the receiving side keys idempotency on the Agnes id, so a re-send of something
+that actually landed comes back as a replay rather than a duplicate.
+
+Three rules here guard against damage that cannot be undone once it happens:
+
+* **``cutover_at`` is a floor on `created_at`, and reports before it are never
+  selected.** Backfilling a tenant that has run Agnes for months means a
+  ticket per historical report and an EMAIL per ticket, to people who filed
+  months ago and have long since moved on. A wrong comparison here is not a
+  bug you fix forward.
+* **``external_error`` removes a row from the queue.** It is set only for
+  genuinely non-retryable failures, and it must be clearable, or one transient
+  blip strands a report for ever.
+* **Comments on one issue go oldest first, and that issue stops at its first
+  failure.** A failed first comment and a successful second puts the
+  conversation backwards in the tracker, permanently — nothing reorders a
+  thread after the fact.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _pg_only(state_backend):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+
+
+def _repo():
+    from src.repositories import issue_reports_repo
+
+    return issue_reports_repo()
+
+
+def _file(client, analyst_token: str, *, title: str = "Tables render raw") -> dict:
+    r = client.post("/api/issues", json={"title": title}, headers=_auth(analyst_token))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _backdate(issue_id: str, when: datetime) -> None:
+    """Move a report's ``created_at``, which is what ``cutover_at`` compares."""
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET created_at = :t WHERE id = :id"),
+            {"t": when, "id": issue_id},
+        )
+
+
+def _ids(rows) -> list[str]:
+    return [r["id"] for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Reports — the cutover floor
+# ---------------------------------------------------------------------------
+
+
+def test_a_report_after_the_cutover_is_queued(state_backend, seeded_app_both):
+    _pg_only(state_backend)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+
+    pending = _repo().list_pending_reports(cutover_at=datetime.now(UTC) - timedelta(days=1), limit=50)
+
+    assert row["id"] in _ids(pending)
+
+
+def test_a_report_before_the_cutover_is_never_queued(state_backend, seeded_app_both):
+    """The one that mails historical reporters if it regresses."""
+    _pg_only(state_backend)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    _backdate(row["id"], datetime(2020, 1, 1, tzinfo=UTC))
+
+    pending = _repo().list_pending_reports(cutover_at=datetime.now(UTC) - timedelta(days=1), limit=50)
+
+    assert row["id"] not in _ids(pending)
+
+
+def test_a_report_exactly_at_the_cutover_is_queued(state_backend, seeded_app_both):
+    """The boundary is inclusive, and it is stated rather than left to a
+    reader of the SQL: a report filed in the same instant the operator named
+    is on the mirrored side of the line."""
+    _pg_only(state_backend)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    exact = _repo().get(row["id"])["created_at"]
+
+    pending = _repo().list_pending_reports(cutover_at=exact, limit=50)
+
+    assert row["id"] in _ids(pending)
+
+
+def test_no_cutover_means_mirror_nothing(state_backend, seeded_app_both):
+    """``cutover_at`` unset is "mirror nothing", never "mirror everything".
+
+    ``support_config.cutover_at()`` returns ``None`` for an unset value AND
+    for an unparseable one, so a typo must not become a backfill.
+    """
+    _pg_only(state_backend)
+    _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+
+    assert _repo().list_pending_reports(cutover_at=None, limit=50) == []
+
+
+# ---------------------------------------------------------------------------
+# Reports — what leaves the queue
+# ---------------------------------------------------------------------------
+
+
+def test_a_filed_report_leaves_the_queue(state_backend, seeded_app_both):
+    _pg_only(state_backend)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    since = datetime.now(UTC) - timedelta(days=1)
+    _repo().mark_external_filed(row["id"], external_key="EXT-1")
+
+    assert row["id"] not in _ids(_repo().list_pending_reports(cutover_at=since, limit=50))
+
+
+def test_a_report_with_a_recorded_error_leaves_the_queue(state_backend, seeded_app_both):
+    """``external_error`` is for non-retryable failures only — a 400-class
+    answer nothing will fix by trying again. Leaving such a row in the queue
+    re-sends it every tick for ever."""
+    _pg_only(state_backend)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    since = datetime.now(UTC) - timedelta(days=1)
+    _repo().mark_external_error(row["id"], error="400 invalid_payload")
+
+    assert row["id"] not in _ids(_repo().list_pending_reports(cutover_at=since, limit=50))
+    assert _repo().get(row["id"])["external_error"] == "400 invalid_payload"
+
+
+def test_a_recorded_error_can_be_cleared_back_into_the_queue(state_backend, seeded_app_both):
+    """Required, not a nicety: without it one transient failure misclassified
+    as permanent strands a report with nothing able to retry it."""
+    _pg_only(state_backend)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    since = datetime.now(UTC) - timedelta(days=1)
+    _repo().mark_external_error(row["id"], error="400 invalid_payload")
+
+    _repo().mark_external_error(row["id"], error=None)
+
+    assert row["id"] in _ids(_repo().list_pending_reports(cutover_at=since, limit=50))
+
+
+def test_the_queue_is_oldest_first_and_limited(state_backend, seeded_app_both):
+    """Oldest first so a backlog drains in the order people filed, and the
+    limit is what keeps one tick bounded."""
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    first = _file(c, token, title="first")
+    second = _file(c, token, title="second")
+    third = _file(c, token, title="third")
+    since = datetime.now(UTC) - timedelta(days=1)
+
+    pending = _ids(_repo().list_pending_reports(cutover_at=since, limit=2))
+
+    assert pending == [first["id"], second["id"]], "oldest first, capped at the limit"
+    assert third["id"] not in pending
+
+
+# ---------------------------------------------------------------------------
+# The empty-key guard
+# ---------------------------------------------------------------------------
+
+
+def test_filing_with_a_blank_key_is_refused(state_backend, seeded_app_both):
+    """``''`` is externally managed to ``resolve()``'s ``external_key IS
+    NULL`` guard, so storing it would refuse the local Resolve on a report no
+    tracker holds — naming the empty string as where to go and close it.
+
+    The receiver already normalises a blank inbound ``issue_key`` to NULL;
+    this is the same guard on the OUTBOUND side, which is the caller that
+    could otherwise reintroduce the state. Raised rather than silently
+    ignored: a sender handing over a blank key is broken, and a no-op would
+    leave it looking delivered.
+    """
+    _pg_only(state_backend)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+
+    for blank in ("", "   "):
+        with pytest.raises(ValueError):
+            _repo().mark_external_filed(row["id"], external_key=blank)
+
+    assert _repo().get(row["id"])["external_key"] is None
+
+
+# ---------------------------------------------------------------------------
+# Comments
+# ---------------------------------------------------------------------------
+
+
+def _comment(client, issue_id: str, token: str, body: str) -> dict:
+    r = client.post(f"/api/issues/{issue_id}/comments", json={"body": body}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_only_reporter_comments_are_queued(state_backend, seeded_app_both):
+    """An admin's reply in ``/admin/issues`` is deliberately excluded.
+
+    Not a `WHERE` clause to flip later: attribution on the outbound comment is
+    built from the reporter, so widening this alone would post an admin's
+    words under the reporter's name. See the support-intake TODO, "Admin
+    messages reach Jira".
+    """
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    mine = _comment(c, row["id"], seeded_app_both["analyst_token"], "more detail")
+    theirs = _comment(c, row["id"], seeded_app_both["admin_token"], "on it")
+
+    queued = _ids(_repo().list_pending_comments(limit=50))
+
+    assert mine["id"] in queued
+    assert theirs["id"] not in queued, "an admin reply must not be sent under the reporter's name"
+
+
+def test_a_comment_that_arrived_from_the_tracker_is_not_sent_back(state_backend, seeded_app_both):
+    """The echo guard. A synced comment already carries the tracker's id, so
+    it is excluded on that alone — which is also why authorship cannot do this
+    job: both reply channels produce reporter-authored comments."""
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _repo().apply_external_change(
+        row["id"],
+        status="open",
+        external_key="EXT-1",
+        external_category=None,
+        external_updated_at=datetime(2026, 9, 17, 12, 0, tzinfo=UTC),
+        comments=[
+            {
+                "id": "ext-c-1",
+                "body": "Support replied",
+                "author_kind": "reporter",
+                "author_display_name": "Someone",
+                "created_at": datetime(2026, 9, 17, 12, 1, tzinfo=UTC),
+            }
+        ],
+    )
+
+    queued = _repo().list_pending_comments(limit=50)
+
+    assert [q for q in queued if q.get("external_comment_id")] == []
+    assert "ext-c-1" not in [q.get("external_comment_id") for q in queued]
+
+
+def test_a_sent_comment_leaves_the_queue(state_backend, seeded_app_both):
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    cm = _comment(c, row["id"], seeded_app_both["analyst_token"], "more detail")
+    _repo().mark_comment_external(cm["id"], external_comment_id="120388")
+
+    assert cm["id"] not in _ids(_repo().list_pending_comments(limit=50))
+
+
+def test_a_comment_with_a_recorded_error_leaves_the_queue(state_backend, seeded_app_both):
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    cm = _comment(c, row["id"], seeded_app_both["analyst_token"], "more detail")
+    _repo().mark_comment_external_error(cm["id"], error="404 unknown issue")
+
+    assert cm["id"] not in _ids(_repo().list_pending_comments(limit=50))
+
+
+def test_comments_come_back_grouped_by_issue_oldest_first(state_backend, seeded_app_both):
+    """The ordering the caller depends on to keep a thread in order.
+
+    Grouped by issue so the caller can stop one issue at its first failure
+    without abandoning every other issue's comments, and oldest-first within
+    an issue because nothing reorders a tracker thread after the fact.
+    """
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    a = _file(c, token, title="issue A")
+    b = _file(c, token, title="issue B")
+    a1 = _comment(c, a["id"], token, "a first")
+    b1 = _comment(c, b["id"], token, "b first")
+    a2 = _comment(c, a["id"], token, "a second")
+
+    queued = _repo().list_pending_comments(limit=50)
+    by_issue: dict[str, list[str]] = {}
+    for q in queued:
+        by_issue.setdefault(q["issue_id"], []).append(q["id"])
+
+    assert by_issue[a["id"]] == [a1["id"], a2["id"]], "oldest first within an issue"
+    assert by_issue[b["id"]] == [b1["id"]]
+    # Grouped: every comment of one issue is contiguous in the result.
+    order = [q["issue_id"] for q in queued]
+    assert len(set(order)) == len({*order}), "sanity"
+    assert order == sorted(order, key=order.index), "an issue's comments are contiguous"

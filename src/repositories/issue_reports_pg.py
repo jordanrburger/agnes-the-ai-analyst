@@ -440,8 +440,124 @@ class IssueReportsPgRepository:
         here the tracker is the system of record for it, and the local
         Resolve is refused (``app/api/issues.py``). Until it is set, the
         absence of the key IS the retry queue.
+
+        **A blank key is refused, not stored.** ``resolve()``'s guard is
+        ``external_key IS NULL``, so ``''`` reads as externally managed: it
+        would refuse the local Resolve on a report no tracker holds and name
+        the empty string as where to go and close it instead. The inbound
+        receiver already normalises a blank ``issue_key`` to NULL
+        (``app/api/support.py::_text``); this is the same guard on the
+        outbound side, which is the only other caller that could introduce
+        the state. It raises rather than no-ops because a sender handing over
+        a blank key is broken, and silence would leave the report looking
+        delivered while it sits unfiled for ever.
         """
-        self._update(issue_id, "external_key = :key, external_filed_at = current_timestamp", {"key": external_key})
+        key = (external_key or "").strip()
+        if not key:
+            raise ValueError(f"external_key must be a non-empty string (issue {issue_id})")
+        self._update(issue_id, "external_key = :key, external_filed_at = current_timestamp", {"key": key})
+
+    def mark_external_error(self, issue_id: str, *, error: str | None) -> None:
+        """Record — or clear — a NON-RETRYABLE outbound failure on a report.
+
+        Setting it takes the row out of the send queue; passing ``None``
+        puts it back. Both directions matter: ``external_error`` exists for
+        the 400-class answers that retrying cannot fix, and a transient
+        failure misclassified as permanent would otherwise strand the report
+        with nothing left able to send it.
+        """
+        self._update(issue_id, "external_error = :err", {"err": error})
+
+    def mark_comment_external_error(self, comment_id: str, *, error: str | None) -> None:
+        """The comment-level counterpart. Same clearable contract.
+
+        It exists separately because a comment whose issue answers 404 would
+        otherwise retry for ever on its own schedule.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE issue_comments SET external_error = :err WHERE id = :id"),
+                {"err": error, "id": comment_id},
+            )
+
+    def list_pending_reports(self, *, cutover_at: datetime | None, limit: int = 50) -> list[dict[str, Any]]:
+        """Reports filed at or after ``cutover_at`` that have not been sent.
+
+        **``cutover_at=None`` selects NOTHING.** Unset means "mirror
+        nothing", never "mirror everything" — and ``support_config.
+        cutover_at()`` also returns ``None`` for an UNPARSEABLE value, so a
+        typo in the operator's config must fail toward silence. The other
+        direction backfills a tenant that has run Agnes for months: one
+        ticket per historical report and one email per ticket, to people who
+        filed long ago. That is not a mistake anybody can take back.
+
+        The comparison is ``>=`` so a report filed in the same instant the
+        operator named is mirrored. Oldest first, so a backlog drains in the
+        order people filed it; ``limit`` is what bounds one tick.
+        """
+        if cutover_at is None:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        _ROW_SELECT
+                        + """ WHERE r.external_key IS NULL
+                                AND r.external_error IS NULL
+                                AND r.created_at >= :cutover
+                              ORDER BY r.created_at, r.number
+                              LIMIT :limit"""
+                    ),
+                    {"cutover": cutover_at, "limit": max(1, min(int(limit), 500))},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row(r) for r in rows]
+
+    def list_pending_comments(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """Reporter comments not yet sent, grouped by issue, oldest first.
+
+        Three conditions, each load-bearing:
+
+        * ``author_kind = 'reporter'`` — an admin's reply in ``/admin/issues``
+          is excluded because the outbound attribution is built from the
+          reporter, so sending one would put an admin's words under the
+          reporter's name. Widening this needs an author on the contract
+          first, not just a different ``WHERE``.
+        * ``external_comment_id IS NULL`` — the echo guard. A comment that
+          ARRIVED from the tracker already carries its id, and authorship
+          cannot tell the two apart: both reply channels produce
+          reporter-authored comments.
+        * ``external_error IS NULL`` — same clearable non-retryable contract
+          as the report level.
+
+        **Ordered by issue, then time.** The caller stops an issue at its
+        first failure, and grouping is what lets it do that without
+        abandoning every other issue's comments in the same tick. Within an
+        issue it is strictly oldest-first, because a failed first comment and
+        a delivered second puts the conversation backwards in the tracker
+        permanently — nothing reorders a thread after the fact.
+        """
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT c.* FROM issue_comments c
+                         WHERE c.author_kind = 'reporter'
+                           AND c.external_comment_id IS NULL
+                           AND c.external_error IS NULL
+                         ORDER BY c.issue_id, c.created_at, c.id
+                         LIMIT :limit
+                        """
+                    ),
+                    {"limit": max(1, min(int(limit), 500))},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
 
     #: Every column that describes the external link, cleared together. The
     #: fence is in here for a reason of its own: left behind, a timestamp

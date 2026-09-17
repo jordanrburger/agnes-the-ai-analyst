@@ -415,14 +415,24 @@ def test_an_empty_string_key_is_cleared_rather_than_refused(state_backend, seede
     "nothing to clear" the report would be stuck with the one route that can
     free it refusing to — this feature's own trap, reappearing at the edge.
 
-    The receiver normalises a blank `issue_key` to NULL already
-    (`app/api/support.py::_text`), but `mark_external_filed` does not, so the
-    state is one unguarded caller away rather than impossible.
+    **No writer in the app can produce this state any more** — the receiver
+    normalises a blank `issue_key` to NULL (`app/api/support.py::_text`) and
+    `mark_external_filed` now refuses one outright. That is why the row is
+    staged with direct SQL rather than through the repository: the recovery
+    has to hold for a state that arrives some other way — a restored backup,
+    a migration, a future writer, somebody's psql session — and a test that
+    could only reach it through a writer would quietly retire the moment that
+    writer was guarded. Defence in depth, not a dead test.
     """
     _pg_only(state_backend)
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
     c, admin = seeded_app_both["client"], seeded_app_both["admin_token"]
     row = _file(c, seeded_app_both["analyst_token"])
-    _mirror(row["id"], key="")
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET external_key = '' WHERE id = :id"), {"id": row["id"]})
 
     # The premise: an empty key really does lock the local Resolve.
     assert c.post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_auth(admin)).status_code == 409
