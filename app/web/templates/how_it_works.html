@@ -724,7 +724,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
           <div>
             <p class="aic-eyebrow">Your workspace</p>
             <h2>What {{ instance_brand_short }} knows</h2>
-            <p class="hiw-lede">Four kinds of company knowledge, curated by your team. Everything you are granted is reachable in chat here <em>and</em> by any tool you connect below &mdash; and nothing you aren't.</p>
+            {# The third claim of the same kind, one section up from the two
+               above: with chat off, "reachable in chat here" names the one
+               route this instance does not have. What is "here" without chat
+               is the Library — which is what this section is about. #}
+            <p class="hiw-lede">Four kinds of company knowledge, curated by your team. Everything you are granted is reachable {% if can_chat %}in chat here{% else %}in your Library here{% endif %} <em>and</em> by any tool you connect below &mdash; and nothing you aren't.</p>
           </div>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>

@@ -84,7 +84,16 @@ def _eyebrow(html: str) -> str:
 
 @pytest.mark.parametrize(
     "section,name",
-    [("data_package", "Data packages"), ("memory_domain", "Memory")],
+    [
+        ("data_package", "Data packages"),
+        ("memory_domain", "Memory"),
+        # The two keys where the template's own copy of the vocabulary had
+        # drifted from the band it opens, before the name was resolved from
+        # `_SECTION_LABELS`: these expectations are the BAND headings, so a
+        # future edit to one without the other fails here.
+        ("files", "Artifacts"),
+        ("data_app", "Apps"),
+    ],
 )
 def test_section_entry_names_where_the_reader_landed(seeded_app, section, name):
     """Clicking one name must confirm the reader got to that place.

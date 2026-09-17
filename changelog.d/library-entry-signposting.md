@@ -30,8 +30,10 @@
   the entry the reader came through. The detail-page back link follows.
 - The how-it-works page no longer describes web chat as available on an
   instance where it is switched off. Gating the links left the surrounding
-  claims — "Ask in chat" and "chat above already works" — telling the reader a
-  route was live that the page itself cannot open.
+  claims — "Ask in chat", "chat above already works" and "everything you are
+  granted is reachable in chat here" — telling the reader a route was live
+  that the page itself cannot open. Each keeps its non-chat form, so the
+  guidance is narrowed rather than removed.
 - The home page no longer promises a "flea market" by that name; the shelf it
   refers to is described as community-published items, matching what the
   interface actually calls them.
