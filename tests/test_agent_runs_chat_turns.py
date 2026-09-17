@@ -29,7 +29,14 @@ from unittest.mock import AsyncMock, MagicMock
 import duckdb
 import pytest
 
-from app.chat.agent_run_chat import CHAT_TRIGGER_KIND, ChatRun, chat_run_outcome, close_chat_run, open_chat_run
+from app.chat.agent_run_chat import (
+    CHAT_TRIGGER_KIND,
+    WITHHELD_PROMPT,
+    ChatRun,
+    chat_run_outcome,
+    close_chat_run,
+    open_chat_run,
+)
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
@@ -76,6 +83,18 @@ class FakeRunsRepo:
     def acknowledge(self, run_id, user_id):
         self.acknowledged.append((run_id, user_id))
         return True
+
+
+class _FakeUsersRepo:
+    """Resolves every chat address to one user id — the manager's own
+    `users_repo().get_by_email(...)` lookup, which in this harness has no
+    seeded rows to find."""
+
+    def __init__(self, user_id: str):
+        self._user_id = user_id
+
+    def get_by_email(self, email):
+        return {"id": self._user_id, "email": email}
 
 
 class FakeAgentsRepo:
@@ -171,7 +190,7 @@ class TestOpeningAChatRun:
             agent_id="ag_1",
             session_id="chat_abc",
             prompt="how did revenue do?",
-            triggered_by_user_id="user_9",
+            triggered_by_user_id="owner_1",
         )
         assert run is not None and run.run_id.startswith("run_")
         (opened,) = runs_repo.opened
@@ -179,7 +198,7 @@ class TestOpeningAChatRun:
         assert opened["agent_id"] == "ag_1"
         assert opened["session_id"] == "chat_abc", "the transcript must stay reachable from the run"
         assert opened["prompt"] == "how did revenue do?"
-        assert opened["triggered_by_user_id"] == "user_9"
+        assert opened["triggered_by_user_id"] == "owner_1"
         # Whose AUTHORITY the run held — the agent's owner, not whoever
         # happens to be chatting with a shared agent.
         assert opened["owner_user_id"] == "owner_1"
@@ -190,11 +209,37 @@ class TestOpeningAChatRun:
         open_chat_run(agent_id="ag_1", session_id="c1", prompt="hi", triggered_by_user_id="u1")
         assert runs_repo.opened[0]["status"] == "running"
 
-    def test_the_acknowledging_actor_falls_back_to_the_owner(self, runs_repo):
-        # A Slack-only participant has no `users` row; the run still has to
-        # be acknowledgeable by someone real when it ends badly.
+    def test_the_owner_chatting_with_their_own_agent_can_self_acknowledge(self, runs_repo):
+        run = open_chat_run(agent_id="ag_1", session_id="c1", prompt="hi", triggered_by_user_id="owner_1")
+        assert run is not None and run.owner_is_chatting is True
+
+    def test_a_grantees_message_is_never_written_into_the_run_row(self, runs_repo):
+        """A run row is readable by every grantee of the agent; a chat
+        session is readable only by its participants. Writing a grantee's
+        message here would publish a private conversation to their
+        colleagues through a surface that never showed it before."""
+        run = open_chat_run(
+            agent_id="ag_1",
+            session_id="c1",
+            prompt="what is my salary band?",
+            triggered_by_user_id="grantee_7",
+        )
+        assert run is not None and run.owner_is_chatting is False
+        (opened,) = runs_repo.opened
+        assert opened["prompt"] == WITHHELD_PROMPT
+        assert "salary" not in opened["prompt"]
+        # Everything a cost or misuse review needs is still there.
+        assert opened["triggered_by_user_id"] == "grantee_7"
+        assert opened["owner_user_id"] == "owner_1"
+        assert opened["session_id"] == "c1", "the transcript stays reachable to whoever the SESSION lets in"
+
+    def test_an_unattributable_participant_is_treated_as_not_the_owner(self, runs_repo):
+        # A Slack-only address with no `users` row is not provably the
+        # owner, so it must not inherit the owner's identity — neither to
+        # publish its text nor to clear a signal the owner never received.
         run = open_chat_run(agent_id="ag_1", session_id="c1", prompt="hi", triggered_by_user_id=None)
-        assert run is not None and run.actor_user_id == "owner_1"
+        assert run is not None and run.owner_is_chatting is False
+        assert runs_repo.opened[0]["prompt"] == WITHHELD_PROMPT
         assert runs_repo.opened[0]["triggered_by_user_id"] is None
 
     def test_a_duckdb_instance_writes_nothing_and_stays_quiet(self, monkeypatch):
@@ -227,7 +272,7 @@ class TestOpeningAChatRun:
 class TestClosingAChatRun:
     def test_the_turns_own_usage_and_cost_are_what_is_stored(self, runs_repo):
         close_chat_run(
-            ChatRun(run_id="run_1", actor_user_id="u1"),
+            ChatRun(run_id="run_1", owner_is_chatting=True, owner_user_id="owner_1"),
             status="succeeded",
             summary="Revenue is up 4%.",
             usage={
@@ -245,28 +290,62 @@ class TestClosingAChatRun:
         assert closed["tokens_cache_creation"] == 32_706
         assert closed["cost_usd"] == 0.236843
 
-    def test_a_failed_chat_run_is_acknowledged_as_it_closes(self, runs_repo):
-        """`needs_attention` means "waiting for a person". A chat turn had
-        one, watching it fail — badging the owner for an error they just saw
-        is how an attention badge stops being worth clicking."""
-        close_chat_run(ChatRun(run_id="run_1", actor_user_id="u1"), status="failed", error_code="no_answer")
-        assert runs_repo.acknowledged == [("run_1", "u1")]
+    def test_a_failed_run_the_owner_watched_is_acknowledged_as_it_closes(self, runs_repo):
+        """`needs_attention` means "waiting for a person". The owner had one
+        — themselves — watching it fail; badging them for an error they just
+        saw is how an attention badge stops being worth clicking."""
+        close_chat_run(
+            ChatRun(run_id="run_1", owner_is_chatting=True, owner_user_id="owner_1"),
+            status="failed",
+            error_code="no_answer",
+        )
+        assert runs_repo.acknowledged == [("run_1", "owner_1")]
+
+    def test_a_failed_run_nobody_who_owns_it_watched_keeps_asking(self, runs_repo):
+        """A grantee's failed turn on a shared agent. The owner saw nothing,
+        so the run must still reach their attention feed."""
+        close_chat_run(
+            ChatRun(run_id="run_1", owner_is_chatting=False, owner_user_id="owner_1"),
+            status="failed",
+            error_code="no_answer",
+        )
+        assert runs_repo.acknowledged == [], "a run the owner never saw must not be marked seen"
+        assert runs_repo.closed[0]["status"] == "failed"
+
+    def test_a_grantees_answer_excerpt_is_not_stored_either(self, runs_repo):
+        """`summary` is one side of the same conversation `prompt` is
+        withheld for — dropping one and keeping the other would publish it
+        anyway."""
+        close_chat_run(
+            ChatRun(run_id="run_1", owner_is_chatting=False, owner_user_id="owner_1"),
+            status="succeeded",
+            summary="Your band is L5.",
+            cost_usd=0.01,
+        )
+        (closed,) = runs_repo.closed
+        assert closed["summary"] is None
+        # The measurement survives — only the text is withheld.
+        assert closed["status"] == "succeeded" and closed["cost_usd"] == 0.01
 
     def test_a_successful_run_is_not_acknowledged(self, runs_repo):
         # Acknowledgement is only meaningful for a run that would otherwise
         # be asking; writing it on every turn would be noise in the column.
-        close_chat_run(ChatRun(run_id="run_1", actor_user_id="u1"), status="succeeded")
+        close_chat_run(ChatRun(run_id="run_1", owner_is_chatting=True, owner_user_id="owner_1"), status="succeeded")
         assert runs_repo.acknowledged == []
 
     def test_a_cancelled_run_is_not_acknowledged(self, runs_repo):
-        close_chat_run(ChatRun(run_id="run_1", actor_user_id="u1"), status="cancelled", error_code="cancelled")
+        close_chat_run(
+            ChatRun(run_id="run_1", owner_is_chatting=True, owner_user_id="owner_1"),
+            status="cancelled",
+            error_code="cancelled",
+        )
         assert runs_repo.acknowledged == []
 
     def test_an_error_message_is_bounded(self, runs_repo):
         from app.chat.agent_run_chat import ERROR_MESSAGE_MAX_CHARS
 
         close_chat_run(
-            ChatRun(run_id="run_1", actor_user_id="u1"),
+            ChatRun(run_id="run_1", owner_is_chatting=True, owner_user_id="owner_1"),
             status="failed",
             error_code="boom",
             error_message="x" * 9000,
@@ -277,7 +356,7 @@ class TestClosingAChatRun:
         from src import repositories
 
         monkeypatch.setattr(repositories, "agent_runs_repo", lambda: FakeRunsRepo(raises=True))
-        close_chat_run(ChatRun(run_id="run_1", actor_user_id="u1"), status="succeeded")
+        close_chat_run(ChatRun(run_id="run_1", owner_is_chatting=True, owner_user_id="owner_1"), status="succeeded")
 
 
 # ── 3. the manager's real turn seam ────────────────────────────────────
@@ -291,7 +370,17 @@ def _reset_coordination():
 
 
 @pytest.fixture
-def manager(tmp_path: Path) -> ChatManager:
+def manager(tmp_path: Path, monkeypatch) -> ChatManager:
+    # The default for these tests is the ordinary case: someone chatting
+    # with THEIR OWN agent. The harness seeds no `users` rows, so the
+    # manager's own `users_repo().get_by_email(...)` would otherwise resolve
+    # to None and every turn would look like a grantee's — the careful side
+    # of the rule, but not the one most of this section is about. Tests that
+    # want a grantee re-patch this themselves.
+    from app.chat import manager as manager_mod
+
+    monkeypatch.setattr(manager_mod, "users_repo", lambda: _FakeUsersRepo("owner_1"))
+
     conn = duckdb.connect(":memory:")
     _ensure_schema(conn)
     repo = ChatRepository(conn)
@@ -451,8 +540,40 @@ class TestATurnThatEndsBadlyStillEndsItsRun:
         (closed,) = runs_repo.closed
         assert closed["status"] == "failed" and closed["error_code"] == "turn_idle_timeout"
         assert closed["summary"] is None, "a failed turn must not have a 'what I did' invented for it"
-        # And the person who watched it fail is who it counts as seen by.
+
+    def test_the_owner_watching_their_own_agent_fail_is_not_badged_for_it(self, manager, runs_repo):
+        """End to end on the manager: the owner IS the one chatting (the
+        fixture's default), so the failure they just watched does not come
+        back as an attention badge."""
+
+        async def _run():
+            await _one_turn(manager, agent_id="ag_1", surface=Surface.WEB, frames=[{"type": "done"}])
+
+        asyncio.run(_run())
+        (closed,) = runs_repo.closed
+        assert closed["status"] == "failed"
         assert runs_repo.acknowledged == [(closed["id"], "owner_1")]
+
+    def test_a_grantees_failed_turn_still_reaches_the_owners_attention_feed(self, manager, runs_repo, monkeypatch):
+        """The same turn, driven by someone the agent was SHARED with. The
+        owner saw nothing, so the run must stay unacknowledged — otherwise
+        a grantee's failures are silently kept out of the one feed a misuse
+        review reads."""
+        from app.chat import manager as manager_mod
+
+        monkeypatch.setattr(manager_mod, "users_repo", lambda: _FakeUsersRepo("grantee_7"))
+
+        async def _run():
+            await _one_turn(manager, agent_id="ag_1", surface=Surface.WEB, frames=[{"type": "done"}])
+
+        asyncio.run(_run())
+        (opened,) = runs_repo.opened
+        assert opened["triggered_by_user_id"] == "grantee_7" and opened["owner_user_id"] == "owner_1"
+        assert runs_repo.closed[0]["status"] == "failed"
+        assert runs_repo.acknowledged == []
+        # ...and end to end on the same seam: their message never reaches a
+        # row their colleagues can read.
+        assert opened["prompt"] == WITHHELD_PROMPT
 
     def test_a_cancelled_turn_is_cancelled_rather_than_failed(self, manager, runs_repo):
         """The agent did not fail — the person stopped it. It must not then

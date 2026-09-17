@@ -35,13 +35,31 @@ implementation detail:
   move it off ``queued``. Claiming a queue it never entered would make the
   status column a lie on the one surface where it is easiest to check.
 
-- **A chat run is born acknowledged when it ends badly.** ``needs_attention``
-  means "this run is waiting for a person"; a chat turn had one, watching
-  it fail in their own window. Leaving it unacknowledged would light the
-  owner's rail badge for an error they already saw and can already retry,
-  on every transient sandbox hiccup — which is how an attention badge stops
-  being worth clicking. A scheduled run keeps the badge precisely because
-  nobody was there.
+- **Whether the OWNER is the one chatting decides two things.** A run row
+  is readable by everyone who may run the agent — its owner and every
+  ``ResourceType.AGENT`` grantee — while a chat session is readable only by
+  its own participants. So for an agent shared with a group, writing a
+  grantee's message into ``prompt`` would publish a private conversation to
+  their colleagues through a surface that never showed it before. Hence:
+
+  * **The text is stored only when the owner is the one chatting.**
+    Otherwise ``prompt`` is :data:`WITHHELD_PROMPT` and no ``summary`` is
+    written. The row still carries the outcome, the tokens, the cost and
+    ``session_id``, so cost and misuse review work exactly as before — the
+    transcript is one click away for anyone the SESSION lets in, which is
+    the boundary that should decide this, not the agent grant.
+  * **A run that ends badly is born acknowledged only when the owner was
+    watching.** ``needs_attention`` means "waiting for a person", and the
+    badge belongs to the owner. When they are chatting, leaving a failure
+    unacknowledged would light their own rail for an error they just
+    watched and can already retry, on every transient sandbox hiccup —
+    which is how an attention badge stops being worth clicking. When a
+    grantee is chatting the owner saw nothing, so the run stays
+    unacknowledged and the badge is exactly the signal it exists to be.
+    Getting this backwards would have been worse than not recording the run
+    at all: a grantee's failed turn marked seen under the grantee's id,
+    silently kept out of the one feed a misuse review reads. A scheduled
+    run keeps the badge for the same reason: nobody was there.
 
 Every write here is best-effort, for the same reason the rest of the
 ``agent_runs`` write path is: the table is Postgres-only under the A3
@@ -70,18 +88,29 @@ CHAT_TRIGGER_KIND = "chat"
 #: every failed turn.
 ERROR_MESSAGE_MAX_CHARS = 2000
 
+#: Stored in place of the message when the person chatting is not the
+#: agent's owner. ``prompt`` is NOT NULL, so the row says plainly that the
+#: text was withheld rather than pretending the turn had none — and names
+#: where a permitted reader finds it.
+WITHHELD_PROMPT = "(withheld — a chat turn by a user this agent is shared with; see the session)"
+
 
 @dataclass(frozen=True)
 class ChatRun:
     """The open ``agent_runs`` row a chat turn is being recorded as."""
 
     run_id: str
-    #: Who the run counts as already seen by when it ends badly: the person
-    #: who typed the message, falling back to the agent's owner when that
-    #: address has no ``users`` row (a Slack-only participant, say). Never
-    #: ``None`` — ``owner_user_id`` is the column's NOT NULL guarantee — so
-    #: an acknowledgement never has to be written with a missing author.
-    actor_user_id: str
+    #: Whether the person driving this turn IS the agent's owner. Both
+    #: owner-conditioned rules in the module docstring hang off this one
+    #: field, because both turn on the same question: is the audience of
+    #: this row the person who was in the conversation? False therefore
+    #: covers a grantee's turn AND a participant with no ``users`` row at
+    #: all (a Slack-only address) — neither is provably the owner, and an
+    #: unprovable identity must fall to the careful side.
+    owner_is_chatting: bool
+    #: The agent's owner, carried so a self-acknowledgement has an author
+    #: without a second lookup at close.
+    owner_user_id: str
 
 
 def chat_run_outcome(
@@ -155,7 +184,9 @@ def open_chat_run(
     is "whose authority the run held", and a chat session started by a
     grantee of a shared agent still runs under that agent's owner — the same
     distinction ``migrations/versions/0121_agent_runs.py`` draws between it
-    and ``triggered_by_user_id``.
+    and ``triggered_by_user_id``. Comparing the two is also what decides
+    whether ``prompt`` holds the message or :data:`WITHHELD_PROMPT` (module
+    docstring).
     """
     from src.repositories import RequiresPostgresBackend, agent_runs_repo, agents_repo, use_pg
 
@@ -173,20 +204,25 @@ def open_chat_run(
             # NOT NULL and inventing a value would misattribute the run.
             logger.debug("chat run: agent %s has no owner row — not recording this turn", agent_id)
             return None
+        # Equality against a NON-EMPTY id, not a fallback: `triggered_by_
+        # user_id or owner_user_id` would hand an unattributable turn the
+        # owner's identity — publishing its text to every grantee and
+        # letting it acknowledge a failure the owner never saw.
+        owner_is_chatting = bool(triggered_by_user_id) and triggered_by_user_id == owner_user_id
         run_id = f"run_{uuid.uuid4().hex[:16]}"
         agent_runs_repo().open_run(
             id=run_id,
             agent_id=agent_id,
             owner_user_id=owner_user_id,
             trigger_kind=CHAT_TRIGGER_KIND,
-            prompt=prompt,
+            prompt=prompt if owner_is_chatting else WITHHELD_PROMPT,
             # Straight to a live sandbox — see the module docstring.
             status="running",
             triggered_by_user_id=triggered_by_user_id,
             session_id=session_id,
             started_at=datetime.now(UTC),
         )
-        return ChatRun(run_id=run_id, actor_user_id=triggered_by_user_id or owner_user_id)
+        return ChatRun(run_id=run_id, owner_is_chatting=owner_is_chatting, owner_user_id=owner_user_id)
     except RequiresPostgresBackend:
         # `use_pg()` above normally keeps us out of here; a backend declared
         # mid-process can still land on it. Expected, not a fault.
@@ -218,12 +254,20 @@ def close_chat_run(
     whole conversation here — it would charge every turn of a long chat for
     everything said before it.
 
+    ``summary`` (an excerpt of the agent's own answer) is dropped unless the
+    owner is the one chatting, for the same reason ``prompt`` is withheld at
+    open: it is one side of a conversation the run row's audience is wider
+    than. Enforced HERE rather than at the call site so both halves of that
+    rule live in one module and cannot drift apart.
+
     A run that ends in an attention status is acknowledged in the same
-    breath: the person who typed the message watched it happen (module
-    docstring). Acknowledging is a separate statement because it is a
-    separate decision — ``close_run`` is about what the run did, and the
-    repository guards it on ``acknowledged_at IS NULL`` so this can never
-    overwrite a real acknowledgement.
+    breath, but ONLY when the owner was the one watching it happen (module
+    docstring) — a grantee's failed turn on a shared agent stays
+    unacknowledged, so it reaches the owner's attention feed. Acknowledging
+    is a separate statement because it is a separate decision — ``close_run``
+    is about what the run did, and the repository guards it on
+    ``acknowledged_at IS NULL`` so this can never overwrite a real
+    acknowledgement.
     """
     from src.agent_runs import ATTENTION_STATUSES
     from src.repositories import RequiresPostgresBackend, agent_runs_repo
@@ -234,7 +278,7 @@ def close_chat_run(
         repo.close_run(
             run.run_id,
             status,
-            summary=summary,
+            summary=summary if run.owner_is_chatting else None,
             error_code=error_code,
             error_message=(str(error_message)[:ERROR_MESSAGE_MAX_CHARS] if error_message else None),
             tokens_input=counts.get("input_tokens"),
@@ -243,8 +287,8 @@ def close_chat_run(
             tokens_cache_creation=counts.get("cache_creation_tokens"),
             cost_usd=cost_usd,
         )
-        if status in ATTENTION_STATUSES:
-            repo.acknowledge(run.run_id, run.actor_user_id)
+        if status in ATTENTION_STATUSES and run.owner_is_chatting:
+            repo.acknowledge(run.run_id, run.owner_user_id)
     except RequiresPostgresBackend:
         return
     except Exception:
