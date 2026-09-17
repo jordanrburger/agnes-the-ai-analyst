@@ -117,6 +117,70 @@ The orchestrator installs/loads the extension, reads the token from the environm
 ATTACHes the external source so remote views resolve correctly. This mechanism is generic —
 any connector can use it. Auth credentials are never stored in `extract.duckdb`.
 
+**`table_registry` gates the replay, not the file** (`src/remote_attach_gate.py`).
+A `_remote_attach` row is only obeyed for a `source_type` that still has at least
+one registered `query_mode='remote'` table. The extract directory is derived state
+and outlives the registration: unregistering every table of a source (and clearing
+its `data_source.<source>` connection) used to leave the row behind, and every
+`rebuild()`, every read-only connection open on the legacy analytics backend, and
+every app start kept logging into the external warehouse with the stored credential
+and running catalog discovery (#2587). An orphan is now skipped with one warning
+naming the directory; the gate fails **closed** when the registry cannot be read —
+except in the startup extension prewarm, which only `INSTALL`s and sends no
+credential anywhere.
+
+**Revocation reaches an ATTACH that already exists.** The DuckLake reader holds
+its attaches for the life of the process, so a check that only guarded a *new*
+attach would leave a disconnected source queryable — with its credential —
+until a restart (CWE-613). Every row is checked on every pass, and a refused
+alias that is still attached is `DETACH`ed. To keep that off the per-request
+budget the registry view is cached process-wide for
+`AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30; `0` revalidates every
+query) rather than the check being skipped — the rebuild, the ownership
+pre-scan and the prewarm always read fresh, so registering a table still takes
+effect on the very next rebuild. `TableRegistryRepository.register` / `unregister` (both backends) invalidate
+that cache, so any registry write — a registration and a `query_mode` flip as much
+as a delete, `register` being an upsert — takes effect immediately in its own
+process and within the TTL elsewhere; there is no cross-process invalidation
+bus yet. It lives on the repository rather than on each handler because the
+writers are spread across four modules and one that forgets is the coupling
+failure this whole issue was about.
+
+A remote `_meta` row no registry row backs is dropped from three more surfaces
+in the same pass, because each would otherwise keep treating it as live: the
+master view, the `sync_state` row (`_build_manifest_for_user` defaults a
+registry-less sync_state row to `query_mode='local'`, so it would advertise a
+parquet to `agnes pull` that does not exist) and the `view_ownership` claim
+(which would park the view name so no live source could ever take it). A
+`sync_state` row an earlier rebuild already wrote is left alone: this stops the
+orphan being *republished*, it does not delete bookkeeping. Deleting it needs
+provenance on the row to be safe — `sync_state.table_id` holds either a
+registry id or a bare name with nothing recording which — which is issue #2606. This
+applies on both analytics backends — the legacy `_attach_and_create_views` and
+the DuckLake `_ingest_source_ducklake`, which would otherwise re-claim the
+names its own pre-scan had just released. Local and materialized rows in the
+same extract are untouched. An unreadable registry releases **no** ownership —
+that refusal means "unknown", not "gone", so it goes through
+`_scan_meta_pairs`'s existing `clean=False` valve and skips reconcile entirely.
+
+Note the two grains. The ATTACH decision (`RemoteAttachGate.allows`) is
+per-**source**, because an ATTACH is; one live remote table is reason enough to
+log in, and refusing it would take the survivors down too. Everything above is
+per-**table** (`allows_table`), because `_meta` rows are. They come apart on a
+*partial* unregistration: drop one of a source's two remote tables and the
+source stays registered, while nothing rebuilds a Snowflake or Databricks
+extract on unregistration the way `unregister_table` does a BigQuery one — so
+the dropped table's row would sit there being republished. Gating per row makes
+the rebuild correct on its own instead of depending on a connector having re-run.
+
+What stops the orphan existing is the connector side: each
+`rebuild_from_registry` strips the row
+(`src/remote_attach_cleanup.py::disarm_remote_attach`) on the nothing-to-build
+branches instead of returning `skipped` with the file untouched. The extract
+*directory* is deliberately never removed by the unregister handler — that
+races a concurrent registration of another table under the same source, and a
+wrong delete costs an operator their parquets while a wrong keep costs disk.
+
 ---
 
 ## SyncOrchestrator
@@ -134,6 +198,7 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 3. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
 4. For each source: `ATTACH '{db_file}' AS {source_name} (READ_ONLY)`.
 5. Handle `_remote_attach` — install extension, read token from env, ATTACH external source.
+   Skipped for a source with no registered `query_mode='remote'` row (see above).
 6. Read `_meta`, validate each `table_name` identifier, create `CREATE OR REPLACE VIEW`.
 7. Update `sync_state` in `system.duckdb` (mtime-based hash, no full file read).
 8. `CHECKPOINT` and close the temp connection.
