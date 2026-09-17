@@ -266,6 +266,44 @@ class TestComments:
         assert repo.get(issue["id"])["last_activity_at"] > before
 
 
+class TestTheExternalKey:
+    def test_a_key_on_the_snapshot_is_stored(self, repo, issue):
+        repo.apply_external_change(
+            issue["id"],
+            status="open",
+            external_category=None,
+            external_updated_at=T0,
+            comments=[],
+            external_key="EXT-123",
+        )
+        assert repo.get(issue["id"])["external_key"] == "EXT-123"
+
+    def test_a_snapshot_without_a_key_does_not_erase_one(self, repo, issue):
+        """COALESCE, not assignment.
+
+        The key is written once when the report is filed and never changes.
+        A snapshot that omits it must leave it alone — clearing it would
+        hand the report's status back to the local Resolve, which is exactly
+        the state the 409 exists to prevent.
+        """
+        repo.apply_external_change(
+            issue["id"],
+            status="open",
+            external_category=None,
+            external_updated_at=T0,
+            comments=[],
+            external_key="EXT-123",
+        )
+        repo.apply_external_change(
+            issue["id"],
+            status="resolved",
+            external_category=None,
+            external_updated_at=T0 + timedelta(minutes=1),
+            comments=[],
+        )
+        assert repo.get(issue["id"])["external_key"] == "EXT-123"
+
+
 class TestResolutionBookkeeping:
     def test_resolving_stamps_resolved_at_from_the_external_timestamp(self, repo, issue):
         repo.apply_external_change(

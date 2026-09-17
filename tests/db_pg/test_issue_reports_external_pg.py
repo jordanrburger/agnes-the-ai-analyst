@@ -1,6 +1,6 @@
 """The ``external_*`` mirror columns on ``issue_reports``/``issue_comments``.
 
-Schema-level tests for migration ``0122_issue_reports_external``, which is
+Schema-level tests for migration ``0124_issue_reports_external``, which is
 what lets an instance mirror a report to a configured external tracker and
 apply that tracker's changes back. PG-side by necessity: both tables are
 Postgres-only (A3 PG-first ratchet).

@@ -197,10 +197,13 @@ class IssueReportsPgRepository:
         issue_id: str,
         *,
         status: str,
-        external_key: str | None,
         external_category: str | None,
         external_updated_at: datetime,
         comments: list[dict[str, Any]],
+        # Defaulted, and last, because it is the one field a snapshot need
+        # not carry: the UPDATE COALESCEs it, so omitting it preserves what
+        # filing set rather than erasing it.
+        external_key: str | None = None,
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
