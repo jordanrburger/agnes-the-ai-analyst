@@ -3857,6 +3857,14 @@ async function newChat(agentSlug) {
   // paints nothing new. An agent that opens with an authored greeting is left
   // to that reload: it would hide the hero again to render the greeting, which
   // is exactly the flash this block exists to prevent.
+  //
+  // Decided on SETTLED agent data: `initAgentSelect` runs at boot without being
+  // awaited, and the `/chat?agent=` deep link reaches this line while its
+  // fetch is still in flight — a lookup against the empty cache took the
+  // landing branch for an agent that greets, which is the very flash the block
+  // exists to prevent (review on this change). `_agentsLoaded` settles either
+  // way (it never rejects), and after the first paint it is already resolved.
+  await _agentsLoaded;
   const agent = _agentById(created.agent_id);
   if (!(agent && agent.greeting)) {
     $("chat-messages").innerHTML = "";
@@ -3877,20 +3885,34 @@ async function newChat(agentSlug) {
  *  succeeded, so a failed or superseded load can never pass for "unchanged". */
 let _renderedHistory = { chatId: null, fingerprint: null };
 
-/** A cheap identity for one `/messages` payload: message ids, roles, body
- *  lengths and tool-call counts, in order. Enough to notice a turn that landed
- *  (new rows) or a message that finalized (a longer body) — the two things the
- *  gap can hide — without hashing whole transcripts. */
+/** A cheap identity for one `/messages` payload: message ids, roles, a digest
+ *  of each body and the tool-call counts, in order. Notices a turn that landed
+ *  (new rows) and a message that finalized or was rewritten (a different
+ *  body) — a body LENGTH was the first cut, and a same-length replacement
+ *  slipped past it (review on this change). One linear pass over text the
+ *  browser already holds, once per open. */
 function _historyFingerprint(history) {
   if (!Array.isArray(history)) return null;
   return JSON.stringify(
     history.map(m => [
       m.id ?? m.created_at ?? null,
       m.role,
-      (m.content || "").length,
+      _fnv1a(m.content || ""),
       Array.isArray(m.tool_calls) ? m.tool_calls.length : 0,
     ]),
   );
+}
+
+/** 32-bit FNV-1a over a string: a stable, allocation-free digest for
+ *  `_historyFingerprint`. Not cryptographic and not meant to be — a collision
+ *  costs one skipped redraw of a transcript the next open re-fetches anyway. */
+function _fnv1a(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
 }
 
 /** The reconciliation `openSession` arms for the first `ready` after every
@@ -3909,7 +3931,11 @@ function _historyFingerprint(history) {
  *  Returns the shape `loadAndRenderHistory` returns, so `_historyRecheckInFlight`
  *  can await either. A fetch that fails leaves the transcript alone: it came
  *  from a fetch that succeeded moments ago, and a recheck that could not run is
- *  not evidence against it. An expired login still gets its redirect. */
+ *  not evidence against it. An expired login still gets its redirect. When the
+ *  transcript DID change, the payload in hand is what gets drawn — handed to
+ *  the renderer as `prefetched`, so the redraw never depends on a third request
+ *  that could fail after the wipe and leave a blank panel where a perfectly
+ *  good transcript had just been fetched (review on this change). */
 async function reconcileHistory(chatId) {
   const gen = _openGeneration;
   let history;
@@ -3928,7 +3954,7 @@ async function reconcileHistory(chatId) {
   ) {
     return { ok: true, error: null, count: history.length, unchanged: true };
   }
-  return loadAndRenderHistory(chatId);
+  return loadAndRenderHistory(chatId, { prefetched: history });
 }
 
 /** Fetch persisted history for ``chatId`` and render it into
@@ -3939,8 +3965,13 @@ async function reconcileHistory(chatId) {
  * last-seen seq (coordination-backend reset, or the replay stream's
  * MAXLEN evicted past our watermark), and reloading from REST is exactly
  * what openSession already does on first open, so this is just that
- * logic made callable a second time. */
-async function loadAndRenderHistory(chatId) {
+ * logic made callable a second time.
+ *
+ * ``prefetched`` is a `/messages` payload the caller already holds —
+ * `reconcileHistory` passes the one its own fetch returned — and is drawn in
+ * place of a new request. Everything else (the wipe, the resets, the empty vs
+ * started branches) is identical either way. */
+async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {
   // Whichever open (or `full_refresh`) we belong to. If another one starts
   // while our fetch is in flight, the transcript below is no longer ours to
   // draw — see `_openGeneration`.
@@ -3968,7 +3999,11 @@ async function loadAndRenderHistory(chatId) {
   _historyBrowsing = false;
   let history = [];
   try {
-    history = await api(`/api/chat/sessions/${chatId}/messages`);
+    if (prefetched !== null) {
+      history = prefetched;
+    } else {
+      history = await api(`/api/chat/sessions/${chatId}/messages`);
+    }
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
     // This payload is what the rest of the function draws — the identity
     // `reconcileHistory` compares its own fetch against.
@@ -9294,7 +9329,10 @@ function _renderPaletteResults(q) {
   if (!ul) return;
   ul.innerHTML = "";
   const needle = q.trim().toLowerCase();
-  const matches = _sessionsCache.filter(s => {
+  // Same rule as the history list (`_showsInRail`): an empty session has
+  // nothing to switch to, and offering it here as "Untitled chat" is the ghost
+  // row in another dress.
+  const matches = _sessionsCache.filter(_showsInRail).filter(s => {
     if (!needle) return true;
     const t = (s.title || "Untitled chat").toLowerCase();
     return t.includes(needle) || s.id.toLowerCase().includes(needle);

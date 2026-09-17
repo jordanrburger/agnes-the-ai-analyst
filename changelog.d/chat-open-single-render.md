@@ -11,8 +11,9 @@
   "Untitled chat": it vanished when the next "+ New chat" archived it,
   survived a reload as a ghost that opened into nothing, and disappeared
   minutes later when the server's empty-session sweep caught up. Both
-  renderers (the /chat sidebar and the rail on every other page) now wait
-  for the first message; the row appears, titled, once there is one.
+  renderers (the /chat sidebar and the rail on every other page) and the
+  Cmd+K conversation palette now wait for the first message; the row
+  appears, titled, once there is one.
 - **"+ New chat" no longer drops the composer to the bottom for a moment.**
   The gesture hid the landing before the session existed and only showed it
   again after the create, sidebar and history round trips, so the input

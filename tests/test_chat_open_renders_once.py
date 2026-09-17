@@ -55,7 +55,7 @@ def _ready_case() -> str:
 
 
 def _load_and_render_body() -> str:
-    return _slice(_chat(), "async function loadAndRenderHistory(chatId) {", "\n}\n")
+    return _slice(_chat(), "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {", "\n}\n")
 
 
 def _reconcile_block() -> str:
@@ -87,12 +87,24 @@ def test_load_and_render_history_records_what_it_drew():
     assert forget < fetch < record < catch
 
 
+def test_load_and_render_history_draws_a_payload_it_is_handed():
+    """`reconcileHistory` already holds the newer transcript when it decides to
+    redraw. Fetching a THIRD time after the wipe meant a transient failure left
+    a blank panel where a good transcript had just been received — the payload
+    in hand is drawn instead, and only a caller without one fetches."""
+    body = _load_and_render_body()
+    handed = body.index("history = prefetched;")
+    fetched = body.index("history = await api(`/api/chat/sessions/${chatId}/messages`);")
+    assert body.index("if (prefetched !== null) {") < handed < fetched
+    assert "return loadAndRenderHistory(chatId, { prefetched: history });" in _reconcile_block()
+
+
 def test_reconcile_helpers_are_declared_above_the_renderer():
     block = _reconcile_block()
     assert "function _historyFingerprint(history)" in block
     assert "async function reconcileHistory(chatId)" in block
     # The redraw it may still decide on is the one renderer, not a copy of it.
-    assert "return loadAndRenderHistory(chatId);" in block
+    assert "return loadAndRenderHistory(chatId, { prefetched: history });" in block
     # A failed recheck is not evidence against the transcript on screen.
     assert "handleExpiredSession(err);" in block
     assert 'innerHTML = ""' not in block
@@ -112,8 +124,13 @@ def _run_reconcile(
     "use strict";
     let _openGeneration = 7;
     const reloads = [];
+    const handed = [];
     const expired = [];
-    function loadAndRenderHistory(chatId) {{ reloads.push(chatId); return Promise.resolve({{ ok: true, redrawn: true }}); }}
+    function loadAndRenderHistory(chatId, opts) {{
+      reloads.push(chatId);
+      handed.push(opts && opts.prefetched ? opts.prefetched : null);
+      return Promise.resolve({{ ok: true, redrawn: true }});
+    }}
     function handleExpiredSession(err) {{ expired.push(String(err && err.message)); return false; }}
     async function api(path) {{
       if ({json.dumps(bump_generation_during_fetch)}) _openGeneration += 1;
@@ -124,7 +141,7 @@ def _run_reconcile(
     _renderedHistory = {json.dumps(rendered)};
     (async () => {{
       const res = await reconcileHistory("c1");
-      process.stdout.write(JSON.stringify({{ res, reloads, expired }}));
+      process.stdout.write(JSON.stringify({{ res, reloads, handed, expired }}));
     }})();
     """
     out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
@@ -174,6 +191,8 @@ def test_a_turn_that_landed_in_the_gap_is_redrawn():
     )
     assert res["reloads"] == ["c1"]
     assert res["res"]["redrawn"] is True
+    # …from the payload the recheck already holds, not a third request.
+    assert res["handed"] == [grown]
 
 
 def test_a_message_that_finalized_in_the_gap_is_redrawn():
@@ -183,6 +202,18 @@ def test_a_message_that_finalized_in_the_gap_is_redrawn():
     res = _run_reconcile(
         rendered={"chatId": "c1", "fingerprint": _fingerprint_of(_TRANSCRIPT)},
         fetched=finalized,
+    )
+    assert res["reloads"] == ["c1"]
+
+
+def test_a_same_length_rewrite_is_still_a_change():
+    """The first cut fingerprinted body LENGTHS, so a replacement of exactly the
+    same length was invisible. Bodies are digested now."""
+    rewritten = [dict(_TRANSCRIPT[0]), dict(_TRANSCRIPT[1], content="Hi THERE.")]
+    assert len(rewritten[1]["content"]) == len(_TRANSCRIPT[1]["content"])
+    res = _run_reconcile(
+        rendered={"chatId": "c1", "fingerprint": _fingerprint_of(_TRANSCRIPT)},
+        fetched=rewritten,
     )
     assert res["reloads"] == ["c1"]
 
@@ -239,6 +270,9 @@ def test_chat_sidebar_draws_only_conversations_with_messages():
     assert "shown.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT)" in body
     assert "_groupSessionsByDate(shown)" in body
     assert "empty.hidden = shown.length > 0;" in body
+    # The Cmd+K palette switches between the same conversations — same rule.
+    palette = _slice(js, "function _renderPaletteResults(q) {", "\n}\n")
+    assert "_sessionsCache.filter(_showsInRail)" in palette
     # …while the cache keeps every row — titles and agent ids are looked up there.
     assert "_sessionsCache = list;" in body
 
@@ -293,5 +327,10 @@ def test_new_chat_draws_the_landing_as_soon_as_the_session_exists():
     assert create < title < show < sidebar
     greeting_guard = body[body.rindex("_agentById(created.agent_id)") : show]
     assert "agent.greeting" in greeting_guard
+    # Decided on settled agent data: the `/chat?agent=` deep link reaches this
+    # while the agents fetch is still in flight, and an empty cache must not
+    # paint the landing for an agent that greets.
+    settle = body.index("await _agentsLoaded;")
+    assert title < settle < body.rindex("_agentById(created.agent_id)")
     # The wipe rides along, so a thread being left does not sit under the hero.
     assert body.index('$("chat-messages").innerHTML = "";') < show
