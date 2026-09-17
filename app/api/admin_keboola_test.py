@@ -97,22 +97,31 @@ def test_connection(_user: dict = Depends(require_admin)):
         )
 
     token_env = get_value("data_source", "keboola", "token_env", default="KEBOOLA_STORAGE_TOKEN")
-    from app.datasource_secrets import keboola_instance_token  # noqa: PLC0415
+    from app.datasource_secrets import instance_token_env_allowed, keboola_instance_token  # noqa: PLC0415
 
     # The ONE place this 3-step fallback (token_env -> KEBOOLA_STORAGE_TOKEN
     # -> vault) is implemented — this used to duplicate it inline, which is
     # exactly the drift `keboola_instance_token()` was extracted to prevent.
     token, _provenance = keboola_instance_token(token_env or "")
     if not token:
+        # "Refused by the allowlist" and "not set" both arrive here as no
+        # token, but they need opposite fixes — telling an operator to set a
+        # variable that IS set sends them chasing the wrong thing.
+        if token_env and not instance_token_env_allowed(token_env):
+            hint = (
+                f"Token env var {token_env!r} is not on the allowlist of environment variables "
+                "Agnes may read as a data-source credential, so its value is never sent. Use "
+                "KEBOOLA_STORAGE_TOKEN, add this name to AGNES_CONFIG_SECRET_ENVS on the server, "
+                "or store the token in the datasource-credentials vault."
+            )
+        else:
+            hint = f"Token env var {token_env!r} is not set. Add it to .env or the datasource-credentials vault."
         raise HTTPException(
             status_code=400,
             detail={
                 "kind": "not_configured",
                 "scope": _SCOPE,
-                "hint": _not_configured_hint(
-                    f"Token env var {token_env!r} is not set. Add it to your .env file or the "
-                    "datasource-credentials vault."
-                ),
+                "hint": _not_configured_hint(hint),
             },
         )
 

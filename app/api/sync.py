@@ -227,33 +227,66 @@ def _resolve_keboola_credentials(conn_id: str | None) -> tuple:
     the two Keboola sync passes that both need a per-``connection_id``
     credential (#B2 — pre-fix only the materialized pass resolved one; the
     extractor subprocess used a single global env pair for every row).
+
+    Both branches resolve an env-var NAME that came from admin-writable
+    config, so both read it only when
+    :func:`src.orchestrator_security.is_config_secret_env_allowed` allows the
+    name — the row branch inline (mirroring
+    ``app/api/admin_source_connections.py::_resolve_token``), the
+    instance-level branch by delegating the whole fallback to
+    ``app.datasource_secrets.keboola_instance_token``, which is where that
+    3-step order and its gate now live for every caller (#2514).
     """
     if conn_id:
         sc = source_connections_repo().get(conn_id)
         if not sc:
             raise _KeboolaCredentialError(f"connection_id {conn_id!r} not found in source_connections")
         sc_url = sc["config"].get("stack_url", "")
-        sc_token = connection_secrets_repo().get(conn_id) or os.environ.get(sc.get("token_env") or "", "")
+        sc_token = connection_secrets_repo().get(conn_id) or _row_token_from_env(conn_id, sc.get("token_env") or "")
         if not (sc_url and sc_token):
             raise _KeboolaCredentialError(f"connection {conn_id!r} missing URL or token")
         return sc_url, sc_token
 
+    from app.datasource_secrets import keboola_instance_token
     from app.instance_config import get_value
 
     sc_url = get_value("data_source", "keboola", "stack_url", default="") or os.environ.get("KEBOOLA_STACK_URL", "")
     token_env = (
         get_value("data_source", "keboola", "token_env", default="KEBOOLA_STORAGE_TOKEN") or "KEBOOLA_STORAGE_TOKEN"
     )
-    sc_token = os.environ.get(token_env, "")
-    if not sc_token:
-        from app.datasource_secrets import datasource_secret as _ds_secret
-
-        sc_token = _ds_secret("KEBOOLA_STORAGE_TOKEN") or ""
+    sc_token, _provenance = keboola_instance_token(token_env)
     if not (sc_url and sc_token):
         raise _KeboolaCredentialError(
             f"Keboola URL/token not configured (data_source.keboola.stack_url + env {token_env})"
         )
     return sc_url, sc_token
+
+
+def _row_token_from_env(conn_id: str, token_env: str) -> str:
+    """A ``source_connections`` row's ``token_env`` value, for an allowlisted
+    name only.
+
+    ``token_env`` is admin-writable, and its value leaves the process as the
+    ``X-StorageApi-Token`` header against the row's own ``stack_url``. Create
+    and update already refuse an off-allowlist name
+    (``app/api/admin_source_connections.py::_reject_disallowed_token_env``),
+    and ``_resolve_token`` in that same module re-checks at use time so a row
+    written before that guard cannot leak one; this is the third reader of the
+    same field and gets the same use-time check rather than trusting the row.
+    """
+    if not token_env:
+        return ""
+    from src.orchestrator_security import is_config_secret_env_allowed
+
+    if not is_config_secret_env_allowed(token_env):
+        logger.warning(
+            "connection %s: token_env %r is not on the config-secret allowlist; "
+            "refusing to read it (add it to AGNES_CONFIG_SECRET_ENVS or use a vault secret)",
+            conn_id,
+            token_env,
+        )
+        return ""
+    return os.environ.get(token_env, "")
 
 
 def _run_materialized_pass(
@@ -2275,7 +2308,15 @@ def _build_memory_domains_section(conn, user) -> list:
                 f"{it['id']}|{it.get('title', '')}|{it.get('status', '')}|"
                 f"{it.get('is_required', False)}|{it.get('content', '')}|".encode()
             )
-        required_count = sum(1 for it in items if (it.get("status") == "approved" and it.get("is_required")))
+        # Counted over the SAME set the md5 covers and the bundle renders
+        # (`renderable`), not over the raw domain rows with a second,
+        # independently-written status test. The two answers had already
+        # drifted: `select_distributable_items` delivers a required item in any
+        # status but `revoked`/`rejected`, so a `pending` or `expired` required
+        # rule shipped to every analyst while the manifest reported
+        # `required_count: 0` for its domain. A count that disagrees with the
+        # bundle it describes is worse than no count. (Devin Review on #2552.)
+        required_count = sum(1 for it in renderable if it.get("is_required"))
         out.append(
             {
                 "id": dom["id"],
@@ -2510,25 +2551,22 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
 
 
 def _resolve_access_policy_auto_snapshot_max_bytes() -> int:
-    """``access_policies.max_bytes_per_auto_snapshot`` (default 10 GiB),
-    coerced to a non-negative int. Mirrors the BigQuery materialize
-    guardrail's own coercion (see ``_run_materialized_pass`` above):
-    ``0``/``None``/non-numeric all resolve to ``0`` (disabled) rather than
-    raising, since a malformed operator value must never break every
-    subsequent ``agnes pull``.
+    """``access_policy_auto_snapshot_max_bytes`` switch (default 10 GiB),
+    resolved through the single ``app.switches.switch_value`` path (env var >
+    server-config overlay > instance.yaml base > default) so this cap is
+    live-editable from ``/admin/server-config`` like any other switch,
+    instead of a static instance.yaml-only key. A non-numeric override
+    (should be unreachable -- ``switch_value`` already coerces) falls back
+    to the switch's own default rather than raising, since a malformed
+    operator value must never break every subsequent ``agnes pull``.
     """
-    from app.instance_config import get_value
+    from app.switches import switch_value
 
-    raw = get_value("access_policies", "max_bytes_per_auto_snapshot", default=10 * 2**30)
+    raw = switch_value("access_policy_auto_snapshot_max_bytes")
     try:
-        n = int(raw) if raw is not None else 0
+        n = int(raw)
     except (TypeError, ValueError):
-        logger.warning(
-            "access_policies.max_bytes_per_auto_snapshot is not numeric (%r); "
-            "auto-snapshot disabled. Set an integer or 0 to disable.",
-            raw,
-        )
-        n = 0
+        n = 10 * 2**30
     return max(0, n)
 
 

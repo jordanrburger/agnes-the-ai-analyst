@@ -20,8 +20,9 @@ from uuid import uuid4
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
 from app.chat import agent_profile, inbound, routing, runner
+from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig, concurrency_cap
+from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import build_message_parts, parts_to_tool_calls, parts_to_tool_results
@@ -29,6 +30,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
+from app.chat.session_status import build_status, derive_state, publish_session_status
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
@@ -37,6 +39,7 @@ from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
+from src.agent_runs import summarize_answer
 from src.llm_pricing import cost_usd
 from src.observability import otel as _otel
 from src.repositories import (
@@ -281,23 +284,26 @@ _INBOUND_POLL_INTERVAL_SEC = 2.0
 # restart bug.
 
 
-def agnes_server_url() -> str:
+def agnes_server_url(provider: str = "") -> str:
     """Server URL the chat sandbox and the seeded workspace use to reach Agnes.
 
-    Resolution order — first non-empty wins:
+    Thin alias for :func:`app.chat.config.sandbox_rails_url` — the resolution
+    lives there because ``egress_compose_mismatches`` and the boot gate must
+    judge the URL that actually ships, and config.py is the module both can
+    import (this one imports it, not the other way round). The name stays here
+    because it is the import path every caller, test and infra comment names.
 
-    1. ``SERVER_URL`` — the deployment's public URL.
-    2. ``AGNES_INTERNAL_URL`` — data-rails-only override for deployments that
-       cannot (or don't want to) set ``SERVER_URL``; it feeds only this chain,
-       never OAuth issuers or discovery metadata.
-    3. Loopback — local dev.
+    ``provider`` is the configured ``chat.provider``. It matters: the
+    ``docker`` sandbox is a container on an internal, no-route-out bridge and
+    needs a container-reachable address, while the ``kai-agent`` engine's
+    sandbox is a remote microVM that needs the public origin. Pass it wherever
+    it is known; the default (``""``) keeps the historical public-first order.
 
     Feeds both the sandbox env (``AGNES_SERVER``, read by the agnes CLI) and
     the workspace seed (``WorkdirManager.server_url`` in app/main.py) so the
     two rails can never drift apart again.
     """
-    url = os.environ.get("SERVER_URL") or os.environ.get("AGNES_INTERNAL_URL") or "http://127.0.0.1:8000"
-    return url.rstrip("/")
+    return sandbox_rails_url(provider)
 
 
 def engine_session_id(config) -> str | None:
@@ -337,7 +343,33 @@ def _mint_engine_files_token(user_email: str, chat_id: str) -> str:
 
 
 class ConcurrencyCapHit(Exception):
-    """Raised when a user already has the maximum allowed active sessions."""
+    """Raised when a user already has the maximum allowed active sessions.
+
+    Carries the two NUMBERS, and the ids they were counted from, alongside
+    the sentence. The sentence was the only thing a caller could reach, so
+    every surface that wanted to say "3 of 3" either parsed it back out or —
+    what actually happened — said nothing and left the reader with a refusal
+    they could not act on (#2593). ``str(exc)`` is unchanged: it is what the
+    logs and the ``hint`` field have always carried.
+
+    ``session_ids`` is what the cap counted, so a client can name the
+    conversations holding the slots rather than telling the reader to go and
+    find them. Empty on the producer-side path, which counts leases without
+    enumerating them.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        active: int = 0,
+        cap: int = 0,
+        session_ids: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.active = active
+        self.cap = cap
+        self.session_ids = session_ids
 
 
 class SessionNotFound(Exception):
@@ -380,6 +412,30 @@ _TURN_FRAME_TYPES = frozenset(
         "token",
         "cancelled",
         "confirmation_required",
+    }
+)
+
+#: How a turn's outcome ratchets when several frames in one turn have an
+#: opinion (see ``ChatManager._note_turn_outcome``). A cancel is the loudest
+#: — the user asked for it and expects to see it named — then a budget stall
+#: (the turn is parked, not finished), then an error, and ``completed`` last
+#: as the "nothing notable happened" floor.
+_TURN_OUTCOME_RANK: dict[str, int] = {"completed": 0, "error": 1, "budget": 2, "cancelled": 3}
+
+#: Runner frames that can move a session between status states — the pump
+#: re-publishes after handling each of them (``ChatManager._publish_status``
+#: is a no-op when nothing actually changed).
+_STATUS_FRAME_TYPES = frozenset(
+    {
+        "approval_request",
+        "approval_resolved",
+        "question_request",
+        "question_resolved",
+        "assistant_message",
+        "done",
+        "cancelled",
+        "confirmation_required",
+        "error",
     }
 )
 
@@ -466,6 +522,18 @@ class LiveSession:
     #: retirement and unattended-resolution must broadcast/deliver
     #: question-typed frames, not approval-typed ones.
     pending_questions: dict = field(default_factory=dict)
+    #: The most recent ``confirmation_required`` frame (tool-call-budget
+    #: stall) not yet cleared by a resuming user message, or ``None``. Same
+    #: replay/renotify treatment as ``pending_approvals`` — a sink that
+    #: attaches or loses its only capable peer while the turn is still
+    #: parked must see/hear about it — but unkeyed: the runner only ever
+    #: has one turn (and so one budget stall) in flight at a time, unlike
+    #: approval/question cards which can have several outstanding. No
+    #: "resolved" counterpart exists (review on #2460): the stall
+    #: ends when the user's next message reaches the runner, not through a
+    #: decision frame, so this is simply cleared rather than retired with a
+    #: broadcast.
+    pending_confirmation: dict | None = None
     #: ``chat.tool_call`` audit rows waiting for their ``tool_result``, keyed
     #: by ``tool_use_id`` → ``(perf_counter at the call frame's arrival, the
     #: producer's own ``emitted_at`` stamp or None, params)``.
@@ -492,6 +560,33 @@ class LiveSession:
     #: The ``kind`` of this turn's error frame, if one arrived — the turn
     #: span's status. A label, never the message.
     turn_error_kind: str | None = None
+    #: The open ``agent_runs`` row this turn is being recorded as (#2594),
+    #: or ``None`` when the turn opens none — a session with no agent, the
+    #: ``api`` surface (whose runs ``app/api/agent_runtime.py`` already
+    #: records), or a DuckDB-backed instance where the table does not
+    #: exist. Taken off the session by ``_close_turn``, which is what makes
+    #: the close idempotent across the ``assistant_message`` + ``done``
+    #: pair that both end one turn.
+    turn_run: ChatRun | None = None
+    #: The last ``(state, outcome)`` pair published on the owner's session
+    #: status channel (see ``app/chat/session_status.py``), or ``None``
+    #: before the first publish. Change detection lives here rather than in
+    #: the coordination store: ``assistant_message`` and the ``done`` that
+    #: follows it both end the turn, and a consumer must see ONE
+    #: idle/completed frame, not two.
+    last_published_status: tuple[str, str | None] | None = None
+    #: The status payload a coordination outage kept from going out, retried
+    #: verbatim (same ``at``) by the next ``_publish_status`` for the same
+    #: pair — so a frame that did reach a browser before the snapshot write
+    #: failed is re-sent byte-identical, never as a "new" transition.
+    pending_status_payload: dict | None = None
+    #: What ended the turn currently in flight (or the last one), when that
+    #: cannot be recovered from the state the turn leaves behind: a cancel
+    #: (``cancelled``) and a tool-call-budget stall (``budget``) are both
+    #: announced by a frame and then forgotten, unlike an error, which
+    #: ``turn_error_kind`` still carries at ``done``. Reset with the rest of
+    #: the per-turn bookkeeping when the next turn is delivered.
+    last_turn_outcome: str | None = None
     #: Track C7 (@delegation MVP) — depth-1 guard. 0 for an ordinary,
     #: user-driven session; set to 1 by ``ChatManager.handle_delegation``
     #: (via ``_pending_child_delegation_depth`` / ``_spawn_live``) for a
@@ -638,10 +733,12 @@ def _approval_attended(live: LiveSession) -> bool:
 
 #: Push-only sinks (the Slack bridge) advertise a poster method per card
 #: kind; the fan-out looks the right one up by the request frame's type so an
-#: approval nudge and a question nudge each get their own copy.
+#: approval nudge, a question nudge and a tool-call-budget nudge each get
+#: their own copy.
 _CARD_POSTER_ATTR = {
     "approval_request": "_post_approval_request",
     "question_request": "_post_question_request",
+    "confirmation_required": "_post_confirmation_required",
 }
 
 
@@ -1028,18 +1125,58 @@ class ChatManager:
     # here would cost the session its answer — a measurement is never worth
     # that.
 
-    def _open_turn(self, live: LiveSession, *, message_id: str | None) -> None:
-        """Open the turn span and publish the turn record. Never raises."""
+    @staticmethod
+    def _turn_actor_email(live: LiveSession, sender_email: str | None) -> str | None:
+        """Who actually typed this turn, or ``None`` when that is unknowable.
+
+        ``live.user_email`` is the session's OWNER, and it is the sender only
+        when the session has no other participants. In a co-session it is a
+        different person, and the ``agent_runs`` row must not mistake one for
+        the other: both of the run's owner-conditioned rules
+        (``app/chat/agent_run_chat.py``) key on whether the person driving
+        the turn is the AGENT's owner, so handing a participant's turn the
+        session owner's identity would publish their message to every
+        grantee of that agent and let it acknowledge a failure the owner
+        never watched.
+
+        An unattributed delivery on a co-session therefore answers ``None``
+        — the careful side, treated exactly like a Slack-only address with
+        no ``users`` row — rather than guessing the owner. On an ordinary
+        single-participant session the owner IS the only possible sender, so
+        naming them there is exact, not a guess.
+        """
+        if sender_email:
+            return sender_email
+        return None if live.participant_emails else live.user_email
+
+    def _open_turn(
+        self,
+        live: LiveSession,
+        *,
+        message_id: str | None,
+        prompt: str = "",
+        sender_email: str | None = None,
+    ) -> None:
+        """Open the turn span, publish the turn record, and open this turn's
+        ``agent_runs`` row. Never raises.
+
+        The two identity lookups are resolved BEFORE the tracing block
+        rather than inside it, because the run record needs the same pair —
+        and because a tracer that raises must not be able to take the run
+        record down with it. A chat turn that leaves no run is the defect
+        this method exists to have fixed (#2594); it would be a poor fix
+        that an OTLP hiccup could undo.
+        """
+        user_id = None
+        with contextlib.suppress(Exception):
+            # Best-effort, like every other identity read on this path:
+            # a turn from an address with no `users` row is still worth
+            # tracing, just unattributed.
+            user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
+        agent_id = None
+        with contextlib.suppress(Exception):
+            agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
         try:
-            user_id = None
-            with contextlib.suppress(Exception):
-                # Best-effort, like every other identity read on this path:
-                # a turn from an address with no `users` row is still worth
-                # tracing, just unattributed.
-                user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
-            agent_id = None
-            with contextlib.suppress(Exception):
-                agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
             surface = str(getattr(live.surface, "value", live.surface) or "")
             workload = workload_for_surface(surface)
             live.turn_span = _otel.start_turn_span(
@@ -1067,6 +1204,60 @@ class ChatManager:
             )
         except Exception:
             logger.debug("turn open failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        # Who the RUN is attributed to is a different question from the one
+        # the span answers. The span and ``usage_turns`` attribute a turn's
+        # COST to the session owner (who pays for it, and an assistant
+        # message has no sender of its own to bill); ``agent_runs`` records
+        # who CAUSED the run — the distinction
+        # ``migrations/versions/0121_agent_runs.py`` draws between
+        # ``owner_user_id`` and ``triggered_by_user_id``. Here it decides
+        # more than attribution, so it is resolved separately rather than
+        # reusing the span's id (see ``_turn_actor_email``).
+        actor_email = self._turn_actor_email(live, sender_email)
+        actor_user_id: str | None = None
+        if actor_email and actor_email == live.user_email:
+            actor_user_id = user_id  # already resolved above; no second lookup
+        elif actor_email:
+            with contextlib.suppress(Exception):
+                actor_user_id = (users_repo().get_by_email(actor_email) or {}).get("id")
+        self._open_agent_run(live, agent_id=agent_id, user_id=actor_user_id, prompt=prompt)
+
+    def _open_agent_run(
+        self,
+        live: LiveSession,
+        *,
+        agent_id: str | None,
+        user_id: str | None,
+        prompt: str,
+    ) -> None:
+        """Record that this chat turn is a run of ``agent_id`` (#2594).
+
+        A no-op for a session with no agent and for the ``api`` surface,
+        which is the ``POST /responses`` / delegation path — that one opens
+        its own row at dispatch (``app/api/agent_runtime.py``), and a second
+        one here would file every API run twice.
+
+        ``user_id`` is the SESSION OWNER's, resolved once by ``_open_turn``
+        for the turn span — so in a co-session a participant's turn is
+        attributed to the owner rather than to whoever typed it. Same
+        attribution the span and the ``usage_turns`` row already use, and
+        the same reason: an assistant turn has no sender of its own, and
+        one definition across the three is worth more than a better one in
+        only this place.
+
+        Never raises and never blocks the turn: ``open_chat_run`` swallows
+        its own failures and answers ``None``, which simply means this turn
+        leaves no run — the same (degraded, not wrong) behaviour every chat
+        turn had before this existed.
+        """
+        if not agent_id or str(getattr(live.surface, "value", live.surface) or "") == Surface.API.value:
+            return
+        live.turn_run = open_chat_run(
+            agent_id=str(agent_id),
+            session_id=live.chat_id,
+            prompt=prompt,
+            triggered_by_user_id=user_id,
+        )
 
     @staticmethod
     def _tool_key(frame: dict, live: LiveSession) -> str:
@@ -1098,22 +1289,32 @@ class ChatManager:
         except Exception:
             logger.debug("tool span close failed for %s (non-fatal)", live.chat_id, exc_info=True)
 
-    def _close_turn(self, live: LiveSession, frame: dict) -> None:
-        """End the turn span with what the turn cost. Idempotent (the span is
+    def _close_turn(self, live: LiveSession, frame: dict, *, reason: str | None = None) -> None:
+        """End the turn span with what the turn cost, and close the
+        ``agent_runs`` row this turn opened. Idempotent (both handles are
         taken off the session first, so a ``done`` following an
-        ``assistant_message`` closes nothing twice) and never raises."""
+        ``assistant_message`` closes nothing twice) and never raises.
+
+        ``reason`` names why a turn is being ended from OUTSIDE its own
+        frame stream — the session parked, the sandbox died for good,
+        another gateway took over. Those callers synthesize a ``done``
+        frame, which on its own is indistinguishable from a turn that simply
+        produced nothing, so the run would otherwise record every one of
+        them as ``no_answer``. It reaches the RUN only
+        (``app.chat.agent_run_chat.CLOSE_REASONS``); the span's status stays
+        whatever ``turn_error_kind`` made it, because none of these is an
+        error the turn itself reported.
+        """
+        # Taken off the session BEFORE the span bookkeeping, which returns
+        # early when there is no span to end: a run whose span never opened
+        # (a tracer that raised) still has to be closed. Nothing else will
+        # ever write that row — no job, no worker, no later request knows it
+        # exists — so it would sit `running` forever, a phantom in-flight
+        # turn on every surface that reads runs.
+        run, live.turn_run = live.turn_run, None
+        usage: dict | None = None
+        cost: float | None = None
         try:
-            span, live.turn_span = live.turn_span, None
-            if span is None:
-                return
-            # A tool still open at turn end (the turn was cancelled, or the
-            # provider never sent the result) would otherwise never be
-            # exported at all — an unended span is invisible.
-            for tool_span in live.turn_tool_spans.values():
-                _otel.end_tool_span(tool_span, is_error=False)
-            live.turn_tool_spans = {}
-            usage = None
-            cost = None
             # Not spelled as the `assistant_message` persist branch below:
             # tests/test_chat_sources_verdict.py locates that branch by its
             # first occurrence in this file.
@@ -1136,16 +1337,68 @@ class ChatManager:
                     ),
                     6,
                 )
-            _otel.end_turn_span(
-                span,
-                tool_calls=live.turn_tool_calls,
-                usage=usage,
-                cost_usd=cost,
-                error_kind=live.turn_error_kind,
-            )
-            self._mark_turn_closed(live)
+        except Exception:
+            logger.debug("turn cost derivation failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        try:
+            span, live.turn_span = live.turn_span, None
+            if span is not None:
+                # A tool still open at turn end (the turn was cancelled, or
+                # the provider never sent the result) would otherwise never
+                # be exported at all — an unended span is invisible.
+                for tool_span in live.turn_tool_spans.values():
+                    _otel.end_tool_span(tool_span, is_error=False)
+                live.turn_tool_spans = {}
+                _otel.end_turn_span(
+                    span,
+                    tool_calls=live.turn_tool_calls,
+                    usage=usage,
+                    cost_usd=cost,
+                    error_kind=live.turn_error_kind,
+                )
+                self._mark_turn_closed(live)
         except Exception:
             logger.debug("turn close failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        self._close_agent_run(live, run, frame, usage, cost, reason=reason)
+
+    def _close_agent_run(
+        self,
+        live: LiveSession,
+        run: ChatRun | None,
+        frame: dict,
+        usage: dict | None,
+        cost: float | None,
+        *,
+        reason: str | None = None,
+    ) -> None:
+        """Close this turn's ``agent_runs`` row with how the turn went.
+
+        A no-op when the turn opened no run. The status is derived from the
+        same two fields the turn span's own status is
+        (``turn_error_kind`` / ``last_turn_outcome``, see
+        ``app.chat.agent_run_chat.chat_run_outcome``), so a run and its trace
+        can never disagree about one turn — and the usage and cost handed in
+        are the SAME figures the span and the ``usage_turns`` row carry,
+        derived once above rather than measured a second time here.
+        """
+        if run is None:
+            return
+        status, error_code, error_message = chat_run_outcome(
+            frame,
+            error_kind=live.turn_error_kind,
+            turn_outcome=live.last_turn_outcome,
+            reason=reason,
+        )
+        close_chat_run(
+            run,
+            status=status,
+            # Only a turn that produced an answer has one to summarize; a
+            # failed turn must not have a "what I did" invented for it.
+            summary=summarize_answer(frame.get("content")) if status == "succeeded" else None,
+            error_code=error_code,
+            error_message=error_message,
+            usage=usage,
+            cost_usd=cost,
+        )
 
     def _mark_turn_closed(self, live: LiveSession) -> None:
         """Re-publish the turn record with ``ended_at`` set (same key, same
@@ -1236,7 +1489,16 @@ class ChatManager:
         # See app/chat/config.concurrency_cap.
         cap = concurrency_cap(self._config)
         if active >= cap:
-            raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {cap}")
+            raise ConcurrencyCapHit(
+                f"user {user_email} has {active} active sessions; cap = {cap}",
+                active=active,
+                cap=cap,
+                # Sorted so the refusal names the same conversations in the
+                # same order on a retry — a set's iteration order is not, and
+                # a list that reshuffles between two identical refusals reads
+                # as two different facts.
+                session_ids=tuple(sorted(open_ids)),
+            )
         created = self._repo.create_session(
             user_email=user_email,
             surface=surface,
@@ -1560,13 +1822,9 @@ class ChatManager:
         # task that swallows `CancelledError` would hold the shutdown open
         # through the very bound meant to stop it. `wait` just returns what is
         # still pending and leaves it to the dying process.
-        _done, pending = await asyncio.wait(
-            prewarms, timeout=None if remaining is None else max(remaining, 0.0)
-        )
+        _done, pending = await asyncio.wait(prewarms, timeout=None if remaining is None else max(remaining, 0.0))
         if pending:
-            logger.warning(
-                "chat shutdown: %d pre-warm(s) did not settle within the drain budget", len(pending)
-            )
+            logger.warning("chat shutdown: %d pre-warm(s) did not settle within the drain budget", len(pending))
 
     async def _await_inflight_activation(self, remaining: float | None) -> bool:
         """Wait for ONE in-flight session activation to settle.
@@ -1733,64 +1991,93 @@ class ChatManager:
         seating the sink. The pump/wait tasks run independently — attach no
         longer awaits them. The caller is responsible for keeping ws reading
         until it wants to disconnect, then calling detach_sink().
+
+        The decision tree itself lives in ``_ensure_live_locked`` — shared
+        with ``add_sink(..., ensure_live=True)`` (the co-drive participant
+        join path, which needs the exact same "spawn/resume/take-over a cold
+        session" behavior a bare ``add_sink`` never had: review on
+        #2466, a participant opening a shared link before the owner ever
+        had, got a 4404 because ``add_sink`` only ever seated a sink onto an
+        ALREADY-live session).
         """
         async with self._get_session_lock(chat_id):
-            # Inside the lock, so an attach that wins the lock just as the
-            # drain arms the gate still sees it: every branch below either
-            # spawns/resumes a sandbox or seats a sink on one the drain is
-            # about to tear down.
-            self._refuse_if_shutting_down("attach to a session")
-            live = self._live.get(chat_id)
-            if live is not None and live.state == SessionState.ACTIVE:
-                self._cancel_linger(live)
-                await self._seat_sink(live, ws, is_primary=is_primary)
-                return
-            if live is not None and live.state == SessionState.PAUSED:
-                await self._resume_live(live)
-                await self._seat_sink(live, ws, is_primary=is_primary)
-                return
+            live = await self._ensure_live_locked(chat_id)
+            await self._seat_sink(live, ws, is_primary=is_primary)
+
+    async def _ensure_live_locked(self, chat_id: str) -> LiveSession:
+        """Return a usable, running ``LiveSession`` for ``chat_id`` —
+        resuming, taking over, or spawning one if none exists yet.
+
+        Caller MUST already hold ``self._get_session_lock(chat_id)`` — see
+        ``attach()``'s docstring (Critical-1 fix) for why the ENTIRE
+        decision tree below, not just the branch check, must be serialized
+        per chat_id: a second caller reading ``self._live``/``routing.owner_of``
+        mid-decision could see a half-settled stub and independently spawn a
+        second runner for the same session.
+
+        Decision tree (Task 8, extended by wave-2F task 5):
+        1. Live ACTIVE  → cancel any linger task, return it.
+        2. Live PAUSED  → resume provider, restart tasks, return it.
+        3. No live entry, but another gateway's routing lease owns this
+           chat_id → cross-gateway claim-then-respawn takeover
+           (_takeover_foreign_session).
+        4. No live entry but repo row has sandbox refs → _resume_from_row (post-restart).
+        5. Otherwise    → _spawn_live (today's spawn body).
+
+        Inside the lock, so a caller that wins the lock just as the drain
+        arms the gate still sees it: every branch below either spawns/
+        resumes a sandbox or hands back one the drain is about to tear
+        down. Shared by both callers that can make a session live — a
+        primary ``attach()`` and a participant ``add_sink(...,
+        ensure_live=True)`` — so the refusal covers both, not just the
+        owner path.
+        """
+        self._refuse_if_shutting_down("attach to a session")
+        live = self._live.get(chat_id)
+        if live is not None and live.state == SessionState.ACTIVE:
+            self._cancel_linger(live)
+            return live
+        if live is not None and live.state == SessionState.PAUSED:
+            await self._resume_live(live)
+            return live
+        if live is not None:
+            # A stub LiveSession (state NEW/DEAD) left behind by a PRIOR
+            # call that was interrupted before it could settle (e.g. a
+            # takeover/spawn that raised mid-flight). Since this whole
+            # method now serializes on one lock per chat_id, no other
+            # concurrent attach() could have produced this — it can only
+            # be a genuinely abandoned entry from an earlier failure.
+            # Drop it and fall through to decide afresh below rather
+            # than seating a sink on a session with no usable handle.
+            self._live.pop(chat_id, None)
+        # wave-2F task 5: no LiveSession here. Before touching the repo row's
+        # sandbox refs (which _resume_from_row would try to *reconnect* via
+        # provider.resume() — unsafe for a runner this process never itself
+        # pushed a broker ticket to, see _takeover_foreign_session's
+        # docstring), find out whether a DIFFERENT gateway currently owns
+        # this session's routing lease. `owner is None` (unclaimed/expired)
+        # or `owner == this_gw` (stale self-claim, e.g. a lease that outlived
+        # a local kill()) both fall through to the existing
+        # resume-from-row/spawn story below, unchanged. Under the default
+        # `memory` backend `owner` can never differ from `this_gw` (single
+        # process — see app.chat.routing's module docstring), so this branch
+        # is simply never taken there.
+        this_gw = routing.this_gateway_id()
+        owner = await asyncio.to_thread(routing.owner_of, chat_id)
+        if owner is not None and owner != this_gw:
+            return await self._takeover_foreign_session(chat_id, owner)
+        session = self._repo.get_session(chat_id)
+        if session is None:
+            raise SessionNotFound(chat_id)
+        if session.sandbox_id is not None and session.runner_pid is not None:
+            live = await self._resume_from_row(session)
             if live is not None:
-                # A stub LiveSession (state NEW/DEAD) left behind by a PRIOR
-                # call that was interrupted before it could settle (e.g. a
-                # takeover/spawn that raised mid-flight). Since this whole
-                # method now serializes on one lock per chat_id, no other
-                # concurrent attach() could have produced this — it can only
-                # be a genuinely abandoned entry from an earlier failure.
-                # Drop it and fall through to decide afresh below rather
-                # than seating a sink on a session with no usable handle.
-                self._live.pop(chat_id, None)
-            # wave-2F task 5: no LiveSession here. Before touching the repo row's
-            # sandbox refs (which _resume_from_row would try to *reconnect* via
-            # provider.resume() — unsafe for a runner this process never itself
-            # pushed a broker ticket to, see _takeover_foreign_session's
-            # docstring), find out whether a DIFFERENT gateway currently owns
-            # this session's routing lease. `owner is None` (unclaimed/expired)
-            # or `owner == this_gw` (stale self-claim, e.g. a lease that outlived
-            # a local kill()) both fall through to the existing
-            # resume-from-row/spawn story below, unchanged. Under the default
-            # `memory` backend `owner` can never differ from `this_gw` (single
-            # process — see app.chat.routing's module docstring), so this branch
-            # is simply never taken there.
-            this_gw = routing.this_gateway_id()
-            owner = await asyncio.to_thread(routing.owner_of, chat_id)
-            if owner is not None and owner != this_gw:
-                live = await self._takeover_foreign_session(chat_id, owner)
-                await self._seat_sink(live, ws, is_primary=is_primary)
-                return
+                return live
+            # resume failed → refs cleared by _resume_from_row, fall through
             session = self._repo.get_session(chat_id)
             if session is None:
                 raise SessionNotFound(chat_id)
-            if session.sandbox_id is not None and session.runner_pid is not None:
-                live = await self._resume_from_row(session)
-                if live is not None:
-                    await self._seat_sink(live, ws, is_primary=is_primary)
-                    return
-                # resume failed → refs cleared by _resume_from_row, fall through
-                session = self._repo.get_session(chat_id)
-                if session is None:
-                    raise SessionNotFound(chat_id)
-            live = await self._spawn_live(session)
-            await self._seat_sink(live, ws, is_primary=is_primary)
+        return await self._spawn_live(session)
 
     async def _seat_sink(self, live: LiveSession, ws, *, is_primary: bool) -> None:
         """Replay the in-progress turn buffer to ws, append to sinks, send ready.
@@ -1851,6 +2138,53 @@ class ChatManager:
         except Exception:
             logger.exception("agent row lookup failed for agent_id=%s — spawn continues without it", agent_id)
             return None
+
+    def _narrow_session_memory_rules(self, session: ChatSession, agent_row: dict, session_dir: Path) -> None:
+        """Re-materialize `.claude/rules/km_*.md` for a session whose identity
+        narrows its caller's — a scoped agent.
+
+        The workspace-level convergence (``WorkdirManager._reconcile_corporate_
+        memory``) writes the SESSION USER's corporate memory, which every plain
+        session of theirs links and reads with the user's own authority. That
+        is right for them and wrong for a scoped agent: the rules file is
+        delivered content, so an agent scoped to one memory domain that starts
+        its turn holding every rule its caller can reach has already been given
+        the text its scope exists to withhold, whatever the tool seams enforce
+        afterwards. (Devin Review on #2552.)
+
+        A passthrough agent running for its own owner is not narrowed and is
+        left alone — its authority IS the caller's, so the workspace set is
+        already the right answer and copying `.claude` per session would buy
+        nothing.
+
+        FAIL-CLOSED, and this is the one place in the corporate-memory path
+        where that beats "keep what is on disk": a render that fails for a
+        NARROWED session leaves the caller-wide set sitting in the sandbox, so
+        the failure is answered with an empty set instead. The user's own
+        workspace copy is untouched either way.
+
+        Never raises into spawn — a failure here costs this session its
+        corporate memory, never the session.
+        """
+        try:
+            from app.chat.memory_rules import render_memory_rule_files
+            from app.chat.session_identity import content_principal, narrows_the_caller
+            from src.repositories import users_repo
+
+            owner = users_repo().get_by_email(session.user_email)
+            if owner is None:
+                return
+            owner = dict(owner)
+            principal = content_principal(session, owner)
+            if not narrows_the_caller(principal, owner):
+                return
+            files = render_memory_rule_files(session.user_email, principal=principal) if principal else None
+            self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, files or {})
+        except Exception:
+            logger.exception(
+                "narrowed corporate-memory materialization failed for session=%s — spawn continues",
+                session.id,
+            )
 
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
@@ -1918,6 +2252,11 @@ class ChatManager:
         # its memories. Never raises — see agent_profile.materialize_memories.
         if agent_row is not None:
             agent_profile.materialize_memories(agent_row, session_dir)
+            # #2293: the workspace convergence above wrote the USER's corporate
+            # memory, and this session links it. An agent whose scope narrows
+            # its caller must not read that set — same seam, same reason as the
+            # memories on the line above.
+            self._narrow_session_memory_rules(session, agent_row, session_dir)
 
         handle = await self._spawn_runner(session, session_dir)
         import time as _t
@@ -2001,7 +2340,7 @@ class ChatManager:
 
     # --- detach / linger / pause --------------------------------------------
 
-    async def _replay_pending_approvals_to(self, live: LiveSession, sink) -> None:
+    async def _replay_pending_approvals_to(self, live: LiveSession, sink, *, include_confirmation: bool = True) -> None:
         """Send every still-unanswered approval card to a newly seated sink.
 
         One rule for all three attach paths — ``_seat_sink``, ``add_sink`` and
@@ -2019,9 +2358,25 @@ class ChatManager:
         Pending question cards ride along for the same reason: a browser
         attaching mid-question must get the card back or the AskUserQuestion
         call stalls until the gate's timeout with nothing on screen.
+
+        A pending ``confirmation_required`` rides too (#2460) — UNLESS
+        ``include_confirmation`` is False. That escape hatch exists for
+        exactly one caller, ``_ensure_slack_sink``: it rebuilds a sink
+        specifically because a forwarded user message is about to be
+        delivered to this same ``live`` right after it returns
+        (``_inbound_consumer_loop``, its only call site), and that message
+        is itself what resolves the stall. Replaying the nudge there would
+        tell the user to "continue" a turn their own message is in the
+        middle of resuming (review on #2460) — a confusion approval
+        and question cards don't share, since neither of THEIR replies
+        resolves the gate that raised them, so they keep riding every
+        attach path unconditionally.
         """
         attended = _approval_attended(live)
-        for frame in list(live.pending_approvals.values()) + list(live.pending_questions.values()):
+        pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
+        if include_confirmation and live.pending_confirmation is not None:
+            pending.append(live.pending_confirmation)
+        for frame in pending:
             with contextlib.suppress(Exception):
                 await sink.send_json({**frame, "attended": attended})
 
@@ -2035,10 +2390,19 @@ class ChatManager:
         same stall this branch exists to prevent, in a wider window
         (Devin Review on #1157). Idempotent: a card already marked unattended
         is not re-posted, and the Slack bridge dedupes by request_id anyway.
+
+        A pending ``confirmation_required`` rides along too (review on
+        #2460): the same "the pump iteration that raised it isn't the only
+        moment a sink can be lost" gap applies to the tool-call-budget stall,
+        which has no ``request_id`` to resolve — ``_resolve_if_unattended``
+        is skipped for it, same as the post-broadcast correction below.
         """
-        if (not live.pending_approvals and not live.pending_questions) or _approval_attended(live):
+        pending = list(live.pending_approvals.values()) + list(live.pending_questions.values())
+        if live.pending_confirmation is not None:
+            pending.append(live.pending_confirmation)
+        if not pending or _approval_attended(live):
             return
-        for frame in list(live.pending_approvals.values()) + list(live.pending_questions.values()):
+        for frame in pending:
             if frame.get("attended") is False:
                 continue
             frame["attended"] = False
@@ -2048,7 +2412,8 @@ class ChatManager:
                 if poster is not None:
                     with contextlib.suppress(Exception):
                         await poster(frame)
-            await self._resolve_if_unattended(live, frame)
+            if frame.get("type") != "confirmation_required":
+                await self._resolve_if_unattended(live, frame)
 
     async def detach_sink(self, chat_id: str, ws) -> None:
         """Remove ws from the session's sink list. When the last sink leaves,
@@ -2159,6 +2524,91 @@ class ChatManager:
         live = self._live.get(chat_id)
         return bool(live is not None and live.turn_in_flight)
 
+    # ------------------------------------------------------------------
+    # Per-user session status (app/chat/session_status.py)
+    # ------------------------------------------------------------------
+
+    def _note_turn_outcome(self, live: LiveSession, outcome: str) -> None:
+        """Record what ended ``live``'s current turn, keeping the worst news.
+
+        Several frames can each have an opinion within one turn (a cancel
+        followed by the runner's own ``done``, a budget stall followed by an
+        error), and the user cares about the most disruptive one — so an
+        outcome only ever ratchets UP the ranking, never back down to
+        ``completed``. Reset to ``None`` when the next turn is delivered.
+        """
+        rank = _TURN_OUTCOME_RANK
+        current = live.last_turn_outcome
+        if current is None or rank.get(outcome, 0) > rank.get(current, 0):
+            live.last_turn_outcome = outcome
+
+    def _publish_status(self, live: LiveSession, *, outcome: str | None = None, state: str | None = None) -> None:
+        """Publish ``live``'s status to its owner's channel — if it changed.
+
+        Called from every site where ``turn_in_flight`` flips or a pending
+        approval/question dict changes. Two properties make that safe to
+        sprinkle liberally:
+
+        - **Change detection.** Only a ``(state, outcome)`` pair different
+          from the last published one goes out, so the ``assistant_message``
+          and the ``done`` right behind it — which both end the same turn —
+          produce ONE idle frame, not two, and a caller never has to reason
+          about whether some other path already published.
+        - **It cannot fail into the caller.** A status frame is decoration
+          on a rail row; the turn that produced it is not. Everything below
+          is wrapped, including the derivation, so an unexpected shape can
+          never take down a frame pump or a teardown path.
+
+        ``outcome`` is only consulted at ``idle`` (see ``build_status``) and
+        defaults to whatever the turn recorded on its way out
+        (``last_turn_outcome`` / ``turn_error_kind``). ``state`` overrides
+        the derivation and exists for exactly one situation: a runner that
+        DIED with a turn in flight or a card pending. The derivation would
+        keep reporting ``running``/``awaiting_approval`` there, and the
+        underlying flags must NOT be cleared to fix that (``_partial_save``
+        keys the interrupted-answer write on ``turn_in_flight``).
+        """
+        try:
+            resolved_state = state if state is not None else derive_state(live)
+            resolved_outcome = None
+            if resolved_state == "idle":
+                resolved_outcome = outcome if outcome is not None else live.last_turn_outcome
+            pair = (resolved_state, resolved_outcome)
+            # "Nothing changed" is only true when nothing is left undelivered: a
+            # partial failure may have stored a NEWER snapshot than the last
+            # delivered pair (snapshot idle, fan-out dropped), and the next
+            # turn's `running` then equals the last delivered pair while the
+            # snapshot still says idle — that must publish, not return.
+            if pair == live.last_published_status and live.pending_status_payload is None:
+                return
+            # Recorded only once the writes landed: a publish dropped by a
+            # coordination outage must leave the pair "unsent", so the next
+            # call with the same pair — the `done` behind an `assistant_message`
+            # — retries it instead of standing behind a stale snapshot for its
+            # whole TTL (review finding on #2564). The retry re-sends the SAME
+            # payload, `at` included: a frame that did reach a browser before the
+            # snapshot write failed arrives again byte-identical, which a client
+            # deduping on (state, at) ignores, rather than as a fresh transition
+            # that would re-light a tick the reader had already cleared. After a
+            # success the pair is suppressed as before, so nothing doubles.
+            pending = live.pending_status_payload
+            if (
+                pending is not None
+                and (pending.get("state"), pending.get("outcome")) == pair
+                and pending.get("turn_id") == live.turn_id
+            ):
+                # Same pair, same turn: the retry IS the earlier attempt.
+                payload = pending
+            else:
+                payload = build_status(live, outcome=resolved_outcome, state=resolved_state)
+            if publish_session_status(live.user_email, payload):
+                live.last_published_status = pair
+                live.pending_status_payload = None
+            else:
+                live.pending_status_payload = payload
+        except Exception:
+            logger.exception("session status publish failed for %s (non-fatal)", getattr(live, "chat_id", "?"))
+
     def turn_buffer_min_seq(self, chat_id: str) -> int | None:
         """Lowest ``seq`` currently held in ``chat_id``'s in-flight turn
         buffer (see ``LiveSession.turn_buffer`` / ``_seat_sink``), or
@@ -2268,6 +2718,24 @@ class ChatManager:
             await self.kill(live.chat_id, reason="pause_failed")
             return
         await self._install_runner(live, None)
+        # A turn still in flight when the session parks has no future writer
+        # in THIS process: the run id and the turn span live only in this
+        # `LiveSession`, and a pause deliberately hands the sandbox to a
+        # successor that builds a fresh one. Without this the original
+        # `agent_runs` row sits `running` for ever — the phantom in-flight
+        # run every other seam is careful to avoid.
+        #
+        # `session_paused` rather than the `no_answer` a bare synthesized
+        # `done` would imply: a pause snapshots the sandbox rather than
+        # ending the turn, so the successor may well resume it and deliver
+        # the answer into the session. The run says exactly that much and
+        # points at the transcript, the same honesty `agent_run_close.py`
+        # applies to an exhausted wait — and it is `cancelled`, so a deploy
+        # that parks every live session does not light every owner's
+        # attention badge at once. `_close_turn` is idempotent, so a session
+        # parked between turns costs nothing here.
+        if live.turn_in_flight:
+            self._close_turn(live, {"type": "done"}, reason="session_paused")
         self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
 
     def _is_current_protocol(self, session: ChatSession) -> bool:
@@ -2718,6 +3186,14 @@ class ChatManager:
         """
         self._live.pop(chat_id, None)
         live.state = SessionState.DEAD
+        # This process is about to forget the LiveSession, and with it the
+        # only handle on any turn still in flight — its span and its
+        # `agent_runs` row would never be written again by anyone, since the
+        # new owner builds its own. Closed before the state is dropped, and
+        # named a handover rather than a failure: the turn may well be
+        # continuing under the gateway that took over.
+        if live.turn_in_flight:
+            self._close_turn(live, {"type": "done"}, reason="gateway_handover")
         self._known_protocol_sessions.discard(chat_id)
         for t in live.tasks:
             t.cancel()
@@ -2729,22 +3205,64 @@ class ChatManager:
             asyncio.create_task(self._safe_close(entry.sink))
         live.sinks = []
 
-    async def add_sink(self, chat_id: str, sink, participant_email: str) -> None:
-        """Attach an additional output sink to an already-live session.
+    async def add_sink(
+        self,
+        chat_id: str,
+        sink,
+        participant_email: str,
+        *,
+        replay_history: bool = True,
+        ensure_live: bool = False,
+    ) -> None:
+        """Attach an additional output sink to a live session.
 
         SR-9: re-verifies that the participant is still a live (left_at IS NULL)
         member before appending; raises PermissionError otherwise so a
         post-leave join attempt is rejected at the door.
 
-        Replays persisted history to the new sink BEFORE appending it to the
+        ``replay_history`` (default True, unchanged existing behavior):
+        replays persisted history to the new sink BEFORE appending it to the
         broadcast list, so a late joiner never misses in-flight frames and
         never double-receives one (replay + append are serialized here; the
-        pump only ever sees the sink once it's in live.sinks). Sends ``ready``
-        last. Used by single-principal Slack cross-surface attach and (5b)
-        co-drive join."""
-        live = self._live.get(chat_id)
-        if live is None or live.state == SessionState.DEAD:
+        pump only ever sees the sink once it's in live.sinks). Sends
+        ``ready`` last. This is what single-principal Slack cross-surface
+        attach needs — Slack has no separate REST history-load step, so
+        this replay is the ONLY way it ever sees prior messages.
+
+        The web client's co-drive join (``ws_join`` in app/api/chat.py) must
+        pass ``replay_history=False``: it always loads history via
+        ``GET /sessions/{id}/messages`` BEFORE opening the socket (mirroring
+        ``attach()``'s own ``_seat_sink``, which never replays persisted
+        history for the identical reason), so replaying it again here
+        duplicated every existing message (review on #2466).
+
+        ``ensure_live`` (default False, unchanged existing behavior): when
+        True, runs the same spawn/resume/take-over decision tree
+        ``attach()`` uses (``_ensure_live_locked``, under the same per-
+        chat_id lock) instead of requiring an already-live session. Without
+        it, a participant opening a shared session before its owner ever
+        had got a bare 404 (``SessionNotFound``) — the WS closes 4404 — even
+        though the co-drive backend fully supports them (review on
+        #2466). Slack cross-surface attach doesn't need this: it only ever
+        joins a session already running for the primary surface.
+        """
+        if ensure_live:
+            async with self._get_session_lock(chat_id):
+                live = await self._ensure_live_locked(chat_id)
+                await self._seat_participant_sink(live, sink, participant_email, replay_history=replay_history)
+            return
+        maybe_live = self._live.get(chat_id)
+        if maybe_live is None or maybe_live.state == SessionState.DEAD:
             raise SessionNotFound(chat_id)
+        await self._seat_participant_sink(maybe_live, sink, participant_email, replay_history=replay_history)
+
+    async def _seat_participant_sink(
+        self, live: LiveSession, sink, participant_email: str, *, replay_history: bool
+    ) -> None:
+        """The actual seating logic shared by both ``add_sink`` branches
+        above — split out only so ``ensure_live=True`` can run it under the
+        same lock ``_ensure_live_locked`` already holds."""
+        chat_id = live.chat_id
         # SR-9: for co-sessions, membership re-verify — only live participants
         # may join. Non-co-session add_sink (e.g. Slack cross-surface) bypasses
         # this check because participant rows don't exist for single-user sessions.
@@ -2752,14 +3270,15 @@ class ChatManager:
             parts = self._repo.get_session_participants(chat_id)
             if not any(p.user_email == participant_email and p.left_at is None for p in parts):
                 raise PermissionError(f"{participant_email} is not a live participant of {chat_id}")
-        for msg in self._repo.list_messages(chat_id):
-            await sink.send_json(
-                {
-                    "type": "assistant_message" if msg.role == "assistant" else "user_msg",
-                    "content": msg.content,
-                    "sender_email": msg.sender_email,
-                }
-            )
+        if replay_history:
+            for msg in self._repo.list_messages(chat_id):
+                await sink.send_json(
+                    {
+                        "type": "assistant_message" if msg.role == "assistant" else "user_msg",
+                        "content": msg.content,
+                        "sender_email": msg.sender_email,
+                    }
+                )
         # Replay the in-progress turn buffer so a mid-turn reconnect/join
         # picks up exactly the frames the runner has already emitted.
         # Snapshot first to avoid racing the pump task.
@@ -2773,7 +3292,15 @@ class ChatManager:
         # own stamp (wave-2F task 2). The history-replay frames above are
         # reconstructed from persisted chat_messages, which predates seq
         # entirely — left unstamped, per the additive/back-compat contract.
-        await sink.send_json(stamp_frame(chat_id, {"type": "ready"}))
+        #
+        # `turn_in_flight` mirrors `_seat_sink`'s ready frame (#1973): a
+        # joiner whose ticket was minted by an API-role replica with no
+        # ChatManager got a `turn_in_flight: false` guess baked into the
+        # ticket response, and this frame — from the process that actually
+        # hosts the runner — is what corrects it (review on #2466;
+        # without it a joiner reconnecting mid-answer saw no spinner/Stop
+        # control).
+        await sink.send_json(stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
 
     # Per-message and total character budgets for the restored-conversation
     # transcript. Generous enough to carry a real working session, bounded so
@@ -2891,7 +3418,13 @@ class ChatManager:
         # backend (which drops the column on write, A3), carries
         # turn_id=None -- _deliver_local_user_message mints a fresh one in
         # that case exactly as it always has.
-        await self._deliver_local_user_message(live, last.content, turn_id=last.turn_id, message_id=last.id)
+        await self._deliver_local_user_message(
+            live,
+            last.content,
+            turn_id=last.turn_id,
+            message_id=last.id,
+            sender_email=getattr(last, "sender_email", None),
+        )
 
     async def _spawn_runner(self, session: ChatSession, session_dir: Path):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
@@ -2922,14 +3455,14 @@ class ChatManager:
             # The agnes CLI inside the sandbox reads its server URL from
             # AGNES_SERVER (cli/config.py) — the previous AGNES_API had no
             # consumer, so `agnes catalog`/`query`/… silently fell back to
-            # http://localhost:8000 and could never reach the server. The
-            # sandbox is a remote microVM, so this MUST be a reachable URL:
-            # prefer SERVER_URL (the deployment's public URL, same value
-            # WorkdirManager seeds into the workspace), falling back to
-            # AGNES_INTERNAL_URL then loopback — see agnes_server_url().
-            # Operators running cloud chat must set one of the two for the
-            # data rails to work.
-            "AGNES_SERVER": agnes_server_url(),
+            # http://localhost:8000 and could never reach the server. This
+            # MUST be an address THIS provider's sandbox can reach, which is
+            # not the same address for both: a docker sandbox sits on an
+            # internal bridge and wants AGNES_INTERNAL_URL, the engine's
+            # remote microVM wants the public SERVER_URL. Resolved per
+            # provider — see agnes_server_url(). Operators running cloud chat
+            # must set the one their provider needs for the data rails to work.
+            "AGNES_SERVER": agnes_server_url(getattr(self._config, "provider", "")),
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
             "AGNES_DAILY_BUDGET_USD": str(self._config.daily_anthropic_spend_usd),
@@ -3084,6 +3617,14 @@ class ChatManager:
         approvals kill-switch and card label sticky across pause/resume —
         identity alone silently flipped approvals back ON after any resume);
         the sandbox providers ignore env on resume.
+
+        ``AGNES_CO_SESSION`` rides along for one reason: that provider
+        delivers the caller's chat uploads into its sandbox, and a co-drive
+        session has no personal workspace to deliver (the native side links
+        none — ``prepare_ephemeral_session_dir``). ``spawn`` reads that off
+        the session dir it is handed; ``resume`` is handed only env, and
+        resolving uploads from ``user_email`` alone would hand a co-session
+        its OWNER's files.
         """
         return {
             "AGNES_SESSION_ID": session.id,
@@ -3091,6 +3632,7 @@ class ChatManager:
             "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._config.approval_timeout_seconds),
             "AGNES_QUESTION_TIMEOUT_SECONDS": str(self._config.question_timeout_seconds),
             "AGNES_APPROVALS": "on" if self._config.approvals_enabled else "off",
+            "AGNES_CO_SESSION": "1" if session.is_co_session else "",
         }
 
     def _revoke_native_tickets(self, chat_id: str) -> None:
@@ -3188,6 +3730,29 @@ class ChatManager:
                 # kind of interactive web card, so a sink that can draw one
                 # can draw the other.
                 frame["attended"] = _approval_attended(live)
+            if frame.get("type") == "confirmation_required":
+                # Same "is a human actually watching" question as the
+                # approval/question gate above: the runner's tool-budget note
+                # only reaches anyone through `chat.js` rendering a visible
+                # system note, so a session whose only sink is a bot/relay
+                # (Slack, or any other non-websocket surface) would otherwise
+                # park forever waiting on a "continue" nobody knows to send.
+                # Stamped BEFORE the fan-out for the same reason as above —
+                # every sink sees the same envelope — so a push-only sink
+                # (the Slack bridge) can decide whether to post its own
+                # actionable nudge.
+                frame["attended"] = _approval_attended(live)
+                # Registered as pending BEFORE the fan-out too, not after
+                # (review on #2460): `_broadcast` below can await a
+                # slow sink for a while, and in that window a user message
+                # arriving through a *different* task (the WS/Slack inbound
+                # handler) reaches `_deliver_local_user_message`, which
+                # un-parks the runner and clears `pending_confirmation`.
+                # Registering only after the fan-out finished would let that
+                # already-resolved stall get written back afterwards — the
+                # correction block below double-checks
+                # ``live.pending_confirmation is frame`` for the same race.
+                live.pending_confirmation = frame
             if frame.get("type") == "assistant_message":
                 # Stamp provenance BEFORE the fan-out, so the live turn and a
                 # later reload of the same thread agree — `GET
@@ -3280,7 +3845,16 @@ class ChatManager:
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
-            if ftype in ("approval_request", "question_request"):
+            elif ftype == "confirmation_required":
+                # The turn is parked on the tool-call budget, not finished —
+                # but when it does end, "budget" is the honest label for why.
+                self._note_turn_outcome(live, "budget")
+            elif ftype == "cancelled":
+                # Ordinarily broadcast by ``cancel()`` rather than emitted by
+                # the runner; handled here too so a runner that announces its
+                # own cancellation is labelled the same way.
+                self._note_turn_outcome(live, "cancelled")
+            if ftype in ("approval_request", "question_request", "confirmation_required"):
                 # `attended` is stamped BEFORE the fan-out (the frame_seq
                 # contract wants one envelope for every sink), but _broadcast
                 # is also where a dead sink is discovered: a browser that
@@ -3290,8 +3864,23 @@ class ChatManager:
                 # quiet, and the very same fan-out then pruned the sink. The
                 # command stalled for the full timeout with nothing said
                 # anywhere. Re-derive afterwards and correct the record
-                # (Devin Review on #1157).
-                if frame.get("attended") and not _approval_attended(live):
+                # (Devin Review on #1157; extended to the tool-call-budget
+                # stall, which has no request_id to key a pending dict by —
+                # `live.pending_confirmation` was registered as this same
+                # frame object above, before the fan-out, so mutating it
+                # here is enough — on review on #2460).
+                #
+                # `live.pending_confirmation is not frame` catches a second,
+                # narrower #2460 race for confirmation_required specifically:
+                # the fan-out just awaited above can take long enough for a
+                # user message arriving on a different task to reach
+                # `_deliver_local_user_message` and clear (resolve) this
+                # exact stall WHILE this broadcast was still in flight for a
+                # slow sink. Correcting or renudging a THIS-frame that the
+                # session has already moved past would tell someone to
+                # "continue" a turn that already has.
+                stale_confirmation = ftype == "confirmation_required" and live.pending_confirmation is not frame
+                if not stale_confirmation and frame.get("attended") and not _approval_attended(live):
                     frame["attended"] = False
                     rid = frame.get("request_id")
                     if rid:
@@ -3302,7 +3891,7 @@ class ChatManager:
                         if poster is not None:
                             with contextlib.suppress(Exception):
                                 await poster(frame)
-                if not frame.get("attended"):
+                if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
             if ftype == "assistant_message":
                 # Broker-observed usage: drain once per turn, hydrate a
@@ -3342,6 +3931,8 @@ class ChatManager:
                 # trace and the usage row price one turn identically.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                if live.turn_in_flight:
+                    self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
                 # Auto-title backstop: the primary trigger is the first
                 # user message (``_deliver_local_user_message``); the first
@@ -3359,6 +3950,8 @@ class ChatManager:
                 # cancelled or errored turn); a no-op after one.
                 self._close_turn(live, frame)
                 live.turn_buffer.clear()
+                if live.turn_in_flight:
+                    self._note_turn_outcome(live, "error" if live.turn_error_kind else "completed")
                 live.turn_in_flight = False
                 # #2268: copy this turn's deliverables OUT of the sandbox
                 # while it is still there. Best-effort and off this task —
@@ -3370,6 +3963,13 @@ class ChatManager:
             elif ftype == "tool_result":
                 self._close_tool_span(live, frame)
                 self._audit_tool_call_finished(live, frame, arrived)
+            if ftype in _STATUS_FRAME_TYPES:
+                # One publish point for the whole frame taxonomy, AFTER every
+                # branch above has settled the session's state — the change
+                # detection inside makes the `assistant_message` + `done`
+                # pair (both of which end the same turn) exactly one idle
+                # frame, and makes a no-op frame free.
+                self._publish_status(live)
 
     # ------------------------------------------------------------------
     # chat.tool_call audit — one row per call, timed call → result
@@ -3767,11 +4367,45 @@ class ChatManager:
             )
             if live.crash_count >= 3:
                 live.state = SessionState.DEAD
+                # Given up on respawning: whatever turn was in flight ends
+                # here, with no ``done`` and no teardown to follow, so this
+                # is the only chance to stop the rail row pulsing — and, for
+                # the same reason, the only chance to end that turn's span
+                # and close its `agent_runs` row. Both live solely in this
+                # `LiveSession`, which nothing reads again after this
+                # return. Unlike a pause, this turn is not continuing
+                # anywhere, so it is a real failure.
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                self._publish_status(live, outcome="error", state="idle")
                 return
             session = self._repo.get_session(live.chat_id)
             if session is None:
+                # The session row went away under us, so there is no respawn
+                # to make — and with it no redelivery, which is what would
+                # otherwise have closed a turn still in flight on its way to
+                # opening the replacement.
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 return
-            new_handle = await self._spawn_runner(session, session_dir)
+            try:
+                new_handle = await self._spawn_runner(session, session_dir)
+            except Exception:
+                # Same gap, other cause: the respawn raised, so nothing
+                # downstream will ever reach this turn's run again. Closed
+                # before the failure propagates, exactly as the give-up
+                # branch above does.
+                #
+                # `Exception`, deliberately not `BaseException`: this task is
+                # cancelled on purpose by `_pause_live`, `kill()` and
+                # `_respawn_co_runner`, and a `CancelledError` caught here
+                # would file those as sandbox crashes. It is also not this
+                # frame's business to close the run for them — the first two
+                # close it themselves with the reason they actually know
+                # (`session_paused` / `session_ended`), and after the third
+                # the same `LiveSession` keeps serving the turn, so its run
+                # is closed by the next delivery exactly as any other
+                # mid-turn respawn's is.
+                self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                raise
             await self._install_runner(live, new_handle)
             live.state = SessionState.ACTIVE
             # Refresh the persisted refs or a later pause/resume cycle would
@@ -3869,9 +4503,14 @@ class ChatManager:
         *,
         message_id: str | None = None,
         turn_id: str | None = None,
+        sender_email: str | None = None,
     ) -> None:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
+
+        ``sender_email`` is who actually typed it, which in a co-session is
+        NOT ``live.user_email`` — see :meth:`_turn_actor_email` for why the
+        run record cannot use the owner as a stand-in.
 
         The common tail shared by send_user_message's direct-owner path and
         ``_inbound_consumer_loop``'s per-entry delivery step (wave-2F task
@@ -3906,23 +4545,67 @@ class ChatManager:
         already closed as part of establishing the new one.
         """
         payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
-        # A previous turn still open here (a co-driver's message landing
-        # mid-turn) would otherwise have its span orphaned — an unended span
-        # is never exported at all. Closing it first is a no-op in the
-        # ordinary case, where the answer already closed it.
-        self._close_turn(live, {"type": "done"})
-        live.turn_id = turn_id or str(uuid4())
-        live.turn_tool_calls = 0
-        live.turn_tool_spans = {}
-        live.turn_error_kind = None
-        # Open the span and publish the turn record BEFORE the runner can
-        # see the message (#2365 review) — a completion racing the drain
-        # below must find a turn to join, not an empty key.
-        self._open_turn(live, message_id=message_id)
         try:
             async with live._stdin_lock:
+                # Turn bookkeeping runs INSIDE the lock, immediately before
+                # the write it describes. `LiveSession` holds exactly one
+                # turn — one id, one span, one `agent_runs` row — so
+                # whichever delivery installs its turn last is the one the
+                # session is "in". Outside the lock that order was decided
+                # independently of the order the messages actually reached
+                # the runner, so two co-drivers sending at once could have
+                # one participant's turn installed while the other's text
+                # went first: the answer then closed the wrong run, with the
+                # wrong prompt, and the other turn's run was closed as
+                # though it had produced nothing. Serializing the pair makes
+                # "which turn is open" and "whose message the runner has"
+                # the same answer.
+                #
+                # It does NOT weaken the #2365 ordering it was moved from:
+                # the context is still established before the runner can see
+                # the message — now with nothing able to interleave in
+                # between — which is what that review asked for.
+                #
+                # A previous turn still open here (a co-driver's message
+                # landing mid-turn) would otherwise have its span orphaned —
+                # an unended span is never exported at all. Closing it first
+                # is a no-op in the ordinary case, where the answer already
+                # closed it.
+                self._close_turn(live, {"type": "done"})
+                live.turn_id = turn_id or str(uuid4())
+                live.turn_tool_calls = 0
+                live.turn_tool_spans = {}
+                live.turn_error_kind = None
+                # A fresh turn starts with a clean slate: the previous
+                # turn's cancel or budget stall must not colour the idle
+                # status this one ends on.
+                live.last_turn_outcome = None
+                self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                # A pending tool-call-budget stall is what this message most
+                # likely resumes (the "continue" the Slack/web nudge asked
+                # for) — cleared unconditionally rather than only when the
+                # text says "continue": ANY next message reaches the same
+                # waiting runner and un-parks the turn, so an unrelated new
+                # message clears it too, same as the runner's own state.
+                #
+                # Cleared HERE, still inside `_stdin_lock`, rather than after
+                # the lock is released (review on #2460, round 3): the
+                # forwarded-delivery-failure path in `_inbound_consumer_loop`
+                # takes the same lock around its own read of this exact
+                # field, so that read can never observe a half-updated
+                # state. It does NOT fully close the race against that
+                # path's Slack notification — round 4 moved the actual
+                # `send_json` back OUTSIDE the lock (holding a runner's
+                # stdin lock across an external HTTP call blocked every
+                # other write to this session for the length of a Slack
+                # round trip, a worse regression than the rare stale nudge
+                # it prevented) — so a message can still resolve the stall
+                # in the narrow gap between that read and the Slack request
+                # actually landing. Accepted: worst case is one redundant
+                # "continue" reminder, never a missed one.
+                live.pending_confirmation = None
         except Exception:
             # The message never reached the runner. `turn_in_flight` and
             # `turn_buffer` were never touched (they are only set below,
@@ -3938,6 +4621,11 @@ class ChatManager:
         live.turn_in_flight = True
         live.last_activity = datetime.now(UTC)
         live.state = SessionState.ACTIVE
+        # The single funnel every delivery path shares (direct send, the
+        # role-split inbound consumer, the post-respawn redelivery) — so one
+        # call here is what tells a rail row anywhere that this conversation
+        # started working, no matter which surface sent the message.
+        self._publish_status(live)
         # Track C7: a fresh turn gets its own one-delegation budget.
         live.delegated_this_turn = False
         # Auto-title: the FIRST user message is the trigger (TCRD-290). Every
@@ -4064,6 +4752,20 @@ class ChatManager:
                     "reason": "the sandbox restarted before this was answered",
                 },
             )
+        # A pending tool-call-budget stall belongs to the process that
+        # raised it too, same as the two dicts above — but there is no
+        # "resolved" frame type for it to broadcast (#2460): the stall was
+        # never a request with a decision, just a park, and the fresh
+        # runner starts its own turn from zero rather than resuming the old
+        # one's budget count, so there is nothing left for a client to be
+        # told about.
+        live.pending_confirmation = None
+        if retired or retired_questions:
+            # The cards this session was waiting on are gone, so the rail row
+            # must stop asking for input. Guarded on an actual retirement:
+            # every handle swap lands here, including a pause (handle=None)
+            # and a clean resume, and neither of those changes the status.
+            self._publish_status(live)
 
     async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> None:
         """Answer an ``approval_request`` that nobody can ever answer.
@@ -4445,7 +5147,7 @@ class ChatManager:
             "message": None,
         }
 
-    async def _ensure_slack_sink(self, live: LiveSession, slack_origin: dict) -> None:
+    async def _ensure_slack_sink(self, live: LiveSession, slack_origin: dict) -> object | None:
         """Make sure ``live`` has a ``SlackSinkBridge`` for the Slack
         channel in ``slack_origin`` (``{"channel": ..., "thread_ts": ...}``),
         creating and seating one if missing.
@@ -4469,26 +5171,38 @@ class ChatManager:
         is lazy + guarded so a deployment without the Slack extras
         installed degrades to a logged skip, never a crash in the consumer
         loop. Best-effort by design: idempotent per (session, channel).
+
+        Returns the ``SlackSinkBridge`` this call just built and seated, or
+        ``None`` when one already covered ``channel`` (nothing to do) or
+        seating failed. The caller (``_inbound_consumer_loop``) needs that
+        reference for exactly one thing: this method withholds a pending
+        ``confirmation_required`` replay from a freshly built bridge on the
+        assumption that the forwarded message about to be delivered will
+        resolve the stall (review on #2460) — if that delivery then
+        FAILS, the assumption breaks, and the caller must replay the stall
+        to this specific bridge itself rather than leave it never told at
+        all (review on #2460, round 2).
         """
         from app.instance_config import get_public_url
 
         channel = (slack_origin or {}).get("channel") or ""
         if not channel:
-            return
+            return None
         try:
             from services.slack_bot.sink import SlackSinkBridge
         except Exception:
             logger.warning("cannot import SlackSinkBridge — Slack reply sink not re-established for %s", live.chat_id)
-            return
+            return None
         for entry in live.sinks:
             if isinstance(entry.sink, SlackSinkBridge) and entry.sink._channel == channel:
-                return
+                return None
         sink = SlackSinkBridge(
             channel=channel,
             thread_ts=(slack_origin or {}).get("thread_ts") or "",
             chat_id=live.chat_id,
             owner=live.user_email,
             web_base=(get_public_url() or os.environ.get("SERVER_URL", "").rstrip("/")),
+            is_dm=(live.surface == Surface.SLACK_DM.value),
         )
         live.sinks.append(SinkEntry(participant_email=live.user_email, sink=sink))
         logger.info("re-established Slack sink for %s (channel %s) on forwarded message", live.chat_id, channel)
@@ -4497,7 +5211,17 @@ class ChatManager:
         # not fired off: a bare create_task has no strong reference and a GC
         # cycle can collect it mid-flight — the same latent bug already fixed
         # once in this runner's stdin reader.
-        await self._replay_pending_approvals_to(live, sink)
+        #
+        # include_confirmation=False (review on #2460): this method's
+        # only caller (`_inbound_consumer_loop`) delivers the forwarded
+        # message to THIS SAME `live` immediately after it returns — the
+        # very message that resolves a pending tool-call-budget stall. A
+        # confirmation_required replay here would nudge "continue" right as
+        # that continuation lands. Approval/question cards carry no such
+        # guarantee (their own reply doesn't resolve the gate that raised
+        # them), so they still replay unconditionally.
+        await self._replay_pending_approvals_to(live, sink, include_confirmation=False)
+        return sink
 
     async def _forward_inbound_message(
         self,
@@ -4695,13 +5419,14 @@ class ChatManager:
                         live.inbound_last_seq = seq
                         continue
                     slack_origin = entry.get("slack")
+                    rebuilt_slack_sink = None
                     if slack_origin:
                         # The message entered via a Slack webhook on a
                         # NON-owning replica — make sure the runner's reply
                         # has somewhere to land on Slack (a takeover builds
                         # LiveSession with sinks=[], and the non-owning
                         # webhook handler never attaches one).
-                        await self._ensure_slack_sink(live, slack_origin)
+                        rebuilt_slack_sink = await self._ensure_slack_sink(live, slack_origin)
                     try:
                         # entry["turn_id"] (present since
                         # produce_inbound_user_message started minting it
@@ -4714,10 +5439,55 @@ class ChatManager:
                         # carries neither, and _deliver_local_user_message
                         # mints a fresh turn id exactly as it always has.
                         await self._deliver_local_user_message(
-                            live, text, turn_id=entry.get("turn_id"), message_id=entry.get("message_id")
+                            live,
+                            text,
+                            turn_id=entry.get("turn_id"),
+                            message_id=entry.get("message_id"),
+                            # entry["sender"] joined the envelope for the
+                            # same reason the two above did; an entry from a
+                            # replica that predates it carries no sender and
+                            # the turn is treated as unattributed rather
+                            # than attributed to the owner.
+                            sender_email=entry.get("sender"),
                         )
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
+                        # _ensure_slack_sink withheld a pending
+                        # confirmation_required replay from a freshly built
+                        # bridge above, betting that THIS delivery would
+                        # resolve the stall (review on #2460). It just
+                        # failed instead — _deliver_local_user_message's own
+                        # failure path never clears pending_confirmation, so
+                        # the stall is still real, and this bridge — seated
+                        # only moments ago — never heard about it at all.
+                        # Replay it now rather than leave the thread silent
+                        # (review on #2460, round 2).
+                        #
+                        # The READ is taken under `live._stdin_lock` — the
+                        # same lock `_deliver_local_user_message` clears
+                        # `pending_confirmation` under — so it can never
+                        # observe a half-resolved state. The SEND runs
+                        # outside the lock (review on #2460, round 4):
+                        # round 3 held the lock across this network call too,
+                        # but `send_json` is an external Slack HTTP request,
+                        # and `_stdin_lock` also serializes every OTHER
+                        # write to this session's runner (a legitimate
+                        # "continue" or "cancel" arriving on any path) —
+                        # blocking those for the length of a Slack round trip
+                        # to prevent one rare, low-harm stale nudge trades a
+                        # real availability regression for a cosmetic one.
+                        # The narrow race this reopens (a message resolves
+                        # the stall in the gap between the read below and
+                        # `send_json` actually landing) is accepted: at
+                        # worst it posts one redundant "continue" reminder,
+                        # never a missed one and never a blocked runner.
+                        async with live._stdin_lock:
+                            frame_to_notify = live.pending_confirmation
+                        if rebuilt_slack_sink is not None and frame_to_notify is not None:
+                            with contextlib.suppress(Exception):
+                                await rebuilt_slack_sink.send_json(
+                                    {**frame_to_notify, "attended": _approval_attended(live)}
+                                )
                     live.inbound_last_seq = seq
                 wake.clear()
                 try:
@@ -4937,7 +5707,7 @@ class ChatManager:
         # same id through its own persisted row via the chat-in entry's
         # message_id (#2365 review).
         await self._deliver_local_user_message(
-            live, text, message_id=getattr(user_message, "id", None), turn_id=turn_id
+            live, text, message_id=getattr(user_message, "id", None), turn_id=turn_id, sender_email=sender
         )
 
     async def leave_session(self, chat_id: str, participant_email: str) -> None:
@@ -5081,6 +5851,12 @@ class ChatManager:
             tool_calls=[{"cancelled": True}],
         )
         await self._broadcast(live, {"type": "cancelled"})
+        # The turn is still in flight here — the runner has the cancel on its
+        # stdin and answers with its own ``done``. Record WHY it will end so
+        # that ``done`` publishes idle/cancelled rather than idle/completed;
+        # the publish itself is a no-op until the state actually moves.
+        self._note_turn_outcome(live, "cancelled")
+        self._publish_status(live)
 
     async def kill(self, chat_id: str, *, reason: str) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
@@ -5164,9 +5940,20 @@ class ChatManager:
         self._flush_pending_tool_audits(live)
         # This path clears `turn_in_flight` outside the pump, so it owes the
         # turn span its end too — an unended span is never exported at all.
-        self._close_turn(live, {"type": "done"})
+        #
+        # `session_ended`, not the `no_answer` a bare synthesized `done`
+        # would imply: a teardown is not the agent failing, and an idle reap
+        # or a capacity eviction must not put a red mark (and an owner's
+        # attention badge) on every conversation it collects. The partial
+        # answer this method just persisted is what the run points at.
+        self._close_turn(live, {"type": "done"}, reason="session_ended")
         live.turn_buffer.clear()
         live.turn_in_flight = False
+        # A turn that died without a ``done`` never reaches the pump's status
+        # publish, and the rail would keep a torn-down session pulsing
+        # forever. The state is forced rather than derived: the pending cards
+        # this session may still hold belong to a runner that is gone.
+        self._publish_status(live, outcome="error", state="idle")
 
     async def _kill_locked(self, chat_id: str, *, reason: str) -> None:
         # Spawn-time profile is no longer needed once the session is torn down;
@@ -6341,7 +7128,14 @@ def resolve_or_create_slack_session(
         active = 0
     cap = concurrency_cap(config)
     if active >= cap:
-        raise ConcurrencyCapHit(f"user {user_email} has {active} active sessions; cap = {cap}")
+        raise ConcurrencyCapHit(
+            f"user {user_email} has {active} active sessions; cap = {cap}",
+            active=active,
+            cap=cap,
+            # No ids: this path counts leases (count_foreign_lease_sessions)
+            # without enumerating them, and the Slack surfaces it serves have
+            # no conversation list to name them into anyway.
+        )
     return repo.create_session(
         user_email=user_email,
         surface=surface,
@@ -6447,4 +7241,7 @@ async def produce_inbound_user_message(
         slack=slack_origin,
         turn_id=turn_id,
         message_id=getattr(user_message, "id", None),
+        # The owning gateway cannot recover this: `live.user_email` there is
+        # the session's owner, not whoever typed on this replica.
+        sender=sender,
     )

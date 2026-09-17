@@ -875,6 +875,66 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    # Session-facet analysis (design 2026-09-14). All seven routes exist to
+    # render and drive ONE admin page (/admin/session-analysis) and nothing
+    # else: two aggregate reads whose only consumer is that page's own fetch,
+    # a cost estimate that spends nothing and mutates nothing, and the
+    # management strip's own status read plus its "run a batch now" button.
+    # There is no
+    # scriptable analyst task here — an analyst cannot see other people's
+    # conversation facets at all — so no CLI verb; and an agent must not be
+    # able to read across every user's conversations, so no MCP tool. The
+    # underlying facts an agent legitimately needs are already reachable per
+    # conversation through the chat surfaces it owns.
+    "/api/admin/session-analysis/summary": (
+        "admin-console read behind /admin/session-analysis: cross-user "
+        "conversation-facet aggregates that back one page's charts. Not a "
+        "scriptable analyst task (an analyst has no access to other users' "
+        "conversations), and an agent must not hold a lever that reads every "
+        "user's conversation facets, so neither CLI nor MCP"
+    ),
+    "/api/admin/session-analysis/facets": (
+        "admin-console read behind /admin/session-analysis: the drill-through "
+        "row list under the same aggregates, same reasoning as "
+        "/api/admin/session-analysis/summary above"
+    ),
+    "/api/admin/session-analysis/backfill/estimate": (
+        "admin-console cost projection behind /admin/session-analysis: "
+        "reports what a facet backfill would cost and spends nothing. A "
+        "one-off budgeting click taken while deciding whether to enable the "
+        "feature, not a scriptable task, and it exposes no conversation "
+        "content for an agent to want"
+    ),
+    "/api/admin/session-analysis/audit": (
+        "admin-console read behind /admin/session-analysis: Stage-1 quality "
+        "checks over the SAME cross-user facet rows as /summary above — how "
+        "many verdicts the model was unsure of, how many contradict "
+        "themselves, how many the vocabulary could not place. Same reasoning "
+        "as the aggregates it sits beside: not a scriptable analyst task, and "
+        "an agent must not hold a lever that reads every user's conversation "
+        "facets, so neither CLI nor MCP"
+    ),
+    "/api/admin/session-analysis/tools": (
+        "admin-console read behind /admin/session-analysis: which tools the "
+        "analysed conversations called, summed across users. `agnes admin "
+        "usage` already covers scriptable tool telemetry; this one exists to "
+        "draw one bar chart beside the facet aggregates"
+    ),
+    "/api/admin/session-analysis/status": (
+        "admin-console read behind /admin/session-analysis: the management "
+        "strip's own state (enabled, resolved model, corpora, cadence, row "
+        "count) so the page can say what it is about to do. It reports config "
+        "the operator just set on that same page; there is nothing to script "
+        "and no conversation content in it"
+    ),
+    "/api/admin/session-analysis/run": (
+        "admin-console operator action behind /admin/session-analysis: "
+        "\"process a batch now\" so an operator who just enabled the feature "
+        "sees rows without restarting a service. The scheduled path is the "
+        "real runner -- this is the impatience button beside the toggle, not "
+        "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
+        "must not hold that lever"
+    ),
     "/api/admin/agents/{agent_id}": (
         "admin-console governance write behind /admin/agents: an admin deleting "
         "ANOTHER person's agent when offboarding them (the owner's own delete is "
@@ -1350,6 +1410,11 @@ _EXEMPT: dict[str, str] = {
         "summary` and `/export`: the MCP foundation tools are the ANALYST "
         "surface over their own data, and an agent has no business reading "
         "every user's spend."
+    ),
+    "/api/admin/telemetry/next-actions": (
+        "admin-only telemetry read with a CLI surface (`agnes admin usage "
+        "next-actions`), same reasoning as chat-cost above: no MCP tool, an "
+        "agent has no business reading every user's chips."
     ),
     "/api/admin/telemetry/llm-cost": (
         "admin-only cross-workload cost telemetry read (LLM observability "
@@ -2033,6 +2098,23 @@ _EXEMPT: dict[str, str] = {
         "analyst CLI/MCP analogue — an agent rating its own answers is not a "
         "signal"
     ),
+    # The accept signal of the next-actions ↔ corporate-memory loop (spec
+    # 2026-09-16 §1.2): a web-chat telemetry ping keyed on the live turn id.
+    "/api/chat/sessions/{chat_id}/next-actions/accept": (
+        "web-chat telemetry keyed on the live turn id the client learns from "
+        "the WS frames; the admin read side is GET /api/admin/telemetry/"
+        "next-actions with `agnes admin usage next-actions`; an agent "
+        "accepting its own suggestions is not a signal"
+    ),
+    # The memory follow-up chip under an answer (spec 2026-09-16 §2.4): a
+    # web-chat UI affordance keyed on the live turn id; the follow-ups it
+    # serves are authored through the memory item PATCH.
+    "/api/chat/sessions/{chat_id}/next-actions/memory": (
+        "web-chat UI affordance keyed on the live turn id: the memory "
+        "follow-up drawn under an answer; the same follow-ups are authored "
+        "through PATCH /api/memory/admin/{item_id} with `agnes admin memory "
+        "edit --follow-up`"
+    ),
     # Chats page (/chats) archive lifecycle. Same class as pin/title: these
     # manage how the WEB inventory presents the caller's own conversations.
     # Archived is the name the plain DELETE's long-standing soft-archive state
@@ -2222,6 +2304,22 @@ _EXEMPT: dict[str, str] = {
         "a live agent a tool that reads back the whole corpus (other users' "
         "conversations, tool call bodies) under the content-export policy is a "
         "bulk admin export, not an agent-facing query"
+    ),
+    # Per-user session status stream (2026-09-16). The ticket exists solely to
+    # open the browser's live status socket (WS /api/chat/status/stream) — the
+    # feed behind the rail's per-row status dots and browser notifications.
+    # Structurally the same kind of route as the grandfathered per-session
+    # ticket (POST /api/chat/sessions/{chat_id}/ticket): an ephemeral,
+    # one-shot, 60 s credential for a socket only a page keeps open. No
+    # terminal client holds a status socket, so there is no CLI verb, and an
+    # agent's view of "what are my conversations doing" is already the
+    # `status` field on GET /api/chat/sessions, so no MCP tool either.
+    "/api/chat/status/ticket": (
+        "one-shot 60 s ticket that only opens the browser's per-user status "
+        "WebSocket (WS /api/chat/status/stream); same kind of route as the "
+        "grandfathered POST /api/chat/sessions/{chat_id}/ticket. No terminal "
+        "client keeps a status socket open (no CLI), and the same facts are "
+        "already on GET /api/chat/sessions as `status` (no MCP tool)"
     ),
 }
 

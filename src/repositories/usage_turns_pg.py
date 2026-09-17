@@ -11,9 +11,9 @@ DuckDB-backed instance raises
 feature (post-A3)". Reach it only through
 ``src.repositories.usage_turns_repo()``, never by instantiating this class.
 
-This repository is deliberately narrow: it stores turns and answers three
+This repository is deliberately narrow: it stores turns and answers four
 questions about them (one session's rows, one session's cache totals, one
-user's per-model totals). Cost is NOT computed here — pricing is a read-time
+user's per-model totals, and a whole page of users' per-model totals). Cost is NOT computed here — pricing is a read-time
 concern (``src/pricing.py``), so a price change re-prices history instead of
 freezing yesterday's rate into a stored column.
 
@@ -253,3 +253,57 @@ class UsageTurnsPgRepository:
         totals["turns"] = sum(m["turns"] for m in by_model)
         totals["by_model"] = by_model
         return totals
+
+    def totals_by_model_for_users(self, since: datetime, user_ids: Sequence[str]) -> List[Dict[str, Any]]:
+        """Per-``(user, model)`` token sums for a whole page of users, in ONE
+        query.
+
+        The bulk twin of :meth:`totals_for_user`'s ``by_model``, and it exists
+        for the same reason the summary side grew
+        ``tokens_by_model_for_users``: the adoption leaderboard prices up to
+        100 rows at a time, and one read per row is what made that page slow
+        enough to be a review finding. Same window semantics as
+        :meth:`totals_for_user` — ``occurred_at``, so a turn with no timestamp
+        cannot be placed in the window and is dropped rather than counted as
+        "now" — and the same ``model=None`` grouping for a turn whose model was
+        never recorded.
+
+        Takes an absolute ``since`` rather than ``since_days`` because the
+        caller (``app/services/usage_stats.costs_for_users``) already holds
+        one, and re-deriving it here would let the two reads it reconciles
+        disagree about where the window starts by however long the page took.
+
+        Returns one row per ``(user_id, model)`` pair::
+
+            [{"user_id": …, "model": …, "input_tokens": …, "output_tokens": …,
+              "cache_read_tokens": …, "cache_creation_tokens": …, "turns": …}]
+
+        Unordered: the caller groups by user and prices each model group, so
+        row order carries no meaning. An empty ``user_ids`` returns ``[]``
+        without querying — an empty page must never become an unfiltered scan.
+        """
+        if not user_ids:
+            return []
+        sums = ", ".join(f"COALESCE(SUM({c}), 0) AS {c}" for c in _TOKEN_COLUMNS)
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT user_id, model, {sums}, COUNT(*) AS turns FROM usage_turns "
+                        "WHERE occurred_at >= :since AND user_id IN :uids "
+                        "GROUP BY user_id, model"
+                    ).bindparams(sa.bindparam("uids", expanding=True)),
+                    {"since": since, "uids": list(user_ids)},
+                )
+                .mappings()
+                .all()
+            )
+        return [
+            {
+                "user_id": r["user_id"],
+                "model": r["model"],
+                **{c: int(r[c]) for c in _TOKEN_COLUMNS},
+                "turns": int(r["turns"]),
+            }
+            for r in rows
+        ]

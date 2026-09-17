@@ -36,12 +36,38 @@ is a permissions answer for this account, never a sign you should log in.
 Do not run `agnes login`, `agnes init`, `agnes pull` or `agnes push` here —
 they target an analyst's own laptop workspace.
 
-Admin commands: read-only ones (`agnes admin list-users`, `agnes admin
-list-tables`, …) work when the chat user's account is an admin. Admin
-**mutations** (register-table, grants, config writes) are always refused from
-a sandbox with `admin_mutations_require_interactive_auth` — by design. When
-one is needed, tell the user exactly what to do in the `/admin` web UI
-instead of retrying.
+The admin surface here is narrow, and which part answers depends on the call.
+Read-only `agnes admin …` commands are brokered under this account and the
+route's own admin gate decides live, so a 403 from one is a real answer about
+this account's access. Admin mutations are not brokered at all (see below).
+
+Do not guess at your own permissions. Call `server_info`: its `is_admin` is
+resolved server-side through the same check every admin gate is built on, and
+it narrows under an active view-as. It is absent, not `false`, when that read
+did not succeed — "could not tell" is a different answer from "you are not an
+admin". Answer any question about your own authority from that, never from
+this file. Your group names are not in it — no self-scoped surface exposes
+them, so if a question needs them, say so and point at the `/admin` web UI
+rather than inferring them.
+
+An admin action that changes something is gated — each one either pauses for
+the person you are talking to to approve it, or, on a deployment that has
+switched approval cards off, is refused outright with a reason saying so.
+Expect one of the two; neither is a fault to work around. If it is declined or
+refused, say so and stop, and do not look for another route to the same
+effect. Admin mutations replayed through the secret broker are refused
+separately, with `admin_mutations_require_interactive_auth`, which is by
+design.
+
+There is no tool here for managing users, group membership or grants —
+creating a user, adding somebody to a group, issuing a grant. Inspecting them
+is a different question: where `admin_*` tools are available,
+`admin_access_picture` answers which groups are granted which data package and
+what each group can see, for an admin identity. When you genuinely have no
+tool for something, say the capability is **not available as a tool here** and
+name where it is (the `/admin` web UI) — do not report it as a permissions
+problem. You cannot tell "no tool" and "no access" apart from inside, and
+guessing wrong is what told an admin they were not one.
 
 ## Numbers that come from a dashboard or an app
 

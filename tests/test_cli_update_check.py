@@ -375,3 +375,52 @@ class TestRootCallbackIntegration:
         assert kwargs["stdin"] is subprocess.DEVNULL
         assert kwargs["stdout"] is subprocess.DEVNULL
         assert kwargs["stderr"] is subprocess.DEVNULL
+
+
+# --- stamped versions without `packaging` ------------------------------------
+#
+# CI stamps a PEP 440 LOCAL segment onto every published wheel
+# (`0.101.0+2026.09.124`, see scripts/ci/stamp_build_version.py). The preferred
+# path uses packaging.version.Version, but the fallback has to be right too:
+# it used to int() every dot-separated part, which raises on the "+" and
+# returned False — so on any install without `packaging`, EVERY stamped
+# version compared as "not newer" and the CLI silently stopped upgrading. That
+# is the exact failure the stamp exists to prevent.
+
+
+class TestFallbackHandlesStampedVersions:
+    """Exercises the no-`packaging` path directly, via the key function the
+    fallback uses, so these hold regardless of what is installed here."""
+
+    def _lt(self, a: str, b: str) -> bool:
+        from cli.update_check import _fallback_key
+
+        ka, kb = _fallback_key(a), _fallback_key(b)
+        assert ka is not None and kb is not None, f"unparseable: {a!r} {b!r}"
+        return ka < kb
+
+    def test_a_pre_stamp_install_sees_the_first_stamped_build(self):
+        assert self._lt("0.101.0", "0.101.0+2026.09.1")
+
+    def test_the_next_build_is_an_upgrade(self):
+        assert self._lt("0.101.0+2026.09.100", "0.101.0+2026.09.101")
+
+    def test_the_month_outranks_a_reset_counter(self):
+        assert self._lt("0.101.0+2026.09.500", "0.101.0+2026.10.1")
+
+    def test_a_release_cut_outranks_every_build_before_it(self):
+        assert self._lt("0.101.0+2026.09.999", "0.102.0")
+
+    def test_a_server_rollback_is_not_an_upgrade(self):
+        assert not self._lt("0.101.0+2026.09.101", "0.101.0+2026.09.100")
+
+    def test_the_same_build_is_not_an_upgrade(self):
+        assert not self._lt("0.101.0+2026.09.100", "0.101.0+2026.09.100")
+
+    def test_an_unparseable_version_is_refused_rather_than_guessed(self):
+        from cli.update_check import _fallback_key, _version_lt
+
+        assert _fallback_key("unknown") is None
+        assert _fallback_key("0.101.0+abc") is None  # non-numeric local part
+        # and the public function degrades to "no upgrade", never a downgrade
+        assert _version_lt("unknown", "0.101.0+2026.09.1") is False

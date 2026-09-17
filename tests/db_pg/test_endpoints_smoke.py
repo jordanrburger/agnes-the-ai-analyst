@@ -3442,6 +3442,11 @@ KNOWN_UNTESTED = {
     # actually ran, cached reads priced as cached, unrecorded cache reported
     # as unavailable rather than as zero.
     "GET /api/admin/telemetry/chat-cost",
+    # next-actions (spec 2026-09-16 §1.4) is shaped like chat-cost: a `window`
+    # query parameter, admin-gated, and a typed 501 on DuckDB raised before
+    # the window is validated. Behaviourally covered in
+    # tests/test_admin_next_actions_api.py (gate, 501, the pure summariser).
+    "GET /api/admin/telemetry/next-actions",
     # LLM observability read surfaces (design 2026-09-08 §3.4/§3.5) — all
     # three are admin-gated and resolve a Postgres-only repo (llm_calls /
     # chat_message_feedback, A3 ratchet) as a FastAPI dependency, so this
@@ -3617,7 +3622,23 @@ KNOWN_UNTESTED = {
     # tests/test_chat_feedback_api.py (DuckDB gate/501/validation) and
     # tests/db_pg/test_chat_feedback_pg.py (upsert, audit, log, span event).
     "POST /api/chat/sessions/{chat_id}/feedback",
+    # Next-actions accept signal (spec 2026-09-16 §1.2) — PG-gated (typed 501
+    # on DuckDB), turn-scoped; covered end to end in
+    # tests/test_chat_next_actions_accept_api.py.
+    "POST /api/chat/sessions/{chat_id}/next-actions/accept",
+    # The memory follow-up served under a turn (spec 2026-09-16 §2.4) — the
+    # PG-only follow-ups repo is resolved as a dependency (typed 501 on
+    # DuckDB); covered in tests/test_chat_next_actions_accept_api.py and
+    # tests/test_chat_next_actions_memory.py.
+    "GET /api/chat/sessions/{chat_id}/next-actions/memory",
     "POST /api/chat/sessions/{chat_id}/ticket",
+    # Ticket for the caller's OWN per-user session status stream — same
+    # one-shot, coordination-backed ticket mechanism as the session ticket
+    # above, no repo of its own. Covered end to end (201 shape, one-shot
+    # consume, restricted-principal 403, the WS it opens) in
+    # tests/test_chat_session_status.py, audit row in
+    # tests/test_audit_gap_messaging.py.
+    "POST /api/chat/status/ticket",
     "POST /api/chat/{session_id}/fork",
     "POST /api/chat/{session_id}/invite",
     "POST /api/chat/{session_id}/join-ticket",
@@ -4697,3 +4718,128 @@ class TestSemanticLayerSmoke:
         assert {s["id"]: s["status"] for s in body["sources"]}[source_id] == "ok"
 
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
+
+
+class TestSessionAnalysisSmoke:
+    """Session-facet analysis (design 2026-09-14) — PG-only surface.
+
+    ``session_facets`` is Postgres-only under the A3 ratchet, so the API
+    routes must answer a typed ``501 requires_postgres_backend`` on a
+    DuckDB app-state instance rather than a raw 500. The page route is
+    template-only and renders on both backends — it fetches its data
+    client-side, so a DuckDB instance gets the page plus a failing fetch,
+    not a broken render.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/admin/session-analysis/summary",
+        "GET /api/admin/session-analysis/facets",
+        "POST /api/admin/session-analysis/backfill/estimate",
+        "GET /api/admin/session-analysis/status",
+        "POST /api/admin/session-analysis/run",
+        "GET /api/admin/session-analysis/audit",
+        "GET /api/admin/session-analysis/tools",
+        "GET /admin/session-analysis",
+    }
+
+    @staticmethod
+    def _headers(env) -> dict:
+        return {"Authorization": f"Bearer {env['admin_token']}"}
+
+    def test_summary_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/summary", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # An instance that has analysed nothing answers with zeroed
+        # aggregates, not a 404 — "no facets yet" is a state.
+        assert body["total"] == 0
+        assert body["by_category"] == []
+        assert "enabled" in body
+
+    def test_facets_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/facets", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["rows"] == []
+
+    def test_audit_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/audit", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # Nothing analysed yet is a state, not an error: every count is zero
+        # and the threshold still travels, so the page can render the cards
+        # rather than an empty region.
+        assert body["total"] == 0
+        assert body["low_confidence"] == 0
+        assert body["low_confidence_below"] > 0
+
+    def test_tools_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/tools", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json()["rows"] == []
+
+    def test_backfill_estimate_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].post(
+            "/api/admin/session-analysis/backfill/estimate", headers=self._headers(env)
+        )
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["per_conversation_usd"] >= 0
+        # No `conversations` parameter supplied, so there is no total to
+        # report — the route must not invent a corpus size.
+        assert body["estimated_usd"] is None
+
+    def test_page_renders_on_both_backends(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/admin/session-analysis", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        assert "Session analysis" in r.text
+
+
+    def test_status_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/status", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # Off by default, and the restart caveat is surfaced rather than buried.
+        assert body["enabled"] is False
+        assert body["scheduler_requires_restart"] is True
+
+    def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both):
+        """A run costs money per conversation; it must not start when off."""
+        env = seeded_app_both
+        r = env["client"].post(
+            "/api/admin/session-analysis/run?corpus=both", headers=self._headers(env)
+        )
+        if env["backend"] == "duckdb":
+            assert r.status_code in (409, 501), r.text
+            return
+        assert r.status_code == 409, r.text

@@ -1098,7 +1098,7 @@
       (hasLister() ? sec({
         key: 'apps', no: 5, title: 'Apps this server lists', note: 'what it can publish',
         collapsed: !!collapsed.apps,
-        sub: 'This server exposes a tool that lists apps hosted elsewhere. Agnes can catalogue them and ' +
+        sub: 'This server exposes a tool that lists apps hosted elsewhere. Agnes can catalog them and ' +
              'publish them into the Library for the groups you granted above. You can also come back to ' +
              'this later from Publish apps, without reopening the connection.',
         summary: panel().summary(),

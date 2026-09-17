@@ -113,6 +113,35 @@ class TestDataPackagesCreate:
         assert resp.status_code == 409
         assert resp.json()["detail"] == "slug_exists"
 
+    def test_duplicate_slug_on_postgres_returns_409(self, seeded_app, monkeypatch):
+        """The Postgres repository raises SQLAlchemy ``IntegrityError`` on a
+        slug collision (the UNIQUE constraint is the source of truth there),
+        not DuckDB's ``ConstraintException``. The endpoint must translate
+        BOTH into ``409 slug_exists`` — on Postgres it answered 500, so the
+        Tables dialog showed a generic creation failure instead of its
+        collision sentence."""
+        from sqlalchemy.exc import IntegrityError
+
+        import app.api.data_packages as mod
+
+        class _CollidingRepo:
+            def create(self, **kwargs):
+                raise IntegrityError(
+                    "INSERT INTO data_packages ...",
+                    {},
+                    Exception('duplicate key value violates unique constraint "data_packages_slug_key"'),
+                )
+
+        monkeypatch.setattr(mod, "data_packages_repo", lambda: _CollidingRepo())
+        c = seeded_app["client"]
+        resp = c.post(
+            "/api/admin/data-packages",
+            json={"name": "X3", "slug": "x"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "slug_exists"
+
     def test_blank_name_returns_400(self, seeded_app):
         c = seeded_app["client"]
         resp = c.post(

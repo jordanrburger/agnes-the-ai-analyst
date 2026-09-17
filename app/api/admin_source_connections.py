@@ -101,7 +101,7 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -121,14 +121,14 @@ from app.secrets_vault import (
 )
 from connectors.keboola.semantic_layer import MasterTokenRequiredError, require_master_token
 from connectors.keboola.storage_api import KeboolaStorageClient, StorageApiError, is_upstream_client_error
+from src.audit_helpers import log_safe
 from src.keboola_chat_tools import (
     build_stdio_spec,
-    merge_env,
     derived_source_id,
     derived_tool_id,
     exposed_tool_name,
+    merge_env,
 )
-from src.audit_helpers import log_safe
 from src.repositories import (
     connection_secrets_repo,
     mcp_sources_repo,
@@ -210,8 +210,8 @@ _TOOL_UPSERT_FIELDS = (
 class CreateConnectionBody(BaseModel):
     name: str
     source_type: str
-    config: Dict[str, Any]
-    token_env: Optional[str] = None
+    config: dict[str, Any]
+    token_env: str | None = None
     is_default: bool = False
     # Keboola-only, opt-in: seed the new connection's own vault slot from
     # the instance-level credential unless that credential is resolvable
@@ -234,10 +234,10 @@ class UpdateConnectionBody(BaseModel):
     # `name` supports the "Add data source" wizard's rename-after-test step
     # (#755): the project name is only known once `POST .../test` succeeds,
     # which requires the row to already exist.
-    name: Optional[str] = None
-    config: Optional[Dict[str, Any]] = None
-    token_env: Optional[str] = None
-    is_default: Optional[bool] = None
+    name: str | None = None
+    config: dict[str, Any] | None = None
+    token_env: str | None = None
+    is_default: bool | None = None
     # D2.3: Snowflake/Databricks connection identity (account/database/...,
     # host/warehouse_id/...) moved off the `data_source.<type>` server-config
     # yaml overlay onto this row — same repoint-confirmation contract as
@@ -325,7 +325,7 @@ def _passphrase_state(connection_id: str) -> str:
     return PASSPHRASE_UNENCRYPTED if repo.get(key) == "" else PASSPHRASE_SET
 
 
-def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _with_secret_status(row: dict[str, Any] | None) -> dict[str, Any] | None:
     """Annotate a connection row with ``has_secret``/``has_master_secret``/
     ``has_passphrase_secret`` (whether a vault secret is stored under each
     slot), plus ``passphrase_state`` — that slot has THREE states and the
@@ -384,7 +384,7 @@ def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
     return row
 
 
-def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _with_secret_status_many(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The batched sibling of :func:`_with_secret_status`, for the LIST
     endpoint only.
 
@@ -418,7 +418,7 @@ def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     # cannot give — but only a Snowflake key-pair connection ever writes one,
     # so this reads at most as many rows as actually have a slot, and none at
     # all on the common instance.
-    passphrase_state_by_id: Dict[str, str] = {}
+    passphrase_state_by_id: dict[str, str] = {}
     try:
         present = connection_secrets_repo().has_many([*ids, *master_keys.values(), *passphrase_keys.values()])
     except Exception:
@@ -455,7 +455,7 @@ def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     return rows
 
 
-def _workspace_schema_of(config: Optional[Dict[str, Any]]) -> Optional[str]:
+def _workspace_schema_of(config: dict[str, Any] | None) -> str | None:
     """The connection's ``workspace_schema``, or None when unset.
 
     ``config`` is admin-supplied free-form JSON, so the value can be any
@@ -468,12 +468,12 @@ def _workspace_schema_of(config: Optional[Dict[str, Any]]) -> Optional[str]:
     return raw.strip() or None
 
 
-def _resolve_token(connection_id: str, row: Dict[str, Any]) -> Optional[str]:
+def _resolve_token(connection_id: str, row: dict[str, Any]) -> str | None:
     """Resolve the storage token for a connection: vault secret first, then
     the ``token_env`` environment-variable fallback. Shared by ``/test`` and
     ``/tables`` so both endpoints treat "how do I get the token" identically.
     """
-    token: Optional[str] = None
+    token: str | None = None
     try:
         secrets = connection_secrets_repo()
         if secrets.has(connection_id):
@@ -505,7 +505,7 @@ def _resolve_token(connection_id: str, row: Dict[str, Any]) -> Optional[str]:
     return token or None
 
 
-def _reject_disallowed_token_env(token_env: Optional[str], field: str = "token_env") -> None:
+def _reject_disallowed_token_env(token_env: str | None, field: str = "token_env") -> None:
     """Reject a secret-ref env name that isn't on the config-secret allowlist
     (409-style 400). None/empty is allowed — vault-secret connections don't use
     token_env. Called on create/update so a bad name never lands in the row.
@@ -571,7 +571,7 @@ def _reject_disallowed_token_env(token_env: Optional[str], field: str = "token_e
 #: Snowflake/Databricks resolvers read these to know which env var (or the
 #: connection's own vault slot's env-var fallback) to pull a credential from
 #: — see connectors.snowflake.settings / connectors.databricks.semantic_layer.
-_CONFIG_TOKEN_ENV_FIELDS: Dict[str, tuple] = {
+_CONFIG_TOKEN_ENV_FIELDS: dict[str, tuple] = {
     "snowflake": ("token_env", "private_key_env", "private_key_passphrase_env"),
     "databricks": ("token_env",),
     # `connectors.sharepoint.settings.resolve_sharepoint_settings` falls back
@@ -583,7 +583,7 @@ _CONFIG_TOKEN_ENV_FIELDS: Dict[str, tuple] = {
 }
 
 
-def _reject_disallowed_config_token_envs(source_type: str, config: Optional[Dict[str, Any]]) -> None:
+def _reject_disallowed_config_token_envs(source_type: str, config: dict[str, Any] | None) -> None:
     """Reject config-EMBEDDED secret-ref env var names that aren't on the
     config-secret allowlist — the same guard :func:`_reject_disallowed_token_env`
     already applies to the request's top-level ``token_env`` field.
@@ -622,9 +622,9 @@ _ROW_REPOINT_GUARDED_SOURCE_TYPES = ("snowflake", "databricks")
 
 
 def _guard_row_repoint(
-    row: Dict[str, Any],
-    new_config: Dict[str, Any],
-    new_token_env: Optional[str],
+    row: dict[str, Any],
+    new_config: dict[str, Any],
+    new_token_env: str | None,
     confirmed: bool,
 ) -> None:
     """Refuse an unconfirmed identity-leaf change on a connection row that
@@ -719,7 +719,7 @@ def _guard_row_repoint(
     )
 
 
-def _guard_default_repoint(source_type: str, demoted_id: Optional[str], confirmed: bool) -> None:
+def _guard_default_repoint(source_type: str, demoted_id: str | None, confirmed: bool) -> None:
     """Refuse an unconfirmed change of WHICH row is the ``source_type``
     default (including "no row at all"), on a source that already has
     registrations (RBAC review Finding 1, 2026-08-26; extended to demote and
@@ -800,7 +800,7 @@ def _guard_default_repoint(source_type: str, demoted_id: Optional[str], confirme
     )
 
 
-def _validate_config_for_source_type(source_type: str, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _validate_config_for_source_type(source_type: str, config: dict[str, Any] | None) -> dict[str, Any]:
     """400 on an unknown ``source_type`` or a malformed config, naming the
     offending field (spec 2026-08-26 Track D2 task D2.1).
 
@@ -835,7 +835,7 @@ def _validate_config_for_source_type(source_type: str, config: Optional[Dict[str
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _record_project_identity(connection_id: str, row: Dict[str, Any], payload: Dict[str, Any]) -> None:
+def _record_project_identity(connection_id: str, row: dict[str, Any], payload: dict[str, Any]) -> None:
     """Persist the upstream project's id + name onto the connection config.
 
     A connection is one Keboola project, but nothing used to record WHICH —
@@ -871,7 +871,7 @@ def _record_project_identity(connection_id: str, row: Dict[str, Any], payload: D
     source_connections_repo().update(connection_id, config=config)
 
 
-def project_mismatch_message(row: Dict[str, Any], payload: Dict[str, Any], *, what: str) -> Optional[str]:
+def project_mismatch_message(row: dict[str, Any], payload: dict[str, Any], *, what: str) -> str | None:
     """Why this token disagrees with the connection's recorded project, or
     ``None`` when there is no disagreement.
 
@@ -910,7 +910,7 @@ def project_mismatch_message(row: Dict[str, Any], payload: Dict[str, Any], *, wh
     )
 
 
-def _reject_project_mismatch(row: Dict[str, Any], payload: Dict[str, Any], *, what: str) -> None:
+def _reject_project_mismatch(row: dict[str, Any], payload: dict[str, Any], *, what: str) -> None:
     """400 if this token opens a different Keboola project than the one the
     connection is already bound to. See :func:`project_mismatch_message`."""
     message = project_mismatch_message(row, payload, what=what)
@@ -933,14 +933,14 @@ TokenKind = Literal["master token", "storage token", "connection's token"]
 #: per slot — the master token is the project owner's and the one the
 #: semantic layer needs, so the wrong hint sends the admin looking for the
 #: wrong thing.
-_TOKEN_REFUSED_HINTS: Dict[str, str] = {
+_TOKEN_REFUSED_HINTS: dict[str, str] = {
     "master token": "Master (owner) tokens are valid only on their own stack and project",
     "storage token": "A Keboola token is valid only on the stack and project it was created in",
     "connection's token": "A Keboola token is valid only on the stack and project it was created in",
 }
 
 
-def _reads_as_token_refusal(status: Optional[int], body: Any) -> bool:
+def _reads_as_token_refusal(status: int | None, body: Any) -> bool:
     """True when an upstream answer is Keboola saying "I have never seen this
     token" — parsed body and status, so both the client's exception and a
     raw ``httpx`` probe response can ask the same question.
@@ -988,7 +988,7 @@ def token_refused_message(stack_url: str, *, what: TokenKind) -> str:
     # to smooth over with another slot's sentence.
     hint = _TOKEN_REFUSED_HINTS[what]
     return (
-        f"Keboola {host} does not recognise this {what} — expired, revoked, or issued "
+        f"Keboola {host} does not recognize this {what} — expired, revoked, or issued "
         f"on another stack. {hint} — is this token from {host}?"
     )
 
@@ -1043,14 +1043,14 @@ class _VerifiedTokenInfo:
     (which expects an object exposing ``verify_token() -> dict``) without a
     second Storage API round-trip just to reuse its exact error message."""
 
-    def __init__(self, info: Dict[str, Any]) -> None:
+    def __init__(self, info: dict[str, Any]) -> None:
         self._info = info
 
-    def verify_token(self) -> Dict[str, Any]:
+    def verify_token(self) -> dict[str, Any]:
         return self._info
 
 
-def _validate_stack_url(config: Optional[Dict[str, Any]], *, required: bool, resolve: bool = True) -> None:
+def _validate_stack_url(config: dict[str, Any] | None, *, required: bool, resolve: bool = True) -> None:
     """SSRF guard for a connection's stack_url. Rejects non-https and
     private/reserved/link-local hosts (e.g. the cloud metadata endpoint).
 
@@ -1094,7 +1094,7 @@ def _validate_stack_url(config: Optional[Dict[str, Any]], *, required: bool, res
 
 @router.get("")
 def list_connections(
-    source_type: Optional[str] = None,
+    source_type: str | None = None,
     _user: dict = Depends(require_admin),
 ):
     """List all named source connections, optionally filtered by source_type.
@@ -1528,7 +1528,7 @@ def _resync_derived_chat_tools(connection_id: str) -> None:
             )
             return
         mcp_sources_repo().upsert(**spec)
-    except Exception:  # noqa: BLE001 — the connection edit already landed
+    except Exception:
         logger.warning(
             "updated connection %s but could not re-sync its chat-tools source",
             connection_id,
@@ -1654,7 +1654,7 @@ async def delete_connection(
         )
 
 
-async def _store_connection_secret(connection_id: str, row: Dict[str, Any], value: str, kind: str) -> None:
+async def _store_connection_secret(connection_id: str, row: dict[str, Any], value: str, kind: str) -> None:
     """Preflight (Keboola: ``verify_token`` + project-mismatch guard), persist
     to the vault, propagate to any chat-tools copy, and record the verified
     project identity. Raises ``HTTPException`` on any failure — a doomed
@@ -1689,7 +1689,7 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
 
     # Stays None for a non-Keboola connection (no Storage API to ask), which
     # is what the identity-recording step below keys off.
-    info: Optional[Dict[str, Any]] = None
+    info: dict[str, Any] | None = None
 
     if kind == "passphrase":
         # No preflight: a passphrase is not a credential any upstream can be
@@ -1835,7 +1835,7 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
             # (Devin Review on this PR.)
             if mcp_sources_repo().get(derived) is not None:
                 shared_secrets_repo().upsert(derived, value)
-        except Exception:  # noqa: BLE001 — the primary store already succeeded
+        except Exception:
             logger.warning(
                 "stored a new token for connection %s but could not re-sync the chat-tools copy",
                 connection_id,
@@ -1850,7 +1850,7 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
         # successful save into an error response. (Devin Review.)
         try:
             _record_project_identity(connection_id, row, info)
-        except Exception:  # noqa: BLE001 — the secret itself landed
+        except Exception:
             logger.warning(
                 "stored the token for connection %s but could not record its project identity",
                 connection_id,
@@ -1858,7 +1858,7 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
             )
 
 
-async def _seed_keboola_instance_credential(connection_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
+async def _seed_keboola_instance_credential(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """For the derived Keboola card's "Import as managed connection" button:
     a freshly-created connection has no vault entry of its own, so unless the
     instance-level credential is resolvable under the EXACT ``token_env`` name
@@ -1905,7 +1905,7 @@ async def _seed_keboola_instance_credential(connection_id: str, row: Dict[str, A
         row["token_seeded"] = False
         row["token_seed_error"] = detail
         return row
-    except Exception as exc:  # noqa: BLE001 — the connection row already landed; never fail the POST
+    except Exception as exc:
         logger.warning(
             "Keboola import for connection %s: could not seed the instance-vault token",
             connection_id,
@@ -2049,7 +2049,7 @@ async def delete_connection_secret(
                 mcp_sources_repo().upsert(
                     **{k: v for k, v in {**source, "enabled": False}.items() if k not in ("created_at", "updated_at")}
                 )
-        except Exception:  # noqa: BLE001 — best-effort; the primary delete already succeeded
+        except Exception:
             logger.warning(
                 "cleared the token for connection %s but could not clear the chat-tools copy",
                 connection_id,
@@ -2095,7 +2095,7 @@ def _remove_chat_tools(connection_id: str) -> None:
     def _step(what: str, fn) -> None:
         try:
             fn()
-        except Exception:  # noqa: BLE001 — every step runs; the caller is told which failed
+        except Exception:
             logger.warning("could not remove %s for connection %s", what, connection_id, exc_info=True)
             failed.append(what)
 
@@ -2153,7 +2153,7 @@ def _remove_chat_tools(connection_id: str) -> None:
         )
 
 
-async def _register_derived_tools(source: Dict[str, Any], connection_id: str, connection_name: str) -> int:
+async def _register_derived_tools(source: dict[str, Any], connection_id: str, connection_name: str) -> int:
     """Introspect the derived source and register its tools as passthrough.
 
     Without this the switch would create a source and nothing else: the
@@ -2192,7 +2192,7 @@ async def _register_derived_tools(source: Dict[str, Any], connection_id: str, co
             # annotates nothing yields None, and treating that as read-only
             # would mark every tool of such a server safe to call unattended.
             mutating = tool.read_only is not True
-            curated: Dict[str, Any] = {}
+            curated: dict[str, Any] = {}
         else:
             # A re-run re-derives what is THIS release's (names, schema,
             # description) and keeps what is the ADMIN's: PII masking, rate
@@ -2500,7 +2500,7 @@ async def disable_chat_tools(
     _remove_chat_tools(connection_id)
 
 
-async def _test_snowflake_connection(connection_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
+async def _test_snowflake_connection(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """Connectivity check for a ``source_type='snowflake'`` row.
 
     Opens a session against the account this connection names and reads one
@@ -2538,7 +2538,7 @@ async def _test_snowflake_connection(connection_id: str, row: Dict[str, Any]) ->
             run_in_threadpool(discovery.probe_connection, row),
             timeout=_SNOWFLAKE_PROBE_TIMEOUT_S,
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         # The worker thread is abandoned, not killed — the driver keeps
         # dialling until its own socket gives up, and its result is
         # discarded. Bounding the WAIT is the part that matters: it is what
@@ -2591,7 +2591,7 @@ async def _test_snowflake_connection(connection_id: str, row: Dict[str, Any]) ->
     return {"ok": True, "project_name": f"{probe['account']}/{probe['database']}"}
 
 
-async def _test_databricks_connection(connection_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
+async def _test_databricks_connection(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """Connectivity check for a ``source_type='databricks'`` row.
 
     Two-stage probe (``connectors.databricks.discovery.probe_connection`` —
@@ -2635,7 +2635,7 @@ async def _test_databricks_connection(connection_id: str, row: Dict[str, Any]) -
             run_in_threadpool(discovery.probe_connection, row),
             timeout=_DATABRICKS_PROBE_TIMEOUT_S,
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         logger.warning(
             "connection test for %s (databricks): timed out after %gs",
             connection_id,
@@ -2674,14 +2674,14 @@ async def _test_databricks_connection(connection_id: str, row: Dict[str, Any]) -
         return {"ok": False, "error": probe.error or f"warehouse is {probe.state.lower()}"}
 
     logger.info("connection test for %s (databricks): ok (state=%s, wait=%s)", connection_id, probe.state, probe.wait)
-    result: Dict[str, Any] = {"ok": True, "project_name": probe.warehouse_name or row.get("name") or connection_id}
+    result: dict[str, Any] = {"ok": True, "project_name": probe.warehouse_name or row.get("name") or connection_id}
     if probe.wait:
         result["wait"] = True
         result["detail"] = f"warehouse is {probe.state.lower()} — the first query will wait for it to start"
     return result
 
 
-def _classify_databricks_error(exc: "DatabricksApiError") -> str:
+def _classify_databricks_error(exc: DatabricksApiError) -> str:
     """Map a stage-1 (warehouse GET) failure's ``.status`` to the sentence
     the failure-mode table (TCRD-277 plan) names for it. ``.status`` is
     exactly what ``DatabricksStatementClient._request_json`` already sets —
@@ -2823,7 +2823,7 @@ async def test_connection(
                 # (Devin Review on this PR.)
                 try:
                     _record_project_identity(connection_id, row, data)
-                except Exception:  # noqa: BLE001 — the check itself succeeded
+                except Exception:
                     logger.warning(
                         "connection test for %s (%s) passed but its project identity could not be recorded",
                         connection_id,
@@ -2869,9 +2869,7 @@ async def test_connection(
         return {"ok": False, "error": str(exc)[:300]}
 
 
-def _scoped_listing(
-    client: KeboolaStorageClient, connection_id: str
-) -> tuple[Optional[List[dict]], Optional[List[dict]]]:
+def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[list[dict] | None, list[dict] | None]:
     """Per-bucket listing driven by the token's own ``bucketPermissions``.
 
     Bucket-scoped (custom access) tokens can be refused the project-wide
@@ -2893,9 +2891,9 @@ def _scoped_listing(
     if not perms:
         return None, None
 
-    buckets: List[dict] = []
-    tables: List[dict] = []
-    last_exc: Optional[Exception] = None
+    buckets: list[dict] = []
+    tables: list[dict] = []
+    last_exc: Exception | None = None
     for bucket_id in sorted(perms):
         try:
             bucket_tables = client.list_tables(bucket_id)
@@ -2994,7 +2992,7 @@ async def list_connection_tables(
 
     client = KeboolaStorageClient(url=stack_url, token=token)
 
-    def _project_listing() -> tuple[List[dict], List[dict]]:
+    def _project_listing() -> tuple[list[dict], list[dict]]:
         return client.list_buckets(), client.list_tables()
 
     scope = "project"
@@ -3087,7 +3085,7 @@ async def list_connection_tables(
         scope,
     )
 
-    tables_by_bucket: Dict[str, List[Dict[str, Any]]] = {}
+    tables_by_bucket: dict[str, list[dict[str, Any]]] = {}
     for t in tables:
         bucket_id = (t.get("bucket") or {}).get("id", "")
         tables_by_bucket.setdefault(bucket_id, []).append(

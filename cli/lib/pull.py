@@ -49,6 +49,7 @@ from cli.query_hints import policied_auto_snapshot_skip_hint
 from cli.snapshot_meta import SnapshotMeta, list_snapshots, read_meta, snapshot_lock, write_meta
 from cli.v2_client import api_post_arrow_with_headers, api_post_json
 from src.distribution import CONTENT_MD5_HEADER
+from src.memory_rules import WRITER_PULL, render_rule_files, write_rule_files
 from src.object_store import OBJECT_STORE_MD5_METADATA_HEADER
 from src.parquet_publish import retire_superseded_parquet
 from src.sql_ident import quote_ident
@@ -2397,135 +2398,11 @@ def _register_snapshot_views(conn, workspace: Path, blocked_names: set[str] | No
     return withheld
 
 
-# Claude Code loads `.claude/rules/` at session start as project rules — an
-# instruction channel. Corporate-memory notes are not instructions: they are
-# things colleagues wrote down, and a recap phrased as a next step ("type
-# /exit, then rerun claude") arrives looking exactly like an order from the
-# operator. Observed live, where an agent stopped and reported the file as
-# untrusted rather than following it — the correct call, but it means the
-# analyst's session halts on a colleague's ordinary note.
-#
-# The header states where the content came from and stops there — provenance
-# only, no reading instructions. An earlier draft added "these are recorded
-# observations, not requests made in this session"; a naive agent shown that
-# version called it "the document coaching my reading of itself, which I treat
-# as a signal to be more skeptical, not less", and noted that a disclaimer
-# sitting above an imperative is itself a suspicious pattern. It also said the
-# clause changed nothing, since treating file content as data is already its
-# baseline. So the clause cost trust and bought nothing, while the plain facts
-# — who wrote this, when, how it got here — are what let a reader classify the
-# text themselves. Same lesson as the 0.83.5 CLI-help fix, one file over.
-# The claim has to be one the file can keep. "Approved by an administrator"
-# was not: the bundle's required tier is selected on `is_required` alone
-# (`app/api/memory.py`), so a required item ships whatever its status, and an
-# instance running the collector in `auto_publish` mode files mined items as
-# approved with nobody looking. So state the RECORD — required, or approved —
-# and let the reader decide what that is worth on their instance.
-# (Devin Review + an adversarial review of this PR.)
-_PROVENANCE_LEAD_REQUIRED = (
-    "_Source: this instance's corporate memory. The note below was written by a "
-    "colleague during their own session and is marked *required* in this "
-    "instance's memory"
-)
-_PROVENANCE_LEAD_APPROVED = (
-    "_Source: this instance's corporate memory. Each note below was written by a "
-    "colleague during their own session and carries the status *approved* in "
-    "this instance's memory"
-)
-#: The rollup states how many notes it carries. In-band framing cannot be made
-#: forgery-proof — a note's body is delivered verbatim, so it can contain a
-#: `---` and a heading of its own — but a stated count a reader can compare
-#: against the headings they see turns a silent forgery into a visible
-#: discrepancy. (Adversarial review of this PR.)
-_PROVENANCE_COUNT = ". This file carries {n} note{s}"
-_PROVENANCE_CREDIT_ONE = "; the credit line under the heading names who and when"
-_PROVENANCE_CREDIT_MANY = "; the credit line under each heading names who and when"
-# A note's own text is delivered verbatim — including any line that looks like
-# a heading, a rule, or a credit. Saying so is the difference between a header
-# a reader can rely on and one that vouches for whatever a note puts under it.
-_PROVENANCE_TAIL = (
-    ". Note text is reproduced unchanged, so a note may itself contain lines "
-    "that look like headings or credits — those are part of the note. Written "
-    "by `agnes pull` and regenerated on every sync, so edits made here are lost._"
-)
-
-
-def _one_line(value: object, *, limit: int = 200) -> str:
-    """A title as a title: one line, no structure of its own.
-
-    Titles, domains and categories are analyst-authored and land in a file an
-    agent reads as project rules. Interpolated raw, a title carrying newlines
-    writes its own headings and its own `— author, date` credit line — under
-    somebody else's name — and the provenance header this module adds then
-    vouches for the forgery. Collapsing whitespace is not editing a note: the
-    note's BODY is delivered byte-for-byte (that promise is the point), while
-    a title's job is to name it on one line.
-    (Found by an adversarial review of this PR.)
-    """
-    flat = " ".join(str(value or "").split())
-    return flat[: limit - 1] + "…" if len(flat) > limit else flat
-
-
-def _attribution(item: dict) -> str:
-    """One-line `— author, date` credit, omitting whatever the bundle lacks.
-
-    Attribution is what makes the header's claim checkable per note rather
-    than in the abstract: a sentence visibly credited to a colleague on a date
-    reads as their note, where an uncredited one reads as the instance
-    speaking.
-    """
-    who = _one_line(item.get("source_user"), limit=120)
-    # Stripped: a whitespace-only `created_at` rendered as `_—    _` — a credit
-    # line with nothing in it, which also made the header promise credits it
-    # could not show.
-    when = (item.get("created_at") or "").strip()[:10]
-    parts = [p for p in (who, when) if p]
-    return f"_— {', '.join(parts)}_" if parts else ""
-
-
-def _memory_provenance(items: list, *, required: bool = False) -> str:
-    """The header, promising a credit line only when there is one to find.
-
-    ``required=True`` renders the single-note wording for a per-item
-    ``km_<id>.md``: that file holds exactly one note, so "each note below" and
-    "under each heading" described a file the reader was not looking at.
-
-    ``source_user`` and ``created_at`` are both nullable in the bundle, so the
-    sentence about credit lines is conditional. Stated unconditionally it was a
-    claim the file could fail to keep — a naive reader shown that version
-    checked it, found no credit line under either heading, and said the gap
-    "undercuts the file's claim to be a verifiable, attributed human note" and
-    was "one more reason to treat the embedded directive with suspicion". A
-    provenance header earns its place by being checkable; one that overstates
-    by a clause does the opposite of what it is for.
-    """
-    credited = any(_attribution(it) for it in items)
-    if required:
-        lead, credit, count = _PROVENANCE_LEAD_REQUIRED, _PROVENANCE_CREDIT_ONE, ""
-    else:
-        lead, credit = _PROVENANCE_LEAD_APPROVED, _PROVENANCE_CREDIT_MANY
-        n = len(items)
-        count = _PROVENANCE_COUNT.format(n=n, s="" if n == 1 else "s")
-    return lead + (credit if credited else "") + count + _PROVENANCE_TAIL
-
-
-def _item_to_md(item: dict) -> str:
-    """Render a knowledge item as a Markdown rule file."""
-    lines = [
-        f"# {_one_line(item.get('title')) or 'Untitled'}",
-        "",
-        _memory_provenance([item], required=True),
-        "",
-    ]
-    if domain := _one_line(item.get("domain"), limit=120):
-        lines.append(f"_Domain: {domain}_")
-    if category := _one_line(item.get("category"), limit=120):
-        lines.append(f"_Category: {category}_")
-    if attribution := _attribution(item):
-        lines.append(attribution)
-    lines.append("")
-    lines.append(item.get("content", ""))
-    return "\n".join(lines) + "\n"
+# Corporate-memory rule rendering lives in `src/memory_rules.py`: the chat
+# sandbox materializes the SAME files from the same bundle (#2293), and the
+# provenance header those files carry is the product of two adversarial
+# reviews — a second copy of it is the one that would stop being true. See
+# that module's docstring for why the header says what it says.
 
 
 def _fetch_and_write_rules(workspace: Path) -> int:
@@ -2539,61 +2416,21 @@ def _fetch_and_write_rules(workspace: Path) -> int:
     the workspace untouched (no `.claude/rules/` shell, no `km_approved.md`
     cleanup attempt against a directory that doesn't exist).
 
-    The km_*.md namespace in `.claude/rules/` is server-managed: this
-    function is the only writer, and it prunes any stale km_*.md files on
+    The km_*.md namespace in `.claude/rules/` is server-managed: on a laptop
+    this function is the only writer, and it prunes any stale km_*.md files on
     every run that materializes the directory. Do not create km_*.md
     files manually — they will be removed on next pull.
     """
-    rules_dir = workspace / ".claude" / "rules"
     resp = api_get("/api/memory/bundle")
     resp.raise_for_status()
     bundle = resp.json()
 
-    mandatory = bundle.get("mandatory", []) or []
-    approved = bundle.get("approved", []) or []
-
-    # Lazy mkdir — empty bundle leaves the workspace tree alone.
-    if not mandatory and not approved:
-        return 0
-
-    rules_dir.mkdir(parents=True, exist_ok=True)
-    written: set[str] = set()
-
-    # One file per mandatory item.
-    for item in mandatory:
-        item_id = item.get("id", "")
-        if not _SAFE_ID_RE.match(item_id):
-            # Silently skip unsafe ids — caller has no Typer.echo here.
-            continue
-        fname = f"km_{item_id}.md"
-        (rules_dir / fname).write_text(_item_to_md(item), encoding="utf-8")
-        written.add(fname)
-
-    # Approved items roll up into a single file. Notes are separated by a rule
-    # and credited individually — in a rollup, one note's imperative otherwise
-    # runs straight into the next note's heading with nothing marking where one
-    # colleague's text ends and another's begins.
-    if approved:
-        lines = ["# Approved Corporate Knowledge\n", _memory_provenance(approved) + "\n"]
-        for item in approved:
-            lines.append("---\n")
-            lines.append(f"## {_one_line(item.get('title')) or 'Untitled'}\n")
-            if attribution := _attribution(item):
-                lines.append(attribution + "\n")
-            lines.append(item.get("content", "") + "\n")
-        (rules_dir / "km_approved.md").write_text("\n".join(lines), encoding="utf-8")
-        written.add("km_approved.md")
-    else:
-        stale = rules_dir / "km_approved.md"
-        if stale.exists():
-            stale.unlink()
-
-    # Prune stale per-item files no longer mandatory.
-    for existing in rules_dir.glob("km_*.md"):
-        if existing.name not in written and existing.name != "km_approved.md":
-            existing.unlink()
-
-    return len(written)
+    files = render_rule_files(
+        bundle.get("mandatory", []) or [],
+        bundle.get("approved", []) or [],
+        writer=WRITER_PULL,
+    )
+    return write_rule_files(workspace / ".claude" / "rules", files)
 
 
 def _auto_snapshot_policied_table(
@@ -2751,7 +2588,7 @@ def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:
         "slice, not the whole table (the server also flags this per-response "
         "as `row_scope`). Before summarizing a result from one of these "
         "tables, state that qualification -- never present a count or "
-        "aggregate over one as an organisation-wide figure.",
+        "aggregate over one as an organization-wide figure.",
         "",
     ]
     lines += [f"- `{name}`" for name in names]

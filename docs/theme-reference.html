@@ -443,9 +443,8 @@
   <h2 class="section-title">Typography</h2>
   <p class="section-desc">
     Controlled by <code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;color:#0073D1;">font_primary</code>
-    (the font-family stack) and
-    <code style="background:#F3F4F6;padding:2px 6px;border-radius:4px;font-size:12px;color:#0073D1;">font_url</code>
-    (a Google Fonts URL to load the typeface).
+    (the font-family stack). No theme key loads a web font; the first family in the
+    stack is used only if the browser already has it.
   </p>
 
   <div class="mockup-wrap">
@@ -471,9 +470,9 @@
   </div>
 
   <div style="background:#FFFFFF;border:1px solid #E5E7EB;border-radius:8px;padding:16px 20px;font-size:13px;color:#6B7280;">
-    <strong style="color:#1A253C;">Tip:</strong> To use a different font, set
-    <code style="background:#F3F4F6;padding:2px 5px;border-radius:3px;font-size:12px;">font_url</code>
-    to the Google Fonts stylesheet URL and
+    <strong style="color:#1A253C;">Tip:</strong> To use a different font, load the typeface yourself
+    (for example with an <code style="background:#F3F4F6;padding:2px 5px;border-radius:3px;font-size:12px;">instance.custom_scripts</code>
+    block in <code style="background:#F3F4F6;padding:2px 5px;border-radius:3px;font-size:12px;">head_end</code>) and set
     <code style="background:#F3F4F6;padding:2px 5px;border-radius:3px;font-size:12px;">font_primary</code>
     to the corresponding family name with fallbacks, e.g.
     <code style="background:#F3F4F6;padding:2px 5px;border-radius:3px;font-size:12px;">'Roboto', system-ui, sans-serif</code>.
@@ -543,7 +542,6 @@
 
   <span class="cmt"># -- Typography --</span>
   <span class="key">font_primary:</span>    <span class="str">"'Inter', system-ui, sans-serif"</span>
-  <span class="key">font_url:</span>        <span class="str">"https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap"</span>
 
   <span class="cmt"># -- Shape --</span>
   <span class="key">radius:</span>          <span class="str">"6px"</span>           <span class="cmt"># Base border-radius for UI elements</span>
@@ -580,7 +578,6 @@
         <tr><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">surface</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;color:#6B7280;">--surface</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">#FFFFFF</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;"><span style="display:inline-block;width:32px;height:16px;border-radius:3px;background:#FFFFFF;border:1px solid #E5E7EB;vertical-align:middle;"></span></td></tr>
         <tr><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">border</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;color:#6B7280;">--border</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">#E5E7EB</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;"><span style="display:inline-block;width:32px;height:16px;border-radius:3px;background:#E5E7EB;vertical-align:middle;"></span></td></tr>
         <tr><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">font_primary</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;color:#6B7280;">--font-primary</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-size:11px;">'Inter', system-ui, sans-serif</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-size:12px;color:#6B7280;">font stack</td></tr>
-        <tr><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">font_url</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;color:#6B7280;">font_url</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-size:11px;">Google Fonts URL</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-size:12px;color:#6B7280;">external URL</td></tr>
         <tr><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">radius</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;color:#6B7280;">--radius-md</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">6px</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;"><span style="display:inline-block;width:32px;height:16px;border-radius:6px;background:#0073D1;vertical-align:middle;"></span></td></tr>
         <tr><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">success</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;color:#6B7280;">--success</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">#10B77F</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;"><span style="display:inline-block;width:32px;height:16px;border-radius:3px;background:#10B77F;vertical-align:middle;"></span></td></tr>
         <tr><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">warning</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;color:#6B7280;">--warning</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;font-family:monospace;">#F59F0A</td><td style="padding:8px 16px;border-bottom:1px solid #F3F4F6;"><span style="display:inline-block;width:32px;height:16px;border-radius:3px;background:#F59F0A;vertical-align:middle;"></span></td></tr>

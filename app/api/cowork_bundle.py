@@ -402,7 +402,7 @@ def _bundle_mcp_server_py() -> str:
 
         _TOOLS = [
             {"name": "server_info",
-             "description": "Return Agnes server health and your account email. Run at session start to verify connectivity.",
+             "description": "Return Agnes server health and whether you are an admin. Run at session start to verify connectivity.",
              "inputSchema": {"type": "object", "properties": {}}},
             {"name": "catalog",
              "description": "List all tables available to you (RBAC-filtered). Always call this first.",

@@ -445,7 +445,7 @@ class TestServerInfoTool:
             patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
             patch("cli.mcp.server.get_token", return_value="tok"),
             patch("cli.mcp.server.api_get") as m_get,
-            patch("cli.mcp.server.api_get_json", return_value={"email": "analyst@test.com"}),
+            patch("cli.mcp.server.api_get_json", return_value={"is_admin": True, "items": [], "tables": []}),
         ):
             mock_resp = MagicMock()
             mock_resp.status_code = 200
@@ -456,7 +456,10 @@ class TestServerInfoTool:
 
         assert result["server_url"] == "http://localhost:8000"
         assert result["authenticated"] is True
-        assert result["user_email"] == "analyst@test.com"
+        # `user_email` is gone: it was read from `/api/me`, which the server
+        # does not serve. See tests/test_mcp_http.py::TestServerInfoTool.
+        assert result["is_admin"] is True
+        assert "user_email" not in result
 
 
 # ── data_apps_list tool (stdio twin of the SSE/streamable tool — this file's

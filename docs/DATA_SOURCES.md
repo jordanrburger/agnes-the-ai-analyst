@@ -648,6 +648,31 @@ valid here: the orchestrator refuses them before any ATTACH, so a connector
 can never direct one to its own `url`. Pin the destination hosts credentials
 may be sent to with `AGNES_REMOTE_ATTACH_HOST_ALLOWLIST`.
 
+**The row is only obeyed while the registry agrees** (`src/remote_attach_gate.py`,
+#2587). Rebuild, the query path and the startup extension prewarm each replay
+`_remote_attach` only for a `source_type` with at least one registered
+`query_mode='remote'` row; an extract whose registrations are all gone is an
+orphan and is skipped with a warning. Two obligations follow for a new
+connector:
+
+- Your `rebuild_from_registry` (or equivalent) must *disarm* the extract —
+  `src.remote_attach_cleanup.disarm_remote_attach` — on every branch where it
+  has nothing to build (no remote rows, connection cleared, feature switched
+  off), instead of returning early and leaving the row on disk. Nothing else
+  cleans up after you: unregistering a table does not delete the extract.
+  Hold a per-module lock across the whole registry-read → build-or-disarm
+  span (see the three shipped connectors), or a rebuild that read zero rows
+  can disarm an extract a concurrent registration just published.
+- Never treat the presence of `_remote_attach` as proof a source is connected.
+  The file outlives the registration; `table_registry` does not.
+
+Revocation also reaches an ATTACH that already exists: a refused alias is
+`DETACH`ed, not merely left un-re-attached, because a long-lived reader holds
+its attaches for the life of the process. The registry view backing that check
+is cached for `AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30; set `0` to
+revalidate on every query), which bounds how long a disconnected source stays
+reachable from a process other than the one that disconnected it.
+
 ### Identifier validation
 
 Import shared validators from `src/identifier_validation.py`:

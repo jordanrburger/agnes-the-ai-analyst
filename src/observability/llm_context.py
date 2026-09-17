@@ -42,6 +42,7 @@ WORKLOADS: frozenset[str] = frozenset(
         "store_guardrails",
         "verification",
         "admin_ask",
+        "session_analysis",
     }
 )
 

@@ -1,3 +1,0 @@
-### Fixed
-
-- An unknown slash command in chat now reads as something to fix rather than as Agnes breaking. Typing a command the session does not have ended the turn in the danger palette with "Agnes could not finish that answer. The engine reported: Unknown command: /…", which names no next step and buries the one thing that resolves it. It now names the command it did not recognise and says where to look: the skill has to be in the Library and added to your stack, and a chat already open will not see one saved since it started. Toned as a warning, like every other actionable refusal; a genuine engine fault is still an error.

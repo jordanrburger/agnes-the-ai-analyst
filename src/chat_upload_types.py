@@ -65,6 +65,25 @@ ALLOWED_CONTENT_TYPES: dict[str, frozenset[str]] = {
     ),
 }
 
+#: Content types that carry no information about the file.
+#:
+#: The type a browser attaches to a picked file is read from the OPERATING
+#: SYSTEM's type registry, not from the bytes — so an extension the machine
+#: has no entry for arrives as ``application/octet-stream``, and some upload
+#: clients omit the field entirely. ``.rtf`` is exactly that kind of
+#: extension: registered on some machines and not others, which is how the
+#: same file uploaded for one user and 415'd for the next with no difference
+#: either of them could see (#2592). Neither value is evidence against a
+#: file, so neither may be the sole ground for refusing one.
+GENERIC_CONTENT_TYPES: frozenset[str] = frozenset(
+    {
+        "",
+        "application/octet-stream",
+        "binary/octet-stream",
+    }
+)
+
+
 #: ``Content-Type`` -> short, human-readable label for the rejection message
 #: and the agent prompt. A raw MIME string like
 #: ``application/vnd.openxmlformats-officedocument.presentationml.presentation``
@@ -131,6 +150,65 @@ def accepted_extensions(kind: str) -> list[str]:
     return sorted(out)
 
 
+def extension_of(filename: str | None) -> str:
+    """The lowercase extension of ``filename``, without the dot ("" if none).
+
+    Deliberately not ``Path(...).suffix``: this reads a name a BROWSER
+    supplied, and the answer feeds an allowlist test, so a hidden dotfile
+    (``.rtf``) must not read as an ``rtf`` document and a trailing dot must
+    not read as an empty extension that matches nothing by accident.
+    """
+    name = (filename or "").strip()
+    dot = name.rfind(".")
+    if dot <= 0 or dot == len(name) - 1:
+        return ""
+    return name[dot + 1 :].lower()
+
+
+def is_accepted(kind: str, content_type: str | None, filename: str | None) -> bool:
+    """Does this upload qualify for ``kind`` — by content type OR extension?
+
+    The allowlist is written in content types, but the product's promise, the
+    picker's hint, the agent prompt and the endpoint's own rejection message
+    are all written in EXTENSIONS. That gap is not cosmetic: the content type
+    a browser attaches comes from the machine's type registry rather than from
+    the file, so ``.rtf`` uploaded for one user and 415'd for the next — same
+    file, same build, no difference either could see (#2592).
+
+    So either witness suffices. A content type on the allowlist is accepted as
+    before; otherwise the extension decides, which is the vocabulary the
+    refusal already speaks. Refusing needs BOTH to fail, and ``prog.exe`` sent
+    as ``application/octet-stream`` still fails both.
+
+    One exception, and it is the whole point: a GENERIC content type never
+    satisfies the type branch, even where it sits on a kind's allowlist.
+    ``application/octet-stream`` is on the ``data`` list so that a binary
+    parquet can be uploaded — but it means "the sender could not identify
+    this", so honouring it there accepted ANY typeless file as data,
+    extension unread. A ``prog.exe`` that 415'd as a document uploaded as
+    data (Devin Review on #2604). Parquet is unaffected: ``parquet`` is one
+    of ``accepted_extensions("data")``, so a ``.parquet`` passes on the
+    witness that was actually meant.
+
+    The fallback is deliberately NOT narrowed to ``GENERIC_CONTENT_TYPES``,
+    even though the rejection message branches on that set to decide which
+    reason to name. A machine that reports ``application/x-rtf`` for a
+    ``.rtf`` is the same defect as one that reports nothing — a registry
+    entry Agnes does not recognise — and narrowing here would leave that user
+    broken while the acceptance criterion says "every time". Nor is anything
+    given up by it: ``Content-Type`` on a multipart part is set by the caller
+    and has never been a trust boundary (a raw POST can claim any value), and
+    nothing downstream reads it — the file is stored under its validated
+    name, and ``app.corpus_ingest`` classifies the artifact from that name,
+    never from the declared type. The extension is the witness that actually
+    governs what happens to the bytes, so it is the one that should decide.
+    """
+    ct = (content_type or "").split(";")[0].strip().lower()
+    if ct not in GENERIC_CONTENT_TYPES and ct in ALLOWED_CONTENT_TYPES[kind]:
+        return True
+    return extension_of(filename) in set(accepted_extensions(kind))
+
+
 def picker_accept(*kinds: str) -> str:
     """The `accept` attribute for a file input offering these upload kinds.
 
@@ -170,4 +248,3 @@ def picker_hint(*kinds: str) -> str:
         for ct in ALLOWED_CONTENT_TYPES[kind]:
             labels.add(_CONTENT_TYPE_LABELS.get(ct, ct))
     return " · ".join(sorted(x.upper() for x in labels))
-
