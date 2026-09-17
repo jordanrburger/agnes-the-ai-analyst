@@ -1099,7 +1099,38 @@ class ChatManager:
     # here would cost the session its answer — a measurement is never worth
     # that.
 
-    def _open_turn(self, live: LiveSession, *, message_id: str | None, prompt: str = "") -> None:
+    @staticmethod
+    def _turn_actor_email(live: LiveSession, sender_email: str | None) -> str | None:
+        """Who actually typed this turn, or ``None`` when that is unknowable.
+
+        ``live.user_email`` is the session's OWNER, and it is the sender only
+        when the session has no other participants. In a co-session it is a
+        different person, and the ``agent_runs`` row must not mistake one for
+        the other: both of the run's owner-conditioned rules
+        (``app/chat/agent_run_chat.py``) key on whether the person driving
+        the turn is the AGENT's owner, so handing a participant's turn the
+        session owner's identity would publish their message to every
+        grantee of that agent and let it acknowledge a failure the owner
+        never watched.
+
+        An unattributed delivery on a co-session therefore answers ``None``
+        — the careful side, treated exactly like a Slack-only address with
+        no ``users`` row — rather than guessing the owner. On an ordinary
+        single-participant session the owner IS the only possible sender, so
+        naming them there is exact, not a guess.
+        """
+        if sender_email:
+            return sender_email
+        return None if live.participant_emails else live.user_email
+
+    def _open_turn(
+        self,
+        live: LiveSession,
+        *,
+        message_id: str | None,
+        prompt: str = "",
+        sender_email: str | None = None,
+    ) -> None:
         """Open the turn span, publish the turn record, and open this turn's
         ``agent_runs`` row. Never raises.
 
@@ -1147,7 +1178,23 @@ class ChatManager:
             )
         except Exception:
             logger.debug("turn open failed for %s (non-fatal)", live.chat_id, exc_info=True)
-        self._open_agent_run(live, agent_id=agent_id, user_id=user_id, prompt=prompt)
+        # Who the RUN is attributed to is a different question from the one
+        # the span answers. The span and ``usage_turns`` attribute a turn's
+        # COST to the session owner (who pays for it, and an assistant
+        # message has no sender of its own to bill); ``agent_runs`` records
+        # who CAUSED the run — the distinction
+        # ``migrations/versions/0121_agent_runs.py`` draws between
+        # ``owner_user_id`` and ``triggered_by_user_id``. Here it decides
+        # more than attribution, so it is resolved separately rather than
+        # reusing the span's id (see ``_turn_actor_email``).
+        actor_email = self._turn_actor_email(live, sender_email)
+        actor_user_id: str | None = None
+        if actor_email and actor_email == live.user_email:
+            actor_user_id = user_id  # already resolved above; no second lookup
+        elif actor_email:
+            with contextlib.suppress(Exception):
+                actor_user_id = (users_repo().get_by_email(actor_email) or {}).get("id")
+        self._open_agent_run(live, agent_id=agent_id, user_id=actor_user_id, prompt=prompt)
 
     def _open_agent_run(
         self,
@@ -2622,6 +2669,17 @@ class ChatManager:
             await self.kill(live.chat_id, reason="pause_failed")
             return
         await self._install_runner(live, None)
+        # A turn still in flight when the session parks has no future writer
+        # in THIS process: the run id and the turn span live only in this
+        # `LiveSession`, and a pause deliberately hands the sandbox to a
+        # successor that will build a fresh one and redeliver the persisted
+        # user message as a NEW turn. Without this the original `agent_runs`
+        # row sits `running` for ever while the redelivery opens a second —
+        # the phantom in-flight run every other seam is careful to avoid.
+        # `_close_turn` is idempotent, so a session parked between turns
+        # costs nothing here.
+        if live.turn_in_flight:
+            self._close_turn(live, {"type": "done"})
         self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
 
     def _is_current_protocol(self, session: ChatSession) -> bool:
@@ -3296,7 +3354,13 @@ class ChatManager:
         # backend (which drops the column on write, A3), carries
         # turn_id=None -- _deliver_local_user_message mints a fresh one in
         # that case exactly as it always has.
-        await self._deliver_local_user_message(live, last.content, turn_id=last.turn_id, message_id=last.id)
+        await self._deliver_local_user_message(
+            live,
+            last.content,
+            turn_id=last.turn_id,
+            message_id=last.id,
+            sender_email=getattr(last, "sender_email", None),
+        )
 
     async def _spawn_runner(self, session: ChatSession, session_dir: Path):
         from app.auth.access import mint_co_session_jwt, mint_session_jwt
@@ -4336,9 +4400,14 @@ class ChatManager:
         *,
         message_id: str | None = None,
         turn_id: str | None = None,
+        sender_email: str | None = None,
     ) -> None:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
+
+        ``sender_email`` is who actually typed it, which in a co-session is
+        NOT ``live.user_email`` — see :meth:`_turn_actor_email` for why the
+        run record cannot use the owner as a stand-in.
 
         The common tail shared by send_user_message's direct-owner path and
         ``_inbound_consumer_loop``'s per-entry delivery step (wave-2F task
@@ -4388,7 +4457,7 @@ class ChatManager:
         # Open the span and publish the turn record BEFORE the runner can
         # see the message (#2365 review) — a completion racing the drain
         # below must find a turn to join, not an empty key.
-        self._open_turn(live, message_id=message_id, prompt=text)
+        self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
         try:
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))
@@ -5249,7 +5318,16 @@ class ChatManager:
                         # carries neither, and _deliver_local_user_message
                         # mints a fresh turn id exactly as it always has.
                         await self._deliver_local_user_message(
-                            live, text, turn_id=entry.get("turn_id"), message_id=entry.get("message_id")
+                            live,
+                            text,
+                            turn_id=entry.get("turn_id"),
+                            message_id=entry.get("message_id"),
+                            # entry["sender"] joined the envelope for the
+                            # same reason the two above did; an entry from a
+                            # replica that predates it carries no sender and
+                            # the turn is treated as unattributed rather
+                            # than attributed to the owner.
+                            sender_email=entry.get("sender"),
                         )
                     except Exception:
                         logger.exception("inbound consumer: delivery failed for %s seq %s; skipping", chat_id, seq)
@@ -5508,7 +5586,7 @@ class ChatManager:
         # same id through its own persisted row via the chat-in entry's
         # message_id (#2365 review).
         await self._deliver_local_user_message(
-            live, text, message_id=getattr(user_message, "id", None), turn_id=turn_id
+            live, text, message_id=getattr(user_message, "id", None), turn_id=turn_id, sender_email=sender
         )
 
     async def leave_session(self, chat_id: str, participant_email: str) -> None:
@@ -7029,4 +7107,7 @@ async def produce_inbound_user_message(
         slack=slack_origin,
         turn_id=turn_id,
         message_id=getattr(user_message, "id", None),
+        # The owning gateway cannot recover this: `live.user_email` there is
+        # the session's owner, not whoever typed on this replica.
+        sender=sender,
     )

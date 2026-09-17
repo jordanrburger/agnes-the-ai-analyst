@@ -86,14 +86,23 @@ class FakeRunsRepo:
 
 
 class _FakeUsersRepo:
-    """Resolves every chat address to one user id — the manager's own
-    `users_repo().get_by_email(...)` lookup, which in this harness has no
-    seeded rows to find."""
+    """Stands in for the manager's own `users_repo().get_by_email(...)`,
+    which in this harness has no seeded rows to find.
 
-    def __init__(self, user_id: str):
-        self._user_id = user_id
+    Takes either one id (every address resolves to it — the ordinary
+    "chatting with your own agent" case) or a per-address mapping, which is
+    what a co-session needs: the owner and the participant must resolve to
+    DIFFERENT ids or the case under test collapses.
+    """
+
+    def __init__(self, user_id: str | dict[str, str]):
+        self._by_email = user_id if isinstance(user_id, dict) else None
+        self._user_id = None if isinstance(user_id, dict) else user_id
 
     def get_by_email(self, email):
+        if self._by_email is not None:
+            found = self._by_email.get(email)
+            return {"id": found, "email": email} if found else None
         return {"id": self._user_id, "email": email}
 
 
@@ -636,6 +645,116 @@ class TestATurnThatEndsBadlyStillEndsItsRun:
 
         asyncio.run(_run())
         assert len(runs_repo.closed) == 1 and runs_repo.closed[0]["status"] == "succeeded"
+
+
+class TestWhoTheRunSaysCausedIt:
+    """`live.user_email` is the session's OWNER. Using it as the sender is
+    exact on an ordinary session and wrong on a co-session — and here that
+    is not a bookkeeping nicety, because both of the run's
+    owner-conditioned rules key on it."""
+
+    def test_an_ordinary_session_names_its_only_possible_sender(self, manager, runs_repo):
+        async def _run():
+            await _one_turn(manager, agent_id="ag_1", surface=Surface.WEB, frames=[dict(_ASSISTANT)])
+
+        asyncio.run(_run())
+        (opened,) = runs_repo.opened
+        assert opened["triggered_by_user_id"] == "owner_1"
+        assert opened["prompt"] == "how did revenue do?"
+
+    def test_a_co_participants_message_is_not_filed_under_the_owner(self, manager, runs_repo, monkeypatch):
+        """The owner created the session; someone else typed this turn. If
+        the run took `live.user_email` it would publish their message to
+        every grantee of the agent and self-acknowledge on their behalf."""
+        from app.chat import manager as manager_mod
+
+        monkeypatch.setattr(
+            manager_mod,
+            "users_repo",
+            lambda: _FakeUsersRepo({"u@x": "owner_1", "guest@x": "guest_2"}),
+        )
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            live.participant_emails = ["u@x", "guest@x"]
+            await manager._deliver_local_user_message(live, "what is my salary band?", sender_email="guest@x")
+            await _pump(manager, live, [dict(_ASSISTANT)])
+
+        asyncio.run(_run())
+        (opened,) = runs_repo.opened
+        assert opened["triggered_by_user_id"] == "guest_2", "the run records who CAUSED it"
+        assert opened["owner_user_id"] == "owner_1", "...under the agent owner's authority"
+        assert opened["prompt"] == WITHHELD_PROMPT
+        assert runs_repo.closed[0]["summary"] is None
+
+    def test_an_unattributed_delivery_to_a_co_session_is_not_guessed(self, manager, runs_repo):
+        """A chat-in entry published by a replica too old to carry the
+        sender. The owner is a guess, not a fact, so it is not made."""
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            live.participant_emails = ["u@x", "guest@x"]
+            await manager._deliver_local_user_message(live, "something private", sender_email=None)
+            await _pump(manager, live, [dict(_ASSISTANT)])
+
+        asyncio.run(_run())
+        (opened,) = runs_repo.opened
+        assert opened["triggered_by_user_id"] is None
+        assert opened["prompt"] == WITHHELD_PROMPT
+
+    def test_the_helper_only_names_the_owner_when_nobody_else_could_have_sent_it(self):
+        from app.chat.manager import ChatManager as _CM
+
+        class _Live:
+            user_email = "owner@x"
+            participant_emails: list = []
+
+        live = _Live()
+        assert _CM._turn_actor_email(live, "guest@x") == "guest@x"
+        assert _CM._turn_actor_email(live, None) == "owner@x", "a solo session has exactly one possible sender"
+        live.participant_emails = ["owner@x", "guest@x"]
+        assert _CM._turn_actor_email(live, None) is None, "a co-session's unattributed turn is not the owner's"
+
+
+class TestAPausedTurnDoesNotLeaveAPhantomRun:
+    """A pause hands the sandbox to a successor that redelivers the message
+    as a NEW turn. The run id lives only in this process's `LiveSession`, so
+    without a close at the pause the original sits `running` for ever while
+    the redelivery opens a second."""
+
+    def test_pausing_mid_turn_ends_the_run_it_opened(self, manager, runs_repo):
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            await manager._deliver_local_user_message(live, "long question")
+            assert live.turn_run is not None and live.turn_in_flight
+            manager._provider.pause = AsyncMock()
+            await manager._pause_live(live)
+            assert live.turn_run is None, "the run must be taken off the parked session"
+
+        asyncio.run(_run())
+        assert len(runs_repo.opened) == 1
+        (closed,) = runs_repo.closed
+        assert closed["status"] == "failed" and closed["error_code"] == "no_answer"
+        assert closed["id"] == runs_repo.opened[0]["id"]
+
+    def test_parking_a_session_between_turns_writes_nothing(self, manager, runs_repo):
+        """The ordinary idle pause. `_close_turn` is idempotent, so a
+        session with no turn in flight must not manufacture a run close."""
+
+        async def _run():
+            session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
+            live = _attach_live(manager, session.id, "u@x")
+            await manager._deliver_local_user_message(live, "q")
+            await _pump(manager, live, [dict(_ASSISTANT)])
+            manager._provider.pause = AsyncMock()
+            await manager._pause_live(live)
+
+        asyncio.run(_run())
+        assert len(runs_repo.closed) == 1, "the answered turn closed once; the pause added nothing"
+        assert runs_repo.closed[0]["status"] == "succeeded"
 
 
 class TestRecordingARunNeverCostsTheTurn:
