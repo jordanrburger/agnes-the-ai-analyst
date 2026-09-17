@@ -452,6 +452,23 @@ def test_typeless_upload_is_checked_by_extension_for_every_kind(client: TestClie
         files={"file": ("rows.csv", io.BytesIO(b"a\n1\n"), "application/octet-stream")},
     )
     assert resp.status_code == 415, resp.text
+    # kind='data' answers the same way, which it did NOT before: it lists
+    # ``application/octet-stream`` so a binary parquet can be uploaded, and
+    # honouring that meant any typeless file uploaded as data with its
+    # extension unread (Devin Review on #2604).
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("prog.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
+    )
+    assert resp.status_code == 415, resp.text
+    # The upload that allowlist entry exists for is untouched.
+    resp = client.post(
+        "/api/chat/uploads",
+        data={"kind": "data"},
+        files={"file": ("rows.parquet", io.BytesIO(b"PAR1"), "application/octet-stream")},
+    )
+    assert resp.status_code == 200, resp.text
 
 
 def test_typeless_rejection_blames_the_extension_not_the_missing_type(client: TestClient) -> None:

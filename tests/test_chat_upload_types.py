@@ -94,8 +94,23 @@ def test_a_known_content_type_still_decides_on_its_own() -> None:
     additive, it takes nothing away."""
     assert is_accepted("document", "application/pdf", "scan")
     assert is_accepted("image", "image/png", "clipboard")
-    # Parquet's binary type stays a legitimate `data` upload.
+    # Parquet stays a legitimate `data` upload — but now on its EXTENSION,
+    # not on the generic binary type it shares with every other typeless
+    # file (see the next test).
     assert is_accepted("data", "application/octet-stream", "rows.parquet")
+
+
+def test_a_generic_type_never_satisfies_the_allowlist_even_where_it_is_on_it() -> None:
+    """`application/octet-stream` is on the `data` list so a binary parquet
+    can be uploaded — but it means "the sender could not identify this", so
+    honouring it there accepted ANY typeless file as data with its extension
+    unread. A `prog.exe` refused as a document uploaded as data (Devin Review
+    on #2604); the two kinds must answer the same way for the same reason."""
+    assert not is_accepted("data", "application/octet-stream", "prog.exe")
+    assert not is_accepted("document", "application/octet-stream", "prog.exe")
+    # And the upload the allowlist entry exists for is untouched.
+    assert is_accepted("data", "application/octet-stream", "rows.parquet")
+    assert is_accepted("data", "application/octet-stream", "rows.csv")
 
 
 def test_a_matching_extension_outranks_a_contradicting_content_type() -> None:

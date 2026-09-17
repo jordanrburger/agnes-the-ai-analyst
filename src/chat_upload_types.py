@@ -180,6 +180,16 @@ def is_accepted(kind: str, content_type: str | None, filename: str | None) -> bo
     refusal already speaks. Refusing needs BOTH to fail, and ``prog.exe`` sent
     as ``application/octet-stream`` still fails both.
 
+    One exception, and it is the whole point: a GENERIC content type never
+    satisfies the type branch, even where it sits on a kind's allowlist.
+    ``application/octet-stream`` is on the ``data`` list so that a binary
+    parquet can be uploaded — but it means "the sender could not identify
+    this", so honouring it there accepted ANY typeless file as data,
+    extension unread. A ``prog.exe`` that 415'd as a document uploaded as
+    data (Devin Review on #2604). Parquet is unaffected: ``parquet`` is one
+    of ``accepted_extensions("data")``, so a ``.parquet`` passes on the
+    witness that was actually meant.
+
     The fallback is deliberately NOT narrowed to ``GENERIC_CONTENT_TYPES``,
     even though the rejection message branches on that set to decide which
     reason to name. A machine that reports ``application/x-rtf`` for a
@@ -194,7 +204,7 @@ def is_accepted(kind: str, content_type: str | None, filename: str | None) -> bo
     governs what happens to the bytes, so it is the one that should decide.
     """
     ct = (content_type or "").split(";")[0].strip().lower()
-    if ct and ct in ALLOWED_CONTENT_TYPES[kind]:
+    if ct not in GENERIC_CONTENT_TYPES and ct in ALLOWED_CONTENT_TYPES[kind]:
         return True
     return extension_of(filename) in set(accepted_extensions(kind))
 
