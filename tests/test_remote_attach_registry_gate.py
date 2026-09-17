@@ -1154,3 +1154,60 @@ class TestClaimedNamesSurviveTheSyncStateClear:
         self._rebuild(tmp_path)
 
         assert sync_state_repo().get_table_state("sales") is None
+
+
+class TestEveryRegistryWriteDropsTheCache:
+    """The TTL cache is invalidated at the repository, not at each caller.
+
+    Devin review on PR #2600 noted the first cut invalidated on deletion only,
+    so a *registration* (or a `query_mode` flip, since `register` is an upsert)
+    could be denied by a query process for the rest of the TTL. Placing it on
+    `TableRegistryRepository` instead of on the handlers covers the writers in
+    `app/api/admin.py`, `app/api/collections.py`, `src/ingest/tabular.py` and
+    `src/data_apps/tables_service.py` at once — a writer that forgets is
+    exactly the coupling failure #2587 was about.
+    """
+
+    @staticmethod
+    def _cached_view():
+        from src.remote_attach_gate import registered_remote_tables
+
+        return registered_remote_tables(300.0)
+
+    def test_registering_a_remote_row_is_visible_immediately(self, e2e_env):
+        from src.remote_attach_gate import invalidate_registry_cache
+        from src.repositories import table_registry_repo
+
+        invalidate_registry_cache()
+        assert ("snowflake", "sales") not in self._cached_view()
+
+        table_registry_repo().register(id="sales", name="sales", source_type="snowflake", query_mode="remote")
+
+        assert ("snowflake", "sales") in self._cached_view(), (
+            "a 300s cache must not hide a table that was just registered"
+        )
+
+    def test_unregistering_is_visible_immediately(self, e2e_env):
+        from src.remote_attach_gate import invalidate_registry_cache
+        from src.repositories import table_registry_repo
+
+        table_registry_repo().register(id="sales", name="sales", source_type="snowflake", query_mode="remote")
+        invalidate_registry_cache()
+        assert ("snowflake", "sales") in self._cached_view()
+
+        table_registry_repo().unregister("sales")
+
+        assert ("snowflake", "sales") not in self._cached_view()
+
+    def test_flipping_query_mode_away_from_remote_is_visible_immediately(self, e2e_env):
+        """`register` is an upsert, so this is how a row stops being remote."""
+        from src.remote_attach_gate import invalidate_registry_cache
+        from src.repositories import table_registry_repo
+
+        table_registry_repo().register(id="sales", name="sales", source_type="snowflake", query_mode="remote")
+        invalidate_registry_cache()
+        assert ("snowflake", "sales") in self._cached_view()
+
+        table_registry_repo().register(id="sales", name="sales", source_type="snowflake", query_mode="materialized")
+
+        assert ("snowflake", "sales") not in self._cached_view()

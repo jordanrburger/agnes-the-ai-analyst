@@ -138,9 +138,13 @@ budget the registry view is cached process-wide for
 `AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30; `0` revalidates every
 query) rather than the check being skipped — the rebuild, the ownership
 pre-scan and the prewarm always read fresh, so registering a table still takes
-effect on the very next rebuild. `unregister_table` invalidates that cache in
-its own process, so revocation is immediate there and bounded by the TTL
-elsewhere; there is no cross-process invalidation bus yet.
+effect on the very next rebuild. `TableRegistryRepository.register` / `unregister` (both backends) invalidate
+that cache, so any registry write — a registration and a `query_mode` flip as much
+as a delete, `register` being an upsert — takes effect immediately in its own
+process and within the TTL elsewhere; there is no cross-process invalidation
+bus yet. It lives on the repository rather than on each handler because the
+writers are spread across four modules and one that forgets is the coupling
+failure this whole issue was about.
 
 A remote `_meta` row no registry row backs is dropped from three more surfaces
 in the same pass, because each would otherwise keep treating it as live: the
