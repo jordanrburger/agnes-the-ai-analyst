@@ -1125,6 +1125,10 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    # A self-service read of the caller's OWN session's measured cost
+    # (TEAG-28) -- ownership-gated in the handler the same way as the
+    # messages/files reads right below, so it carries the same exemption.
+    "GET /api/chat/sessions/{chat_id}/cost": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
     # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
     # UI affordance over the caller's own turn, no sensitive content.

@@ -3702,6 +3702,14 @@ KNOWN_UNTESTED = {
     # tests/test_chat_feedback_api.py (DuckDB gate/501/validation) and
     # tests/db_pg/test_chat_feedback_pg.py (upsert, audit, log, span event).
     "POST /api/chat/sessions/{chat_id}/feedback",
+    # Self-service session cost (TEAG-28) — same class as feedback right
+    # above: a PG-only read (ChatRepository.cost_breakdown, no DuckDB
+    # sibling) scoped to the caller's own session (404 for anyone else's,
+    # never 403). Covered end to end in tests/test_chat_session_cost_api.py
+    # (DuckDB gate/501, payload shape via a monkeypatched cost_breakdown)
+    # and tests/db_pg/test_chat_pg.py (the session_id filter itself, real
+    # Postgres).
+    "GET /api/chat/sessions/{chat_id}/cost",
     # Next-actions accept signal (spec 2026-09-16 §1.2) — PG-gated (typed 501
     # on DuckDB), turn-scoped; covered end to end in
     # tests/test_chat_next_actions_accept_api.py.
@@ -4873,9 +4881,7 @@ class TestSessionAnalysisSmoke:
 
     def test_backfill_estimate_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both
-        r = env["client"].post(
-            "/api/admin/session-analysis/backfill/estimate", headers=self._headers(env)
-        )
+        r = env["client"].post("/api/admin/session-analysis/backfill/estimate", headers=self._headers(env))
         if env["backend"] == "duckdb":
             assert r.status_code == 501, r.text
             assert r.json()["error"] == "requires_postgres_backend"
@@ -4893,7 +4899,6 @@ class TestSessionAnalysisSmoke:
         assert r.status_code == 200, r.text
         assert "Session analysis" in r.text
 
-
     def test_status_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
         env = seeded_app_both
         r = env["client"].get("/api/admin/session-analysis/status", headers=self._headers(env))
@@ -4910,9 +4915,7 @@ class TestSessionAnalysisSmoke:
     def test_run_is_refused_while_the_feature_is_off(self, seeded_app_both):
         """A run costs money per conversation; it must not start when off."""
         env = seeded_app_both
-        r = env["client"].post(
-            "/api/admin/session-analysis/run?corpus=both", headers=self._headers(env)
-        )
+        r = env["client"].post("/api/admin/session-analysis/run?corpus=both", headers=self._headers(env))
         if env["backend"] == "duckdb":
             assert r.status_code in (409, 501), r.text
             return
