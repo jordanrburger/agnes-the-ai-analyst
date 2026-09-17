@@ -85,6 +85,7 @@ from pydantic import BaseModel
 from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_resource_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
+from app.chat import sandbox_uploads
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
@@ -1054,6 +1055,13 @@ def _is_workspace_junk(arcname: str) -> bool:
 #: template is enormous — better a clear error here than a failed turn there.
 _MAX_WORKSPACE_ARCHIVE_BYTES = 100 * 1024 * 1024
 
+#: Held back from that ceiling when sizing the uploads that may join a
+#: payload: tar member headers and padding, and the slack between a file's
+#: size when it is measured and when it is read. The engine rejects the whole
+#: payload on either bound, and the cost of being wrong is every turn of that
+#: chat failing, so the margin is generous rather than tight.
+_WORKSPACE_ARCHIVE_HEADROOM_BYTES = 8 * 1024 * 1024
+
 
 def _workspace_template_root() -> "Path":
     """The tree to pack. See :func:`_workspace_source`."""
@@ -1354,6 +1362,52 @@ def _memory_rule_members(
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
+def _uploads_dir_for(session: Any) -> "Path | None":
+    """Where this session's chat uploads live, or ``None`` for a session that
+    has none. They are packed at ``uploads/<name>``, the path the composer's
+    own message names.
+
+    The native providers get these from the session workdir: ``uploads`` is in
+    ``WORKSPACE_LINK_ENTRIES``, so it is symlinked at the live workspace
+    directory and a file pasted mid-session is simply there. This provider
+    mounts nothing — the tarball IS its project scope — so without this the
+    upload surface 1.0.0 shipped as a headline reached a docker sandbox and
+    not this one, and the failure was invisible until the answer arrived: the
+    upload succeeded, the toast said ``uploads/<name>``, and the model
+    correctly reported that no such path existed (#2589). Same bug class as
+    #2567 one directory over, and the one member of that family the user
+    creates by hand.
+
+    Spawn-scoped, like the whole archive — the engine fetches it once per SDK
+    process spawn — so this is what a sandbox is BUILT with. A file that
+    appears afterwards rides the turn instead
+    (``app/chat/sandbox_uploads.py``); the two channels are complementary and
+    that module holds the reasoning. What goes in here is recorded for the
+    turn path to read (once the pack has succeeded — see
+    ``_build_workspace_archive``), which is what keeps the two from re-sending
+    each other's work or contradicting each other about what the sandbox
+    holds.
+
+    Skipped for a co-session, matching ``_memory_rule_members`` beside it and
+    the native side it mirrors: ``prepare_ephemeral_session_dir`` links no
+    workspace entries at all, so a co-drive sandbox has never had the owner's
+    uploads and must not start now.
+
+    Budgeted (``MAX_ARCHIVE_UPLOAD_BYTES``) and newest-first: a per-file cap
+    of 20 MiB times a workspace's accumulated uploads would otherwise walk
+    into the engine's 100 MiB ceiling and turn a slow first token into a
+    failed turn.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        return None
+    user_email = getattr(session, "user_email", None)
+    if not user_email:
+        return None
+    from app.chat.workdir import user_uploads_dir
+
+    return user_uploads_dir(user_email)
+
+
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
 #: have to end up, since this shape has no installed plugin to carry them.
 _SETTINGS_ARCNAME = ".claude/settings.json"
@@ -1568,6 +1622,11 @@ def _build_workspace_archive(
     Overwriting there would make the engine the only surface that merges two
     override mechanisms the platform deliberately keeps apart.
 
+    Every solo session also gets the caller's chat uploads as
+    ``uploads/<name>`` (:func:`_upload_members`) — the directory the docker
+    provider symlinks into its session dir, and the path the composer's own
+    message names when a file is attached.
+
     The caller's RBAC-filtered marketplace skills are overlaid into
     ``.claude/skills/<name>/`` on top of the template
     (:func:`_marketplace_skill_members`) — which is how a stack skill becomes
@@ -1683,6 +1742,37 @@ def _build_workspace_archive(
         if approved is not None:
             synthesized[_SETTINGS_ARCNAME] = approved
 
+    # The caller's own uploads go LAST, and against whatever extracted-size
+    # allowance the rest of the tree leaves. The engine applies its 100 MiB
+    # ceiling to the summed member sizes BEFORE extraction as well as to the
+    # wire bytes, so a compressible tree can slip past a compressed-only check
+    # and then have the whole payload rejected — which fails every turn, not
+    # just the uploads. Uploads are the only member set a user grows without
+    # bound, so they are the ones that yield; a base tree that alone exceeds
+    # the ceiling is an operator problem and is raised as one, here, rather
+    # than as an opaque engine-side failure per turn.
+    base_bytes = sum(len(payload) for payload in synthesized.values())
+    for arcname, path in paths.items():
+        if arcname in synthesized or _is_workspace_junk(arcname):
+            continue
+        try:
+            base_bytes += path.stat().st_size
+        except OSError:
+            continue
+    if base_bytes > _MAX_WORKSPACE_ARCHIVE_BYTES:
+        raise HTTPException(status_code=500, detail="kai_workspace_too_large")
+    upload_entries = sandbox_uploads.selected_archive_uploads(
+        _uploads_dir_for(session),
+        budget_bytes=min(
+            sandbox_uploads.MAX_ARCHIVE_UPLOAD_BYTES,
+            _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - base_bytes,
+        ),
+    )
+    # They are the user's file at the path the user's own message names, so
+    # they win any collision with a template or marketplace member spelled
+    # `uploads/...`.
+    paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
+
     names = sorted(n for n in {*paths, *synthesized} if not _is_workspace_junk(n))
 
     buffer = io.BytesIO()
@@ -1727,6 +1817,16 @@ def _build_workspace_archive(
     archive = buffer.getvalue()
     if len(archive) > _MAX_WORKSPACE_ARCHIVE_BYTES:
         raise HTTPException(status_code=500, detail="kai_workspace_too_large")
+    # Tell the turn path what this payload carries, now that it demonstrably
+    # does. It cannot work that out for itself — the engine alone decides
+    # whether a turn materializes a payload or reconnects to a process that
+    # already read one, and a pre-warm can do it before Agnes holds a handle
+    # for the chat at all — so without this record a turn either re-sends a
+    # file the sandbox was built with or calls one undeliverable that the
+    # payload carried. AFTER the pack, and re-verified there, so a file
+    # replaced mid-pack is left out of the record rather than recorded under
+    # bytes the tarball did not take.
+    sandbox_uploads.record_archive_uploads(str(getattr(session, "id", "") or ""), upload_entries)
     # The engine re-fetches this on every SDK process spawn, and everything
     # downstream of the fetch scales with what is in here: the upload into the
     # sandbox, the `tar` listing it is validated against, the extraction and
@@ -1783,7 +1883,11 @@ async def kai_workspace(
     rendered document carries a date and is therefore pinned to
     ``started_at``. That stability is what the engine's re-fetch on every SDK
     respawn relies on; a stack change (a plugin subscribed or dropped) is a
-    configuration change and is meant to move the bytes.
+    configuration change and is meant to move the bytes. So is an upload: the
+    caller's ``uploads/`` rides this payload, and a file they attached is
+    content they expect the next sandbox to hold, not churn. Stability is
+    per-STATE, not per-session-forever — two packs of the same workspace are
+    byte-identical however far apart, which is all the re-fetch needs.
     """
 
     # One hop off the event loop for the whole payload: rendering the prompt is

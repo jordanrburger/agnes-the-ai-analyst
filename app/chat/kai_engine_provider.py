@@ -109,8 +109,13 @@ import httpx
 # The question round-trip's model-facing wording and answer bounds, shared with
 # the in-sandbox gate that runs the same round-trip on the other providers.
 # `app.chat.runner` is stdlib-only at import time (the manager imports it for
-# the same reason), so this costs nothing at startup.
-from app.chat import runner
+# the same reason), so this costs nothing at startup. `sandbox_uploads` is
+# the pure half of chat-upload delivery for a provider that mounts nothing —
+# what a turn may carry, what the tarball carries, what fits neither — and
+# `workdir` owns where a caller's uploads live, so the writer, the docker
+# provider's symlink and this provider cannot drift onto three directories.
+from app.chat import runner, sandbox_uploads
+from app.chat.workdir import UPLOADS_DIRNAME, user_uploads_dir
 
 # The shared queue+EOF StreamReader shim and the str→bytes write coercion —
 # the same cross-provider imports docker_provider.py already makes, so all
@@ -314,6 +319,7 @@ class KaiEngineHandle:
         question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
         approvals_enabled: bool = True,
         fail_reason: Optional[str] = None,
+        uploads_dir: Optional[Path] = None,
     ) -> None:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
@@ -364,6 +370,20 @@ class KaiEngineHandle:
         #: asked for, so it must not surface as an error card (the runner eats
         #: its interrupt exception for the same reason).
         self._stop_requested = False
+        #: The caller's chat uploads directory, or None for a session that has
+        #: none (a co-drive session links no personal workspace). Read fresh on
+        #: every turn — the point is the file that lands mid-conversation.
+        self._uploads_dir = uploads_dir
+        #: name -> stamp for uploads this handle has put in the sandbox,
+        #: recorded only once the engine ACCEPTED the turn carrying them.
+        self._delivered_uploads: "dict[str, tuple[int, int, int]]" = {}
+        #: name -> stamp for uploads this handle has already told the agent it
+        #: could not deliver. Said once per file, not once per turn: the scan
+        #: is over the whole uploads directory, so an unreported file would
+        #: have gone on steering every later answer back to a deck nobody
+        #: asked about again. A re-upload is a new stamp and is worth saying
+        #: again.
+        self._reported_undeliverable: "dict[str, tuple[int, int, int]]" = {}
         self._main_task = asyncio.create_task(self._main_loop())
 
     # --- SandboxHandle contract ------------------------------------------
@@ -903,6 +923,83 @@ class KaiEngineHandle:
             resolved["remembered"] = True
         self.stdout.feed_frame(resolved)
 
+    def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list, list]":
+        """``(file parts, the text to send, the entries the parts carry, the
+        entries the text reports as undeliverable)`` — the mid-session half of
+        chat-upload delivery.
+
+        The workspace tarball (``GET /api/kai/workspace``) carries the
+        caller's ``uploads/`` whenever the engine builds a sandbox, but it is
+        fetched only on a turn that starts a fresh SDK process. A file pasted
+        into a running conversation therefore has exactly one route left: the
+        turn's own ``file`` parts, which the engine writes into
+        ``<workspace>/uploads/<name>`` on every turn, reconnect included. The
+        composer already promised that path in the user's own message; this is
+        what makes it true. See ``app/chat/sandbox_uploads.py``.
+
+        What the sandbox already holds is the union of two things this handle
+        did not both do: what the last tarball served for this chat carried
+        (``archive_uploads``, recorded by the side that built it) and what
+        this handle has itself shipped. Neither alone is enough — a pre-warm
+        can materialize a payload before Agnes holds a handle at all, and a
+        rebuilt handle inherits a sandbox it never filled.
+
+        The undeliverable note therefore fires only on POSITIVE evidence: a
+        file too large for a turn, and a record of a tarball that did not
+        carry it. With no record the question has no answer here, and a false
+        "I could not receive it" about a file the agent can in fact read is
+        its own kind of wrong answer. It also fires once per file rather than
+        once per turn — the scan is over the whole directory, not over this
+        message's attachments.
+
+        Both entry lists are RETURNED rather than recorded here: the engine
+        has not seen them yet, and a turn that dies on the POST delivered no
+        file and said nothing — so it must leave both pending for the next
+        one, or a refusal costs the user a file AND the explanation.
+
+        Never raises: an unreadable uploads directory costs the turn its
+        attachments, never the turn.
+        """
+        if self._uploads_dir is None:
+            return [], text, [], []
+        archived = sandbox_uploads.archive_uploads(self._chat_id)
+        delivered = {**(archived or {}), **self._delivered_uploads}
+        try:
+            ship, too_big = sandbox_uploads.pending_turn_uploads(
+                self._uploads_dir, delivered, budget_bytes=sandbox_uploads.turn_upload_budget(text)
+            )
+            parts = [sandbox_uploads.file_part(entry) for entry in ship]
+        except OSError:
+            logger.warning("kai engine: could not read uploads for %s", self._chat_id, exc_info=True)
+            return [], text, [], []
+        if ship:
+            logger.info(
+                "kai engine: attaching %d upload(s) to a turn of %s: %s",
+                len(ship),
+                self._chat_id,
+                ", ".join(e.name for e in ship),
+            )
+        unreported: "list" = []
+        if archived is not None:
+            # Said in the message, not only in a log: the composer's line
+            # already named the path, and an agent that cannot find it looks
+            # like it is lying about its own attachments (#2589). Nothing is
+            # marked delivered — the next fresh spawn re-reads the tarball,
+            # which does carry it, and the sandbox is then genuinely holding
+            # it. Said ONCE per file, though: this scan sees the whole uploads
+            # directory every turn, so repeating it would attach a note about
+            # last week's deck to every unrelated question after it.
+            unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
+            if unreported:
+                logger.warning(
+                    "kai engine: %d upload(s) too large to attach mid-turn on %s: %s",
+                    len(unreported),
+                    self._chat_id,
+                    ", ".join(e.name for e in unreported),
+                )
+                text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in unreported])}"
+        return parts, text, ship, unreported
+
     async def _run_turn(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
 
@@ -932,6 +1029,14 @@ class KaiEngineHandle:
             # message, rather than stranding the user in a chat that refuses
             # every further question.
             conflict_cleared = False
+            # Off the event loop: reading attachments off disk and base64ing
+            # them is blocking work — bounded by MAX_TURN_UPLOAD_BYTES, not
+            # free. Built once, before the retry loop, so an orphan-clearing
+            # retry re-sends the same message rather than re-reading the
+            # directory (and re-marking what it already marked).
+            attachments, text, attached_entries, reported_entries = await asyncio.to_thread(
+                self._attachment_parts, text
+            )
             while True:
                 token = await self._bearer()
                 body = {
@@ -939,7 +1044,7 @@ class KaiEngineHandle:
                     "message": {
                         "id": str(uuid.uuid4()),
                         "role": "user",
-                        "parts": [{"type": "text", "text": text}],
+                        "parts": [{"type": "text", "text": text}, *attachments],
                     },
                     # Route approvals through the native event + POST /approval
                     # pair; without this the engine parks approvals on a UI
@@ -976,6 +1081,19 @@ class KaiEngineHandle:
                         await resp.aread()
                         self._emit_turn_failure(state, self._engine_error_message(resp))
                         return
+                    # The engine has the message, so the attachments on it are
+                    # in the sandbox and the next turn need not re-send them.
+                    # Recorded HERE and not where they were read: a turn that
+                    # died on the POST — a refusal, a dropped connection —
+                    # delivered nothing, and marking it would drop the file
+                    # from every later turn too.
+                    for entry in attached_entries:
+                        self._delivered_uploads[entry.name] = entry.stamp
+                    # Same rule for the note the message carries: a turn the
+                    # engine refused said nothing, so the file it names must
+                    # still be reportable on the next one.
+                    for entry in reported_entries:
+                        self._reported_undeliverable[entry.name] = entry.stamp
 
                     # SSE record assembly: consecutive `data:` lines belong to ONE
                     # record, dispatched at the blank line (the CLI's SSE consumer
@@ -1284,7 +1402,9 @@ class KaiEngineProvider:
         #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
         self._prepare_tokens: "dict[str, tuple[str, int]]" = {}
 
-    def _handle(self, *, chat_id: str, user_email: str, env: dict) -> KaiEngineHandle:
+    def _handle(
+        self, *, chat_id: str, user_email: str, env: dict, uploads_dir: Optional[Path] = None
+    ) -> KaiEngineHandle:
         try:
             timeout = int(str(env.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "")) or _APPROVAL_TIMEOUT_FALLBACK_SECONDS)
         except ValueError:
@@ -1322,13 +1442,42 @@ class KaiEngineProvider:
             question_timeout_seconds=question_timeout,
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
             fail_reason=fail_reason,
+            uploads_dir=uploads_dir,
         )
+
+    @staticmethod
+    def _uploads_dir(workdir: Path, user_email: str) -> Optional[Path]:
+        """The caller's chat uploads, or ``None`` for a session that has none.
+
+        ``prepare_session_dir`` symlinks ``uploads`` at the LIVE workspace
+        directory (``WORKSPACE_LINK_ENTRIES``), which is what lets a file
+        pasted mid-session be seen at all; ``prepare_ephemeral_session_dir``
+        links nothing. So the LINK answers "does this session have uploads at
+        all" by construction, rather than by a second co-session test that
+        could drift from the native one — a symlink specifically, because the
+        session dir is agent-writable and a plain ``uploads/`` inside it is
+        the agent's own scratch, not the user's inbox.
+
+        What is READ, though, is the workspace directory that link is made
+        from, not the link: ``prepare_session_dir`` writes a target relative
+        to the server's CWD (``DATA_DIR`` is commonly relative in
+        development), so resolving the link from the session dir lands
+        nowhere. The two always name the same directory by construction, and
+        only one of them is a path this process can open from anywhere.
+        """
+        try:
+            if not (workdir / UPLOADS_DIRNAME).is_symlink():
+                return None
+        except OSError:
+            return None
+        return user_uploads_dir(user_email) if user_email else None
 
     async def spawn(self, *, workdir: Path, env: dict, argv: list) -> KaiEngineHandle:
         return self._handle(
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
+            uploads_dir=self._uploads_dir(workdir, env.get("AGNES_USER_EMAIL", "")),
         )
 
     @property
@@ -1448,7 +1597,13 @@ class KaiEngineProvider:
             if session is None:
                 raise RuntimeError(f"no session row for {chat_id!r}")
             user_email = session.user_email
-        return self._handle(chat_id=chat_id, user_email=user_email, env=env)
+        # No session dir here (the Protocol hands resume env, not a workdir),
+        # so the uploads link `spawn` reads is resolved from the layout that
+        # created it. The co-session case `spawn` gets for free from the
+        # absent link is carried on env instead — a co-drive session has no
+        # personal workspace to deliver, and must not acquire its owner's.
+        uploads_dir = None if str(env.get("AGNES_CO_SESSION", "")) == "1" else user_uploads_dir(user_email)
+        return self._handle(chat_id=chat_id, user_email=user_email, env=env, uploads_dir=uploads_dir)
 
     async def keepalive(self, handle: KaiEngineHandle, *, timeout_seconds: int) -> None:
         return None

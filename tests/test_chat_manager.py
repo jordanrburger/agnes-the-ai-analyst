@@ -2276,8 +2276,10 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
         # env carries the session identity AND the approval knobs for
         # providers whose resumed handle needs them (the kai-agent engine
         # re-mints its session JWT from the identity and keeps the approvals
-        # kill-switch sticky across pause/resume); the sandbox providers
-        # ignore env on resume.
+        # kill-switch sticky across pause/resume), plus whether the session is
+        # co-driven — that provider delivers the caller's chat uploads and a
+        # co-session has none, and `resume` has no session dir to read it off.
+        # The sandbox providers ignore env on resume.
         manager._provider.resume.assert_awaited_once_with(
             sandbox_id="sbx-restart",
             runner_pid=555,
@@ -2287,6 +2289,7 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
                 "AGNES_APPROVAL_TIMEOUT_SECONDS": str(manager._config.approval_timeout_seconds),
                 "AGNES_QUESTION_TIMEOUT_SECONDS": str(manager._config.question_timeout_seconds),
                 "AGNES_APPROVALS": "on",
+                "AGNES_CO_SESSION": "",
             },
         )
         manager._provider.spawn.assert_not_awaited()

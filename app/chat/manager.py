@@ -3617,6 +3617,14 @@ class ChatManager:
         approvals kill-switch and card label sticky across pause/resume —
         identity alone silently flipped approvals back ON after any resume);
         the sandbox providers ignore env on resume.
+
+        ``AGNES_CO_SESSION`` rides along for one reason: that provider
+        delivers the caller's chat uploads into its sandbox, and a co-drive
+        session has no personal workspace to deliver (the native side links
+        none — ``prepare_ephemeral_session_dir``). ``spawn`` reads that off
+        the session dir it is handed; ``resume`` is handed only env, and
+        resolving uploads from ``user_email`` alone would hand a co-session
+        its OWNER's files.
         """
         return {
             "AGNES_SESSION_ID": session.id,
@@ -3624,6 +3632,7 @@ class ChatManager:
             "AGNES_APPROVAL_TIMEOUT_SECONDS": str(self._config.approval_timeout_seconds),
             "AGNES_QUESTION_TIMEOUT_SECONDS": str(self._config.question_timeout_seconds),
             "AGNES_APPROVALS": "on" if self._config.approvals_enabled else "off",
+            "AGNES_CO_SESSION": "1" if session.is_co_session else "",
         }
 
     def _revoke_native_tickets(self, chat_id: str) -> None:
