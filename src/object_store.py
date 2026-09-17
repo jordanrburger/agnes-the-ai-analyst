@@ -31,7 +31,10 @@ import hashlib
 import logging
 import threading
 from pathlib import Path
-from typing import Optional, Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from botocore.config import Config
 
 log = logging.getLogger(__name__)
 
@@ -108,7 +111,7 @@ class ObjectStore(Protocol):
         already current" without re-downloading it."""
         ...
 
-    def head_md5(self, key: str) -> Optional[str]:
+    def head_md5(self, key: str) -> str | None:
         """Return the ``md5`` metadata stamped on *key* by a prior
         :meth:`put_file`, or ``None`` if the object does not exist."""
         ...
@@ -121,7 +124,7 @@ class ObjectStore(Protocol):
         temp file first would be pure overhead."""
         ...
 
-    def get_bytes(self, key: str) -> Optional[bytes]:
+    def get_bytes(self, key: str) -> bytes | None:
         """Return the raw bytes stored at *key*, or ``None`` if the object
         does not exist. Counterpart to :meth:`put_bytes` — used to read
         back small generated payloads (the marker index) rather than
@@ -158,10 +161,10 @@ class S3ObjectStore:
         *,
         bucket: str,
         prefix: str = "",
-        endpoint_url: Optional[str] = None,
-        region: Optional[str] = None,
-        access_key: Optional[str] = None,
-        secret_key: Optional[str] = None,
+        endpoint_url: str | None = None,
+        region: str | None = None,
+        access_key: str | None = None,
+        secret_key: str | None = None,
     ) -> None:
         if boto3 is None:
             raise RuntimeError(_BOTO3_MISSING_MSG)
@@ -176,6 +179,28 @@ class S3ObjectStore:
         if access_key and secret_key:
             client_kwargs["aws_access_key_id"] = access_key
             client_kwargs["aws_secret_access_key"] = secret_key
+
+        # GCS's S3-interoperability endpoint (`storage.googleapis.com`,
+        # used for `endpoint_url` above on a GCS-backed instance) does not
+        # support flexible checksums. botocore >= 1.36 turns them on by
+        # default (`request_checksum_calculation="when_supported"`), which
+        # makes boto3 add an `x-amz-checksum-crc32` header to every
+        # request; GCS rejects that header and every PutObject fails with
+        # `ClientError (SignatureDoesNotMatch) ... Invalid argument`. Pin
+        # both checksum knobs back to "when_required" (boto3's pre-1.36
+        # behavior — only compute a checksum when an operation mandates
+        # one) so this works out of the box on GCS without operators
+        # having to set `AWS_REQUEST_CHECKSUM_CALCULATION`/
+        # `AWS_RESPONSE_CHECKSUM_VALIDATION` env vars themselves. Do not
+        # remove this Config — real AWS S3 and SeaweedFS tolerate the
+        # flexible-checksum headers fine, but GCS's S3-interop endpoint
+        # does not, and that is the whole reason this class exists.
+        existing_config = client_kwargs.get("config")
+        checksum_config = _no_flexible_checksums_config()
+        client_kwargs["config"] = (
+            existing_config.merge(checksum_config) if existing_config is not None else checksum_config
+        )
+
         self._client = boto3.client("s3", **client_kwargs)
 
     def _key(self, key: str) -> str:
@@ -197,7 +222,7 @@ class S3ObjectStore:
             ExtraArgs={"Metadata": {_MD5_METADATA_KEY: md5}},
         )
 
-    def head_md5(self, key: str) -> Optional[str]:
+    def head_md5(self, key: str) -> str | None:
         try:
             response = self._client.head_object(Bucket=self.bucket, Key=self._key(key))
         except Exception as exc:
@@ -216,7 +241,7 @@ class S3ObjectStore:
             Metadata={_MD5_METADATA_KEY: md5},
         )
 
-    def get_bytes(self, key: str) -> Optional[bytes]:
+    def get_bytes(self, key: str) -> bytes | None:
         try:
             response = self._client.get_object(Bucket=self.bucket, Key=self._key(key))
         except Exception as exc:
@@ -231,6 +256,28 @@ class S3ObjectStore:
         # no need to duck-type a not-found error away here the way
         # head_md5/get_bytes do.
         self._client.delete_object(Bucket=self.bucket, Key=self._key(key))
+
+
+def _no_flexible_checksums_config() -> Config:
+    """Return a botocore ``Config`` pinning ``request_checksum_calculation``
+    and ``response_checksum_validation`` to ``"when_required"`` — see the
+    comment in :meth:`S3ObjectStore.__init__` for why.
+
+    Both keys were added in botocore 1.36; an older botocore raises
+    ``TypeError``/``ValueError`` when it does not recognize them, in which
+    case there is nothing to disable either — the flexible-checksum default
+    these two keys guard against was introduced in that same release — so
+    fall back to a bare ``Config()``.
+    """
+    from botocore.config import Config as _Config
+
+    try:
+        return _Config(
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+        )
+    except (TypeError, ValueError):
+        return _Config()
 
 
 def _is_not_found(exc: Exception) -> bool:
@@ -251,11 +298,11 @@ def _is_not_found(exc: Exception) -> bool:
 
 
 _lock = threading.Lock()
-_store_cache: Optional[ObjectStore] = None
+_store_cache: ObjectStore | None = None
 _store_cache_ready = False
 
 
-def _build_object_store() -> Optional[ObjectStore]:
+def _build_object_store() -> ObjectStore | None:
     from app.instance_config import (
         distribution_object_store_config,
         distribution_signed_urls_mode,
@@ -292,7 +339,7 @@ def _build_object_store() -> Optional[ObjectStore]:
     )
 
 
-def object_store() -> Optional[ObjectStore]:
+def object_store() -> ObjectStore | None:
     """Return the process-wide configured :class:`ObjectStore`, or
     ``None`` when signed-URL distribution is off or no store is
     configured. Resolved lazily on first call and cached until
