@@ -357,7 +357,7 @@ def test_the_persona_rail_teaches_the_documentary_case_too():
     A persona REPLACES the workspace prompt (``build_profile``), and appends
     its own condensed copy of this contract — ``PROVENANCE_RAILS`` — so a
     change to the two prompt FILES leaves every persona-backed agent on the
-    old wording. Devin Review caught exactly that on #2590's first pass, and
+    old wording. Review on #2590's first pass caught exactly that, and
     the rail's own trigger sentence made it worse than a missing example: it
     said the block belongs on "an answer that reports a figure", which by its
     own terms excludes the documentary answer this whole issue is about.
