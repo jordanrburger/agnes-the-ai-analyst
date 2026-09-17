@@ -1,0 +1,315 @@
+"""Delivery: what gets sent, what gets recorded, and what is refused.
+
+``tests/test_support_sender.py`` covers the wire and the failure
+classification with no database. This covers the layer that reads a row,
+calls that one, and records the outcome — the layer BOTH triggers share, so
+its preconditions are what stop the write path and the retry worker from
+disagreeing about whether something was already sent.
+
+The re-checks here are not belt-and-braces. The two callers hold
+different-aged facts: the write path's background task runs after its own
+response and can be beaten to the row by a worker tick, and the worker's queue
+read is already a moment old by the time delivery runs. A send decided from
+stale state is a duplicate ticket, which the reporter sees as a second email.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _pg_only(state_backend):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+
+
+def _repo():
+    from src.repositories import issue_reports_repo
+
+    return issue_reports_repo()
+
+
+@pytest.fixture
+def configured(monkeypatch):
+    """A fully configured outbound mirror, with the cutover in the past."""
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    yield
+
+
+def _file(client, token: str, *, title: str = "Tables render raw") -> dict:
+    r = client.post("/api/issues", json={"title": title}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _comment(client, issue_id: str, token: str, body: str = "more detail") -> dict:
+    r = client.post(f"/api/issues/{issue_id}/comments", json={"body": body}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _stub(monkeypatch, *, file_result=None, comment_result=None):
+    """Replace the HTTP layer; count how many times it was reached."""
+    import app.services.support_sender as sender
+
+    calls = {"file": 0, "comment": 0}
+
+    def _f(row):
+        calls["file"] += 1
+        return file_result if file_result is not None else sender.SendResult(ok=True, external_id="SUP-7")
+
+    def _c(comment):
+        calls["comment"] += 1
+        return comment_result if comment_result is not None else sender.SendResult(ok=True, external_id="120388")
+
+    monkeypatch.setattr(sender, "post_file", _f)
+    monkeypatch.setattr(sender, "post_comment", _c)
+    return calls
+
+
+# ---------------------------------------------------------------------------
+# Reports
+# ---------------------------------------------------------------------------
+
+
+def test_a_report_is_filed_and_the_key_recorded(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    _stub(monkeypatch)
+
+    assert sender.deliver_report(row["id"]) is True
+    assert _repo().get(row["id"])["external_key"] == "SUP-7"
+
+
+def test_filing_twice_sends_once(state_backend, seeded_app_both, configured, monkeypatch):
+    """Idempotent because both triggers can reach the same row: the write
+    path's background task and a worker tick that got there first."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_report(row["id"]) is True
+    assert sender.deliver_report(row["id"]) is True
+
+    assert calls["file"] == 1, "a second delivery must not raise a second ticket"
+
+
+def test_a_report_before_the_cutover_is_never_sent(state_backend, seeded_app_both, monkeypatch):
+    """The write path does not go through `list_pending_reports`, so this
+    check is the only thing between a misconfigured instance and mailing
+    every historical reporter."""
+    _pg_only(state_backend)
+    import sqlalchemy as sa
+
+    import app.services.support_sender as sender
+    from src.db_pg import get_engine
+
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", datetime.now(UTC).isoformat())
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET created_at = :t WHERE id = :id"),
+            {"t": datetime(2020, 1, 1, tzinfo=UTC), "id": row["id"]},
+        )
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_report(row["id"]) is False
+    assert calls["file"] == 0, "no request at all for a pre-cutover report"
+
+
+def test_nothing_is_sent_with_no_cutover_configured(state_backend, seeded_app_both, monkeypatch):
+    """Unset means mirror nothing, and an unparseable value reads as unset —
+    so a typo in the operator's config is silence, not a backfill."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    monkeypatch.delenv("AGNES_SUPPORT_CUTOVER_AT", raising=False)
+    monkeypatch.setattr("app.support_config.cutover_at", lambda: None)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_report(row["id"]) is False
+    assert calls["file"] == 0
+
+
+def test_a_permanent_failure_is_recorded_and_stops_retrying(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    _stub(monkeypatch, file_result=sender.SendResult(ok=False, permanent_error="400 from support intake"))
+
+    assert sender.deliver_report(row["id"]) is False
+
+    stored = _repo().get(row["id"])
+    assert stored["external_error"] == "400 from support intake"
+    assert stored["external_key"] is None
+    since = datetime.now(UTC) - timedelta(days=7)
+    assert row["id"] not in [r["id"] for r in _repo().list_pending_reports(cutover_at=since, limit=50)]
+
+
+def test_a_transient_failure_records_nothing_and_stays_queued(state_backend, seeded_app_both, configured, monkeypatch):
+    """The other half of the asymmetry: an auth failure or a 503 must leave
+    the row exactly as it was, or the queue drains itself into errors on one
+    bad afternoon."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    _stub(monkeypatch, file_result=sender.SendResult(ok=False))
+
+    assert sender.deliver_report(row["id"]) is False
+
+    stored = _repo().get(row["id"])
+    assert stored["external_error"] is None and stored["external_key"] is None
+    since = datetime.now(UTC) - timedelta(days=7)
+    assert row["id"] in [r["id"] for r in _repo().list_pending_reports(cutover_at=since, limit=50)]
+
+
+def test_a_report_with_a_recorded_error_is_not_retried(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    _repo().mark_external_error(row["id"], error="400 from support intake")
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_report(row["id"]) is False
+    assert calls["file"] == 0
+
+
+def test_a_missing_report_is_not_an_error(state_backend, seeded_app_both, configured, monkeypatch):
+    """A report deleted between the queue read and delivery is ordinary."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_report("iss_gone") is False
+    assert calls["file"] == 0
+
+
+def test_filing_is_on_the_audit_trail(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+    from src.repositories import audit_repo
+
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    _stub(monkeypatch)
+    sender.deliver_report(row["id"])
+
+    rows, _cursor = audit_repo().query(action="issue.external_filed", limit=50)
+    assert [r for r in rows if r.get("resource") == row["id"]], "handing a report over is a recorded event"
+
+
+# ---------------------------------------------------------------------------
+# Comments
+# ---------------------------------------------------------------------------
+
+
+def test_a_reporter_comment_is_sent_once_its_issue_is_filed(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    cm = _comment(c, row["id"], seeded_app_both["analyst_token"])
+    _stub(monkeypatch)
+
+    assert sender.deliver_comment(cm) is True
+    assert _repo().list_comments(row["id"])[0]["external_comment_id"] == "120388"
+
+
+def test_a_comment_is_not_sent_before_its_issue_is_filed(state_backend, seeded_app_both, configured, monkeypatch):
+    """Arriving early is the one failure that would otherwise be recorded as
+    permanent: the tracker resolves the ticket from the Agnes issue id, so a
+    comment with no filed issue comes back 404 and would strand a comment
+    whose only problem was ordering."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    cm = _comment(c, row["id"], seeded_app_both["analyst_token"])
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_comment(cm) is False
+    assert calls["comment"] == 0
+    assert _repo().list_comments(row["id"])[0]["external_error"] is None, "still queued, not stranded"
+
+
+def test_an_admin_reply_is_never_sent(state_backend, seeded_app_both, configured, monkeypatch):
+    """Outbound attribution is built from the reporter, so an admin's words
+    would go out under the reporter's name."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    cm = _comment(c, row["id"], seeded_app_both["admin_token"], "on it")
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_comment(cm) is False
+    assert calls["comment"] == 0
+
+
+def test_a_comment_already_sent_is_not_sent_again(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    cm = _comment(c, row["id"], seeded_app_both["analyst_token"])
+    _repo().mark_comment_external(cm["id"], external_comment_id="120388")
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_comment({**cm, "external_comment_id": "120388"}) is True
+    assert calls["comment"] == 0
+
+
+def test_a_permanent_comment_failure_is_recorded(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    cm = _comment(c, row["id"], seeded_app_both["analyst_token"])
+    _stub(monkeypatch, comment_result=sender.SendResult(ok=False, permanent_error="422 from support intake"))
+
+    assert sender.deliver_comment(cm) is False
+    assert _repo().list_comments(row["id"])[0]["external_error"] == "422 from support intake"
+
+
+def test_a_transient_comment_failure_records_nothing(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    cm = _comment(c, row["id"], seeded_app_both["analyst_token"])
+    _stub(monkeypatch, comment_result=sender.SendResult(ok=False))
+
+    assert sender.deliver_comment(cm) is False
+    stored = _repo().list_comments(row["id"])[0]
+    assert stored["external_error"] is None and stored["external_comment_id"] is None
