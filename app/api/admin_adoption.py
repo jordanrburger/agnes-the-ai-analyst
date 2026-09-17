@@ -229,18 +229,22 @@ def adoption_top_users(
     the cost cannot be computed — which the UI must render as "unknown", never
     as zero.
 
-    The whole page is priced in ONE read (`usage_stats.costs_for_users`). It
-    used to call `cost_usd_for_user` per row, and each of those did three
-    reads — one a Python fold over that user's entire session list — so a
-    `limit=100` page issued hundreds of sequential queries.
+    The whole page is priced in ONE read per grain
+    (`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per
+    row, and each of those did three reads — one a Python fold over that
+    user's entire session list — so a `limit=100` page issued hundreds of
+    sequential queries.
 
-    Known limitation, shared with every surface that prices from the session
-    summaries: a session is priced at its single `primary_model`, so one that
-    spanned two models is priced at just one of them. The per-user drill-down
-    can prefer the finer `usage_turns` split and therefore disagree for
-    exactly those sessions. Closing that needs turns tied to the summary
-    sessions they belong to, which has no reliable key today — see the
-    discussion on #2520."""
+    The bulk path keeps the drill-down's GRAIN as well as its arithmetic: a
+    user whose `usage_turns` rows account for exactly the tokens the
+    summaries report is priced from the finer turn split, and only a user
+    whose ledger does not reconcile falls back to the summaries' single
+    `primary_model` per session. Without that the two surfaces would disagree
+    for any session spanning two models, which is what the cross-check test
+    beside this endpoint exists to catch. The reconciliation is the
+    drill-down's, warts and all — it compares aggregates windowed on
+    different columns — because making this side stricter on its own is what
+    would put the two figures back out of step."""
     window = _norm_window(window)
     cutoff = _cutoff(window)
     rows = usage_repo().adoption_top_users(cutoff, limit=limit, q=q)
