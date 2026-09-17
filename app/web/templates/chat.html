@@ -300,20 +300,30 @@
 
            Their MARK, not their lockup — a wide wordmark centred above a
            heading reads as a second header rather than as the subject of the
-           page — and never the rail's derived initial: a single letter in a
-           box works at 30px in a nav strip and reads as a missing asset at
-           76px. A lockup with no mark therefore keeps the orb, which is at
-           least a drawn thing. `LOGO_SVG` gates the whole branch so "this
-           instance is branded" means the same here as it does in the rail.
+           page. `LOGO_SVG` gates the whole branch so "this instance is
+           branded" means the same here as it does in the rail.
 
-           No halo on theirs. Ours is built from the two tokens whose arc
-           matches the raster orb's own gradient — violet through sky (sampled:
-           indigo #001860 → #4860c0 → teal #189090) — so it reads as the orb's
-           light. Under someone else's mark it would be our gradient tinting
-           their brand. #}
+           An operator who set a lockup but no monogram gets the rail's own
+           answer to that case: the derived initial (`.rail-logo-mono` in
+           `_app_rail.html` / `rail.css`), reused here as `.cld-brand-mark`'s
+           sibling `.cld-brand-mono`. This used to keep the orb instead — the
+           orb is at least a drawn thing, a derived letter is not — but the
+           orb is OUR mark, and showing it here means a white-labelled
+           instance's own landing page opens on somebody else's brand. A
+           letter in a neutral tile is still theirs.
+
+           No halo on theirs, derived or drawn. Ours is built from the two
+           tokens whose arc matches the raster orb's own gradient — violet
+           through sky (sampled: indigo #001860 → #4860c0 → teal #189090) —
+           so it reads as the orb's light. Under someone else's mark it would
+           be our gradient tinting their brand. #}
         {% if config.LOGO_SVG and config.LOGO_MARK_SVG %}
         <span class="cld-orb is-brand" aria-hidden="true">
           <span class="cld-brand-mark">{{ config.LOGO_MARK_SVG | safe }}</span>
+        </span>
+        {% elif config.LOGO_SVG %}
+        <span class="cld-orb is-brand" aria-hidden="true">
+          <span class="cld-brand-mono">{{ (instance_brand or config.INSTANCE_NAME or 'Agnes') | trim | first | upper }}</span>
         </span>
         {% else %}
         <span class="cld-orb" aria-hidden="true">

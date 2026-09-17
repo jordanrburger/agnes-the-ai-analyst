@@ -6636,6 +6636,25 @@ details.section-card > summary {
     max-width: calc(var(--cld-mark-size) * 1.6);
 }
 
+/* ---- A lockup with no monogram: the derived initial ----
+   `.rail-logo-mono`'s recipe (rail.css) at hero scale — same tokens, same
+   proportion of glyph to tile, so an instance's initial reads as one mark
+   whether it is 28px in the collapsed rail or 76px here. Square, unlike
+   `.cld-brand-mark` above: a derived initial has no natural aspect ratio to
+   preserve by sizing on height alone. */
+.cld-brand-mono {
+    display: grid;
+    place-items: center;
+    width: var(--cld-mark-size);
+    height: var(--cld-mark-size);
+    border-radius: var(--ds-radius-btn);
+    background: var(--ds-surface-dim);
+    color: var(--ds-text-primary);
+    font-size: calc(var(--cld-mark-size) * 0.5);
+    font-weight: 700;
+    line-height: 1;
+}
+
 /* ---- The description ----
    Who is answering, for EVERYONE. Held to a reading measure and centred under
    the identity it belongs to. */
