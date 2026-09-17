@@ -2309,6 +2309,22 @@ let _sessionsCache = [];
  *  Topnav is unaffected — its conversations column is full-height and uncapped. */
 const RAIL_RECENT_LIMIT = 5;
 
+/** Whether a conversation earns a row in the history list: only once it has a
+ *  persisted message. A session row exists the moment "+ New chat" is
+ *  clicked, long before anything is said in it — and drawing that row is what
+ *  made the rail look haunted: an "Untitled chat" appeared on every click,
+ *  vanished when the next click archived it, outlived a reload as a ghost
+ *  nobody could open into anything, and then disappeared minutes later when
+ *  the server's empty-session sweep caught up. Nothing in an empty session is
+ *  worth returning to, so the list waits for the first message: the row shows
+ *  up titled, once (see `applySessionRename` and the `done` frame). The "New
+ *  chat" nav row is what reads active until then. Mirrored in rail_history.js,
+ *  which draws this same list on every other page. `undefined` (a server that
+ *  does not project the count) keeps the row. */
+function _showsInRail(s) {
+  return s.message_count !== 0;
+}
+
 async function loadSidebar() {
   const list = await api("/api/chat/sessions");
   _sessionsCache = list;
@@ -2331,9 +2347,13 @@ async function loadSidebar() {
   // open across a re-render would hover over a row it no longer belongs to.
   if (window.chatRowMenu) window.chatRowMenu.close();
   ul.innerHTML = "";
+  // Only conversations with something in them — see `_showsInRail`. The cache
+  // above keeps EVERY row (titles and agent ids are looked up there); this is
+  // a rendering decision.
+  const shown = list.filter(_showsInRail);
   if (pinnedUl) {
     pinnedUl.innerHTML = "";
-    for (const s of list.filter(s => s.pinned)) pinnedUl.appendChild(_makeSidebarItem(s));
+    for (const s of shown.filter(s => s.pinned)) pinnedUl.appendChild(_makeSidebarItem(s));
   }
   if (pinnedUl) {
     // RAIL — the presence of the Pinned section's own list is what identifies
@@ -2342,13 +2362,13 @@ async function loadSidebar() {
     // recent work, and the rest lives on /chats behind the rail's Chats row.
     // See RAIL_RECENT_LIMIT for why a cap is right here and was wrong before
     // that page existed. Pins are above and uncapped.
-    const recent = list.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT);
+    const recent = shown.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT);
     for (const s of recent) ul.appendChild(_makeSidebarItem(s));
   } else {
     // TOPNAV — the full-height conversations column, unchanged: five date
     // buckets with pinned hoisted into a leading labelled group, because
     // twenty titles at once are what the labels make scannable.
-    for (const group of _groupSessionsByDate(list)) {
+    for (const group of _groupSessionsByDate(shown)) {
       if (group.label) {
         const header = document.createElement("li");
         header.className = "cloud-chat-list-group-header";
@@ -2363,7 +2383,7 @@ async function loadSidebar() {
     }
   }
   const empty = $("cloud-chat-empty-state");
-  if (empty) empty.hidden = list.length > 0;
+  if (empty) empty.hidden = shown.length > 0;
   // A successful load clears a FAILED state left over from an earlier
   // attempt (TCRD-207/DES-153) — reaching this line means the fetch above
   // resolved, so whatever was wrong before no longer is.
@@ -3827,8 +3847,88 @@ async function newChat(agentSlug) {
   // yet, so the empty-state should show the capability panel and not
   // a stale label from the previous conversation.
   setThreadTitle(null);
+  // …and draw that empty state NOW, in the same step. The session was created
+  // a moment ago and has nothing in it, so the landing it opens onto is known
+  // here. `openSession` → `loadAndRenderHistory` used to be the first thing to
+  // show it, two round trips later (the sidebar fetch below, then the history
+  // fetch) — and `loadAndRenderHistory` wipes the transcript BEFORE its fetch,
+  // so the panel sat empty with the composer at its foot for one of them and
+  // the hero then popped in. The reload re-derives this identical state and
+  // paints nothing new. An agent that opens with an authored greeting is left
+  // to that reload: it would hide the hero again to render the greeting, which
+  // is exactly the flash this block exists to prevent.
+  const agent = _agentById(created.agent_id);
+  if (!(agent && agent.greeting)) {
+    $("chat-messages").innerHTML = "";
+    _endToolGroup();
+    clearThinkingPlaceholder();
+    showCapabilities();
+  }
   await loadSidebar();
   openSession(created.id, created.ws_url);
+}
+
+/** What the transcript on screen was rendered FROM — the conversation and a
+ *  fingerprint of the `/messages` payload `loadAndRenderHistory` last drew.
+ *  `reconcileHistory` compares a fresh fetch against it, so the reconciliation
+ *  every open arms (`_historyRecheckPending`) redraws the transcript only when
+ *  something actually changed in the REST-fetch-to-attach gap. Cleared the
+ *  moment a render wipes the panel and set again only by a fetch that
+ *  succeeded, so a failed or superseded load can never pass for "unchanged". */
+let _renderedHistory = { chatId: null, fingerprint: null };
+
+/** A cheap identity for one `/messages` payload: message ids, roles, body
+ *  lengths and tool-call counts, in order. Enough to notice a turn that landed
+ *  (new rows) or a message that finalized (a longer body) — the two things the
+ *  gap can hide — without hashing whole transcripts. */
+function _historyFingerprint(history) {
+  if (!Array.isArray(history)) return null;
+  return JSON.stringify(
+    history.map(m => [
+      m.id ?? m.created_at ?? null,
+      m.role,
+      (m.content || "").length,
+      Array.isArray(m.tool_calls) ? m.tool_calls.length : 0,
+    ]),
+  );
+}
+
+/** The reconciliation `openSession` arms for the first `ready` after every
+ *  open (see `_historyRecheckPending`): fetch the transcript again and redraw
+ *  it ONLY if it differs from what `loadAndRenderHistory` just put on screen.
+ *
+ *  It used to call `loadAndRenderHistory` outright, which wipes
+ *  `#chat-messages` synchronously and rebuilds every bubble — so every click
+ *  on a conversation, and every "+ New chat", painted the panel twice within
+ *  a few hundred milliseconds. Whether the second paint was needed was never
+ *  asked, and the answer is "almost never": a turn has to finish in the gap
+ *  between the REST fetch and the socket attach. Asking first is the whole
+ *  change — the common case now costs one GET and no paint, and the rare gap
+ *  is still recovered by exactly the redraw this always did.
+ *
+ *  Returns the shape `loadAndRenderHistory` returns, so `_historyRecheckInFlight`
+ *  can await either. A fetch that fails leaves the transcript alone: it came
+ *  from a fetch that succeeded moments ago, and a recheck that could not run is
+ *  not evidence against it. An expired login still gets its redirect. */
+async function reconcileHistory(chatId) {
+  const gen = _openGeneration;
+  let history;
+  try {
+    history = await api(`/api/chat/sessions/${chatId}/messages`);
+  } catch (err) {
+    if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+    handleExpiredSession(err);
+    return { ok: false, error: err.message, count: 0, unchanged: true };
+  }
+  if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+  if (
+    _renderedHistory.chatId === chatId &&
+    _renderedHistory.fingerprint !== null &&
+    _renderedHistory.fingerprint === _historyFingerprint(history)
+  ) {
+    return { ok: true, error: null, count: history.length, unchanged: true };
+  }
+  return loadAndRenderHistory(chatId);
 }
 
 /** Fetch persisted history for ``chatId`` and render it into
@@ -3848,6 +3948,9 @@ async function loadAndRenderHistory(chatId) {
   $("chat-messages").innerHTML = "";
   _endToolGroup();
   clearThinkingPlaceholder();
+  // Nothing trustworthy is on screen from here until the fetch below lands —
+  // `reconcileHistory` must not take a failed or half-done load for a render.
+  _renderedHistory = { chatId: null, fingerprint: null };
   // The wipe above detached every card, so the per-turn maps are now holding
   // nodes that are no longer on screen. That was already harmless for the
   // result frames (renderToolCallEnd would update a detached node nobody can
@@ -3867,6 +3970,9 @@ async function loadAndRenderHistory(chatId) {
   try {
     history = await api(`/api/chat/sessions/${chatId}/messages`);
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
+    // This payload is what the rest of the function draws — the identity
+    // `reconcileHistory` compares its own fetch against.
+    _renderedHistory = { chatId, fingerprint: _historyFingerprint(history) };
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
     // Same split as every other entry path: a signed-out reader gets the
@@ -4440,7 +4546,7 @@ function handleFrame(frame) {
           // point while this is still in flight can wait its turn — see
           // `_historyRecheckInFlight`'s own comment.
           const chatId = currentChatId;
-          const promise = loadAndRenderHistory(chatId).finally(() => {
+          const promise = reconcileHistory(chatId).finally(() => {
             if (_historyRecheckInFlight && _historyRecheckInFlight.promise === promise) {
               _historyRecheckInFlight = null;
             }
@@ -4597,6 +4703,12 @@ function handleFrame(frame) {
       setTurnInFlight(false);
       onboardingNoteTurnEnded();
       _collapseFinishedToolCalls();
+      // A conversation gets its history row only once it has a message
+      // (`_showsInRail`). Normally the auto-title frame brings it in, but a
+      // title can fail or arrive late, and a finished turn is proof enough.
+      if (currentChatId && !_sidebarRows().some(li => li.dataset.id === currentChatId)) {
+        loadSidebar().catch(() => {});
+      }
       // The session-files block listens for this to refresh its count and to
       // surface a deliverable the turn just wrote (see §6). A CustomEvent
       // rather than a direct call: that block is a separate IIFE with no
@@ -4678,6 +4790,12 @@ function applySessionRename(frame) {
     const kebab = li.querySelector(".chat-rowmenu-btn");
     if (kebab) kebab.setAttribute("aria-label", `More actions for ${title}`);
   }
+  // No row yet: an empty session has none (`_showsInRail`), and this title is
+  // the first sign it has a message. Draw the list again so the conversation
+  // appears — titled, in one step — rather than at the next full page load.
+  // Only for the conversation on screen; another one without a row is one the
+  // rail's cap already left out.
+  if (!li && id === currentChatId) loadSidebar().catch(() => {});
   // Main-panel header.
   if (id === currentChatId) setThreadTitle(title);
 }
@@ -5632,9 +5750,10 @@ let _turnInFlight = false;
  *  attach time is covered — by `_seat_sink`'s unconditional turn-buffer
  *  resend, not by this flag. When the attach's own verdict (the `ready`
  *  frame's `turn_in_flight`) says nothing is running, that gap might have
- *  swallowed exactly such a turn, so the transcript is reloaded once more
- *  to reconcile — the same "just resync from REST" answer `full_refresh`
- *  already gives a less confident replay. Left alone when a turn IS
+ *  swallowed exactly such a turn, so the transcript is fetched once more
+ *  to reconcile (`reconcileHistory`) — and redrawn only when it differs
+ *  from what is on screen, since a wipe-and-rebuild of an identical
+ *  transcript was a visible flicker on every open. Left alone when a turn IS
  *  running: the turn buffer already covers that case, and reloading now
  *  would wipe the streaming bubble it just started painting. */
 let _historyRecheckPending = false;
@@ -5643,11 +5762,10 @@ let _historyRecheckPending = false;
  *  the `ready` handler isn't async-aware of the render it might race — so
  *  without this, a submit whose own `ensureWsReady()`/attachment wait was
  *  already past the point `_historyRecheckPending` got consumed could reach
- *  its render while the reconciliation's fetch is still in flight: the
- *  reload wipes `#chat-messages` the instant it starts (synchronous, before
- *  its own `await`), so the new bubble would land in that empty container
- *  and the fetched history would then render either below it or (an empty
- *  chat) replace it with the dashboard. `submitUserMessage` awaits this,
+ *  its render while the reconciliation's fetch is still in flight: a
+ *  reconciliation that finds the transcript changed redraws `#chat-messages`
+ *  from scratch, so a bubble drawn meanwhile would be wiped — or, for an
+ *  empty chat, replaced by the dashboard. `submitUserMessage` awaits this,
  *  for the SAME chat, right before drawing its bubble, so the reconciled
  *  transcript is always fully settled first — never the other way round. */
 let _historyRecheckInFlight = null;
@@ -8767,7 +8885,12 @@ if (typeof ResizeObserver === "function") {
  *  (rate limit, chat disabled, engine down) became an unhandled rejection and
  *  the keypress did nothing at all, with nothing said. */
 async function startNewChatFromGesture() {
-  hideCapabilities();
+  // Nothing is hidden up front. What is on screen is either the landing —
+  // which this gesture is about to show AGAIN, so taking it down first only
+  // dropped the composer to the foot of an empty panel for the create +
+  // sidebar + history round trips and then popped it back up — or a thread,
+  // where the hero is already hidden and the call did nothing. `newChat`
+  // draws the new session's landing the moment the create returns.
   try {
     await newChat();
   } catch (err) {
