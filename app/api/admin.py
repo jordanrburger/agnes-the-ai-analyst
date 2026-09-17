@@ -6446,13 +6446,23 @@ def register_table(
     table_id = request.name.strip().lower().replace(" ", "_")
 
     if not _re.fullmatch(r"[a-z_][a-z0-9_]*", table_id):
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Table name produces unsafe identifier '{table_id}'. "
-                "Use only letters, digits, and underscores — no hyphens or special characters."
-            ),
+        # This check runs for EVERY source type, well before the
+        # BigQuery-only fields are looked at (`bq_fqn` is refused outright
+        # for a non-BigQuery source further down), so the advice has to hold
+        # for every connector. `source_table` is the one source-side field
+        # they all share, and `is_safe_quoted_identifier` does accept a
+        # leading digit there -- which is what makes "rename the
+        # registration, not the source table" true rather than a guess.
+        detail = (
+            f"Table name produces unsafe identifier '{table_id}'. "
+            "It becomes a view name, so it must start with a letter or underscore "
+            "and then use only letters, digits and underscores. Rename the "
+            "registration, not the source table: `source_table` is validated "
+            "separately and does accept a leading digit."
         )
+        if request.source_type == "bigquery":
+            detail += " The same goes for the table segment of `bq_fqn`."
+        raise HTTPException(status_code=422, detail=detail)
 
     if repo.get(table_id):
         raise HTTPException(status_code=409, detail=f"Table '{table_id}' already registered")
