@@ -238,9 +238,12 @@ def _detail(resp) -> str:
         # one's value is naming WHICH package/group pair is missing a grant,
         # which only the server's `missing_package_grants` dict knows. Fall
         # back to the server's own `hint` sentence rather than printing the
-        # bare code (Devin Review on #2599).
+        # bare code (Devin Review on #2599). The hint is written for the API
+        # (`confirm_broad_share=true`, the JSON field) — swap in the CLI's
+        # own flag spelling so the printed retry instruction is one the user
+        # can actually paste (Devin Review, round 2).
         if code == "recipient_missing_package_grant" and detail.get("hint"):
-            return detail["hint"]
+            return detail["hint"].replace("confirm_broad_share=true", "--confirm-broad-share")
         # Deploy-time exposure scan (#1946): a structured `{"error": ...}`
         # detail rather than a bare string — look up the code, findings (if
         # any) are printed separately by the caller.

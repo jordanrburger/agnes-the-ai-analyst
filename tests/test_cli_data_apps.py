@@ -1041,6 +1041,8 @@ def test_share_recipient_missing_package_grant_reports_the_server_hint():
     assert "pkg_sales" in output
     assert "analysts" in output
     assert "recipient_missing_package_grant" not in output
+    assert "--confirm-broad-share" in output
+    assert "confirm_broad_share=true" not in output
 
 
 # ---------------------------------------------------------------------------
