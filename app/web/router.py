@@ -594,8 +594,10 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
     # Same reasoning as memory_domain: /apps 302s into the Library under
-    # rail; apps live in the Files band, so back opens that section.
-    "data_app": ("/library?section=files", "Library"),
+    # rail. Apps USED to live in the Files band and this pointed there; they
+    # have had their own band since, so back now opens the band the reader
+    # actually came from.
+    "data_app": ("/library?section=data_app", "All apps"),
     "plugin": ("/library?section=plugin", "All plugins"),
     "skill": ("/library?section=skill", "All skills"),
     # "All agents" pointed at the templates band — the one link most likely
@@ -4595,11 +4597,13 @@ async def library_page(
         # JS is one of ours and never caller text; anything else falls back
         # to `all`, which is what the Library opens on.
         library_scope=_library_scope,
-        #: Which named section the reader arrived at, so the page can head
-        #: itself with that name instead of the generic "Library". Validated
-        #: against our own keys (never caller text) by the same membership
-        #: test the tab choice uses.
-        library_section=(_requested_section if _requested_section in _SECTION_TAB else ""),
+        #: What the named entry the reader came through is CALLED, so the page
+        #: can confirm the arrival. Resolved here from `_SECTION_LABELS` — the
+        #: same map the bands themselves are labelled from — rather than a
+        #: second copy in the template, so the eyebrow and the band it points
+        #: at can never disagree about a section's name. Empty for an
+        #: unrecognised value, so caller text never reaches the page.
+        library_section_label=_SECTION_LABELS.get(_requested_section or "", ""),
         # Default OFF (upgrade parity): an unverified Store item is marked by
         # the absence of a marker unless the instance opts into the positive
         # trust vocabulary. Must stay in step with the FEATURE_FLAGS registry
@@ -7589,7 +7593,11 @@ async def data_apps_list_page(
             for r in data_apps_repo().list(include_drafts=False, limit=100000)
         )
         if _visible_any:
-            return RedirectResponse(url="/library?section=files", status_code=302)
+            # ``data_app`` is its own band (see `_SECTION_LABELS`); apps only
+            # lived in Files before that split. Pointing here at Files sent an
+            # Apps caller to a section that is not theirs — invisible while
+            # the page named nothing, and wrong the moment it names the entry.
+            return RedirectResponse(url="/library?section=data_app", status_code=302)
 
     cfg = get_data_apps_config()
     apps: list[dict] = []

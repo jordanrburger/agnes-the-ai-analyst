@@ -59,3 +59,23 @@ def test_how_it_works_hides_start_a_chat_when_chat_is_off(seeded_app):
         "how-it-works still offers 'Start a chat' on an instance where /chat "
         "redirects back to how-it-works"
     )
+
+
+def test_how_it_works_prose_does_not_promise_chat_when_it_is_off(seeded_app):
+    """Gating the links is not enough — the surrounding claims have to go too.
+
+    The card listing what this surface offers led with "Ask in chat", and the
+    connect section called itself optional because "chat above already works".
+    Both are false on an instance where /chat redirects back to this page, and
+    a reader who cannot find the door concludes the product is broken rather
+    than that the feature is off.
+    """
+    c = seeded_app["client"]
+    r = c.get("/how-it-works", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
+    assert r.status_code == 200
+    assert "Ask in chat" not in r.text
+    assert "chat above already works" not in r.text
+    # The non-chat half of each sentence survives — this is a narrowing, not a
+    # deletion of the guidance.
+    assert "your Library" in r.text
+    assert "Pick your route below" in r.text

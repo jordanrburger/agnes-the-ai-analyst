@@ -24,6 +24,14 @@
   Library, not a separate page", which answers an internal design argument
   rather than a reader's question, and reads as an apology for something having
   been removed.
+- `/apps` sends callers to the Apps band rather than to Files. Apps only lived
+  in Files before they got a band of their own; the stale redirect was
+  invisible while the page named nothing, and misleading the moment it names
+  the entry the reader came through. The detail-page back link follows.
+- The how-it-works page no longer describes web chat as available on an
+  instance where it is switched off. Gating the links left the surrounding
+  claims — "Ask in chat" and "chat above already works" — telling the reader a
+  route was live that the page itself cannot open.
 - The home page no longer promises a "flea market" by that name; the shelf it
   refers to is described as community-published items, matching what the
   interface actually calls them.

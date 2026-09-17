@@ -782,7 +782,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         <div class="hiw-surface is-here">
           <p class="hiw-surface-ey">No setup &middot; you're here</p>
           <h3>Here, in {{ instance_brand_short }}</h3>
-          <p>Ask in chat, browse your Library, build agents. Everything below this card is optional.</p>
+          {# The card describes what this surface offers, so its list has to
+             match what the instance actually has. With chat off it named web
+             chat first and the reader had no way to open it — the gated link
+             below removed the door but left the promise. #}
+          <p>{% if can_chat %}Ask in chat, browse{% else %}Browse{% endif %} your Library{% if can_agent_profiles %}, build agents{% endif %}. Everything below this card is optional.</p>
           {% if can_chat %}<a href="/chat">Start a chat &rarr;</a>{% endif %}
         </div>
         {% if can_mcp_connector_ui %}
@@ -846,7 +850,11 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
          that tax is most of why this page felt heavy. The choice is made
          above; this line now carries only what is new — that it is optional,
          and that each route ends in a check. #}
-            <p class="hiw-lede">Optional &mdash; chat above already works. Pick your route below and follow it end to end; each one finishes with a check you can run to confirm the connection.</p>
+            {# "chat above already works" is only true where chat exists; on an
+               instance with it switched off the sentence told the reader a
+               route was live that the page itself cannot open. The optional-ness
+               is the part that is true either way, so that is what stays. #}
+            <p class="hiw-lede">Optional{% if can_chat %} &mdash; chat above already works{% endif %}. Pick your route below and follow it end to end; each one finishes with a check you can run to confirm the connection.</p>
           </div>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>
