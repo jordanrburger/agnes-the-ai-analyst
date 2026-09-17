@@ -708,7 +708,7 @@ def test_match_filenames_spends_the_limit_on_exact_names_first(repo):
     could spend the whole limit: twenty accessible `A Report draft NN.pdf`
     sort ahead of `Report.pdf`, the caller sees only rows that fail its
     check, and a citation naming a file that plainly exists resolves to
-    nothing (Devin Review on #2591 — and with the ambiguous branch now
+    nothing (#2591 — and with the ambiguous branch now
     LISTING matches rather than refusing, a short window silently drops
     copies from that list too).
     """

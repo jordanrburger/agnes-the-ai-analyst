@@ -313,7 +313,7 @@ class CorpusFilesRepository:
         # `Report.pdf`, the repository returns only the drafts, every one of
         # them fails the caller's normalized-equality check, and a citation
         # with two perfectly good matches is reported as naming nothing
-        # (Devin Review on #2591). The rank is a cheap SQL approximation of
+        # (#2591). The rank is a cheap SQL approximation of
         # that Python check — it need only pull the right rows INTO the
         # window; the caller still decides what actually matches.
         exact_clauses: list[str] = []

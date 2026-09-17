@@ -292,7 +292,7 @@ class CorpusFilesPgRepository:
         like_clauses = []
         # Ranked so an EXACT name wins the LIMIT window ahead of a mere
         # substring hit — see the DuckDB sibling for the failure this closes
-        # (Devin Review on #2591: twenty alphabetically earlier substring
+        # (#2591: twenty alphabetically earlier substring
         # matches could spend the whole window, and a citation with two real
         # matches was then reported as naming nothing).
         exact_clauses = []
