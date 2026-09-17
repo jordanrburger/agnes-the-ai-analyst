@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -22,6 +23,15 @@ from src.orchestrator_security import is_attach_host_allowed, is_token_env_allow
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
+
+# One rebuild decision at a time per process. `rebuild_from_registry` holds it
+# across the whole registry-read → build-or-disarm span: without that, a
+# rebuild could read zero rows, pause, and then disarm an extract a concurrent
+# registration had just published, leaving the registered table with no remote
+# view until the next rebuild (#2587, Devin review on PR #2600). Reentrant so a
+# future caller can nest. In-process only — two PROCESSES racing the same
+# source are still possible and would need the PG advisory lease.
+_REBUILD_LOCK = threading.RLock()
 
 _AttachFn = Callable[[duckdb.DuckDBPyConnection, str, str, Optional[str]], None]
 
@@ -193,21 +203,42 @@ def init_extract(
     return stats
 
 
+def _default_output_dir() -> str:
+    return str(Path(os.environ.get("DATA_DIR", "./data")) / "extracts" / "snowflake")
+
+
 def rebuild_from_registry(output_dir: str | None = None) -> dict[str, Any]:
-    """Rebuild the Snowflake remote extract from all ``query_mode='remote'`` registry rows."""
+    """Rebuild the Snowflake remote extract from all ``query_mode='remote'`` registry rows.
+
+    When there is nothing to build — the connection is gone, or the last remote
+    row was unregistered — the extract is *disarmed* rather than left as it
+    was: issue #2587 saw an instance keep logging into a customer's warehouse
+    for weeks on the strength of a ``_remote_attach`` row nobody had asked to
+    keep. See :func:`src.remote_attach_cleanup.disarm_remote_attach`.
+    """
     from connectors.snowflake.settings import resolve_snowflake_settings
+    from src.remote_attach_cleanup import disarm_remote_attach
+
+    with _REBUILD_LOCK:
+        return _rebuild_from_registry_locked(output_dir, resolve_snowflake_settings, disarm_remote_attach)
+
+
+def _rebuild_from_registry_locked(output_dir, resolve_snowflake_settings, disarm_remote_attach) -> dict[str, Any]:
+    """Body of :func:`rebuild_from_registry`, executed under ``_REBUILD_LOCK``."""
     from src.repositories import table_registry_repo
 
     settings = resolve_snowflake_settings()
     if settings is None:
+        disarm_remote_attach(output_dir or _default_output_dir(), source="snowflake")
         return {"skipped": True, "reason": "not_configured", "tables_registered": 0, "errors": []}
 
     rows = [r for r in table_registry_repo().list_by_source("snowflake") if (r.get("query_mode") or "") == "remote"]
     if not rows:
+        disarm_remote_attach(output_dir or _default_output_dir(), source="snowflake")
         return {"skipped": True, "reason": "no_remote_rows", "tables_registered": 0, "errors": []}
 
     if output_dir is None:
-        output_dir = str(Path(os.environ.get("DATA_DIR", "./data")) / "extracts" / "snowflake")
+        output_dir = _default_output_dir()
 
     token = settings.get("password") or settings.get("private_key") or ""
     token_env = (

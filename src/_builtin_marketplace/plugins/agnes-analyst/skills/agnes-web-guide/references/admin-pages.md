@@ -81,7 +81,7 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
-- `/admin/corporate-memory` — corporate-memory domains and their content.
+- `/admin/corporate-memory` — corporate-memory domains and their content; a knowledge item's **Follow-ups** field (`prompt @ table:id, metric:id`) holds the prompts the chat offers as a memory chip under answers that cite those sources.
 
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send

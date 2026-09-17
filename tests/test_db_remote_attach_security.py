@@ -23,6 +23,14 @@ import duckdb
 import pytest
 
 from src.db import _reattach_remote_extensions
+from tests._remote_attach_gate_util import allow_every_remote_source
+
+
+@pytest.fixture(autouse=True)
+def _registry_gate_open(monkeypatch):
+    """#2587 — see tests/_remote_attach_gate_util.py. This file's subject is
+    what the attach path does once a source is known to still be registered."""
+    allow_every_remote_source(monkeypatch)
 
 
 def _make_extract_with_remote_attach(path: Path, alias: str, extension: str, url: str, token_env: str) -> None:

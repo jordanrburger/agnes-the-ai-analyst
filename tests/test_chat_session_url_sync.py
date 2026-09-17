@@ -81,7 +81,7 @@ def test_load_and_render_history_reaching_turns_goes_through_mark_started():
     js = _chat_js()
     body = _slice(
         js,
-        "async function loadAndRenderHistory(chatId) {",
+        "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
         "/** A deep-link restore that could not be completed",
     )
     assert "_markConversationStarted();" in body

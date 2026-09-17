@@ -2874,10 +2874,16 @@
         "type": "object"
       },
       "CreateDataAppRequest": {
+        "description": "Body of ``POST /api/data-apps``. Two shapes, selected by ``repo_mode``:\n\n- hosted (``internal``/``external``) \u2014 Agnes hosts the app: a git repo it\n  serves, or one it clones. ``external_url`` does not apply.\n- ``linked`` \u2014 the app runs somewhere else and Agnes only catalogues and\n  governs it (#2345). ``external_url`` is REQUIRED and every hosted-runtime\n  field is refused: there is no repo, no container, no idle timeout.",
         "properties": {
           "description": {
             "default": "",
             "title": "Description",
+            "type": "string"
+          },
+          "external_url": {
+            "default": "",
+            "title": "External Url",
             "type": "string"
           },
           "idle_timeout_s": {
@@ -5634,6 +5640,27 @@
         "title": "FileEntry",
         "type": "object"
       },
+      "FollowUpIn": {
+        "description": "One follow-up: the prompt and the typed catalog refs it applies to\n(``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``).",
+        "properties": {
+          "applies_to": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applies To",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "FollowUpIn",
+        "type": "object"
+      },
       "FreezeRequest": {
         "properties": {
           "hours": {
@@ -8022,6 +8049,54 @@
         "title": "NewsBody",
         "type": "object"
       },
+      "NextActionAcceptBody": {
+        "properties": {
+          "edited": {
+            "title": "Edited",
+            "type": "boolean"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "source": {
+            "enum": [
+              "model",
+              "memory"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "turn_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "text",
+          "source",
+          "edited"
+        ],
+        "title": "NextActionAcceptBody",
+        "type": "object"
+      },
       "OAuthClientConfigRequest": {
         "description": "Body for ``PUT \u2026/oauth/client`` \u2014 the manual escape hatch for an AS\nwithout dynamic client registration.\n\n``issuer`` is optional: when omitted it defaults to the\n``authorization_endpoint``'s origin \u2014 the schema's ``issuer`` column is\nNOT NULL but the spec's manual-config shape doesn't call out a separate\nissuer field, so this keeps the escape hatch a 4-field form in the\ncommon case (same-origin AS) while still accepting an explicit value\nwhen the issuer differs from the endpoint host.",
         "properties": {
@@ -8561,6 +8636,20 @@
               }
             ],
             "title": "Domain Ids"
+          },
+          "follow_ups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FollowUpIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Ups"
           },
           "tags": {
             "anyOf": [
@@ -19504,7 +19593,7 @@
     },
     "/api/admin/adoption/top-users": {
       "get": {
-        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use (`usage_stats.cost_usd_for_user`), rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero.\n\nOne call per row: `usage_stats` has no bulk variant, and this endpoint\nreturns 10 rows by default (100 at most). Worth revisiting if the limit\never grows or the table gains an auto-refresh.",
+        "description": "Most active users in the window, ranked by active time.\n\n``cost_usd`` prices each row's tokens through the SAME read model the KPI\ncards use, rather than a second pricing\npath that could disagree with the card above the table. It is `None` when\nthe cost cannot be computed \u2014 which the UI must render as \"unknown\", never\nas zero.\n\nThe whole page is priced in ONE read per grain\n(`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per\nrow, and each of those did three reads \u2014 one a Python fold over that\nuser's entire session list \u2014 so a `limit=100` page issued hundreds of\nsequential queries.\n\nThe bulk path keeps the drill-down's GRAIN as well as its arithmetic: a\nuser whose `usage_turns` rows account for exactly the tokens the\nsummaries report is priced from the finer turn split, and only a user\nwhose ledger does not reconcile falls back to the summaries' single\n`primary_model` per session. Without that the two surfaces would disagree\nfor any session spanning two models, which is what the cross-check test\nbeside this endpoint exists to catch. The reconciliation is the\ndrill-down's, warts and all \u2014 it compares aggregates windowed on\ndifferent columns \u2014 because making this side stricter on its own is what\nwould put the two figures back out of step.",
         "operationId": "adoption_top_users_api_admin_adoption_top_users_get",
         "parameters": [
           {
@@ -21152,7 +21241,7 @@
         ]
       },
       "post": {
-        "description": "Create a new Data Package. ``slug`` is the user-visible stable id; the\nUNIQUE constraint in DuckDB raises ``ConstraintException`` on collision and\nwe translate that to ``409 slug_exists`` per spec.",
+        "description": "Create a new Data Package. ``slug`` is the user-visible stable id; the\nUNIQUE constraint on it raises ``ConstraintException`` on DuckDB and\nSQLAlchemy's ``IntegrityError`` on Postgres, and both are translated to\n``409 slug_exists`` per spec \u2014 a collision must never surface as a 500.",
         "operationId": "create_data_package_api_admin_data_packages_post",
         "parameters": [
           {
@@ -30122,7 +30211,7 @@
     },
     "/api/admin/registry/{table_id}": {
       "delete": {
-        "description": "Unregister a table from the system.\n\nFor BQ rows, schedules a background rebuild so the dropped row's\nmaster view is removed from analytics.duckdb (rather than hanging\naround until the next scheduled sync).\n\nFor materialized rows, also removes the canonical parquet at\n`${DATA_DIR}/extracts/<source_type>/data/<id>.parquet` and clears\nthe matching `sync_state` row. Without these two cleanups, the\nmanifest endpoint kept advertising the dropped table to `agnes pull`\n(sync_state-driven) and the orchestrator's next rebuild could\nresurrect a master view from the leftover parquet (E2E sub-agent\nfinding 2026-05-01).\n\nThe table's `data_package_tables` memberships and `resource_grants`\nrows go with it \u2014 cleared inside `TableRegistryRepository.unregister`\non both backends, since a DELETE that leaves them behind means\nsomething different on DuckDB (a foreign-key violation surfacing as a\nraw 500) than on Postgres (an orphan junction row). See that repo\nmethod's docstring.\n\nHow many of each went with it is recorded in the audit row\n(`package_memberships_removed` / `grants_revoked`, both always present\neven at zero \u2014 same shape as the plugin-disable precedent in\n`app/api/marketplaces.py`). Revoking grants is an access-control\nchange, and without the counts the audit log cannot answer \"who lost\naccess to what\" for the event that caused it.",
+        "description": "Unregister a table from the system.\n\nFor BQ rows, schedules a background rebuild so the dropped row's\nmaster view is removed from analytics.duckdb (rather than hanging\naround until the next scheduled sync).\n\nFor materialized rows, also removes the canonical parquet at\n`${DATA_DIR}/extracts/<source_type>/data/<id>.parquet` and clears\nthe matching `sync_state` row. Without these two cleanups, the\nmanifest endpoint kept advertising the dropped table to `agnes pull`\n(sync_state-driven) and the orchestrator's next rebuild could\nresurrect a master view from the leftover parquet (E2E sub-agent\nfinding 2026-05-01). That parquet drop used to be limited to an\nallowlist of `source_type in (\"bigquery\", \"keboola\")`; it is not any\nmore (#2587) \u2014 a materialized Snowflake or Databricks row left its\nparquet behind on every unregistration, for no reason the allowlist\never expressed.\n\nThe source's extract directory is NOT touched, even when this was its\nlast registered row. `src.remote_attach_gate` makes a leftover\n`_remote_attach` inert \u2014 nothing replays it without a registry row\nbehind it \u2014 and each connector's `rebuild_from_registry` disarms the\nfile itself. Deleting the directory from here was tried and pulled\nback out: it races a concurrent registration of another table under\nthe same source, and a wrong delete costs an operator their parquets\nwhile a wrong keep costs nothing but disk.\n\nThe table's `data_package_tables` memberships and `resource_grants`\nrows go with it \u2014 cleared inside `TableRegistryRepository.unregister`\non both backends, since a DELETE that leaves them behind means\nsomething different on DuckDB (a foreign-key violation surfacing as a\nraw 500) than on Postgres (an orphan junction row). See that repo\nmethod's docstring.\n\nHow many of each went with it is recorded in the audit row\n(`package_memberships_removed` / `grants_revoked`, both always present\neven at zero \u2014 same shape as the plugin-disable precedent in\n`app/api/marketplaces.py`). Revoking grants is an access-control\nchange, and without the counts the audit log cannot answer \"who lost\naccess to what\" for the event that caused it.",
         "operationId": "unregister_table_api_admin_registry__table_id__delete",
         "parameters": [
           {
@@ -33850,6 +33939,92 @@
         ]
       }
     },
+    "/api/admin/session-analysis/audit": {
+      "get": {
+        "description": "Stage-1 quality checks: can these numbers be trusted?\n\nDeliberately separate from `/summary`. That one answers \"what are the\nconversations about\"; this one answers whether the answer is worth\nreading \u2014 a success rate means something different when most verdicts are\nthe model's unaided opinion, and a taxonomy means something different\nwhen a large share of conversations landed in `other`.\n\nEvery check runs over stored columns. Nothing here re-runs the model, and\nnothing here needs clustering: these are the checks that apply to facet\nextraction itself, which is the only stage this instance has.",
+        "operationId": "audit_api_admin_session_analysis_audit_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Audit Api Admin Session Analysis Audit Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Audit",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/backfill/estimate": {
       "post": {
         "description": "Report what a backfill would cost per conversation. Spends nothing.\n\n``estimated_usd`` is only present when the caller supplies\n``conversations`` \u2014 there is no reliable, cheap \"how many are pending\"\ncount in this codebase (see module docstring), so the route never\nguesses one on the operator's behalf.",
@@ -33929,7 +34104,7 @@
     },
     "/api/admin/session-analysis/facets": {
       "get": {
-        "description": "One page of analysed conversations, newest first.",
+        "description": "One page of analysed conversations, newest first.\n\nReturns `total` alongside the page so the drill-through can say \"showing\n20 of 137\" \u2014 without it the page cannot tell a full last page from a\ntruncated one, and cannot page at all.",
         "operationId": "facets_api_admin_session_analysis_facets_get",
         "parameters": [
           {
@@ -33978,6 +34153,81 @@
                 }
               ],
               "title": "Succeeded"
+            }
+          },
+          {
+            "description": "One of the SENTIMENTS vocabulary.",
+            "in": "query",
+            "name": "sentiment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One of the SENTIMENTS vocabulary.",
+              "title": "Sentiment"
+            }
+          },
+          {
+            "description": "One of the FAILURE_TYPES vocabulary.",
+            "in": "query",
+            "name": "failure_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One of the FAILURE_TYPES vocabulary.",
+              "title": "Failure Type"
+            }
+          },
+          {
+            "description": "Only conversations started within N days.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 365,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations started within N days.",
+              "title": "Days"
+            }
+          },
+          {
+            "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
+            "in": "query",
+            "name": "flag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only conversations behind one Stage-1 audit check, or `any` for the union.",
+              "title": "Flag"
             }
           },
           {
@@ -34266,6 +34516,104 @@
           }
         },
         "summary": "Summary",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/tools": {
+      "get": {
+        "description": "Most-used tools across analysed conversations.",
+        "operationId": "tools_api_admin_session_analysis_tools_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Tools Api Admin Session Analysis Tools Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tools",
         "tags": [
           "admin-session-analysis"
         ]
@@ -41277,6 +41625,72 @@
         ]
       }
     },
+    "/api/admin/telemetry/next-actions": {
+      "get": {
+        "description": "Offered / accepted / edited suggested-action chips per source (spec\n2026-09-16 \u00a71.4) \u2014 a measurement of whether the chips are any good.\n\nPostgres-only: the accept signal keys on ``turn_id``, which the frozen\nDuckDB backend does not store, so the typed 501 is the honest answer there\n(and it is raised before the window is even validated, as chat-cost does).",
+        "operationId": "next_actions_api_admin_telemetry_next_actions_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d|all",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d|all",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Next Actions",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
     "/api/admin/telemetry/prune": {
       "post": {
         "description": "Delete usage_events older than the configured retention window.\n\nWindow source: ``USAGE_EVENTS_RETENTION_DAYS`` env var (back-compat), or\n``retention.usage_events_days`` in instance.yaml (Track E3 Slice 1) \u2014\nsee ``app.instance_config.get_usage_events_retention_days``. Default\nretention: unset or ``0`` \u2192 no pruning (forever). Daily rollup tables\nuntouched \u2014 they're tiny and lossy-by-design.",
@@ -43680,7 +44094,7 @@
     },
     "/api/broker/otlp/v1/{signal}": {
       "post": {
-        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialised uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
+        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
         "operationId": "otlp_proxy_api_broker_otlp_v1__signal__post",
         "parameters": [
           {
@@ -44919,6 +45333,7 @@
     },
     "/api/chat/sessions/{chat_id}/messages": {
       "get": {
+        "description": "Load one session's transcript \u2014 the route the web client's\n``loadAndRenderHistory()`` calls on every ``/chat?session=<id>`` open,\nincluding the owner's own reload.\n\nAlso admits a live co-drive participant, not just the owner (mirrors\n``reissue_ticket`` right above and ``GET /api/chat/{id}/messages`` in\n``app/api/chat_copresence.py``, which already did): a collaborator\ninvited into a co-session reaches this exact ``chat_id`` from the\n\"Shared with me\" rows on ``/chats`` (``_chats_rows`` in\n``app/web/router.py``), and that link 404ing here \u2014 even though the\nco-drive backend already supports them \u2014 is the reported symptom\n(\"your chat links still aren't working for me\").",
         "operationId": "list_messages_api_chat_sessions__chat_id__messages_get",
         "parameters": [
           {
@@ -44990,6 +45405,153 @@
           }
         },
         "summary": "List Messages",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/next-actions/accept": {
+      "post": {
+        "description": "A reader sent a suggested follow-up (spec 2026-09-16 \u00a71.2).\n\nGated like feedback: owner or live participant, 404 for a stranger, and the\nturn must be one of THIS session's. The text is verified against what the\nturn actually offered \u2014 the assistant message's own ``next_actions`` lines,\nor the memory follow-up served under it \u2014 and refused otherwise, so a\nclient cannot feed an arbitrary sentence into the mining job. Records one\n``chat.next_action.accept`` usage event; never audited (telemetry), never\nthe reader's own words (only ``edited``).",
+        "operationId": "accept_next_action_api_chat_sessions__chat_id__next_actions_accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NextActionAcceptBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Next Action",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/next-actions/memory": {
+      "get": {
+        "description": "At most one follow-up corporate memory offers under this turn (spec\n2026-09-16 \u00a72.4): keyed on the answer's ``sources`` refs, filtered by the\nbundle's visibility predicate, the agent's memory scope, the caller's\nquery reach, and deduplicated against the model's own chips. Empty when\nnothing qualifies \u2014 never an error the reader can see.\n\nNo DuckDB connection is taken: the reach gate's ``get_accessible_tables``\nneeds none on Postgres (the only backend past the repo dependency above).",
+        "operationId": "memory_next_actions_api_chat_sessions__chat_id__next_actions_memory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Next Actions",
         "tags": [
           "chat"
         ]
@@ -45191,7 +45753,7 @@
     },
     "/api/chat/sessions/{chat_id}/ticket": {
       "post": {
-        "description": "Mint a fresh WS ticket for an EXISTING session.\n\nPOST /api/chat/sessions creates a new session every time. When the user\nclicks an old conversation in the sidebar after their WS dropped, the\nfrontend needs a way to re-attach to the SAME chat_id (so history\ncontext continues, message threading is preserved) rather than start\na new one. This endpoint is that path: 404 if the session doesn't\nexist or belongs to someone else, otherwise the same ticket+url shape\nthat ``create_session`` returns.",
+        "description": "Mint a fresh WS ticket for an EXISTING session.\n\nPOST /api/chat/sessions creates a new session every time. When the user\nclicks an old conversation in the sidebar after their WS dropped, the\nfrontend needs a way to re-attach to the SAME chat_id (so history\ncontext continues, message threading is preserved) rather than start\na new one. This endpoint is that path: 404 if the session doesn't\nexist or the caller is neither its owner nor a live co-drive\nparticipant, otherwise the same ticket+url shape that ``create_session``\nreturns.\n\nA live PARTICIPANT (invited via ``POST /api/chat/{id}/invite``, never the\nowner) gets a ``ws_url`` pointing at the participant join route\n(``/sessions/{id}/join``) rather than the owner's primary stream\n(``/sessions/{id}/stream``) \u2014 ``ws_join`` is the one path that calls\n``add_sink`` and fans a joiner's frames in alongside the owner's, while\n``ws_stream`` calls ``attach`` and assumes the single primary driver.\nThis is the ONLY session-open path the web client actually calls (see\n``openSession()`` in chat.js) \u2014 before this, a collaborator who followed\nthe working-looking \"Shared with me\" link on ``/chats`` (built from the\nexact same ``chat_id``, see ``_chats_rows``) 404'd here on every open,\neven though the co-drive backend (invite/join-ticket/leave/fork) already\nsupported them end to end.",
         "operationId": "reissue_ticket_api_chat_sessions__chat_id__ticket_post",
         "parameters": [
           {
@@ -45374,6 +45936,60 @@
           }
         },
         "summary": "List Skills",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/status/ticket": {
+      "post": {
+        "description": "Mint a WS ticket for the caller's PER-USER session status stream.\n\nSeparate from the per-session ticket above because the socket it opens\nis a different thing: the chat stream carries ONE conversation's frames\nand dies when the user switches rows, while this one carries a state\nchange for ANY of the caller's conversations and stays open for the\nlife of the page. Same one-shot, TTL'd, coordination-backed ticket\nmechanism, under its own key prefix so a ticket for one can never open\nthe other.",
+        "operationId": "issue_status_ticket_api_chat_status_ticket_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Issue Status Ticket",
         "tags": [
           "chat"
         ]
@@ -45824,7 +46440,7 @@
         ]
       },
       "post": {
-        "description": "Create a new file corpus (any authenticated user).\n\nThe corpus is owned by the creator (``created_by``) and is private to\nthem \u2014 reachable via ownership without a ``resource_grants`` row (see\n``can_access_collection``). Admins may additionally grant a corpus to\ngroups to share it. When the instance opts into\n``library.auto_share_admin_uploads``, a corpus created by an admin is\ngranted to the Everyone group at creation (workspace-visible, still\nrevocable in the share dialog).\n\nReturns the created collection object (id, slug, name, \u2026) plus\n``visibility`` (``\"workspace\"`` when auto-shared, else ``\"private\"``).\n``slug`` is auto-generated from ``name`` when omitted, and an explicit\n``slug`` is normalised to a URL-safe form (``[a-z0-9-]``) so it always\nresolves via ``/library/{slug}``; a collision on the unique slug index\nreturns **409**.",
+        "description": "Create a new file corpus (any authenticated user).\n\nThe corpus is owned by the creator (``created_by``) and is private to\nthem \u2014 reachable via ownership without a ``resource_grants`` row (see\n``can_access_collection``). Admins may additionally grant a corpus to\ngroups to share it. When the instance opts into\n``library.auto_share_admin_uploads``, a corpus created by an admin is\ngranted to the Everyone group at creation (workspace-visible, still\nrevocable in the share dialog).\n\nReturns the created collection object (id, slug, name, \u2026) plus\n``visibility`` (``\"workspace\"`` when auto-shared, else ``\"private\"``).\n``slug`` is auto-generated from ``name`` when omitted, and an explicit\n``slug`` is normalized to a URL-safe form (``[a-z0-9-]``) so it always\nresolves via ``/library/{slug}``; a collision on the unique slug index\nreturns **409**.",
         "operationId": "create_collection_api_collections_post",
         "parameters": [
           {
@@ -45888,7 +46504,7 @@
     },
     "/api/collections/search": {
       "get": {
-        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviours that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".",
+        "description": "Hybrid search across the caller's accessible collections.\n\nFail-closed: only the caller's granted collections are searched; an\noptional ``corpus_id`` narrows to one (ignored if not accessible). Declared\nbefore ``/{collection_id}`` so ``search`` isn't captured as a collection id.\n\nThe response carries ``retrieval`` (``hybrid | lexical_only``) so clients\ncan tell semantic-scored results from the lexical-only degradation that\nkicks in when the embeddings extra is not installed (#898).\n\nAn empty result also carries ``searched_collections`` and a ``hint``.\nNothing in a bare ``[]`` separates \"you cannot see any collection\" from\n\"your words are not in the text\", and an agent handed that ambiguity\npicks the scarier reading: observed live, a chat agent searched six\nways, found nothing, and told the owner of the file \"I don't have\naccess to your files or collections\" \u2014 which then became the\nconversation's permanent title. The count is what makes the difference\ncheckable, and the hint names the three engine behaviors that make a\nreasonable query miss (see ``src.ingest.retrieval``).\n\nVery large corpora are bounded server-side: candidate selection runs in\nSQL under ``min(knowledge.retrieval.max_candidate_chunks,\ncollections.search_max_chunks)`` (P0 OOM fix 2026-09 \u00d7 #2151 \u2014 see\n``src.ingest.retrieval``'s \"Scale bounds\"). When that bound is hit the\nresponse carries ``truncated: true`` (plus ``truncated_cap`` and a\n``truncated_note``) and the additive ``candidates_capped: true`` \u2014\nthe same event under both names \u2014 instead of ranking every accessible\nchunk; narrow with ``corpus_id`` or a more specific query to search the\nexcluded rest. A query with no usable term to narrow BY that still hits\nthe bound is refused with a typed ``422 search_query_too_broad`` rather\nthan ranking an arbitrary slice \u2014 and so is a capped scan that ranked\nNOTHING (``reason: \"capped_no_match\"``), which used to come back as a\nplain empty list that no caller could tell from \"no such document\nexists\". A search backend outage answers a typed ``503\nsearch_unavailable`` instead of an anonymous server error.\n\n``path_prefix`` narrows the search to files under one folder within the\ncollections in scope \u2014 a crawled bucket is routinely ONE collection\nholding every client's documents, so ``corpus_id`` alone could not\nexpress \"only this engagement's folder\".",
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
@@ -46110,7 +46726,7 @@
         ]
       },
       "patch": {
-        "description": "Rename a collection or change its description/slug (owner or admin).\n\nThe gate is deliberately OWNER-OR-ADMIN rather than\n``require_collection_access``: a group grant conveys READ access, and a\ngrantee renaming somebody else's collection out from under them is not a\nread. Same predicate as ``delete_collection`` below, so the two\nowner-level actions on a collection agree about who may take them.\n\nPresence-based, per field: a field the request omits is untouched, and\n``description: null`` clears it. Editing NOTHING is a 400 rather than a\nsilent 200 \u2014 a client that meant to change something and named no known\nfield has a bug, and answering \"fine\" hides it.\n\n``slug`` is normalised the same way ``create_collection`` normalises it,\nso a patched slug always resolves via ``/library/{slug}``; a collision on\nthe unique index returns **409**. Renaming does NOT move the slug on its\nown: the slug is this collection's URL, and silently re-deriving it from\nthe new name would break every link and bookmark already pointing here.\nCallers that want the URL to follow the name pass both.\n\nA **source-managed** collection (fed by a connection's confirmed scope)\nis refused with the same typed **409** the upload path uses: its name is\nderived from the source scope, so a rename here would be silently\nreverted by the next sync \u2014 the \"a scheduled sync must not revert a\ndownstream edit\" rule the semantic layer states as ``409 source_owned``.",
+        "description": "Rename a collection or change its description/slug (owner or admin).\n\nThe gate is deliberately OWNER-OR-ADMIN rather than\n``require_collection_access``: a group grant conveys READ access, and a\ngrantee renaming somebody else's collection out from under them is not a\nread. Same predicate as ``delete_collection`` below, so the two\nowner-level actions on a collection agree about who may take them.\n\nPresence-based, per field: a field the request omits is untouched, and\n``description: null`` clears it. Editing NOTHING is a 400 rather than a\nsilent 200 \u2014 a client that meant to change something and named no known\nfield has a bug, and answering \"fine\" hides it.\n\n``slug`` is normalized the same way ``create_collection`` normalizes it,\nso a patched slug always resolves via ``/library/{slug}``; a collision on\nthe unique index returns **409**. Renaming does NOT move the slug on its\nown: the slug is this collection's URL, and silently re-deriving it from\nthe new name would break every link and bookmark already pointing here.\nCallers that want the URL to follow the name pass both.\n\nA **source-managed** collection (fed by a connection's confirmed scope)\nis refused with the same typed **409** the upload path uses: its name is\nderived from the source scope, so a rename here would be silently\nreverted by the next sync \u2014 the \"a scheduled sync must not revert a\ndownstream edit\" rule the semantic layer states as ``409 source_owned``.",
         "operationId": "update_collection_api_collections__collection_id__patch",
         "parameters": [
           {
@@ -47024,6 +47640,7 @@
         ]
       },
       "post": {
+        "description": "Create a data app \u2014 one Agnes HOSTS, or one it only links to.\n\n``repo_mode='internal'`` (default) serves the app's git repo itself;\n``'external'`` clones the repo at ``repo_url``. Both end in a container\nAgnes runs.\n\n``repo_mode='linked'`` (#2345) is the third shape: the app already runs\nsomewhere else and Agnes catalogues and governs it \u2014 an ``external_url``,\nRBAC grants, a description, and nothing else. The row is ``managed=false``\nwith no ``source_ref``, which is what separates it from a linked row the\nMCP-source ingest reconciler created: an operator's link has no upstream to\ndisappear, so ``soft_delete_missing_linked`` must never retire it. There is\nno repo, container, service token, git credential or idle reaping \u2014 the\nhosted-only routes answer 400 ``linked_app_not_hosted`` (``_reject_linked``)\nand the hosted-only create fields are refused here by name.",
         "operationId": "create_data_app_api_data_apps_post",
         "parameters": [
           {
@@ -49698,13 +50315,13 @@
         "operationId": "health_check_detailed_api_health_detailed_get",
         "parameters": [
           {
-            "description": "Comma-separated list of optional checks to include. Recognised values: `schema` (DB schema version against the expected migration). The default response omits these because they're rarely actionable on a healthy instance and add noise to `agnes diagnose` output (issue #204). Pass `?include=schema` to get the legacy behavior.",
+            "description": "Comma-separated list of optional checks to include. Recognized values: `schema` (DB schema version against the expected migration). The default response omits these because they're rarely actionable on a healthy instance and add noise to `agnes diagnose` output (issue #204). Pass `?include=schema` to get the legacy behavior.",
             "in": "query",
             "name": "include",
             "required": false,
             "schema": {
               "default": "",
-              "description": "Comma-separated list of optional checks to include. Recognised values: `schema` (DB schema version against the expected migration). The default response omits these because they're rarely actionable on a healthy instance and add noise to `agnes diagnose` output (issue #204). Pass `?include=schema` to get the legacy behavior.",
+              "description": "Comma-separated list of optional checks to include. Recognized values: `schema` (DB schema version against the expected migration). The default response omits these because they're rarely actionable on a healthy instance and add noise to `agnes diagnose` output (issue #204). Pass `?include=schema` to get the legacy behavior.",
               "title": "Include",
               "type": "string"
             }
@@ -50668,7 +51285,7 @@
     },
     "/api/kai/workspace": {
       "get": {
-        "description": "Serve this caller's workspace tree as one gzipped tarball.\n\nClosed contract: exactly ``200`` with the archive, or ``204`` for \"this\ncaller has no workspace\". Any other status fails the engine's turn, so\nthere is no partial answer \u2014 an unreadable template falls back to the\nbundled tree rather than erroring.\n\nAuthenticated by the session credential, not a broker ticket: the engine's\n*server* fetches this once per SDK process spawn, and the sandbox never\nsees it.\n\nThe payload is per-session, because the ``CLAUDE.md`` inside it is the\nRBAC-filtered Workspace Prompt and the ``.claude/skills`` overlay is the\ncaller's RBAC-filtered marketplace set. It stays byte-stable for a given\nsession and configuration \u2014 the session, not merely the caller, because the\nrendered document carries a date and is therefore pinned to\n``started_at``. That stability is what the engine's re-fetch on every SDK\nrespawn relies on; a stack change (a plugin subscribed or dropped) is a\nconfiguration change and is meant to move the bytes.",
+        "description": "Serve this caller's workspace tree as one gzipped tarball.\n\nClosed contract: exactly ``200`` with the archive, or ``204`` for \"this\ncaller has no workspace\". Any other status fails the engine's turn, so\nthere is no partial answer \u2014 an unreadable template falls back to the\nbundled tree rather than erroring.\n\nAuthenticated by the session credential, not a broker ticket: the engine's\n*server* fetches this once per SDK process spawn, and the sandbox never\nsees it.\n\nThe payload is per-session, because the ``CLAUDE.md`` inside it is the\nRBAC-filtered Workspace Prompt and the ``.claude/skills`` overlay is the\ncaller's RBAC-filtered marketplace set. It stays byte-stable for a given\nsession and configuration \u2014 the session, not merely the caller, because the\nrendered document carries a date and is therefore pinned to\n``started_at``. That stability is what the engine's re-fetch on every SDK\nrespawn relies on; a stack change (a plugin subscribed or dropped) is a\nconfiguration change and is meant to move the bytes. So is an upload: the\ncaller's ``uploads/`` rides this payload, and a file they attached is\ncontent they expect the next sandbox to hold, not churn. Stability is\nper-STATE, not per-session-forever \u2014 two packs of the same workspace are\nbyte-identical however far apart, which is all the re-fetch needs.",
         "operationId": "kai_workspace_api_kai_workspace_get",
         "responses": {
           "200": {
@@ -52250,7 +52867,7 @@
     },
     "/api/marketplaces/sync-all": {
       "post": {
-        "description": "Sync every registered marketplace.\n\nWired up so the scheduler service can drive the nightly refresh over\nHTTP. The previous implementation called ``src.marketplace.sync_marketplaces``\nin-process from the scheduler container, which conflicted with the app's\nlong-lived ``system.duckdb`` handle (DuckDB allows only one writer per\nfile across processes). Routing through the app inherits the existing\nconnection without contention.\n\nDeclared ``def`` (not ``async def``) so FastAPI runs it in a thread\npool \u2014 :func:`sync_marketplaces` does blocking I/O (subprocess git\nclones with ``GIT_TIMEOUT_SEC=300`` per repo, DuckDB writes, a\nprocess-wide threading.Lock) and would freeze the event loop for the\nduration of a bulk sync if it ran on the asyncio thread. Health\nchecks, login redirects, and every other concurrent request keep\nserving while the bulk sync churns through the registry.\n\nOne audit row per call summarises the outcome \u2014 per-marketplace details\nlive in ``marketplace_registry`` and the per-call result payload below.",
+        "description": "Sync every registered marketplace.\n\nWired up so the scheduler service can drive the nightly refresh over\nHTTP. The previous implementation called ``src.marketplace.sync_marketplaces``\nin-process from the scheduler container, which conflicted with the app's\nlong-lived ``system.duckdb`` handle (DuckDB allows only one writer per\nfile across processes). Routing through the app inherits the existing\nconnection without contention.\n\nDeclared ``def`` (not ``async def``) so FastAPI runs it in a thread\npool \u2014 :func:`sync_marketplaces` does blocking I/O (subprocess git\nclones with ``GIT_TIMEOUT_SEC=300`` per repo, DuckDB writes, a\nprocess-wide threading.Lock) and would freeze the event loop for the\nduration of a bulk sync if it ran on the asyncio thread. Health\nchecks, login redirects, and every other concurrent request keep\nserving while the bulk sync churns through the registry.\n\nOne audit row per call summarizes the outcome \u2014 per-marketplace details\nlive in ``marketplace_registry`` and the per-call result payload below.",
         "operationId": "trigger_sync_all_api_marketplaces_sync_all_post",
         "parameters": [
           {
@@ -56128,7 +56745,7 @@
     },
     "/api/memory/bundle": {
       "get": {
-        "description": "Token-budgeted bundle of knowledge items for AI agent injection.\n\nMandatory items are always included regardless of the token budget.\nApproved items are first narrowed to whichever ones\n``corporate_memory.distribution_mode`` grants this caller\n(``select_distributable_items``, #1573 \u2014 the same predicate the\nper-domain markdown and manifest md5 use), then confidence\u00d7recency-ranked\nand included until the budget is exhausted. Audience-filtered by the\ncaller's group memberships (admins see everything RBAC-wise; distribution\nmode narrows on top of that for everyone, admins included).\n\nv49: when ``?domain=<slug>`` is supplied the response shape switches\nto ``text/markdown`` containing a deterministic per-domain bundle \u2014\nthat's what ``agnes pull`` writes to ``~/.claude/memory/<slug>/bundle.md``.\nRBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the domain\n(admins bypass per ``can_access``). The markdown body sorts items\nalphabetically by title and includes both required and approved\nitems (required first, with a marker) so the bundle md5 in the\nmanifest matches what the CLI re-renders.",
+        "description": "Token-budgeted bundle of knowledge items for AI agent injection.\n\nMandatory items are always included regardless of the token budget.\nApproved items are first narrowed to whichever ones\n``corporate_memory.distribution_mode`` grants this caller\n(``select_distributable_items``, #1573 \u2014 the same predicate the\nper-domain markdown and manifest md5 use), then confidence\u00d7recency-ranked\nand included until the budget is exhausted. Audience-filtered by the\ncaller's group memberships (admins see everything RBAC-wise; distribution\nmode narrows on top of that for everyone, admins included).\n\nThe selection itself lives in :func:`build_agent_bundle` \u2014 a chat sandbox\nmaterializes the same bundle server-side without coming through this route\n(#2293).\n\nv49: when ``?domain=<slug>`` is supplied the response shape switches\nto ``text/markdown`` containing a deterministic per-domain bundle \u2014\nthat's what ``agnes pull`` writes to ``~/.claude/memory/<slug>/bundle.md``.\nRBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the domain\n(admins bypass per ``can_access``). The markdown body sorts items\nalphabetically by title and includes both required and approved\nitems (required first, with a marker) so the bundle md5 in the\nmanifest matches what the CLI re-renders.",
         "operationId": "get_bundle_api_memory_bundle_get",
         "parameters": [
           {

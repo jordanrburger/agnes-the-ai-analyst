@@ -84,6 +84,11 @@ _SCAN_ROOTS = (
     # `catalog_view.table_columns` is where the column list's
     # `effective_schema` filter lives now (#2258).
     REPO_ROOT / "app" / "web" / "catalog_view.py",
+    # `app/services/` holds the query-reach rule the chat landing and the
+    # memory follow-up chip share (`chat_reach.queryable_tables`, spec
+    # 2026-09-16 §2.3) — extracted out of `router.py`, so it is scanned for
+    # the same reason `catalog_view.py` above is.
+    REPO_ROOT / "app" / "services",
     REPO_ROOT / "services",
     REPO_ROOT / "app" / "worker",
     REPO_ROOT / "app" / "chat",
@@ -577,8 +582,13 @@ EXEMPT: frozenset[str] = frozenset(
         # landing has two gates that both owe this question (the authored
         # questions and the metric fallback), so it moved into one helper they
         # share — the exemption follows the call, and the reasoning is
-        # unchanged because what the call is FOR did not change.
-        "app/web/router.py::_chat_queryable_tables",
+        # unchanged because what the call is FOR did not change. It moved
+        # once more (spec 2026-09-16 §2.3) out of `router.py` into
+        # `app/services/chat_reach.py`, where the memory follow-up chip under
+        # a chat answer applies the same reach gate; `router.py::
+        # _chat_queryable_tables` is now a thin delegate with no call of its
+        # own.
+        "app/services/chat_reach.py::queryable_tables",
         # ── estimate-only: a BQ dry-run byte/row/cost NUMBER, never row
         # content or a column list. select/where/order_by are validated
         # against `build_schema`'s (COVERED) effective schema via

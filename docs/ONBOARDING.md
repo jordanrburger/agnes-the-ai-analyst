@@ -164,7 +164,7 @@ prod_instance = {
 }
 ```
 
-Then create a DNS A-record pointing `agnes.<customer>.com` → `prod_ip`. Caddy will auto-issue a Let's Encrypt cert (`CADDY_TLS=tls <ops-email>`; the A-record must exist and ports 80 + 443 must be open *before* first start, or issuance loops). Corporate-CA certs and the self-signed lab mode are the other two regimes — see [DEPLOYMENT.md § TLS](DEPLOYMENT.md#tls-optional) for the full matrix, including why a publicly-trusted cert makes the analyst install prompt drop its TLS-trust step automatically.
+Then create a DNS A-record pointing `agnes.<customer>.com` → `prod_ip`. Caddy will auto-issue a Let's Encrypt cert (`CADDY_TLS=tls <ops-email>`; the A-record must exist and ports 80 + 443 must be open *before* first start, or issuance loops). If the zone belongs to someone else (the customer's own domain), read [DEPLOYMENT.md § Custom domain: when someone else holds the DNS zone](DEPLOYMENT.md#custom-domain-when-someone-else-holds-the-dns-zone) before asking for the record. Corporate-CA certs and the self-signed lab mode are the other two regimes — see [DEPLOYMENT.md § TLS](DEPLOYMENT.md#tls-optional) for the full matrix, including why a publicly-trusted cert makes the analyst install prompt drop its TLS-trust step automatically.
 
 ## 8. Smoke test
 

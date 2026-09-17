@@ -873,6 +873,32 @@ function rememberNudgeDismissed() {
   }
 }
 
+// There are TWO channels to offer now, and the nudge fires when EITHER is
+// offerable. It used to be gated on Telegram alone, which meant an instance
+// with no bot configured — the common case — never made the offer at all,
+// even though the browser's own notifications need no operator setup.
+
+// Telegram: configured by the operator, and this user not already reachable
+// there. `notifyLinked === true` is the only state that means "linked";
+// null is "unknown" and still worth offering.
+function telegramOfferable() {
+  return !!telegramBot() && notifyLinked !== true;
+}
+
+// This browser: the module that owns the channel (js/chat_session_status.js,
+// on every rail page), a Notification API, a permission the user has not
+// already refused, and the preference still off. A hard "denied" is NOT
+// offerable — the browser will never show the prompt again, so the button
+// would be a dead end, which is exactly what the Telegram gate exists to
+// prevent.
+function browserNotifyOfferable() {
+  const mod = window.agnesSessionStatus;
+  if (!mod || typeof mod.enableBrowserNotifications !== "function") return false;
+  if (!("Notification" in window)) return false;
+  if (window.Notification.permission === "denied") return false;
+  return !mod.isBrowserNotifyEnabled();
+}
+
 // Fire the offer, but only while the user is actually looking. A card rendered
 // into a hidden tab would be scrolled past unread when they return — and the
 // whole point is the moment of recognition ("right, I did walk away"). So when
@@ -907,29 +933,43 @@ async function showNotifyNudge() {
   // Re-read the link state at offer time rather than trusting the page-load
   // snapshot: the user may have linked in another tab since boot.
   await loadNotifyState();
-  if (notifyLinked === true) return;
+  // Which channels are still worth offering, decided HERE and not when the
+  // timer was armed 45 s ago — either one may have been settled since.
+  const telegram = telegramOfferable();
+  const browser = browserNotifyOfferable();
+  if (!telegram && !browser) return;
   if (!hooks.renderAssistant || !hooks.appendNode) return;
   nudgeOffered = true;
 
   const bot = telegramBot();
+  // Channel-neutral: the card below names the channels, and with Telegram
+  // unconfigured (or already linked) naming it in the intro would advertise
+  // a button that isn't there.
   hooks.renderAssistant(
     stillRunning
-      ? "This one's taking a while. I can ping you on **Telegram** the moment it's done — then you're free to close the tab."
-      : "That finished while you were away. I can ping you on **Telegram** next time, so you don't have to keep the tab open.",
+      ? "This one's taking a while. I can notify you the moment it's done — then you're free to switch tabs."
+      : "That finished while you were away. I can notify you next time, so you don't have to keep the tab open.",
   );
 
   const card = document.createElement("div");
   card.className = "msg msg-assistant cloud-chat-notifycard-wrap";
+  // One primary action at most: with both channels on offer the browser one
+  // leads (a single click, nothing to link) and Telegram steps back to
+  // secondary; alone, Telegram is the primary it always was.
+  const telegramBtnClass = browser ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
   card.innerHTML = `
     <div class="msg-avatar" aria-hidden="true">A</div>
     <div class="msg-bubble">
       <div class="cloud-chat-notifycard">
         <div class="cloud-chat-notifycard-label">Get notified</div>
         <div class="cloud-chat-notifycard-foot">
-          <button type="button" class="btn btn-primary btn-sm" data-notify-link>Ping me on Telegram</button>
+          ${browser ? '<button type="button" class="btn btn-primary btn-sm" data-notify-browser>Notify me in this browser</button>' : ""}
+          ${telegram ? `<button type="button" class="${telegramBtnClass}" data-notify-link>Ping me on Telegram</button>` : ""}
           <button type="button" class="btn btn-secondary btn-sm" data-notify-dismiss>Not now</button>
         </div>
-        <div class="cloud-chat-notifycard-steps" hidden>
+        ${
+          telegram
+            ? `<div class="cloud-chat-notifycard-steps" hidden>
           <ol>
             <li>Message <code>/start</code> to <strong>@${escapeHtml(bot)}</strong> on Telegram</li>
             <li>Enter the 6-digit code it replies with</li>
@@ -940,7 +980,9 @@ async function showNotifyNudge() {
             <button type="button" class="btn btn-primary btn-sm" data-notify-verify>Verify</button>
           </div>
           <div class="cloud-chat-notifycard-err" role="alert" hidden></div>
-        </div>
+        </div>`
+            : ""
+        }
         <div class="cloud-chat-notifycard-hint">Change this any time in <a href="/me/profile#notifications">your profile</a>.</div>
       </div>
     </div>`;
@@ -960,11 +1002,40 @@ async function showNotifyNudge() {
     card.querySelector(".cloud-chat-notifycard-label").after(done);
   };
 
-  card.querySelector("[data-notify-link]").addEventListener("click", () => {
-    steps.hidden = false;
-    card.querySelector("[data-notify-code]").focus();
-    if (hooks.scrollToBottom) hooks.scrollToBottom();
-  });
+  // The browser channel settles in one click — permission granted, preference
+  // stored, nothing to link and nothing to type. Anything else (the user
+  // dismissed the prompt, or the browser refused it) leaves the card standing
+  // so Telegram, or a second attempt from the profile, is still reachable.
+  const browserBtn = card.querySelector("[data-notify-browser]");
+  if (browserBtn) {
+    browserBtn.addEventListener("click", async () => {
+      browserBtn.disabled = true;
+      let permission = "default";
+      try {
+        permission = await window.agnesSessionStatus.enableBrowserNotifications();
+      } catch (_) {
+        permission = "default";
+      }
+      if (permission !== "granted") {
+        browserBtn.disabled = false;
+        return;
+      }
+      hooks.renderAssistant("Done — I'll notify you here.");
+      if (hooks.scrollToBottom) hooks.scrollToBottom();
+      // The question is answered; leaving the buttons up would invite it again.
+      foot.remove();
+      if (steps) steps.remove();
+    });
+  }
+
+  const linkBtn = card.querySelector("[data-notify-link]");
+  if (linkBtn) {
+    linkBtn.addEventListener("click", () => {
+      steps.hidden = false;
+      card.querySelector("[data-notify-code]").focus();
+      if (hooks.scrollToBottom) hooks.scrollToBottom();
+    });
+  }
 
   card.querySelector("[data-notify-dismiss]").addEventListener("click", () => {
     rememberNudgeDismissed();
@@ -973,7 +1044,10 @@ async function showNotifyNudge() {
     settle("No problem — you can switch this on later in your profile.");
   });
 
+  // Everything below belongs to the Telegram block, which is absent when that
+  // channel isn't on offer.
   const verifyBtn = card.querySelector("[data-notify-verify]");
+  if (!verifyBtn) return;
   // Enter submits — the field is a one-time-code input, and it sits in a chat
   // thread whose own composer submits on Enter, so doing nothing here reads as
   // broken. Not a <form> (this card lives inside the message list).
@@ -1319,8 +1393,10 @@ export function noteTurnStarted() {
   if (!chatMode) return; // no thread to render an offer into
   turnLive = true;
   if (nudgeOffered || nudgeDismissed()) return;
-  if (!telegramBot()) return; // channel not configured on this instance
-  if (notifyLinked === true) return; // already reachable — nothing to ask for
+  // Bail only when NOTHING is offerable; either channel on its own is an
+  // offer worth making. Re-checked at offer time too (showNotifyNudge) —
+  // this is just the cheap way not to arm a timer for nobody.
+  if (!telegramOfferable() && !browserNotifyOfferable()) return;
   turnTimer = setTimeout(scheduleNudge, LONG_RUN_MS);
 }
 

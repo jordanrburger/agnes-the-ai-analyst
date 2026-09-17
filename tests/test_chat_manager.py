@@ -2276,8 +2276,10 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
         # env carries the session identity AND the approval knobs for
         # providers whose resumed handle needs them (the kai-agent engine
         # re-mints its session JWT from the identity and keeps the approvals
-        # kill-switch sticky across pause/resume); the sandbox providers
-        # ignore env on resume.
+        # kill-switch sticky across pause/resume), plus whether the session is
+        # co-driven — that provider delivers the caller's chat uploads and a
+        # co-session has none, and `resume` has no session dir to read it off.
+        # The sandbox providers ignore env on resume.
         manager._provider.resume.assert_awaited_once_with(
             sandbox_id="sbx-restart",
             runner_pid=555,
@@ -2287,6 +2289,7 @@ def test_resume_from_row_reconnects_after_restart(manager: ChatManager, monkeypa
                 "AGNES_APPROVAL_TIMEOUT_SECONDS": str(manager._config.approval_timeout_seconds),
                 "AGNES_QUESTION_TIMEOUT_SECONDS": str(manager._config.question_timeout_seconds),
                 "AGNES_APPROVALS": "on",
+                "AGNES_CO_SESSION": "",
             },
         )
         manager._provider.spawn.assert_not_awaited()
@@ -2473,13 +2476,15 @@ def test_spawn_stages_wheel_and_context_for_a_bind_mounting_provider(manager: Ch
 
 
 def test_agnes_server_url_resolution_chain(monkeypatch):
-    """SERVER_URL → AGNES_INTERNAL_URL → loopback; the same chain feeds both
-    the sandbox env (AGNES_SERVER) and the workspace seed (WorkdirManager)."""
+    """Public-first for a remote sandbox: SERVER_URL → AGNES_INTERNAL_URL →
+    loopback. The same chain feeds the sandbox env (AGNES_SERVER) and the
+    workspace seed (WorkdirManager), so the two can never drift."""
     from app.chat.manager import agnes_server_url
 
     monkeypatch.setenv("SERVER_URL", "https://agnes.example.com/")
     monkeypatch.setenv("AGNES_INTERNAL_URL", "http://10.0.0.5:8000")
     assert agnes_server_url() == "https://agnes.example.com"
+    assert agnes_server_url("kai-agent") == "https://agnes.example.com"
 
     monkeypatch.delenv("SERVER_URL", raising=False)
     assert agnes_server_url() == "http://10.0.0.5:8000"
@@ -2492,6 +2497,83 @@ def test_agnes_server_url_resolution_chain(monkeypatch):
     monkeypatch.setenv("SERVER_URL", "")
     monkeypatch.setenv("AGNES_INTERNAL_URL", "http://10.0.0.5:8000")
     assert agnes_server_url() == "http://10.0.0.5:8000"
+
+
+def test_docker_rails_prefer_the_container_reachable_url(monkeypatch):
+    """#2418: for provider=docker the order INVERTS — AGNES_INTERNAL_URL wins.
+
+    A domain instance derives SERVER_URL=https://<domain>, which a sandbox on
+    the internal no-route-out bridge can neither resolve nor reach; the
+    operator must not have to give up the public origin (OAuth redirects,
+    magic links, the MCP issuer all resolve from it) to make chat work.
+    """
+    from app.chat.manager import agnes_server_url
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000/")
+    assert agnes_server_url("docker") == "http://app:8000"
+    # ...while the remote-sandbox answer for the very same environment is
+    # still the public one. One environment, two correct answers.
+    assert agnes_server_url("kai-agent") == "https://agnes.example.com"
+
+    # Fall back to the public origin when no internal address is configured —
+    # an `open`-mode sandbox is on a routable bridge and that URL works.
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    assert agnes_server_url("docker") == "https://agnes.example.com"
+
+    # Empty is unset on this side of the fork too.
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "   ")
+    assert agnes_server_url("docker") == "https://agnes.example.com"
+
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    assert agnes_server_url("docker") == "http://127.0.0.1:8000"
+
+
+def test_rails_source_env_var_names_the_winner(monkeypatch):
+    """Diagnostics must name the variable that WON — naming the loser is how
+    an operator "fixes" a value nothing reads (Devin Review on #1148)."""
+    from app.chat.config import rails_source_env_var
+
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000")
+    assert rails_source_env_var("docker") == "AGNES_INTERNAL_URL"
+    assert rails_source_env_var("kai-agent") == "SERVER_URL"
+
+    monkeypatch.delenv("AGNES_INTERNAL_URL", raising=False)
+    assert rails_source_env_var("docker") == "SERVER_URL"
+
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    # Neither set: no source to name, which is what the boot gate keys its
+    # "set one of these" refusal on.
+    assert rails_source_env_var("docker") == ""
+    assert rails_source_env_var() == ""
+
+
+def test_spawn_agnes_server_prefers_internal_url_over_a_public_one(manager: ChatManager, tmp_path, monkeypatch):
+    """End to end on the env the sandbox actually receives: the docker
+    provider's AGNES_SERVER is the container-reachable address even when a
+    public SERVER_URL is set (the shape every domain instance has)."""
+    monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
+    monkeypatch.setenv("AGNES_INTERNAL_URL", "http://app:8000")
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    assert captured["env"]["AGNES_SERVER"] == "http://app:8000"
 
 
 # ---------------------------------------------------------------------------

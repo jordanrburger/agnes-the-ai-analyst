@@ -202,11 +202,11 @@ html[data-ui-layout="rail"] .admin-split {
     /* Where the column pins, and — since the two must agree or it overhangs
        the fold — the height it takes from that offset down, leaving the same
        16px of air at the bottom. One variable so they cannot drift.
-       Under `topnav` the page has a sticky 57px `.app-header` at top:0
-       (style-custom.css); pinning at a bare 16px slid this column's own
-       heading underneath it on scroll, so that layout adds the header's
-       height to the offset. Rail has no top chrome and keeps the 16px. */
-    --admin-nav-top: 16px;
+       `--app-header-height` is the height of whatever top chrome the page
+       has — 0 under the column rail, the bar's height under the topbar
+       presentation (rail.css publishes both) — so the column pins just
+       below it in either case instead of sliding underneath on scroll. */
+    --admin-nav-top: calc(var(--app-header-height, 0px) + 16px);
     position: sticky;
     top: var(--admin-nav-top);
     /* Full-height column, so the hairline reads as the edge of a rail rather
@@ -231,9 +231,6 @@ html[data-ui-layout="rail"] .admin-split {
     }
 }
 
-html[data-ui-layout="topnav"] .admin-nav {
-    --admin-nav-top: calc(var(--app-header-height, 57px) + 16px);
-}
 
 /* ── Type scale, RAIL CHROME ONLY ─────────────────────────────────────────
    One step down — 13px rows against the base 14px — matching the rail beside

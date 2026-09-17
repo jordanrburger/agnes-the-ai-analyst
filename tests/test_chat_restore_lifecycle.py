@@ -771,7 +771,7 @@ class TestDeepLinkRestoreIsNotSilent:
     def test_history_load_reports_its_outcome(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };" in body
@@ -787,7 +787,7 @@ class TestDeepLinkRestoreIsNotSilent:
         """
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "const authHandled = handleExpiredSession(err);" in body
@@ -879,7 +879,7 @@ class TestConcurrentOpensCannotClobberEachOther:
     def test_history_render_bails_when_it_has_been_superseded(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
             "/** Put the newest message in view.",
         )
         assert "const gen = _openGeneration;" in body
@@ -894,7 +894,7 @@ class TestRestoredSessionOpensAtTheLatestMessage:
     def test_full_render_scrolls_to_the_newest_message(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "if (history.length > 0) scrollToLatestMessage();" in body
@@ -964,7 +964,7 @@ class TestReattachShowsThatSomethingIsRunning:
         set, after which no later placeholder could ever render."""
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert body.index("clearThinkingPlaceholder();") < body.index("let history = [];")

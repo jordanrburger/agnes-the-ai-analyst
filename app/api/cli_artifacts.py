@@ -22,7 +22,12 @@ from fastapi.responses import FileResponse, PlainTextResponse
 # like "good.example.com\n$(rm -rf /)" slip past the allowlist. `\Z` closes
 # that bypass — shlex.quote downstream is still defense-in-depth.
 _SAFE_URL_RE = re.compile(r"^https?://[A-Za-z0-9._\-\[\]:]+(:\d+)?(/[A-Za-z0-9._\-/]*)?\Z")
-_SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._\-]+\Z")
+# `+` is allowed because a CI-built wheel carries the build id as a PEP 440
+# local segment (`0.101.0+2026.09.124`, see scripts/ci/stamp_build_version.py).
+# Without it every real version failed this allowlist and the install script
+# silently announced "dev" instead. The value is only ever echoed, and
+# shlex.quote below is the actual injection defence.
+_SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9._+\-]+\Z")
 
 router = APIRouter(tags=["cli"])
 

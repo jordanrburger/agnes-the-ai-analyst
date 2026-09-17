@@ -230,6 +230,7 @@ class TestSyncOrchestrator:
                 }
             ],
         )
+        _seed_registry_remote_row("page_views")
         orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
         result = orch.rebuild()
         assert "bigquery" in result
@@ -550,6 +551,10 @@ class TestBQMetadataAuth:
         conn.execute("INSERT INTO _meta VALUES ('stub', '', 1, 0, current_timestamp, 'local')")
         conn.close()
 
+        # The `bq` attach is registry-gated (#2587) — this source has a live
+        # remote table, which is the state these tests are describing.
+        _seed_registry_remote_row("page_views")
+
         # Stub get_metadata_token
         called = {"count": 0}
 
@@ -601,6 +606,10 @@ class TestBQMetadataAuth:
         conn.execute("INSERT INTO stub VALUES (1)")
         conn.execute("INSERT INTO _meta VALUES ('stub', '', 1, 0, current_timestamp, 'local')")
         conn.close()
+
+        # The `bq` attach is registry-gated (#2587) — this source has a live
+        # remote table, which is the state these tests are describing.
+        _seed_registry_remote_row("page_views")
 
         calls: list[BQMetadataAuthError] = []
 
@@ -801,6 +810,30 @@ def _write_minimal_parquet(path: Path, n_rows: int = 3) -> None:
         conn.close()
 
 
+def _seed_registry_remote_row(table_id: str, source_type: str = "bigquery") -> None:
+    """Insert a `query_mode='remote'` row into table_registry.
+
+    #2587 — the orchestrator replays an extract's `_remote_attach`, and creates
+    master views for its remote `_meta` rows, only for a source the registry
+    still vouches for. A hand-built extract with no registry row behind it is
+    an orphan by definition, so these tests have to say out loud what they
+    always meant: this remote table IS registered. Same seeding path as
+    :func:`_seed_registry_materialized_row`.
+    """
+    from src.db import get_system_db
+    from src.repositories.table_registry import TableRegistryRepository
+
+    conn = get_system_db()
+    TableRegistryRepository(conn).register(
+        id=table_id,
+        name=table_id,
+        source_type=source_type,
+        bucket="bkt",
+        source_table=table_id,
+        query_mode="remote",
+    )
+
+
 def _seed_registry_materialized_row(table_id: str, source_type: str = "bigquery") -> None:
     """Insert a `query_mode='materialized'` row into table_registry so
     the filesystem-fallback scan recognises the parquet as live (not
@@ -854,6 +887,8 @@ class TestFilesystemFallbackMasterViews:
         # Seed the matching materialized registry row — orphan parquets
         # without a registry row are deliberately skipped.
         _seed_registry_materialized_row("order_economics")
+        # …and the remote row behind the `_meta` entry above (#2587).
+        _seed_registry_remote_row("remote_one")
 
         orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
         result = orch.rebuild()
@@ -980,6 +1015,10 @@ class TestFilesystemFallbackMasterViews:
             # Registry row insert may itself reject the bad id; that's
             # fine — the orchestrator scan never sees it then either.
             pass
+        # …and the remote row behind the `_meta` entry above (#2587), so the
+        # assertion below is about the identifier validator and not about the
+        # registry gate refusing the whole source.
+        _seed_registry_remote_row("remote_one")
 
         orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
         result = orch.rebuild()

@@ -14,6 +14,7 @@ vocabulary) — no real HTTP/SSE parsing is exercised here, that's
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -696,3 +697,35 @@ class TestNextActionsTrailer:
         result = self._run_once(EVENTS_TRAILER_SPLIT, "--json")
         assert result.exit_code == 0
         assert "next_actions" in result.output
+
+
+# ---------------------------------------------------------------------------
+# `agnes chat upload` reaches everything the product says it accepts (#2592)
+# ---------------------------------------------------------------------------
+
+
+class TestUploadContentTypeParity:
+    """Every accepted extension must survive the CLI's own type guess.
+
+    ``_guess_content_type`` maps a handful of suffixes and falls back to
+    ``application/octet-stream`` — so ``.rtf`` and ``.pptx``, which the
+    endpoint has accepted since #2492/#2505, were being refused from the CLI
+    and the MCP tool for the same reason the browser was: a content type
+    nobody could identify was taken as evidence against the file. The server
+    now reads the extension when the type says nothing, which is what makes
+    this a parity guard rather than a second allowlist to maintain.
+    """
+
+    def test_every_accepted_extension_uploads_from_the_cli(self) -> None:
+        from src.chat_upload_types import accepted_extensions, is_accepted
+
+        for kind in ("data", "image", "document"):
+            for ext in accepted_extensions(kind):
+                if "/" in ext:  # an unlabelled type, not an extension
+                    continue
+                name = f"sample.{ext}"
+                guessed = chat_mod._guess_content_type(Path(name))
+                assert is_accepted(kind, guessed, name), (
+                    f"`agnes chat upload {name} --kind {kind}` would be refused: "
+                    f"the CLI guesses {guessed!r}"
+                )

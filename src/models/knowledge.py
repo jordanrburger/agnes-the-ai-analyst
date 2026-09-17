@@ -22,8 +22,10 @@ from sqlalchemy import (
     PrimaryKeyConstraint,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
+from sqlalchemy import text as sa_text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -319,4 +321,43 @@ class MemoryMiningConsent(Base):
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),
         nullable=False,
+    )
+
+
+class KnowledgeItemFollowUp(Base):
+    """A follow-up prompt a knowledge item offers under a chat answer that
+    cites one of its ``applies_to`` refs (spec 2026-09-16 §2.1).
+
+    PG-ONLY under the A3 ratchet — a separate table rather than a JSON
+    column on the frozen ``knowledge_items`` pair. Every ``server_default``
+    mirrors ``migrations/versions/0123_knowledge_item_follow_ups.py`` exactly
+    (the round-trip test diffs them).
+    """
+
+    __tablename__ = "knowledge_item_follow_ups"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("knowledge_items.id", ondelete="CASCADE"), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The attribute is named after the column, so from here on `text` is this
+    # column, not sqlalchemy.text — the defaults below use the `sa_text` alias.
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Typed refs (``table:<id>`` …) — the ``sources`` block vocabulary.
+    applies_to: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=sa_text("'[]'::jsonb"))
+    #: ``authored`` | ``mined``.
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default=sa_text("'authored'"))
+    #: Mined rows: ``{"users": n, "count": n, "window_days": n, "min_distinct_users": n, "last_seen": iso}``.
+    evidence: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=sa_text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        UniqueConstraint("item_id", "position", name="uq_knowledge_item_follow_ups_item_position"),
+        Index("idx_knowledge_item_follow_ups_item", "item_id"),
+        Index("ix_knowledge_item_follow_ups_applies_to", "applies_to", postgresql_using="gin"),
     )

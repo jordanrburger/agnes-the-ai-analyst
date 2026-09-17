@@ -130,7 +130,8 @@ def test_long_clause_is_truncated_for_display():
 
 
 def test_title_is_scanned_because_it_is_delivered_as_a_heading():
-    """`_item_to_md` writes the title above the body, so it ships too."""
+    """`src.memory_rules.render_item` writes the title above the body,
+    so it ships too."""
     item = {"title": "Type /exit first", "content": "Nothing directive in the body."}
     findings = scan_item(item)
     assert [f["kind"] for f in findings] == ["slash_command"]

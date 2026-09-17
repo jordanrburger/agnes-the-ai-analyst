@@ -2877,9 +2877,20 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
     Called from get_analytics_db_readonly() after ATTACHing extract.duckdb files so
     that remote views (e.g. BigQuery) resolve correctly.  Uses LOAD only — no INSTALL —
     to avoid touching the network in read-only query paths.
+
+    Registry-gated since issue #2587: a ``_remote_attach`` row is only replayed
+    for a source that still has a registered ``query_mode='remote'`` table. On
+    the legacy analytics backend this function runs on EVERY read-only
+    connection open, so an orphaned extract left behind by unregistering a
+    source meant one warehouse login per request, forever. See
+    :mod:`src.remote_attach_gate`.
     """
+    from src.remote_attach_gate import RemoteAttachGate, revalidate_seconds
+
     if not extracts_dir.exists():
         return
+
+    gate = RemoteAttachGate(context="query-path remote_attach", max_age_seconds=revalidate_seconds())
 
     try:
         attached_dbs = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
@@ -2969,6 +2980,50 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
                 )
                 continue
             already_attached = alias in attached_dbs
+
+            # Issue #2587 — `table_registry`, not the file on disk, decides
+            # whether this source may be attached at all. Asked for EVERY row,
+            # including one already attached.
+            #
+            # An earlier cut of this skipped the check for an already-attached
+            # alias, to keep a registry round trip off
+            # `src.ducklake_session._refresh_bq_secrets` (which runs per read
+            # request against the long-lived DuckLake reader). That made
+            # revocation unreachable on that backend: the reader holds its
+            # ATTACH for the life of the process, so a disconnected source
+            # stayed queryable — with its credential — until a restart
+            # (CWE-613, Devin review on PR #2600). The legacy backend was
+            # never affected, since it opens a fresh connection per request.
+            #
+            # The cost is paid by caching the registry view process-wide for
+            # `AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30) instead of
+            # by skipping the check, so the read path still does not issue a
+            # registry round trip per request, and `unregister_table`
+            # invalidates that cache in its own process.
+            if not gate.allows(ext_dir.name):
+                if already_attached:
+                    # Take the credentialed catalog away, not merely decline to
+                    # add it again. The `lake.main` wrapper views over it are
+                    # the WRITER's to drop (the reader must not commit a
+                    # DuckLake catalog snapshot); dropping the ATTACH is what
+                    # stops the data being reachable through them meanwhile.
+                    try:
+                        conn.execute(f"DETACH {alias}")
+                        logger.warning(
+                            "Detached remote source %s: no table_registry row registers a "
+                            "query_mode='remote' table for source_type=%r any more",
+                            alias,
+                            ext_dir.name,
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        logger.error(
+                            "Could not DETACH revoked remote source %s (%s) — it stays "
+                            "reachable on this connection until the process recycles",
+                            alias,
+                            e,
+                        )
+                continue
+
             # Non-BQ remote extensions carry no expiring credential — the
             # existing ATTACH (from an earlier call on this same
             # connection) is still good, nothing to refresh. BQ is
