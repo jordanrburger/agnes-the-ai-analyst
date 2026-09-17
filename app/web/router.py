@@ -5775,11 +5775,17 @@ async def semantic_layer_detail(
         # accepts as either an id or a slug; a slug-only request on a
         # duplicate-slug model can mutate the newest same-slug row instead
         # of the one on screen (Devin Review on #2467). Passing the id here
-        # closes that for the toolbar; the broader "every cross-link on this
-        # page loses the pin" finding from the same review is the pre-
-        # existing "needs a unique-per-row URL" gap already tracked on
-        # `_readable_model_by_slug`, not fixed here.
+        # closes that for the toolbar.
         resolved_model_id=row.get("id"),
+        # The RAW query param, for every other in-page link (object rows,
+        # cross-links, the filter form, the filter chip's clear link). Devin
+        # review on #2534 closed the broader "every cross-link on this page
+        # loses the pin" finding this comment used to defer: additive only
+        # — a page reached without a pin keeps building plain links, since
+        # there is nothing to preserve — never invented from
+        # `resolved_model_id`, which is always set and would otherwise pin
+        # EVERY link even where the slug already identifies one row.
+        model_id=model_id,
     )
     # F3: the detach/re-attach toolbar buttons POST via fetch(). Their
     # targets are `/api/admin/**` JSON routes, so the CSRF defense that
@@ -5802,6 +5808,7 @@ async def semantic_layer_object(
     slug: str,
     object_id: str,
     request: Request,
+    model_id: str = Query(""),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5818,6 +5825,15 @@ async def semantic_layer_object(
     dataset/metric/relationship/constraint/ glossary, ``name`` the object's
     ``name`` (``term`` for glossary),
     case-insensitively matched.
+
+    ``model_id`` (Devin review, #2534): the same pin the level-2 detail page
+    accepts, via the same ``_readable_model_for_link`` resolver. That page's
+    own object links now carry it forward whenever the row they resolved
+    was not simply "the newest for this slug" — without it, a model reached
+    by pinning an OLDER same-slug row (two sources sharing a slug, one
+    narrowed via `source_ref`) would have every one of its object links
+    silently resolve back to the NEWEST row instead, opening a different
+    source's document or 404ing.
     """
     from app.web.semantic_layer_view import (
         OBJECT_TYPE_LABELS,
@@ -5832,7 +5848,7 @@ async def semantic_layer_object(
         source_label,
     )
 
-    row = _readable_model_by_slug(slug, user, conn)
+    row = _readable_model_for_link(slug, model_id, user, conn)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
 
@@ -5888,6 +5904,15 @@ async def semantic_layer_object(
         object_type=object_type,
         object_type_label=OBJECT_TYPE_LABELS[object_type],
         back_tab=OBJECT_TYPE_TAB[object_type],
+        # The RAW `model_id` query param this route itself resolved through
+        # — same reasoning as the level-2 page's own `model_id` context key:
+        # additive only, threaded into this page's own links (the back link,
+        # "see the model", a relationship's dataset links, the provenance
+        # rail's Model link) so a reader who arrived pinned does not lose it
+        # one hop further in. Never invented from the resolved row's own id,
+        # which is always set and would otherwise pin every link even where
+        # the slug already identifies one row (Devin review, #2534).
+        model_id=model_id,
         obj=obj,
         object_name=obj.get("name") or obj.get("term") or object_name,
         fields=dataset_field_rows(obj) if object_type == "dataset" else None,

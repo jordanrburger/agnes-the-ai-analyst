@@ -620,6 +620,63 @@ class TestAModelIdPinsWhichSameSlugRowOpens:
         assert r.status_code == 200
         assert f'data-model-id="{newer["id"]}"' in r.text
 
+    def test_the_detail_pages_object_links_carry_the_pin(self, seeded_app):
+        """Devin review, #2534 follow-on: pinning the model detail page to
+        the OLDER row is not enough on its own — every object link ON that
+        page was still built from the bare slug, so clicking through to a
+        dataset/metric/etc. fell back to `_readable_model_by_slug` (the
+        NEWEST row) regardless of which row the page pinned and rendered."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert f"/semantic-layer/dup/dataset:alpha_ds?model_id={quote(older['id'])}" in r.text
+
+    def test_the_unpinned_detail_pages_object_links_carry_no_pin(self, seeded_app):
+        """The pin is additive, not invented: a page reached with no
+        `model_id` builds plain object links, same as before this fix —
+        only a caller-supplied pin is threaded forward, never conjured from
+        the row `_readable_model_by_slug` happened to resolve."""
+        self._two_same_slug_rows()
+        r = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert 'href="/semantic-layer/dup/dataset:beta_ds"' in r.text
+
+    def test_the_object_route_honors_a_model_id_pin(self, seeded_app):
+        """Level 3 (Devin review, #2534 follow-on): without a pin, the object
+        route resolved by slug alone (`_readable_model_by_slug`), always the
+        NEWEST row — so a link built from an older pinned model page still
+        opened the wrong document. It now resolves through the same
+        `_readable_model_for_link` the level-2 page already uses."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup/dataset:alpha_ds?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert "alpha_ds" in r.text
+
+    def test_the_object_route_rejects_a_mismatched_model_id(self, seeded_app):
+        """Same rule as the level-2 page: an id whose slug does not match
+        the path is a 404, never a silent fall-back to the slug."""
+        self._two_same_slug_rows()
+        other = _seed_document("elsewhere", {"semantic_model": [{"name": "x", "datasets": []}]}, source="manual")
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup/dataset:alpha_ds?model_id={other['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 404
+
+    def test_the_object_pages_own_links_carry_the_pin(self, seeded_app):
+        """The object page's own links (the hero's back link, in this case)
+        must keep naming the pinned row too, or a reader who arrived pinned
+        loses the pin on the very next click."""
+        older, _ = self._two_same_slug_rows()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/dup/dataset:alpha_ds?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert f"model_id={quote(older['id'])}" in r.text
+
 
 class TestModelDetail:
     def test_each_tab_renders(self, seeded_app):
@@ -1087,6 +1144,22 @@ class TestObjectDetail:
         body = r.text
         assert 'href="/semantic-layer/retail/dataset:orders"' in body
         assert 'href="/semantic-layer/retail/dataset:customers"' in body
+
+    def test_relationship_object_links_carry_a_pin_when_given_one(self, seeded_app):
+        """Devin review, #2534 follow-on: each side's link must thread a
+        caller-supplied `model_id` forward too, so a reader who followed a
+        `source_ref`-pinned link into a duplicate-slug model does not lose
+        it one hop further in."""
+        row = _seed_model()
+        c = seeded_app["client"]
+        r = c.get(
+            f"/semantic-layer/{_SLUG}/relationship:orders_to_customers?model_id={row['id']}",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 200
+        body = r.text
+        assert f'href="/semantic-layer/retail/dataset:orders?model_id={quote(row["id"])}"' in body
+        assert f'href="/semantic-layer/retail/dataset:customers?model_id={quote(row["id"])}"' in body
 
     def test_relationship_ai_context_instructions_are_rendered(self, seeded_app):
         """Devin #1398: a relationship renders the AI-context panel, so its
