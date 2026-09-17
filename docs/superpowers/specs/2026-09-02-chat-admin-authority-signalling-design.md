@@ -46,10 +46,12 @@ of the work builds on a branch rebased onto it. Sequencing in §9.1.
 
 From [CC], the properties that carry this design:
 
-1. **Three buckets — `allow`, `ask`, `deny`** — evaluated in that fixed order,
+1. **Three buckets — `deny`, `ask`, `allow`** — evaluated in that fixed order,
    first match wins, **specificity does not reorder**. A broad `deny` beats a
    narrow `allow`, so "deny with exceptions" is not expressible; a matching
-   `ask` prompts even when a more specific `allow` also matches.
+   `ask` prompts even when a more specific `allow` also matches. (§3.1 states
+   the same order; the buckets are listed here in evaluation order so the two
+   cannot be read against each other.)
 2. **A bare-name `deny` removes the tool from the model's context; a scoped
    `deny` leaves it listed and refuses the call.** Two strengths, deliberately.
 3. **Globs are asymmetric, and that asymmetry is the safety property.**
@@ -482,9 +484,16 @@ users. **Not** authority mechanisms (§1).
   the reader is, so any upstream bug prints a confident lie; unbranched prose
   true for every caller cannot. Keep P1 anyway (the flag has other consumers).
 - **P3** — stop naming `agnes admin …`; the binary is absent (127, not 403).
-- **P4** — `server_info` returns the caller's email, groups and admin status, so
-  the agent looks its authority up rather than being told. Reviews called this
-  the highest-value item in the document.
+- **P4** — `server_info` returns the caller's **admin status**, so the agent
+  looks its authority up rather than being told. Reviews called this the
+  highest-value item in the document. **Email and groups are not part of it**:
+  no self-scoped surface exposes either, so the tool would have had to invent
+  them. (`is_admin` is read from `GET /api/me/effective-access` and is *absent*,
+  never `false`, when that read fails — "could not tell" and "you are not an
+  admin" must not collapse. The rendered workspace prompt still carries the
+  email as `user.email`.) The tool previously advertised a `user_email` it read
+  from `/api/me`, a route the app does not serve — never populated in
+  production, while its transport-mocking unit test passed.
 - **P5** — "no tool for this here", not "you lack permission":
 
   > When you have no tool for something, say the capability is not available
