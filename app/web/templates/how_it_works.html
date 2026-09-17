@@ -628,7 +628,10 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
          neither has a nav entry under the rail chrome, and this page was the
          only thing in the product still linking them. #}
       <div class="hiw-toc-foot">
-        <a href="/chat"><span class="hiw-toc-label">Start a chat &rarr;</span></a>
+        {# Gated on the same predicate as the rail's own chat row: on an
+           instance with chat off this link sent the reader in a circle, back
+           to the page they were already reading. #}
+        {% if can_chat %}<a href="/chat"><span class="hiw-toc-label">Start a chat &rarr;</span></a>{% endif %}
         <a href="/library"><span class="hiw-toc-label">Your Library &rarr;</span></a>
         {# Same `can_agent_profiles` gate as the topnav dropdown, the rail row and
            the command palette: with the flag off `GET /agents` redirects home, so
@@ -780,7 +783,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
           <p class="hiw-surface-ey">No setup &middot; you're here</p>
           <h3>Here, in {{ instance_brand_short }}</h3>
           <p>Ask in chat, browse your Library, build agents. Everything below this card is optional.</p>
-          <a href="/chat">Start a chat &rarr;</a>
+          {% if can_chat %}<a href="/chat">Start a chat &rarr;</a>{% endif %}
         </div>
         {% if can_mcp_connector_ui %}
         <div class="hiw-surface">
@@ -1475,7 +1478,10 @@ FROM agnes_sessions GROUP BY 1"</pre>
     <section class="hiw-sec" id="next">
       <p class="aic-eyebrow">Keep going</p>
       <div class="hiw-next">
-        <a href="/chat">Ask your first question</a>
+        {# Same `can_chat` gate as the TOC foot and the surface card above.
+           With chat off this was the FIRST thing in "Keep going", and it sent
+           the reader back to the page they were already on. #}
+        {% if can_chat %}<a href="/chat">Ask your first question</a>{% endif %}
         <a href="/library">Browse your Library</a>
         {% if can_agent_profiles %}<a href="/agents">Build an agent</a>{% endif %}
         <a href="#connect">Set up your tools</a>

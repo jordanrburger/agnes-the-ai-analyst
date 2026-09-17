@@ -50,7 +50,14 @@ def test_library_scope_available_heading_reflects_filter(seeded_app):
     r = _get(seeded_app, "?scope=available")
     assert r.status_code == 200
     assert '<h1 class="page-title">Not added yet</h1>' in r.text
-    assert "a filtered view of Library, not a separate page" in r.text
+    # The lede no longer describes the page's own implementation ("a filtered
+    # view of Library, not a separate page"). That sentence answered an
+    # internal design argument, not a reader's question, and on an instance
+    # that had just lost its Marketplace page it read as an apology. What the
+    # lede must still do — and what this asserts — is describe THIS view and
+    # not the whole Library.
+    assert "a filtered view of Library" not in r.text
+    assert "your agents can't use yet" in r.text
     # The default, whole-Library sentence must be gone, not merely appended
     # to — leaving it would claim the filtered view IS the whole Library.
     assert "Everything here is what your agents can draw on" not in r.text
@@ -62,7 +69,8 @@ def test_library_scope_mine_heading_reflects_filter(seeded_app):
     r = _get(seeded_app, "?scope=mine")
     assert r.status_code == 200
     assert f'<h1 class="page-title">{HAS}</h1>' in r.text
-    assert "a filtered view of Library, not a separate page" in r.text
+    assert "a filtered view of Library" not in r.text  # see scope=available above
+    assert "What your agents can already use" in r.text
     assert "Everything here is what your agents can draw on" not in r.text
 
 
@@ -73,7 +81,7 @@ def test_library_stack_in_stack_heading_matches_scope_mine(seeded_app):
     r = _get(seeded_app, "?stack=in_stack")
     assert r.status_code == 200
     assert f'<h1 class="page-title">{HAS}</h1>' in r.text
-    assert "a filtered view of Library, not a separate page" in r.text
+    assert "a filtered view of Library" not in r.text  # see scope=available above
 
 
 def test_library_scope_wins_over_stack_only_when_both_present(seeded_app):
@@ -96,10 +104,16 @@ def test_library_unknown_scope_value_does_not_change_heading(seeded_app):
 
 
 def test_library_section_param_does_not_change_heading(seeded_app):
-    """`?section=memory_domain` (the retired Corporate Memory redirect) only
-    opens+scrolls one band per the page's own OPEN_SEC script — it does not
-    hide any other row. The heading must stay the plain, unfiltered one:
-    claiming a filtered view here would be exactly the lie rule 3 forbids."""
+    """`?section=memory_domain` must not change the HEADING.
+
+    It selects a tab, so it does narrow what is on screen — but only to a
+    tab, which still holds several kinds. Heading the page "Memory" over a
+    list that also carries Files, Recipes and Data apps would claim a
+    narrowing that never happened, which is exactly the lie rule 3 forbids.
+
+    The reader's real complaint — arriving with nothing confirming they got
+    where they clicked — is answered one line up, by the `.page-eyebrow`
+    (tests/test_web_library_entry_signposting.py), not by the h1."""
     r = _get(seeded_app, "?section=memory_domain")
     assert r.status_code == 200
     assert '<h1 class="page-title">Library</h1>' in r.text

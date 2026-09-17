@@ -275,9 +275,31 @@ def test_the_two_actions_survive_below_the_hero(page):
     TOC's foot links — so this stays a deletion of duplication, not of a route.
     """
     nxt = page.split('id="next"', 1)[1].split("</section>", 1)[0]
+    assert 'href="#connect"' in nxt
+    # The chat half of this promise is now conditional on chat being
+    # REACHABLE (`can_chat` — the same predicate the rail uses). The seeded
+    # app has no chat_config, so it is off here and the link is correctly
+    # absent; `test_chat_actions_return_when_chat_is_reachable` below holds
+    # the other half, which is what this test was actually protecting.
+    assert 'href="/chat"' not in nxt
+    toc = page.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
+    assert 'href="/chat"' not in toc
+    assert 'href="/library"' in toc
+
+
+def test_chat_actions_return_when_chat_is_reachable(seeded_app, monkeypatch):
+    """The original promise, on an instance where chat actually exists.
+
+    Removing the hero CTAs must not strand the actions it offered — so
+    wherever chat IS reachable, both foot rows still carry it.
+    """
+    monkeypatch.setattr("app.web.router._compute_can_chat", lambda request, user: True)
+    resp = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+    nxt = resp.text.split('id="next"', 1)[1].split("</section>", 1)[0]
     assert 'href="/chat"' in nxt
     assert 'href="#connect"' in nxt
-    toc = page.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
+    toc = resp.text.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
     assert 'href="/chat"' in toc
 
 
