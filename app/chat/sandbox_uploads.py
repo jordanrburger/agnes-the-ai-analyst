@@ -41,11 +41,23 @@ numbers for different reasons, and an upload too big for the first and
 arriving after the second is delivered by neither — which is what
 :func:`undeliverable_note` exists to say out loud rather than let the model
 be blamed for a missing file.
+
+Saying it, though, requires knowing which files the tarball took, and the
+turn cannot infer that: the engine alone decides whether a turn materializes
+a payload or reconnects to a process that already read one — a pre-warm
+(``KaiEngineProvider.prepare``) can even have done it before Agnes holds a
+handle for the chat at all. So the side that DOES know records it:
+:func:`record_archive_uploads` is called where the payload is built
+(``app/api/kai.py``) and :func:`archive_uploads` reads it back at turn time,
+through the coordination backend so an api-role process and a gateway-role
+process share one answer. ``None`` means "no record" — never "nothing was
+delivered" — and nothing is claimed undeliverable on a guess.
 """
 
 from __future__ import annotations
 
 import base64
+import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,6 +92,13 @@ MAX_ARCHIVE_UPLOAD_BYTES = 48 * 1024 * 1024
 #: archive on a file nothing there can open. The CSV it was built FROM still
 #: ships; that is the file the user attached.
 _DERIVED_PREFIX = "extract.duckdb"
+
+#: How long a chat's archive record outlives the fetch that wrote it. Long
+#: enough to cover any sandbox that is still being reconnected to, short
+#: enough that the key set is bounded by the chats of a day. Expiry is not a
+#: failure: an expired record reads as "no record", which suppresses the
+#: undeliverable note and costs one idempotent re-send of what fits a turn.
+_ARCHIVE_RECORD_TTL_S = 24 * 3600
 
 
 @dataclass(frozen=True)
@@ -177,6 +196,65 @@ def archive_members(uploads_dir: Path | None) -> dict[str, Path]:
             ", ".join(e.name for e in dropped),
         )
     return {f"uploads/{e.name}": e.path for e in fits}
+
+
+def _archive_record_key(chat_id: str) -> str:
+    return f"kai:workspace-uploads:{chat_id}"
+
+
+def record_archive_uploads(chat_id: str, members: dict[str, Path]) -> None:
+    """Remember which uploads the workspace tarball just served ``chat_id``.
+
+    Written where the payload is BUILT, because that is the only place that
+    knows what went into it. The turn path reads it back through
+    :func:`archive_uploads` to avoid two opposite mistakes: re-sending a file
+    the sandbox was built with, and telling the agent a file is undeliverable
+    when the payload carried it.
+
+    Best-effort. A coordination backend that is down costs the note its
+    evidence, never a turn.
+    """
+    if not chat_id:
+        return
+    entries: dict[str, list[int]] = {}
+    for arcname, path in members.items():
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        entries[arcname.rsplit("/", 1)[-1]] = [stat.st_size, stat.st_mtime_ns]
+    try:
+        from app.coordination.factory import coordination
+
+        coordination().kv_set(_archive_record_key(chat_id), json.dumps(entries), ttl_s=_ARCHIVE_RECORD_TTL_S)
+    except Exception:
+        logger.debug("kai workspace: could not record the archive's uploads for %s", chat_id, exc_info=True)
+
+
+def archive_uploads(chat_id: str) -> dict[str, tuple[int, int]] | None:
+    """What the last workspace tarball served to ``chat_id`` carried, or
+    ``None`` when this deployment has no record of one.
+
+    ``None`` is load-bearing and is NOT an empty dict: it means the question
+    "did the payload carry this file?" has no answer here, which is the cue to
+    stay quiet rather than claim anything is undeliverable.
+    """
+    if not chat_id:
+        return None
+    try:
+        from app.coordination.factory import coordination
+
+        raw = coordination().kv_get(_archive_record_key(chat_id))
+    except Exception:
+        logger.debug("kai workspace: could not read the archive record for %s", chat_id, exc_info=True)
+        return None
+    if not raw:
+        return None
+    try:
+        loaded = json.loads(raw)
+        return {name: (int(size), int(mtime)) for name, (size, mtime) in loaded.items()}
+    except (ValueError, TypeError):
+        return None
 
 
 def pending_turn_uploads(

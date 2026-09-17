@@ -1373,7 +1373,9 @@ def _upload_members(session: Any) -> Dict[str, Path]:
     process spawn — so this is what a sandbox is BUILT with. A file that
     appears afterwards rides the turn instead
     (``app/chat/sandbox_uploads.py``); the two channels are complementary and
-    that module holds the reasoning.
+    that module holds the reasoning. What goes in here is recorded for the
+    turn path to read, which is what keeps the two from re-sending each
+    other's work or contradicting each other about what the sandbox holds.
 
     Skipped for a co-session, matching ``_memory_rule_members`` beside it and
     the native side it mirrors: ``prepare_ephemeral_session_dir`` links no
@@ -1390,10 +1392,18 @@ def _upload_members(session: Any) -> Dict[str, Path]:
     user_email = getattr(session, "user_email", None)
     if not user_email:
         return {}
-    from app.chat.sandbox_uploads import archive_members
+    from app.chat.sandbox_uploads import archive_members, record_archive_uploads
     from app.chat.workdir import user_uploads_dir
 
-    return archive_members(user_uploads_dir(user_email))
+    members = archive_members(user_uploads_dir(user_email))
+    # Tell the turn path what this payload is about to carry. It cannot work
+    # that out for itself — the engine alone decides whether a turn
+    # materializes a payload or reconnects to a process that already read one,
+    # and a pre-warm can do it before Agnes holds a handle for the chat at all
+    # — so without this record a turn either re-sends a file the sandbox was
+    # built with or calls one undeliverable that the payload carried.
+    record_archive_uploads(str(getattr(session, "id", "") or ""), members)
+    return members
 
 
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks

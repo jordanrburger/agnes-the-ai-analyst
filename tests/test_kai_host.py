@@ -1419,6 +1419,28 @@ def test_workspace_uploads_leave_out_the_derived_table_registration(seeded_app, 
     assert "uploads/extract.duckdb" not in names
 
 
+def test_serving_the_workspace_records_which_uploads_it_carried(seeded_app, kai_env):
+    """The turn path reads this back (``app/chat/sandbox_uploads.py``). Without
+    it the two channels into one sandbox contradict each other: the turn
+    re-sends what the payload was built with, and calls a file it cannot carry
+    undeliverable while the agent is reading it."""
+    from app.chat.sandbox_uploads import archive_uploads
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    try:
+        path = _write_upload(seeded_app, "deck.pptx", b"slides")
+        body = _mint_session(seeded_app)
+        credential = _claims(body["token"])["downstream_credential"]
+
+        assert archive_uploads(body["chat_id"]) is None, "no record before the engine fetches"
+        seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+        assert archive_uploads(body["chat_id"]) == {"deck.pptx": (path.stat().st_size, path.stat().st_mtime_ns)}
+    finally:
+        reset_coordination_for_tests()
+
+
 def test_workspace_carries_no_uploads_for_a_co_session(seeded_app, kai_env):
     """``prepare_ephemeral_session_dir`` links no workspace entries at all, so
     a co-drive sandbox has never had the owner's uploads — and a session

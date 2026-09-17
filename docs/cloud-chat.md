@@ -405,6 +405,12 @@ A large file attached to a RUNNING conversation therefore reaches the sandbox
 only when the engine next starts a fresh agent process; rather than let the
 agent be asked for a path it does not have, that turn carries a line naming
 the file as undelivered, so it can say so and point at a new conversation.
+That line needs evidence, not a guess — the engine alone decides whether a
+turn materializes a payload or reconnects to a process that already read one,
+and a pre-warm can do it before Agnes holds a handle for the chat at all — so
+the side that builds the payload records what it carried (coordination KV,
+shared across api and gateway roles) and the turn reads it back. With no
+record, nothing is claimed undeliverable.
 Co-drive sessions deliver no uploads on either provider — they link no
 personal workspace, and the owner's files are not the co-drivers' to read.
 

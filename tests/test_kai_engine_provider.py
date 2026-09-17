@@ -333,7 +333,46 @@ def test_an_upload_is_not_re_sent_on_every_later_turn(tmp_path, monkeypatch):
 def test_an_attachment_too_big_for_a_turn_is_flagged_not_silently_dropped(tmp_path, monkeypatch):
     """The failure #2589 reported is a prompt naming a path the sandbox does
     not have, and a model that looks like it is lying about its own
-    attachments when it says so. Told plainly, it can say what happened."""
+    attachments when it says so. Told plainly, it can say what happened.
+
+    The evidence is the archive record: a tarball WAS served for this chat and
+    did not carry this file, so no channel can still deliver it."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, {})
+        (uploads / "huge.pptx").write_bytes(b"x" * 64)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        body = engine.chat_requests[0]["body"]
+        assert _file_parts(body) == []
+        text = _text_part(body)
+        assert text.startswith("summarize the deck")
+        assert "huge.pptx" in text and "Do not claim to have read it" in text
+
+    asyncio.run(_run())
+
+
+def test_a_file_the_tarball_carried_is_neither_re_sent_nor_called_undeliverable(tmp_path, monkeypatch):
+    """The archive and the turn are two channels into one sandbox. Without the
+    record they contradict each other: the turn re-sends what the payload was
+    built with, and calls a file it cannot carry undeliverable while the agent
+    is reading it."""
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
@@ -343,33 +382,66 @@ def test_an_attachment_too_big_for_a_turn_is_flagged_not_silently_dropped(tmp_pa
         engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        deck = uploads / "deck.pptx"
+        deck.write_bytes(b"x" * 64)
+        small = uploads / "notes.txt"
+        small.write_bytes(b"ab")
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, {"uploads/deck.pptx": deck, "uploads/notes.txt": small})
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "what is in the deck?"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "and the notes?"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        for request in engine.chat_requests:
+            assert _file_parts(request["body"]) == [], "the payload already carried both"
+            assert "deck.pptx" not in _text_part(request["body"])
+
+    asyncio.run(_run())
+
+
+def test_a_turn_the_engine_refused_leaves_its_attachments_pending(tmp_path, monkeypatch):
+    """The stamps are recorded once the engine has ACCEPTED the turn. Marking
+    them where they are read drops the file from every later turn after one
+    refusal or dropped connection — the sandbox never got it."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {"status": 500, "body": {"message": "engine exploded"}},
+            {"pre": [{"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        (uploads / "notes.csv").write_bytes(b"a,b\n1,2\n")
 
         handle = await provider.spawn(
             workdir=session_dir,
             env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
             argv=[],
         )
-        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _send(handle, {"type": "user_msg", "text": "read it"})
         await _drain_until_done(handle)
-        (uploads / "huge.pptx").write_bytes(b"x" * 64)
-        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _send(handle, {"type": "user_msg", "text": "try again"})
         await _drain_until_done(handle)
         await handle.kill()
 
-        body = engine.chat_requests[1]["body"]
-        assert _file_parts(body) == []
-        text = _text_part(body)
-        assert text.startswith("summarize the deck")
-        assert "huge.pptx" in text and "Do not claim to have read it" in text
+        assert [p["filename"] for p in _file_parts(engine.chat_requests[1]["body"])] == ["notes.csv"]
 
     asyncio.run(_run())
 
 
-def test_the_first_turn_does_not_warn_about_a_file_the_tarball_may_carry(tmp_path, monkeypatch):
-    """Before this handle has posted a turn, the engine may still be about to
-    build a sandbox and materialize the workspace payload — which carries even
-    the big file. A false alarm about a file the agent can in fact read is its
-    own kind of wrong answer."""
+def test_nothing_is_called_undeliverable_without_evidence(tmp_path, monkeypatch):
+    """With no record of a tarball for this chat, whether the payload carried
+    the file has no answer here — and a false "I could not receive it" about a
+    file the agent can in fact read is its own kind of wrong answer."""
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)

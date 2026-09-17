@@ -375,15 +375,10 @@ class KaiEngineHandle:
         #: every turn — the point is the file that lands mid-conversation.
         self._uploads_dir = uploads_dir
         #: name -> (size, mtime_ns) for uploads this handle has put in the
-        #: sandbox. Size and mtime, not the name: re-uploading under the same
+        #: sandbox, recorded only once the engine ACCEPTED the turn carrying
+        #: them. Size and mtime, not the name: re-uploading under the same
         #: name is how a user corrects a file.
         self._delivered_uploads: "dict[str, tuple[int, int]]" = {}
-        #: False until this handle has POSTed a turn. Until then the engine
-        #: may still be about to build a sandbox and materialize the workspace
-        #: tarball; after it, it holds an SDK process for this chat and
-        #: reconnects to it, which is when the tarball stops being a channel
-        #: and an undeliverable attachment is worth saying out loud.
-        self._turn_posted = False
         self._main_task = asyncio.create_task(self._main_loop())
 
     # --- SandboxHandle contract ------------------------------------------
@@ -920,9 +915,9 @@ class KaiEngineHandle:
             resolved["remembered"] = True
         self.stdout.feed_frame(resolved)
 
-    def _attachment_parts(self, text: str) -> "tuple[list[dict], str]":
-        """``(file parts for this turn, the text to send)`` — the mid-session
-        half of chat-upload delivery.
+    def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list]":
+        """``(file parts, the text to send, the entries those parts carry)`` —
+        the mid-session half of chat-upload delivery.
 
         The workspace tarball (``GET /api/kai/workspace``) carries the
         caller's ``uploads/`` whenever the engine builds a sandbox, but it is
@@ -933,33 +928,36 @@ class KaiEngineHandle:
         composer already promised that path in the user's own message; this is
         what makes it true. See ``app/chat/sandbox_uploads.py``.
 
-        A handle ships on its FIRST turn too, even though that is usually the
-        turn whose tarball carries the same files. Whether it does is not
-        knowable here — the engine decides between materializing a fresh
-        sandbox and reconnecting to a running one, and a handle rebuilt after
-        a restart or a resume routinely gets the second — so the choice is
-        between re-sending bytes the budget already bounds and losing a file
-        outright. Duplicating is the recoverable half; the engine's write
-        lands on the same path with the same content either way.
+        What the sandbox already holds is the union of two things this handle
+        did not both do: what the last tarball served for this chat carried
+        (``archive_uploads``, recorded by the side that built it) and what
+        this handle has itself shipped. Neither alone is enough — a pre-warm
+        can materialize a payload before Agnes holds a handle at all, and a
+        rebuilt handle inherits a sandbox it never filled.
 
-        What DOES wait for the second turn is the note about a file too large
-        to ride one: before this handle has posted a turn the tarball may
-        still be about to arrive with it, and a false alarm about a file the
-        agent can in fact read is its own kind of wrong answer.
+        The undeliverable note therefore fires only on POSITIVE evidence: a
+        file too large for a turn, and a record of a tarball that did not
+        carry it. With no record the question has no answer here, and a false
+        "I could not receive it" about a file the agent can in fact read is
+        its own kind of wrong answer.
+
+        The entries are RETURNED rather than marked delivered here: the engine
+        has not seen them yet, and a turn that dies on the POST must leave
+        them pending for the next one.
 
         Never raises: an unreadable uploads directory costs the turn its
         attachments, never the turn.
         """
         if self._uploads_dir is None:
-            return [], text
+            return [], text, []
+        archived = sandbox_uploads.archive_uploads(self._chat_id)
+        delivered = {**(archived or {}), **self._delivered_uploads}
         try:
-            ship, too_big = sandbox_uploads.pending_turn_uploads(self._uploads_dir, self._delivered_uploads)
+            ship, too_big = sandbox_uploads.pending_turn_uploads(self._uploads_dir, delivered)
             parts = [sandbox_uploads.file_part(entry) for entry in ship]
         except OSError:
             logger.warning("kai engine: could not read uploads for %s", self._chat_id, exc_info=True)
-            return [], text
-        for entry in ship:
-            self._delivered_uploads[entry.name] = entry.stamp
+            return [], text, []
         if ship:
             logger.info(
                 "kai engine: attaching %d upload(s) to a turn of %s: %s",
@@ -967,12 +965,13 @@ class KaiEngineHandle:
                 self._chat_id,
                 ", ".join(e.name for e in ship),
             )
-        if too_big and self._turn_posted:
+        if too_big and archived is not None:
             # Said in the message, not only in a log: the composer's line
             # already named the path, and an agent that cannot find it looks
-            # like it is lying about its own attachments (#2589). Not marked
-            # delivered — a later fresh spawn re-reads the tarball, which does
-            # carry it, and the sandbox is then genuinely holding it.
+            # like it is lying about its own attachments (#2589). Nothing is
+            # marked delivered — the next fresh spawn re-reads the tarball,
+            # which does carry it, and the sandbox is then genuinely holding
+            # it.
             logger.warning(
                 "kai engine: %d upload(s) too large to attach mid-turn on %s: %s",
                 len(too_big),
@@ -980,7 +979,7 @@ class KaiEngineHandle:
                 ", ".join(e.name for e in too_big),
             )
             text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in too_big])}"
-        return parts, text
+        return parts, text, ship
 
     async def _run_turn(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
@@ -1016,7 +1015,7 @@ class KaiEngineHandle:
             # free. Built once, before the retry loop, so an orphan-clearing
             # retry re-sends the same message rather than re-reading the
             # directory (and re-marking what it already marked).
-            attachments, text = await asyncio.to_thread(self._attachment_parts, text)
+            attachments, text, attached_entries = await asyncio.to_thread(self._attachment_parts, text)
             while True:
                 token = await self._bearer()
                 body = {
@@ -1061,11 +1060,14 @@ class KaiEngineHandle:
                         await resp.aread()
                         self._emit_turn_failure(state, self._engine_error_message(resp))
                         return
-                    # The engine has the message: from here on it holds an SDK
-                    # process for this chat and reconnects to it, so the
-                    # workspace tarball stops being a delivery channel and
-                    # every later upload must ride a turn (_attachment_parts).
-                    self._turn_posted = True
+                    # The engine has the message, so the attachments on it are
+                    # in the sandbox and the next turn need not re-send them.
+                    # Recorded HERE and not where they were read: a turn that
+                    # died on the POST — a refusal, a dropped connection —
+                    # delivered nothing, and marking it would drop the file
+                    # from every later turn too.
+                    for entry in attached_entries:
+                        self._delivered_uploads[entry.name] = entry.stamp
 
                     # SSE record assembly: consecutive `data:` lines belong to ONE
                     # record, dispatched at the blank line (the CLI's SSE consumer

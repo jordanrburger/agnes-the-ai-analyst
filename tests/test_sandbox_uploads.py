@@ -23,12 +23,22 @@ from app.chat.sandbox_uploads import (
     MAX_ARCHIVE_UPLOAD_BYTES,
     MAX_TURN_UPLOAD_BYTES,
     archive_members,
+    archive_uploads,
     file_part,
     list_uploads,
     pending_turn_uploads,
+    record_archive_uploads,
     undeliverable_note,
     within_budget,
 )
+from app.coordination.factory import reset_coordination_for_tests
+
+
+@pytest.fixture(autouse=True)
+def _reset_coordination():
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
 
 
 @pytest.fixture
@@ -199,6 +209,31 @@ def test_file_part_is_the_shape_the_engine_writes_to_disk(uploads):
     header, _, payload = part["url"].partition(",")
     assert header == "data:application/octet-stream;base64"
     assert base64.b64decode(payload) == b"\x89PNG\r\n\x1a\nbody"
+
+
+# ---------------------------------------------------------------------------
+# what the tarball already delivered
+# ---------------------------------------------------------------------------
+
+
+def test_the_archive_record_round_trips_what_the_payload_carried(uploads):
+    """The turn path cannot infer this: the engine alone decides whether a
+    turn materializes a payload or reconnects to a process that already read
+    one. So the side that builds the payload records it."""
+    path = _write(uploads, "deck.pptx", b"slides")
+
+    record_archive_uploads("chat-1", {"uploads/deck.pptx": path})
+
+    assert archive_uploads("chat-1") == {"deck.pptx": (path.stat().st_size, path.stat().st_mtime_ns)}
+
+
+def test_no_record_is_none_and_not_an_empty_delivery(uploads):
+    """``None`` means "this deployment cannot answer", which is the cue to
+    claim nothing; an empty dict would mean "the payload carried nothing",
+    which would make every file look undeliverable."""
+    assert archive_uploads("chat-never-served") is None
+    record_archive_uploads("chat-empty", {})
+    assert archive_uploads("chat-empty") == {}
 
 
 def test_the_undeliverable_note_names_the_file_and_forbids_pretending(uploads):
