@@ -993,3 +993,76 @@ class TestACacheReadThatLosesARaceIsNotPublished:
 
         assert first == second == {("snowflake", "orders")}
         assert _FakeRegistry.reads == 1
+
+
+class TestARebuildCannotDisarmWhatAConcurrentOneJustBuilt:
+    """The registry read and the build-or-disarm decision are one critical
+    section (Devin review, PR #2600).
+
+    Without that, rebuild A reads zero rows, pauses, registration B publishes a
+    fresh extract, and A resumes and disarms it — the registered table has no
+    remote view until something rebuilds again, which for Snowflake and
+    Databricks is the next scheduled sync. Each connector's
+    `rebuild_from_registry` now holds a reentrant per-module lock across the
+    whole span.
+
+    In-process only: two PROCESSES racing the same source would need the PG
+    advisory lease, and the lock's comment says so.
+    """
+
+    def test_snowflake_serialises_the_read_and_the_decision(self, tmp_path, monkeypatch):
+        import threading
+
+        from connectors.snowflake import extract_init
+
+        _write_extract(tmp_path / "extract.duckdb", meta_rows=[("sales", "remote")])
+        monkeypatch.setattr(
+            "connectors.snowflake.settings.resolve_snowflake_settings",
+            lambda: {"account": "a", "database": "d", "warehouse": "w", "user": "u", "role": "r"},
+        )
+
+        def _publish(*_a, **_k):
+            """Stand in for `init_extract`: republish an armed extract."""
+            (tmp_path / "extract.duckdb").unlink(missing_ok=True)
+            _write_extract(tmp_path / "extract.duckdb", meta_rows=[("sales", "remote")])
+            return {"tables_registered": 1, "errors": []}
+
+        monkeypatch.setattr("connectors.snowflake.extract_init.init_extract", _publish)
+
+        inside, release = threading.Event(), threading.Event()
+        rows_box: list[list] = [[]]  # what the registry answers; [] first, a row later
+
+        class _Repo:
+            def list_by_source(self, source):
+                if not inside.is_set():
+                    inside.set()
+                    assert release.wait(10)
+                return list(rows_box[0])
+
+        monkeypatch.setattr("src.repositories.table_registry_repo", _Repo)
+
+        # A: reads an empty registry and pauses, holding the lock.
+        a = threading.Thread(target=lambda: extract_init.rebuild_from_registry(str(tmp_path)))
+        a.start()
+        assert inside.wait(10)
+
+        # B: the registration. It must not get past the lock while A is inside.
+        rows_box[0] = [{"name": "sales", "source_type": "snowflake", "query_mode": "remote"}]
+        b_done = threading.Event()
+
+        def _b():
+            extract_init.rebuild_from_registry(str(tmp_path))
+            b_done.set()
+
+        b = threading.Thread(target=_b)
+        b.start()
+        assert not b_done.wait(0.5), "B ran its decision while A held the lock — the span is not serialised"
+
+        release.set()
+        a.join(10)
+        b.join(10)
+        assert b_done.is_set()
+
+        # B ran last and published, so the extract is armed. Without the lock A
+        # could have disarmed B's fresh file.
+        assert extract_has_remote_attach(tmp_path) is True

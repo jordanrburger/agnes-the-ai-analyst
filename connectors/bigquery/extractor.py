@@ -150,7 +150,12 @@ def parse_bq_fqn(value: Optional[str]) -> Optional[tuple]:
 # reach the `shutil.move(tmp, db_path)` swap and corrupt the extract file.
 # `SyncOrchestrator._rebuild_lock` only protects the master-view rebuild,
 # not the per-source extract-file write, so we need a dedicated lock here.
-_INIT_EXTRACT_LOCK = threading.Lock()
+# Reentrant since #2587: `rebuild_from_registry` holds it across the whole
+# registry-read → build-or-disarm decision, and `init_extract` takes it again
+# underneath. Without that span, a rebuild could read zero rows, pause, and
+# then disarm an extract a concurrent registration had just published — the
+# registered table would have no remote view until the next rebuild.
+_INIT_EXTRACT_LOCK = threading.RLock()
 
 _LOCK_TTL_DEFAULT_SECONDS: int = 86400  # 24h — overridable via materialize.lock_ttl_seconds
 
@@ -1236,6 +1241,20 @@ def rebuild_from_registry(
     from src.remote_attach_cleanup import disarm_remote_attach
     from src.repositories import table_registry_repo, use_pg
 
+    # The registry read and the build-or-disarm decision that follows it must
+    # not straddle a concurrent registration — see the lock's own comment.
+    with _INIT_EXTRACT_LOCK:
+        return _rebuild_from_registry_locked(conn, output_dir, disarm_remote_attach, table_registry_repo, use_pg)
+
+
+def _rebuild_from_registry_locked(
+    conn: duckdb.DuckDBPyConnection | None,
+    output_dir: str | None,
+    disarm_remote_attach,
+    table_registry_repo,
+    use_pg,
+) -> Dict[str, Any]:
+    """Body of :func:`rebuild_from_registry`, executed under ``_INIT_EXTRACT_LOCK``."""
     if output_dir is None:
         data_dir = Path(os.environ.get("DATA_DIR", "./data"))
         output_dir = str(data_dir / "extracts" / "bigquery")

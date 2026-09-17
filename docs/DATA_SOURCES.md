@@ -650,6 +650,9 @@ connector:
   has nothing to build (no remote rows, connection cleared, feature switched
   off), instead of returning early and leaving the row on disk. Nothing else
   cleans up after you: unregistering a table does not delete the extract.
+  Hold a per-module lock across the whole registry-read → build-or-disarm
+  span (see the three shipped connectors), or a rebuild that read zero rows
+  can disarm an extract a concurrent registration just published.
 - Never treat the presence of `_remote_attach` as proof a source is connected.
   The file outlives the registration; `table_registry` does not.
 

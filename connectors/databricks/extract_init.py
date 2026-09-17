@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -45,6 +46,15 @@ from connectors.databricks.attach import UC_ALIAS, UC_EXTENSION, UC_TOKEN_ENV, b
 from src.db import _open_duckdb  # pins the session to UTC — see tests/test_duckdb_session_tz.py
 
 logger = logging.getLogger(__name__)
+
+# One rebuild decision at a time per process. `rebuild_from_registry` holds it
+# across the whole registry-read → build-or-disarm span: without that, a
+# rebuild could read zero rows, pause, and then disarm an extract a concurrent
+# registration had just published, leaving the registered table with no remote
+# view until the next rebuild (#2587, Devin review on PR #2600). Reentrant so a
+# future caller can nest. In-process only — two PROCESSES racing the same
+# source are still possible and would need the PG advisory lease.
+_REBUILD_LOCK = threading.RLock()
 
 _SAFE_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_]+$")
@@ -226,6 +236,17 @@ def rebuild_from_registry(output_dir: str | None = None) -> Dict[str, Any]:
     from connectors.databricks.attach import attach_enabled
     from connectors.databricks.semantic_layer import resolve_databricks_settings
     from src.remote_attach_cleanup import disarm_remote_attach
+
+    with _REBUILD_LOCK:
+        return _rebuild_from_registry_locked(
+            output_dir, attach_enabled, resolve_databricks_settings, disarm_remote_attach
+        )
+
+
+def _rebuild_from_registry_locked(
+    output_dir, attach_enabled, resolve_databricks_settings, disarm_remote_attach
+) -> Dict[str, Any]:
+    """Body of :func:`rebuild_from_registry`, executed under ``_REBUILD_LOCK``."""
     from src.repositories import table_registry_repo
 
     target_dir = output_dir or _default_output_dir()
