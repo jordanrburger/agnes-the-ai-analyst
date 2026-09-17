@@ -218,3 +218,21 @@ def strip_trailing_statement_separator(body: str, masked: str, *, separator: str
     if i >= 0 and masked[i] == separator:
         return body[:i] + " " + body[i + 1 :]
     return body
+
+
+def terminate_subquery_body(body: str) -> str:
+    """Guarantee *body* ends with a newline before it is embedded as
+    ``SELECT ... FROM (<body>) AS alias`` (or ``COUNT(*) FROM (<body>) ...``).
+
+    A guard that tolerates one trailing statement terminator inside a
+    trailing line comment (``SELECT 1 -- generated;``) blanks only the
+    terminator, not the comment itself — the comment still runs to the next
+    newline. Embedding that body on the SAME line as the wrapper's closing
+    paren and any suffix (``) AS _cnt``, ``) AS _q LIMIT n``) puts the
+    closing paren and suffix INSIDE the still-open comment, where they are
+    inert and the wrapped statement fails as a backend syntax error instead
+    of running the accepted query. A trailing newline is always safe to add:
+    it is whitespace, so it cannot change the meaning of a body that had no
+    trailing comment.
+    """
+    return body if body.endswith("\n") else body + "\n"

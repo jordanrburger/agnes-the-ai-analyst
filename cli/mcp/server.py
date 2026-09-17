@@ -50,6 +50,7 @@ from src.mcp_tooling import (
     progressive_tool,
 )
 from src.remote_engines import strip_one_trailing_semicolon
+from src.sql_masking import terminate_subquery_body
 
 mcp = FastMCP(
     "Agnes",
@@ -574,7 +575,14 @@ def query_local(sql: str, limit: int = 1000) -> dict:
         # A trailing `;` is legal at the top level and fatal inside this wrap.
         # Same one-character rule the four server-side embed sites apply; the
         # shared helper is why this one no longer drifts from them.
-        wrapped = f"SELECT * FROM ({strip_one_trailing_semicolon(sql)}) AS _q LIMIT {limit}"
+        # `terminate_subquery_body` guards a trailing line comment (left
+        # behind once the `;` is stripped) from swallowing the closing paren.
+        # TODO: this path has no comment-aware SELECT-only validator in front
+        # of it, so `strip_one_trailing_semicolon` (raw, not comment-aware)
+        # can still normalize the wrong `;` when one hides inside a trailing
+        # comment — unlike the server query paths, which mask comments first.
+        body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
+        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {limit}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]

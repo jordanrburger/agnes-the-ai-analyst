@@ -632,6 +632,16 @@ def wrap_with_limit(sql: str, limit: int) -> str:
     it as ending the statement early. ``/api/query``'s SELECT-only guard
     tolerates exactly one trailing ``;`` (routine SQL formatting), so strip it
     here too or that tolerated query fails at the warehouse instead of running.
+
+    The newline before the closing paren is deliberate, not cosmetic: it
+    stops a trailing line comment left behind by the strip (e.g.
+    ``SELECT 1 -- generated;`` -> ``SELECT 1 -- generated``) from swallowing
+    the wrap's own closing paren and ``LIMIT``.
+
+    TODO: this path has no comment-aware SELECT-only validator in front of
+    it, so `strip_one_trailing_semicolon` (raw, not comment-aware) can still
+    normalize the wrong `;` when one hides inside a trailing comment —
+    unlike the server query paths, which mask comments before stripping.
     """
     body = strip_one_trailing_semicolon(sql)
     return f"SELECT * FROM (\n{body}\n) AS agnes_remote_q LIMIT {int(limit)}"

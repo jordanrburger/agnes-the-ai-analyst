@@ -26,3 +26,14 @@
   (e.g. `SELECT 1; -- generated;`) is now accepted instead of refused: the
   guard previously stripped the LAST `;` in the raw text, which picked the one
   inside the comment and left the real terminator in place.
+- Fixed a regression from the above: a query accepted because of a trailing
+  line comment (e.g. `SELECT 1; -- generated;`) could still fail as a backend
+  syntax error once embedded in a `SELECT ... FROM (<query>) AS alias` wrap —
+  the comment ran on into the wrapper's own closing paren and suffix, making
+  them inert. Every such wrap site now guarantees a newline before the
+  closing paren.
+- A BigQuery query starting with a `--`/`#` header comment that ends in a
+  bare `\r` (no `\n`) is now accepted instead of wrongly refused as not
+  starting with SELECT/WITH — the guard's comment-stripping now matches
+  BigQuery's own line-ending rule for this comment style. DuckDB-path
+  queries are unaffected.

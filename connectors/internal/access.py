@@ -31,6 +31,7 @@ from typing import Any
 
 from src.remote_engines import strip_one_trailing_semicolon
 from src.sql_ident import quote_ident
+from src.sql_masking import terminate_subquery_body
 
 logger = logging.getLogger(__name__)
 
@@ -931,6 +932,10 @@ def execute_internal_query(
     # The SELECT-only guard upstream (_assert_select_only) tolerates one
     # trailing semicolon, but it would terminate the CTE-wrapped subquery
     # below early; strip the same single trailing semicolon here.
+    # TODO: `_assert_select_only` is comment-aware, but this raw
+    # `strip_one_trailing_semicolon` is not, so a `;` hidden inside a
+    # trailing comment can still be normalized incorrectly here — unlike the
+    # server query paths, which mask comments before stripping.
     sql = strip_one_trailing_semicolon(sql)
 
     refs = find_internal_refs(sql)
@@ -983,7 +988,9 @@ def execute_internal_query(
         # so the boundary is the materialisation, not this CTE.
         cte_parts.append(f"{table.registry_id} AS (SELECT * FROM {table.source_table} {where_clause})")
     cte_prefix = "WITH " + ", ".join(cte_parts)
-    wrapped = f"{cte_prefix} SELECT * FROM ({sql}) AS _agnes_user_query"
+    # `terminate_subquery_body` guards a trailing line comment (left behind
+    # once the `;` above is stripped) from swallowing the closing paren.
+    wrapped = f"{cte_prefix} SELECT * FROM ({terminate_subquery_body(sql)}) AS _agnes_user_query"
 
     if pg:
         conn, _close = _materialized_internal_duckdb(refs, user, is_admin)

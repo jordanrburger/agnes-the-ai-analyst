@@ -162,17 +162,24 @@ def _strip_leading_sql_comments(sql: str, *, hash_comments: bool = False) -> str
     default so the DuckDB call sites (this module's own ``_validate_sql`` and
     ``app/api/query.py``) are unaffected; only the BigQuery call sites
     (``_validate_bq_sql``) pass ``hash_comments=True``.
+
+    ``hash_comments`` also changes where a ``--`` line comment ends: BigQuery
+    terminates a ``--`` or ``#`` line comment at a bare ``\\r`` as well as
+    ``\\n`` (matching ``_mask_comments_bigquery``'s lexer), while DuckDB ends
+    one at ``\\n`` only. Without this, a valid BigQuery query with a bare-CR
+    header line comment is stripped down to the empty string and wrongly
+    refused as not starting with SELECT/WITH.
     """
     s = sql
     while True:
         stripped = s.lstrip()
-        if stripped.startswith("--"):
-            # Line comment runs to the next newline (or end of string).
-            newline = stripped.find("\n")
-            s = "" if newline == -1 else stripped[newline + 1 :]
-            continue
-        if hash_comments and stripped.startswith("#"):
-            newline = stripped.find("\n")
+        if stripped.startswith("--") or (hash_comments and stripped.startswith("#")):
+            # Line comment runs to the next newline (or end of string) —
+            # or to a bare carriage return too, for BigQuery.
+            if hash_comments:
+                newline = next((i for i, ch in enumerate(stripped) if ch in "\r\n"), -1)
+            else:
+                newline = stripped.find("\n")
             s = "" if newline == -1 else stripped[newline + 1 :]
             continue
         if stripped.startswith("/*"):
@@ -488,7 +495,12 @@ class RemoteQueryEngine:
         job_config = bigquery.QueryJobConfig(labels=job_labels) if job_labels else None
 
         # --- Phase 1a: COUNT(*) pre-check ---
-        count_sql = f"SELECT COUNT(*) FROM ({bq_sql}) AS _cnt"
+        # `terminate_subquery_body` guards against a trailing line comment
+        # (e.g. `-- generated;`, left by `_strip_bq_trailing_terminator`)
+        # swallowing the wrapper's own closing paren.
+        from src.sql_masking import terminate_subquery_body
+
+        count_sql = f"SELECT COUNT(*) FROM ({terminate_subquery_body(bq_sql)}) AS _cnt"
         try:
             count_job = client.query(count_sql, job_config=job_config)
             count_arrow = count_job.to_arrow()

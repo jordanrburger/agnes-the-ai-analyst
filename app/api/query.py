@@ -1005,7 +1005,6 @@ def _scan_and_mask_sql(
     mask_comments: bool,
     strict: bool,
     mask_literals: bool = True,
-    hash_comments: bool = False,
 ) -> str:
     """One left-to-right, linear-time pass recognizing every span DuckDB
     itself treats as opaque, blanking the ones each caller (``_mask_sql_noise``,
@@ -1043,12 +1042,10 @@ def _scan_and_mask_sql(
       ``/* a /* b */`` alone is a parser error), so the depth counter below
       is required for correctness, not just extra caution — a non-nesting
       scanner would close on the first inner ``*/`` and un-comment real SQL
-      that DuckDB itself still treats as commented out.
-    * ``#`` line comments — blanked only when BOTH ``mask_comments`` and
-      ``hash_comments`` are true. DuckDB does NOT treat ``#`` as a comment
-      opener, so this branch is opt-in and only the BigQuery call sites in
-      ``src/remote_query.py`` set ``hash_comments=True``; every DuckDB-path
-      caller keeps the default ``False`` and is unaffected.
+      that DuckDB itself still treats as commented out. DuckDB does NOT
+      treat ``#`` as a comment opener, so this scanner never does either —
+      the BigQuery ``#`` comment style is handled by the engine-accurate
+      lexer in ``src/sql_masking.py`` instead.
 
     ``strict`` — see ``_UnterminatedSqlLiteralError``.
     """
@@ -1134,13 +1131,6 @@ def _scan_and_mask_sql(
                     out[k] = " "
             i = end
         elif ch == "-" and i + 1 < n and sql[i + 1] == "-":
-            j = sql.find("\n", i)
-            j = n if j == -1 else j
-            if mask_comments:
-                for k in range(i, j):
-                    out[k] = " "
-            i = j
-        elif ch == "#" and hash_comments:
             j = sql.find("\n", i)
             j = n if j == -1 else j
             if mask_comments:
