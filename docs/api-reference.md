@@ -3177,6 +3177,62 @@ registered on the sandboxed stdio server), `issue_queue_list`,
 `issue_reply`, `issue_resolve` (admin, HTTP transport only). UI: rail-foot
 button + user-menu item, every page.
 
+### `/api/support/changes` — external support-tracker receiver
+
+- /api/support/changes
+
+Inbound half of the optional support mirror: an instance mirrors its issue
+reports to a configured external tracker, and that tracker pushes status,
+category and public-comment changes back here. Vendor-neutral by
+requirement — Agnes talks to a configured endpoint and knows nothing about
+what is behind it.
+
+`POST /api/support/changes` takes `{"contract_version": 1, "changes": [...]}`,
+each change carrying `issue_id`, `issue_key`, `status`, `category`,
+`updated_at` and the **full** public comment thread. It answers `200` only
+once every change is durably applied: a non-2xx costs the sender nothing
+because its sweep re-pushes, while a premature `200` would lose the change
+in silence.
+
+**Authenticated by `AGNES_SUPPORT_PUSH_SECRET` alone — never a session or
+PAT.** The caller is a machine, so there is no user identity to require; the
+bearer token is compared in constant time on the request headers, before the
+body is read and before any repository is resolved. The secret must be at
+least 32 characters, and a shorter one is treated as unset. Same webhook
+carve-out class as `/api/webhooks/sharepoint/{connection_id}` and
+`/webhooks/jira`, which is why there is no CLI or MCP analogue: what it
+writes is already readable through `agnes issue show` and the issue MCP
+tools.
+
+Three behaviours a caller depends on. A change whose `updated_at` is not
+**strictly** newer than the one already applied is ignored whole, so two
+snapshots racing on one ticket cannot walk `status` backwards. Comments
+deduplicate on the tracker's own comment id, so a re-pushed thread inserts
+nothing and a comment Agnes itself sent is never re-imported. `author_kind`
+is taken verbatim and an unrecognised value is refused rather than
+defaulted.
+
+Responses: `200` with `{ok, applied, stale, unknown, conflicts,
+comments_added}`; `401 unauthorized`; `400 invalid_payload` /
+`unsupported_version`; `409 apply_conflict` when a concurrent push won a
+comment insert (retryable — re-push); `413` past 5 MiB; and `503
+not_configured` when no push secret is set, which is also what an instance
+with the feature switched off always answers.
+
+A report the tracker owns (`external_key` set) can no longer be resolved
+locally: `POST /api/admin/issues/{id}/resolve`, `agnes admin issue resolve`
+and the `issue_resolve` MCP tool answer `409 externally_managed`, because a
+local resolution is reverted by the tracker's next snapshot. Reports with no
+`external_key` resolve exactly as before.
+
+**Postgres-only**, like the issue routes above: `501
+requires_postgres_backend` on a DuckDB-backed instance, though only once a
+caller has authenticated.
+
+Config: `support.intake_url`, `support.cutover_at`,
+`support.retry_interval` in `instance.yaml`; `AGNES_SUPPORT_INTAKE_SECRET`
+and `AGNES_SUPPORT_PUSH_SECRET` in the environment only.
+
 ### `/api/admin/semantic-models` and `/api/semantic-models` — Open semantic-layer contract
 
 Admin CRUD over canonical Apache Ossie semantic-model documents, plus a

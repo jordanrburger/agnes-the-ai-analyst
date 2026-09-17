@@ -400,7 +400,17 @@
   function renderComment(c) {
     var card = el("div", { className: "iss-comment" });
     var meta = el("div", { className: "iss-comment-meta" });
-    meta.appendChild(el("span", { className: "iss-comment-author", text: c.author_email || c.author_id || "—" }));
+    // `author_display_name` FIRST: a comment synced from an external
+    // tracker has no local identity at all, so both fallbacks below are
+    // null and the author rendered as "—". It also wins for a local
+    // comment that somehow has one, which is the right precedence — a name
+    // is what a reader wants, an email is the fallback.
+    meta.appendChild(
+      el("span", {
+        className: "iss-comment-author",
+        text: c.author_display_name || c.author_email || c.author_id || "—",
+      })
+    );
     meta.appendChild(badge(c.author_kind === "admin" ? "Admin" : "Reporter"));
     meta.appendChild(el("span", { text: relTime(c.created_at) }));
     card.appendChild(meta);

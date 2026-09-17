@@ -105,6 +105,50 @@ def test_the_refusal_is_not_an_existence_oracle(state_backend, seeded_app_both):
     assert r.status_code == 404 and r.json()["detail"]["error"] == "issue_not_found"
 
 
+def test_the_ownership_check_lives_in_the_guarded_update(state_backend, seeded_app_both):
+    """Devin review on #2611 — the check must not be a separate read.
+
+    The handler used to read ``external_key`` and then call ``resolve()`` in
+    its own transaction, so an outbound filing committing between the two
+    let a local resolve land on a report the tracker had just taken over.
+    Driving the repository directly is what proves the guard moved: if it
+    were still only in the API layer, this call would resolve the report.
+    """
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+    from src.repositories.issue_reports_pg import IssueExternallyManaged
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _mirror(row["id"])
+
+    with pytest.raises(IssueExternallyManaged) as caught:
+        issue_reports_repo().resolve(row["id"], resolved_by="admin@example.com", resolution_note="fixed")
+
+    assert caught.value.external_key == "EXT-123"
+    assert issue_reports_repo().get(row["id"])["status"] == "open"
+
+
+def test_an_already_resolved_unmirrored_report_still_says_already_resolved(state_backend, seeded_app_both):
+    """The two 409s stay distinguishable.
+
+    Folding ownership into the same guard means one zero-row update now has
+    three causes; this pins that the pre-existing one still reports itself
+    correctly rather than being swallowed by the new branch.
+    """
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+    from src.repositories.issue_reports_pg import IssueAlreadyResolved
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    repo = issue_reports_repo()
+    repo.resolve(row["id"], resolved_by="admin@example.com", resolution_note="fixed")
+
+    with pytest.raises(IssueAlreadyResolved):
+        repo.resolve(row["id"], resolved_by="other@example.com", resolution_note="again")
+
+
 def test_a_non_admin_is_still_refused_before_anything_else(state_backend, seeded_app_both):
     _pg_only(state_backend)
     c = seeded_app_both["client"]

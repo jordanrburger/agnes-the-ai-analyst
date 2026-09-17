@@ -15087,7 +15087,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "0.101.0"
+    "version": "0.83.7"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -62348,6 +62348,32 @@
         "summary": "My Suggestions",
         "tags": [
           "authoring-suggestions"
+        ]
+      }
+    },
+    "/api/support/changes": {
+      "post": {
+        "description": "Apply a batch of external-tracker changes; 200 only once durable.",
+        "operationId": "receive_support_changes_api_support_changes_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Receive Support Changes",
+        "tags": [
+          "support"
         ]
       }
     },

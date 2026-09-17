@@ -306,6 +306,129 @@ class TestApplying:
         assert r.status_code == 200 and r.json()["applied"] == 0
 
 
+class TestFieldBounds:
+    """Devin review on #2611 — the 5 MiB body cap bounds the request, not a field."""
+
+    def test_a_comment_body_over_the_local_cap_is_refused(self, state_backend, seeded_app_both):
+        """8000 is what `CommentCreate` allows a person to write.
+
+        Both land in the same column and render on the same surfaces, so a
+        synced thread must not be able to hold something no reporter could
+        have typed. Without this one 500,000-character comment rode the
+        request cap straight into the database.
+        """
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+        huge = {"id": "1", "body": "x" * 8001, "author_kind": "admin", "created_at": T0}
+
+        r = _push(c, [_change(row["id"], comments=[huge])])
+
+        assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
+        assert c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"] == []
+
+    def test_a_comment_body_at_the_cap_is_accepted(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+        at_cap = {"id": "1", "body": "x" * 8000, "author_kind": "admin", "created_at": T0}
+
+        assert _push(c, [_change(row["id"], comments=[at_cap])]).status_code == 200
+
+    @pytest.mark.parametrize(
+        "over",
+        [
+            {"issue_key": "E" * 129},
+            {"category": "C" * 301},
+        ],
+    )
+    def test_oversized_metadata_is_refused(self, state_backend, seeded_app_both, over):
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+        r = _push(c, [{**_change(row["id"]), **over}])
+        assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
+
+    def test_an_oversized_display_name_is_refused(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+        comment = {"id": "1", "body": "hi", "author_kind": "admin", "created_at": T0, "author_display_name": "N" * 301}
+        r = _push(c, [_change(row["id"], comments=[comment])])
+        assert r.status_code == 400
+
+
+class TestTimestampsMustCarryAnOffset:
+    """Devin review on #2611 — a naive timestamp weakens the fence.
+
+    `external_updated_at` is `timestamptz`, so a value with no offset is
+    resolved against whatever the session timezone happens to be. Since that
+    column IS the ordering fence, a naive value can order two snapshots
+    wrongly and apply stale tracker state.
+    """
+
+    @pytest.mark.parametrize(
+        "naive",
+        ["2026-09-10T12:00:00", "2026-09-10 12:00:00", "2026-09-10"],
+    )
+    def test_a_naive_change_timestamp_is_refused(self, state_backend, seeded_app_both, naive):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+
+        r = _push(c, [_change(row["id"], updated_at=naive)])
+
+        assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
+        assert c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["status"] == "open"
+
+    def test_a_naive_comment_timestamp_is_refused(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+        comment = {"id": "1", "body": "hi", "author_kind": "admin", "created_at": "2026-09-10T12:00:00"}
+        r = _push(c, [_change(row["id"], comments=[comment])])
+        assert r.status_code == 400
+
+    @pytest.mark.parametrize(
+        "aware", ["2026-09-10T12:00:00+00:00", "2026-09-10T12:00:00Z", "2026-09-10T14:00:00+02:00"]
+    )
+    def test_an_offset_bearing_timestamp_is_accepted(self, state_backend, seeded_app_both, aware):
+        """Every spelling a real sender emits must still work — including
+        `Z`, which `datetime.fromisoformat` accepts from 3.11 on."""
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+        assert _push(c, [_change(row["id"], updated_at=aware)]).status_code == 200
+
+
+class TestSyncedAuthorIsVisible:
+    def test_the_display_name_is_returned_for_a_synced_comment(self, state_backend, seeded_app_both):
+        """Devin review on #2611 — the column existed and nothing read it.
+
+        A synced comment has no `author_email` and no `author_id`, so every
+        display surface fell through to "—". The API must carry the name for
+        the web page and both CLIs to have anything to show.
+        """
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+        comment = {
+            "id": "10234",
+            "body": "we shipped a fix",
+            "author_kind": "admin",
+            "author_display_name": "Taylor Support (Agnes Support)",
+            "created_at": T0,
+        }
+        _push(c, [_change(row["id"], comments=[comment])])
+
+        got = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"][0]
+        assert got["author_display_name"] == "Taylor Support (Agnes Support)"
+        assert got["author_email"] is None and got["author_id"] is None, (
+            "the premise of the bug: both local identity fields are empty, so "
+            "any surface that does not read author_display_name shows nothing"
+        )
+
+
 class TestConcurrentInsertConflict:
     """What happens when the partial unique index actually fires.
 
@@ -337,7 +460,16 @@ class TestConcurrentInsertConflict:
         def fake(repo_self, *args, **kw):
             target = kw.get("issue_id", args[0] if args else None)
             if target == issue_id:
-                raise IntegrityError("INSERT ...", {}, Exception("duplicate key"))
+                # Must name the index. Only THAT violation is a retryable
+                # conflict; the endpoint re-raises anything else, so a
+                # generic "duplicate key" here would not exercise the path
+                # this class is about (and silently tested the wrong branch
+                # until the narrowing landed).
+                raise IntegrityError(
+                    "INSERT ...",
+                    {},
+                    Exception('duplicate key value violates unique constraint "uq_issue_comments_external_id"'),
+                )
             return real(repo_self, *args, **kw)
 
         return fake
@@ -383,6 +515,44 @@ class TestConcurrentInsertConflict:
         assert r.json()["conflicts"] == 1 and r.json()["applied"] == 1
         after = c.get(f"/api/issues/{survivor['id']}", headers=_auth(tok)).json()
         assert after["status"] == "resolved", "the change after the conflict never ran"
+
+
+    def test_an_unrelated_integrity_error_is_not_called_a_conflict(self, state_backend, seeded_app_both, monkeypatch):
+        """Devin review on #2611 — one diagnosis for every IntegrityError.
+
+        Only the deduplication index means "a concurrent push won"; any
+        other constraint failure is a defect that no amount of re-pushing
+        fixes. Reporting it as `apply_conflict` would put the sender in a
+        retry loop for ever behind an error describing something that did
+        not happen, so it must surface as a real 500 instead.
+        """
+        _pg_only(state_backend)
+        from sqlalchemy.exc import IntegrityError
+
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+
+        from src.repositories import issue_reports_repo
+
+        repo = issue_reports_repo()
+
+        def fake(repo_self, *args, **kw):
+            raise IntegrityError(
+                "INSERT ...", {}, Exception('null value in column "body" violates not-null constraint')
+            )
+
+        monkeypatch.setattr(type(repo), "apply_external_change", fake)
+
+        # It propagates rather than being converted here, which is the whole
+        # point: `app/main.py`'s handler turns it into a real 500 with a
+        # stack trace. TestClient re-raises server exceptions, so the raise
+        # IS the assertion — a `409` would mean the narrowing had failed.
+        with pytest.raises(IntegrityError):
+            c.post(
+                "/api/support/changes",
+                json={"contract_version": 1, "changes": [_change(row["id"])]},
+                headers=_auth(SECRET),
+            )
 
 
 class TestIsolation:

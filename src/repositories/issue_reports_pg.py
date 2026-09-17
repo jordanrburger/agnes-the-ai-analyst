@@ -32,6 +32,20 @@ class IssueAlreadyResolved(Exception):
     resolver's signature must not be overwritten."""
 
 
+class IssueExternallyManaged(Exception):
+    """``resolve()`` on a report an external tracker owns.
+
+    Carries the external key, because the only useful thing to tell the
+    admin is where to go and close it instead. Raised from inside the
+    guarded UPDATE's follow-up read rather than decided by the caller, so
+    the check cannot be outrun by an outbound filing that lands between.
+    """
+
+    def __init__(self, external_key: str):
+        super().__init__(external_key)
+        self.external_key = external_key
+
+
 def _row(mapping: Any) -> dict[str, Any]:
     d = dict(mapping)
     ctx = d.get("context_json")
@@ -167,9 +181,21 @@ class IssueReportsPgRepository:
         rowcount instead makes the database the arbiter: the winner updates
         one row, the loser updates none and gets the 409 the API promises.
 
-        A zero-row update has two causes and they are not the same answer, so
-        the follow-up read separates them: the row is gone (``None`` -> 404)
-        or someone else just resolved it (``IssueAlreadyResolved`` -> 409).
+        **``external_key IS NULL`` is part of the same guard, not a check the
+        caller makes first.** An external tracker owns the status of a report
+        it holds, and the API reads the key before calling this — but those
+        are two transactions, and the outbound filing that sets the key can
+        commit in between. The local resolve would then commit against a
+        report the tracker had just taken over, the tracker would never learn
+        of it, and its next snapshot would reopen the report and strand the
+        note. Putting the condition in the UPDATE closes the window for the
+        same reason the status condition is there.
+
+        A zero-row update now has three causes and they are three different
+        answers, so the follow-up read separates them: the row is gone
+        (``None`` -> 404), a tracker owns it (``IssueExternallyManaged`` ->
+        409), or someone else just resolved it (``IssueAlreadyResolved`` ->
+        409).
         """
         with self._engine.begin() as conn:
             updated = conn.execute(
@@ -178,17 +204,26 @@ class IssueReportsPgRepository:
                     UPDATE issue_reports
                        SET status = 'resolved', resolved_at = current_timestamp, resolved_by = :by,
                            resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp
-                     WHERE id = :id AND status <> 'resolved'
+                     WHERE id = :id AND status <> 'resolved' AND external_key IS NULL
                     """
                 ),
                 {"id": issue_id, "by": resolved_by, "note": resolution_note},
             ).rowcount
             if not updated:
-                still_there = conn.execute(
-                    sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}
-                ).scalar()
-                if still_there is None:
+                row = (
+                    conn.execute(
+                        sa.text("SELECT status, external_key FROM issue_reports WHERE id = :id"), {"id": issue_id}
+                    )
+                    .mappings()
+                    .first()
+                )
+                if row is None:
                     return None
+                # Ownership first: a report that is BOTH externally managed
+                # and already resolved is the tracker's either way, and
+                # "resolve it over there" is the actionable answer.
+                if row["external_key"]:
+                    raise IssueExternallyManaged(row["external_key"])
                 raise IssueAlreadyResolved(issue_id)
         return self.get(issue_id)
 
@@ -253,6 +288,27 @@ class IssueReportsPgRepository:
                            -- The payload names nobody, and inventing a
                            -- resolver would put a false name on the record.
                            resolved_by = CASE WHEN :is_resolved THEN resolved_by ELSE NULL END,
+                           -- Cleared on the way out with the rest of the
+                           -- resolution. Left behind, a note written for an
+                           -- earlier resolution reads as if it explained the
+                           -- next one, on a report that says open in between.
+                           resolution_note = CASE WHEN :is_resolved THEN resolution_note ELSE NULL END,
+                           -- Bumped when the STATUS moves, not only when a
+                           -- comment arrives. The queue orders on this, and a
+                           -- status change is activity by the same definition
+                           -- `resolve()` already uses — without this a
+                           -- resolve or reopen carrying no comment stays
+                           -- buried at its old position. A snapshot that only
+                           -- refreshes unchanged metadata leaves it alone.
+                           -- CAST because `:status` is also the assignment
+                           -- above: one bind used as both a varchar target
+                           -- and a comparison leaves Postgres unable to
+                           -- deduce its type (`AmbiguousParameter`). Same
+                           -- trap `:is_resolved` sidesteps below.
+                           last_activity_at = CASE
+                               WHEN status IS DISTINCT FROM CAST(:status AS varchar) THEN current_timestamp
+                               ELSE last_activity_at
+                           END,
                            updated_at = current_timestamp
                      WHERE id = :id
                        AND (external_updated_at IS NULL OR external_updated_at < :updated_at)

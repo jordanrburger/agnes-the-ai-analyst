@@ -346,6 +346,77 @@ class TestResolutionBookkeeping:
         assert repo.get(issue["id"])["resolved_at"] == T0
 
 
+class TestActivityAndResolutionBookkeeping:
+    """Devin review on #2611 — three fields the apply was leaving stale."""
+
+    def test_a_status_only_change_bumps_last_activity(self, repo, issue):
+        """The queue orders on ``last_activity_at``.
+
+        A resolve or reopen carrying no comment is still activity — local
+        ``resolve()`` treats it as such — so without this the report stays
+        buried at its old queue position and the detail view reports the
+        wrong "last activity".
+        """
+        before = repo.get(issue["id"])["last_activity_at"]
+
+        repo.apply_external_change(
+            issue["id"], status="resolved", external_category=None, external_updated_at=T0, comments=[]
+        )
+
+        assert repo.get(issue["id"])["last_activity_at"] > before
+
+    def test_a_metadata_only_refresh_leaves_last_activity_alone(self, repo, issue):
+        """The other half, and the reason this is not just "always bump".
+
+        The sweep re-pushes recent tickets every run. If an unchanged
+        snapshot bumped activity, every mirrored report would float to the
+        top of the queue hourly and the ordering would carry no information.
+        """
+        repo.apply_external_change(
+            issue["id"], status="open", external_category=None, external_updated_at=T0, comments=[]
+        )
+        settled = repo.get(issue["id"])["last_activity_at"]
+
+        repo.apply_external_change(
+            issue["id"],
+            status="open",
+            external_category="Technical issues",
+            external_updated_at=T0 + timedelta(minutes=5),
+            comments=[],
+        )
+
+        assert repo.get(issue["id"])["last_activity_at"] == settled
+
+    def test_reopening_clears_the_resolution_note(self, repo, issue):
+        """A note explains ONE resolution.
+
+        Left behind on a reopen it reads as the explanation for whatever
+        resolution comes next, and shows on a report that says open in the
+        meantime.
+        """
+        repo.resolve(issue["id"], resolved_by="admin@example.com", resolution_note="fixed in version 1")
+        assert repo.get(issue["id"])["resolution_note"] == "fixed in version 1"
+
+        repo.apply_external_change(
+            issue["id"], status="open", external_category=None, external_updated_at=T0, comments=[]
+        )
+
+        row = repo.get(issue["id"])
+        assert row["status"] == "open"
+        assert row["resolution_note"] is None
+        assert row["resolved_at"] is None and row["resolved_by"] is None
+
+    def test_a_resolved_snapshot_keeps_the_note_it_already_had(self, repo, issue):
+        """Clearing on reopen must not mean clearing on every apply."""
+        repo.resolve(issue["id"], resolved_by="admin@example.com", resolution_note="fixed in version 1")
+
+        repo.apply_external_change(
+            issue["id"], status="resolved", external_category=None, external_updated_at=T0, comments=[]
+        )
+
+        assert repo.get(issue["id"])["resolution_note"] == "fixed in version 1"
+
+
 class TestAtomicity:
     def test_a_bad_comment_rolls_back_the_whole_change(self, repo, issue):
         """Applied-before-200 is only true if it is all-or-nothing.
