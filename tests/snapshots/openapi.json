@@ -62351,6 +62351,32 @@
         ]
       }
     },
+    "/api/support/changes": {
+      "post": {
+        "description": "Apply a batch of external-tracker changes; 200 only once durable.",
+        "operationId": "receive_support_changes_api_support_changes_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Receive Support Changes",
+        "tags": [
+          "support"
+        ]
+      }
+    },
     "/api/sync/manifest": {
       "get": {
         "description": "Return hash-based manifest of all synced data, filtered per user.\n\nSide-effect: stamps ``users.last_pull_at`` so the /home status frame\ncan show when the analyst last pulled. This GET is the canonical\n\"I am about to sync\" signal \u2014 agnes pull hits it first, then\ndownloads parquets whose hash changed. UI bumps (manifest browsed in\na browser session) also count; cheap and accurate enough for a\nhomepage card.",

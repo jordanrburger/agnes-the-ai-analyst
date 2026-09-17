@@ -169,3 +169,4 @@
 0121_agent_runs
 0122_session_facets
 0123_knowledge_item_follow_ups
+0124_issue_reports_external

@@ -207,6 +207,25 @@ class FakeIngestor:
         return True
 
 
+@pytest.fixture(autouse=True)
+def _reset_fake_ingestor():
+    """Clear `FakeIngestor`'s CLASS-level registries before every test here.
+
+    Those registries (see the class docstring) deliberately outlive an
+    individual `_Ingestor` instance, so they also outlive the TEST that
+    filled them. `crawl_env` resets them, but the tests that drive the
+    `_ingest_with_retry` / `_ingest_file_result` helpers directly do not
+    request it — so a `stable_id` some earlier test ingested was still
+    present, and `ingest()` returned `was_new=False` for a first-ever
+    ingest. Under xdist that made the outcome depend on which tests happened
+    to share a worker: `TestIngestTransientRetry::test_a_transient_error_is_
+    retried_then_succeeds` passed in file order and failed on the shard
+    where it landed after `test_a_changed_ctag_re_ingests_the_same_stable_id`.
+    """
+    FakeIngestor.reset()
+    yield
+
+
 class ConvertResult:
     def __init__(self, markdown: str, engine: str = "fake", image_count: int = 0) -> None:
         self.markdown = markdown

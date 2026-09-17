@@ -208,6 +208,28 @@ function _extNotIndexedCounts(status) {
 function _extRenderHeadTiles(connId, status) {
   const notIndexedEl = document.getElementById(`sp-tile-notindexed-${connId}`);
   if (notIndexedEl) notIndexedEl.textContent = _extNum(_extNotIndexedCounts(status));
+  // `Last run` (issue #2595) — server-rendered from `file_source.last_crawl`
+  // at first paint, refreshed here from whichever run the poll says is
+  // newest: a live one first, then the newest ENDED one, preferring a
+  // failure over a completion exactly as `_extRunRowHtml` does (the server
+  // only ever carries `last_failed` when it postdates `last_completed`).
+  // `_spLastRunTile` (data_sources_page.js) does the formatting for both
+  // callers, so the two can never word the same run differently.
+  const lastRunEl = document.getElementById(`sp-tile-lastrun-${connId}`);
+  if (lastRunEl && typeof _spLastRunTile === "function") {
+    const newest = status.running || status.last_failed || status.last_completed || null;
+    const tile = _spLastRunTile(
+      newest && {
+        status: newest.outcome || newest.stored_status,
+        started_at: newest.started_at,
+        finished_at: newest.finished_at,
+        checkpoint_at: newest.checkpoint_at,
+      },
+    );
+    lastRunEl.className = `ds-pipe__v ${tile.tone}`;
+    lastRunEl.title = tile.title;
+    lastRunEl.textContent = tile.text;
+  }
   const spentEl = document.getElementById(`sp-tile-spent-${connId}`);
   if (spentEl) {
     const last = status.last_completed;
