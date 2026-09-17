@@ -122,11 +122,11 @@ so declining to re-attach would leave a disconnected source queryable until a
 restart. The per-request cost is paid by caching the registry view for
 `AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30), not by skipping the
 check; rebuild/prewarm always read fresh.
-Two cleanups stop the orphan existing at all: `DELETE /api/admin/registry/
-{id}` removes `extracts/<source_type>/` when the source's last row goes and
-that extract is remote-capable, and every connector's `rebuild_from_registry`
-disarms the row (`src/remote_attach_cleanup.py`) on its nothing-to-build
-branches rather than returning `skipped` with the file untouched.
+What stops the orphan existing is the connector side: every
+`rebuild_from_registry` disarms the row (`src/remote_attach_cleanup.py`) on its
+nothing-to-build branches rather than returning `skipped` with the file
+untouched. Nothing deletes the extract directory or an existing `sync_state`
+row — this change withholds rather than deletes; see #2606.
 
 Deeper architecture notes: [`docs/architecture.md`](docs/architecture.md).
 

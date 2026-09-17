@@ -12,8 +12,8 @@ had "disconnected" in the UI.
 The fix inverts the source of truth: the registry says which sources need a
 remote attach, and the extract directory is derived state that may be stale.
 This file pins that, on all three paths that used to trust the file alone
-(rebuild, query, startup prewarm), plus the two cleanups that stop the orphan
-existing in the first place.
+(rebuild, query, startup prewarm), plus the connector-side disarm that stops
+the orphan `_remote_attach` existing in the first place.
 
 The positive controls matter as much as the refusals here: a gate that denies
 everything would also make every assertion below pass.
@@ -31,11 +31,7 @@ import pytest
 
 from src.db import _reattach_remote_extensions
 from src.orchestrator import SyncOrchestrator
-from src.remote_attach_cleanup import (
-    disarm_remote_attach,
-    extract_has_remote_attach,
-    remove_orphan_remote_extract,
-)
+from src.remote_attach_cleanup import disarm_remote_attach, extract_has_remote_attach
 from src.remote_extension_prewarm import prewarm_remote_attach_extensions
 
 
@@ -57,7 +53,7 @@ def _registry(monkeypatch, rows, *, raises: bool = False) -> None:
     """Point the gate's registry read at *rows*.
 
     Patched at ``src.repositories.table_registry_repo`` rather than at the gate
-    itself, so :func:`src.remote_attach_gate.registered_remote_sources` — the
+    itself, so :func:`src.remote_attach_gate.registered_remote_tables` — the
     part that decides what "registered remote row" means — is under test too.
     """
     from src.remote_attach_gate import invalidate_registry_cache
@@ -517,94 +513,14 @@ class TestDisarm:
         assert outcome == {"disarmed": False, "reason": "nothing_to_disarm"}
 
 
-class TestOrphanExtractRemoval:
-    def test_removes_a_remote_capable_extract(self, tmp_path):
-        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
-
-        outcome = remove_orphan_remote_extract(tmp_path, "snowflake")
-
-        assert outcome["removed"] is True
-        assert not (tmp_path / "snowflake").exists()
-
-    def test_leaves_a_batch_extract_alone(self, tmp_path):
-        """Narrow on purpose: a Keboola/local extract carries no credential
-        reference, so deleting an admin's parquets buys nothing."""
-        d = tmp_path / "keboola"
-        (d / "data").mkdir(parents=True)
-        duckdb.connect(str(d / "extract.duckdb")).close()
-
-        outcome = remove_orphan_remote_extract(tmp_path, "keboola")
-
-        assert outcome == {"removed": False, "reason": "not_remote_capable"}
-        assert d.exists()
-
-    def test_refuses_a_source_type_that_is_not_an_identifier(self, tmp_path):
-        assert remove_orphan_remote_extract(tmp_path, "../etc")["reason"] == "unsafe_source_type"
-
-    def test_refuses_a_symlink_that_leaves_the_extracts_root(self, tmp_path):
-        outside = tmp_path / "outside"
-        _write_extract(outside / "extract.duckdb")
-        extracts = tmp_path / "extracts"
-        extracts.mkdir()
-        (extracts / "snowflake").symlink_to(outside, target_is_directory=True)
-
-        outcome = remove_orphan_remote_extract(extracts, "snowflake")
-
-        assert outcome["reason"] == "outside_extracts_root"
-        assert (outside / "extract.duckdb").exists()
-
-    def test_probe_reports_false_for_a_missing_extract(self, tmp_path):
-        assert extract_has_remote_attach(tmp_path / "nope") is False
-
-
-class TestUnregisterLastTableCleansUpTheExtract:
-    """``DELETE /api/admin/registry/{id}`` — the manual remediation the issue
-    reporter had to perform by hand, done by the endpoint."""
+class TestUnregisterDropsTheMaterializedParquet:
+    """``DELETE /api/admin/registry/{id}`` — the one filesystem cleanup this
+    change makes. It does NOT remove the source's extract directory: see the
+    handler's docstring for why that was pulled back out."""
 
     @staticmethod
     def _auth(token: str) -> dict:
         return {"Authorization": f"Bearer {token}"}
-
-    def test_last_remote_row_takes_the_extract_directory_with_it(self, seeded_app):
-        from src.repositories import table_registry_repo
-
-        data_dir = seeded_app["env"]["data_dir"]
-        _write_extract(data_dir / "extracts" / "snowflake" / "extract.duckdb")
-        table_registry_repo().register(
-            id="sales",
-            name="sales",
-            source_type="snowflake",
-            bucket="DB.PUBLIC",
-            source_table="SALES",
-            query_mode="remote",
-        )
-
-        c = seeded_app["client"]
-        r = c.delete("/api/admin/registry/sales", headers=self._auth(seeded_app["admin_token"]))
-
-        assert r.status_code == 204, r.text
-        assert not (data_dir / "extracts" / "snowflake").exists()
-
-    def test_a_source_that_still_has_rows_keeps_its_extract(self, seeded_app):
-        from src.repositories import table_registry_repo
-
-        data_dir = seeded_app["env"]["data_dir"]
-        _write_extract(data_dir / "extracts" / "snowflake" / "extract.duckdb")
-        for table_id in ("sales", "orders"):
-            table_registry_repo().register(
-                id=table_id,
-                name=table_id,
-                source_type="snowflake",
-                bucket="DB.PUBLIC",
-                source_table=table_id.upper(),
-                query_mode="remote",
-            )
-
-        c = seeded_app["client"]
-        r = c.delete("/api/admin/registry/sales", headers=self._auth(seeded_app["admin_token"]))
-
-        assert r.status_code == 204, r.text
-        assert (data_dir / "extracts" / "snowflake" / "extract.duckdb").exists()
 
     def test_the_materialized_parquet_goes_for_any_connector(self, seeded_app):
         """Pre-#2587 the parquet drop was gated on
@@ -774,65 +690,6 @@ class TestDevinReviewFollowUps:
 
         assert clean is False, "reconcile must be skipped, not run against a truncated pair list"
 
-    def test_an_orphans_remote_row_gets_no_sync_state(self, tmp_path, monkeypatch):
-        """`_update_sync_state` skips `materialized` and nothing else, and
-        `_build_manifest_for_user` defaults a registry-less sync_state row to
-        `query_mode='local'` — so an unfiltered orphan became a manifest entry
-        advertising a parquet that does not exist."""
-        _write_extract(
-            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
-            alias="ext",
-            extension="httpfs",
-            token_env="",
-            meta_rows=[("sales", "remote"), ("cached", "local")],
-        )
-        _registry(monkeypatch, [])
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "analytics").mkdir(parents=True, exist_ok=True)
-
-        seen: list[list] = []
-        monkeypatch.setattr(
-            SyncOrchestrator,
-            "_update_sync_state",
-            lambda self, meta_rows, source_name: seen.append(list(meta_rows)),
-        )
-        SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb")).rebuild()
-
-        published = {row[0] for rows in seen for row in rows}
-        assert "cached" in published
-        assert "sales" not in published
-
-    def test_a_registration_that_lands_mid_cleanup_keeps_its_extract(self, tmp_path):
-        """The emptiness check and the delete are not atomic — the registry
-        write lock is per table id. The predicate is re-asked immediately
-        before ``rmtree``."""
-        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
-
-        outcome = remove_orphan_remote_extract(tmp_path, "snowflake", still_orphaned=lambda: False)
-
-        assert outcome == {"removed": False, "reason": "no_longer_orphaned"}
-        assert (tmp_path / "snowflake" / "extract.duckdb").exists()
-
-    def test_an_unanswerable_recheck_does_not_authorise_the_delete(self, tmp_path):
-        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
-
-        def boom():
-            raise RuntimeError("registry unreachable")
-
-        outcome = remove_orphan_remote_extract(tmp_path, "snowflake", still_orphaned=boom)
-
-        assert outcome["reason"] == "recheck_failed"
-        assert (tmp_path / "snowflake" / "extract.duckdb").exists()
-
-    def test_a_confirmed_orphan_is_still_removed(self, tmp_path):
-        """Positive control for the two above."""
-        _write_extract(tmp_path / "snowflake" / "extract.duckdb")
-
-        outcome = remove_orphan_remote_extract(tmp_path, "snowflake", still_orphaned=lambda: True)
-
-        assert outcome["removed"] is True
-        assert not (tmp_path / "snowflake").exists()
-
     def test_bigquery_disarms_when_the_project_is_cleared(self, tmp_path, monkeypatch):
         from connectors.bigquery import extractor
 
@@ -982,178 +839,12 @@ class TestPartialUnregistration:
     def test_the_source_is_still_attached_for_the_survivor(self, tmp_path, monkeypatch, captured_conn, sf_egress):
         """The ATTACH itself stays per-source: one live remote table is reason
         enough to log in, and refusing it would take the survivor down too."""
-        conn, sql_calls = captured_conn
+        conn, _sql_calls = captured_conn
         _registry(monkeypatch, [_remote_row("snowflake", "orders")])
 
         SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
 
         assert "attach" in sf_egress
-
-
-class TestStaleSyncStateIsCleared:
-    """Filtering the input to `_update_sync_state` stops a REWRITE, not a row
-    an earlier rebuild already wrote (Devin review, PR #2600).
-
-    `_update_sync_state` only upserts. The reported instance was already in
-    exactly this state — a `sync_state` row for a table whose registry row is
-    long gone — and `_build_manifest_for_user` defaults a registry-less row to
-    `query_mode='local'`, so `agnes pull` kept being offered a parquet that
-    does not exist.
-    """
-
-    def _rebuild(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "analytics").mkdir(parents=True, exist_ok=True)
-        return SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb")).rebuild()
-
-    def _orphan_with_stale_state(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        _write_extract(
-            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
-            alias="ext",
-            extension="httpfs",
-            url="https://example.invalid",
-            token_env="",
-            meta_rows=[("sales", "remote"), ("cached", "local")],
-        )
-        from src.repositories import sync_state_repo
-
-        sync_state_repo().update_sync("sales", rows=100, file_size_bytes=10, hash="abc")
-        sync_state_repo().update_sync("cached", rows=5, file_size_bytes=1, hash="def")
-
-    def test_the_orphans_stale_row_is_deleted(self, tmp_path, monkeypatch):
-        from src.repositories import sync_state_repo
-
-        self._orphan_with_stale_state(tmp_path, monkeypatch)
-        _registry(monkeypatch, [])
-        assert sync_state_repo().get_table_state("sales") is not None
-
-        self._rebuild(tmp_path, monkeypatch)
-
-        assert sync_state_repo().get_table_state("sales") is None
-
-    def test_a_local_row_in_the_same_extract_keeps_its_state(self, tmp_path, monkeypatch):
-        from src.repositories import sync_state_repo
-
-        self._orphan_with_stale_state(tmp_path, monkeypatch)
-        _registry(monkeypatch, [])
-
-        self._rebuild(tmp_path, monkeypatch)
-
-        assert sync_state_repo().get_table_state("cached") is not None
-
-    def test_an_unreadable_registry_deletes_nothing(self, tmp_path, monkeypatch):
-        """ "Unknown" is not "gone", and unlike a withheld view — which the next
-        rebuild puts back — a deleted sync_state row is unrecoverable."""
-        from src.repositories import sync_state_repo
-
-        self._orphan_with_stale_state(tmp_path, monkeypatch)
-        _registry(monkeypatch, [], raises=True)
-
-        self._rebuild(tmp_path, monkeypatch)
-
-        assert sync_state_repo().get_table_state("sales") is not None
-
-    def test_a_registered_remote_row_keeps_its_state(self, tmp_path, monkeypatch):
-        """Positive control."""
-        from src.repositories import sync_state_repo
-
-        self._orphan_with_stale_state(tmp_path, monkeypatch)
-        _registry(monkeypatch, [_remote_row("snowflake", "sales")])
-
-        self._rebuild(tmp_path, monkeypatch)
-
-        assert sync_state_repo().get_table_state("sales") is not None
-
-
-class TestClaimedNamesSurviveTheSyncStateClear:
-    """`sync_state` is keyed globally; the refusal is keyed `(source, name)`.
-
-    They disagree the moment a name moves between sources (Devin review, PR
-    #2600): an orphaned Snowflake `sales` on disk while a live BigQuery `sales`
-    is registered. Sources are walked in directory order, so BigQuery publishes
-    its state and Snowflake's cleanup would then delete it — the table stays
-    registered and queryable while vanishing from the manifest.
-    """
-
-    def _setup(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        _write_extract(
-            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
-            alias="ext",
-            extension="httpfs",
-            url="https://example.invalid",
-            token_env="",
-            meta_rows=[("sales", "remote")],
-        )
-        from src.repositories import sync_state_repo
-
-        sync_state_repo().update_sync("sales", rows=100, file_size_bytes=10, hash="abc")
-
-    def _rebuild(self, tmp_path):
-        (tmp_path / "analytics").mkdir(parents=True, exist_ok=True)
-        return SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb")).rebuild()
-
-    def test_another_sources_remote_row_keeps_the_name_alive(self, tmp_path, monkeypatch):
-        from src.repositories import sync_state_repo
-
-        self._setup(tmp_path, monkeypatch)
-        _registry(monkeypatch, [_remote_row("bigquery", "sales")])
-
-        self._rebuild(tmp_path)
-
-        assert sync_state_repo().get_table_state("sales") is not None
-
-    def test_a_local_row_anywhere_keeps_the_name_alive(self, tmp_path, monkeypatch):
-        """Not just remote rows — a local or materialized row owns that
-        globally-keyed sync_state entry just as much."""
-        from src.repositories import sync_state_repo
-
-        self._setup(tmp_path, monkeypatch)
-        _registry(monkeypatch, [{"name": "sales", "source_type": "keboola", "query_mode": "local"}])
-
-        self._rebuild(tmp_path)
-
-        assert sync_state_repo().get_table_state("sales") is not None
-
-    def test_a_registry_row_whose_id_is_the_name_keeps_it_alive(self, tmp_path, monkeypatch, caplog):
-        """sync_state may be keyed by a registry id rather than a name — and an
-        id-only match is genuinely ambiguous, so it is kept AND flagged.
-
-        `sync_state.table_id` holds either a registry id or a bare name, with
-        nothing recording which, so a row keyed `sales` may belong to this
-        orphan or to a live row whose id is `sales` and whose name is
-        `Sales Report`. `app/api/sync.py::_reg_for` resolves ids before names,
-        so keeping the wrong one serves the orphan's hash under the live row's
-        identity (Devin review, PR #2600). That predates this cleanup —
-        before it nothing deleted the orphan's row at all — and resolving it
-        needs provenance on sync_state. Keeping is the recoverable direction:
-        deleting a live table's bookkeeping is not put back until its next
-        sync. The warning is the operator's handle on it.
-        """
-        from src.repositories import sync_state_repo
-
-        self._setup(tmp_path, monkeypatch)
-        _registry(
-            monkeypatch, [{"id": "sales", "name": "Sales Report", "source_type": "keboola", "query_mode": "local"}]
-        )
-
-        with caplog.at_level(logging.WARNING):
-            self._rebuild(tmp_path)
-
-        assert sync_state_repo().get_table_state("sales") is not None
-        assert any("records no provenance" in r.message for r in caplog.records)
-
-    def test_a_name_nothing_claims_is_still_deleted(self, tmp_path, monkeypatch):
-        """Positive control — the guard must not block every delete."""
-        from src.repositories import sync_state_repo
-
-        self._setup(tmp_path, monkeypatch)
-        _registry(monkeypatch, [{"name": "unrelated", "source_type": "keboola", "query_mode": "local"}])
-
-        self._rebuild(tmp_path)
-
-        assert sync_state_repo().get_table_state("sales") is None
 
 
 class TestEveryRegistryWriteDropsTheCache:

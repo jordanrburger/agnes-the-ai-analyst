@@ -648,7 +648,8 @@ connector:
 - Your `rebuild_from_registry` (or equivalent) must *disarm* the extract —
   `src.remote_attach_cleanup.disarm_remote_attach` — on every branch where it
   has nothing to build (no remote rows, connection cleared, feature switched
-  off), instead of returning early and leaving the row on disk.
+  off), instead of returning early and leaving the row on disk. Nothing else
+  cleans up after you: unregistering a table does not delete the extract.
 - Never treat the presence of `_remote_attach` as proof a source is connected.
   The file outlives the registration; `table_registry` does not.
 

@@ -10450,17 +10450,14 @@ async def unregister_table(
     parquet behind on every unregistration, for no reason the allowlist
     ever expressed.
 
-    When the row was the LAST one registered for its `source_type` and
-    that source's extract carries a `_remote_attach`, the whole
-    `${DATA_DIR}/extracts/<source_type>/` directory goes too (#2587).
-    A remote-capable extract is a standing instruction to log into the
-    customer's warehouse with a stored credential: on the reported
-    instance it kept doing so for weeks after the admin had unregistered
-    every table and cleared the connection in the UI, visible in their
-    query history and billed as warehouse wake-ups.
-    `src.remote_attach_gate` makes that orphan inert regardless; this is
-    what stops it existing. Narrow on purpose — a batch extract with no
-    `_remote_attach` (Keboola, a local drop) is never removed.
+    The source's extract directory is NOT touched, even when this was its
+    last registered row. `src.remote_attach_gate` makes a leftover
+    `_remote_attach` inert — nothing replays it without a registry row
+    behind it — and each connector's `rebuild_from_registry` disarms the
+    file itself. Deleting the directory from here was tried and pulled
+    back out: it races a concurrent registration of another table under
+    the same source, and a wrong delete costs an operator their parquets
+    while a wrong keep costs nothing but disk.
 
     The table's `data_package_tables` memberships and `resource_grants`
     rows go with it — cleared inside `TableRegistryRepository.unregister`
@@ -10587,53 +10584,6 @@ async def unregister_table(
             e,
         )
 
-    # #2587 — the source's last row just went. A leftover remote-capable
-    # extract is not inert state: `rebuild()` and (on the legacy analytics
-    # backend) every read-only connection open replay its `_remote_attach`,
-    # authenticating to the customer's warehouse and running catalog
-    # discovery. Best-effort: the registry is already the source of truth for
-    # whether that replay happens (`src.remote_attach_gate`), so a failure
-    # here costs tidiness, not safety.
-    # #2587 — drop this process's cached registry view so a query path that
-    # still holds a credentialed ATTACH revalidates on its very next call
-    # instead of waiting out AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS. Other
-    # processes still wait out the TTL; there is no invalidation bus for this.
-    try:
-        from src.remote_attach_gate import invalidate_registry_cache
-
-        invalidate_registry_cache()
-    except Exception as e:  # noqa: BLE001 - a stale cache is bounded, never fatal
-        logger.warning("Could not invalidate the remote-attach registry cache: %s", e)
-
-    orphan_extract_removed = False
-    if source_type:
-        try:
-            from src.remote_attach_cleanup import remove_orphan_remote_extract
-
-            if not repo.list_by_source(source_type):
-                data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-                outcome = remove_orphan_remote_extract(
-                    data_dir / "extracts",
-                    source_type,
-                    # Re-asked immediately before the delete: this check and
-                    # the removal are not atomic (the registry write lock is
-                    # per table id), so a registration of a DIFFERENT table
-                    # under the same source can land in between and rebuild
-                    # the extract we are about to remove. See that function's
-                    # docstring for why the residual window is accepted.
-                    still_orphaned=lambda: not repo.list_by_source(source_type),
-                )
-                orphan_extract_removed = bool(outcome.get("removed"))
-        except Exception as e:
-            logger.warning(
-                "Failed to clean up the extract directory for source %s after unregistering "
-                "its last table (%s) — the attach is refused either way, but remove "
-                "extracts/%s by hand to be rid of the stale credential reference",
-                source_type,
-                e,
-                source_type,
-            )
-
     audit_repo().log(
         user_id=user.get("id"),
         action="unregister_table",
@@ -10644,7 +10594,6 @@ async def unregister_table(
                 "source_type": existing.get("source_type"),
                 "bucket": existing.get("bucket"),
                 "source_table": existing.get("source_table"),
-                "orphan_extract_removed": orphan_extract_removed,
                 **cascade,
             }
         ),

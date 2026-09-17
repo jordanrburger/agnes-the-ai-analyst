@@ -1214,7 +1214,6 @@ class SyncOrchestrator:
             meta_rows if not refused_remote_names else [row for row in meta_rows if row[0] not in refused_remote_names]
         )
         self._update_sync_state(sync_meta_rows, source_name)
-        self._clear_refused_remote_sync_state(refused_remote_names, source_name, remote_gate)
         return tables
 
     def _sync_ducklake_remote_views(
@@ -1615,137 +1614,11 @@ class SyncOrchestrator:
                 else [row for row in meta_rows if row[0] not in refused_remote_names]
             )
             self._update_sync_state(sync_meta_rows, source_name)
-            self._clear_refused_remote_sync_state(refused_remote_names, source_name, remote_gate)
 
         except Exception as e:
             logger.error("Failed to attach %s: %s", source_name, e)
 
         return tables
-
-    def _clear_refused_remote_sync_state(
-        self,
-        refused_names: set,
-        source_name: str,
-        remote_gate: RemoteAttachGate,
-    ) -> None:
-        """Delete the ``sync_state`` rows of remote ``_meta`` rows the gate refused.
-
-        #2587 (Devin review on PR #2600) — filtering them out of
-        :meth:`_update_sync_state`'s input stops them being *rewritten*, but
-        `_update_sync_state` only upserts; it deletes nothing. A row an earlier
-        rebuild already wrote survives, and
-        ``app/api/sync.py::_build_manifest_for_user`` tolerates a
-        registry-less sync_state row by defaulting it to ``query_mode='local'``
-        — so an admin's manifest keeps advertising a downloadable parquet that
-        does not exist. That is the state the reported instance was already in
-        before any of this ran, and no rebuild would ever have cleared it.
-
-        Only when the registry read SUCCEEDED. On an unreadable registry the
-        refusal means "unknown", not "gone", and deleting bookkeeping on it
-        would be unrecoverable — unlike withholding a view, which the next
-        rebuild puts back.
-
-        Keyed by the table's name, which is what
-        :func:`src.sync_state_key.resolve_sync_state_key_for_row` resolves to
-        for a table with no registry row — i.e. exactly the key this rebuild
-        would otherwise have republished under. A row still keyed by an OLD
-        registry id that differs from the name is not reached here; that one is
-        `unregister_table`'s to clear, and it has the id.
-
-        **A name still claimed by ANY registry row is never deleted** — by
-        ``name`` outright, and by ``id`` with a warning, since an id-only match
-        is ambiguous (see the inline comment). The
-        refusal is per ``(source_type, name)`` but ``sync_state`` is keyed
-        globally, so the two disagree the moment a name moves between sources:
-        an orphaned Snowflake ``sales`` row on disk while a live BigQuery
-        ``sales`` is registered. Sources are processed in directory order, so
-        BigQuery publishes its state and Snowflake's cleanup would then delete
-        it — the table stays registered and queryable while vanishing from the
-        manifest (Devin review on PR #2600). Checked against every registry
-        row's ``name`` AND ``id``, not just the remote ones: a local or
-        materialized row owns that key just as much.
-
-        Best-effort: a failure here leaves a stale manifest entry, which is the
-        status quo, and must not take down the rebuild.
-        """
-        if not refused_names or not remote_gate.registry_known():
-            return
-        try:
-            from src.repositories import sync_state_repo, table_registry_repo
-
-            registry_rows = table_registry_repo().list_all()
-            repo = sync_state_repo()
-        except Exception as e:  # noqa: BLE001 - bookkeeping cleanup is never fatal
-            logger.warning(
-                "Could not confirm which sync_state keys are still claimed before clearing "
-                "refused remote rows of %s (%s) — deleting nothing",
-                source_name,
-                e,
-            )
-            return
-        claimed_names: set[str] = set()
-        claimed_ids_only: set[str] = set()
-        for row in registry_rows:
-            name = str(row.get("name") or "")
-            row_id = str(row.get("id") or "")
-            if name:
-                claimed_names.add(name)
-            if row_id and row_id != name:
-                claimed_ids_only.add(row_id)
-        for table_name in sorted(refused_names):
-            if table_name in claimed_names:
-                logger.info(
-                    "Keeping sync_state for %r although %s's remote _meta row for it was "
-                    "refused — a live table_registry row is named that",
-                    table_name,
-                    source_name,
-                )
-                continue
-            if table_name in claimed_ids_only:
-                # Genuinely ambiguous, and deliberately resolved towards
-                # keeping. `sync_state.table_id` holds either a registry id or
-                # (for a table with no registry row) a bare name, with nothing
-                # recording which — so a row keyed `sales` may belong to this
-                # orphan OR to a live row whose id is `sales` and whose name is
-                # something else. `app/api/sync.py::_reg_for` resolves ids
-                # before names, so a preserved orphan is served under the live
-                # row's identity, hash and all (Devin review on PR #2600).
-                #
-                # That hazard predates this cleanup: before it, the orphan's
-                # row was never deleted at all, so every occurrence behaved
-                # this way. Keeping only the ambiguous case narrows it without
-                # introducing the opposite failure — deleting a live table's
-                # bookkeeping, which nothing puts back until its next sync.
-                # Resolving it properly needs provenance on the sync_state row
-                # itself — schema change, PG-first, every writer and the manifest
-                # readers involved: issue #2606.
-                logger.warning(
-                    "Keeping sync_state for %r although %s's remote _meta row for it was "
-                    "refused: a live table_registry row has it as its ID (under a different "
-                    "name), and sync_state records no provenance, so it cannot be told "
-                    "whose row this is. If %r never synced, its manifest entry may carry "
-                    "the orphan's hash — clear it by hand.",
-                    table_name,
-                    source_name,
-                    table_name,
-                )
-                continue
-            try:
-                if repo.clear_for_table(table_name):
-                    logger.info(
-                        "Cleared stale sync_state for %s.%s — no table_registry row registers "
-                        "it as a query_mode='remote' table, so the manifest must stop "
-                        "advertising it",
-                        source_name,
-                        table_name,
-                    )
-            except Exception as e:  # noqa: BLE001
-                logger.warning(
-                    "Could not clear sync_state for refused remote row %s.%s: %s",
-                    source_name,
-                    table_name,
-                    e,
-                )
 
     def _attach_remote_extensions(
         self,

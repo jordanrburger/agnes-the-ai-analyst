@@ -152,15 +152,10 @@ master view, the `sync_state` row (`_build_manifest_for_user` defaults a
 registry-less sync_state row to `query_mode='local'`, so it would advertise a
 parquet to `agnes pull` that does not exist) and the `view_ownership` claim
 (which would park the view name so no live source could ever take it). A
-`sync_state` row an earlier rebuild already wrote is **deleted**, not merely
-left unwritten — `_update_sync_state` only upserts, so an instance already
-carrying the orphan would otherwise keep advertising it forever. Never a name
-some live registry row still claims, though: `sync_state` is keyed globally
-while the refusal is per `(source_type, name)`, so an orphaned `sales` on one
-source must not delete a freshly registered `sales` on another. A match on a
-registry **id** rather than a name is ambiguous — `sync_state.table_id` holds
-either, with no provenance recorded — and is kept with a warning naming the
-table; see issue #2606 for the schema-level fix. This
+`sync_state` row an earlier rebuild already wrote is left alone: this stops the
+orphan being *republished*, it does not delete bookkeeping. Deleting it needs
+provenance on the row to be safe — `sync_state.table_id` holds either a
+registry id or a bare name with nothing recording which — which is issue #2606. This
 applies on both analytics backends — the legacy `_attach_and_create_views` and
 the DuckLake `_ingest_source_ducklake`, which would otherwise re-claim the
 names its own pre-scan had just released. Local and materialized rows in the
@@ -178,12 +173,13 @@ extract on unregistration the way `unregister_table` does a BigQuery one — so
 the dropped table's row would sit there being republished. Gating per row makes
 the rebuild correct on its own instead of depending on a connector having re-run.
 
-Two things also stop the orphan existing. `DELETE /api/admin/registry/{table_id}`
-removes `extracts/<source_type>/` when it unregisters the source's last row and
-that extract carries a `_remote_attach` (a batch extract with none is left alone),
-and each connector's `rebuild_from_registry` strips the row
-(`src/remote_attach_cleanup.py::disarm_remote_attach`) on the
-nothing-to-build branches instead of returning `skipped` with the file untouched.
+What stops the orphan existing is the connector side: each
+`rebuild_from_registry` strips the row
+(`src/remote_attach_cleanup.py::disarm_remote_attach`) on the nothing-to-build
+branches instead of returning `skipped` with the file untouched. The extract
+*directory* is deliberately never removed by the unregister handler — that
+races a concurrent registration of another table under the same source, and a
+wrong delete costs an operator their parquets while a wrong keep costs disk.
 
 ---
 
