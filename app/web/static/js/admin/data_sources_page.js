@@ -117,14 +117,55 @@ const CONNECTOR = {
    monitoring page to send an admin to — "no new pages" is the point — so
    the strip stays a verdict, and the itemized detail lives one click below
    in the error-badge drawer (`_sharepointFactsHtml`). */
-/* Header (source-card redesign §2.1): five absolute numbers, replacing the
-   old four-cell pipeline strip. `Indexed`/`Shared with` are known at server-
-   render time (`fs.extract`/`fs.identity`); `Not indexed`/`Spent` start as
-   an honest "—" and are filled in by the live status poll
-   (`_extRenderHeadTiles`, data_sources_extraction_observability.js) the
-   first time it lands, same "loading placeholder → filled by a separate
-   request" pattern `Facts` (`ds-sp-graph-<id>`, `_fetchSharepointGraphCounts`)
-   already used. The live line (`Running · N of ≈ M files · rate · ETA`)
+/* The head's `Last run` tile, as `{text, tone, title}` (issue #2595).
+
+   ONE function for two callers that must never disagree: the synchronous
+   first paint reads the server-rendered `file_source.last_crawl`
+   (app/web/router.py::`_sharepoint_pipeline_cell`), and the live poll re-runs
+   it against `…/extraction/status`'s own newest run (`_extRenderHeadTiles`,
+   data_sources_extraction_observability.js). Both hand in the same
+   `{status, started_at, finished_at, checkpoint_at}` shape.
+
+   The moment shown is `finished_at || checkpoint_at || started_at` — a run
+   that ended reports when it ended, a live one reports when its numbers were
+   last true, and one that has written neither reports when it began. Never
+   `Date.now()`: this cell answers "when was this source last touched", and
+   filling it from the reader's own clock is how "6 min ago" becomes a lie
+   about a crawl that died in the night.
+
+   `null` is "never run" and says exactly that, warn-toned — the same tone
+   and the same claim the Keboola card's own `Never synced` cell makes. */
+function _spLastRunTile(lastCrawl) {
+  if (!lastCrawl) {
+    return { text: "never", tone: "is-warn", title: "No extraction run has been recorded for this connection yet." };
+  }
+  if (lastCrawl.status === "running") {
+    return { text: "running now", tone: "", title: lastCrawl.started_at ? `Started ${new Date(lastCrawl.started_at).toLocaleString()}` : "" };
+  }
+  const at = lastCrawl.finished_at || lastCrawl.checkpoint_at || lastCrawl.started_at;
+  const when = at ? new Date(at) : null;
+  if (!when || isNaN(when.getTime())) {
+    return { text: "unknown", tone: "", title: "" };
+  }
+  const age = _relAge(Math.max(0, Math.round((Date.now() - when.getTime()) / 60000)));
+  const title = when.toLocaleString();
+  if (lastCrawl.status === "failed") return { text: age, tone: "is-err", title: `Failed ${title}` };
+  // `stalled` is the POLL's derived liveness verdict (`_derived_outcome`
+  // server-side), not a stored status — a run still marked `running` whose
+  // checkpoint has gone quiet. Neither "running now" (it is not moving) nor
+  // "✓" (nothing finished): the honest cell is when it last moved.
+  if (lastCrawl.status === "stalled") return { text: age, tone: "is-warn", title: `No checkpoint since ${title}` };
+  return { text: `\u2713 ${age}`, tone: "is-ok", title };
+}
+
+/* Header (source-card redesign §2.1): six absolute facts, replacing the old
+   four-cell pipeline strip. `Indexed`/`Last run`/`Shared with` are known at
+   server-render time (`fs.extract`/`fs.last_crawl`/`fs.identity`); `Not
+   indexed`/`Spent` start as an honest "—" and are filled in by the live
+   status poll (`_extRenderHeadTiles`, data_sources_extraction_
+   observability.js) the first time it lands, same "loading placeholder →
+   filled by a separate request" pattern `Facts` (`ds-sp-graph-<id>`,
+   `_fetchSharepointGraphCounts`) already used. The live line (`Running · N of ≈ M files · rate · ETA`)
    lives in its own slot below the tiles, hidden until a run exists. */
 function _spHeadHtml(row) {
   const fs = (SOURCE_PIPELINES[row.id] || {}).file_source;
@@ -153,10 +194,22 @@ function _spHeadHtml(row) {
     }
   }
 
+  const lastRun = _spLastRunTile(fs.last_crawl);
+
   const tiles = [
     `<div class="ds-pipe__cell">
        <span class="ds-pipe__k">Indexed</span>
        <span class="ds-pipe__v" id="sp-tile-indexed-${row.id}">${_esc(String(extract.indexed || 0))}</span>
+     </div>`,
+    // Issue #2595 — the card's parity with every other source card's own
+    // freshness cell ("Sync ✓ 6 min ago"). SERVER-RENDERED from
+    // `file_source.last_crawl`, so a connection with a finished crawl says
+    // so before any poll lands; `_extRenderHeadTiles` (data_sources_
+    // extraction_observability.js) refreshes it from the live run on every
+    // poll. `title` carries the absolute timestamp the relative age rounds.
+    `<div class="ds-pipe__cell">
+       <span class="ds-pipe__k">Last run</span>
+       <span class="ds-pipe__v ${lastRun.tone}" id="sp-tile-lastrun-${row.id}" title="${_esc(lastRun.title)}">${_esc(lastRun.text)}</span>
      </div>`,
     `<div class="ds-pipe__cell">
        <span class="ds-pipe__k">Not indexed</span>
@@ -446,13 +499,13 @@ function _nextStepHtml(row) {
 function _sourceHealth(row) {
   const p = SOURCE_PIPELINES[row.id];
   if (!p) return null;
-  // A SharePoint card's state chip needs the LIVE status poll (running /
-  // last_failed / crawl_job / provider_limit), not yet available at the
-  // synchronous first paint — `_spStateChip(fs, null)` degrades to the
-  // states computable without it (Certificate expired / Needs attention /
-  // Up to date / Never run); `_extStateChip` (data_sources_extraction_
-  // observability.js) re-renders `.ds-src__health` with the full ladder
-  // once each poll lands.
+  // A SharePoint card's state chip is sharpest with the LIVE status poll
+  // (stalled / provider_limit / crawl_job), not yet available at the
+  // synchronous first paint — `_spStateChip(fs, null)` then reads the
+  // server-rendered `file_source.last_crawl` instead, which already answers
+  // Failed / Running / Up to date / Never run without it (issue #2595);
+  // `_extStateChip` (data_sources_extraction_observability.js) re-renders
+  // `.ds-src__health` with the full ladder once each poll lands.
   if (row.source_type === "sharepoint") return _spStateChip(p.file_source, null);
   const s = p.sync || {}, t = p.tables || {}, f = p.feeds || {};
   if (s.errors) return { tone: "is-err", label: `${s.errors} failing sync${s.errors === 1 ? "" : "s"}` };
@@ -475,16 +528,39 @@ function _spStateChip(fs, status) {
     return { tone: "is-err", label: "Certificate expired" };
   }
   const st = status || {};
-  if (st.last_failed && !st.running) {
+  // The server already knows at render time whether this connection has ever
+  // run: `file_source.last_crawl` (app/web/router.py::
+  // `_sharepoint_pipeline_cell`) is its newest top-level `extraction_runs`
+  // row, with its liveness already derived (`_crawl_liveness_status`), so
+  // `seed.status` speaks the SAME vocabulary as `st.running.outcome` —
+  // `stalled` included, never a raw stored `running` for a dead worker.
+  // Consulted ONLY on the synchronous first paint (`status` is `null`
+  // until the first poll lands) — every rung below prefers the live poll,
+  // which is both newer and richer. Issue #2595: without this, a card whose
+  // poll had not landed yet claimed "Never run" about a connection the
+  // server could already prove had finished a crawl.
+  const seed = status ? null : fs.last_crawl || null;
+  // A row stored as `running` is not necessarily live: the server DERIVES an
+  // outcome for it (`_derived_outcome`, app/api/admin_extraction.py — the
+  // owning job failed, or the checkpoint has gone quiet), and that verdict
+  // arrives on `st.running.outcome` while the run is still filed under
+  // `running`. Read once here so every rung below branches on the same word.
+  // The ladder used to special-case only `stalled` and then treat ANY
+  // `st.running` as Running, so a run the server had already called `failed`
+  // drew a live blue chip — visibly contradicting the `Last run` tile, which
+  // reads the same derived outcome and goes red (#2623 review).
+  const liveOutcome = (st.running && st.running.outcome) || null;
+  const seedStatus = (seed && seed.status) || null;
+  if ((st.last_failed && !st.running) || liveOutcome === "failed" || seedStatus === "failed") {
     return { tone: "is-err", label: "Failed" };
   }
-  if (st.running && st.running.outcome === "stalled") {
+  if (liveOutcome === "stalled" || seedStatus === "stalled") {
     return { tone: "is-warn", label: "Stalled" };
   }
   if (st.provider_limit) {
     return { tone: "is-warn", label: "Paused — provider limit" };
   }
-  if (st.running) {
+  if (st.running || seedStatus === "running") {
     return { tone: "is-info is-live", label: "Running" };
   }
   if (st.crawl_job) {
@@ -498,7 +574,18 @@ function _spStateChip(fs, status) {
   if (needsAttention) {
     return { tone: "is-warn", label: "Needs attention" };
   }
-  if (st.last_completed && st.next_run_at) {
+  // A schedule is NOT a precondition for "this connection has run" (issue
+  // #2595). This rung used to read `st.last_completed && st.next_run_at`,
+  // and `next_run_at` is `null` whenever the instance-wide sweep
+  // (`extraction.schedule`, shipped EMPTY — see config/instance.yaml.example)
+  // is unconfigured or this connection's own cadence is `off`. On a stock
+  // instance the rung was therefore unreachable and EVERY SharePoint
+  // connection fell through to `Never run` below, however many crawls it had
+  // completed — reported on a connection with 292k files indexed. Whether
+  // anything will re-run it is a different question, and it is already
+  // answered where it belongs: the Crawl-schedule panel's own "Next run:
+  // not scheduled." line.
+  if (st.last_completed || seed) {
     return { tone: "is-ok", label: "Up to date" };
   }
   return { tone: "is-muted", label: "Never run" };
