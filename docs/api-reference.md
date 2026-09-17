@@ -3116,6 +3116,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/mine
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
+- /api/admin/issues/{issue_id}/unlink-external
 
 A single gesture on every surface (web rail, `agnes issue …`, MCP) that files
 a report with page/session/version context attached automatically, keeps the
@@ -3156,12 +3157,38 @@ one: `404` when it does not exist, `409 already_resolved` when somebody
 already closed it — the transition is guarded, so a second admin never
 overwrites who actually fixed it.
 
+`POST /api/admin/issues/{issue_id}/unlink-external` (admin, `{reason}`)
+releases a report from the external support tracker that owns its status —
+the recovery for `409 externally_managed` (see the section below). Setting
+`external_key` hands a report's status to the tracker; without this route a
+key set wrongly — a sender pushing the wrong `issue_id`, or a tracker that
+was decommissioned — left the report unresolvable on every surface, with SQL
+against the database as the only way out. It clears the whole external
+linkage on the report (`external_key`, `external_filed_at`,
+`external_updated_at`, `external_error`, `external_category`) and answers the
+refreshed row plus `cleared_external_key`; `issue_comments.external_comment_id`
+is deliberately untouched. `reason` is required and recorded on the audit
+trail (`issue.external_unlinked`) — clearing the key is a deliberate act, not
+a convenience, which is also why `/admin/issues` names the CLI command in its
+banner rather than offering a button beside Resolve.
+
+It **releases rather than severs**: a tracker that still holds the item
+re-asserts ownership on its next push (`apply_external_change` restores the
+key), so an unnecessary unlink undoes itself and nothing tombstones the
+report against a re-link. `409 not_externally_managed` when there was no link
+— never a silent `200`, which would put an audit row on the record for an
+unlink that released nothing. The fence (`external_updated_at`) is cleared
+with the rest for a reason of its own: left behind it would refuse every
+later snapshot that is not newer than it, which is the same "stuck for ever"
+failure one layer down.
+
 Error bodies follow the standard `{"detail": {"error": "<code>", "message":
 "...", "hint"?: "..."}}` shape, with codes `missing_title`,
 `context_too_large`, `screenshot_too_large`, `screenshot_not_png`,
-`already_resolved`, `issue_not_found`.
+`already_resolved`, `missing_reason`, `not_externally_managed`,
+`issue_not_found`.
 
-**Postgres-only.** All seven routes read `issue_reports` / `issue_comments`,
+**Postgres-only.** All eight routes read `issue_reports` / `issue_comments`,
 which exist on Postgres only (see `docs/migrations.md` → "Adding a PG-only
 feature"); on an instance still running the frozen DuckDB app-state backend
 they answer `501` with `error: "requires_postgres_backend"`.
@@ -3171,11 +3198,12 @@ CLI: `agnes issue report "<title>" [-m …] [--kind …] [--url …]
 issue show <id>`, `agnes issue comment <id> "<text>"` (any signed-in caller
 — placement follows authority, same split as `semantic-model feedback
 submit` vs `admin semantic feedback`); `agnes admin issue list|show|reply
-<id> "<text>"|resolve <id> [--note …]` (admin). MCP: `report_issue`,
-`list_my_issues`, `get_issue`, `issue_comment` (any signed-in caller, also
-registered on the sandboxed stdio server), `issue_queue_list`,
-`issue_reply`, `issue_resolve` (admin, HTTP transport only). UI: rail-foot
-button + user-menu item, every page.
+<id> "<text>"|resolve <id> [--note …]|unlink <id> --reason "<why>"`
+(admin). MCP: `report_issue`, `list_my_issues`, `get_issue`, `issue_comment`
+(any signed-in caller, also registered on the sandboxed stdio server),
+`issue_queue_list`, `issue_reply`, `issue_resolve`, `issue_unlink_external`
+(admin, HTTP transport only). UI: rail-foot button + user-menu item, every
+page.
 
 ### `/api/support/changes` — external support-tracker receiver
 
@@ -3224,6 +3252,13 @@ locally: `POST /api/admin/issues/{id}/resolve`, `agnes admin issue resolve`
 and the `issue_resolve` MCP tool answer `409 externally_managed`, because a
 local resolution is reverted by the tracker's next snapshot. Reports with no
 `external_key` resolve exactly as before.
+
+The way back is `POST /api/admin/issues/{id}/unlink-external` (`agnes admin
+issue unlink <id> --reason "<why>"`, MCP `issue_unlink_external`), documented
+with the issue routes above. It exists because this endpoint alone can set
+`external_key` — an inbound `issue_key` is enough — so a sender pushing the
+wrong `issue_id`, or a tracker that is decommissioned, would otherwise leave
+a report unresolvable for ever.
 
 **Postgres-only**, like the issue routes above: `501
 requires_postgres_backend` on a DuckDB-backed instance, though only once a

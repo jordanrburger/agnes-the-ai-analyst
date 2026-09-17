@@ -6598,6 +6598,21 @@
         "title": "IssueResolve",
         "type": "object"
       },
+      "IssueUnlinkExternal": {
+        "description": "Why this report is being released from its external tracker.\n\nRequired, and the only field: clearing the key hands the report's status\nback to the local Resolve, so it has to be a deliberate act with\nsomething on the audit trail explaining it \u2014 not a convenience. The cap\nis generous because the useful answers (\"the tracker was decommissioned\",\n\"the sender filed this against the wrong report\") are sentences.",
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "IssueUnlinkExternal",
+        "type": "object"
+      },
       "ItemListResponse": {
         "properties": {
           "available_sorts": {
@@ -24193,6 +24208,79 @@
           }
         },
         "summary": "Resolve Issue",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/admin/issues/{issue_id}/unlink-external": {
+      "post": {
+        "description": "Release a report from the external tracker that owns its status.\n\nThe counterpart to ``resolve()``'s ``409 externally_managed``. Setting\n``external_key`` hands a report's status to the tracker; until this\nroute existed nothing handed it back, so a key set wrongly \u2014 a sender\npushing the wrong ``issue_id``, a tracker that was decommissioned \u2014 left\nthe report unresolvable on REST, CLI, MCP and ``/admin/issues`` alike,\nwith SQL against the database as the only recovery.\n\n**Admin only, and a ``reason`` is required.** Clearing the key hands the\nreport's status back to the local Resolve, which is a deliberate act; the\nreason is the only thing the audit row can say about why.\n\n**It releases rather than severs.** A tracker that still holds the item\nre-asserts ownership on its next push, so an unnecessary unlink undoes\nitself \u2014 which is also why this is safe to offer at all.\n\n**No web button, deliberately.** ``/admin/issues`` names this command in\nthe banner instead: a button next to Resolve would make an act that\nhands status back a convenience click.\n\n``404`` when there is no such report, ``409 not_externally_managed``\nwhen nothing was linked \u2014 never a silent 200, which would put an audit\nrow on the record for an unlink that released nothing.",
+        "operationId": "unlink_external_api_admin_issues__issue_id__unlink_external_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueUnlinkExternal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink External",
         "tags": [
           "issues"
         ]

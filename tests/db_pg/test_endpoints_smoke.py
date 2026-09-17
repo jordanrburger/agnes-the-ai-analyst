@@ -2500,6 +2500,7 @@ class TestIssueReportsSmoke:
         "GET /api/issues/{issue_id}/screenshot",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
+        "POST /api/admin/issues/{issue_id}/unlink-external",
         "POST /api/support/changes",
     }
 
@@ -2585,6 +2586,48 @@ class TestIssueReportsSmoke:
         assert done.status_code == 200 and done.json()["status"] == "resolved", done.text
         again = s["client"].post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_admin_headers(s))
         assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved", again.text
+
+    def test_admin_unlink_external(self, seeded_app_both):
+        """The recovery route, on both backends.
+
+        Behaviour lives in ``tests/db_pg/test_issue_external_unlink_pg.py``;
+        this is the smoke contract — the admin gate answers before the
+        backend does, and DuckDB owes the typed 501.
+        """
+        s = seeded_app_both
+        assert (
+            s["client"]
+            .post("/api/admin/issues/iss_x/unlink-external", json={"reason": "why"}, headers=_analyst_headers(s))
+            .status_code
+            == 403
+        )
+        if s["backend"] != "pg":
+            _assert_issue_501(
+                s["client"].post(
+                    "/api/admin/issues/iss_x/unlink-external", json={"reason": "why"}, headers=_admin_headers(s)
+                )
+            )
+            return
+        row = self._file(s).json()
+        # Nothing is linked on a freshly filed report, so the honest answer
+        # is 409 rather than a success that cleared nothing.
+        nothing = s["client"].post(
+            f"/api/admin/issues/{row['id']}/unlink-external", json={"reason": "why"}, headers=_admin_headers(s)
+        )
+        assert nothing.status_code == 409, nothing.text
+        assert nothing.json()["detail"]["error"] == "not_externally_managed"
+
+        from src.repositories import issue_reports_repo
+
+        issue_reports_repo().mark_external_filed(row["id"], external_key="EXT-1")
+        done = s["client"].post(
+            f"/api/admin/issues/{row['id']}/unlink-external",
+            json={"reason": "tracker decommissioned"},
+            headers=_admin_headers(s),
+        )
+        assert done.status_code == 200, done.text
+        assert done.json()["cleared_external_key"] == "EXT-1"
+        assert done.json()["external_key"] is None
 
     def test_support_changes_receiver(self, seeded_app_both, monkeypatch):
         """The inbound receiver, on both backends.

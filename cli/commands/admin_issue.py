@@ -1,4 +1,4 @@
-"""`agnes admin issue …` — the issue-report queue: list, show, reply, resolve.
+"""`agnes admin issue …` — the issue-report queue: list, show, reply, resolve, unlink.
 
 Same split as `semantic-model feedback` (any signed-in user files a report)
 vs `admin semantic feedback` (the admin works the queue): `agnes issue …`
@@ -9,6 +9,7 @@ report, across every reporter.
     admin issue show ID          GET  /api/issues/{id}
     admin issue reply ID TEXT    POST /api/issues/{id}/comments
     admin issue resolve ID       POST /api/admin/issues/{id}/resolve
+    admin issue unlink ID        POST /api/admin/issues/{id}/unlink-external
 
 ID is `42`, `#42` or `iss_…` — every subcommand accepts any of the three.
 """
@@ -173,3 +174,52 @@ def resolve(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
     typer.echo(f"Resolved: #{row.get('number')} by {row.get('resolved_by')}")
+
+
+@admin_issue_app.command("unlink")
+def unlink_external(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    reason: str = typer.Option(..., "--reason", help="Why the link is being cleared — recorded on the audit trail"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Release a report from the external support tracker that owns its status.
+
+    The recovery when a report is stuck: once `external_key` is set, the
+    local Resolve answers `409 externally_managed` everywhere, so a key set
+    wrongly — the sender filed against the wrong report, or the tracker was
+    decommissioned — left the report unresolvable with SQL as the only way
+    out.
+
+    This releases the report rather than severing the link: a tracker that
+    still holds the item re-asserts it on its next push, so an unnecessary
+    unlink undoes itself. `--reason` is required — it is the only thing the
+    audit row can say about why.
+    """
+    ref = _ref(issue_id)
+    resp = api_post(f"{_QUEUE_PATH}/{ref}/unlink-external", json={"reason": reason})
+    if resp.status_code == 404:
+        typer.echo(f"No issue {issue_id!r}.", err=True)
+        typer.echo("  Find it: agnes admin issue list", err=True)
+        raise typer.Exit(1)
+    # 409 here means the opposite of `resolve`'s: nothing was linked, so
+    # nothing was cleared. The hint names the command that does apply.
+    if resp.status_code == 409:
+        detail = resp.json().get("detail", {})
+        typer.echo(detail.get("message", "Nothing to unlink."), err=True)
+        if detail.get("hint"):
+            typer.echo(f"  {detail['hint']}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"Unlinked #{row.get('number')} from {row.get('cleared_external_key')}")
+    # An unlink deliberately leaves the status alone, so a report the tracker
+    # had already resolved stays resolved. Naming Resolve there would send the
+    # admin straight into a `409 already_resolved` on the report they just fixed.
+    if row.get("status") == "resolved":
+        typer.echo("  It stays resolved — unlinking does not reopen it.")
+    else:
+        typer.echo(f"  It resolves locally again: agnes admin issue resolve {row.get('number')}")
