@@ -1055,6 +1055,13 @@ def _is_workspace_junk(arcname: str) -> bool:
 #: template is enormous — better a clear error here than a failed turn there.
 _MAX_WORKSPACE_ARCHIVE_BYTES = 100 * 1024 * 1024
 
+#: Held back from that ceiling when sizing the uploads that may join a
+#: payload: tar member headers and padding, and the slack between a file's
+#: size when it is measured and when it is read. The engine rejects the whole
+#: payload on either bound, and the cost of being wrong is every turn of that
+#: chat failing, so the margin is generous rather than tight.
+_WORKSPACE_ARCHIVE_HEADROOM_BYTES = 8 * 1024 * 1024
+
 
 def _workspace_template_root() -> "Path":
     """The tree to pack. See :func:`_workspace_source`."""
@@ -1355,10 +1362,10 @@ def _memory_rule_members(
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
-def _upload_entries(session: Any) -> "list[Any]":
-    """The caller's chat uploads for this session's tarball, as
-    ``UploadEntry`` rows — packed at ``uploads/<name>``, the path the
-    composer's own message names.
+def _uploads_dir_for(session: Any) -> "Path | None":
+    """Where this session's chat uploads live, or ``None`` for a session that
+    has none. They are packed at ``uploads/<name>``, the path the composer's
+    own message names.
 
     The native providers get these from the session workdir: ``uploads`` is in
     ``WORKSPACE_LINK_ENTRIES``, so it is symlinked at the live workspace
@@ -1392,14 +1399,13 @@ def _upload_entries(session: Any) -> "list[Any]":
     failed turn.
     """
     if session is None or getattr(session, "is_co_session", False):
-        return []
+        return None
     user_email = getattr(session, "user_email", None)
     if not user_email:
-        return []
-    from app.chat.sandbox_uploads import selected_archive_uploads
+        return None
     from app.chat.workdir import user_uploads_dir
 
-    return selected_archive_uploads(user_uploads_dir(user_email))
+    return user_uploads_dir(user_email)
 
 
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
@@ -1693,12 +1699,6 @@ def _build_workspace_archive(
     except Exception:
         logger.exception("kai workspace: preview skill overlay failed")
 
-    # The caller's own uploads, last of the path-backed overlays: they are the
-    # user's file at the path the user's own message names, so they win any
-    # collision with a template or marketplace member spelled `uploads/...`.
-    upload_entries = _upload_entries(session)
-    paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
-
     # Synthesized members: the agent overlay (persona CLAUDE.md, identity
     # skill, memories), the rendered prompt, plus the two config files a
     # flattened plugin needs (its hooks and MCP servers have no installed plugin
@@ -1741,6 +1741,37 @@ def _build_workspace_archive(
         approved = _with_approved_mcp_servers(base_bytes, sorted(mcp_servers))
         if approved is not None:
             synthesized[_SETTINGS_ARCNAME] = approved
+
+    # The caller's own uploads go LAST, and against whatever extracted-size
+    # allowance the rest of the tree leaves. The engine applies its 100 MiB
+    # ceiling to the summed member sizes BEFORE extraction as well as to the
+    # wire bytes, so a compressible tree can slip past a compressed-only check
+    # and then have the whole payload rejected — which fails every turn, not
+    # just the uploads. Uploads are the only member set a user grows without
+    # bound, so they are the ones that yield; a base tree that alone exceeds
+    # the ceiling is an operator problem and is raised as one, here, rather
+    # than as an opaque engine-side failure per turn.
+    base_bytes = sum(len(payload) for payload in synthesized.values())
+    for arcname, path in paths.items():
+        if arcname in synthesized or _is_workspace_junk(arcname):
+            continue
+        try:
+            base_bytes += path.stat().st_size
+        except OSError:
+            continue
+    if base_bytes > _MAX_WORKSPACE_ARCHIVE_BYTES:
+        raise HTTPException(status_code=500, detail="kai_workspace_too_large")
+    upload_entries = sandbox_uploads.selected_archive_uploads(
+        _uploads_dir_for(session),
+        budget_bytes=min(
+            sandbox_uploads.MAX_ARCHIVE_UPLOAD_BYTES,
+            _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - base_bytes,
+        ),
+    )
+    # They are the user's file at the path the user's own message names, so
+    # they win any collision with a template or marketplace member spelled
+    # `uploads/...`.
+    paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
 
     names = sorted(n for n in {*paths, *synthesized} if not _is_workspace_junk(n))
 

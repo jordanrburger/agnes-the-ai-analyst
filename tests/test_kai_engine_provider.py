@@ -477,6 +477,42 @@ def test_a_file_the_tarball_carried_is_neither_re_sent_nor_called_undeliverable(
     asyncio.run(_run())
 
 
+def test_a_turn_the_engine_refused_leaves_its_warning_pending_too(tmp_path, monkeypatch):
+    """A refused turn said nothing, so the file it named must still be
+    reportable — otherwise a 500 costs the user the file AND the explanation
+    of where it went."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {"status": 500, "body": {"message": "engine exploded"}},
+            {"pre": [{"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "deck.pptx").write_bytes(b"x" * 64)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "try again"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert "deck.pptx" in _text_part(engine.chat_requests[1]["body"])
+
+    asyncio.run(_run())
+
+
 def test_a_turn_the_engine_refused_leaves_its_attachments_pending(tmp_path, monkeypatch):
     """The stamps are recorded once the engine has ACCEPTED the turn. Marking
     them where they are read drops the file from every later turn after one

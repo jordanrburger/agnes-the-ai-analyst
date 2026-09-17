@@ -920,9 +920,10 @@ class KaiEngineHandle:
             resolved["remembered"] = True
         self.stdout.feed_frame(resolved)
 
-    def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list]":
-        """``(file parts, the text to send, the entries those parts carry)`` —
-        the mid-session half of chat-upload delivery.
+    def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list, list]":
+        """``(file parts, the text to send, the entries the parts carry, the
+        entries the text reports as undeliverable)`` — the mid-session half of
+        chat-upload delivery.
 
         The workspace tarball (``GET /api/kai/workspace``) carries the
         caller's ``uploads/`` whenever the engine builds a sandbox, but it is
@@ -948,15 +949,16 @@ class KaiEngineHandle:
         once per turn — the scan is over the whole directory, not over this
         message's attachments.
 
-        The entries are RETURNED rather than marked delivered here: the engine
-        has not seen them yet, and a turn that dies on the POST must leave
-        them pending for the next one.
+        Both entry lists are RETURNED rather than recorded here: the engine
+        has not seen them yet, and a turn that dies on the POST delivered no
+        file and said nothing — so it must leave both pending for the next
+        one, or a refusal costs the user a file AND the explanation.
 
         Never raises: an unreadable uploads directory costs the turn its
         attachments, never the turn.
         """
         if self._uploads_dir is None:
-            return [], text, []
+            return [], text, [], []
         archived = sandbox_uploads.archive_uploads(self._chat_id)
         delivered = {**(archived or {}), **self._delivered_uploads}
         try:
@@ -966,7 +968,7 @@ class KaiEngineHandle:
             parts = [sandbox_uploads.file_part(entry) for entry in ship]
         except OSError:
             logger.warning("kai engine: could not read uploads for %s", self._chat_id, exc_info=True)
-            return [], text, []
+            return [], text, [], []
         if ship:
             logger.info(
                 "kai engine: attaching %d upload(s) to a turn of %s: %s",
@@ -974,6 +976,7 @@ class KaiEngineHandle:
                 self._chat_id,
                 ", ".join(e.name for e in ship),
             )
+        unreported: "list" = []
         if archived is not None:
             # Said in the message, not only in a log: the composer's line
             # already named the path, and an agent that cannot find it looks
@@ -984,8 +987,6 @@ class KaiEngineHandle:
             # directory every turn, so repeating it would attach a note about
             # last week's deck to every unrelated question after it.
             unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
-            for entry in unreported:
-                self._reported_undeliverable[entry.name] = entry.stamp
             if unreported:
                 logger.warning(
                     "kai engine: %d upload(s) too large to attach mid-turn on %s: %s",
@@ -994,7 +995,7 @@ class KaiEngineHandle:
                     ", ".join(e.name for e in unreported),
                 )
                 text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in unreported])}"
-        return parts, text, ship
+        return parts, text, ship, unreported
 
     async def _run_turn(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
@@ -1030,7 +1031,9 @@ class KaiEngineHandle:
             # free. Built once, before the retry loop, so an orphan-clearing
             # retry re-sends the same message rather than re-reading the
             # directory (and re-marking what it already marked).
-            attachments, text, attached_entries = await asyncio.to_thread(self._attachment_parts, text)
+            attachments, text, attached_entries, reported_entries = await asyncio.to_thread(
+                self._attachment_parts, text
+            )
             while True:
                 token = await self._bearer()
                 body = {
@@ -1083,6 +1086,11 @@ class KaiEngineHandle:
                     # from every later turn too.
                     for entry in attached_entries:
                         self._delivered_uploads[entry.name] = entry.stamp
+                    # Same rule for the note the message carries: a turn the
+                    # engine refused said nothing, so the file it names must
+                    # still be reportable on the next one.
+                    for entry in reported_entries:
+                        self._reported_undeliverable[entry.name] = entry.stamp
 
                     # SSE record assembly: consecutive `data:` lines belong to ONE
                     # record, dispatched at the blank line (the CLI's SSE consumer

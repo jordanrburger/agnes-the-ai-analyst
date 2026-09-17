@@ -1448,14 +1448,14 @@ def test_workspace_carries_no_uploads_for_a_co_session(seeded_app, kai_env):
     several people drive must not be where they start arriving."""
     from types import SimpleNamespace
 
-    from app.api.kai import _upload_entries
+    from app.api.kai import _uploads_dir_for
 
     _write_upload(seeded_app, "private.txt", b"mine")
     solo = SimpleNamespace(user_email="analyst@test.com", is_co_session=False)
     co = SimpleNamespace(user_email="analyst@test.com", is_co_session=True)
 
-    assert _upload_entries(solo), "a solo session is the case that must work"
-    assert _upload_entries(co) == []
+    assert _uploads_dir_for(solo) is not None, "a solo session is the case that must work"
+    assert _uploads_dir_for(co) is None
 
 
 def test_workspace_upload_budget_ships_the_newest(seeded_app, kai_env, monkeypatch):
@@ -1463,19 +1463,21 @@ def test_workspace_upload_budget_ships_the_newest(seeded_app, kai_env, monkeypat
     walk into the engine's 100 MiB ceiling and turn a slow first token into a
     failed turn. What the user just attached is what they are asking about."""
     import os as _os
-    from types import SimpleNamespace
+    import tarfile as _tarfile
 
-    from app.api.kai import _upload_entries
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_ARCHIVE_UPLOAD_BYTES", 16)
     old = _write_upload(seeded_app, "old.bin", b"o" * 12)
     _os.utime(old, (old.stat().st_atime, old.stat().st_mtime - 600))
     _write_upload(seeded_app, "new.bin", b"n" * 12)
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
 
-    entries = _upload_entries(SimpleNamespace(user_email="analyst@test.com", is_co_session=False))
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
 
-    assert [e.name for e in entries] == ["new.bin"]
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = [n for n in tar.getnames() if n.startswith("uploads/")]
+    assert names == ["uploads/new.bin"]
 
 
 def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkeypatch):

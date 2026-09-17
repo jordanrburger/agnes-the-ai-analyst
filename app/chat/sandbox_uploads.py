@@ -108,12 +108,17 @@ MAX_ARCHIVE_UPLOAD_BYTES = 48 * 1024 * 1024
 #: ``.tmp`` companion is a directory, which is skipped as a non-file anyway).
 _DERIVED_NAMES = frozenset({"extract.duckdb", "extract.duckdb.wal"})
 
-#: How long a chat's archive record outlives the fetch that wrote it. Long
-#: enough to cover any sandbox that is still being reconnected to, short
-#: enough that the key set is bounded by the chats of a day. Expiry is not a
-#: failure: an expired record reads as "no record", which suppresses the
-#: undeliverable note and costs one idempotent re-send of what fits a turn.
-_ARCHIVE_RECORD_TTL_S = 24 * 3600
+#: How long a chat's archive record outlives the fetch that wrote it.
+#:
+#: Long enough to outlive the sandbox it describes, which is the only thing
+#: that makes it wrong to forget: the engine PAUSES an idle sandbox rather
+#: than destroying it (`E2B_SANDBOX_TIMEOUT_MS`, `lifecycle: onTimeout:
+#: 'pause'`) and the next turn resumes it, so a chat picked up a week later
+#: can still be holding the files this record describes. Expiry is not a
+#: failure — an expired record reads as "no record", which suppresses the
+#: undeliverable note and costs one idempotent re-send of what fits a turn —
+#: but it is pure waste, and the record is a few hundred bytes per chat.
+_ARCHIVE_RECORD_TTL_S = 30 * 24 * 3600
 
 
 @dataclass(frozen=True)
@@ -204,15 +209,23 @@ def within_budget(entries: list[UploadEntry], budget_bytes: int) -> tuple[list[U
     return fits, dropped
 
 
-def selected_archive_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
-    """The uploads the workspace tarball may carry, under the archive budget."""
+def selected_archive_uploads(
+    uploads_dir: Path | None, *, budget_bytes: int = MAX_ARCHIVE_UPLOAD_BYTES
+) -> list[UploadEntry]:
+    """The uploads the workspace tarball may carry, under the archive budget.
+
+    ``budget_bytes`` is what is LEFT for uploads once the rest of the tree is
+    counted, so the caller passes the smaller of this module's ceiling and the
+    engine's remaining extracted allowance. Uploads are the only member set
+    here that a user grows without bound, so they are the ones that yield.
+    """
     entries = list_uploads(uploads_dir)
-    fits, dropped = within_budget(entries, MAX_ARCHIVE_UPLOAD_BYTES)
+    fits, dropped = within_budget(entries, budget_bytes)
     if dropped:
         logger.warning(
             "kai workspace: %d upload(s) over the %d-byte archive budget not shipped: %s",
             len(dropped),
-            MAX_ARCHIVE_UPLOAD_BYTES,
+            budget_bytes,
             ", ".join(e.name for e in dropped),
         )
     return fits
@@ -325,13 +338,21 @@ def pending_turn_uploads(
     """``(ship_now, too_big)`` for one turn, given what this sandbox already has.
 
     ``delivered`` maps name → :attr:`UploadEntry.stamp` for files already in
-    the sandbox, by either channel. Everything else is new to it: it rides the
-    turn if it fits ``budget_bytes`` (see :func:`turn_upload_budget`), and
-    otherwise can only be named — the caller says so with
-    :func:`undeliverable_note`.
+    the sandbox, by either channel. Everything else is new to it and rides
+    this turn if it fits ``budget_bytes`` (see :func:`turn_upload_budget`).
+
+    ``too_big`` holds only files over :data:`MAX_TURN_UPLOAD_BYTES` — the
+    CHANNEL's ceiling, which no turn can ever carry. A file that merely did
+    not fit what was left of THIS turn (a long message, or a newer upload
+    ahead of it) is simply deferred and rides a later one, so it must not be
+    announced as needing a new conversation: the caller turns ``too_big`` into
+    :func:`undeliverable_note`, and that note would be a lie about a file
+    arriving two turns from now.
     """
     fresh = [e for e in list_uploads(uploads_dir) if delivered.get(e.name) != e.stamp]
-    return within_budget(fresh, budget_bytes)
+    too_big = [e for e in fresh if e.size > MAX_TURN_UPLOAD_BYTES]
+    ship, _deferred = within_budget([e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES], budget_bytes)
+    return ship, too_big
 
 
 def file_part(entry: UploadEntry) -> dict[str, str]:

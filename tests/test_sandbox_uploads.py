@@ -164,6 +164,18 @@ def test_archive_members_use_the_path_the_composer_promises(uploads):
     assert archive_members(uploads) == {"uploads/report.pptx": uploads / "report.pptx"}
 
 
+def test_the_archive_selection_takes_the_budget_the_rest_of_the_tree_leaves(uploads):
+    """The engine caps the SUMMED MEMBER SIZES before extraction as well as
+    the wire bytes, so a compressible tree could slip past a compressed-only
+    check and have the whole payload rejected — which fails every turn, not
+    just the uploads."""
+    _write(uploads, "newest.bin", b"n" * 40, age_seconds=0)
+    _write(uploads, "older.bin", b"o" * 40, age_seconds=60)
+
+    assert [e.name for e in selected_archive_uploads(uploads, budget_bytes=50)] == ["newest.bin"]
+    assert selected_archive_uploads(uploads, budget_bytes=0) == []
+
+
 def test_archive_members_are_empty_without_a_workspace():
     assert archive_members(None) == {}
 
@@ -182,6 +194,34 @@ def test_only_files_the_sandbox_lacks_ride_a_turn(uploads):
 
     assert [e.name for e in ship] == ["fresh.txt"]
     assert too_big == []
+
+
+def test_a_file_merely_deferred_by_this_turn_is_not_called_undeliverable(uploads):
+    """It rides the next turn on its own. The note says a new conversation is
+    needed, which would be a lie about a file arriving two turns from now."""
+    _write(uploads, "newest.bin", b"n" * 40, age_seconds=0)
+    _write(uploads, "older.bin", b"o" * 40, age_seconds=60)
+
+    ship, too_big = pending_turn_uploads(uploads, {}, budget_bytes=50)
+
+    assert [e.name for e in ship] == ["newest.bin"]
+    assert too_big == [], "deferred by the aggregate budget, not over the channel ceiling"
+
+    # And on the next turn, with the first one delivered, it goes.
+    delivered = {e.name: e.stamp for e in list_uploads(uploads) if e.name == "newest.bin"}
+    ship, too_big = pending_turn_uploads(uploads, delivered, budget_bytes=50)
+    assert [e.name for e in ship] == ["older.bin"]
+
+
+def test_a_short_message_does_not_make_a_big_file_undeliverable_and_a_long_one_does_not_hide_it(uploads):
+    """``too_big`` is measured against the CHANNEL ceiling, not this turn's
+    remaining allowance, so the note does not come and go with the length of
+    the question."""
+    _write(uploads, "mid.bin", b"m" * (MAX_TURN_UPLOAD_BYTES - 1024))
+
+    for budget in (MAX_TURN_UPLOAD_BYTES, 1024, 0):
+        _, too_big = pending_turn_uploads(uploads, {}, budget_bytes=budget)
+        assert too_big == []
 
 
 def test_a_file_too_big_for_a_turn_is_named_rather_than_sent(uploads):
