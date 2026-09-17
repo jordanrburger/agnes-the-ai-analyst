@@ -65,7 +65,7 @@ from src.remote_engines import (
     rewrite_bare_names,
 )
 from src.remote_query import _strip_leading_sql_comments
-from src.sql_masking import strip_trailing_statement_separator
+from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
 from src.repositories import (
     audit_repo,
     table_registry_repo,
@@ -2216,7 +2216,7 @@ def execute_query(
                         # buffer the full table into the worker process — the cap
                         # is pushed into the BQ job itself. Aliased subquery so the
                         # outer LIMIT applies to the final rewritten result.
-                        execution_sql = f"SELECT * FROM ({execution_sql}) AS _bqq_outer LIMIT {request.limit + 1}"
+                        execution_sql = f"SELECT * FROM ({terminate_subquery_body(execution_sql)}) AS _bqq_outer LIMIT {request.limit + 1}"
                         # BigQuery composes and runs the inner statement here
                         # (DuckDB only relays it), so this is BQ dialect —
                         # unless the fallback below undoes it.
@@ -4195,7 +4195,7 @@ def _execute_policied_remote_bq(
     # Databricks arm.
     _assert_policy_substitution_complete(expected_ids, policied_table_ids)
     if outer_limit is not None:
-        bq_sql = f"SELECT * FROM ({bq_sql}) AS _bqq_policy_outer LIMIT {outer_limit}"
+        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_policy_outer LIMIT {outer_limit}"
 
     query_parameters = bq_query_parameters_from_policy_params(policy_params)
     try:
