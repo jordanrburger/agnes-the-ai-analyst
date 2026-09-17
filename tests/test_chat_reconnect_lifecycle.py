@@ -413,7 +413,8 @@ def test_the_ready_frame_marks_the_gate_settled():
 # `_seat_sink`'s unconditional turn-buffer resend). `_historyRecheckPending`
 # closes that gap: armed on every open, consumed by the very first
 # `ready`/`runner_ready` that follows, and — only when that frame says
-# nothing is running any more — one more REST reload to pick up whatever
+# nothing is running any more — one more REST fetch (`reconcileHistory`,
+# redrawn only if it differs from what is on screen) to pick up whatever
 # quietly finished in the gap.
 
 
@@ -443,7 +444,7 @@ def _run_ready_case(
     harness = f"""
     "use strict";
     const historyReloads = [];
-    function loadAndRenderHistory(chatId) {{ historyReloads.push(chatId); return Promise.resolve(); }}
+    function reconcileHistory(chatId) {{ historyReloads.push(chatId); return Promise.resolve(); }}
     function setStatus() {{}}
     let _turnInFlight = {json.dumps(turn_in_flight_before)};
     function setTurnInFlight(on) {{ _turnInFlight = !!on; }}

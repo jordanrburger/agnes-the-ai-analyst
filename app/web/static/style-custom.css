@@ -6254,6 +6254,12 @@ details.section-card > summary {
 }
 .notice__icon svg { display: block; width: 100%; height: 100%; }
 .notice__msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* An action inside the note: the one control that resolves what the note
+   says, for the cases where the sentence would otherwise ask the reader to
+   type it. Seated on the FIRST line (`flex-start`, not centred) so a message
+   that wraps to two lines does not drag the button down past the glyph it
+   answers to. Styling is the global `.btn` — this rule only places it. */
+.notice__action { flex-shrink: 0; align-self: flex-start; }
 /* Dismiss: present, never louder than the message beside it. `.toast-x` is
    the same control under its established name (app.js sets it, and
    tests/test_web_studio.py pins it) — one rule, two hooks, rather than the

@@ -3177,6 +3177,62 @@ registered on the sandboxed stdio server), `issue_queue_list`,
 `issue_reply`, `issue_resolve` (admin, HTTP transport only). UI: rail-foot
 button + user-menu item, every page.
 
+### `/api/support/changes` — external support-tracker receiver
+
+- /api/support/changes
+
+Inbound half of the optional support mirror: an instance mirrors its issue
+reports to a configured external tracker, and that tracker pushes status,
+category and public-comment changes back here. Vendor-neutral by
+requirement — Agnes talks to a configured endpoint and knows nothing about
+what is behind it.
+
+`POST /api/support/changes` takes `{"contract_version": 1, "changes": [...]}`,
+each change carrying `issue_id`, `issue_key`, `status`, `category`,
+`updated_at` and the **full** public comment thread. It answers `200` only
+once every change is durably applied: a non-2xx costs the sender nothing
+because its sweep re-pushes, while a premature `200` would lose the change
+in silence.
+
+**Authenticated by `AGNES_SUPPORT_PUSH_SECRET` alone — never a session or
+PAT.** The caller is a machine, so there is no user identity to require; the
+bearer token is compared in constant time on the request headers, before the
+body is read and before any repository is resolved. The secret must be at
+least 32 characters, and a shorter one is treated as unset. Same webhook
+carve-out class as `/api/webhooks/sharepoint/{connection_id}` and
+`/webhooks/jira`, which is why there is no CLI or MCP analogue: what it
+writes is already readable through `agnes issue show` and the issue MCP
+tools.
+
+Three behaviours a caller depends on. A change whose `updated_at` is not
+**strictly** newer than the one already applied is ignored whole, so two
+snapshots racing on one ticket cannot walk `status` backwards. Comments
+deduplicate on the tracker's own comment id, so a re-pushed thread inserts
+nothing and a comment Agnes itself sent is never re-imported. `author_kind`
+is taken verbatim and an unrecognised value is refused rather than
+defaulted.
+
+Responses: `200` with `{ok, applied, stale, unknown, conflicts,
+comments_added}`; `401 unauthorized`; `400 invalid_payload` /
+`unsupported_version`; `409 apply_conflict` when a concurrent push won a
+comment insert (retryable — re-push); `413` past 5 MiB; and `503
+not_configured` when no push secret is set, which is also what an instance
+with the feature switched off always answers.
+
+A report the tracker owns (`external_key` set) can no longer be resolved
+locally: `POST /api/admin/issues/{id}/resolve`, `agnes admin issue resolve`
+and the `issue_resolve` MCP tool answer `409 externally_managed`, because a
+local resolution is reverted by the tracker's next snapshot. Reports with no
+`external_key` resolve exactly as before.
+
+**Postgres-only**, like the issue routes above: `501
+requires_postgres_backend` on a DuckDB-backed instance, though only once a
+caller has authenticated.
+
+Config: `support.intake_url`, `support.cutover_at`,
+`support.retry_interval` in `instance.yaml`; `AGNES_SUPPORT_INTAKE_SECRET`
+and `AGNES_SUPPORT_PUSH_SECRET` in the environment only.
+
 ### `/api/admin/semantic-models` and `/api/semantic-models` — Open semantic-layer contract
 
 Admin CRUD over canonical Apache Ossie semantic-model documents, plus a
@@ -4873,11 +4929,11 @@ CLI: `agnes agent schedule list|add|remove|enable|disable <slug> ...` (`add` tak
 
 ### `/api/v1/agents/{slug}/runs` and `/api/v1/agent-runs/attention` — agent run history
 
-One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md`). Before this, a scheduled run's only record was `agent_schedules.last_status` — a *dispatch* status overwritten on every tick — while the outcome sat unjoined across `jobs.payload_json["result"]`, the resulting `chat_sessions` row and `llm_usage`. The row is opened at DISPATCH (so a queued run is visible, not a gap) and closed by the worker at the single terminal seam every `agent_response` outcome funnels through; a synchronous `/responses` turn closes its own run, since the worker never sees it. `agent_schedules.last_status`/`last_job_id` are kept, demoted to a cache of the newest run.
+One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md`). Before this, a scheduled run's only record was `agent_schedules.last_status` — a *dispatch* status overwritten on every tick — while the outcome sat unjoined across `jobs.payload_json["result"]`, the resulting `chat_sessions` row and `llm_usage`. The row is opened at DISPATCH (so a queued run is visible, not a gap) and closed by the worker at the single terminal seam every `agent_response` outcome funnels through; a synchronous `/responses` turn closes its own run, since the worker never sees it. A turn taken in CHAT against an agent-bound session (`trigger_kind=chat`) is recorded too, from the manager's own turn seam (`app/chat/agent_run_chat.py`) — one row per TURN, opened `running` when the message reaches the sandbox and closed with the same usage and cost figures the turn's span and its `usage_turns` row carry. Until #2594 that path wrote nothing, so `/runs` was blind to the surface most people use: `/usage` counted a web-chat turn's tokens while `/runs` said the agent had never run. The `api` surface is deliberately excluded there — that IS the `/responses` path, which opens its own row. Two things about a chat run turn on whether the agent's OWNER is the one chatting, because a run row is readable by everyone who may run the agent while a chat session is readable only by its participants. **The message text is stored only when the owner is chatting**; for a grantee of a shared agent, `prompt` is a fixed withheld marker and no `summary` is written, so a private conversation is never published to their colleagues through `/runs` — the outcome, tokens, cost and `session_id` are all still there, and the transcript stays one click away for whoever the SESSION lets in. **A run that ends badly is acknowledged as it closes only when the owner was the one watching**, so it does not badge them for an error they just saw; a grantee's failed turn stays unacknowledged and does reach the owner's attention feed, because the owner saw nothing — which is exactly what `needs_attention` means was missing. `agent_schedules.last_status`/`last_job_id` are kept, demoted to a cache of the newest run.
 
 **Postgres-only** (A3 PG-first ratchet): on a DuckDB-backed instance these routes answer `501 {"error": "requires_postgres_backend"}`, and every write path swallows the same error — recording a run must never be able to break the run.
 
-`GET /api/v1/agents/{slug}/runs?status=&trigger_kind=&limit=&cursor=` — `200 {data: [...], has_more, next_cursor}`, newest first. One list for every trigger, because "how did it go" is the same question whatever started the run; `trigger_kind` (`manual|schedule|webhook|delegation|api`) is a filter, not a separate surface. `status` is one of `queued|running|succeeded|failed|needs_input|cancelled|expired`. Keyset-paginated on `(started_at, id)` rather than OFFSET, so a run opened mid-scroll cannot shift the page boundary and hide a row — pass a previous response's `next_cursor` back as `cursor`. An unknown `status`/`trigger_kind` is `400 {"code": "invalid_status"|"invalid_trigger_kind"}` (with the accepted values as a hint) rather than a silently empty page. A malformed cursor is `400 {"code": "invalid_cursor"}`. Each row carries `{id, agent_id, trigger_kind, trigger_ref, triggered_by_user_id, status, needs_attention, attention_reason, summary, session_id, job_id, error_code, error_message, usage: {input, output, cache_read, cache_creation}, cost_usd, started_at, finished_at, duration_ms, acknowledged_at}`. `needs_attention` is DERIVED (`status` in `needs_input|failed` and not yet acknowledged), never stored — a boolean column would be a second source of truth for what those two already decide. `cost_usd` comes from `src/llm_pricing.py`, the one model- and cache-aware price table.
+`GET /api/v1/agents/{slug}/runs?status=&trigger_kind=&limit=&cursor=` — `200 {data: [...], has_more, next_cursor}`, newest first. One list for every trigger, because "how did it go" is the same question whatever started the run; `trigger_kind` (`manual|chat|schedule|webhook|delegation|api`) is a filter, not a separate surface. `status` is one of `queued|running|succeeded|failed|needs_input|cancelled|expired`. Keyset-paginated on `(started_at, id)` rather than OFFSET, so a run opened mid-scroll cannot shift the page boundary and hide a row — pass a previous response's `next_cursor` back as `cursor`. An unknown `status`/`trigger_kind` is `400 {"code": "invalid_status"|"invalid_trigger_kind"}` (with the accepted values as a hint) rather than a silently empty page. A malformed cursor is `400 {"code": "invalid_cursor"}`. Each row carries `{id, agent_id, trigger_kind, trigger_ref, triggered_by_user_id, status, needs_attention, attention_reason, summary, session_id, job_id, error_code, error_message, usage: {input, output, cache_read, cache_creation}, cost_usd, started_at, finished_at, duration_ms, acknowledged_at}`. `needs_attention` is DERIVED (`status` in `needs_input|failed` and not yet acknowledged), never stored — a boolean column would be a second source of truth for what those two already decide. `cost_usd` comes from `src/llm_pricing.py`, the one model- and cache-aware price table.
 
 `GET /api/v1/agents/{slug}/runs/{run_id}` — the same shape plus `prompt` and `outcome`. Those two are on the detail read only: repeating every prompt inline would make a run history both wide and expensive. `404 {"code": "run_not_found"}` for an unknown id or one belonging to a different agent — 404 not 403, the same not-leaking-existence posture `GET /api/v1/jobs/{job_id}` documents.
 

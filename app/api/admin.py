@@ -10444,7 +10444,20 @@ async def unregister_table(
     manifest endpoint kept advertising the dropped table to `agnes pull`
     (sync_state-driven) and the orchestrator's next rebuild could
     resurrect a master view from the leftover parquet (E2E sub-agent
-    finding 2026-05-01).
+    finding 2026-05-01). That parquet drop used to be limited to an
+    allowlist of `source_type in ("bigquery", "keboola")`; it is not any
+    more (#2587) — a materialized Snowflake or Databricks row left its
+    parquet behind on every unregistration, for no reason the allowlist
+    ever expressed.
+
+    The source's extract directory is NOT touched, even when this was its
+    last registered row. `src.remote_attach_gate` makes a leftover
+    `_remote_attach` inert — nothing replays it without a registry row
+    behind it — and each connector's `rebuild_from_registry` disarms the
+    file itself. Deleting the directory from here was tried and pulled
+    back out: it races a concurrent registration of another table under
+    the same source, and a wrong delete costs an operator their parquets
+    while a wrong keep costs nothing but disk.
 
     The table's `data_package_tables` memberships and `resource_grants`
     rows go with it — cleared inside `TableRegistryRepository.unregister`
@@ -10524,7 +10537,7 @@ async def unregister_table(
     # gone, and the orphan parquet will not produce a master view at
     # next rebuild because the orchestrator's _meta-driven scan never
     # picks up bare parquet files.
-    if was_materialized and source_type in ("bigquery", "keboola"):
+    if was_materialized and source_type:
         try:
             data_dir = Path(os.environ.get("DATA_DIR", "./data"))
             base = data_dir / "extracts" / source_type / "data"

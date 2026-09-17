@@ -1365,6 +1365,121 @@ def test_workspace_carries_no_corporate_memory_for_a_co_session(seeded_app, kai_
     assert _memory_rule_members(_Co()) == {}
 
 
+def _write_upload(seeded_app, name: str, payload: bytes) -> "Path":
+    """Put a file where ``POST /api/chat/uploads`` would put it for the seeded
+    analyst — through the same helper the endpoint resolves, so the test
+    cannot pass against a directory the product does not use."""
+    from app.chat.workdir import user_uploads_dir
+
+    uploads = user_uploads_dir("analyst@test.com")
+    uploads.mkdir(parents=True, exist_ok=True)
+    path = uploads / name
+    path.write_bytes(payload)
+    return path
+
+
+def test_workspace_carries_the_callers_chat_uploads(seeded_app, kai_env):
+    """The bug #2589 reported: the upload succeeded, the toast named
+    ``uploads/<name>``, the composer put that path in the user's own message,
+    and the tarball — this provider's whole project scope — had no such
+    member, so the model correctly reported the path did not exist.
+
+    The docker provider gets this from ``WORKSPACE_LINK_ENTRIES``; the arcname
+    here is the same ``uploads/<name>`` that symlink makes true, because it is
+    the path the composer already promised.
+    """
+    import tarfile as _tarfile
+
+    _write_upload(seeded_app, "quarterly.csv", b"region,revenue\nCZ,42\n")
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+    assert resp.status_code == 200
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        member = tar.getmember("uploads/quarterly.csv")
+        assert tar.extractfile(member).read() == b"region,revenue\nCZ,42\n"
+
+
+def test_workspace_uploads_leave_out_the_derived_table_registration(seeded_app, kai_env):
+    """``extract.duckdb`` is built for ``agnes query``, and this sandbox has no
+    ``agnes`` CLI — shipping it would spend megabytes of every SDK spawn on a
+    file nothing there can open."""
+    import tarfile as _tarfile
+
+    _write_upload(seeded_app, "sales.csv", b"a,b\n")
+    _write_upload(seeded_app, "extract.duckdb", b"\x00" * 2048)
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = tar.getnames()
+    assert "uploads/sales.csv" in names
+    assert "uploads/extract.duckdb" not in names
+
+
+def test_serving_the_workspace_records_which_uploads_it_carried(seeded_app, kai_env):
+    """The turn path reads this back (``app/chat/sandbox_uploads.py``). Without
+    it the two channels into one sandbox contradict each other: the turn
+    re-sends what the payload was built with, and calls a file it cannot carry
+    undeliverable while the agent is reading it."""
+    from app.chat.sandbox_uploads import archive_uploads
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    try:
+        path = _write_upload(seeded_app, "deck.pptx", b"slides")
+        body = _mint_session(seeded_app)
+        credential = _claims(body["token"])["downstream_credential"]
+
+        assert archive_uploads(body["chat_id"]) is None, "no record before the engine fetches"
+        seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+        stat = path.stat()
+        assert archive_uploads(body["chat_id"]) == {"deck.pptx": (stat.st_size, stat.st_mtime_ns, stat.st_ino)}
+    finally:
+        reset_coordination_for_tests()
+
+
+def test_workspace_carries_no_uploads_for_a_co_session(seeded_app, kai_env):
+    """``prepare_ephemeral_session_dir`` links no workspace entries at all, so
+    a co-drive sandbox has never had the owner's uploads — and a session
+    several people drive must not be where they start arriving."""
+    from types import SimpleNamespace
+
+    from app.api.kai import _uploads_dir_for
+
+    _write_upload(seeded_app, "private.txt", b"mine")
+    solo = SimpleNamespace(user_email="analyst@test.com", is_co_session=False)
+    co = SimpleNamespace(user_email="analyst@test.com", is_co_session=True)
+
+    assert _uploads_dir_for(solo) is not None, "a solo session is the case that must work"
+    assert _uploads_dir_for(co) is None
+
+
+def test_workspace_upload_budget_ships_the_newest(seeded_app, kai_env, monkeypatch):
+    """A 20 MiB per-file cap times a workspace's accumulated uploads would
+    walk into the engine's 100 MiB ceiling and turn a slow first token into a
+    failed turn. What the user just attached is what they are asking about."""
+    import os as _os
+    import tarfile as _tarfile
+
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_ARCHIVE_UPLOAD_BYTES", 16)
+    old = _write_upload(seeded_app, "old.bin", b"o" * 12)
+    _os.utime(old, (old.stat().st_atime, old.stat().st_mtime - 600))
+    _write_upload(seeded_app, "new.bin", b"n" * 12)
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+
+    with _tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = [n for n in tar.getnames() if n.startswith("uploads/")]
+    assert names == ["uploads/new.bin"]
+
+
 def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkeypatch):
     """The flattened marketplace overlay must resolve for the session's
     EFFECTIVE identity: a scoped agent takes the intersection-filtered

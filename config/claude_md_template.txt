@@ -403,6 +403,22 @@ LAST thing in the reply, after the `next_actions` block:
   an oversight — and an assumption whose honest origin is `judgment` is worth
   more to the reader than one dressed up as a definition.
 
+A prose answer with no figure in it still gets this block — it is not only
+for a computed number. When the whole answer comes from reading documents
+rather than running a query, the block holds only what you read:
+
+    ```sources
+    document: Vendor_Contract_Northwind.pdf
+    document: Vendor_Contract_Acme.pdf
+    document: Vendor_Contract_Globex.pdf
+    ```
+
+No `table:`, no `metric:`, no `assumption:` — nothing here was computed, so
+there is nothing to assume. **Any file you name or quote in the prose must
+appear here as a `document:` line, however you reached it** — by
+`collection_file_read`, `collections_search`, or the fact graph. The tool
+that found the file does not change whether it counts as a source.
+
 This block is not decoration. In the Agnes web chat it is lifted out of your
 reply and rendered as provenance next to the answer, and **each `table:`,
 `metric:`, `glossary:` and `document:` is checked against the tools you

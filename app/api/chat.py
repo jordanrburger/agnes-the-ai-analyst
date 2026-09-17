@@ -263,7 +263,27 @@ async def create_session(
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
         )
     except ConcurrencyCapHit as exc:
-        raise HTTPException(status_code=429, detail={"kind": "concurrency_cap", "hint": str(exc)})
+        # STRUCTURED, not just the sentence. `hint` reads "user <email> has 3
+        # active sessions; cap = 3" — a line with somebody's address in it,
+        # written for a log — so the client could not show it and showed
+        # nothing instead: the refusal reached the browser console and never
+        # the screen (#2593). The numbers and the ids ride separately so the
+        # landing can say "3 of 3" and name the conversations holding the
+        # slots, which is the whole of what the reader has to act on.
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "kind": "concurrency_cap",
+                "hint": str(exc),
+                "open": exc.active,
+                "cap": exc.cap,
+                # The caller's OWN live sessions — the same rows their rail is
+                # already showing. Names, not ids, would be the server writing
+                # copy; the client has the titles and renders them with
+                # textContent.
+                "sessions": list(exc.session_ids),
+            },
+        )
     ticket = _issue_ticket(s.id, user["email"])
     log_safe(
         user_id=user["id"],

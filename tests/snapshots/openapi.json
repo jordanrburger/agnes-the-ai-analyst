@@ -30236,7 +30236,7 @@
     },
     "/api/admin/registry/{table_id}": {
       "delete": {
-        "description": "Unregister a table from the system.\n\nFor BQ rows, schedules a background rebuild so the dropped row's\nmaster view is removed from analytics.duckdb (rather than hanging\naround until the next scheduled sync).\n\nFor materialized rows, also removes the canonical parquet at\n`${DATA_DIR}/extracts/<source_type>/data/<id>.parquet` and clears\nthe matching `sync_state` row. Without these two cleanups, the\nmanifest endpoint kept advertising the dropped table to `agnes pull`\n(sync_state-driven) and the orchestrator's next rebuild could\nresurrect a master view from the leftover parquet (E2E sub-agent\nfinding 2026-05-01).\n\nThe table's `data_package_tables` memberships and `resource_grants`\nrows go with it \u2014 cleared inside `TableRegistryRepository.unregister`\non both backends, since a DELETE that leaves them behind means\nsomething different on DuckDB (a foreign-key violation surfacing as a\nraw 500) than on Postgres (an orphan junction row). See that repo\nmethod's docstring.\n\nHow many of each went with it is recorded in the audit row\n(`package_memberships_removed` / `grants_revoked`, both always present\neven at zero \u2014 same shape as the plugin-disable precedent in\n`app/api/marketplaces.py`). Revoking grants is an access-control\nchange, and without the counts the audit log cannot answer \"who lost\naccess to what\" for the event that caused it.",
+        "description": "Unregister a table from the system.\n\nFor BQ rows, schedules a background rebuild so the dropped row's\nmaster view is removed from analytics.duckdb (rather than hanging\naround until the next scheduled sync).\n\nFor materialized rows, also removes the canonical parquet at\n`${DATA_DIR}/extracts/<source_type>/data/<id>.parquet` and clears\nthe matching `sync_state` row. Without these two cleanups, the\nmanifest endpoint kept advertising the dropped table to `agnes pull`\n(sync_state-driven) and the orchestrator's next rebuild could\nresurrect a master view from the leftover parquet (E2E sub-agent\nfinding 2026-05-01). That parquet drop used to be limited to an\nallowlist of `source_type in (\"bigquery\", \"keboola\")`; it is not any\nmore (#2587) \u2014 a materialized Snowflake or Databricks row left its\nparquet behind on every unregistration, for no reason the allowlist\never expressed.\n\nThe source's extract directory is NOT touched, even when this was its\nlast registered row. `src.remote_attach_gate` makes a leftover\n`_remote_attach` inert \u2014 nothing replays it without a registry row\nbehind it \u2014 and each connector's `rebuild_from_registry` disarms the\nfile itself. Deleting the directory from here was tried and pulled\nback out: it races a concurrent registration of another table under\nthe same source, and a wrong delete costs an operator their parquets\nwhile a wrong keep costs nothing but disk.\n\nThe table's `data_package_tables` memberships and `resource_grants`\nrows go with it \u2014 cleared inside `TableRegistryRepository.unregister`\non both backends, since a DELETE that leaves them behind means\nsomething different on DuckDB (a foreign-key violation surfacing as a\nraw 500) than on Postgres (an orphan junction row). See that repo\nmethod's docstring.\n\nHow many of each went with it is recorded in the audit row\n(`package_memberships_removed` / `grants_revoked`, both always present\neven at zero \u2014 same shape as the plugin-disable precedent in\n`app/api/marketplaces.py`). Revoking grants is an access-control\nchange, and without the counts the audit log cannot answer \"who lost\naccess to what\" for the event that caused it.",
         "operationId": "unregister_table_api_admin_registry__table_id__delete",
         "parameters": [
           {
@@ -51237,7 +51237,7 @@
     },
     "/api/kai/workspace": {
       "get": {
-        "description": "Serve this caller's workspace tree as one gzipped tarball.\n\nClosed contract: exactly ``200`` with the archive, or ``204`` for \"this\ncaller has no workspace\". Any other status fails the engine's turn, so\nthere is no partial answer \u2014 an unreadable template falls back to the\nbundled tree rather than erroring.\n\nAuthenticated by the session credential, not a broker ticket: the engine's\n*server* fetches this once per SDK process spawn, and the sandbox never\nsees it.\n\nThe payload is per-session, because the ``CLAUDE.md`` inside it is the\nRBAC-filtered Workspace Prompt and the ``.claude/skills`` overlay is the\ncaller's RBAC-filtered marketplace set. It stays byte-stable for a given\nsession and configuration \u2014 the session, not merely the caller, because the\nrendered document carries a date and is therefore pinned to\n``started_at``. That stability is what the engine's re-fetch on every SDK\nrespawn relies on; a stack change (a plugin subscribed or dropped) is a\nconfiguration change and is meant to move the bytes.",
+        "description": "Serve this caller's workspace tree as one gzipped tarball.\n\nClosed contract: exactly ``200`` with the archive, or ``204`` for \"this\ncaller has no workspace\". Any other status fails the engine's turn, so\nthere is no partial answer \u2014 an unreadable template falls back to the\nbundled tree rather than erroring.\n\nAuthenticated by the session credential, not a broker ticket: the engine's\n*server* fetches this once per SDK process spawn, and the sandbox never\nsees it.\n\nThe payload is per-session, because the ``CLAUDE.md`` inside it is the\nRBAC-filtered Workspace Prompt and the ``.claude/skills`` overlay is the\ncaller's RBAC-filtered marketplace set. It stays byte-stable for a given\nsession and configuration \u2014 the session, not merely the caller, because the\nrendered document carries a date and is therefore pinned to\n``started_at``. That stability is what the engine's re-fetch on every SDK\nrespawn relies on; a stack change (a plugin subscribed or dropped) is a\nconfiguration change and is meant to move the bytes. So is an upload: the\ncaller's ``uploads/`` rides this payload, and a file they attached is\ncontent they expect the next sandbox to hold, not churn. Stability is\nper-STATE, not per-session-forever \u2014 two packs of the same workspace are\nbyte-identical however far apart, which is all the re-fetch needs.",
         "operationId": "kai_workspace_api_kai_workspace_get",
         "responses": {
           "200": {
@@ -62373,6 +62373,32 @@
         "summary": "My Suggestions",
         "tags": [
           "authoring-suggestions"
+        ]
+      }
+    },
+    "/api/support/changes": {
+      "post": {
+        "description": "Apply a batch of external-tracker changes; 200 only once durable.",
+        "operationId": "receive_support_changes_api_support_changes_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          }
+        },
+        "summary": "Receive Support Changes",
+        "tags": [
+          "support"
         ]
       }
     },

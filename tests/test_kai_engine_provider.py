@@ -28,6 +28,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import time
 import uuid
 from pathlib import Path
@@ -226,6 +227,425 @@ async def _read_trailing(handle, quiet_for: float = 0.2) -> list[dict]:
         if not line:
             return frames
         frames.append(json.loads(line))
+
+
+# ---------------------------------------------------------------------------
+# chat uploads (#2589)
+# ---------------------------------------------------------------------------
+
+
+def _session_dir_with_uploads(tmp_path, monkeypatch):
+    """A session dir shaped like ``prepare_session_dir``'s, under a DATA_DIR
+    of its own. Returns (session_dir, workspace_uploads).
+
+    The ``uploads`` symlink is written RELATIVE to the server's CWD, which is
+    what ``prepare_session_dir`` does (``DATA_DIR`` is commonly a relative
+    path in development) — so it does not resolve from inside the session dir.
+    A delivery path that opens the link instead of the workspace directory it
+    was made from silently finds nothing, which is exactly how the first cut
+    of this fix passed its tests and delivered no file at all.
+    """
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    workspace_uploads = tmp_path / "users" / "u@x" / "workspace" / "uploads"
+    workspace_uploads.mkdir(parents=True)
+    session_dir = tmp_path / "users" / "u@x" / "sessions" / "s1"
+    session_dir.mkdir(parents=True)
+    os.symlink("users/u@x/workspace/uploads", session_dir / "uploads")
+    return session_dir, workspace_uploads
+
+
+def _file_parts(request_body: dict) -> list[dict]:
+    return [p for p in request_body["message"]["parts"] if p.get("type") == "file"]
+
+
+def _text_part(request_body: dict) -> str:
+    return next(p["text"] for p in request_body["message"]["parts"] if p.get("type") == "text")
+
+
+def test_an_upload_pasted_mid_conversation_rides_the_turn(tmp_path, monkeypatch):
+    """#2589. The workspace tarball is fetched only on a turn that starts a
+    fresh SDK process, so a file attached to a RUNNING conversation has one
+    route left: the turn's own file parts, which the engine writes into
+    ``<workspace>/uploads/<name>`` on every turn, reconnect included.
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        (uploads / "before.txt").write_bytes(b"predates the sandbox")
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+
+        (uploads / "pasted.csv").write_bytes(b"region,revenue\nCZ,42\n")
+        await _send(handle, {"type": "user_msg", "text": "what is in the file?"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        # The first turn ships too: whether its tarball is fetched at all is
+        # the engine's call (a rebuilt handle reconnects instead), so the
+        # choice is between re-sending bounded bytes and losing a file.
+        assert [p["filename"] for p in _file_parts(engine.chat_requests[0]["body"])] == ["before.txt"]
+        (part,) = _file_parts(engine.chat_requests[1]["body"])
+        assert part["filename"] == "pasted.csv"
+        assert base64.b64decode(part["url"].split(",", 1)[1]) == b"region,revenue\nCZ,42\n"
+
+    asyncio.run(_run())
+
+
+def test_an_upload_is_not_re_sent_on_every_later_turn(tmp_path, monkeypatch):
+    """Each turn pays for its own attachments in engine request body; a file
+    the sandbox already holds must not be paid for again."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(3)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        (uploads / "notes.txt").write_bytes(b"content")
+        await _send(handle, {"type": "user_msg", "text": "read it"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "and again"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert len(_file_parts(engine.chat_requests[1]["body"])) == 1
+        assert _file_parts(engine.chat_requests[2]["body"]) == []
+
+    asyncio.run(_run())
+
+
+def test_an_attachment_too_big_for_a_turn_is_flagged_not_silently_dropped(tmp_path, monkeypatch):
+    """The failure #2589 reported is a prompt naming a path the sandbox does
+    not have, and a model that looks like it is lying about its own
+    attachments when it says so. Told plainly, it can say what happened.
+
+    The evidence is the archive record: a tarball WAS served for this chat and
+    did not carry this file, so no channel can still deliver it."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "huge.pptx").write_bytes(b"x" * 64)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        body = engine.chat_requests[0]["body"]
+        assert _file_parts(body) == []
+        text = _text_part(body)
+        assert text.startswith("summarize the deck")
+        assert "huge.pptx" in text and "Do not claim to have read it" in text
+
+    asyncio.run(_run())
+
+
+def test_the_undeliverable_note_is_said_once_per_file_not_once_per_turn(tmp_path, monkeypatch):
+    """The scan is over the whole uploads directory, not over this message's
+    attachments — so an unremembered warning would attach a note about last
+    week's deck to every unrelated question after it. A re-upload is a new
+    file and is worth saying again."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(3)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "deck.pptx").write_bytes(b"x" * 64)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "what were last quarter's sales?"})
+        await _drain_until_done(handle)
+        (uploads / "deck.pptx").unlink()
+        (uploads / "deck.pptx").write_bytes(b"y" * 72)
+        await _send(handle, {"type": "user_msg", "text": "try the new deck"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        said = [("deck.pptx" in _text_part(r["body"])) for r in engine.chat_requests]
+        assert said == [True, False, True]
+
+    asyncio.run(_run())
+
+
+def test_a_long_message_shrinks_the_attachment_budget_rather_than_failing_the_turn(tmp_path, monkeypatch):
+    """The engine refuses an oversize request WHOLE — text and file — so a
+    question long enough to crowd out an attachment must cost the attachment,
+    never the question."""
+    from app.chat import sandbox_uploads
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        (uploads / "notes.txt").write_bytes(b"n" * (sandbox_uploads.MAX_TURN_UPLOAD_BYTES - 1024))
+        long_question = "why? " * 40_000
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": long_question})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        body = engine.chat_requests[0]["body"]
+        assert _text_part(body).startswith("why? "), "the question must survive"
+        assert _file_parts(body) == []
+        assert len(json.dumps(body).encode()) < 1024 * 1024
+
+    asyncio.run(_run())
+
+
+def test_a_file_the_tarball_carried_is_neither_re_sent_nor_called_undeliverable(tmp_path, monkeypatch):
+    """The archive and the turn are two channels into one sandbox. Without the
+    record they contradict each other: the turn re-sends what the payload was
+    built with, and calls a file it cannot carry undeliverable while the agent
+    is reading it."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        deck = uploads / "deck.pptx"
+        deck.write_bytes(b"x" * 64)
+        small = uploads / "notes.txt"
+        small.write_bytes(b"ab")
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, sandbox_uploads.list_uploads(uploads))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "what is in the deck?"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "and the notes?"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        for request in engine.chat_requests:
+            assert _file_parts(request["body"]) == [], "the payload already carried both"
+            assert "deck.pptx" not in _text_part(request["body"])
+
+    asyncio.run(_run())
+
+
+def test_a_turn_the_engine_refused_leaves_its_warning_pending_too(tmp_path, monkeypatch):
+    """A refused turn said nothing, so the file it named must still be
+    reportable — otherwise a 500 costs the user the file AND the explanation
+    of where it went."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {"status": 500, "body": {"message": "engine exploded"}},
+            {"pre": [{"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "deck.pptx").write_bytes(b"x" * 64)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "try again"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert "deck.pptx" in _text_part(engine.chat_requests[1]["body"])
+
+    asyncio.run(_run())
+
+
+def test_a_turn_the_engine_refused_leaves_its_attachments_pending(tmp_path, monkeypatch):
+    """The stamps are recorded once the engine has ACCEPTED the turn. Marking
+    them where they are read drops the file from every later turn after one
+    refusal or dropped connection — the sandbox never got it."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {"status": 500, "body": {"message": "engine exploded"}},
+            {"pre": [{"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        (uploads / "notes.csv").write_bytes(b"a,b\n1,2\n")
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "read it"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "try again"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert [p["filename"] for p in _file_parts(engine.chat_requests[1]["body"])] == ["notes.csv"]
+
+    asyncio.run(_run())
+
+
+def test_nothing_is_called_undeliverable_without_evidence(tmp_path, monkeypatch):
+    """With no record of a tarball for this chat, whether the payload carried
+    the file has no answer here — and a false "I could not receive it" about a
+    file the agent can in fact read is its own kind of wrong answer."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        (uploads / "deck.pptx").write_bytes(b"x" * 64)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert _text_part(engine.chat_requests[0]["body"]) == "summarize the deck"
+
+    asyncio.run(_run())
+
+
+def test_a_co_session_delivers_no_uploads(tmp_path, monkeypatch):
+    """``prepare_ephemeral_session_dir`` links no workspace entries, so a
+    co-drive session dir has no ``uploads`` symlink — and the owner's files
+    must not start arriving in a session several people drive."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads").mkdir(parents=True)
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads" / "owned.txt").write_bytes(b"the owner's file")
+        ephemeral = tmp_path / "co"
+        ephemeral.mkdir()
+        # A plain directory of the same name is the agent's own scratch, not
+        # the user's inbox — it must not be mistaken for the link.
+        (ephemeral / "uploads").mkdir()
+        (ephemeral / "uploads" / "scratch.txt").write_bytes(b"agent wrote this")
+
+        handle = await provider.spawn(
+            workdir=ephemeral,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "again"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert all(_file_parts(r["body"]) == [] for r in engine.chat_requests)
+
+    asyncio.run(_run())
+
+
+def test_resume_carries_the_co_session_flag_rather_than_guessing(tmp_path, monkeypatch):
+    """``resume`` gets env, not a session dir, so the absent symlink cannot
+    answer for it — resolving uploads from ``user_email`` alone would hand a
+    co-session its OWNER's files."""
+
+    async def _run():
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=FakeEngine())
+        chat_id = str(uuid.uuid4())
+        base = {"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"}
+
+        solo = await provider.resume(sandbox_id=f"kai-engine:{chat_id}", runner_pid=1, env=base)
+        co = await provider.resume(
+            sandbox_id=f"kai-engine:{chat_id}", runner_pid=1, env={**base, "AGNES_CO_SESSION": "1"}
+        )
+        try:
+            from app.chat.workdir import user_uploads_dir
+
+            assert solo._uploads_dir == user_uploads_dir("u@x")
+            assert co._uploads_dir is None
+        finally:
+            await solo.kill()
+            await co.kill()
+
+    asyncio.run(_run())
+
+
+def test_manager_resume_env_states_whether_the_session_is_co_driven():
+    """The provider cannot ask the row on every resume; the manager, which
+    already holds the session, says so on env."""
+    from app.chat.manager import ChatManager
+
+    mgr = ChatManager.__new__(ChatManager)
+    mgr._config = SimpleNamespace(approval_timeout_seconds=1, question_timeout_seconds=2, approvals_enabled=True)
+    solo = SimpleNamespace(id="s", user_email="u@x", is_co_session=False)
+    co = SimpleNamespace(id="s", user_email="u@x", is_co_session=True)
+
+    assert mgr._provider_resume_env(solo)["AGNES_CO_SESSION"] == ""
+    assert mgr._provider_resume_env(co)["AGNES_CO_SESSION"] == "1"
 
 
 # ---------------------------------------------------------------------------
@@ -1524,6 +1944,9 @@ def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
         # The user is told what happened and how to resume, in their words:
         # "no answer provided, type continue for the agent to ask again".
         assert err["message"] == runner.TURN_STOPPED_NO_ANSWER
+        # …and structurally, for the client that turns "type continue" into a
+        # button: the stop landed, so resuming is a safe offer.
+        assert err["resumable"] is True
         for _ in range(60):
             if engine.stop_count:
                 break
@@ -1631,6 +2054,9 @@ def test_a_stop_that_does_not_land_is_not_reported_as_a_stopped_turn():
         assert err["kind"] == "human_input_timeout"
         assert err["message"] == runner.TURN_STOP_FAILED_NO_ANSWER
         assert err["message"] != runner.TURN_STOPPED_NO_ANSWER
+        # The turn may still be running, so no Continue is offered: a second
+        # turn started on top of a live one is the failure this flag prevents.
+        assert err["resumable"] is False
         # And the suppression flag is down again: nothing was interrupted, so
         # a genuine engine error for the rest of this turn must still reach
         # the reader.

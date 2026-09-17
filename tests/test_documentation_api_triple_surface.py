@@ -1704,6 +1704,17 @@ _EXEMPT: dict[str, str] = {
         "admin/scheduler maintenance op, mirrors the extraction/run-due exemption above; "
         "no analyst CLI/MCP analogue"
     ),
+    "/api/support/changes": (
+        "inbound receiver for the configured external support tracker — the tracker "
+        "pushes a status/category/comment snapshot back onto issue_reports. "
+        "System-to-system, authenticated by the instance's push secret compared in "
+        "the handler body, never a session/PAT; same webhook carve-out class as "
+        "/api/webhooks/sharepoint/{connection_id} and /webhooks/jira (CONTRIBUTING.md's "
+        "standing 'health checks, webhooks, OAuth callbacks, and internal/SSE routes' "
+        "exemption). No analyst CLI/MCP analogue — the tracker is the only caller, and "
+        "what it writes is already visible through `agnes issue show` / the issue MCP "
+        "tools, which read the same rows"
+    ),
     "/api/webhooks/sharepoint/{connection_id}": (
         "Microsoft Graph change-notification receiver (validation handshake + "
         "notification delivery) for a SharePoint connection — system-to-system, "
