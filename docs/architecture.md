@@ -129,15 +129,28 @@ naming the directory; the gate fails **closed** when the registry cannot be read
 except in the startup extension prewarm, which only `INSTALL`s and sends no
 credential anywhere.
 
-An orphan's remote `_meta` rows are dropped from three more surfaces in the same
-pass, because each one would otherwise keep treating them as live: the master
-view, the `sync_state` row (`_build_manifest_for_user` defaults a registry-less
-sync_state row to `query_mode='local'`, so it would advertise a parquet to
-`agnes pull` that does not exist) and the `view_ownership` claim (which would
-park the view name so no live source could ever take it). Local and materialized
-rows in the same extract are untouched. An unreadable registry releases **no**
-ownership — that refusal means "unknown", not "gone", so it goes through
+A remote `_meta` row no registry row backs is dropped from three more surfaces
+in the same pass, because each would otherwise keep treating it as live: the
+master view, the `sync_state` row (`_build_manifest_for_user` defaults a
+registry-less sync_state row to `query_mode='local'`, so it would advertise a
+parquet to `agnes pull` that does not exist) and the `view_ownership` claim
+(which would park the view name so no live source could ever take it). This
+applies on both analytics backends — the legacy `_attach_and_create_views` and
+the DuckLake `_ingest_source_ducklake`, which would otherwise re-claim the
+names its own pre-scan had just released. Local and materialized rows in the
+same extract are untouched. An unreadable registry releases **no** ownership —
+that refusal means "unknown", not "gone", so it goes through
 `_scan_meta_pairs`'s existing `clean=False` valve and skips reconcile entirely.
+
+Note the two grains. The ATTACH decision (`RemoteAttachGate.allows`) is
+per-**source**, because an ATTACH is; one live remote table is reason enough to
+log in, and refusing it would take the survivors down too. Everything above is
+per-**table** (`allows_table`), because `_meta` rows are. They come apart on a
+*partial* unregistration: drop one of a source's two remote tables and the
+source stays registered, while nothing rebuilds a Snowflake or Databricks
+extract on unregistration the way `unregister_table` does a BigQuery one — so
+the dropped table's row would sit there being republished. Gating per row makes
+the rebuild correct on its own instead of depending on a connector having re-run.
 
 Two things also stop the orphan existing. `DELETE /api/admin/registry/{table_id}`
 removes `extracts/<source_type>/` when it unregisters the source's last row and

@@ -46,11 +46,11 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["RemoteAttachGate", "registered_remote_sources"]
+__all__ = ["RemoteAttachGate", "registered_remote_tables"]
 
 
-def registered_remote_sources() -> set[str] | None:
-    """``source_type``s with at least one registered ``query_mode='remote'`` row.
+def registered_remote_tables() -> set[tuple[str, str]] | None:
+    """``(source_type, name)`` of every registered ``query_mode='remote'`` row.
 
     Returns ``None`` — distinct from an empty set — when ``table_registry``
     could not be read at all, so callers can tell "nothing is registered" apart
@@ -62,6 +62,11 @@ def registered_remote_sources() -> set[str] | None:
     ``app/api/sync.py``'s ``bq_output_dir`` / ``sf_output_dir`` constants and
     :func:`src.ducklake_session._remote_registry_rows_by_source`, which groups
     the same rows the same way).
+
+    ``name`` is what the connectors put in ``_meta.table_name``: each builds
+    its extract from the registry rows themselves (``init_extract(…,
+    table_configs=rows)`` with ``name=row["name"]``), so the two are the same
+    string by construction for every connector that emits a remote row.
     """
     from src.repositories import table_registry_repo
 
@@ -71,14 +76,15 @@ def registered_remote_sources() -> set[str] | None:
         logger.warning("remote-attach gate: could not read table_registry (%s)", exc)
         return None
 
-    sources: set[str] = set()
+    tables: set[tuple[str, str]] = set()
     for row in rows:
         if (row.get("query_mode") or "") != "remote":
             continue
         source_type = str(row.get("source_type") or "")
-        if source_type:
-            sources.add(source_type)
-    return sources
+        name = str(row.get("name") or "")
+        if source_type and name:
+            tables.add((source_type, name))
+    return tables
 
 
 class RemoteAttachGate:
@@ -93,9 +99,17 @@ class RemoteAttachGate:
     def __init__(self, *, context: str, deny_when_registry_unreadable: bool = True) -> None:
         self._context = context
         self._deny_when_unreadable = deny_when_registry_unreadable
+        self._tables: set[tuple[str, str]] | None = None
         self._sources: set[str] | None = None
         self._loaded = False
         self._warned: set[str] = set()
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        self._tables = registered_remote_tables()
+        self._sources = None if self._tables is None else {source for source, _ in self._tables}
+        self._loaded = True
 
     def registry_known(self) -> bool:
         """Whether the registry read succeeded (forcing it if it has not run).
@@ -108,10 +122,8 @@ class RemoteAttachGate:
         registry failure would let another source steal the name (see
         :meth:`src.orchestrator.SyncOrchestrator._scan_meta_pairs`).
         """
-        if not self._loaded:
-            self._sources = registered_remote_sources()
-            self._loaded = True
-        return self._sources is not None
+        self._load()
+        return self._tables is not None
 
     def allows(self, source_name: str) -> bool:
         """True iff *source_name* still has a registered remote table.
@@ -120,9 +132,7 @@ class RemoteAttachGate:
         an operator can remove it (or let ``DELETE /api/admin/registry/{id}``
         do it — see ``app/api/admin.py::unregister_table``).
         """
-        if not self._loaded:
-            self._sources = registered_remote_sources()
-            self._loaded = True
+        self._load()
 
         if self._sources is None:
             if not self._deny_when_unreadable:
@@ -157,3 +167,29 @@ class RemoteAttachGate:
                 source_name,
             )
         return False
+
+    def allows_table(self, source_name: str, table_name: str) -> bool:
+        """True iff *table_name* is still a registered remote table of *source_name*.
+
+        The finer grain :meth:`allows` cannot express. ``allows`` answers
+        "should this source be ATTACHed", which is per-source because the
+        ATTACH is; this answers "should this `_meta` row still produce a
+        master view, a sync_state row and an ownership claim", which is per
+        table.
+
+        They come apart whenever a source is *partially* unregistered: drop
+        one of two Snowflake remote tables and ``allows("snowflake")`` stays
+        true for the survivor, while the dropped table's `_meta` row and inner
+        view sit in the extract until something rebuilds it — and nothing
+        does, since ``unregister_table`` only schedules a BigQuery rebuild
+        (Devin review on PR #2600). Gating per row makes the rebuild correct
+        on its own rather than depending on a connector having re-run.
+
+        Warnings stay at :meth:`allows`'s source granularity: a whole orphaned
+        directory is worth one line per pass, one row of it is not, so the
+        caller logs those at info.
+        """
+        self._load()
+        if self._tables is None:
+            return not self._deny_when_unreadable
+        return (source_name, table_name) in self._tables

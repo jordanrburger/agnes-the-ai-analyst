@@ -633,15 +633,15 @@ class SyncOrchestrator:
                 ro_conn = _open_duckdb(str(db_file), read_only=True)
                 try:
                     rows = ro_conn.execute("SELECT table_name, query_mode FROM _meta").fetchall()
-                    remote_allowed: bool | None = None
                     for table_name, query_mode in rows:
                         if not _validate_identifier(table_name, "table_name"):
                             continue
-                        if remote_gate is not None and (query_mode or "") == "remote":
-                            if remote_allowed is None:
-                                remote_allowed = remote_gate.allows(ext_dir.name)
-                            if not remote_allowed:
-                                continue
+                        if (
+                            remote_gate is not None
+                            and (query_mode or "") == "remote"
+                            and not remote_gate.allows_table(ext_dir.name, table_name)
+                        ):
+                            continue
                         pairs.append((ext_dir.name, table_name))
                 finally:
                     ro_conn.close()
@@ -933,6 +933,7 @@ class SyncOrchestrator:
                     existing_owners=existing_owners,
                     claimed_pairs=claimed_pairs,
                     view_repo=view_repo,
+                    remote_gate=remote_gate,
                 )
                 if tables:
                     result[ext_dir.name] = tables
@@ -974,6 +975,7 @@ class SyncOrchestrator:
         existing_owners: dict[str, str] | None = None,
         claimed_pairs: list[tuple] | None = None,
         view_repo=None,
+        remote_gate: RemoteAttachGate | None = None,
     ) -> list[str]:
         """Copy-ingest one source's LOCAL/MATERIALIZED tables into
         ``lake."<source_name>"`` and point the matching master views
@@ -1025,8 +1027,17 @@ class SyncOrchestrator:
         """
         if existing_owners is None:
             existing_owners = {}
+        if remote_gate is None:
+            remote_gate = RemoteAttachGate(context="rebuild remote_attach")
         tables: list[str] = []
         meta_rows: list = []
+        # #2587 — same filter as the legacy path's `_attach_and_create_views`.
+        # Without it the DuckLake rebuild undid its own pre-scan: reconcile
+        # released an orphan's view names and this loop immediately re-claimed
+        # them, then published their sync_state, even though
+        # `_sync_ducklake_remote_views` (registry-driven already) creates no
+        # wrapper view for them.
+        refused_remote_names: set[str] = set()
 
         try:
             ro = _open_duckdb(str(db_file), read_only=True)
@@ -1045,6 +1056,17 @@ class SyncOrchestrator:
 
             for table_name, rows, size_bytes, query_mode in meta_rows:
                 if not _validate_identifier(table_name, "table_name"):
+                    continue
+
+                if query_mode == "remote" and not remote_gate.allows_table(source_name, table_name):
+                    logger.info(
+                        "DuckLake: skipping ownership claim and sync_state for %s.%s — no "
+                        "table_registry row registers it as a query_mode='remote' table of "
+                        "this source",
+                        source_name,
+                        table_name,
+                    )
+                    refused_remote_names.add(table_name)
                     continue
 
                 if query_mode == "remote":
@@ -1186,8 +1208,14 @@ class SyncOrchestrator:
                 pass
 
         # sync_state describes the extracts artifact, not the analytics
-        # backend — same call, same contract, as the legacy rebuild path.
-        self._update_sync_state(meta_rows, source_name)
+        # backend — same call, same contract, as the legacy rebuild path,
+        # including the #2587 filter for refused remote rows.
+        sync_meta_rows = (
+            meta_rows
+            if not refused_remote_names
+            else [row for row in meta_rows if row[0] not in refused_remote_names]
+        )
+        self._update_sync_state(sync_meta_rows, source_name)
         return tables
 
     def _sync_ducklake_remote_views(
@@ -1341,13 +1369,15 @@ class SyncOrchestrator:
             if remote_gate is None:
                 remote_gate = RemoteAttachGate(context="rebuild remote_attach")
             self._attach_remote_extensions(conn, source_name, gate=remote_gate)
-            # #2587 — with no registered remote row for this source, its
-            # `_meta` remote rows name tables nobody asked for any more, and
-            # the attach they need was just refused; their master views go
-            # with it. Resolved lazily on the first remote `_meta` row rather
-            # than here: a purely local source must not be asked about (and
-            # warned about) a remote attach it never declared.
-            remote_rows_allowed: bool | None = None
+            # #2587 — a `_meta` remote row that no `table_registry` row backs
+            # any more names a table nobody asked for; its master view (and,
+            # below, its sync_state) goes with the attach. Per TABLE, not per
+            # source: unregistering one of a source's two remote tables leaves
+            # the source itself registered, and nothing rebuilds a Snowflake
+            # or Databricks extract on unregistration the way it does a
+            # BigQuery one, so the dropped table's row would otherwise sit in
+            # the extract and keep being republished.
+            refused_remote_names: set[str] = set()
 
             # Read _meta to know what's available
             meta_rows = conn.execute(
@@ -1371,18 +1401,15 @@ class SyncOrchestrator:
             for table_name, rows, size_bytes, query_mode in meta_rows:
                 if not _validate_identifier(table_name, "table_name"):
                     continue
-                if (query_mode or "") == "remote":
-                    if remote_rows_allowed is None:
-                        remote_rows_allowed = remote_gate.allows(source_name)
-                    if not remote_rows_allowed:
-                        logger.info(
-                            "Skipping master view and sync_state for %s.%s — the source has "
-                            "no registered query_mode='remote' table, so its remote attach "
-                            "was refused",
-                            source_name,
-                            table_name,
-                        )
-                        continue
+                if (query_mode or "") == "remote" and not remote_gate.allows_table(source_name, table_name):
+                    logger.info(
+                        "Skipping master view and sync_state for %s.%s — no table_registry "
+                        "row registers it as a query_mode='remote' table of this source",
+                        source_name,
+                        table_name,
+                    )
+                    refused_remote_names.add(table_name)
+                    continue
                 if table_name not in inner_objects:
                     # `_meta` row without an inner object. Post-#160 the
                     # BigQuery extractor no longer emits these for unsupported
@@ -1585,8 +1612,8 @@ class SyncOrchestrator:
             # sync_state and still do.
             sync_meta_rows = (
                 meta_rows
-                if remote_rows_allowed is not False
-                else [row for row in meta_rows if (row[3] or "") != "remote"]
+                if not refused_remote_names
+                else [row for row in meta_rows if row[0] not in refused_remote_names]
             )
             self._update_sync_state(sync_meta_rows, source_name)
 

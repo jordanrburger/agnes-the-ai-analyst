@@ -8,25 +8,26 @@ refuses something would otherwise stop one step early — passing for the wrong
 reason, or failing on a log line that never fires.
 
 Tests whose subject is the allowlists (or the prewarm's install-path split)
-therefore stub the registry lookup to say "yes, still registered". The gate's
-own behaviour is guarded by ``tests/test_remote_attach_registry_gate.py``;
-nothing here weakens it.
+therefore hold the gate open. The gate's own behaviour is guarded by
+``tests/test_remote_attach_registry_gate.py``, which drives the real registry
+through the repository factory; nothing here weakens it.
+
+The two decision methods are patched rather than the registry read behind them,
+because "every source is registered" has no honest value the loader could
+return — it would have to be a set containing everything.
 """
 
 from __future__ import annotations
 
 
-class _EveryRegisteredSource(frozenset):
-    """Answers ``in`` with True for any source. The gate asks nothing else."""
-
-    def __contains__(self, item: object) -> bool:
-        return True
-
-
 def allow_every_remote_source(monkeypatch) -> None:
-    """Make :func:`src.remote_attach_gate.registered_remote_sources` claim every
-    source is still registered, for the duration of one test."""
+    """Make :class:`src.remote_attach_gate.RemoteAttachGate` say yes to every
+    source and every table, for the duration of one test."""
     monkeypatch.setattr(
-        "src.remote_attach_gate.registered_remote_sources",
-        lambda: _EveryRegisteredSource(),
+        "src.remote_attach_gate.RemoteAttachGate.allows",
+        lambda self, source_name: True,
+    )
+    monkeypatch.setattr(
+        "src.remote_attach_gate.RemoteAttachGate.allows_table",
+        lambda self, source_name, table_name: True,
     )

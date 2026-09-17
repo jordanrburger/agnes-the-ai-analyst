@@ -850,3 +850,78 @@ class TestDevinReviewFollowUps:
         extractor.rebuild_from_registry(output_dir=str(tmp_path))
 
         assert extract_has_remote_attach(tmp_path) is True
+
+
+class TestPartialUnregistration:
+    """A source can lose ONE remote table and stay registered (Devin review, PR #2600).
+
+    `allows()` answers "should this source be ATTACHed" and is per-source
+    because the ATTACH is. The `_meta` rows are per table, and nothing rebuilds
+    a Snowflake or Databricks extract when a row is unregistered the way it
+    does a BigQuery one — so the dropped table's row sits in the extract and,
+    at source granularity, sails through.
+    """
+
+    def _rebuild(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "analytics").mkdir(parents=True, exist_ok=True)
+        orch = SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb"))
+        return orch.rebuild()
+
+    def _two_remote_tables(self, tmp_path):
+        return _write_extract(
+            tmp_path / "extracts" / "snowflake" / "extract.duckdb",
+            alias="ext",
+            extension="httpfs",
+            url="https://example.invalid",
+            token_env="",
+            meta_rows=[("sales", "remote"), ("orders", "remote")],
+        )
+
+    def test_the_survivor_keeps_its_view_and_the_dropped_one_loses_it(self, tmp_path, monkeypatch):
+        self._two_remote_tables(tmp_path)
+        _registry(monkeypatch, [_remote_row("snowflake", "orders")])
+
+        result = self._rebuild(tmp_path, monkeypatch)
+
+        assert result.get("snowflake") == ["orders"]
+
+    def test_the_dropped_one_gets_no_sync_state(self, tmp_path, monkeypatch):
+        self._two_remote_tables(tmp_path)
+        _registry(monkeypatch, [_remote_row("snowflake", "orders")])
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "analytics").mkdir(parents=True, exist_ok=True)
+
+        seen: list[list] = []
+        monkeypatch.setattr(
+            SyncOrchestrator,
+            "_update_sync_state",
+            lambda self, meta_rows, source_name: seen.append(list(meta_rows)),
+        )
+        SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics" / "server.duckdb")).rebuild()
+
+        published = {row[0] for rows in seen for row in rows}
+        assert published == {"orders"}
+
+    def test_the_dropped_one_releases_its_view_name(self, tmp_path, monkeypatch):
+        """Otherwise the name stays parked and no live source can take it."""
+        from src.remote_attach_gate import RemoteAttachGate
+
+        self._two_remote_tables(tmp_path)
+        _registry(monkeypatch, [_remote_row("snowflake", "orders")])
+
+        pairs, clean = SyncOrchestrator()._scan_meta_pairs(tmp_path / "extracts", RemoteAttachGate(context="test"))
+
+        assert clean is True
+        assert ("snowflake", "orders") in pairs
+        assert ("snowflake", "sales") not in pairs
+
+    def test_the_source_is_still_attached_for_the_survivor(self, tmp_path, monkeypatch, captured_conn, sf_egress):
+        """The ATTACH itself stays per-source: one live remote table is reason
+        enough to log in, and refusing it would take the survivor down too."""
+        conn, sql_calls = captured_conn
+        _registry(monkeypatch, [_remote_row("snowflake", "orders")])
+
+        SyncOrchestrator()._attach_remote_extensions(conn, "snowflake")
+
+        assert "attach" in sf_egress

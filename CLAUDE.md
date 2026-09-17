@@ -108,11 +108,15 @@ outlives its registrations: unregistering every table of a source left the
 prewarm all kept authenticating to the customer's warehouse from it — for
 weeks after the UI said "disconnected" (#2587). A row whose `source_type` has
 no registered `query_mode='remote'` table is now skipped with one warning
-naming the orphan — along with its master view, its `sync_state` row and its
-`view_ownership` claim, so the orphan stops surfacing in the manifest and stops
-parking a view name — and the gate fails **closed** on an unreadable registry
-everywhere except the prewarm (which only `INSTALL`s, so it sends nothing) and
-the ownership reconcile (where "unknown" must not release a claim).
+naming the orphan. The ATTACH decision is per-**source** (`allows`), because an
+ATTACH is; the master view, `sync_state` row and `view_ownership` claim of each
+`_meta` row are per-**table** (`allows_table`), so a source that loses only ONE
+of its remote tables stops republishing that one — which matters because
+nothing rebuilds a Snowflake/Databricks extract on unregistration the way
+`unregister_table` does a BigQuery one. Both analytics backends apply it. The
+gate fails **closed** on an unreadable registry everywhere except the prewarm
+(which only `INSTALL`s, so it sends nothing) and the ownership reconcile (where
+"unknown" must not release a claim).
 Two cleanups stop the orphan existing at all: `DELETE /api/admin/registry/
 {id}` removes `extracts/<source_type>/` when the source's last row goes and
 that extract is remote-capable, and every connector's `rebuild_from_registry`
