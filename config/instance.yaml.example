@@ -600,6 +600,12 @@ auth:
 #                                    # an upgrade never changes who sees data. Analyst
 #                                    # uploads and chat file drops stay private. Env:
 #                                    # AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS
+#   rail_bands: true                 # Draw Marketplace, Data Packages and Memory as their
+#                                    # own rail rows beside Library. Default false — the
+#                                    # three sections stay reachable at /library?scope=
+#                                    # available, ?section=data_package and ?section=
+#                                    # memory_domain either way; off just hides the rail
+#                                    # entry points. Env: AGNES_RAIL_LIBRARY_BANDS
 # store:
 #   verification_enabled: true       # "Request verification" + admin Verify workflow
 
