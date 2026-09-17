@@ -444,6 +444,28 @@ class TestSourceRefFilter:
         assert "alpha" in r.text
         assert "Legacy Keboola project" in r.text
 
+    def test_a_shared_ref_under_a_different_source_label_is_not_included(self, seeded_app, monkeypatch):
+        """Devin review, #2534: ownership is the FULL `(source, source_ref)`
+        pair (`counts_by_provenance`), never `source_ref` alone. A migrated
+        source's own resolved ref can be an arbitrary value (a connection
+        id, say) that a different adapter is free to also use under its OWN
+        label — a ref-only match would then fold that unrelated model into
+        this source's filtered list, showing more cards than the count on
+        `/admin/semantic-sources` that produced the link."""
+        self._seed_source("ss-legacy", name="Legacy Keboola project")
+        _seed_model(id="manual/_/keeper", slug="keeper", source="keboola_metastore", source_ref="conn-1")
+        _seed_model(id="manual/_/outsider", slug="outsider", source="ossie_connection", source_ref="conn-1")
+
+        from src.semantic import transports
+
+        monkeypatch.setattr(transports, "resolve_provenance", lambda src: ("keboola_metastore", "conn-1"))
+
+        c = seeded_app["client"]
+        r = c.get("/semantic-layer?tab=models&source_ref=ss-legacy", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 200
+        assert "keeper" in r.text
+        assert "outsider" not in r.text
+
     def test_the_filter_survives_the_clients_own_url_rewrite(self, seeded_app):
         """Devin review, #2534: the shared filter engine's first `apply()`
         rebuilds the address bar from scratch (`syncUrl()`), and it knew

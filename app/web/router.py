@@ -5188,28 +5188,37 @@ async def semantic_layer_list(
             src_row = None
 
     if source_ref_filter:
-        filtered_rows = [row for row in readable_rows if row.get("source_ref") == source_ref_filter]
-        if not filtered_rows and src_row:
-            # A legacy source's own RESOLVED provenance can carry a `None`
-            # source_ref — the Keboola env-credential path stamps NULL on the
-            # models it owns (`src/semantic/transports.py::resolve_provenance`)
-            # — which no request can name directly as a query value. The
-            # admin link always sends the CONFIGURED source's own id, so when
-            # that id matches no row's `source_ref` literally, resolve it the
-            # same way `owned_model_counts` does and match the resolved
-            # `(source, source_ref)` pair instead — the `None` included
-            # (Devin review, #2534: an exact-id fallback for this case would
-            # silently render zero cards for a source whose own count on
-            # `/admin/semantic-sources` is positive).
+        # Ownership is the FULL `(source, source_ref)` pair
+        # (`counts_by_provenance`) — `source_ref` alone is not a safe filter
+        # key once `source_ref_filter` names a CONFIGURED source, because a
+        # different provenance label can legitimately reuse the same ref (a
+        # migrated legacy source's own resolved ref, in particular, is
+        # whatever `config.provenance.source_ref` claims — a Keboola
+        # connection id, say — which nothing stops a different adapter from
+        # also using). When `source_ref_filter` resolves to a configured
+        # source, match its FULL resolved pair; only fall back to a bare
+        # `source_ref` match when it does not name one at all — the
+        # `TestSourceRefFilter` cases that filter directly by a model's own
+        # stored `source_ref`, with no `semantic_sources` row behind it
+        # (Devin review, #2534: a ref-only match here also mishandled a
+        # legacy source's own resolved `None` source_ref, which no request
+        # can name directly as a query value — the pair match folds that
+        # case in too, since `resolve_provenance` returns it verbatim).
+        pair = None
+        if src_row:
             try:
                 from src.semantic.transports import resolve_provenance
 
-                label, ref = resolve_provenance(src_row)
-                filtered_rows = [
-                    row for row in readable_rows if row.get("source") == label and row.get("source_ref") == ref
-                ]
+                pair = resolve_provenance(src_row)
             except (ValueError, KeyError):
-                pass
+                pair = None
+        if pair is not None:
+            label, ref = pair
+            filtered_rows = [
+                row for row in readable_rows if row.get("source") == label and row.get("source_ref") == ref
+            ]
+        else:
+            filtered_rows = [row for row in readable_rows if row.get("source_ref") == source_ref_filter]
         models_by_slug = newest_rows_by_slug(filtered_rows)
     else:
         models_by_slug = newest_by_slug
