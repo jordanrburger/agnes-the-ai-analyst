@@ -206,21 +206,58 @@ def _variable_block(body: str, name: str) -> str:
     return m.group(1)
 
 
+def _validation_patterns(name: str) -> list[str]:
+    """Every `var.<name> == "" || can(regex("...", var.<name>))` pattern, with
+    HCL's string escaping undone so Python can evaluate it."""
+    block = _variable_block((MODULE / "variables.tf").read_text(), name)
+    patterns = re.findall(rf'condition\s*=\s*var\.{name} == "" \|\| can\(regex\("([^"]+)", var\.{name}\)\)', block)
+    return [p.replace("\\\\", "\\") for p in patterns]
+
+
+def _accepted(name: str, ref: str) -> bool:
+    return all(re.search(p, ref) for p in _validation_patterns(name))
+
+
 def test_module_declares_both_variables_optional_and_validated_alike():
     body = (MODULE / "variables.tf").read_text()
-    regexes = []
     for name in ("caddy_image", "postgres_image"):
         block = _variable_block(body, name)
         assert re.search(r"^\s*type\s*=\s*string$", block, re.MULTILINE), name
         assert re.search(r'^\s*default\s*=\s*""$', block, re.MULTILINE), (
             f"{name} must default to the inert empty string"
         )
-        m = re.search(rf'condition\s*=\s*var\.{name} == "" \|\| can\(regex\("([^"]+)", var\.{name}\)\)', block)
-        assert m, f"{name} must validate a non-empty value as an image reference"
-        regexes.append(m.group(1))
-    # Terraform 1.7 validations cannot share a local, so the pattern is
-    # written twice; the two copies must not drift apart.
-    assert regexes[0] == regexes[1]
+    caddy = _validation_patterns("caddy_image")
+    postgres = _validation_patterns("postgres_image")
+    assert len(caddy) == 1, "caddy_image must validate a non-empty value as an image reference"
+    # Terraform 1.7 validations cannot share a local, so the reference grammar
+    # is written twice; the two copies must not drift apart. postgres_image
+    # carries one more rule: the repository name.
+    assert len(postgres) == 2 and postgres[0] == caddy[0]
+
+
+@pytest.mark.parametrize(
+    ("ref", "accepted"),
+    [
+        (POSTGRES_DEFAULT, True),
+        (f"registry.example/mirror/postgres@{DIGEST}", True),
+        (POSTGRES_PIN, True),
+        ("localhost:5000/team_a/db.mirror/postgres:16-alpine", True),
+        ("registry.example/hardened-postgres:16", False),
+        ("registry.example/postgres/extra:16", False),
+        ("postgres:5000/mirror/db:16", False),
+        ("registry.example/mirror/postgres-16:16", False),
+    ],
+)
+def test_every_accepted_postgres_pin_is_one_the_datadog_bootstrap_selects(ref, accepted):
+    """A pin the module accepts but the monitoring-role bootstrap skips would
+    silently drop Datadog database monitoring for that side-car."""
+    assert _accepted("postgres_image", ref) is accepted
+    m = re.search(r'case "\$image" in\n\s*(.+?)\) ;;\n', PG_ROLE_SCRIPT.read_text())
+    assert m, "agnes-datadog-pg-role.sh must select side-cars with a case on $image"
+    snippet = f'case "$1" in\n    {m.group(1)}) echo match ;;\n    *) echo skip ;;\nesac\n'
+    proc = subprocess.run(["bash", "-c", snippet, "_", ref], capture_output=True, text=True, check=True)
+    if accepted:
+        assert proc.stdout.strip() == "match"
 
 
 def test_main_tf_forwards_both_variables_into_the_startup_script():

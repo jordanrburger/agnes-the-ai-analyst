@@ -2,8 +2,12 @@
 # side-cars to exact references. Unset, the startup script writes no .env key
 # and compose keeps its literal defaults. A value lands verbatim in
 # /opt/agnes/.env, which bash sources and compose interpolates, so anything
-# that is not a plain image reference with a tag or a digest is refused at plan
-# time. tests/test_third_party_image_pins.py covers the rendered script.
+# that is not a lowercase Docker reference with a tag or a digest is refused at
+# plan time. tests/test_third_party_image_pins.py covers the rendered script.
+#
+# postgres_image has a second rule, the repository name. Every refused
+# postgres_image below except the hardened-postgres run keeps `postgres` as
+# its last path component, so it is refused by the reference grammar alone.
 
 mock_provider "google" {}
 mock_provider "random" {}
@@ -59,6 +63,128 @@ run "tag_only_pins_are_accepted" {
   }
 }
 
+run "digest_only_postgres_pin_is_accepted" {
+  command = plan
+
+  variables {
+    postgres_image = "registry.example/mirror/postgres@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
+
+run "every_docker_separator_is_accepted" {
+  command = plan
+
+  variables {
+    caddy_image    = "my-registry.example.com:443/team__a/web---proxy.v2/caddy:2.8.4_alpine"
+    postgres_image = "localhost:5000/team_a/db.mirror/postgres:16-alpine"
+  }
+}
+
+run "postgres_repository_named_otherwise_is_refused" {
+  command = plan
+
+  variables {
+    postgres_image = "registry.example/hardened-postgres:16"
+  }
+
+  expect_failures = [var.postgres_image]
+}
+
+run "path_component_ending_in_a_hyphen_is_refused" {
+  command = plan
+
+  variables {
+    caddy_image    = "foo/bar-:tag"
+    postgres_image = "foo/bar-:tag"
+  }
+
+  expect_failures = [var.caddy_image, var.postgres_image]
+}
+
+run "path_component_with_consecutive_dots_is_refused" {
+  command = plan
+
+  variables {
+    caddy_image    = "foo/bar..baz:tag"
+    postgres_image = "foo/bar..baz:tag"
+  }
+
+  expect_failures = [var.caddy_image, var.postgres_image]
+}
+
+run "path_component_starting_with_a_hyphen_is_refused" {
+  command = plan
+
+  variables {
+    caddy_image    = "foo/-bar:tag"
+    postgres_image = "foo/-bar:tag"
+  }
+
+  expect_failures = [var.caddy_image, var.postgres_image]
+}
+
+run "path_component_ending_in_an_underscore_is_refused" {
+  command = plan
+
+  variables {
+    caddy_image    = "foo/bar_:tag"
+    postgres_image = "foo/bar_:tag"
+  }
+
+  expect_failures = [var.caddy_image, var.postgres_image]
+}
+
+run "postgres_grammar_hyphen_end_is_refused_by_the_grammar_alone" {
+  command = plan
+
+  variables {
+    postgres_image = "foo/bar-/postgres:tag"
+  }
+
+  expect_failures = [var.postgres_image]
+}
+
+run "postgres_grammar_consecutive_dots_are_refused_by_the_grammar_alone" {
+  command = plan
+
+  variables {
+    postgres_image = "foo/bar..baz/postgres:tag"
+  }
+
+  expect_failures = [var.postgres_image]
+}
+
+run "postgres_grammar_hyphen_start_is_refused_by_the_grammar_alone" {
+  command = plan
+
+  variables {
+    postgres_image = "foo/-bar/postgres:tag"
+  }
+
+  expect_failures = [var.postgres_image]
+}
+
+run "postgres_grammar_underscore_end_is_refused_by_the_grammar_alone" {
+  command = plan
+
+  variables {
+    postgres_image = "foo/bar_/postgres:tag"
+  }
+
+  expect_failures = [var.postgres_image]
+}
+
+run "registry_host_component_ending_in_a_hyphen_is_refused" {
+  command = plan
+
+  variables {
+    caddy_image    = "registry-.example/caddy:2"
+    postgres_image = "registry-.example/postgres:16"
+  }
+
+  expect_failures = [var.caddy_image, var.postgres_image]
+}
+
 run "reference_without_tag_or_digest_is_refused" {
   command = plan
 
@@ -86,7 +212,7 @@ run "whitespace_and_newlines_are_refused" {
 
   variables {
     caddy_image    = "caddy:2-alpine extra"
-    postgres_image = "postgres:16-alpine\nDATABASE_URL=postgresql://attacker"
+    postgres_image = "postgres:16-alpine\nDATABASE_URL=x"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]
@@ -96,8 +222,8 @@ run "shell_and_compose_metacharacters_are_refused" {
   command = plan
 
   variables {
-    caddy_image    = "caddy:$TAG"
-    postgres_image = "\"postgres:16-alpine\""
+    caddy_image    = "\"caddy:2-alpine\""
+    postgres_image = "postgres:$TAG"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]
@@ -107,8 +233,8 @@ run "uppercase_leading_dash_and_empty_tag_are_refused" {
   command = plan
 
   variables {
-    caddy_image    = "Registry.example/Caddy:2"
-    postgres_image = "-postgres:"
+    caddy_image    = "-caddy:"
+    postgres_image = "registry.example/Mirror/postgres:16"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]

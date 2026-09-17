@@ -828,9 +828,10 @@ variable "image_repo" {
 }
 
 # The value is written unquoted into /opt/agnes/.env, which bash sources and
-# docker compose interpolates, so the validation admits nothing beyond a plain
-# lowercase reference. Terraform 1.7 validations cannot share a local: keep the
-# two copies of the pattern identical (tests/test_third_party_image_pins.py).
+# docker compose interpolates, so the validation admits nothing beyond a
+# lowercase Docker reference: [host[:port]/]path with a :tag and/or an
+# @sha256 digest. Terraform 1.7 validations cannot share a local: keep the two
+# copies of the pattern identical (tests/test_third_party_image_pins.py).
 variable "caddy_image" {
   description = <<-EOT
     Exact image reference for the Caddy reverse proxy (the `caddy` compose
@@ -850,8 +851,8 @@ variable "caddy_image" {
   default     = ""
 
   validation {
-    condition     = var.caddy_image == "" || can(regex("^[a-z0-9][a-z0-9._-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.caddy_image))
-    error_message = "caddy_image must be empty or a lowercase image reference with a :tag and/or an @sha256:<64 hex> digest (e.g. registry.example/caddy@sha256:<digest>), with no whitespace or other characters."
+    condition     = var.caddy_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.caddy_image))
+    error_message = "caddy_image must be empty or a lowercase Docker image reference, [host[:port]/]path, with a :tag and/or an @sha256:<64 hex> digest (e.g. registry.example/caddy@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
   }
 }
 
@@ -867,9 +868,10 @@ variable "postgres_image" {
     When set, written into /opt/agnes/.env as AGNES_POSTGRES_IMAGE, which
     docker compose interpolates at boot and on every agnes-auto-upgrade tick.
     Like every startup-script input it reaches an existing VM on its next
-    recreate. Must carry a `:tag`, an `@sha256:` digest, or both. Keep the
-    repository's last path segment `postgres`: the opt-in Datadog check
-    recognises the side-cars by that image name.
+    recreate. Must carry a `:tag`, an `@sha256:` digest, or both, and the
+    repository's last path component must be exactly `postgres` (refused at
+    plan time otherwise): the opt-in Datadog check and its monitoring-role
+    bootstrap recognise the side-cars by that image name.
 
     Registry access: same rule as image_repo — a *-docker.pkg.dev host is
     authenticated with `gcloud auth configure-docker`; any other private
@@ -879,8 +881,13 @@ variable "postgres_image" {
   default     = ""
 
   validation {
-    condition     = var.postgres_image == "" || can(regex("^[a-z0-9][a-z0-9._-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.postgres_image))
-    error_message = "postgres_image must be empty or a lowercase image reference with a :tag and/or an @sha256:<64 hex> digest (e.g. registry.example/postgres@sha256:<digest>), with no whitespace or other characters."
+    condition     = var.postgres_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.postgres_image))
+    error_message = "postgres_image must be empty or a lowercase Docker image reference, [host[:port]/]path, with a :tag and/or an @sha256:<64 hex> digest (e.g. registry.example/postgres@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("(^|/)postgres([:@][^/]*)?$", var.postgres_image))
+    error_message = "postgres_image must name a repository whose last path component is exactly postgres (e.g. registry.example/mirror/postgres@sha256:<digest>): the Datadog Postgres check and its monitoring-role bootstrap recognise the side-cars by that image name, so any other name silently loses database monitoring."
   }
 }
 

@@ -144,11 +144,14 @@ postgres_image = "<registry>/postgres:16-alpine@sha256:<digest>"
 ```
 
 Each lands in `/opt/agnes/.env` as `AGNES_CADDY_IMAGE` / `AGNES_POSTGRES_IMAGE`
-only when set; unset, compose keeps the literal defaults. A reference must
-carry a `:tag`, an `@sha256:` digest or both, and is refused at plan time
-otherwise. Keep Postgres on the major version its data directory was
-initialised with. An existing VM picks the value up on its next recreate. On a
-Compose self-host, set the same two keys in `.env`.
+only when set; unset, compose keeps the literal defaults. A reference must be
+a lowercase Docker reference with a `:tag`, an `@sha256:` digest or both, and
+is refused at plan time otherwise. The last path component of `postgres_image`
+must be exactly `postgres` (so `<registry>/hardened-postgres:16` is refused):
+the Datadog Postgres check finds the side-cars by that image name. Keep
+Postgres on the major version its data directory was initialised with. An
+existing VM picks the value up on its next recreate. On a Compose self-host,
+set the same two keys in `.env`.
 
 ### Host monitoring with Datadog
 
