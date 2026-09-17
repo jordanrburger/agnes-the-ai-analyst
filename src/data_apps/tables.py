@@ -23,7 +23,20 @@ import re
 
 from src.identifier_validation import is_safe_identifier
 
+#: Reasonable size bounds on a `data_package_ids` declaration (issue #2554
+#: hardening, Devin Review on #2599) — every id is interpolated verbatim into
+#: API responses, MCP tool results, and `_guard_data_app_broad_share`'s hint
+#: string, so an unbounded list or an unbounded single id is a real
+#: (if minor) resource/readability risk with no legitimate use case beyond
+#: these caps. Shared by the Pydantic field constraint
+#: (`app/api/data_apps.py::PatchDataAppRequest.data_package_ids`) and this
+#: module's own `parse_data_package_ids`, so the two write paths can't drift.
+MAX_DATA_PACKAGE_IDS = 50
+MAX_DATA_PACKAGE_ID_LENGTH = 200
+
 __all__ = [
+    "MAX_DATA_PACKAGE_IDS",
+    "MAX_DATA_PACKAGE_ID_LENGTH",
     "SYSTEM_COLUMNS",
     "SchemaConflict",
     "SchemaError",
@@ -292,9 +305,10 @@ def parse_data_package_ids(raw: str, *, max_bytes: int = 262144) -> list[str] | 
     package — and comes back as `[]`, not `None`.
 
     Raises `SchemaError("tables_file_invalid_shape", ...)` when the key is
-    present but not a list of strings — same code `parse_tables_file` uses
-    for the outer shape, so a caller that already handles that one error
-    handles this too.
+    present but not a list of strings, longer than `MAX_DATA_PACKAGE_IDS`, or
+    contains an id longer than `MAX_DATA_PACKAGE_ID_LENGTH` — same code
+    `parse_tables_file` uses for the outer shape, so a caller that already
+    handles that one error handles this too.
 
     Every ID is returned exactly as written — validating that an ID
     actually resolves to a data package is the caller's job (declarative
@@ -315,6 +329,17 @@ def parse_data_package_ids(raw: str, *, max_bytes: int = 262144) -> list[str] | 
     value = data["data_packages"]
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise SchemaError("tables_file_invalid_shape", {"field": "data_packages"})
+    if len(value) > MAX_DATA_PACKAGE_IDS:
+        raise SchemaError(
+            "tables_file_invalid_shape",
+            {"field": "data_packages", "max": MAX_DATA_PACKAGE_IDS, "count": len(value)},
+        )
+    for v in value:
+        if len(v) > MAX_DATA_PACKAGE_ID_LENGTH:
+            raise SchemaError(
+                "tables_file_invalid_shape",
+                {"field": "data_packages", "max_length": MAX_DATA_PACKAGE_ID_LENGTH},
+            )
     return value
 
 

@@ -215,7 +215,16 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
             },
         )
 
-    missing = missing_package_grants(package_ids, group_ids)
+    # The missing-grant check only cares about groups being ADDED by this
+    # mutation, not the full requested set: a PUT that only removes/narrows
+    # groups never needs confirmation for a missing grant on a group that
+    # already had this app shared with it before (that state was already
+    # allowed, or already confirmed, whichever applied at the time). The
+    # owner-mode masking check above is unaffected — it still evaluates the
+    # full resulting audience, since a still-non-empty narrowed set can
+    # still be the risky "broad share in owner mode" state.
+    newly_added_group_ids = [g for g in group_ids if g not in current_share_group_ids("data_app", resource_id)]
+    missing = missing_package_grants(package_ids, newly_added_group_ids)
     if missing:
         raise HTTPException(
             status_code=409,

@@ -41,3 +41,24 @@
   has no standing to see that data through the app either way. The same
   check re-runs when `PATCH /api/data-apps/{slug}` declares a new package on
   an app that is already broadly shared.
+- **`PATCH /api/data-apps/{slug}` now validates a mixed body in full before
+  writing any field**, so a request that fails on one field (e.g. a
+  `data_package_ids` write refused on a hosted app) no longer leaves an
+  earlier field's write (like `description`) applied. The narrowing checks
+  above also only ask for confirmation when THIS request is what creates or
+  widens the risk: switching `data_identity` from `owner` to `viewer`, or a
+  sharing `PUT` that only removes/narrows groups, never needs confirmation
+  on its own.
+- **`repo_mode='external'` hosted apps can now declare `data_package_ids`**
+  via `PATCH /api/data-apps/{slug}` / `agnes app set-data-packages`, the
+  same write path a `linked` app uses — neither has a repo Agnes ever reads,
+  so the deploy-time `agnes-config/tables.json` hook can't populate it for
+  either. Only `repo_mode='internal'` apps keep the deploy-hook-only 400.
+- **`agnes app set-data-packages` gained `--clear`** to explicitly clear a
+  declared package list (equivalent to `PATCH {"data_package_ids": []}`) —
+  the command previously required at least one package id and had no way to
+  send an empty list.
+- **`data_package_ids` now has a size bound** (at most 50 ids, each at most
+  200 characters) on both write paths — the `PATCH` body and a hosted app's
+  `agnes-config/tables.json` — since every id is echoed back verbatim in API
+  responses, MCP tool results, and sharing-guard hint messages.

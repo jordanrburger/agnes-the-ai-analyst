@@ -85,12 +85,21 @@ def missing_package_grants(package_ids: list[str], group_ids: list[str]) -> dict
     called from both ``app/api/sharing.py::_guard_data_app_broad_share`` and
     ``app/api/data_apps.py::patch_data_app`` so neither drifts on what
     "already granted" means.
+
+    Performance: fetches the grant audience for each package ONCE
+    (``group_ids_for_resource``, which otherwise re-scans every
+    ``data_package`` grant) rather than once per ``(package_id, group_id)``
+    pair — the O(packages) fetch is the same either way, this just avoids
+    re-doing it O(packages * groups) times.
     """
     if not package_ids or not group_ids:
         return {}
+    from src.grant_scopes import group_ids_for_resource
+
     missing: dict[str, list[str]] = {}
     for package_id in package_ids:
-        lacking = [g for g in group_ids if not group_has_data_package_grant(g, package_id)]
+        granted = group_ids_for_resource("data_package", package_id)
+        lacking = [g for g in group_ids if g not in granted]
         if lacking:
             missing[package_id] = lacking
     return missing

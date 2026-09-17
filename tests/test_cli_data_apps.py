@@ -1057,6 +1057,36 @@ def test_set_data_packages_not_found():
     assert "not found" in output.lower()
 
 
+def test_set_data_packages_clear_sends_empty_list():
+    """`--clear` with no positional package args is the CLI's way to reach
+    the API's documented `{"data_package_ids": []}` clear-the-declaration
+    shape — Typer's variadic Argument otherwise refuses zero args."""
+    fake = _mock_response(200, {"slug": "linked-x", "data_package_ids": []})
+    with patch("cli.commands.data_apps.api_patch", return_value=fake) as mock_patch:
+        result = runner.invoke(app, ["app", "set-data-packages", "linked-x", "--clear"])
+    assert result.exit_code == 0, result.output
+    mock_patch.assert_called_once_with(
+        "/api/data-apps/linked-x",
+        json={"data_package_ids": [], "confirm_broad_share": False},
+    )
+
+
+def test_set_data_packages_clear_rejects_package_args():
+    with patch("cli.commands.data_apps.api_patch") as mock_patch:
+        result = runner.invoke(app, ["app", "set-data-packages", "linked-x", "pkg_aaa", "--clear"])
+    assert result.exit_code != 0
+    mock_patch.assert_not_called()
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "--clear" in output
+
+
+def test_set_data_packages_requires_package_or_clear():
+    with patch("cli.commands.data_apps.api_patch") as mock_patch:
+        result = runner.invoke(app, ["app", "set-data-packages", "linked-x"])
+    assert result.exit_code != 0
+    mock_patch.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # set-identity (TCRD-291)
 # ---------------------------------------------------------------------------

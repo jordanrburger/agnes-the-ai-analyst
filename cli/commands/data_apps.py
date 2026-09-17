@@ -20,7 +20,7 @@ Consumes the control-plane REST surface documented in
                                        PUT    /api/sharing/data_app/{slug}
   - ``set-identity <slug> owner|viewer``
                                        PATCH  /api/data-apps/{slug}
-  - ``set-data-packages <slug> <id>...`` (LINKED apps only)
+  - ``set-data-packages <slug> <id>...|--clear`` (linked or external-hosted apps only)
                                        PATCH  /api/data-apps/{slug}
 
 App-owned tables (hosted data apps write-back path, task C) —
@@ -55,11 +55,14 @@ currently loading the app), and redeploys the app when it's already running.
 Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
 instance answers a typed 501, surfaced as a friendly message.
 
-``set-data-packages`` declares which data package(s) a LINKED app is built
-on (issue #2554) — purely declarative metadata, never enforced. A hosted
-app sources this from its own repo's ``agnes-config/tables.json`` instead,
-applied automatically on every deploy; using this command on a hosted app
-is refused. Postgres-backed instances only, same as ``set-identity``.
+``set-data-packages`` declares which data package(s) a linked or
+external-hosted app is built on (issue #2554) — purely declarative
+metadata, never enforced. Neither has a repo Agnes ever reads. An
+INTERNAL-hosted app sources this from its own repo's
+``agnes-config/tables.json`` instead, applied automatically on every
+deploy; using this command on one is refused. ``--clear`` sends an empty
+list to clear a previous declaration (mutually exclusive with passing
+package ids). Postgres-backed instances only, same as ``set-identity``.
 
 ``draft create``/``draft delete``/``git-credential`` are wave 3B's
 draft-iteration surface (Task 8) — a draft shares its prod parent's git
@@ -994,8 +997,15 @@ def set_identity(
 
 @data_apps_app.command("set-data-packages")
 def set_data_packages(
-    slug: str = typer.Argument(..., help="App slug (LINKED apps only)"),
-    package: list[str] = typer.Argument(..., help="Data package id(s) this app is built on"),
+    slug: str = typer.Argument(..., help="App slug (linked or external-hosted apps only)"),
+    package: list[str] = typer.Argument(
+        None, help="Data package id(s) this app is built on (omit with --clear to clear the declaration)"
+    ),
+    clear: bool = typer.Option(
+        False,
+        "--clear",
+        help="Clear the declaration (send an empty list). Cannot be combined with package arguments.",
+    ),
     confirm_broad_share: bool = typer.Option(
         False,
         "--confirm-broad-share",
@@ -1003,7 +1013,7 @@ def set_data_packages(
     ),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Declare which data package(s) a LINKED data app is built on (owner/Admin only).
+    """Declare which data package(s) a linked or external-hosted data app is built on (owner/Admin only).
 
     Purely declarative metadata (issue #2554) — it does not narrow what the
     app itself can read, and nothing checks that it stays within these
@@ -1011,18 +1021,32 @@ def set_data_packages(
     reading the same field) can tell you what an app is built on without
     opening its source.
 
-    Only for **linked** apps (no repo in Agnes). A hosted app declares this
-    in its own repo's `agnes-config/tables.json` instead, applied on every
-    deploy — attempting it here on a hosted app is refused with
+    Only for **linked** apps, and **hosted apps with `repo_mode=external`**
+    — neither has a repo Agnes ever reads. An **internal**-hosted app
+    declares this in its own repo's `agnes-config/tables.json` instead,
+    applied on every deploy — attempting it here on one is refused with
     `hosted_app_data_package_ids_via_deploy`.
+
+    Pass `--clear` with no `package` arguments to clear an existing
+    declaration (`{"data_package_ids": []}`) — the API's documented way to
+    do so. `--clear` combined with `package` arguments is rejected: state
+    one intent or the other.
 
     Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
     instance answers a friendly "requires the Postgres app-state backend"
     error instead.
     """
+    packages = list(package) if package else []
+    if clear and packages:
+        typer.echo("--clear cannot be combined with package arguments.", err=True)
+        raise typer.Exit(code=1)
+    if not clear and not packages:
+        typer.echo("Provide at least one package id, or pass --clear to clear the declaration.", err=True)
+        raise typer.Exit(code=1)
+
     resp = api_patch(
         f"/api/data-apps/{slug}",
-        json={"data_package_ids": list(package), "confirm_broad_share": confirm_broad_share},
+        json={"data_package_ids": packages, "confirm_broad_share": confirm_broad_share},
     )
     if resp.status_code == 404:
         _not_found(slug)

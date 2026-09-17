@@ -257,13 +257,36 @@
     resultEl.classList.remove("is-error");
     btn.disabled = true;
     try {
-      const r = await fetch(`/api/data-apps/${encodeURIComponent(slug)}`, {
-        method: "PATCH",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data_identity: select.value }),
-      });
-      const body = await r.json().catch(() => ({}));
+      async function patchIdentity(confirmBroadShare) {
+        const payload = { data_identity: select.value };
+        if (confirmBroadShare) payload.confirm_broad_share = true;
+        const r = await fetch(`/api/data-apps/${encodeURIComponent(slug)}`, {
+          method: "PATCH",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const body = await r.json().catch(() => ({}));
+        return { r, body };
+      }
+
+      let { r, body } = await patchIdentity(false);
+      // Same structured 409 the sharing dialog answers
+      // (`_guard_data_app_broad_share` / the patch_data_app re-check,
+      // `app/api/sharing.py` / `app/api/data_apps.py`) — offer the same
+      // confirm-and-retry here rather than surfacing a raw "HTTP 409".
+      if (r.status === 409 && body.detail && body.detail.error &&
+          ["broad_share_needs_confirmation", "recipient_missing_package_grant"].indexOf(body.detail.error) !== -1) {
+        const proceed = await confirmModal({
+          title: "This change needs confirmation",
+          message: body.detail.hint || "Resend with confirmation to proceed anyway.",
+          confirmText: "Proceed anyway",
+          cancelText: "Cancel",
+          danger: true,
+        });
+        if (!proceed) return;
+        ({ r, body } = await patchIdentity(true));
+      }
       if (r.status === 501) {
         await alertModal(
           body.error === "requires_postgres_backend"
@@ -273,7 +296,7 @@
         return;
       }
       if (!r.ok) {
-        await alertModal("Failed: " + (body.detail || r.status));
+        await alertModal("Failed: " + (window.apiDetailText ? window.apiDetailText(body.detail, String(r.status)) : (body.detail || r.status)));
         return;
       }
       const redeploy = body.redeploy || {};

@@ -61,7 +61,7 @@ from typing import Any, Literal
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
@@ -1415,6 +1415,27 @@ class PatchDataAppRequest(BaseModel):
     # already-shared app (issue #2554).
     confirm_broad_share: bool = False
 
+    @field_validator("data_package_ids")
+    @classmethod
+    def _bound_data_package_ids(cls, value: list[str] | None) -> list[str] | None:
+        """Reasonable size bounds (Devin Review on #2599): every id is
+        interpolated verbatim into API responses, MCP tool results, and
+        `_guard_data_app_broad_share`'s hint string, so an unbounded list or
+        id is a real resource/readability risk. Mirrors
+        `src/data_apps/tables.py::parse_data_package_ids`'s bounds so the two
+        write paths (this PATCH, and a hosted app's deploy-time
+        ``agnes-config/tables.json``) agree on what's allowed."""
+        if value is None:
+            return value
+        from src.data_apps.tables import MAX_DATA_PACKAGE_ID_LENGTH, MAX_DATA_PACKAGE_IDS
+
+        if len(value) > MAX_DATA_PACKAGE_IDS:
+            raise ValueError(f"data_package_ids: at most {MAX_DATA_PACKAGE_IDS} ids allowed, got {len(value)}")
+        for v in value:
+            if len(v) > MAX_DATA_PACKAGE_ID_LENGTH:
+                raise ValueError(f"data_package_ids: each id must be at most {MAX_DATA_PACKAGE_ID_LENGTH} chars")
+        return value
+
 
 def _draft_slug(parent_slug: str, branch: str) -> str:
     """Derive the draft's own slug from its parent + branch:
@@ -1553,21 +1574,56 @@ async def patch_data_app(
     identity``); linked apps have no container (400, after authz so the
     distinct code never leaks an app's kind to a caller who'd get 403).
 
-    **data_package_ids** (**linked apps only**, issue #2554): a **hosted**
-    app sources this declarative claim from its own repo's
-    ``agnes-config/tables.json`` at deploy time
+    **data_package_ids** (**linked and external-hosted apps only**, issue
+    #2554): an **internal-hosted** app sources this declarative claim from
+    its own repo's ``agnes-config/tables.json`` at deploy time
     (``src.data_apps.tables_service.apply_tables_file``) — this write path
-    exists only because a linked app has no repo in Agnes to read it from. A
-    hosted app rejects it here with 400 ``hosted_app_data_package_ids_via_
-    deploy`` rather than silently accepting a value the next deploy would
-    overwrite. Postgres-backed instances only: the column is PG-only (A3),
-    so on DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
+    exists for the two shapes that have no repo in Agnes for that hook to
+    read: a ``linked`` app has no repo at all, and a ``repo_mode='external'``
+    app's repo is cloned by the RUNNER, never fetched into Agnes, so
+    ``deploy_data_app`` skips the tables hook for it too. An internal-hosted
+    app rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``
+    rather than silently accepting a value the next deploy would overwrite.
+    Postgres-backed instances only: the column is PG-only (A3), so on
+    DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
     """
     _feature_gate()
     row = _get_row_or_404(slug)
     _require_owner_or_admin(user, row)
     if payload.description is None and payload.data_identity is None and payload.data_package_ids is None:
         raise HTTPException(status_code=400, detail="nothing_to_update")
+
+    from src.repositories import RequiresPostgresBackend, use_pg
+
+    # --- Phase 1: validate EVERY requested field before writing ANYTHING. ---
+    # A mixed body (e.g. {"description": ..., "data_package_ids": ...}) must
+    # either apply in full or not at all — interleaving a check with an
+    # earlier field's write let the earlier write persist while the request
+    # as a whole still failed (Devin Review on #2599).
+    previous_identity = data_identity_of(row)
+    if payload.data_identity is not None:
+        _reject_linked(row)
+        if row.get("is_draft"):
+            raise HTTPException(status_code=400, detail="draft_has_no_data_identity")
+        # The column is Postgres-only. Refuse HERE, before the no-op check
+        # below: on DuckDB a request for `'owner'` matches the implicit
+        # default and would otherwise skip `set_data_identity` (the only
+        # other place the backend is checked) and report success for a
+        # setting this instance cannot hold at all (Devin Review on #2383).
+        if not use_pg():
+            raise RequiresPostgresBackend("data_app.data_identity")
+
+    if payload.data_package_ids is not None:
+        # An internal-hosted app declares this in its own repo's
+        # agnes-config/tables.json, applied at deploy time — a PATCH here
+        # would silently be overwritten by the next deploy, so refuse rather
+        # than accept a value that won't stick. `linked` and `external`
+        # apps have no repo Agnes ever reads, so this is their only write
+        # path (issue #2554; external added on Devin Review on #2599).
+        if row.get("repo_mode") not in ("linked", "external"):
+            raise HTTPException(status_code=400, detail="hosted_app_data_package_ids_via_deploy")
+        if not use_pg():
+            raise RequiresPostgresBackend("data_app.data_package_ids")
 
     if payload.data_identity is not None or payload.data_package_ids is not None:
         # Re-check the exact risks `_guard_data_app_broad_share`
@@ -1580,7 +1636,7 @@ async def patch_data_app(
         from app.services.library_sharing import current_share_group_ids
         from src.data_apps.packages import missing_package_grants
 
-        effective_identity = payload.data_identity if payload.data_identity is not None else data_identity_of(row)
+        effective_identity = payload.data_identity if payload.data_identity is not None else previous_identity
         effective_package_ids = (
             payload.data_package_ids if payload.data_package_ids is not None else declared_package_ids_of(row)
         )
@@ -1601,46 +1657,49 @@ async def patch_data_app(
                     ),
                 },
             )
-        missing = missing_package_grants(effective_package_ids, share_group_ids)
-        if not payload.confirm_broad_share and missing:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "recipient_missing_package_grant",
-                    "missing_package_grants": missing,
-                    "hint": (
-                        "This app is already shared broadly, and this update would newly declare "
-                        "data package(s) that one or more of the existing audience's groups do not "
-                        "hold a grant on: "
-                        + "; ".join(
-                            f"{package_id} (missing for {', '.join(sorted(groups))})"
-                            for package_id, groups in sorted(missing.items())
-                        )
-                        + ". Resend with confirm_broad_share=true to proceed anyway, or grant those "
-                        "groups access to the missing package(s) first."
-                    ),
-                },
-            )
+        # The missing-grant re-check is skipped when THIS mutation cannot be
+        # the one introducing or widening the "recipient has no grant on a
+        # declared package" risk: an unchanged identity, or an owner→viewer
+        # flip, never increases exposure on its own. It only needs to run
+        # when `data_package_ids` is newly set to a non-empty value (which
+        # can newly expose an ungranted package) or identity flips
+        # viewer→owner (already separately covered by `broad_share_risk`
+        # above, but kept here too for symmetry with that check's coverage).
+        identity_flips_to_owner = (
+            payload.data_identity == "owner" and payload.data_identity is not None and previous_identity == "viewer"
+        )
+        package_ids_newly_widened = bool(payload.data_package_ids)
+        if identity_flips_to_owner or package_ids_newly_widened:
+            missing = missing_package_grants(effective_package_ids, share_group_ids)
+            if not payload.confirm_broad_share and missing:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "recipient_missing_package_grant",
+                        "missing_package_grants": missing,
+                        "hint": (
+                            "This app is already shared broadly, and this update would newly declare "
+                            "data package(s) that one or more of the existing audience's groups do not "
+                            "hold a grant on: "
+                            + "; ".join(
+                                f"{package_id} (missing for {', '.join(sorted(groups))})"
+                                for package_id, groups in sorted(missing.items())
+                            )
+                            + ". Resend with confirm_broad_share=true to proceed anyway, or grant those "
+                            "groups access to the missing package(s) first."
+                        ),
+                    },
+                )
 
+    # --- Phase 2: every check passed — now write. ---
     repo = data_apps_repo()
     redeploy: dict | None = None
-    # Identity FIRST: its DuckDB refusal (501) must land before the
-    # description write, or a mixed body would half-apply.
+    # Identity FIRST: a redeploy failure leaves the row in `error`, which a
+    # subsequent description/package write should still be allowed to land
+    # on top of (they're independent columns) — order here is not a
+    # validation concern anymore, just a legacy write ordering kept as-is.
     if payload.data_identity is not None:
-        _reject_linked(row)
-        if row.get("is_draft"):
-            raise HTTPException(status_code=400, detail="draft_has_no_data_identity")
-        # The column is Postgres-only. Refuse HERE, before the no-op check
-        # below: on DuckDB a request for `'owner'` matches the implicit
-        # default and would otherwise skip `set_data_identity` (the only
-        # other place the backend is checked) and report success for a
-        # setting this instance cannot hold at all (Devin Review on #2383).
-        from src.repositories import RequiresPostgresBackend, use_pg
-
-        if not use_pg():
-            raise RequiresPostgresBackend("data_app.data_identity")
-        previous = data_identity_of(row)
-        if payload.data_identity != previous:
+        if payload.data_identity != previous_identity:
             # The op lease is taken BEFORE the column write, so a concurrent
             # deploy/stop/wake answers 409 `operation_in_progress` with
             # nothing changed — never a flipped row whose container was not
@@ -1654,7 +1713,7 @@ async def patch_data_app(
                     user["id"],
                     "data_app.data_identity_changed",
                     f"data_app:{slug}",
-                    {"from": previous, "to": payload.data_identity, "redeploy": redeploy},
+                    {"from": previous_identity, "to": payload.data_identity, "redeploy": redeploy},
                 )
             finally:
                 release_op_lease(slug, holder)
@@ -1666,17 +1725,6 @@ async def patch_data_app(
         _audit(conn, user["id"], "data_app.set_description", f"data_app:{slug}", {})
 
     if payload.data_package_ids is not None:
-        # Hosted apps declare this in their own repo's agnes-config/tables.json,
-        # applied at deploy time — a PATCH here would silently be overwritten
-        # by the next deploy, so refuse rather than accept a value that won't
-        # stick (issue #2554: the write path is for LINKED apps only, which
-        # have no repo in Agnes for the deploy hook to read).
-        if row.get("repo_mode") != "linked":
-            raise HTTPException(status_code=400, detail="hosted_app_data_package_ids_via_deploy")
-        from src.repositories import RequiresPostgresBackend, use_pg
-
-        if not use_pg():
-            raise RequiresPostgresBackend("data_app.data_package_ids")
         repo.set_data_package_ids(slug, payload.data_package_ids)
         _audit(
             conn,

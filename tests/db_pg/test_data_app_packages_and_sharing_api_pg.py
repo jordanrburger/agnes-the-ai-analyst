@@ -468,3 +468,200 @@ def test_duckdb_serializer_defaults_to_empty_list(tmp_path, monkeypatch, pg_engi
     r = client.get("/api/data-apps/duck-app", headers=_auth(owner_token))
     assert r.status_code == 200, r.text
     assert r.json()["data_package_ids"] == []
+
+
+# ---------------------------------------------------------------------------
+# Devin Review on #2599, fix 1 — a mixed PATCH body must validate every
+# field BEFORE writing any of them: an earlier field's write must not
+# persist when a later field's check fails.
+# ---------------------------------------------------------------------------
+
+
+def test_patch_mixed_body_does_not_partially_apply_on_hosted_app(tmp_path, monkeypatch, pg_engine):
+    """{"description": ..., "data_package_ids": [...]} on a HOSTED
+    (internal, non-linked) app must fail entirely on the package check —
+    the description must NOT have been written first."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="mixed-hosted", name="Mixed Hosted", owner_user_id="owner1")
+    data_apps_repo().set_description_override("mixed-hosted", "old description")
+
+    r = client.patch(
+        "/api/data-apps/mixed-hosted",
+        json={"description": "new description", "data_package_ids": ["pkg_a"]},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == "hosted_app_data_package_ids_via_deploy"
+
+    # The description write must not have applied either.
+    body = client.get("/api/data-apps/mixed-hosted", headers=_auth(owner_token)).json()
+    assert body["effective_description"] == "old description"
+
+
+def test_patch_mixed_body_does_not_partially_apply_on_duckdb(tmp_path, monkeypatch, pg_engine):
+    """A linked app on DuckDB: the identity/description write must not land
+    before the RequiresPostgresBackend 501 on the package write."""
+    client, _admin = _client("duckdb", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="mixed-duck", name="Mixed Duck", owner_user_id="owner1", repo_mode="linked")
+    data_apps_repo().set_description_override("mixed-duck", "old description")
+
+    r = client.patch(
+        "/api/data-apps/mixed-duck",
+        json={"description": "new description", "data_package_ids": ["pkg_a"]},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 501, r.text
+
+    body = client.get("/api/data-apps/mixed-duck", headers=_auth(owner_token)).json()
+    assert body["effective_description"] == "old description"
+
+
+# ---------------------------------------------------------------------------
+# Devin Review on #2599, fix 2 — only a mutation that CREATES or WIDENS the
+# risk should need confirmation, never one that narrows it.
+# ---------------------------------------------------------------------------
+
+
+def test_patch_owner_to_viewer_flip_needs_no_confirmation_even_without_grants(tmp_path, monkeypatch, pg_engine):
+    """Switching data_identity from 'owner' to 'viewer' never increases
+    exposure — it must succeed unconfirmed even though the sharing audience
+    lacks a grant on the declared package (missing_package_grants doesn't
+    care about identity, so re-running it here would be a false positive)."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.services.library_sharing import set_shares
+    from src.repositories import data_apps_repo
+
+    pkg_id = _create_package("owner-to-viewer-pkg")
+    data_apps_repo().create(slug="owner-to-viewer", name="Owner To Viewer", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("owner-to-viewer", [pkg_id])
+    gid = _group_with_member("owner1", "owner-to-viewer-grp")
+    # Bypass the API guard to set up the pre-existing (already risky,
+    # already shared) state directly — that state existed before this test's
+    # mutation and is not what's under test here.
+    set_shares(
+        resource_type="data_app", resource_id="owner-to-viewer", group_ids=[gid], actor_id="owner1", is_admin=True
+    )
+
+    r = client.patch("/api/data-apps/owner-to-viewer", json={"data_identity": "viewer"}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+    assert r.json()["data_identity"] == "viewer"
+
+
+def test_share_narrowing_needs_no_confirmation_even_without_grants(tmp_path, monkeypatch, pg_engine):
+    """A PUT that only REMOVES a group (no new group added) must not need
+    confirmation for the missing-grant check, even if the remaining group(s)
+    still lack a grant."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.services.library_sharing import set_shares
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    pkg_id = _create_package("narrow-share-pkg")
+    data_apps_repo().create(slug="narrow-share", name="Narrow Share", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("narrow-share", [pkg_id])
+    data_apps_repo().set_data_identity("narrow-share", "viewer")
+    gid_a = _group_with_member("owner1", "narrow-share-grp-a")
+    gid_b = _group_with_member("owner1", "narrow-share-grp-b")
+    resource_grants_repo().create(group_id=gid_a, resource_type="data_package", resource_id=pkg_id)
+    # gid_b has NO grant — set up directly, bypassing the API guard, since
+    # this pre-existing state is not what this test is about.
+    set_shares(
+        resource_type="data_app", resource_id="narrow-share", group_ids=[gid_a, gid_b], actor_id="owner1", is_admin=True
+    )
+
+    # Narrow to just gid_a (which already had a grant) — removes gid_b,
+    # adds nobody.
+    r = client.put("/api/sharing/data_app/narrow-share", json={"group_ids": [gid_a]}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+
+
+def test_share_adding_new_ungranted_group_still_needs_confirmation(tmp_path, monkeypatch, pg_engine):
+    """Regression: adding a NEW group without a grant must still require
+    confirmation — only narrowing is exempt."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.services.library_sharing import set_shares
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    pkg_id = _create_package("add-group-pkg")
+    data_apps_repo().create(slug="add-group", name="Add Group", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("add-group", [pkg_id])
+    data_apps_repo().set_data_identity("add-group", "viewer")
+    gid_a = _group_with_member("owner1", "add-group-grp-a")
+    gid_b = _group_with_member("owner1", "add-group-grp-b")
+    resource_grants_repo().create(group_id=gid_a, resource_type="data_package", resource_id=pkg_id)
+    set_shares(resource_type="data_app", resource_id="add-group", group_ids=[gid_a], actor_id="owner1", is_admin=True)
+
+    # Add gid_b, which has no grant.
+    r = client.put("/api/sharing/data_app/add-group", json={"group_ids": [gid_a, gid_b]}, headers=_auth(owner_token))
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["error"] == "recipient_missing_package_grant"
+    assert detail["missing_package_grants"] == {pkg_id: [gid_b]}
+
+
+# ---------------------------------------------------------------------------
+# Devin Review on #2599, fix 3 — `repo_mode == "external"` hosted apps have
+# no repo Agnes ever reads (same as `linked`), so they need the same direct
+# PATCH write path; only `internal` keeps the deploy-hook-only refusal.
+# ---------------------------------------------------------------------------
+
+
+def test_patch_sets_data_package_ids_on_an_external_hosted_app(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(
+        slug="external-pkg",
+        name="External",
+        owner_user_id="owner1",
+        repo_mode="external",
+        repo_url="https://example.com/repo.git",
+    )
+
+    r = client.patch("/api/data-apps/external-pkg", json={"data_package_ids": ["pkg_aaa"]}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+    assert r.json()["data_package_ids"] == ["pkg_aaa"]
+
+
+# ---------------------------------------------------------------------------
+# Devin Review on #2599, fix 6 — reasonable size bounds on data_package_ids.
+# ---------------------------------------------------------------------------
+
+
+def test_patch_rejects_oversized_data_package_ids_list(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="oversized-list", name="Oversized List", owner_user_id="owner1", repo_mode="linked")
+
+    r = client.patch(
+        "/api/data-apps/oversized-list",
+        json={"data_package_ids": [f"pkg_{i}" for i in range(51)]},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 422, r.text
+
+
+def test_patch_rejects_oversized_data_package_id(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="oversized-id", name="Oversized Id", owner_user_id="owner1", repo_mode="linked")
+
+    r = client.patch(
+        "/api/data-apps/oversized-id",
+        json={"data_package_ids": ["x" * 201]},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 422, r.text
