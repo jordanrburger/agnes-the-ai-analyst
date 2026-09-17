@@ -511,8 +511,14 @@ function setStatus(text, kind = "info") {
 /** A short, tinted line IN the transcript for events that end or interrupt a
  *  turn. The status bar clears on the next event; the transcript is what the
  *  reader scrolls back through — a turn that stopped early must say so where
- *  the reader is looking. */
-function renderSystemNote(text, tone) {
+ *  the reader is looking.
+ *
+ *  `action` (optional) is `{ label, onClick }` — the one control that resolves
+ *  what the note says, for a note whose sentence would otherwise ask the
+ *  reader to type something. It fires once: the click disables it, so a slow
+ *  send cannot be double-submitted and a note left in scrollback cannot
+ *  re-fire an hour later. */
+function renderSystemNote(text, tone, { action } = {}) {
   const kind = tone === "error" ? "error" : "warn";
   // window.agnesNotice (app.js) builds the shared .notice — one icon+message
   // layout for the transcript, the upload dialogs and every toast. The
@@ -529,6 +535,17 @@ function renderSystemNote(text, tone) {
         return n;
       })();
   note.setAttribute("role", "status");
+  if (action) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-primary btn-sm notice__action";
+    btn.textContent = action.label;
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      action.onClick();
+    });
+    note.appendChild(btn);
+  }
   _endToolGroup();
   $("chat-messages").appendChild(note);
   maybeScrollToBottom();
@@ -4578,9 +4595,25 @@ function handleFrame(frame) {
       onboardingNoteTurnEnded();
       _collapseFinishedToolCalls();
       break;
-    case "error":
+    case "error": {
       _flushStreamingTail();
-      renderSystemNote(chatErrorCopy(frame.message, frame.kind), chatErrorTone(frame.message, frame.kind));
+      // A turn stopped because nobody answered resumes on the single word
+      // "continue" — so the word goes behind a button rather than being
+      // dictated to the reader, who is looking straight at a composer and a
+      // sentence telling them what to type into it.
+      //
+      // `resumable` is the runner's own claim that the stop LANDED (see the
+      // note beside TURN_STOPPED_NO_ANSWER). The other variant of this same
+      // kind says the turn may still be running, and offering to start a
+      // second one on top of it is the one thing that must not happen here.
+      // An older server sends no flag at all, which reads as false and
+      // leaves the sentence that tells them to type it.
+      const canResume = /human_input_timeout/i.test(String(frame.kind || "")) && frame.resumable === true;
+      renderSystemNote(
+        chatErrorCopy(frame.message, frame.kind, { canResume }),
+        chatErrorTone(frame.message, frame.kind),
+        canResume ? { action: { label: "Continue", onClick: () => submitUserMessage("continue") } } : undefined,
+      );
       // The status line keeps the raw pair: it is the one place a developer
       // or an admin reading over a shoulder can still see `frame.kind`, and
       // it is not the sentence the user is being asked to act on.
@@ -4589,6 +4622,7 @@ function handleFrame(frame) {
       onboardingNoteTurnEnded();
       _collapseFinishedToolCalls();
       break;
+    }
     case "done":
       // A turn that stopped without ever finalizing (interrupt surfaced as
       // an exception — no trailing assistant_message) must not leave the
