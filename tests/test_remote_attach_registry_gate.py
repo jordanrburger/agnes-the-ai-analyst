@@ -1211,3 +1211,94 @@ class TestEveryRegistryWriteDropsTheCache:
         table_registry_repo().register(id="sales", name="sales", source_type="snowflake", query_mode="materialized")
 
         assert ("snowflake", "sales") not in self._cached_view()
+
+
+class TestACacheReadThatLosesARaceIsNotPublished:
+    """A read that started before a registry write must not install its
+    pre-write rows afterwards (Devin review, PR #2600).
+
+    The invalidation and the publication each take the lock, but the registry
+    read happens between them without it. So a reader could fetch the old rows,
+    lose the race to a write + invalidation, and then publish the old set with
+    a fresh timestamp — freezing the stale answer for a whole TTL. A generation
+    counter, captured before the read and compared at publish time, closes it.
+
+    Both directions are covered: denying a table that was just registered, and
+    — the one that matters more — still allowing one that was just revoked.
+    """
+
+    @staticmethod
+    def _racing_repo(first_rows, later_rows, entered, release):
+        calls = {"n": 0}
+
+        class _Repo:
+            def list_all(self):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    entered.set()
+                    assert release.wait(10), "the test's second phase never ran"
+                    return list(first_rows)
+                return list(later_rows)
+
+        return _Repo, calls
+
+    def _run_race(self, monkeypatch, first_rows, later_rows):
+        """Drive the interleaving, return (what a later reader sees, read count)."""
+        import threading
+
+        from src.remote_attach_gate import invalidate_registry_cache, registered_remote_tables
+
+        entered, release = threading.Event(), threading.Event()
+        repo_cls, calls = self._racing_repo(first_rows, later_rows, entered, release)
+        invalidate_registry_cache()
+        monkeypatch.setattr("src.repositories.table_registry_repo", repo_cls)
+
+        raced: list = []
+        reader = threading.Thread(target=lambda: raced.append(registered_remote_tables(300.0)))
+        reader.start()
+        assert entered.wait(10), "the reader never reached the registry"
+
+        # The write lands and invalidates while the reader is still inside its
+        # registry read, holding the pre-write rows.
+        invalidate_registry_cache()
+        release.set()
+        reader.join(10)
+        assert not reader.is_alive()
+
+        return registered_remote_tables(300.0), calls["n"]
+
+    def test_a_just_registered_table_is_not_denied_for_the_ttl(self, monkeypatch):
+        after, reads = self._run_race(
+            monkeypatch,
+            first_rows=[],
+            later_rows=[{"name": "sales", "source_type": "snowflake", "query_mode": "remote"}],
+        )
+
+        assert ("snowflake", "sales") in after
+        assert reads == 2, "the losing read must not have been cached"
+
+    def test_a_just_revoked_table_is_not_allowed_for_the_ttl(self, monkeypatch):
+        """The direction Devin's example did not cover, and the one with teeth:
+        publishing the pre-write rows would keep a disconnected source
+        attachable for the whole TTL."""
+        after, reads = self._run_race(
+            monkeypatch,
+            first_rows=[{"name": "sales", "source_type": "snowflake", "query_mode": "remote"}],
+            later_rows=[],
+        )
+
+        assert ("snowflake", "sales") not in after
+        assert reads == 2, "the losing read must not have been cached"
+
+    def test_an_uncontended_read_is_still_cached(self, monkeypatch):
+        """Positive control — the generation check must not disable caching."""
+        from src.remote_attach_gate import invalidate_registry_cache, registered_remote_tables
+
+        _registry(monkeypatch, [_remote_row("snowflake")])
+        invalidate_registry_cache()
+
+        first = registered_remote_tables(300.0)
+        second = registered_remote_tables(300.0)
+
+        assert first == second == {("snowflake", "orders")}
+        assert _FakeRegistry.reads == 1

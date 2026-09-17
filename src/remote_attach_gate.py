@@ -59,6 +59,13 @@ __all__ = [
 _cache_lock = threading.Lock()
 _cached_tables: set[tuple[str, str]] | None = None
 _cached_at: float = 0.0
+#: Bumped by every :func:`invalidate_registry_cache`. A reader captures it
+#: before it reads the registry and publishes its result only if it is
+#: unchanged, so a read that started before a write cannot install its
+#: pre-write rows as a fresh cache entry afterwards — which would hold the
+#: stale answer for a whole TTL, denying a table that was just registered or,
+#: worse, still allowing one that was just revoked.
+_generation: int = 0
 
 
 def revalidate_seconds() -> float:
@@ -79,16 +86,17 @@ def revalidate_seconds() -> float:
 def invalidate_registry_cache() -> None:
     """Drop the cached registry view so the next gate reads it fresh.
 
-    Called by whatever mutates ``table_registry`` in this process — today
-    ``app/api/admin.py::unregister_table`` — so revocation is immediate
-    there rather than waiting out :func:`revalidate_seconds`. Other processes
-    still wait out the TTL; there is no cross-process invalidation bus for
-    this yet.
+    Called by every ``table_registry`` writer in this process
+    (``TableRegistryRepository.register`` / ``unregister`` and friends, on both
+    backends), so a write takes effect immediately here rather than waiting out
+    :func:`revalidate_seconds`. Other processes still wait out the TTL; there is
+    no cross-process invalidation bus for this yet.
     """
-    global _cached_tables, _cached_at
+    global _cached_tables, _cached_at, _generation
     with _cache_lock:
         _cached_tables = None
         _cached_at = 0.0
+        _generation += 1
 
 
 def registered_remote_tables(max_age_seconds: float = 0.0) -> set[tuple[str, str]] | None:
@@ -103,6 +111,14 @@ def registered_remote_tables(max_age_seconds: float = 0.0) -> set[tuple[str, str
     it runs per request; the rebuild, the pre-scan and the prewarm pass ``0``
     and always read fresh, so registering a table still takes effect on the
     very next rebuild. A failed read is never cached.
+
+    A result is published only if no :func:`invalidate_registry_cache` happened
+    while it was being read. Without that check a reader that had already
+    fetched the pre-write rows could install them as a fresh entry *after* the
+    write invalidated the cache, freezing the stale answer for a whole TTL —
+    denying a just-registered table, or still allowing a just-revoked one. The
+    racing caller is still handed the rows it actually read; it is only the
+    caching of them that is skipped.
 
     ``source_type`` is the extract directory name under
     ``{DATA_DIR}/extracts``: every connector writes its extract to
@@ -119,10 +135,10 @@ def registered_remote_tables(max_age_seconds: float = 0.0) -> set[tuple[str, str
     global _cached_tables, _cached_at
     from src.repositories import table_registry_repo
 
-    if max_age_seconds > 0:
-        with _cache_lock:
-            if _cached_tables is not None and (time.monotonic() - _cached_at) <= max_age_seconds:
-                return set(_cached_tables)
+    with _cache_lock:
+        if max_age_seconds > 0 and _cached_tables is not None and (time.monotonic() - _cached_at) <= max_age_seconds:
+            return set(_cached_tables)
+        generation_at_read = _generation
 
     try:
         rows = table_registry_repo().list_all()
@@ -140,8 +156,14 @@ def registered_remote_tables(max_age_seconds: float = 0.0) -> set[tuple[str, str
             tables.add((source_type, name))
 
     with _cache_lock:
-        _cached_tables = set(tables)
-        _cached_at = time.monotonic()
+        if _generation == generation_at_read:
+            _cached_tables = set(tables)
+            _cached_at = time.monotonic()
+        else:
+            logger.debug(
+                "remote-attach gate: a registry write landed while this view was being read — "
+                "handing it to this caller but not caching it"
+            )
     return tables
 
 
