@@ -400,3 +400,64 @@ def test_the_fence_is_cleared_far_enough_that_a_past_snapshot_lands(state_backen
     assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
 
     assert _push(row["id"], when=datetime.now(UTC))["applied"] is True
+
+
+# ---------------------------------------------------------------------------
+# Edges found in review of this change
+# ---------------------------------------------------------------------------
+
+
+def test_an_empty_string_key_is_cleared_rather_than_refused(state_backend, seeded_app_both):
+    """`''` is externally managed to `resolve()` and must be to the unlink too.
+
+    `resolve()`'s guard is `external_key IS NULL`, so an empty string refuses
+    the local Resolve exactly as a real key does. If the unlink treated it as
+    "nothing to clear" the report would be stuck with the one route that can
+    free it refusing to — this feature's own trap, reappearing at the edge.
+
+    The receiver normalises a blank `issue_key` to NULL already
+    (`app/api/support.py::_text`), but `mark_external_filed` does not, so the
+    state is one unguarded caller away rather than impossible.
+    """
+    _pg_only(state_backend)
+    c, admin = seeded_app_both["client"], seeded_app_both["admin_token"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _mirror(row["id"], key="")
+
+    # The premise: an empty key really does lock the local Resolve.
+    assert c.post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_auth(admin)).status_code == 409
+
+    unlinked = _unlink(c, row["id"], admin)
+    assert unlinked.status_code == 200, unlinked.text
+    assert _row(row["id"])["external_key"] is None
+    assert c.post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_auth(admin)).status_code == 200
+
+
+def test_the_conflict_hint_does_not_send_a_resolved_report_to_resolve(state_backend, seeded_app_both):
+    """An unlink leaves the status alone, so a report the tracker already
+    resolved stays resolved. Naming Resolve in the hint would walk its admin
+    into a second 409 (`already_resolved`) on the report they came to
+    understand."""
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    _push(row["id"], when=datetime(2026, 9, 17, 12, 0, tzinfo=UTC), status="resolved")
+    assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
+
+    # Now unlinked AND resolved — the state that produced the bad hint.
+    again = _unlink(c, row["id"], seeded_app_both["admin_token"])
+
+    assert again.status_code == 409
+    assert "agnes admin issue resolve" not in (again.json()["detail"].get("hint") or "")
+
+
+def test_the_conflict_hint_still_names_resolve_for_an_open_report(state_backend, seeded_app_both):
+    """The other half — the hint must not go silent for the case it helps."""
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+
+    r = _unlink(c, row["id"], seeded_app_both["admin_token"])
+
+    assert r.status_code == 409
+    assert "agnes admin issue resolve" in r.json()["detail"]["hint"]

@@ -216,4 +216,10 @@ def unlink_external(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
     typer.echo(f"Unlinked #{row.get('number')} from {row.get('cleared_external_key')}")
-    typer.echo(f"  It resolves locally again: agnes admin issue resolve {row.get('number')}")
+    # An unlink deliberately leaves the status alone, so a report the tracker
+    # had already resolved stays resolved. Naming Resolve there would send the
+    # admin straight into a `409 already_resolved` on the report they just fixed.
+    if row.get("status") == "resolved":
+        typer.echo("  It stays resolved — unlinking does not reopen it.")
+    else:
+        typer.echo(f"  It resolves locally again: agnes admin issue resolve {row.get('number')}")

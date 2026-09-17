@@ -491,7 +491,16 @@ class IssueReportsPgRepository:
             if current is None:
                 return None
             cleared = current["external_key"]
-            if not cleared:
+            # `is None`, NOT falsiness. `resolve()`'s guard is `external_key
+            # IS NULL`, so an EMPTY STRING is externally managed as far as
+            # it is concerned — the report is refused there. Treating `''`
+            # as "nothing to clear" here would refuse the one route that
+            # can free it, which is this feature's own trap reappearing at
+            # the edge. The receiver already normalises a blank `issue_key`
+            # to NULL (`app/api/support.py::_text`), but
+            # `mark_external_filed` does not, so the state is one unguarded
+            # caller away rather than impossible.
+            if cleared is None:
                 raise IssueNotExternallyManaged(issue_id)
             conn.execute(
                 sa.text(f"UPDATE issue_reports SET {assignments}, updated_at = current_timestamp WHERE id = :id"),

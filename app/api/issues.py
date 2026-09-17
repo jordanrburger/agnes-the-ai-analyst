@@ -600,7 +600,16 @@ async def unlink_external(
             409,
             "not_externally_managed",
             f"#{row['number']} is not linked to an external tracker — there is nothing to clear.",
-            hint="It already resolves locally: agnes admin issue resolve " + str(row["number"]),
+            # Conditional on the status, because an unlink leaves it alone:
+            # a report the tracker had already resolved stays resolved, and
+            # pointing its admin at Resolve sends them to a second 409
+            # (`already_resolved`) for the report they are trying to
+            # understand.
+            hint=(
+                "It is already resolved; nothing further is needed."
+                if row["status"] == "resolved"
+                else "It already resolves locally: agnes admin issue resolve " + str(row["number"])
+            ),
         ) from exc
     if done is None:  # deleted between the read and the clear
         raise _err(404, "issue_not_found", f"No issue {issue_id!r}.")
