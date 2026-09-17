@@ -374,11 +374,16 @@ class KaiEngineHandle:
         #: none (a co-drive session links no personal workspace). Read fresh on
         #: every turn — the point is the file that lands mid-conversation.
         self._uploads_dir = uploads_dir
-        #: name -> (size, mtime_ns) for uploads this handle has put in the
-        #: sandbox, recorded only once the engine ACCEPTED the turn carrying
-        #: them. Size and mtime, not the name: re-uploading under the same
-        #: name is how a user corrects a file.
-        self._delivered_uploads: "dict[str, tuple[int, int]]" = {}
+        #: name -> stamp for uploads this handle has put in the sandbox,
+        #: recorded only once the engine ACCEPTED the turn carrying them.
+        self._delivered_uploads: "dict[str, tuple[int, int, int]]" = {}
+        #: name -> stamp for uploads this handle has already told the agent it
+        #: could not deliver. Said once per file, not once per turn: the scan
+        #: is over the whole uploads directory, so an unreported file would
+        #: have gone on steering every later answer back to a deck nobody
+        #: asked about again. A re-upload is a new stamp and is worth saying
+        #: again.
+        self._reported_undeliverable: "dict[str, tuple[int, int, int]]" = {}
         self._main_task = asyncio.create_task(self._main_loop())
 
     # --- SandboxHandle contract ------------------------------------------
@@ -939,7 +944,9 @@ class KaiEngineHandle:
         file too large for a turn, and a record of a tarball that did not
         carry it. With no record the question has no answer here, and a false
         "I could not receive it" about a file the agent can in fact read is
-        its own kind of wrong answer.
+        its own kind of wrong answer. It also fires once per file rather than
+        once per turn — the scan is over the whole directory, not over this
+        message's attachments.
 
         The entries are RETURNED rather than marked delivered here: the engine
         has not seen them yet, and a turn that dies on the POST must leave
@@ -953,7 +960,9 @@ class KaiEngineHandle:
         archived = sandbox_uploads.archive_uploads(self._chat_id)
         delivered = {**(archived or {}), **self._delivered_uploads}
         try:
-            ship, too_big = sandbox_uploads.pending_turn_uploads(self._uploads_dir, delivered)
+            ship, too_big = sandbox_uploads.pending_turn_uploads(
+                self._uploads_dir, delivered, budget_bytes=sandbox_uploads.turn_upload_budget(text)
+            )
             parts = [sandbox_uploads.file_part(entry) for entry in ship]
         except OSError:
             logger.warning("kai engine: could not read uploads for %s", self._chat_id, exc_info=True)
@@ -965,20 +974,26 @@ class KaiEngineHandle:
                 self._chat_id,
                 ", ".join(e.name for e in ship),
             )
-        if too_big and archived is not None:
+        if archived is not None:
             # Said in the message, not only in a log: the composer's line
             # already named the path, and an agent that cannot find it looks
             # like it is lying about its own attachments (#2589). Nothing is
             # marked delivered — the next fresh spawn re-reads the tarball,
             # which does carry it, and the sandbox is then genuinely holding
-            # it.
-            logger.warning(
-                "kai engine: %d upload(s) too large to attach mid-turn on %s: %s",
-                len(too_big),
-                self._chat_id,
-                ", ".join(e.name for e in too_big),
-            )
-            text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in too_big])}"
+            # it. Said ONCE per file, though: this scan sees the whole uploads
+            # directory every turn, so repeating it would attach a note about
+            # last week's deck to every unrelated question after it.
+            unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
+            for entry in unreported:
+                self._reported_undeliverable[entry.name] = entry.stamp
+            if unreported:
+                logger.warning(
+                    "kai engine: %d upload(s) too large to attach mid-turn on %s: %s",
+                    len(unreported),
+                    self._chat_id,
+                    ", ".join(e.name for e in unreported),
+                )
+                text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in unreported])}"
         return parts, text, ship
 
     async def _run_turn(self, text: str) -> None:

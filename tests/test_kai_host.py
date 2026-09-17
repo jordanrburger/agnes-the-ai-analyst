@@ -1436,7 +1436,8 @@ def test_serving_the_workspace_records_which_uploads_it_carried(seeded_app, kai_
         assert archive_uploads(body["chat_id"]) is None, "no record before the engine fetches"
         seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
 
-        assert archive_uploads(body["chat_id"]) == {"deck.pptx": (path.stat().st_size, path.stat().st_mtime_ns)}
+        stat = path.stat()
+        assert archive_uploads(body["chat_id"]) == {"deck.pptx": (stat.st_size, stat.st_mtime_ns, stat.st_ino)}
     finally:
         reset_coordination_for_tests()
 
@@ -1447,14 +1448,14 @@ def test_workspace_carries_no_uploads_for_a_co_session(seeded_app, kai_env):
     several people drive must not be where they start arriving."""
     from types import SimpleNamespace
 
-    from app.api.kai import _upload_members
+    from app.api.kai import _upload_entries
 
     _write_upload(seeded_app, "private.txt", b"mine")
     solo = SimpleNamespace(user_email="analyst@test.com", is_co_session=False)
     co = SimpleNamespace(user_email="analyst@test.com", is_co_session=True)
 
-    assert _upload_members(solo), "a solo session is the case that must work"
-    assert _upload_members(co) == {}
+    assert _upload_entries(solo), "a solo session is the case that must work"
+    assert _upload_entries(co) == []
 
 
 def test_workspace_upload_budget_ships_the_newest(seeded_app, kai_env, monkeypatch):
@@ -1464,7 +1465,7 @@ def test_workspace_upload_budget_ships_the_newest(seeded_app, kai_env, monkeypat
     import os as _os
     from types import SimpleNamespace
 
-    from app.api.kai import _upload_members
+    from app.api.kai import _upload_entries
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_ARCHIVE_UPLOAD_BYTES", 16)
@@ -1472,9 +1473,9 @@ def test_workspace_upload_budget_ships_the_newest(seeded_app, kai_env, monkeypat
     _os.utime(old, (old.stat().st_atime, old.stat().st_mtime - 600))
     _write_upload(seeded_app, "new.bin", b"n" * 12)
 
-    members = _upload_members(SimpleNamespace(user_email="analyst@test.com", is_co_session=False))
+    entries = _upload_entries(SimpleNamespace(user_email="analyst@test.com", is_co_session=False))
 
-    assert set(members) == {"uploads/new.bin"}
+    assert [e.name for e in entries] == ["new.bin"]
 
 
 def test_marketplace_identity_narrows_a_scoped_agent(seeded_app, kai_env, monkeypatch):

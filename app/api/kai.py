@@ -85,6 +85,7 @@ from pydantic import BaseModel
 from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_resource_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
+from app.chat import sandbox_uploads
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
@@ -1354,9 +1355,10 @@ def _memory_rule_members(
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
-def _upload_members(session: Any) -> Dict[str, Path]:
-    """The caller's chat uploads for this session's tarball, keyed by arcname
-    — ``uploads/<name>``, the path the composer's own message names.
+def _upload_entries(session: Any) -> "list[Any]":
+    """The caller's chat uploads for this session's tarball, as
+    ``UploadEntry`` rows — packed at ``uploads/<name>``, the path the
+    composer's own message names.
 
     The native providers get these from the session workdir: ``uploads`` is in
     ``WORKSPACE_LINK_ENTRIES``, so it is symlinked at the live workspace
@@ -1374,8 +1376,10 @@ def _upload_members(session: Any) -> Dict[str, Path]:
     appears afterwards rides the turn instead
     (``app/chat/sandbox_uploads.py``); the two channels are complementary and
     that module holds the reasoning. What goes in here is recorded for the
-    turn path to read, which is what keeps the two from re-sending each
-    other's work or contradicting each other about what the sandbox holds.
+    turn path to read (once the pack has succeeded — see
+    ``_build_workspace_archive``), which is what keeps the two from re-sending
+    each other's work or contradicting each other about what the sandbox
+    holds.
 
     Skipped for a co-session, matching ``_memory_rule_members`` beside it and
     the native side it mirrors: ``prepare_ephemeral_session_dir`` links no
@@ -1388,22 +1392,14 @@ def _upload_members(session: Any) -> Dict[str, Path]:
     failed turn.
     """
     if session is None or getattr(session, "is_co_session", False):
-        return {}
+        return []
     user_email = getattr(session, "user_email", None)
     if not user_email:
-        return {}
-    from app.chat.sandbox_uploads import archive_members, record_archive_uploads
+        return []
+    from app.chat.sandbox_uploads import selected_archive_uploads
     from app.chat.workdir import user_uploads_dir
 
-    members = archive_members(user_uploads_dir(user_email))
-    # Tell the turn path what this payload is about to carry. It cannot work
-    # that out for itself — the engine alone decides whether a turn
-    # materializes a payload or reconnects to a process that already read one,
-    # and a pre-warm can do it before Agnes holds a handle for the chat at all
-    # — so without this record a turn either re-sends a file the sandbox was
-    # built with or calls one undeliverable that the payload carried.
-    record_archive_uploads(str(getattr(session, "id", "") or ""), members)
-    return members
+    return selected_archive_uploads(user_uploads_dir(user_email))
 
 
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
@@ -1700,7 +1696,8 @@ def _build_workspace_archive(
     # The caller's own uploads, last of the path-backed overlays: they are the
     # user's file at the path the user's own message names, so they win any
     # collision with a template or marketplace member spelled `uploads/...`.
-    paths.update(_upload_members(session))
+    upload_entries = _upload_entries(session)
+    paths.update({sandbox_uploads.archive_arcname(e): e.path for e in upload_entries})
 
     # Synthesized members: the agent overlay (persona CLAUDE.md, identity
     # skill, memories), the rendered prompt, plus the two config files a
@@ -1789,6 +1786,16 @@ def _build_workspace_archive(
     archive = buffer.getvalue()
     if len(archive) > _MAX_WORKSPACE_ARCHIVE_BYTES:
         raise HTTPException(status_code=500, detail="kai_workspace_too_large")
+    # Tell the turn path what this payload carries, now that it demonstrably
+    # does. It cannot work that out for itself — the engine alone decides
+    # whether a turn materializes a payload or reconnects to a process that
+    # already read one, and a pre-warm can do it before Agnes holds a handle
+    # for the chat at all — so without this record a turn either re-sends a
+    # file the sandbox was built with or calls one undeliverable that the
+    # payload carried. AFTER the pack, and re-verified there, so a file
+    # replaced mid-pack is left out of the record rather than recorded under
+    # bytes the tarball did not take.
+    sandbox_uploads.record_archive_uploads(str(getattr(session, "id", "") or ""), upload_entries)
     # The engine re-fetches this on every SDK process spawn, and everything
     # downstream of the fetch scales with what is in here: the upload into the
     # sandbox, the `tar` listing it is validated against, the extraction and

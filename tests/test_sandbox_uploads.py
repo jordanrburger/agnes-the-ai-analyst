@@ -28,6 +28,8 @@ from app.chat.sandbox_uploads import (
     list_uploads,
     pending_turn_uploads,
     record_archive_uploads,
+    selected_archive_uploads,
+    turn_upload_budget,
     undeliverable_note,
     within_budget,
 )
@@ -220,11 +222,27 @@ def test_the_archive_record_round_trips_what_the_payload_carried(uploads):
     """The turn path cannot infer this: the engine alone decides whether a
     turn materializes a payload or reconnects to a process that already read
     one. So the side that builds the payload records it."""
-    path = _write(uploads, "deck.pptx", b"slides")
+    _write(uploads, "deck.pptx", b"slides")
+    (entry,) = selected_archive_uploads(uploads)
 
-    record_archive_uploads("chat-1", {"uploads/deck.pptx": path})
+    record_archive_uploads("chat-1", [entry])
 
-    assert archive_uploads("chat-1") == {"deck.pptx": (path.stat().st_size, path.stat().st_mtime_ns)}
+    assert archive_uploads("chat-1") == {"deck.pptx": entry.stamp}
+
+
+def test_a_file_replaced_mid_pack_is_left_out_of_the_record(uploads):
+    """The tarball took the OLD bytes. A record naming the new stamp would
+    suppress the very re-send that fixes it, so an entry that no longer
+    matches disk is omitted — one idempotent re-send instead of a file the
+    sandbox never gets."""
+    _write(uploads, "deck.pptx", b"slides")
+    (entry,) = selected_archive_uploads(uploads)
+    (uploads / "deck.pptx").unlink()
+    _write(uploads, "deck.pptx", b"slides v2")
+
+    record_archive_uploads("chat-2", [entry])
+
+    assert archive_uploads("chat-2") == {}
 
 
 def test_no_record_is_none_and_not_an_empty_delivery(uploads):
@@ -234,6 +252,31 @@ def test_no_record_is_none_and_not_an_empty_delivery(uploads):
     assert archive_uploads("chat-never-served") is None
     record_archive_uploads("chat-empty", {})
     assert archive_uploads("chat-empty") == {}
+
+
+def test_a_user_file_named_after_the_derived_database_still_ships(uploads):
+    """The upload endpoint's filename rule admits ``extract.duckdb.csv``. A
+    prefix test would classify it as Agnes bookkeeping and drop it from BOTH
+    channels — silently, since a file nothing considers deliverable also never
+    reaches the undeliverable note."""
+    _write(uploads, "extract.duckdb", b"\x00" * 16)
+    _write(uploads, "extract.duckdb.wal", b"\x00" * 8)
+    _write(uploads, "extract.duckdb.csv", b"a,b\n")
+
+    assert [e.name for e in list_uploads(uploads)] == ["extract.duckdb.csv"]
+
+
+def test_the_turn_budget_leaves_room_for_the_message_itself(uploads):
+    """The engine refuses an oversize request WHOLE, so a long question plus a
+    just-fitting attachment loses the question too — a strictly worse failure
+    than one skipped attachment."""
+    assert turn_upload_budget("") == MAX_TURN_UPLOAD_BYTES
+    assert turn_upload_budget("x" * 600_000) < MAX_TURN_UPLOAD_BYTES
+    assert turn_upload_budget("x" * 2_000_000) == 0
+    # Whatever the text, base64 of what is allowed plus the text stays under
+    # the engine's own 1 MiB request cap.
+    for text in ("", "x" * 100_000, "x" * 500_000):
+        assert turn_upload_budget(text) * 4 / 3 + len(text) < 1024 * 1024
 
 
 def test_the_undeliverable_note_names_the_file_and_forbids_pretending(uploads):

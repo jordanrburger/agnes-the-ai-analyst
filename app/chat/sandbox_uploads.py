@@ -74,6 +74,13 @@ logger = logging.getLogger(__name__)
 #: systems.
 MAX_TURN_UPLOAD_BYTES = 640 * 1024
 
+#: The engine's own cap on an ``/api/*`` request body (``API_BODY_LIMIT_BYTES``)
+#: and what :func:`turn_upload_budget` holds back from it for everything on a
+#: turn that is not file bytes — the JSON envelope, two uuids, the message
+#: text's own framing, one data-URL prefix and filename per attachment.
+_ENGINE_REQUEST_LIMIT_BYTES = 1024 * 1024
+_ENGINE_REQUEST_RESERVE_BYTES = 32 * 1024
+
 #: Raw bytes of uploads allowed into one workspace tarball.
 #:
 #: Well under ``_MAX_WORKSPACE_ARCHIVE_BYTES`` (100 MiB, the engine's own cap,
@@ -91,7 +98,15 @@ MAX_ARCHIVE_UPLOAD_BYTES = 48 * 1024 * 1024
 #: ``has_cli=False``), so shipping it would spend megabytes of every spawn's
 #: archive on a file nothing there can open. The CSV it was built FROM still
 #: ships; that is the file the user attached.
-_DERIVED_PREFIX = "extract.duckdb"
+#:
+#: Exact names, never a prefix: the upload endpoint's filename rule admits
+#: ``extract.duckdb.csv``, and a prefix test would classify a user's own file
+#: as Agnes bookkeeping and drop it from BOTH channels — silently, since a
+#: file nothing considers deliverable also never reaches the undeliverable
+#: note. The set is finite because only ``_register_workspace_table`` writes
+#: here: the database and the write-ahead log DuckDB keeps beside it (its
+#: ``.tmp`` companion is a directory, which is skipped as a non-file anyway).
+_DERIVED_NAMES = frozenset({"extract.duckdb", "extract.duckdb.wal"})
 
 #: How long a chat's archive record outlives the fetch that wrote it. Long
 #: enough to cover any sandbox that is still being reconnected to, short
@@ -109,16 +124,24 @@ class UploadEntry:
     path: Path
     size: int
     mtime_ns: int
+    inode: int
 
     @property
-    def stamp(self) -> tuple[int, int]:
+    def stamp(self) -> tuple[int, int, int]:
         """Identity for "has this exact file already been delivered?".
 
-        Size AND mtime, not the name alone: re-uploading under the same name
-        is how a user corrects a file, and a delivery path that remembers
-        names would leave the sandbox holding the superseded one.
+        Not the name alone: re-uploading under the same name is how a user
+        corrects a file, and a delivery path that remembered names would
+        leave the sandbox holding the superseded one.
+
+        Size, mtime AND inode. The first two miss a same-size replacement
+        landing inside one timestamp tick, which is only improbable rather
+        than impossible on a filesystem with coarse timestamps; the upload
+        endpoint moves each file in from a temp path, so a replacement is a
+        different inode whatever the clock did. Inode numbers are reused over
+        time, which is why it is a third component and not the identity.
         """
-        return (self.size, self.mtime_ns)
+        return (self.size, self.mtime_ns, self.inode)
 
 
 def list_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
@@ -145,7 +168,7 @@ def list_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
         return []
     entries: list[UploadEntry] = []
     for child in children:
-        if child.name.startswith(_DERIVED_PREFIX):
+        if child.name in _DERIVED_NAMES:
             continue
         try:
             if child.is_symlink() or not child.is_file():
@@ -153,7 +176,9 @@ def list_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
             stat = child.stat()
         except OSError:
             continue
-        entries.append(UploadEntry(name=child.name, path=child, size=stat.st_size, mtime_ns=stat.st_mtime_ns))
+        entries.append(
+            UploadEntry(name=child.name, path=child, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
+        )
     entries.sort(key=lambda e: (-e.mtime_ns, e.name))
     return entries
 
@@ -179,13 +204,8 @@ def within_budget(entries: list[UploadEntry], budget_bytes: int) -> tuple[list[U
     return fits, dropped
 
 
-def archive_members(uploads_dir: Path | None) -> dict[str, Path]:
-    """``{arcname: path}`` for the workspace tarball, under the archive budget.
-
-    The arcnames are ``uploads/<name>`` — the same path the composer's message
-    names and ``app/chat/workdir.py`` links, so one promise is kept by both
-    providers.
-    """
+def selected_archive_uploads(uploads_dir: Path | None) -> list[UploadEntry]:
+    """The uploads the workspace tarball may carry, under the archive budget."""
     entries = list_uploads(uploads_dir)
     fits, dropped = within_budget(entries, MAX_ARCHIVE_UPLOAD_BYTES)
     if dropped:
@@ -195,14 +215,25 @@ def archive_members(uploads_dir: Path | None) -> dict[str, Path]:
             MAX_ARCHIVE_UPLOAD_BYTES,
             ", ".join(e.name for e in dropped),
         )
-    return {f"uploads/{e.name}": e.path for e in fits}
+    return fits
+
+
+def archive_arcname(entry: UploadEntry) -> str:
+    """``uploads/<name>`` — the same path the composer's message names and
+    ``app/chat/workdir.py`` links, so one promise is kept by both providers."""
+    return f"uploads/{entry.name}"
+
+
+def archive_members(uploads_dir: Path | None) -> dict[str, Path]:
+    """``{arcname: path}`` for the workspace tarball, under the archive budget."""
+    return {archive_arcname(e): e.path for e in selected_archive_uploads(uploads_dir)}
 
 
 def _archive_record_key(chat_id: str) -> str:
     return f"kai:workspace-uploads:{chat_id}"
 
 
-def record_archive_uploads(chat_id: str, members: dict[str, Path]) -> None:
+def record_archive_uploads(chat_id: str, entries: list[UploadEntry]) -> None:
     """Remember which uploads the workspace tarball just served ``chat_id``.
 
     Written where the payload is BUILT, because that is the only place that
@@ -211,27 +242,38 @@ def record_archive_uploads(chat_id: str, members: dict[str, Path]) -> None:
     the sandbox was built with, and telling the agent a file is undeliverable
     when the payload carried it.
 
+    Takes the entries as they were SELECTED and re-checks each one against
+    disk, recording only those still identical. A file the user replaced
+    between selection and this call went into the tarball as its old bytes,
+    and a record naming the new stamp would suppress the very re-send that
+    fixes it — so an unverifiable entry is left out, which costs one
+    idempotent re-send instead. Errs toward delivering twice, never toward
+    not delivering.
+
     Best-effort. A coordination backend that is down costs the note its
     evidence, never a turn.
     """
     if not chat_id:
         return
-    entries: dict[str, list[int]] = {}
-    for arcname, path in members.items():
+    stamps: dict[str, list[int]] = {}
+    for entry in entries:
         try:
-            stat = path.stat()
+            stat = entry.path.stat()
         except OSError:
             continue
-        entries[arcname.rsplit("/", 1)[-1]] = [stat.st_size, stat.st_mtime_ns]
+        if (stat.st_size, stat.st_mtime_ns, stat.st_ino) != entry.stamp:
+            continue
+        stamps[entry.name] = list(entry.stamp)
+    entries_payload = stamps
     try:
         from app.coordination.factory import coordination
 
-        coordination().kv_set(_archive_record_key(chat_id), json.dumps(entries), ttl_s=_ARCHIVE_RECORD_TTL_S)
+        coordination().kv_set(_archive_record_key(chat_id), json.dumps(entries_payload), ttl_s=_ARCHIVE_RECORD_TTL_S)
     except Exception:
         logger.debug("kai workspace: could not record the archive's uploads for %s", chat_id, exc_info=True)
 
 
-def archive_uploads(chat_id: str) -> dict[str, tuple[int, int]] | None:
+def archive_uploads(chat_id: str) -> dict[str, tuple[int, int, int]] | None:
     """What the last workspace tarball served to ``chat_id`` carried, or
     ``None`` when this deployment has no record of one.
 
@@ -252,24 +294,44 @@ def archive_uploads(chat_id: str) -> dict[str, tuple[int, int]] | None:
         return None
     try:
         loaded = json.loads(raw)
-        return {name: (int(size), int(mtime)) for name, (size, mtime) in loaded.items()}
+        return {name: (int(size), int(mtime), int(inode)) for name, (size, mtime, inode) in loaded.items()}
     except (ValueError, TypeError):
         return None
 
 
+def turn_upload_budget(text: str) -> int:
+    """Raw attachment bytes this turn may carry, given the message it carries.
+
+    :data:`MAX_TURN_UPLOAD_BYTES` bounds the FILES; the engine's 1 MiB limit
+    bounds the whole request, and the message text shares that allowance. A
+    budget that counted only files would let a long question plus a
+    just-fitting attachment cross the limit — and the engine refuses the
+    request whole, so the user loses their question as well as their file,
+    which is a strictly worse failure than one skipped attachment.
+
+    Base64 is 4/3 of the raw bytes; the reserve covers the JSON envelope, the
+    message and part ids, the data-URL prefixes and the filenames.
+    """
+    room = _ENGINE_REQUEST_LIMIT_BYTES - _ENGINE_REQUEST_RESERVE_BYTES - len(text.encode("utf-8"))
+    return max(0, min(MAX_TURN_UPLOAD_BYTES, room * 3 // 4))
+
+
 def pending_turn_uploads(
     uploads_dir: Path | None,
-    delivered: dict[str, tuple[int, int]],
+    delivered: dict[str, tuple[int, int, int]],
+    *,
+    budget_bytes: int = MAX_TURN_UPLOAD_BYTES,
 ) -> tuple[list[UploadEntry], list[UploadEntry]]:
     """``(ship_now, too_big)`` for one turn, given what this sandbox already has.
 
-    ``delivered`` maps name → :attr:`UploadEntry.stamp` for files this handle
-    has already put in the sandbox. Everything else is new to it: it rides the
-    turn if it fits :data:`MAX_TURN_UPLOAD_BYTES`, and otherwise can only be
-    named — the caller says so with :func:`undeliverable_note`.
+    ``delivered`` maps name → :attr:`UploadEntry.stamp` for files already in
+    the sandbox, by either channel. Everything else is new to it: it rides the
+    turn if it fits ``budget_bytes`` (see :func:`turn_upload_budget`), and
+    otherwise can only be named — the caller says so with
+    :func:`undeliverable_note`.
     """
     fresh = [e for e in list_uploads(uploads_dir) if delivered.get(e.name) != e.stamp]
-    return within_budget(fresh, MAX_TURN_UPLOAD_BYTES)
+    return within_budget(fresh, budget_bytes)
 
 
 def file_part(entry: UploadEntry) -> dict[str, str]:

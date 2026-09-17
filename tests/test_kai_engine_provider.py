@@ -347,7 +347,7 @@ def test_an_attachment_too_big_for_a_turn_is_flagged_not_silently_dropped(tmp_pa
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
         chat_id = str(uuid.uuid4())
-        sandbox_uploads.record_archive_uploads(chat_id, {})
+        sandbox_uploads.record_archive_uploads(chat_id, [])
         (uploads / "huge.pptx").write_bytes(b"x" * 64)
 
         handle = await provider.spawn(
@@ -364,6 +364,76 @@ def test_an_attachment_too_big_for_a_turn_is_flagged_not_silently_dropped(tmp_pa
         text = _text_part(body)
         assert text.startswith("summarize the deck")
         assert "huge.pptx" in text and "Do not claim to have read it" in text
+
+    asyncio.run(_run())
+
+
+def test_the_undeliverable_note_is_said_once_per_file_not_once_per_turn(tmp_path, monkeypatch):
+    """The scan is over the whole uploads directory, not over this message's
+    attachments — so an unremembered warning would attach a note about last
+    week's deck to every unrelated question after it. A re-upload is a new
+    file and is worth saying again."""
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 8)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(3)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "deck.pptx").write_bytes(b"x" * 64)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the deck"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "what were last quarter's sales?"})
+        await _drain_until_done(handle)
+        (uploads / "deck.pptx").unlink()
+        (uploads / "deck.pptx").write_bytes(b"y" * 72)
+        await _send(handle, {"type": "user_msg", "text": "try the new deck"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        said = [("deck.pptx" in _text_part(r["body"])) for r in engine.chat_requests]
+        assert said == [True, False, True]
+
+    asyncio.run(_run())
+
+
+def test_a_long_message_shrinks_the_attachment_budget_rather_than_failing_the_turn(tmp_path, monkeypatch):
+    """The engine refuses an oversize request WHOLE — text and file — so a
+    question long enough to crowd out an attachment must cost the attachment,
+    never the question."""
+    from app.chat import sandbox_uploads
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        (uploads / "notes.txt").write_bytes(b"n" * (sandbox_uploads.MAX_TURN_UPLOAD_BYTES - 1024))
+        long_question = "why? " * 40_000
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": long_question})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        body = engine.chat_requests[0]["body"]
+        assert _text_part(body).startswith("why? "), "the question must survive"
+        assert _file_parts(body) == []
+        assert len(json.dumps(body).encode()) < 1024 * 1024
 
     asyncio.run(_run())
 
@@ -387,7 +457,7 @@ def test_a_file_the_tarball_carried_is_neither_re_sent_nor_called_undeliverable(
         small = uploads / "notes.txt"
         small.write_bytes(b"ab")
         chat_id = str(uuid.uuid4())
-        sandbox_uploads.record_archive_uploads(chat_id, {"uploads/deck.pptx": deck, "uploads/notes.txt": small})
+        sandbox_uploads.record_archive_uploads(chat_id, sandbox_uploads.list_uploads(uploads))
 
         handle = await provider.spawn(
             workdir=session_dir,
