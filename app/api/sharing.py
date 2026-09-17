@@ -200,7 +200,16 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
     if row is None:
         return  # 404 already raised by `_require_owned` before this runs
     package_ids = declared_package_ids_of(row)
-    if broad_share_risk(package_ids, data_identity_of(row), group_ids):
+    # BOTH checks only care about groups being ADDED by this mutation, not
+    # the full requested set (Devin Review on #2599, round 5): a PUT that
+    # only removes/narrows groups, or resends the exact current audience
+    # unchanged, introduces no NEW exposure — the owner-mode masking risk to
+    # an already-shared group was already present (and already allowed or
+    # confirmed) before this call, so re-evaluating the full resulting
+    # audience on every no-op/narrowing PUT demanded confirmation for
+    # nothing new.
+    newly_added_group_ids = [g for g in group_ids if g not in current_share_group_ids("data_app", resource_id)]
+    if newly_added_group_ids and broad_share_risk(package_ids, data_identity_of(row), newly_added_group_ids):
         raise HTTPException(
             status_code=409,
             detail={
@@ -215,15 +224,6 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
             },
         )
 
-    # The missing-grant check only cares about groups being ADDED by this
-    # mutation, not the full requested set: a PUT that only removes/narrows
-    # groups never needs confirmation for a missing grant on a group that
-    # already had this app shared with it before (that state was already
-    # allowed, or already confirmed, whichever applied at the time). The
-    # owner-mode masking check above is unaffected — it still evaluates the
-    # full resulting audience, since a still-non-empty narrowed set can
-    # still be the risky "broad share in owner mode" state.
-    newly_added_group_ids = [g for g in group_ids if g not in current_share_group_ids("data_app", resource_id)]
     missing = missing_package_grants(package_ids, newly_added_group_ids)
     if missing:
         raise HTTPException(
@@ -270,9 +270,22 @@ async def put_share_state(
     ``confirm_broad_share: true`` first — see ``_guard_data_app_broad_share``.
     """
     _require_owned(resource_type, resource_id, user)
-    if resource_type == "data_app":
-        _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share)
     admin = is_user_admin(user["id"])
+    if resource_type == "data_app":
+        # Authorization before the broad-share guards (Devin Review on
+        # #2599, round 5): the guards treat every submitted string as a
+        # legitimate audience, so a group the caller may not even share
+        # into could trip `recipient_missing_package_grant` and come back
+        # as a confirmable 409 instead of the `group_not_shareable` 403
+        # `set_shares` would otherwise raise below. Same
+        # `shareable_group_ids` rule, checked first, so a forbidden group
+        # always surfaces as 403 regardless of package/identity state.
+        from app.services.library_sharing import shareable_group_ids
+
+        forbidden = {g for g in payload.group_ids if g} - shareable_group_ids(user["id"], is_admin=admin)
+        if forbidden:
+            raise HTTPException(status_code=403, detail="group_not_shareable")
+        _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share)
     try:
         result = set_shares(
             resource_type=resource_type,

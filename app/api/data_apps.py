@@ -1636,13 +1636,28 @@ async def patch_data_app(
         from app.services.library_sharing import current_share_group_ids
         from src.data_apps.packages import missing_package_grants
 
+        previous_package_ids = declared_package_ids_of(row)
         effective_identity = payload.data_identity if payload.data_identity is not None else previous_identity
         effective_package_ids = (
-            payload.data_package_ids if payload.data_package_ids is not None else declared_package_ids_of(row)
+            payload.data_package_ids if payload.data_package_ids is not None else previous_package_ids
         )
         share_group_ids = list(current_share_group_ids("data_app", slug))
-        if not payload.confirm_broad_share and broad_share_risk(
-            effective_package_ids, effective_identity, share_group_ids
+        # Both checks below only fire when THIS mutation actually WIDENS the
+        # risk — an unchanged identity (resending the already-stored value)
+        # or a narrowed/unchanged package list introduces nothing new, and
+        # demanding confirmation for a no-op made the endpoint impossible to
+        # PATCH idempotently (Devin Review on #2599, round 5).
+        identity_newly_becomes_owner = payload.data_identity == "owner" and previous_identity != "owner"
+        newly_added_package_ids = (
+            [p for p in payload.data_package_ids if p not in previous_package_ids]
+            if payload.data_package_ids is not None
+            else []
+        )
+        mutation_widens_owner_risk = identity_newly_becomes_owner or bool(newly_added_package_ids)
+        if (
+            mutation_widens_owner_risk
+            and not payload.confirm_broad_share
+            and broad_share_risk(effective_package_ids, effective_identity, share_group_ids)
         ):
             raise HTTPException(
                 status_code=409,
@@ -1657,20 +1672,15 @@ async def patch_data_app(
                     ),
                 },
             )
-        # The missing-grant re-check is skipped when THIS mutation cannot be
-        # the one introducing or widening the "recipient has no grant on a
-        # declared package" risk: an unchanged identity, or an owner→viewer
-        # flip, never increases exposure on its own. It only needs to run
-        # when `data_package_ids` is newly set to a non-empty value (which
-        # can newly expose an ungranted package) or identity flips
-        # viewer→owner (already separately covered by `broad_share_risk`
-        # above, but kept here too for symmetry with that check's coverage).
-        identity_flips_to_owner = (
-            payload.data_identity == "owner" and payload.data_identity is not None and previous_identity == "viewer"
-        )
-        package_ids_newly_widened = bool(payload.data_package_ids)
-        if identity_flips_to_owner or package_ids_newly_widened:
-            missing = missing_package_grants(effective_package_ids, share_group_ids)
+        # The missing-grant check is identity-independent (an app queries
+        # real package tables in either mode) and only cares about PACKAGES
+        # newly declared by this mutation, not the full resulting list — a
+        # narrowed or unchanged list can never introduce a new ungranted
+        # package, and checking the full list re-flagged an already-declared
+        # package the caller had already confirmed past (Devin Review on
+        # #2599, round 5).
+        if newly_added_package_ids:
+            missing = missing_package_grants(newly_added_package_ids, share_group_ids)
             if not payload.confirm_broad_share and missing:
                 raise HTTPException(
                     status_code=409,

@@ -1310,6 +1310,15 @@ CATALOG: dict[str, AuditEvent] = {
         "guard exists to catch, reached here with no interactive caller to "
         "confirm. Visibility-only; the deploy is not blocked. See issue #2554.",
     ),
+    "data_app.missing_package_grant_on_deploy": AuditEvent(
+        "data_app.missing_package_grant_on_deploy",
+        "mutation",
+        "An unattended deploy declared data_package_ids that one or more of "
+        "the app's existing sharing audience has no grant on — independent "
+        "of data_identity (owner or viewer), a recipient with no grant on a "
+        "declared package has no standing to reach it through this app. "
+        "Visibility-only; the deploy is not blocked. Devin Review on #2599.",
+    ),
     # App-owned tables (data-apps write-back path, task C) —
     # src/data_apps/tables_service.py.
     "data_app.table_declare": AuditEvent(

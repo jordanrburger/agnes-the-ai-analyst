@@ -1305,6 +1305,37 @@ class TestApplyTablesFileRobustness:
         assert result["status"] == "error"
         assert result["error"] == "tables_file_invalid_shape"
 
+    def test_deploy_logs_missing_package_grant_independent_of_identity(self, env, monkeypatch):
+        """A viewer-mode app declaring a package its existing audience has no
+        grant on must still surface the warning — `broad_share_risk` alone
+        never fires in viewer mode, so this is a SEPARATE, identity-
+        independent check (Devin Review on #2599, round 5)."""
+        from app.services.library_sharing import set_shares
+        from src.data_apps import tables_service
+        from src.repositories import data_apps_repo, user_group_members_repo, user_groups_repo
+
+        data_apps_repo().set_data_identity(env["slug"], "viewer")
+        groups = user_groups_repo()
+        grp = groups.create(name="deploy-grant-test-grp", description="test", created_by="test")
+        user_group_members_repo().add_member("owner1", grp["id"], source="admin", added_by="test")
+        set_shares(
+            resource_type="data_app", resource_id=env["slug"], group_ids=[grp["id"]], actor_id="owner1", is_admin=True
+        )
+
+        logged: list[dict] = []
+        monkeypatch.setattr(
+            tables_service,
+            "log_safe",
+            lambda **kwargs: logged.append(kwargs),
+        )
+        result = self._apply(env, monkeypatch, json.dumps({"tables": {}, "data_packages": ["pkg_no_grant"]}))
+        assert result["status"] == "applied", result
+
+        actions = [entry["action"] for entry in logged]
+        assert "data_app.missing_package_grant_on_deploy" in actions
+        entry = next(e for e in logged if e["action"] == "data_app.missing_package_grant_on_deploy")
+        assert entry["params"]["missing_package_grants"] == {"pkg_no_grant": [grp["id"]]}
+
     def test_deleting_the_last_table_keeps_the_app_lock_inode(self, env):
         from src.data_apps import tables_service
 

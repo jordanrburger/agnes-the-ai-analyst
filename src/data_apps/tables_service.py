@@ -1030,7 +1030,7 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
         # refuse the deploy (that would be a much bigger behavior change),
         # so at minimum make it visible in the audit trail (issue #2554).
         from src.data_apps.identity import data_identity_of
-        from src.data_apps.packages import broad_share_risk
+        from src.data_apps.packages import broad_share_risk, missing_package_grants
 
         try:
             # Same computation as `app.services.library_sharing.current_
@@ -1048,6 +1048,22 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
                 action="data_app.broad_share_risk_on_deploy",
                 resource=f"data_app:{app_row['slug']}",
                 params={"data_package_ids": data_package_ids, "group_ids": group_ids},
+            )
+        # Independent of identity (an app queries real package tables either
+        # way — `missing_package_grants`'s own docstring): a viewer-mode app
+        # declaring a package its existing audience has no grant on is
+        # exactly as unreachable-for-them as an owner-mode one, but the
+        # check above never fires in viewer mode (`broad_share_risk` is
+        # `False` there by design). Same unattended-deploy reasoning as
+        # above: can't block, so make it visible (Devin Review on #2599,
+        # round 5).
+        missing = missing_package_grants(data_package_ids, group_ids)
+        if missing:
+            log_safe(
+                user_id=actor_id,
+                action="data_app.missing_package_grant_on_deploy",
+                resource=f"data_app:{app_row['slug']}",
+                params={"missing_package_grants": missing},
             )
 
     log_safe(

@@ -665,3 +665,138 @@ def test_patch_rejects_oversized_data_package_id(tmp_path, monkeypatch, pg_engin
         headers=_auth(owner_token),
     )
     assert r.status_code == 422, r.text
+
+
+# ---------------------------------------------------------------------------
+# Devin Review on #2599, round 5 — non-widening updates must never need
+# confirmation, and a forbidden group must 403 before either guard runs.
+# ---------------------------------------------------------------------------
+
+
+def test_share_no_op_resend_needs_no_confirmation(tmp_path, monkeypatch, pg_engine):
+    """Resending the EXACT current audience is not a widening mutation —
+    even though the resulting state is still "owner mode + packages +
+    broadly shared", nothing NEW is being exposed by this call."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    pkg_id = _create_package("share-noop-pkg")
+    data_apps_repo().create(slug="share-noop", name="Share Noop", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("share-noop", [pkg_id])
+    gid = _group_with_member("owner1", "share-noop-grp")
+    resource_grants_repo().create(group_id=gid, resource_type="data_package", resource_id=pkg_id)
+
+    r = client.put(
+        "/api/sharing/data_app/share-noop",
+        json={"group_ids": [gid], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+
+    # Resend the SAME group_ids, unconfirmed — must succeed without a 409.
+    r = client.put("/api/sharing/data_app/share-noop", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+
+
+def test_share_narrowing_owner_mode_needs_no_confirmation(tmp_path, monkeypatch, pg_engine):
+    """Narrowing from [A, B] to [A] removes exposure — it must never need
+    confirmation even though the resulting state is still risky for A."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    pkg_id = _create_package("share-narrow-owner-pkg")
+    data_apps_repo().create(slug="share-narrow-owner", name="Share Narrow Owner", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("share-narrow-owner", [pkg_id])
+    gid_a = _group_with_member("owner1", "share-narrow-owner-a")
+    gid_b = _group_with_member("owner1", "share-narrow-owner-b")
+    resource_grants_repo().create(group_id=gid_a, resource_type="data_package", resource_id=pkg_id)
+    resource_grants_repo().create(group_id=gid_b, resource_type="data_package", resource_id=pkg_id)
+
+    r = client.put(
+        "/api/sharing/data_app/share-narrow-owner",
+        json={"group_ids": [gid_a, gid_b], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+
+    # Narrow to [A] only, unconfirmed — must succeed.
+    r = client.put("/api/sharing/data_app/share-narrow-owner", json={"group_ids": [gid_a]}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+
+
+def test_patch_resending_the_same_identity_needs_no_confirmation(tmp_path, monkeypatch, pg_engine):
+    """PATCHing the already-stored 'owner' identity is a no-op — it must
+    never need confirmation even on an already-broadly-shared, ungranted
+    app (the risky state pre-exists this call, unwidened by it)."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo, resource_grants_repo
+
+    pkg_id = _create_package("patch-noop-identity-pkg")
+    data_apps_repo().create(slug="patch-noop-identity", name="Patch Noop Identity", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("patch-noop-identity", [pkg_id])
+    gid = _group_with_member("owner1", "patch-noop-identity-grp")
+    resource_grants_repo().create(group_id=gid, resource_type="data_package", resource_id=pkg_id)
+    r = client.put(
+        "/api/sharing/data_app/patch-noop-identity",
+        json={"group_ids": [gid], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+
+    # Resend the SAME identity ("owner", already stored), unconfirmed.
+    r = client.patch("/api/data-apps/patch-noop-identity", json={"data_identity": "owner"}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+
+
+def test_patch_resending_the_same_packages_needs_no_confirmation(tmp_path, monkeypatch, pg_engine):
+    """PATCHing the exact already-declared package list is a no-op — an
+    already-confirmed missing grant on that package must not re-block it."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    pkg_id = _create_package("patch-noop-packages-pkg")
+    data_apps_repo().create(
+        slug="patch-noop-packages", name="Patch Noop Packages", owner_user_id="owner1", repo_mode="linked"
+    )
+    gid = _group_with_member("owner1", "patch-noop-packages-grp")
+    r = client.put("/api/sharing/data_app/patch-noop-packages", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+    r = client.patch(
+        "/api/data-apps/patch-noop-packages",
+        json={"data_package_ids": [pkg_id], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+
+    # Resend the SAME package list, unconfirmed — no new package, no new
+    # groups: must succeed even though gid still has no grant on pkg_id.
+    r = client.patch(
+        "/api/data-apps/patch-noop-packages", json={"data_package_ids": [pkg_id]}, headers=_auth(owner_token)
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_share_forbidden_group_returns_403_not_409(tmp_path, monkeypatch, pg_engine):
+    """A group the caller may not share into must 403, even when it would
+    also happen to trip the missing-package-grant guard — authorization
+    comes first (Devin Review on #2599, round 5)."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    pkg_id = _create_package("share-forbidden-pkg")
+    data_apps_repo().create(slug="share-forbidden", name="Share Forbidden", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("share-forbidden", [pkg_id])
+    data_apps_repo().set_data_identity("share-forbidden", "viewer")
+
+    r = client.put(
+        "/api/sharing/data_app/share-forbidden",
+        json={"group_ids": ["not-a-real-group-id"]},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "group_not_shareable"
