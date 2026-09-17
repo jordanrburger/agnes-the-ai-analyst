@@ -43,18 +43,66 @@ on :func:`src.db._reattach_remote_extensions`'s per-request path.
 from __future__ import annotations
 
 import logging
+import os
+import threading
+import time
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["RemoteAttachGate", "registered_remote_tables"]
+__all__ = [
+    "RemoteAttachGate",
+    "invalidate_registry_cache",
+    "registered_remote_tables",
+    "revalidate_seconds",
+]
+
+_cache_lock = threading.Lock()
+_cached_tables: set[tuple[str, str]] | None = None
+_cached_at: float = 0.0
 
 
-def registered_remote_tables() -> set[tuple[str, str]] | None:
+def revalidate_seconds() -> float:
+    """How long a cached registry view may be reused on the query path.
+
+    ``AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS`` (default 30). It is the upper
+    bound on how long a source that has just been disconnected can still be
+    reached from a process that is not the one that disconnected it — set it
+    to ``0`` to revalidate on every query, at the cost of a registry round
+    trip per request.
+    """
+    try:
+        return max(0.0, float(os.environ.get("AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS", "30")))
+    except ValueError:
+        return 30.0
+
+
+def invalidate_registry_cache() -> None:
+    """Drop the cached registry view so the next gate reads it fresh.
+
+    Called by whatever mutates ``table_registry`` in this process — today
+    ``app/api/admin.py::unregister_table`` — so revocation is immediate
+    there rather than waiting out :func:`revalidate_seconds`. Other processes
+    still wait out the TTL; there is no cross-process invalidation bus for
+    this yet.
+    """
+    global _cached_tables, _cached_at
+    with _cache_lock:
+        _cached_tables = None
+        _cached_at = 0.0
+
+
+def registered_remote_tables(max_age_seconds: float = 0.0) -> set[tuple[str, str]] | None:
     """``(source_type, name)`` of every registered ``query_mode='remote'`` row.
 
     Returns ``None`` — distinct from an empty set — when ``table_registry``
     could not be read at all, so callers can tell "nothing is registered" apart
     from "we do not know".
+
+    ``max_age_seconds`` > 0 allows reusing a process-wide cached view that
+    recent. The query path passes it (see :func:`revalidate_seconds`) because
+    it runs per request; the rebuild, the pre-scan and the prewarm pass ``0``
+    and always read fresh, so registering a table still takes effect on the
+    very next rebuild. A failed read is never cached.
 
     ``source_type`` is the extract directory name under
     ``{DATA_DIR}/extracts``: every connector writes its extract to
@@ -68,7 +116,13 @@ def registered_remote_tables() -> set[tuple[str, str]] | None:
     table_configs=rows)`` with ``name=row["name"]``), so the two are the same
     string by construction for every connector that emits a remote row.
     """
+    global _cached_tables, _cached_at
     from src.repositories import table_registry_repo
+
+    if max_age_seconds > 0:
+        with _cache_lock:
+            if _cached_tables is not None and (time.monotonic() - _cached_at) <= max_age_seconds:
+                return set(_cached_tables)
 
     try:
         rows = table_registry_repo().list_all()
@@ -84,6 +138,10 @@ def registered_remote_tables() -> set[tuple[str, str]] | None:
         name = str(row.get("name") or "")
         if source_type and name:
             tables.add((source_type, name))
+
+    with _cache_lock:
+        _cached_tables = set(tables)
+        _cached_at = time.monotonic()
     return tables
 
 
@@ -96,9 +154,16 @@ class RemoteAttachGate:
     line per pass instead of one per row.
     """
 
-    def __init__(self, *, context: str, deny_when_registry_unreadable: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        context: str,
+        deny_when_registry_unreadable: bool = True,
+        max_age_seconds: float = 0.0,
+    ) -> None:
         self._context = context
         self._deny_when_unreadable = deny_when_registry_unreadable
+        self._max_age_seconds = max_age_seconds
         self._tables: set[tuple[str, str]] | None = None
         self._sources: set[str] | None = None
         self._loaded = False
@@ -107,7 +172,7 @@ class RemoteAttachGate:
     def _load(self) -> None:
         if self._loaded:
             return
-        self._tables = registered_remote_tables()
+        self._tables = registered_remote_tables(self._max_age_seconds)
         self._sources = None if self._tables is None else {source for source, _ in self._tables}
         self._loaded = True
 

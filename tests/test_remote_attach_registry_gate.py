@@ -60,7 +60,10 @@ def _registry(monkeypatch, rows, *, raises: bool = False) -> None:
     itself, so :func:`src.remote_attach_gate.registered_remote_sources` — the
     part that decides what "registered remote row" means — is under test too.
     """
+    from src.remote_attach_gate import invalidate_registry_cache
+
     _FakeRegistry.reads = 0
+    invalidate_registry_cache()
     monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _FakeRegistry(rows, raises))
 
 
@@ -361,15 +364,16 @@ class TestQueryPath:
 
         assert sf_egress == []
 
-    def test_an_already_attached_alias_costs_no_registry_read(self, tmp_path, monkeypatch, sf_egress):
-        """The gate guards a NEW attach only.
+    def test_a_revoked_alias_is_detached_even_though_it_was_already_attached(self, tmp_path, monkeypatch, sf_egress):
+        """CWE-613, Devin review on PR #2600.
 
-        ``src.ducklake_session._refresh_bq_secrets`` calls this function on
-        EVERY read request against the long-lived DuckLake reader, and its
-        docstring names "does not scan table_registry" as the property that
-        keeps that affordable. An alias that is already attached passed the
-        gate when it was attached; re-asking would move a registry round-trip
-        onto the per-request path.
+        The DuckLake reader holds its ATTACH for the life of the process, so
+        an earlier cut of this — which skipped the check for an
+        already-attached alias to keep a registry round trip off the
+        per-request path — made revocation unreachable there: a disconnected
+        source stayed queryable, with its credential, until a restart.
+        Declining to re-attach is not enough; the credentialed catalog has to
+        go away.
         """
         extracts = tmp_path / "extracts"
         _write_extract(extracts / "snowflake" / "extract.duckdb")
@@ -380,8 +384,67 @@ class TestQueryPath:
         conn.execute("ATTACH ':memory:' AS sf")
         _reattach_remote_extensions(conn, extracts)
 
-        assert _FakeRegistry.reads == 0
-        assert sf_egress == []
+        attached = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        assert "sf" not in attached, "a revoked source must lose its attached catalog, not just fail to re-attach"
+
+    def test_a_still_registered_alias_is_left_attached(self, tmp_path, monkeypatch, sf_egress):
+        """Positive control — revocation must not detach a live source."""
+        extracts = tmp_path / "extracts"
+        _write_extract(extracts / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [_remote_row("snowflake")])
+
+        conn = duckdb.connect()
+        conn.execute(f"ATTACH '{extracts / 'snowflake' / 'extract.duckdb'}' AS snowflake (READ_ONLY)")
+        conn.execute("ATTACH ':memory:' AS sf")
+        _reattach_remote_extensions(conn, extracts)
+
+        attached = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        assert "sf" in attached
+
+    def test_the_registry_read_is_amortised_across_requests(self, tmp_path, monkeypatch):
+        """The property the old bypass was protecting, kept by caching instead.
+
+        ``src.ducklake_session._refresh_bq_secrets`` calls this on EVERY read
+        request against the long-lived DuckLake reader; its docstring names
+        "does not scan table_registry" as what keeps that affordable. One read
+        per AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS, not one per request.
+        """
+        monkeypatch.setenv("AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS", "300")
+        extracts = tmp_path / "extracts"
+        _write_extract(extracts / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [_remote_row("snowflake")])
+
+        for _ in range(5):
+            conn = duckdb.connect()
+            conn.execute(f"ATTACH '{extracts / 'snowflake' / 'extract.duckdb'}' AS snowflake (READ_ONLY)")
+            _reattach_remote_extensions(conn, extracts)
+            conn.close()
+
+        assert _FakeRegistry.reads == 1, "five requests must not be five registry round trips"
+
+    def test_unregistering_invalidates_the_cache_in_this_process(self, tmp_path, monkeypatch):
+        """Otherwise a just-disconnected source stays reachable for the whole
+        TTL even in the process that disconnected it."""
+        from src.remote_attach_gate import invalidate_registry_cache
+
+        monkeypatch.setenv("AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS", "300")
+        extracts = tmp_path / "extracts"
+        _write_extract(extracts / "snowflake" / "extract.duckdb")
+        _registry(monkeypatch, [_remote_row("snowflake")])
+
+        conn = duckdb.connect()
+        conn.execute(f"ATTACH '{extracts / 'snowflake' / 'extract.duckdb'}' AS snowflake (READ_ONLY)")
+        conn.execute("ATTACH ':memory:' AS sf")
+        _reattach_remote_extensions(conn, extracts)
+        assert "sf" in {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+
+        # The row goes, and the handler invalidates — without which the cached
+        # view would keep saying "registered" for the next 300 seconds.
+        monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _FakeRegistry([], False))
+        invalidate_registry_cache()
+        _reattach_remote_extensions(conn, extracts)
+
+        assert "sf" not in {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
 
 
 class TestPrewarm:

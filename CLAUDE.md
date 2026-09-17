@@ -116,7 +116,12 @@ nothing rebuilds a Snowflake/Databricks extract on unregistration the way
 `unregister_table` does a BigQuery one. Both analytics backends apply it. The
 gate fails **closed** on an unreadable registry everywhere except the prewarm
 (which only `INSTALL`s, so it sends nothing) and the ownership reconcile (where
-"unknown" must not release a claim).
+"unknown" must not release a claim). A refused alias that is ALREADY attached
+is `DETACH`ed — the DuckLake reader holds its attaches for the process's life,
+so declining to re-attach would leave a disconnected source queryable until a
+restart. The per-request cost is paid by caching the registry view for
+`AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30), not by skipping the
+check; rebuild/prewarm always read fresh.
 Two cleanups stop the orphan existing at all: `DELETE /api/admin/registry/
 {id}` removes `extracts/<source_type>/` when the source's last row goes and
 that extract is remote-capable, and every connector's `rebuild_from_registry`

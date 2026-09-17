@@ -652,6 +652,13 @@ connector:
 - Never treat the presence of `_remote_attach` as proof a source is connected.
   The file outlives the registration; `table_registry` does not.
 
+Revocation also reaches an ATTACH that already exists: a refused alias is
+`DETACH`ed, not merely left un-re-attached, because a long-lived reader holds
+its attaches for the life of the process. The registry view backing that check
+is cached for `AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30; set `0` to
+revalidate on every query), which bounds how long a disconnected source stays
+reachable from a process other than the one that disconnected it.
+
 ### Identifier validation
 
 Import shared validators from `src/identifier_validation.py`:

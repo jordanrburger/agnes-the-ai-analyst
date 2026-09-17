@@ -129,6 +129,19 @@ naming the directory; the gate fails **closed** when the registry cannot be read
 except in the startup extension prewarm, which only `INSTALL`s and sends no
 credential anywhere.
 
+**Revocation reaches an ATTACH that already exists.** The DuckLake reader holds
+its attaches for the life of the process, so a check that only guarded a *new*
+attach would leave a disconnected source queryable — with its credential —
+until a restart (CWE-613). Every row is checked on every pass, and a refused
+alias that is still attached is `DETACH`ed. To keep that off the per-request
+budget the registry view is cached process-wide for
+`AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30; `0` revalidates every
+query) rather than the check being skipped — the rebuild, the ownership
+pre-scan and the prewarm always read fresh, so registering a table still takes
+effect on the very next rebuild. `unregister_table` invalidates that cache in
+its own process, so revocation is immediate there and bounded by the TTL
+elsewhere; there is no cross-process invalidation bus yet.
+
 A remote `_meta` row no registry row backs is dropped from three more surfaces
 in the same pass, because each would otherwise keep treating it as live: the
 master view, the `sync_state` row (`_build_manifest_for_user` defaults a

@@ -2885,12 +2885,12 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
     source meant one warehouse login per request, forever. See
     :mod:`src.remote_attach_gate`.
     """
-    from src.remote_attach_gate import RemoteAttachGate
+    from src.remote_attach_gate import RemoteAttachGate, revalidate_seconds
 
     if not extracts_dir.exists():
         return
 
-    gate = RemoteAttachGate(context="query-path remote_attach")
+    gate = RemoteAttachGate(context="query-path remote_attach", max_age_seconds=revalidate_seconds())
 
     try:
         attached_dbs = {r[0] for r in conn.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
@@ -2982,19 +2982,46 @@ def _reattach_remote_extensions(conn: duckdb.DuckDBPyConnection, extracts_dir: P
             already_attached = alias in attached_dbs
 
             # Issue #2587 — `table_registry`, not the file on disk, decides
-            # whether this source may be attached at all.
+            # whether this source may be attached at all. Asked for EVERY row,
+            # including one already attached.
             #
-            # Scoped to a NEW attach on purpose. An alias that is already
-            # attached passed this same gate when it was attached, and the
-            # only work left for it here is refreshing BigQuery's expiring
-            # secret. Asking again would put a registry scan on
-            # `src.ducklake_session._refresh_bq_secrets`, which runs on EVERY
-            # read request against the long-lived DuckLake reader and whose
-            # docstring names "does not scan table_registry" as the property
-            # that keeps it cheap. The legacy path is unaffected: it opens a
-            # fresh connection per request, so nothing is ever already
-            # attached there and the gate is consulted every time.
-            if not already_attached and not gate.allows(ext_dir.name):
+            # An earlier cut of this skipped the check for an already-attached
+            # alias, to keep a registry round trip off
+            # `src.ducklake_session._refresh_bq_secrets` (which runs per read
+            # request against the long-lived DuckLake reader). That made
+            # revocation unreachable on that backend: the reader holds its
+            # ATTACH for the life of the process, so a disconnected source
+            # stayed queryable — with its credential — until a restart
+            # (CWE-613, Devin review on PR #2600). The legacy backend was
+            # never affected, since it opens a fresh connection per request.
+            #
+            # The cost is paid by caching the registry view process-wide for
+            # `AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30) instead of
+            # by skipping the check, so the read path still does not issue a
+            # registry round trip per request, and `unregister_table`
+            # invalidates that cache in its own process.
+            if not gate.allows(ext_dir.name):
+                if already_attached:
+                    # Take the credentialed catalog away, not merely decline to
+                    # add it again. The `lake.main` wrapper views over it are
+                    # the WRITER's to drop (the reader must not commit a
+                    # DuckLake catalog snapshot); dropping the ATTACH is what
+                    # stops the data being reachable through them meanwhile.
+                    try:
+                        conn.execute(f"DETACH {alias}")
+                        logger.warning(
+                            "Detached remote source %s: no table_registry row registers a "
+                            "query_mode='remote' table for source_type=%r any more",
+                            alias,
+                            ext_dir.name,
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        logger.error(
+                            "Could not DETACH revoked remote source %s (%s) — it stays "
+                            "reachable on this connection until the process recycles",
+                            alias,
+                            e,
+                        )
                 continue
 
             # Non-BQ remote extensions carry no expiring credential — the

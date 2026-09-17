@@ -10594,6 +10594,17 @@ async def unregister_table(
     # discovery. Best-effort: the registry is already the source of truth for
     # whether that replay happens (`src.remote_attach_gate`), so a failure
     # here costs tidiness, not safety.
+    # #2587 — drop this process's cached registry view so a query path that
+    # still holds a credentialed ATTACH revalidates on its very next call
+    # instead of waiting out AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS. Other
+    # processes still wait out the TTL; there is no invalidation bus for this.
+    try:
+        from src.remote_attach_gate import invalidate_registry_cache
+
+        invalidate_registry_cache()
+    except Exception as e:  # noqa: BLE001 - a stale cache is bounded, never fatal
+        logger.warning("Could not invalidate the remote-attach registry cache: %s", e)
+
     orphan_extract_removed = False
     if source_type:
         try:
