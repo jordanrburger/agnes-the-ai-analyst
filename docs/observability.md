@@ -283,6 +283,20 @@ comment). The web chat renders thumbs on every completed assistant bubble
 read the queue with `agnes admin usage feedback` (never prints the comment
 text in its table — use `--json` for that).
 
+### Suggested actions
+
+Two server events on `usage_events` (`source='server'`): `chat.next_action.accept`
+when a reader sends a suggestion chip (props: `session_id`, `turn_id`, `text`,
+`source` model|memory, `item_id`, `edited`, `surface`) and
+`chat.next_action.offer` when the chat serves a follow-up from corporate
+memory (props: `session_id`, `turn_id`, `text`, `source: memory`, `item_id`).
+The reader's own words are never recorded — only whether the chip text was
+edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
+(`agnes admin usage next-actions`); the daily `next-action-mining` job turns
+the accepts into pending knowledge items. Both are Postgres-only (the signal
+keys on `turn_id`) and pruned by `retention.usage_events_days` like every
+usage event.
+
 ### Extraction provenance
 
 "Why did extraction pull the wrong facts" is answered by the `llm_calls`
@@ -407,7 +421,9 @@ measurable and controllable rather than assumed:
   ```
 
 - **`audit.sampling`** (`config/instance.yaml.example`) + `src/audit_helpers
-  .should_sample(action)` — an opt-in, per-action sampling ratio. Nothing is
+  .should_sample(action)` — an opt-in, per-action sampling ratio. **Not wired
+  yet:** the helper is implemented and unit-tested, but no audit write calls
+  it, so configuring `audit.sampling` changes nothing today. Nothing is
   sampled by default; an operator who sees one action dominating the report
   above can configure e.g. `audit.sampling: {chat.tool_call: 0.1}` to keep 1
   in 10 rows for that action only. Sampling is **deterministic** (a

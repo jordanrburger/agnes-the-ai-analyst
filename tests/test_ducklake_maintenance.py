@@ -155,6 +155,7 @@ class TestRegistration:
             "sharepoint-acl-sync",
             "sharepoint-subtree-sweep",
             "sharepoint-facts-extraction",
+            "next-action-mining",
         }
 
 

@@ -65,6 +65,14 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
     ),
+    "GET /api/admin/session-analysis/audit": (
+        "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
+    "GET /api/admin/session-analysis/tools": (
+        "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
+        "implementation to resolve; see src/repositories/session_facets_pg.py"
+    ),
     "GET /api/admin/session-analysis/facets": (
         "session_facets_repo() is PG-only (0122_session_facets, A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/session_facets_pg.py"
@@ -168,6 +176,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "GET /api/admin/telemetry/feedback": (
         "list_feedback() reads `chat_message_feedback`, a PG-only table (LLM observability design 2026-09-08)"
+    ),
+    # Suggested-action telemetry (spec 2026-09-16 §1.4) — parameter-free
+    # (`window` defaults) and raises the typed 501 before anything else.
+    "GET /api/admin/telemetry/next-actions": (
+        "next-action telemetry keys on the Postgres-only turn_id column "
+        "(chat_messages, migration 0117); DuckDB answers the typed 501"
     ),
     # Conversation corpus export (design 2026-09-08 §3.12) -- genuinely
     # parameter-free (every query param has a default; a bare call is

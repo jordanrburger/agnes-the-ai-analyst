@@ -421,28 +421,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="experience",
-        config_keys=("instance", "experience"),
-        env_var="AGNES_INSTANCE_EXPERIENCE",
-        kind="select",
-        options=("redesign",),
-        default="redesign",
-        effect="live",
-        category="product",
-        editable=True,
-        on_invalid="default",
-        description=(
-            "Experience preset — retired as a choice; `redesign` is now the only option and "
-            "the default. The entry is kept (rather than removed outright) only so existing "
-            "yaml/env values of `instance.experience` don't error — any value other than "
-            "`redesign` (including the old `classic`) falls back to the default via "
-            '`on_invalid="default"`. Still changes only the DEFAULTS of the coupled knobs '
-            "(instance.theme → paper, features.stack_auto_membership → true); any per-knob "
-            "env/yaml setting still wins. Chrome layout is NOT among them — the rail is "
-            "unconditional, independent of this preset."
-        ),
-    ),
-    Switch(
         name="nav_style",
         config_keys=("instance", "nav_style"),
         env_var="AGNES_NAV_STYLE",

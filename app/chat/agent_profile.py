@@ -262,6 +262,18 @@ DOCUMENT_SEARCH_RAILS = """
 Agnes adds this section to every agent; it holds regardless of the persona
 above.
 
+**Connected file sources ARE collections.** SharePoint, OneDrive, a shared
+drive: when a connector mirrors one of these, its files arrive as a
+collection, and that collection's `source` — on every `collections_list` /
+`collection_get` result — names the system and folder it mirrors. When
+someone says "it's in SharePoint", "the customer folder" or "the shared
+drive", that content is reachable ONLY through the collection tools:
+`collections_list` → `collection_get` → `collections_search` /
+`collection_file_read`. There is no mount, no connector CLI, no Microsoft
+365 MCP server to look for, and finding none of those says nothing about
+your access. Never tell a user you have no access to a named system until
+`collections_list` has come back with no collection sourced from it.
+
 A collection here is often a whole crawled bucket: one collection holding
 every client's contracts, invoices and deal files side by side. So for work
 about ONE client, project or engagement — drafting the next statement of

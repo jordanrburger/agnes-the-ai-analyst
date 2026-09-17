@@ -86,6 +86,15 @@ class TestSandboxRender:
         assert "Run `agnes pull` to refresh" not in md
         assert "injected by `agnes pull`" not in md
 
+    def test_says_connected_file_sources_are_collections(self):
+        """TEAG-21: the sandbox agent that checked `/mnt` and `rclone` and
+        declared it had no SharePoint access. The rule that a connected file
+        source is reachable only through its collection must reach the
+        sandbox render, where that agent runs."""
+        md = _render(is_sandbox=True)
+        assert "### Connected file sources ARE collections" in md
+        assert "no mount, no connector CLI, no Microsoft 365 MCP server" in md
+
     def test_admin_section_still_names_the_read_only_boundary(self):
         """Replaces ``test_admin_variant_names_the_read_only_boundary``, which
         `main` added while this branch was open.

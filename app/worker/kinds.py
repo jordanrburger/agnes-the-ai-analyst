@@ -1611,6 +1611,14 @@ def _run_session_facets(payload: dict) -> dict:
     return run_session_facets(payload)
 
 
+def _run_next_action_mining(payload: dict) -> dict:
+    """``next-action-mining`` (spec 2026-09-16 §3) — lazy import, same
+    posture as ``_run_session_facets``."""
+    from app.worker.kinds_next_action_mining import run_next_action_mining
+
+    return run_next_action_mining(payload)
+
+
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
 #: the handler runs — see :func:`_payload_for_handler`. A plain set, not a
 #: per-kind flag on ``JobKind``: ``corpus-extraction`` and
@@ -1998,6 +2006,17 @@ def register_all_kinds() -> None:
             # when the chat corpus is excluded, or on a DuckDB-backed instance.
             name="session-facets",
             handler=_run_session_facets,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            # spec 2026-09-16 §3: deterministic, no LLM; the handler no-ops on
+            # a DuckDB-backed instance, so registering unconditionally is safe.
+            name="next-action-mining",
+            handler=_run_next_action_mining,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

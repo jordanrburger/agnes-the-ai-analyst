@@ -875,7 +875,7 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
-    # Session-facet analysis (design 2026-09-14). All five routes exist to
+    # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
     # else: two aggregate reads whose only consumer is that page's own fetch,
     # a cost estimate that spends nothing and mutates nothing, and the
@@ -904,6 +904,21 @@ _EXEMPT: dict[str, str] = {
         "one-off budgeting click taken while deciding whether to enable the "
         "feature, not a scriptable task, and it exposes no conversation "
         "content for an agent to want"
+    ),
+    "/api/admin/session-analysis/audit": (
+        "admin-console read behind /admin/session-analysis: Stage-1 quality "
+        "checks over the SAME cross-user facet rows as /summary above — how "
+        "many verdicts the model was unsure of, how many contradict "
+        "themselves, how many the vocabulary could not place. Same reasoning "
+        "as the aggregates it sits beside: not a scriptable analyst task, and "
+        "an agent must not hold a lever that reads every user's conversation "
+        "facets, so neither CLI nor MCP"
+    ),
+    "/api/admin/session-analysis/tools": (
+        "admin-console read behind /admin/session-analysis: which tools the "
+        "analysed conversations called, summed across users. `agnes admin "
+        "usage` already covers scriptable tool telemetry; this one exists to "
+        "draw one bar chart beside the facet aggregates"
     ),
     "/api/admin/session-analysis/status": (
         "admin-console read behind /admin/session-analysis: the management "
@@ -1395,6 +1410,11 @@ _EXEMPT: dict[str, str] = {
         "summary` and `/export`: the MCP foundation tools are the ANALYST "
         "surface over their own data, and an agent has no business reading "
         "every user's spend."
+    ),
+    "/api/admin/telemetry/next-actions": (
+        "admin-only telemetry read with a CLI surface (`agnes admin usage "
+        "next-actions`), same reasoning as chat-cost above: no MCP tool, an "
+        "agent has no business reading every user's chips."
     ),
     "/api/admin/telemetry/llm-cost": (
         "admin-only cross-workload cost telemetry read (LLM observability "
@@ -2077,6 +2097,23 @@ _EXEMPT: dict[str, str] = {
         "/api/admin/telemetry/feedback with `agnes admin usage feedback`; no "
         "analyst CLI/MCP analogue — an agent rating its own answers is not a "
         "signal"
+    ),
+    # The accept signal of the next-actions ↔ corporate-memory loop (spec
+    # 2026-09-16 §1.2): a web-chat telemetry ping keyed on the live turn id.
+    "/api/chat/sessions/{chat_id}/next-actions/accept": (
+        "web-chat telemetry keyed on the live turn id the client learns from "
+        "the WS frames; the admin read side is GET /api/admin/telemetry/"
+        "next-actions with `agnes admin usage next-actions`; an agent "
+        "accepting its own suggestions is not a signal"
+    ),
+    # The memory follow-up chip under an answer (spec 2026-09-16 §2.4): a
+    # web-chat UI affordance keyed on the live turn id; the follow-ups it
+    # serves are authored through the memory item PATCH.
+    "/api/chat/sessions/{chat_id}/next-actions/memory": (
+        "web-chat UI affordance keyed on the live turn id: the memory "
+        "follow-up drawn under an answer; the same follow-ups are authored "
+        "through PATCH /api/memory/admin/{item_id} with `agnes admin memory "
+        "edit --follow-up`"
     ),
     # Chats page (/chats) archive lifecycle. Same class as pin/title: these
     # manage how the WEB inventory presents the caller's own conversations.
