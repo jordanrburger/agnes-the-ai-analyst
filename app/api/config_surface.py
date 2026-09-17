@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Optional
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends
@@ -48,6 +48,12 @@ router = APIRouter(tags=["admin"])
 _KNOB_CATALOGUE: list[dict[str, Any]] = [
     # Branding & UI
     {
+        # "AI Harness" is the stock value when NEITHER instance.name nor
+        # instance.brand is customized; when only the latter is, the
+        # resolver's default derives from get_instance_brand() instead
+        # (#2596 — same derived-knob caveat as instance_brand_short below).
+        # `source` can therefore read "yaml" for a row whose actual
+        # instance.yaml has no `name:` line at all.
         "key": "instance_name",
         "resolver": "get_instance_name",
         "env_var": None,
@@ -341,7 +347,7 @@ def _strip_cache_buster(value: Any) -> Any:
 
 
 def _source_for(
-    env_var: Optional[str],
+    env_var: str | None,
     resolver_name: str,
     current_value: Any,
     default: Any,
@@ -437,7 +443,7 @@ def _build_knobs() -> list[dict[str, Any]]:
     return out
 
 
-def _build_initial_workspace() -> Optional[dict[str, Any]]:
+def _build_initial_workspace() -> dict[str, Any] | None:
     """Return the initial_workspace section as a summary dict, or None."""
     try:
         from app.api.initial_workspace import _read_section
@@ -481,8 +487,8 @@ def _build_marketplaces(conn: duckdb.DuckDBPyConnection) -> list[dict[str, Any]]
 class KnobEntry(BaseModel):
     key: str
     resolver: str
-    env_var: Optional[str]
-    yaml_path: Optional[str]
+    env_var: str | None
+    yaml_path: str | None
     default: Any
     current_value: Any
     source: str  # "env" | "yaml" | "default"
@@ -490,8 +496,8 @@ class KnobEntry(BaseModel):
 
 class InitialWorkspaceSummary(BaseModel):
     url: str
-    branch: Optional[str]
-    last_sync_sha: Optional[str]
+    branch: str | None
+    last_sync_sha: str | None
 
 
 class MarketplaceSummary(BaseModel):
@@ -501,7 +507,7 @@ class MarketplaceSummary(BaseModel):
 
 class ConfigSurfaceResponse(BaseModel):
     knobs: list[KnobEntry]
-    initial_workspace: Optional[InitialWorkspaceSummary]
+    initial_workspace: InitialWorkspaceSummary | None
     marketplaces: list[MarketplaceSummary]
     infra_repo_url: str
 
