@@ -52,7 +52,21 @@ class IssueNotExternallyManaged(Exception):
     Not a silent success: a no-op 200 would put an audit row on the record
     describing an unlink that released nothing, and two admins racing on one
     stuck report would both be told they fixed it.
+
+    Carries the report's ``status``, read inside the same locked transaction
+    that decided the refusal — the same reason
+    :class:`IssueExternallyManaged` carries the key rather than letting the
+    caller look it up. The caller's answer depends on the status (a report
+    already resolved must not be pointed at Resolve), and a status the
+    caller reads for itself afterwards can be overtaken by a concurrent
+    ``resolve()`` in EITHER direction, so re-reading narrows that window
+    without closing it. Reading it under the row lock leaves only the
+    irreducible part: the admin reads the message a moment later regardless.
     """
+
+    def __init__(self, issue_id: str, *, status: str):
+        super().__init__(issue_id)
+        self.status = status
 
 
 def _row(mapping: Any) -> dict[str, Any]:
@@ -481,9 +495,13 @@ class IssueReportsPgRepository:
         # Built from a class constant, never from caller input.
         assignments = ", ".join(f"{column} = NULL" for column in self._EXTERNAL_COLUMNS)
         with self._engine.begin() as conn:
+            # `status` rides along on the SAME locked read, so the refusal
+            # below can carry it. A caller that looked it up afterwards
+            # would be racing a concurrent `resolve()` in either direction.
             current = (
                 conn.execute(
-                    sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+                    sa.text("SELECT external_key, status FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    {"id": issue_id},
                 )
                 .mappings()
                 .first()
@@ -501,7 +519,7 @@ class IssueReportsPgRepository:
             # `mark_external_filed` does not, so the state is one unguarded
             # caller away rather than impossible.
             if cleared is None:
-                raise IssueNotExternallyManaged(issue_id)
+                raise IssueNotExternallyManaged(issue_id, status=current["status"])
             conn.execute(
                 sa.text(f"UPDATE issue_reports SET {assignments}, updated_at = current_timestamp WHERE id = :id"),
                 {"id": issue_id},

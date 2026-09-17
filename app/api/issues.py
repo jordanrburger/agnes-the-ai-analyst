@@ -596,13 +596,12 @@ async def unlink_external(
     try:
         done = repo.clear_external_link(row["id"])
     except IssueNotExternallyManaged as exc:
-        # Re-read before formatting, exactly as the `already_resolved` branch
-        # above does and for the same reason: `row` was read before the clear,
-        # and a report with no key is one a concurrent local Resolve can close
-        # in between. The hint is the only thing this response exists to give,
-        # and derived from the stale row it sends the admin to a Resolve that
-        # answers 409 `already_resolved`.
-        current = repo.get(row["id"]) or row
+        # The status comes off the EXCEPTION, read under the row lock that
+        # decided the refusal — never re-read here. `row` was fetched before
+        # the clear and a report with no key is one a concurrent local
+        # Resolve can close; but a re-read is no better, because that Resolve
+        # can just as easily land AFTER it. Only the locked read is not
+        # racing anything (Devin review, round 3).
         raise _err(
             409,
             "not_externally_managed",
@@ -614,7 +613,7 @@ async def unlink_external(
             # understand.
             hint=(
                 "It is already resolved; nothing further is needed."
-                if current["status"] == "resolved"
+                if exc.status == "resolved"
                 else "It already resolves locally: agnes admin issue resolve " + str(row["number"])
             ),
         ) from exc

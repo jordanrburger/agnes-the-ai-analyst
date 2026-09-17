@@ -463,33 +463,52 @@ def test_the_conflict_hint_still_names_resolve_for_an_open_report(state_backend,
     assert "agnes admin issue resolve" in r.json()["detail"]["hint"]
 
 
-def test_the_conflict_hint_is_read_fresh_not_from_the_pre_clear_row(state_backend, seeded_app_both, monkeypatch):
-    """The handler reads the report, then clears. A report with no key is one
-    a concurrent local Resolve can close in that window, and a hint formatted
-    from the pre-clear row then sends the admin to a Resolve that answers
-    `409 already_resolved`.
+def test_the_conflict_hint_comes_from_the_status_read_under_the_lock(state_backend, seeded_app_both, monkeypatch):
+    """The handler must not look the status up for itself.
 
-    The race cannot be staged against a live database, so the interleaving is
-    staged instead: `clear_external_link` resolves the report as a side effect
-    before raising, which is precisely the state the handler would find. This
-    proves the handler re-reads — it is not a claim about database
-    concurrency, and the docstring says so rather than implying otherwise.
+    `row` is read before the clear, so a concurrent local Resolve can close
+    the report in between — but re-reading in the handler is no better, since
+    that Resolve can just as easily land AFTER the re-read. Only the value
+    read under `clear_external_link`'s row lock is not racing anything.
+
+    Staged rather than raced, and this test claims no more than that: the
+    exception carries `status="resolved"` while every row the handler could
+    read for itself still says `open`. A handler that consulted the database
+    would produce the Resolve hint; one that trusts the exception cannot.
     """
     _pg_only(state_backend)
-    from src.repositories import issue_reports_repo
     from src.repositories.issue_reports_pg import IssueNotExternallyManaged, IssueReportsPgRepository
 
     c = seeded_app_both["client"]
     row = _file(c, seeded_app_both["analyst_token"])
 
-    def _resolve_then_refuse(self, issue_id: str):
-        issue_reports_repo().resolve(issue_id, resolved_by="other@example.com", resolution_note="beat you to it")
-        raise IssueNotExternallyManaged(issue_id)
+    def _refuse_with_a_resolved_status(self, issue_id: str):
+        raise IssueNotExternallyManaged(issue_id, status="resolved")
 
-    monkeypatch.setattr(IssueReportsPgRepository, "clear_external_link", _resolve_then_refuse)
+    monkeypatch.setattr(IssueReportsPgRepository, "clear_external_link", _refuse_with_a_resolved_status)
 
     r = _unlink(c, row["id"], seeded_app_both["admin_token"])
 
     assert r.status_code == 409
-    assert r.json()["detail"]["error"] == "not_externally_managed"
+    assert _row(row["id"])["status"] == "open", "the stored row still says open — only the exception says otherwise"
     assert "agnes admin issue resolve" not in (r.json()["detail"].get("hint") or "")
+
+
+def test_the_refusal_carries_the_status_from_inside_the_transaction(state_backend, seeded_app_both):
+    """The repository half of the same contract, driven directly."""
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+    from src.repositories.issue_reports_pg import IssueNotExternallyManaged
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    repo = issue_reports_repo()
+
+    with pytest.raises(IssueNotExternallyManaged) as open_refusal:
+        repo.clear_external_link(row["id"])
+    assert open_refusal.value.status == "open"
+
+    repo.resolve(row["id"], resolved_by="admin@example.com", resolution_note="fixed")
+    with pytest.raises(IssueNotExternallyManaged) as resolved_refusal:
+        repo.clear_external_link(row["id"])
+    assert resolved_refusal.value.status == "resolved"
