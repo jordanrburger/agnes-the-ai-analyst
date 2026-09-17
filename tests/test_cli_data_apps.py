@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
 
 from cli.main import app
@@ -698,6 +699,89 @@ def test_set_description_reports_failure():
     with patch("cli.commands.data_apps.api_patch", return_value=fake):
         result = runner.invoke(app, ["app", "set-description", "hosted-x", "x"])
     assert result.exit_code != 0
+
+
+# ---------------------------------------------------------------------------
+# link (#2345) — catalogue an app that runs outside Agnes
+# ---------------------------------------------------------------------------
+
+
+def test_link_posts_the_linked_shape():
+    fake = _mock_response(201, {"id": "app_1", "slug": "legacy-bi", "kind": "linked", "url": "https://bi.example.com/"})
+    with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:
+        result = runner.invoke(
+            app,
+            ["app", "link", "legacy-bi", "Legacy BI", "--url", "https://bi.example.com/", "--description", "BI"],
+        )
+    assert result.exit_code == 0, result.output
+    assert mock_post.call_args.args[0] == "/api/data-apps"
+    assert mock_post.call_args.kwargs["json"] == {
+        "slug": "legacy-bi",
+        "name": "Legacy BI",
+        "description": "BI",
+        "repo_mode": "linked",
+        "external_url": "https://bi.example.com/",
+    }
+    assert "https://bi.example.com/" in result.stdout
+    # the next step an operator almost always wants
+    assert "agnes app share legacy-bi" in result.stdout
+
+
+def test_link_never_sends_repo_fields():
+    """`create --repo-url` means "clone this and host a copy" — the opposite of
+    a link. The two commands must not bleed into each other's payload."""
+    fake = _mock_response(201, {"id": "app_1", "slug": "l", "kind": "linked", "url": "https://x.example.com/"})
+    with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:
+        result = runner.invoke(app, ["app", "link", "l", "L", "--url", "https://x.example.com/"])
+    assert result.exit_code == 0, result.output
+    payload = mock_post.call_args.kwargs["json"]
+    assert "repo_url" not in payload and "repo_branch" not in payload
+
+
+def test_link_json_output():
+    body = {"id": "app_1", "slug": "legacy-bi", "kind": "linked", "url": "https://bi.example.com/"}
+    with patch("cli.commands.data_apps.api_post", return_value=_mock_response(201, body)):
+        result = runner.invoke(
+            app, ["app", "link", "legacy-bi", "Legacy BI", "--url", "https://bi.example.com/", "--json"]
+        )
+    assert result.exit_code == 0, result.output
+    assert '"kind": "linked"' in result.stdout
+
+
+def test_link_requires_the_url_option():
+    """A link with no URL is not a link — Typer must refuse it before any call."""
+    with patch("cli.commands.data_apps.api_post") as mock_post:
+        result = runner.invoke(app, ["app", "link", "legacy-bi", "Legacy BI"])
+    assert result.exit_code != 0
+    mock_post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "detail,expected",
+    [
+        ("external_url_required", "--url"),
+        ("invalid_external_url", "http"),
+        ("external_url_requires_linked", "agnes app link"),
+    ],
+)
+def test_link_error_codes_get_an_actionable_message(detail, expected):
+    with patch("cli.commands.data_apps.api_post", return_value=_mock_response(400, {"detail": detail})):
+        result = runner.invoke(app, ["app", "link", "l", "L", "--url", "https://x.example.com/"])
+    assert result.exit_code == 1
+    output = result.output + str(result.stderr_bytes or b"")
+    assert expected in output
+    assert detail not in output, "the raw error code must be mapped to a human message"
+
+
+def test_link_hosted_field_refusal_keeps_the_fields_name():
+    """The server names the offending field in the detail; the CLI has no
+    mapping for the compound string and must print it rather than swallow it."""
+    detail = "linked_app_has_no_runtime: 'repo_url' does not apply to a linked app"
+    with patch("cli.commands.data_apps.api_post", return_value=_mock_response(400, {"detail": detail})):
+        result = runner.invoke(app, ["app", "link", "l", "L", "--url", "https://x.example.com/"])
+    assert result.exit_code == 1
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "repo_url" in output
 
 
 # ---------------------------------------------------------------------------

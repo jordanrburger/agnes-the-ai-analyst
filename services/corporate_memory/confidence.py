@@ -11,6 +11,10 @@ _BASE_CONFIDENCE: dict = {
     ("admin_mandate", None): 1.00,
     ("claude_local_md", None): 0.50,
     ("session_transcript", None): 0.50,
+    # Mined from accepted suggestion chips (spec 2026-09-16 §3.3): observed
+    # behaviour, unconfirmed — the session_transcript level. Always queued
+    # for review regardless of approval_mode.
+    ("chat_follow_up", None): 0.50,
 }
 
 _MODIFIER_EFFECTS: dict = {
@@ -42,6 +46,7 @@ def configure(config: dict) -> None:
           admin_mandate: 1.00
           claude_local_md: 0.50
           session_transcript: 0.50
+          chat_follow_up: 0.50
         modifiers:
           user_verification.correction:
             additional_verifiers: 0.05

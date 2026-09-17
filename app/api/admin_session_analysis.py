@@ -47,6 +47,33 @@ _EST_INPUT_TOKENS = 2000
 _EST_OUTPUT_TOKENS = 400
 
 
+def _since(days: int) -> datetime:
+    """The start of a `days`-wide window, aligned to the UTC day boundary.
+
+    Four routes take a `days` parameter and the page draws them together, so
+    they have to agree on the window. Sharing the arithmetic is not enough to
+    get that: each request evaluates `now()` at its own instant, so parallel
+    calls landed microseconds apart and a conversation sitting exactly on the
+    boundary could be inside one response and outside another — the audit
+    quietly disagreeing with the aggregate beside it about a row.
+
+    Truncating to midnight makes every request in the same UTC day compute
+    the SAME instant, so the guarantee is real rather than approximate. It
+    also lines the window up with `daily_trend`'s buckets, which group by
+    day: the earliest bar is now a whole day rather than a partial one that
+    shrinks as the day goes on.
+
+    `days - 1`, because today is one of the days. Aligning to midnight and
+    still subtracting a full `days` spans `days + 1` calendar dates — "last
+    7 days" would reach back over eight of them, and the trend chart would
+    draw eight bars — since the filter is `conversation_start >= since` and
+    the current, partial day counts too. The window is today plus the
+    `days - 1` dates before it.
+    """
+    start_of_today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start_of_today - timedelta(days=days - 1)
+
+
 def _resolved_model(cfg: dict | None) -> str:
     """The model a backfill would ACTUALLY run on.
 
@@ -130,7 +157,7 @@ def summary(
     first as an empty state.
     """
     cfg = get_session_analysis_config()
-    since = datetime.now(UTC) - timedelta(days=days)
+    since = _since(days)
     repo = _repo()
     data = repo.summary(since=since, source=source)
     # The trend rides along with the aggregate rather than living behind its
@@ -146,19 +173,79 @@ def facets(
     source: str | None = Query(default=None),
     category: str | None = Query(default=None),
     succeeded: bool | None = Query(default=None),
+    sentiment: str | None = Query(default=None, description="One of the SENTIMENTS vocabulary."),
+    failure_type: str | None = Query(default=None, description="One of the FAILURE_TYPES vocabulary."),
+    days: int | None = Query(default=None, ge=1, le=365, description="Only conversations started within N days."),
+    flag: str | None = Query(
+        default=None,
+        pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+        description="Only conversations behind one Stage-1 audit check, or `any` for the union.",
+    ),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     _user: dict = Depends(require_admin),
 ) -> dict:
-    """One page of analysed conversations, newest first."""
-    rows = _repo().list_facets(
-        source=source,
-        category=category,
-        succeeded=succeeded,
-        limit=limit,
-        offset=offset,
-    )
-    return {"rows": rows}
+    """One page of analysed conversations, newest first.
+
+    Returns `total` alongside the page so the drill-through can say "showing
+    20 of 137" — without it the page cannot tell a full last page from a
+    truncated one, and cannot page at all.
+    """
+    since = _since(days) if days else None
+    repo = _repo()
+    filters = {
+        "source": source,
+        "category": category,
+        "succeeded": succeeded,
+        "sentiment": sentiment,
+        "failure_type": failure_type,
+        "since": since,
+        "flag": flag,
+    }
+    rows = repo.list_facets(limit=limit, offset=offset, **filters)
+    return {
+        "rows": rows,
+        "total": repo.count_facets(**filters),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.get("/audit")
+def audit(
+    days: int = Query(default=30, ge=1, le=365),
+    source: str | None = Query(default=None),
+    _user: dict = Depends(require_admin),
+) -> dict:
+    """Stage-1 quality checks: can these numbers be trusted?
+
+    Deliberately separate from `/summary`. That one answers "what are the
+    conversations about"; this one answers whether the answer is worth
+    reading — a success rate means something different when most verdicts are
+    the model's unaided opinion, and a taxonomy means something different
+    when a large share of conversations landed in `other`.
+
+    Every check runs over stored columns. Nothing here re-runs the model, and
+    nothing here needs clustering: these are the checks that apply to facet
+    extraction itself, which is the only stage this instance has.
+    """
+    cfg = get_session_analysis_config()
+    repo = _repo()
+    result = repo.audit(since=_since(days), source=source)
+    result["enabled"] = cfg is not None
+    result["days"] = days
+    return result
+
+
+@router.get("/tools")
+def tools(
+    days: int = Query(default=30, ge=1, le=365),
+    source: str | None = Query(default=None),
+    limit: int = Query(default=12, ge=1, le=50),
+    _user: dict = Depends(require_admin),
+) -> dict:
+    """Most-used tools across analysed conversations."""
+    return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
 
 
 @router.get("/status")

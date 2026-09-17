@@ -21,7 +21,55 @@ import logging
 
 import duckdb
 
+from src.sql_ident import quote_ident
+
 logger = logging.getLogger(__name__)
+
+
+def _drop_stale_fts_index(conn: duckdb.DuckDBPyConnection, table: str) -> None:
+    """Drop the previous index's ``fts_main_<table>`` tables explicitly,
+    before ``create_fts_index`` gets to drop them by cascade.
+
+    This is what keeps ``system.duckdb.wal`` replayable (reported while
+    working #2352; ``tests/test_fts_wal_replay.py``). ``create_fts_index(...,
+    overwrite=1)`` disposes of the old index with ``DROP SCHEMA ... CASCADE``,
+    and DuckDB (1.5.5) writes NO WAL drop entry for a cascaded dependent whose
+    catalog entry was ALTERed in this process's lifetime — which the FTS
+    builder does to its own ``docs`` / ``terms`` / ``dict`` tables while
+    constructing the index. Replay does not cascade, so it reaches the schema
+    drop with those tables still present and raises ``Cannot drop entry
+    "fts_main_<table>" because there are entries that depend on it``. The WAL
+    is then unreplayable, and ``src/db.py``'s salvage has no option but to
+    discard it and reopen at the last checkpoint — silently rolling back every
+    system-state write since (registered tables, users, PATs, grants).
+
+    The arming sequence needs a CHECKPOINT between two ``create_fts_index``
+    calls on one database instance, which production always has: both indexes
+    are rebuilt at boot, ``checkpoint_system_db()`` runs every few minutes
+    (#710), and DuckDB auto-checkpoints at 16 MB. An explicit ``DROP TABLE``
+    *is* logged to the WAL, so dropping the tables ourselves leaves the
+    subsequent cascade nothing ALTERed to trip over.
+
+    Best-effort by design: on any DuckDB error we log and fall through to
+    ``overwrite=1``, which is exactly the previous behaviour — never worse.
+    """
+    schema = f"fts_main_{table}"
+    try:
+        objects = conn.execute(
+            "SELECT 'TABLE' AS kind, table_name AS name FROM duckdb_tables() WHERE schema_name = ? "
+            "UNION ALL "
+            "SELECT 'VIEW' AS kind, view_name AS name FROM duckdb_views() WHERE schema_name = ?",
+            [schema, schema],
+        ).fetchall()
+        for kind, name in objects:
+            # kind is our own literal; name comes from DuckDB's catalog.
+            conn.execute(f"DROP {kind} IF EXISTS {quote_ident(schema)}.{quote_ident(name)}")
+    except duckdb.Error as e:
+        logger.debug(
+            "Could not pre-drop the stale FTS index tables for %s (%s); falling back to create_fts_index(overwrite=1)",
+            table,
+            e,
+        )
 
 
 def ensure_fts_loaded(conn: duckdb.DuckDBPyConnection) -> bool:
@@ -64,21 +112,20 @@ def ensure_knowledge_fts_index(conn: duckdb.DuckDBPyConnection) -> bool:
     if not ensure_fts_loaded(conn):
         return False
     try:
+        # Retire the previous index's tables with explicit DROPs first — what
+        # makes the resulting WAL replayable. See _drop_stale_fts_index.
+        _drop_stale_fts_index(conn, "knowledge_items")
         conn.execute(
             "PRAGMA create_fts_index("
             "'main.knowledge_items', 'id', 'title', 'content', "
             "strip_accents=1, lower=1, overwrite=1)"
         )
-        # Flush the FTS DDL into the main DB file immediately. create_fts_index
-        # DROPs + CREATEs the multi-table ``fts_main_knowledge_items`` schema,
-        # and those ops sit in ``system.duckdb.wal`` until the next checkpoint.
-        # If the process is killed (OOM, short deploy grace) before then, the
-        # WAL persists and DuckDB's replay fails on the FTS-schema drop
-        # ordering ("Cannot drop entry fts_main_knowledge_items ... depends on
-        # it"), forcing a destructive recovery. Checkpointing here keeps that
-        # DDL out of the WAL. Best-effort: a concurrent write txn or read-only
-        # handle can make CHECKPOINT raise — that must not break search (the
-        # WAL-discard recovery in src/db.py is the safety net).
+        # Shorten the window in which the fresh FTS DDL lives only in
+        # ``system.duckdb.wal``: a kill before the next checkpoint means the
+        # next process has to replay ~11 kB of index DDL it does not need.
+        # This is no longer what protects replayability (_drop_stale_fts_index
+        # is) — it stays best-effort: a read-only handle or a refusing DuckDB
+        # can make CHECKPOINT raise and that must not break search.
         try:
             conn.execute("CHECKPOINT")
         except duckdb.Error as ckpt_err:
@@ -100,13 +147,15 @@ def ensure_glossary_fts_index(conn: duckdb.DuckDBPyConnection) -> bool:
 
     Mirrors ``ensure_knowledge_fts_index`` exactly — same idempotent
     ``overwrite=1`` rebuild-on-mutation strategy, same
-    ``strip_accents=1, lower=1`` matching, same CHECKPOINT-after-DDL WAL
-    safety, same ``False``-return-means-ILIKE-fallback contract. The index
+    ``strip_accents=1, lower=1`` matching, same explicit pre-drop of the
+    previous index (the WAL-replayability fix) plus trailing best-effort
+    CHECKPOINT, same ``False``-return-means-ILIKE-fallback contract. The index
     covers ``term`` and ``definition``, keyed by ``id``.
     """
     if not ensure_fts_loaded(conn):
         return False
     try:
+        _drop_stale_fts_index(conn, "glossary_terms")
         conn.execute(
             "PRAGMA create_fts_index("
             "'main.glossary_terms', 'id', 'term', 'definition', "

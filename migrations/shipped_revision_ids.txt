@@ -169,3 +169,5 @@
 0121_agent_runs
 0122_session_facets
 0123_data_apps_data_package_ids
+0123_knowledge_item_follow_ups
+0124_merge_data_package_ids_and_knowledge_follow_ups

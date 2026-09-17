@@ -90,6 +90,8 @@ def _seed_summary(
     mcp_calls=0,
     subagent_dispatches=0,
     user_messages=0,
+    active_seconds=10,
+    wall_seconds=20,
 ):
     repo.upsert_summary(
         {
@@ -99,8 +101,8 @@ def _seed_summary(
             "user_id": user_id,
             "started_at": started_at,
             "ended_at": started_at,
-            "active_seconds": 10,
-            "wall_seconds": 20,
+            "active_seconds": active_seconds,
+            "wall_seconds": wall_seconds,
             "user_messages": user_messages,
             "tool_calls": tool_calls,
             "tool_errors": tool_errors,
@@ -1799,3 +1801,139 @@ def test_query_telemetry_still_flags_a_genuinely_unregistered_qualified_path(usa
     assert by_id["ledger"]["registered"] is True
     assert by_id["other-project.finance.gl_entries"]["registered"] is False
     assert by_id["not_a_table"]["registered"] is False
+
+
+def test_tokens_by_model_for_users_groups_both_backends_the_same(usage_repo):
+    """The windowed by-model read added for the leaderboard's bulk pricing.
+
+    Both engines spell this query themselves, and the numbers it returns are
+    priced into a dollar figure an admin reads — so a split that groups
+    differently on one backend shows a different bill on that instance. Drives
+    both through one assertion: grouping, the user filter, the window, and the
+    POPULATION — which for a pricing read includes `<synthetic>` rows, empty
+    placeholders among them. `REAL_SESSION_PREDICATE` is the adoption reads'
+    convention, not this one; see the comments on the seeded rows below.
+    """
+    repo, _, _ = usage_repo
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=90)
+
+    # Two models for one user, one for another, one out of window, one for a
+    # user we do not ask about, and one synthetic row that must never price.
+    _seed_summary(repo, session_file="bm/a1.jsonl", username="a", user_id="u-a",
+                  started_at=now, primary_model="m1", input_tokens=10, output_tokens=1)
+    _seed_summary(repo, session_file="bm/a2.jsonl", username="a", user_id="u-a",
+                  started_at=now, primary_model="m1", input_tokens=5, output_tokens=0)
+    _seed_summary(repo, session_file="bm/a3.jsonl", username="a", user_id="u-a",
+                  started_at=now, primary_model="m2", input_tokens=7, output_tokens=2)
+    _seed_summary(repo, session_file="bm/b1.jsonl", username="b", user_id="u-b",
+                  started_at=now, primary_model="m1", input_tokens=100, output_tokens=0)
+    _seed_summary(repo, session_file="bm/a-old.jsonl", username="a", user_id="u-a",
+                  started_at=old, primary_model="m1", input_tokens=999, output_tokens=0)
+    _seed_summary(repo, session_file="bm/c1.jsonl", username="c", user_id="u-c",
+                  started_at=now, primary_model="m1", input_tokens=555, output_tokens=0)
+    # Two `<synthetic>` rows, and this read counts BOTH — which is the
+    # population contract, not an oversight. It is a PRICING read, and none
+    # of the four summary reads the per-user pricing path uses
+    # (`tokens_totals`, `tokens_by_model`, `tokens_daily_series`,
+    # `list_sessions_for_user_self`) applies `REAL_SESSION_PREDICATE`; the
+    # predicate belongs to the ADOPTION reads, which count activity. An
+    # earlier revision applied it here, and the leaderboard's cost column
+    # then dropped a token-bearing placeholder that the drill-down's cost
+    # still priced — the two surfaces disagreeing about one user's spend
+    # (Devin Review on #2520). The cross-surface guard is
+    # `tests/test_usage_surfaces_agree.py`.
+    _seed_summary(repo, session_file="bm/syn.jsonl", username="a", user_id="u-a",
+                  started_at=now, primary_model="<synthetic>", input_tokens=777, output_tokens=0)
+
+    # The EMPTY placeholder specifically — synthetic AND no tool calls AND no
+    # active time — the one shape `REAL_SESSION_PREDICATE` would have
+    # dropped. Seeded with a distinctive count so the assertion below proves
+    # which way this read goes on both backends rather than leaving it
+    # untested.
+    _seed_summary(repo, session_file="bm/syn-empty.jsonl", username="a", user_id="u-a",
+                  started_at=now, primary_model="<synthetic>", input_tokens=424242,
+                  output_tokens=0, active_seconds=0, wall_seconds=0)
+
+    rows = repo.tokens_by_model_for_users(now - timedelta(days=30), ["u-a", "u-b"])
+    got = {(r["user_id"], r["model"]): (r["input"], r["output"]) for r in rows}
+
+    assert got.get(("u-a", "m1")) == (15, 1), "two sessions on one model must fold into one row"
+    assert got.get(("u-a", "m2")) == (7, 2), "a second model is its own row — prices differ per model"
+    assert got.get(("u-b", "m1")) == (100, 0)
+    assert ("u-c", "m1") not in got, "a user outside the requested ids must not appear"
+    # Both synthetic rows, folded into the one `<synthetic>` group: the
+    # working one (777) and the empty placeholder (424242). A pricing read
+    # must see the same rows the per-user pricing path sees, or the
+    # leaderboard and the drill-down report different money for this user.
+    assert got.get(("u-a", "<synthetic>")) == (777 + 424242, 0), (
+        "this is a PRICING read, so its population must match the per-user "
+        "pricing path's — which applies no REAL_SESSION_PREDICATE. Dropping "
+        "the empty placeholder here is what made the two surfaces disagree "
+        "(Devin Review on #2520)."
+    )
+    assert 999 not in [i for i, _o in got.values()], "a session outside the window must not be counted"
+
+
+def test_tokens_by_model_for_users_is_empty_for_no_ids(usage_repo):
+    """An empty page must not turn into an unfiltered scan of the table."""
+    repo, _, _ = usage_repo
+    assert repo.tokens_by_model_for_users(datetime.now(timezone.utc) - timedelta(days=30), []) == []
+
+
+def test_list_server_events_reads_back_what_emit_wrote(usage_repo):
+    repo, _raw, _backend = usage_repo
+    since = datetime.now(timezone.utc) - timedelta(minutes=1)
+    repo.emit_server_event(
+        event_type="chat.next_action.accept", user_id="u1", username="a@x", props={"turn_id": "t1", "edited": False}
+    )
+    repo.emit_server_event(
+        event_type="chat.next_action.accept", user_id="u2", username="b@x", props={"turn_id": "t2", "edited": True}
+    )
+    repo.emit_server_event(event_type="chat.message", user_id="u1", username="a@x", props={"surface": "web"})
+    rows = repo.list_server_events("chat.next_action.accept", since)
+    assert [r["user_id"] for r in rows] == ["u1", "u2"]
+    assert rows[0]["props"] == {"turn_id": "t1", "edited": False}
+    assert rows[1]["props"]["edited"] is True
+    assert rows[0]["username"] == "a@x"
+    assert repo.list_server_events("chat.next_action.accept", datetime.now(timezone.utc) + timedelta(days=1)) == []
+    assert len(repo.list_server_events("chat.next_action.accept", since, limit=1)) == 1
+
+
+def test_list_server_events_pages_with_a_keyset_cursor_and_emit_is_idempotent_by_id(usage_repo):
+    repo, _raw, _backend = usage_repo
+    since = datetime.now(timezone.utc) - timedelta(minutes=1)
+    ids = [
+        repo.emit_server_event(event_type="chat.next_action.offer", user_id=f"u{i}", username="x", props={"n": i})
+        for i in range(5)
+    ]
+    assert len(set(ids)) == 5
+    page1 = repo.list_server_events("chat.next_action.offer", since, limit=2)
+    assert [r["props"]["n"] for r in page1] == [0, 1]
+    cursor = (page1[-1]["occurred_at"], page1[-1]["id"])
+    page2 = repo.list_server_events("chat.next_action.offer", since, limit=2, after=cursor)
+    assert [r["props"]["n"] for r in page2] == [2, 3]
+    cursor = (page2[-1]["occurred_at"], page2[-1]["id"])
+    page3 = repo.list_server_events("chat.next_action.offer", since, limit=2, after=cursor)
+    assert [r["props"]["n"] for r in page3] == [4]
+    # The same event identity emitted twice is ONE row.
+    first = repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u9", username="x", props={"n": 9}, event_id="nao_fixed"
+    )
+    second = repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u9", username="x", props={"n": 9}, event_id="nao_fixed"
+    )
+    assert first == second == "nao_fixed"
+    rows = repo.list_server_events("chat.next_action.offer", since, limit=100)
+    assert [r["id"] for r in rows].count("nao_fixed") == 1
+
+
+def test_get_server_event_reads_one_row_by_its_idempotent_id(usage_repo):
+    repo, _raw, _backend = usage_repo
+    repo.emit_server_event(
+        event_type="chat.next_action.offer", user_id="u1", username="x", props={"item_id": "km_1"}, event_id="nao_one"
+    )
+    got = repo.get_server_event("nao_one")
+    assert got is not None and got["id"] == "nao_one" and got["props"] == {"item_id": "km_1"} and got["user_id"] == "u1"
+    assert repo.get_server_event("nao_missing") is None
+    assert repo.get_server_event("") is None

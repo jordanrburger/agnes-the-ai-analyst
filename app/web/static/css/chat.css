@@ -2536,6 +2536,20 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
    its own colour and would otherwise stay full-strength inside a greyed
    button. */
 .cloud-chat-next-action[disabled] .rdb-action-title { color: inherit; }
+/* Provenance badge on a follow-up served from corporate memory (spec
+   2026-09-16 §2.5) — "Finance memory" or plain "memory" — the only visible
+   difference from a model chip. Sits UNDER the title: `.rdb-action-txt` is a
+   column, the same two-line shape the landing card's relevance line takes. */
+.rdb-action-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
 
 .cloud-chat-capabilities-footer {
   margin-top: var(--space-1);

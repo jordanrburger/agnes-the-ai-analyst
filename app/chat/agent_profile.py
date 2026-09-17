@@ -150,6 +150,30 @@ agnes query "SELECT ..."      # run the query
   `agnes skills show agnes-data-querying`.
 """
 
+#: Spelling-locale rail appended right after :data:`DATA_ACCESS_RAILS`,
+#: ungated.
+#:
+#: Nothing else a persona carries pins a spelling convention, so nothing
+#: stops the model reaching for its own default — sometimes British
+#: ("artefact", "organise", "colour") — in a reply or, worse, in a generated
+#: document that leaves the building in the reader's own client's hands
+#: (#2499): the product's own copy is American, and the mismatch reads as a
+#: lack of polish in the one artifact that does leave. Ungated for the same
+#: reason :data:`DATA_ACCESS_RAILS` is: a writing convention is a platform
+#: floor, not a feature — see `config/claude_md_template.txt`'s own "Write
+#: American English" bullet in its "## Rules" section for the default-agent
+#: carrier of the same instruction.
+WRITING_LOCALE_RAILS = """
+
+---
+
+## Spelling convention
+
+Write American English in every reply and every document you produce —
+"organize", "color", "behavior", "artifact" — regardless of your own
+default. This is a platform convention, not a per-persona choice.
+"""
+
 #: Fact-graph rails appended after :data:`DATA_ACCESS_RAILS` — ONLY when the
 #: `facts` feature switch is on for this instance.
 #:
@@ -237,6 +261,18 @@ DOCUMENT_SEARCH_RAILS = """
 
 Agnes adds this section to every agent; it holds regardless of the persona
 above.
+
+**Connected file sources ARE collections.** SharePoint, OneDrive, a shared
+drive: when a connector mirrors one of these, its files arrive as a
+collection, and that collection's `source` — on every `collections_list` /
+`collection_get` result — names the system and folder it mirrors. When
+someone says "it's in SharePoint", "the customer folder" or "the shared
+drive", that content is reachable ONLY through the collection tools:
+`collections_list` → `collection_get` → `collections_search` /
+`collection_file_read`. There is no mount, no connector CLI, no Microsoft
+365 MCP server to look for, and finding none of those says nothing about
+your access. Never tell a user you have no access to a named system until
+`collections_list` has come back with no collection sourced from it.
 
 A collection here is often a whole crawled bucket: one collection holding
 every client's contracts, invoices and deal files side by side. So for work
@@ -652,10 +688,12 @@ def build_profile(
 
     The returned ``claude_md`` is the authored persona followed by
     :data:`DATA_ACCESS_RAILS` — see that constant for why a persona must
-    never be able to silently drop the platform's data-access floor — then,
-    when the `facts` feature switch is on, :data:`FACTS_ACCESS_RAILS` after
-    it (see that constant for why a persona needs its own copy of the
-    fact-tool guidance too), then :data:`FILE_DELIVERY_RAILS` (the
+    never be able to silently drop the platform's data-access floor — then
+    :data:`WRITING_LOCALE_RAILS` (the spelling convention, ungated — see
+    that constant), then, when the `facts` feature switch is on,
+    :data:`FACTS_ACCESS_RAILS` after it (see that constant for why a
+    persona needs its own copy of the fact-tool guidance too), then
+    :data:`DOCUMENT_SEARCH_RAILS`, then :data:`FILE_DELIVERY_RAILS` (the
     ``outputs/`` handover convention, ungated — see that constant), then
     :data:`PROVENANCE_RAILS` (the ```sources trailer with the assumption
     origin/why contract, ungated — see that constant), and finally
@@ -680,6 +718,7 @@ def build_profile(
         return None
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
     claude_md = system_prompt + DATA_ACCESS_RAILS
+    claude_md += WRITING_LOCALE_RAILS
     if _facts_rails_enabled():
         claude_md += FACTS_ACCESS_RAILS
     claude_md += DOCUMENT_SEARCH_RAILS

@@ -318,7 +318,7 @@ class TestAStructuredErrorDetail:
 
     DETAIL = {
         "error": "storage_api_error",
-        "message": "Keboola connection.example.com does not recognise this master token.",
+        "message": "Keboola connection.example.com does not recognize this master token.",
         "upstream": 'GET https://connection.example.com/v2/storage/tokens/verify -> HTTP 401: {"code": "x"}',
     }
 
@@ -333,7 +333,7 @@ class TestAStructuredErrorDetail:
                 input="tok\n",
             )
         assert result.exit_code != 0
-        assert "does not recognise this master token" in result.output
+        assert "does not recognize this master token" in result.output
         assert "upstream" not in result.output
         assert "tokens/verify" not in result.output
         # Not a JSON blob: no quoted keys, no escaped punctuation.

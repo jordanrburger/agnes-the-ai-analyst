@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any
 
 # The table the Universal-MCP materialize path writes for the data-app lister
 # tool (one row per Keboola data-app config). Kept as a constant so the sync
@@ -69,19 +69,20 @@ def _safe_url(value: str) -> str:
     connector output), and the stored ``external_url`` is rendered as a raw
     ``href`` on the web pages and returned verbatim by the API/MCP/CLI
     surfaces — Jinja2 autoescaping does not neutralize a ``javascript:``
-    scheme inside an href. This ingest point is the ONLY writer of
-    ``external_url``, so scheme-gating here covers every render path
-    (review team on #1116; security playbook: validate untrusted input).
+    scheme inside an href (review team on #1116; security playbook: validate
+    untrusted input).
+
+    This ingest point used to be the only writer of ``external_url`` and the
+    check lived here; the operator-facing create path (``POST
+    /api/data-apps`` with ``repo_mode='linked'``, #2345) is a second writer,
+    so the gate moved to ``src/data_apps/external_url.py`` and both call it.
     """
-    from urllib.parse import urlparse
+    from src.data_apps.external_url import safe_external_url
 
-    v = value.strip()
-    if not v:
-        return ""
-    return v if urlparse(v).scheme.lower() in ("http", "https") else ""
+    return safe_external_url(value)
 
 
-def map_row(raw: Dict[str, Any], mapping: Optional[Dict[str, str]] = None) -> LinkedAppRecord:
+def map_row(raw: dict[str, Any], mapping: dict[str, str] | None = None) -> LinkedAppRecord:
     """Map one materialized lister row to a ``LinkedAppRecord``.
 
     ``mapping`` — ``{"id": col, "url": col, "name": col, "description": col}``,

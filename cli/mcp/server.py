@@ -80,9 +80,18 @@ def _mcp_error(context: str, exc: V2ClientError) -> str:
 
 @tool(read_only=True)
 def server_info() -> dict:
-    """Return the configured Agnes server URL and your account email.
+    """Return the configured Agnes server URL and whether you are an admin.
 
     Useful as a quick connectivity check at the start of a session.
+
+    ``is_admin`` comes from ``GET /api/me/effective-access`` and is absent
+    (not ``False``) when that read did not succeed — "we could not tell" and
+    "you are not an admin" are different answers.
+
+    No ``user_email``: this read ``/api/me``, a path the server does not
+    serve, so the field was never populated in practice. The streamable twin
+    in ``app/api/mcp/foundation_tools.py`` carried the same dead read and is
+    fixed the same way.
     """
     server_url = get_server_url()
     token = get_token()
@@ -93,10 +102,9 @@ def server_info() -> dict:
             info["health"] = resp.json()
     except Exception:
         info["health"] = "unreachable"
-    # Resolve email from /api/me if available
     try:
-        me = api_get_json("/api/me")
-        info["user_email"] = me.get("email", "")
+        me = api_get_json("/api/me/effective-access")
+        info["is_admin"] = bool(me.get("is_admin"))
     except Exception:
         pass
     return info
@@ -206,7 +214,7 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
     ``hybrid`` (lexical + semantic) or ``lexical_only`` — the degraded mode
     when the server has no embedding model installed.
 
-    Behaviours that make a reasonable query miss — search the
+    Behaviors that make a reasonable query miss — search the
     document's TEXT first:
 
     * **file names are a fallback, not an index.** The words inside a
@@ -227,7 +235,7 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
     Long passages are shortened to fit the tool output budget rather than
     failing the call. When the response carries ``truncated: true``, each hit
     whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-    ``…``) — never summarise a prefix as the whole passage. Read the document
+    ``…``) — never summarize a prefix as the whole passage. Read the document
     with ``collection_file_read(collection_id=<corpus_id>,
     file_id=<file_id>)`` (a chunk hit carries both) — that returns the
     document's FIRST page; follow its ``next_offset`` with ``offset=``
@@ -316,7 +324,7 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     Long passages are shortened to fit the tool output budget rather than
     failing the call. When the response carries ``truncated: true``, each hit
     whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-    ``…``) — never summarise a prefix as the whole passage. Read the document
+    ``…``) — never summarize a prefix as the whole passage. Read the document
     with ``collection_file_read(collection_id=<corpus_id>,
     file_id=<file_id>)`` (a chunk hit carries both) — that returns the
     document's FIRST page; follow its ``next_offset`` with ``offset=``
@@ -364,7 +372,7 @@ def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> d
     """Read one file's text straight, without guessing search terms.
 
     Use this when you know WHICH file you want — "what is in this
-    document?", "summarise this upload". `collections_search` is for
+    document?", "summarize this upload". `collections_search` is for
     when you do not: it needs words that appear in the body, and it
     cannot enumerate a collection (see its own note).
 
@@ -372,7 +380,7 @@ def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> d
     ``offset``, ``next_offset`` and ``total_chars``. One call returns
     at most ~20k characters — a page, so a single read can never flood
     the context window. ``truncated: true`` means you are holding a
-    PREFIX: do not summarise it as the whole document. To continue,
+    PREFIX: do not summarize it as the whole document. To continue,
     call again with ``offset=next_offset`` and keep going until
     ``next_offset`` is null; ``total_chars`` says up front how many
     pages that is, so decide whether the whole file is worth reading
@@ -457,7 +465,7 @@ def describe(table_id: str, rows: int = 5) -> dict:
     writing a query. ``sample.row_scope`` is present when this table has an
     access policy applied — the rows are YOUR scoped slice, not the whole
     table. When present, state that qualification in your answer; never
-    present a count or aggregate over the sample as an organisation-wide
+    present a count or aggregate over the sample as an organization-wide
     figure.
     """
     rows = min(max(1, rows), 50)
@@ -496,7 +504,7 @@ def query(sql: str, limit: int = 1000) -> dict:
     ``row_scope`` is present when a table this query touched has an access
     policy applied — the result is YOUR scoped slice, not the whole table.
     When present, state that qualification in your answer; never present an
-    aggregate over the result as an organisation-wide figure.
+    aggregate over the result as an organization-wide figure.
 
     ``semantic_validation`` is present only when the server's semantic layer
     has something to say about the statement — an error-severity constraint

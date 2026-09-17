@@ -359,6 +359,31 @@ PAT-gated, the sandbox deliberately holds no PAT, and the in-sandbox relay
 routes no marketplace path. Shipping the marketplace as files is what makes the
 install offline, and therefore possible.
 
+### Corporate memory in a chat session
+
+A knowledge item that is approved, marked **required** and whose domain is
+granted to one of the caller's groups reaches their session as
+`.claude/rules/km_<id>.md`, with the optional (approved) tier rolled up into
+`km_approved.md` — the directory Claude Code loads at session start. The
+selection is the body of `GET /api/memory/bundle`
+(`app.api.memory.build_agent_bundle`), so a sandbox never receives an item the
+caller's own `agnes pull` would not, and the rendering is the module
+`agnes pull` renders through (`src/memory_rules.py`), so a note reads
+identically on both surfaces.
+
+| Provider | How |
+|---|---|
+| `docker` | written into the user's workspace at every convergence (`app/chat/workdir.py` → `app/chat/memory_rules.py`), so the session's `.claude` link/copy carries it |
+| `kai-agent` | packed into the workspace tarball as `.claude/rules/km_*.md` (`app/api/kai.py`) — this provider mounts no workspace |
+
+The namespace is server-managed on both: each run prunes the `km_*.md` it did
+not write, so a revoked item leaves the sandbox. Co-drive sessions get none
+(they link no personal workspace, and the caller's granted memory has no single
+answer for a session several people drive) and reach the library through the
+intersection-gated `knowledge_search`. Before #2293 neither provider delivered
+these files at all — `agnes pull` was the only writer, and the sandbox is told
+never to run it, so "required" was inert on the surface most users are on.
+
 ## Security model
 
 Single-tenant: all users in one Agnes instance trust each other. FS /
@@ -1325,7 +1350,7 @@ user's on-host workspace tree.
 - **Slash-command sessions get no approval nudge of their own.** `EphemeralCommandSink` posts to a `response_url` and carries no `chat_id`/`web_base` to build a deep link from, so it stays silent on `approval_request`. In practice those sessions also carry a `SlackSinkBridge`, which does post the nudge.
 - **The approval gate matches `Bash` tool calls and MCP tool calls, under the `docker` provider only.** MCP tools follow the `readOnlyHint` annotation each tool declares, but the rule the runner evaluates at tool time is a name allowlist copied from those annotations and pinned to them by a test (`app/chat/runner.py::_READ_ONLY_AGNES_MCP_TOOLS`) — the runner cannot read annotations from a server it does not import. A listed tool runs unasked; anything else — including a tool the allowlist does not know (a per-caller passthrough tool, or one from a workspace-configured MCP server) — takes the same approve/deny round-trip. The workspace file hook runs first for MCP calls too, so an operator `deny` is enforced rather than downgraded to a card; its `allow` is not a decision (the bundled hook allows every non-Bash tool by default). The `kai-agent` provider does not use this gate at all — the engine raises its own `tool-approval-request` events, which land on the same web card. Built-in non-Bash tools (`Read`/`Write`/`Edit`/`WebFetch`) are still not gated: the bundled workspace hook returns `allow` for every non-Bash tool, so no policy is lost as shipped, and an operator override that adds `ask` rules for them would find them inert in cloud chat until the SDK hook matchers (`app/chat/runner.py::_build_pretool_matchers`) are widened — a deliberate scope choice (gating every `Read`/`Write` through a per-call file-hook subprocess adds real latency).
 - **The gate is fail-closed only where it is armed.** On the no-timeout SDK path (a `HookMatcher` that takes no `timeout`) both matchers stay registered with the gate disabled, so ask-flagged commands and mutating MCP tools are DENIED rather than run unasked, and an internal error inside the gate denies too. But on an SDK with no PreToolUse hook support at all (`ClaudeAgentOptions` without `hooks`, or no `HookMatcher`) there is nothing to register: the gate logs loudly and **everything runs unasked**, Bash and MCP alike. The sandbox image's SDK is outside the wheel's pin, so treat that log line as an operational alarm.
-- **The gate covers tool calls, not every route to the same mutation.** The CLI mutations that mirror gated MCP tools are `ask`-flagged in the bundled workspace hook (`agnes admin grant|group|user`, `agnes app create|deploy|stop|delete|draft …|git-credential|set-description`), so they raise the same card through Bash. Two gaps remain by construction: the agent can reach the in-sandbox relay directly with `curl` and its scoped ticket, bypassing the CLI and its hook entirely; and the hook is a file inside the workspace the agent can rewrite. Both are the same defense-in-depth caveat `SECURITY.md` already states — the enforcing boundary is the sandbox and the server's own RBAC, never the hook.
+- **The gate covers tool calls, not every route to the same mutation.** The CLI mutations that mirror gated MCP tools are `ask`-flagged in the bundled workspace hook (`agnes admin grant|group|user`, `agnes app create|link|deploy|stop|delete|draft …|git-credential|set-description`), so they raise the same card through Bash. Two gaps remain by construction: the agent can reach the in-sandbox relay directly with `curl` and its scoped ticket, bypassing the CLI and its hook entirely; and the hook is a file inside the workspace the agent can rewrite. Both are the same defense-in-depth caveat `SECURITY.md` already states — the enforcing boundary is the sandbox and the server's own RBAC, never the hook.
 - **`audit_log.user_id` for chat rows holds the user email, not the user UUID.** Joining `audit_log` to `users` for chat events requires `audit_log.user_id = users.email` for `action LIKE 'chat.%'` and the usual `audit_log.user_id = users.id` for everything else. Documented in `app/chat/audit.py::write_audit`.
 - **`_real_agent_loop` enforces a turn-level wall-clock cap, not per-tool.** `claude-agent-sdk` 0.2.x doesn't expose per-tool dispatch hooks; the runner enforces `tool_calls_per_turn_budget` and a turn-level timeout instead of per-tool granularity. Revisit when the SDK ships per-tool hooks.
 - **No runtime failover between providers.** The provider is a restart-scoped
