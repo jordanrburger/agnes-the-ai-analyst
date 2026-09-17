@@ -143,3 +143,23 @@ class TestTheButtonIsWired:
         Continue there starts a second turn on top of a live one."""
         js = (CHAT_ERRORS_JS.parent / "chat.js").read_text()
         assert "frame.resumable === true" in js
+
+    def test_the_offer_is_withdrawn_once_anyone_says_anything(self):
+        """Pick up from this point is an offer about the conversation's TAIL,
+        and a
+        user message moves it. Disabling the button in its own click handler
+        covers a double-click and nothing else: an offer nobody clicked used to
+        stay live in scrollback, so replying by hand and scrolling back later
+        fired `continue` into a conversation that had moved on (Devin Review on
+        #2605).
+
+        Pinned on the seam rather than on the call site: `renderMessage` is the
+        one funnel every user bubble passes through — this client's echo, a
+        co-drive peer's message, a history replay — so retiring there is what
+        makes "whoever sent it" true."""
+        js = (CHAT_ERRORS_JS.parent / "chat.js").read_text()
+        assert "function _retireNoteAction()" in js
+        body = js[js.index("function renderMessage(m) {") :][:2000]
+        assert 'if (m.role === "user") _retireNoteAction();' in body, (
+            "a user bubble no longer withdraws the resume offer"
+        )

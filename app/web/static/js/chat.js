@@ -508,6 +508,25 @@ function setStatus(text, kind = "info") {
   if (text) el.classList.add(`is-${kind}`);
 }
 
+/** The one live note action on screen, if any — see `renderSystemNote`.
+ *
+ *  A note's action is an OFFER about the conversation's current tail ("pick up
+ *  from this point"), and the moment a user message lands that tail has moved.
+ *  Disabling it in its own click handler is not enough: an offer nobody
+ *  clicked stays live in scrollback forever, so replying by hand and then
+ *  scrolling back an hour later would fire `continue` into a conversation
+ *  that has long since moved on (Devin Review on #2605). */
+let _liveNoteAction = null;
+
+/** Withdraw the offer. Called wherever a user message is drawn — whoever sent
+ *  it, this client or a co-drive peer — which is the one seam every path to a
+ *  new turn passes through. */
+function _retireNoteAction() {
+  if (!_liveNoteAction) return;
+  _liveNoteAction.remove();
+  _liveNoteAction = null;
+}
+
 /** A short, tinted line IN the transcript for events that end or interrupt a
  *  turn. The status bar clears on the next event; the transcript is what the
  *  reader scrolls back through — a turn that stopped early must say so where
@@ -515,9 +534,10 @@ function setStatus(text, kind = "info") {
  *
  *  `action` (optional) is `{ label, onClick }` — the one control that resolves
  *  what the note says, for a note whose sentence would otherwise ask the
- *  reader to type something. It fires once: the click disables it, so a slow
- *  send cannot be double-submitted and a note left in scrollback cannot
- *  re-fire an hour later. */
+ *  reader to type something. At most one is ever live: a newer one withdraws
+ *  the one before it, and `_retireNoteAction` withdraws it as soon as any user
+ *  message is drawn. The sentence stays — it is the record of what happened —
+ *  and only the control goes. */
 function renderSystemNote(text, tone, { action } = {}) {
   const kind = tone === "error" ? "error" : "warn";
   // window.agnesNotice (app.js) builds the shared .notice — one icon+message
@@ -536,15 +556,20 @@ function renderSystemNote(text, tone, { action } = {}) {
       })();
   note.setAttribute("role", "status");
   if (action) {
+    _retireNoteAction();
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn btn-primary btn-sm notice__action";
     btn.textContent = action.label;
     btn.addEventListener("click", () => {
+      // Disabled as well as retired: `onClick` sends, and the send is what
+      // draws the user bubble that calls `_retireNoteAction` — but only
+      // after an await or two, and a double-click is faster than that.
       btn.disabled = true;
       action.onClick();
     });
     note.appendChild(btn);
+    _liveNoteAction = btn;
   }
   _endToolGroup();
   $("chat-messages").appendChild(note);
@@ -3873,6 +3898,9 @@ async function loadAndRenderHistory(chatId) {
   // indicator for the rest of that turn.
   inFlightToolCalls.clear();
   _currentTurnToolCards = [];
+  // The wipe detached it; holding the reference would leave `_retireNoteAction`
+  // operating on a node nobody can see.
+  _liveNoteAction = null;
   // Reset recall state for the chat being loaded up front, not after a
   // successful fetch — a failed fetch must not leave ArrowUp/ArrowDown
   // browsing the PREVIOUS conversation's prompts under the new chatId.
@@ -5079,6 +5107,10 @@ function renderMessage(m) {
   // optimistic echo of a submit, a streaming answer) cannot be recognised
   // here and still must not be drawn twice in the first place.
   if (m.id && $("chat-messages").querySelector(`[data-message-id="${_attrValue(m.id)}"]`)) return;
+  // Someone said something, so any "pick up from this point" offer standing
+  // above is about a tail that no longer exists. Placed AFTER the duplicate
+  // guard above — a row drawn twice must not count as a second message.
+  if (m.role === "user") _retireNoteAction();
   const parts = Array.isArray(m.parts) && m.parts.length ? m.parts : null;
   //: DOM nodes in the order they will be appended. Built first, appended
   //: after, so the collapse cap can measure a node that is already in the
