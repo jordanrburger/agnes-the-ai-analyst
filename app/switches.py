@@ -421,6 +421,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="rail_library_bands",
+        config_keys=("library", "rail_bands"),
+        env_var="AGNES_RAIL_LIBRARY_BANDS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Show the Marketplace, Data Packages and Memory rows as siblings of Library in "
+            "the rail. Off by default: the three sections stay reachable at "
+            "/library?scope=available, ?section=data_package and ?section=memory_domain, and "
+            "the Library row itself highlights for all three while their own rows are hidden. "
+            "Turn on for an instance whose analysts don't already know those query strings."
+        ),
+    ),
+    Switch(
         name="nav_style",
         config_keys=("instance", "nav_style"),
         env_var="AGNES_NAV_STYLE",

@@ -323,6 +323,7 @@ def _validate_env_refs_in_patch(sections: dict[str, dict[str, Any]]) -> None:
 #: three names because they answer three questions about this section, not one.
 _FREE_FORM_ENV_NAME_SECTIONS: frozenset[str] = frozenset({"connectors"})
 
+
 def _verbatim(value: str) -> str:
     """Identity — for a field whose reader resolves the stored string as-is."""
     return value
@@ -1516,7 +1517,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "history, so price it first at POST "
                 "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
                 "Requires a process restart to (de)register the scheduler rows; "
-                "the page's \"Run now\" button processes a batch immediately "
+                'the page\'s "Run now" button processes a batch immediately '
                 "without one."
             ),
         },
@@ -3099,6 +3100,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Share dialog. Off by default: turning it on changes only "
                 "collections created afterwards. Non-admin uploads and chat "
                 "file drops stay private."
+            ),
+        },
+        "rail_bands": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Show Marketplace, Data Packages and Memory as their own rows "
+                "beside Library in the rail. Off by default: the three "
+                "sections stay reachable at /library?scope=available, "
+                "?section=data_package and ?section=memory_domain, and the "
+                "Library row highlights for all three while their own rows "
+                "are hidden."
             ),
         },
     },

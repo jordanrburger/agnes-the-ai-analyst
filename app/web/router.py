@@ -58,6 +58,7 @@ from app.instance_config import (
     get_news_enabled,
     get_onboarding_enabled,
     get_privacy_policy_url,
+    get_rail_library_bands_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
     get_theme_css_overrides,
@@ -7415,6 +7416,12 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
+        # Marketplace / Data Packages / Memory rail rows — off by default:
+        # the three sections are Library bands, not separate destinations,
+        # and were rendering unconditionally for every signed-in caller.
+        # Set here (not only in _build_context) so a _chrome_ctx-only page
+        # agrees with every other rail render.
+        "rail_library_bands": get_rail_library_bands_enabled(),
         # Same `config` object as _build_context — templates read
         # config.INSTANCE_NAME in <title> blocks and the header logo, which
         # rendered empty on _chrome_ctx pages ("Studio — " title).
@@ -14276,9 +14283,7 @@ def _chat_agent_metric_starters(
             if questions:
                 pools.append((_chat_metric_rank(m), index, name, questions))
         pools.sort(key=lambda item: (item[0], item[1]))
-        return _chat_round_robin(
-            [(n, qs) for _rank, _i, n, qs in pools], tools, kind="metric_value"
-        )
+        return _chat_round_robin([(n, qs) for _rank, _i, n, qs in pools], tools, kind="metric_value")
     except Exception:
         # An empty row, not a broken page — the same posture the plain chat's
         # own metric fallback takes.
@@ -14557,7 +14562,8 @@ def _chat_default_starters(
 
             _members = _dpr().list_member_ids_bulk()
             usable = [
-                p for p in usable
+                p
+                for p in usable
                 # An empty package has no tables to be outside the stack; it is
                 # already excluded by `ready`, and treating "no tables" as "not
                 # queryable" here would be the same fact reported twice.
@@ -15047,9 +15053,7 @@ def _chat_agent_reach(
                 and (obj.get("id") not in _allowed)
                 # …unless a DISTINCT granter put it in scope, whose authority
                 # the runtime honours rather than the owner's.
-                and not _granted_by_another(
-                    row.get("id"), item_id, str(row.get("owner_user_id") or ""), kind=kind
-                )
+                and not _granted_by_another(row.get("id"), item_id, str(row.get("owner_user_id") or ""), kind=kind)
             ):
                 # WHY it is out of the agent's reach decides the sentence: a
                 # grant the reader has lost too, or one they still hold in a
