@@ -351,6 +351,47 @@ def test_the_section_now_teaches_a_documents_only_worked_example_too():
     )
 
 
+def test_the_persona_rail_teaches_the_documentary_case_too():
+    """The third carrier, and the one the fix above cannot reach.
+
+    A persona REPLACES the workspace prompt (``build_profile``), and appends
+    its own condensed copy of this contract — ``PROVENANCE_RAILS`` — so a
+    change to the two prompt FILES leaves every persona-backed agent on the
+    old wording. Devin Review caught exactly that on #2590's first pass, and
+    the rail's own trigger sentence made it worse than a missing example: it
+    said the block belongs on "an answer that reports a figure", which by its
+    own terms excludes the documentary answer this whole issue is about.
+
+    Pinned here rather than in the sibling above because the rail is
+    deliberately condensed — it carries a two-line example, not the
+    three-line one the files teach — so the assertion is about the CONTRACT
+    reaching all three carriers, never about them being byte-identical.
+    """
+    from app.chat.agent_profile import PROVENANCE_RAILS
+    from app.chat.sources import parse_claims
+
+    rail = _collapse_ws(PROVENANCE_RAILS)
+    assert "reports a figure ends with" not in rail, (
+        "the rail's trigger must not scope the block to answers carrying a figure — "
+        "a documentary answer has none, and that is the case #2590 is about"
+    )
+    assert "not only for a computed number" in rail, (
+        "the rail must say the block covers a prose answer with no figure in it"
+    )
+
+    fences = re.findall(r"```sources\n(.*?)```", PROVENANCE_RAILS, re.DOTALL)
+    assert len(fences) == 2, "the rail needs its figure example plus a documents-only one"
+    documentary = fences[1]
+    for word in ("table:", "metric:", "assumption:"):
+        assert word not in documentary, f"the documents-only example must carry no {word!r} — that's the point"
+    claims = parse_claims(documentary)
+    assert claims and all(c.kind == "document" for c in claims), (
+        "every line must parse as a document: claim, or the example teaches a dead shape"
+    )
+    for ref in (c.ref for c in claims):
+        assert "AIVB" not in ref and "Cuesta" not in ref, "use invented filenames, not the observed corpus"
+
+
 def test_the_dashboard_figure_section_does_not_drift():
     """Same pairing and same reason as
     ``test_the_say_where_it_came_from_section_does_not_drift``: the bundled

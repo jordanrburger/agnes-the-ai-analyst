@@ -451,8 +451,8 @@ PROVENANCE_RAILS = """
 Agnes adds this section to every agent; it holds regardless of the persona
 above.
 
-An answer that reports a figure ends with a fenced `sources` block — one
-claim per line, the LAST thing in the reply:
+An answer that rests on anything you read or queried ends with a fenced
+`sources` block — one claim per line, the LAST thing in the reply:
 
     ```sources
     table: hr_headcount
@@ -461,6 +461,16 @@ claim per line, the LAST thing in the reply:
     document: 2026_Workforce_Plan.pdf
     assumption: active employees only | origin: user | why: you asked about "the team"
     assumption: contractors excluded | origin: definition | why: headcount/active counts employees only
+    ```
+
+A prose answer with no figure in it gets the block too — it is not only for a
+computed number. When the whole answer came from reading documents, it holds
+only what you read, and a file you name or quote in the prose belongs here
+however you reached it (an explicit read, a collection search, the fact graph):
+
+    ```sources
+    document: Vendor_Contract_Northwind.pdf
+    document: Vendor_Contract_Acme.pdf
     ```
 
 - `table:` — the registry id (as `agnes catalog` gives it) of every table the

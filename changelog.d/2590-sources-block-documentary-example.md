@@ -20,3 +20,12 @@
   pinned well-formed, parseable, and identical across both files by the
   section's existing drift guard; whether it changes what a live model
   actually writes is being verified separately.
+- **A persona-backed agent was excluded from that rule by its own wording.**
+  A persona replaces the workspace prompt and appends a condensed copy of
+  this contract, whose trigger sentence scoped the block to "an answer that
+  reports a figure" — which by its own terms leaves out the documentary
+  answer the fix above is about, so the change to the two prompt files
+  reached no agent that had a persona. The rail now triggers on an answer
+  resting on anything read or queried, and carries its own two-line
+  documents-only example. A guard pins all three carriers, so a fourth
+  cannot be added without teaching the same case.
