@@ -80,9 +80,18 @@ def _mcp_error(context: str, exc: V2ClientError) -> str:
 
 @tool(read_only=True)
 def server_info() -> dict:
-    """Return the configured Agnes server URL and your account email.
+    """Return the configured Agnes server URL and whether you are an admin.
 
     Useful as a quick connectivity check at the start of a session.
+
+    ``is_admin`` comes from ``GET /api/me/effective-access`` and is absent
+    (not ``False``) when that read did not succeed — "we could not tell" and
+    "you are not an admin" are different answers.
+
+    No ``user_email``: this read ``/api/me``, a path the server does not
+    serve, so the field was never populated in practice. The streamable twin
+    in ``app/api/mcp/foundation_tools.py`` carried the same dead read and is
+    fixed the same way.
     """
     server_url = get_server_url()
     token = get_token()
@@ -93,10 +102,9 @@ def server_info() -> dict:
             info["health"] = resp.json()
     except Exception:
         info["health"] = "unreachable"
-    # Resolve email from /api/me if available
     try:
-        me = api_get_json("/api/me")
-        info["user_email"] = me.get("email", "")
+        me = api_get_json("/api/me/effective-access")
+        info["is_admin"] = bool(me.get("is_admin"))
     except Exception:
         pass
     return info

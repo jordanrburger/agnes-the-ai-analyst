@@ -1518,7 +1518,7 @@ async def how_it_works_page(
 
     _brand = get_instance_brand()
     static_tools = [
-        {"name": "server_info", "description": f"Check {_brand} connectivity and your account email."},
+        {"name": "server_info", "description": f"Check {_brand} connectivity and whether you are an admin."},
         {"name": "catalog", "description": "List all tables available to you — name, query_mode, row count."},
         {"name": "schema", "description": "Show column names and types for a table."},
         {"name": "describe", "description": "Schema + sample rows for a table in one call."},
