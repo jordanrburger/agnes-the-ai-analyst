@@ -2,12 +2,15 @@
 # side-cars to exact references. Unset, the startup script writes no .env key
 # and compose keeps its literal defaults. A value lands verbatim in
 # /opt/agnes/.env, which bash sources and compose interpolates, so anything
-# that is not a lowercase Docker reference with a tag or a digest is refused at
-# plan time. tests/test_third_party_image_pins.py covers the rendered script.
+# that is not a lowercase Docker reference is refused at plan time.
+# tests/test_third_party_image_pins.py covers the rendered script.
 #
-# postgres_image has a second rule, the repository name. Every refused
-# postgres_image below except the hardened-postgres run keeps `postgres` as
-# its last path component, so it is refused by the reference grammar alone.
+# Three rules: the reference grammar, a required sha256 digest (a moved tag
+# would be pulled but never deployed) and, for postgres_image, the repository
+# name. A refusal run's values carry a digest and a `postgres` repository
+# unless that is the rule the run exercises, so the named rule alone refuses.
+# The exception is the four path_component_* runs, which set postgres_image to
+# the caddy_image value; their postgres_grammar_* twins isolate the grammar.
 
 mock_provider "google" {}
 mock_provider "random" {}
@@ -54,13 +57,24 @@ run "digest_and_tag_pins_are_accepted_and_reach_dot_env" {
   }
 }
 
-run "tag_only_pins_are_accepted" {
+run "tag_and_digest_pins_are_accepted" {
   command = plan
 
   variables {
-    caddy_image    = "caddy:2.8.4-alpine"
-    postgres_image = "postgres:16.4-alpine"
+    caddy_image    = "caddy:2.8.4-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "postgres:16.4-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
+}
+
+run "tag_only_pins_are_refused" {
+  command = plan
+
+  variables {
+    caddy_image    = "registry.example/caddy:2-alpine"
+    postgres_image = "localhost:5000/team_a/db.mirror/postgres:16-alpine"
+  }
+
+  expect_failures = [var.caddy_image, var.postgres_image]
 }
 
 run "digest_only_postgres_pin_is_accepted" {
@@ -75,8 +89,8 @@ run "every_docker_separator_is_accepted" {
   command = plan
 
   variables {
-    caddy_image    = "my-registry.example.com:443/team__a/web---proxy.v2/caddy:2.8.4_alpine"
-    postgres_image = "localhost:5000/team_a/db.mirror/postgres:16-alpine"
+    caddy_image    = "my-registry.example.com:443/team__a/web---proxy.v2/caddy:2.8.4_alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "localhost:5000/team_a/db.mirror/postgres:16-alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 }
 
@@ -84,7 +98,7 @@ run "postgres_repository_named_otherwise_is_refused" {
   command = plan
 
   variables {
-    postgres_image = "registry.example/hardened-postgres:16"
+    postgres_image = "registry.example/hardened-postgres:16@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.postgres_image]
@@ -94,8 +108,8 @@ run "path_component_ending_in_a_hyphen_is_refused" {
   command = plan
 
   variables {
-    caddy_image    = "foo/bar-:tag"
-    postgres_image = "foo/bar-:tag"
+    caddy_image    = "foo/bar-:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "foo/bar-:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]
@@ -105,8 +119,8 @@ run "path_component_with_consecutive_dots_is_refused" {
   command = plan
 
   variables {
-    caddy_image    = "foo/bar..baz:tag"
-    postgres_image = "foo/bar..baz:tag"
+    caddy_image    = "foo/bar..baz:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "foo/bar..baz:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]
@@ -116,8 +130,8 @@ run "path_component_starting_with_a_hyphen_is_refused" {
   command = plan
 
   variables {
-    caddy_image    = "foo/-bar:tag"
-    postgres_image = "foo/-bar:tag"
+    caddy_image    = "foo/-bar:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "foo/-bar:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]
@@ -127,8 +141,8 @@ run "path_component_ending_in_an_underscore_is_refused" {
   command = plan
 
   variables {
-    caddy_image    = "foo/bar_:tag"
-    postgres_image = "foo/bar_:tag"
+    caddy_image    = "foo/bar_:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "foo/bar_:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]
@@ -138,7 +152,7 @@ run "postgres_grammar_hyphen_end_is_refused_by_the_grammar_alone" {
   command = plan
 
   variables {
-    postgres_image = "foo/bar-/postgres:tag"
+    postgres_image = "foo/bar-/postgres:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.postgres_image]
@@ -148,7 +162,7 @@ run "postgres_grammar_consecutive_dots_are_refused_by_the_grammar_alone" {
   command = plan
 
   variables {
-    postgres_image = "foo/bar..baz/postgres:tag"
+    postgres_image = "foo/bar..baz/postgres:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.postgres_image]
@@ -158,7 +172,7 @@ run "postgres_grammar_hyphen_start_is_refused_by_the_grammar_alone" {
   command = plan
 
   variables {
-    postgres_image = "foo/-bar/postgres:tag"
+    postgres_image = "foo/-bar/postgres:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.postgres_image]
@@ -168,7 +182,7 @@ run "postgres_grammar_underscore_end_is_refused_by_the_grammar_alone" {
   command = plan
 
   variables {
-    postgres_image = "foo/bar_/postgres:tag"
+    postgres_image = "foo/bar_/postgres:tag@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.postgres_image]
@@ -178,8 +192,8 @@ run "registry_host_component_ending_in_a_hyphen_is_refused" {
   command = plan
 
   variables {
-    caddy_image    = "registry-.example/caddy:2"
-    postgres_image = "registry-.example/postgres:16"
+    caddy_image    = "registry-.example/caddy:2@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "registry-.example/postgres:16@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]
@@ -211,8 +225,8 @@ run "whitespace_and_newlines_are_refused" {
   command = plan
 
   variables {
-    caddy_image    = "caddy:2-alpine extra"
-    postgres_image = "postgres:16-alpine\nDATABASE_URL=x"
+    caddy_image    = "caddy:2-alpine extra@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "postgres:16-alpine\nDATABASE_URL=x@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]
@@ -222,8 +236,8 @@ run "shell_and_compose_metacharacters_are_refused" {
   command = plan
 
   variables {
-    caddy_image    = "\"caddy:2-alpine\""
-    postgres_image = "postgres:$TAG"
+    caddy_image    = "\"caddy\"@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "postgres:$TAG@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]
@@ -233,8 +247,8 @@ run "uppercase_leading_dash_and_empty_tag_are_refused" {
   command = plan
 
   variables {
-    caddy_image    = "-caddy:"
-    postgres_image = "registry.example/Mirror/postgres:16"
+    caddy_image    = "-caddy:@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    postgres_image = "registry.example/Mirror/postgres:16@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 
   expect_failures = [var.caddy_image, var.postgres_image]

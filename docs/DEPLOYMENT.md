@@ -134,8 +134,8 @@ hard ceiling.
 
 The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
 app-state `postgres`, plus `kai-agent-pg` and `dispatcher-pg` where enabled)
-runs `postgres:16-alpine`. To run exact references instead, typically a
-digest in a registry you control, set the module variables `caddy_image` and
+runs `postgres:16-alpine`. To pin them by digest instead, typically to images
+in a registry you control, set the module variables `caddy_image` and
 `postgres_image`:
 
 ```hcl
@@ -144,14 +144,17 @@ postgres_image = "<registry>/postgres:16-alpine@sha256:<digest>"
 ```
 
 Each lands in `/opt/agnes/.env` as `AGNES_CADDY_IMAGE` / `AGNES_POSTGRES_IMAGE`
-only when set; unset, compose keeps the literal defaults. A reference must be
-a lowercase Docker reference with a `:tag`, an `@sha256:` digest or both, and
-is refused at plan time otherwise. The last path component of `postgres_image`
-must be exactly `postgres` (so `<registry>/hardened-postgres:16` is refused):
-the Datadog Postgres check finds the side-cars by that image name. Keep
-Postgres on the major version its data directory was initialised with. An
-existing VM picks the value up on its next recreate. On a Compose self-host,
-set the same two keys in `.env`.
+only when set; unset, compose keeps the literal defaults. Pins are by digest:
+a value must be a lowercase Docker reference ending in `@sha256:<digest>`,
+with or without a `:tag` before it, and is refused at plan time otherwise. A
+tag-only reference is refused because the auto-upgrade tick would pull a moved
+tag without recreating the container, so it would never be deployed. The last
+path component of `postgres_image` must be exactly `postgres` (so
+`<registry>/hardened-postgres@sha256:<digest>` is refused): the Datadog
+Postgres check finds the side-cars by that image name. Keep Postgres on the
+major version its data directory was initialised with. An existing VM picks
+the value up on its next recreate. On a Compose self-host, set the same two
+keys in `.env`, also by digest.
 
 ### Host monitoring with Datadog
 

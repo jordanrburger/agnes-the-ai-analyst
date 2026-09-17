@@ -228,24 +228,37 @@ def test_module_declares_both_variables_optional_and_validated_alike():
         )
     caddy = _validation_patterns("caddy_image")
     postgres = _validation_patterns("postgres_image")
-    assert len(caddy) == 1, "caddy_image must validate a non-empty value as an image reference"
-    # Terraform 1.7 validations cannot share a local, so the reference grammar
-    # is written twice; the two copies must not drift apart. postgres_image
-    # carries one more rule: the repository name.
-    assert len(postgres) == 2 and postgres[0] == caddy[0]
+    assert len(caddy) == 2, "caddy_image must validate the reference grammar and require a digest"
+    # Terraform 1.7 validations cannot share a local, so the grammar and the
+    # digest rule are written twice; the two copies must not drift apart.
+    # postgres_image carries one more rule: the repository name.
+    assert len(postgres) == 3 and postgres[:2] == caddy
+
+
+@pytest.mark.parametrize(
+    ("name", "repository"),
+    [("caddy_image", "registry.example/caddy"), ("postgres_image", "localhost:5000/team_a/db.mirror/postgres")],
+)
+def test_a_pin_must_carry_a_digest(name, repository):
+    """A tag-only reference is no pin: the auto-upgrade tick pulls a moved tag
+    but recreates only on app-image or host-file drift, so it never deploys."""
+    assert not _accepted(name, f"{repository}:2-alpine")
+    assert _accepted(name, f"{repository}:2-alpine@{DIGEST}")
+    assert _accepted(name, f"{repository}@{DIGEST}")
 
 
 @pytest.mark.parametrize(
     ("ref", "accepted"),
     [
-        (POSTGRES_DEFAULT, True),
+        (f"{POSTGRES_DEFAULT}@{DIGEST}", True),
         (f"registry.example/mirror/postgres@{DIGEST}", True),
         (POSTGRES_PIN, True),
-        ("localhost:5000/team_a/db.mirror/postgres:16-alpine", True),
-        ("registry.example/hardened-postgres:16", False),
-        ("registry.example/postgres/extra:16", False),
-        ("postgres:5000/mirror/db:16", False),
-        ("registry.example/mirror/postgres-16:16", False),
+        (f"localhost:5000/team_a/db.mirror/postgres:16-alpine@{DIGEST}", True),
+        (POSTGRES_DEFAULT, False),
+        (f"registry.example/hardened-postgres:16@{DIGEST}", False),
+        (f"registry.example/postgres/extra:16@{DIGEST}", False),
+        (f"postgres:5000/mirror/db:16@{DIGEST}", False),
+        (f"registry.example/mirror/postgres-16:16@{DIGEST}", False),
     ],
 )
 def test_every_accepted_postgres_pin_is_one_the_datadog_bootstrap_selects(ref, accepted):
