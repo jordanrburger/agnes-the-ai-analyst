@@ -393,6 +393,9 @@ def test_runner_subprocess_stops_the_turn_when_nobody_answers(tmp_path):
         assert by_type["question_resolved"]["decision"] == "timeout"
         assert by_type["error"]["kind"] == "human_input_timeout"
         assert by_type["error"]["message"] == TURN_STOPPED_NO_ANSWER
+        # The stop landed, so the web client may offer to pick up from here
+        # (its Continue button keys on this, not on the sentence).
+        assert by_type["error"]["resumable"] is True
         assert "done" in by_type
         # The point of the whole change: no answer was invented.
         assert "assistant_message" not in by_type, f"the turn produced an answer anyway: {frames}"

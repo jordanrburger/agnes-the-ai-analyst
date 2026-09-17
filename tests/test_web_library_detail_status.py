@@ -281,3 +281,90 @@ def test_file_page_hides_delete_from_a_non_owner(seeded_app, tmp_path):
     )
     assert r.status_code == 200, r.text
     assert "data-delete-file>" not in r.text
+
+
+def test_a_source_managed_collection_names_its_source_on_the_page_and_the_index(seeded_app, tmp_path):
+    """TEAG-21: the page says WHICH system the files come from — "SharePoint ·
+    <connection> · <folder>" — in the collection's rail and on its Library
+    row, the same descriptor the API and the agent read (`source` on
+    /api/collections). A hand-uploaded collection shows no such row."""
+    from src.repositories import source_connections_repo
+
+    doc = tmp_path / "e.csv"
+    doc.write_text("e\n")
+    corpus_id = _new_corpus("source-labelled-ui")
+    _add_file(corpus_id, "e.csv", "csv", str(doc))
+    plain_id = _new_corpus("plain-upload-ui")
+    _add_file(plain_id, "e.csv", "csv", str(doc))
+    source_connections_repo().create(
+        id="conn-ui-src",
+        name="Corp SharePoint",
+        source_type="sharepoint",
+        config={
+            "scopes": [
+                {"source_scope_id": "root", "display_path": "Shared Documents/00_Customers", "collection_id": corpus_id}
+            ]
+        },
+    )
+    label = "SharePoint · Corp SharePoint · Shared Documents/00_Customers"
+
+    r = seeded_app["client"].get("/library/source-labelled-ui", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    assert label in r.text
+
+    plain = seeded_app["client"].get("/library/plain-upload-ui", headers=_auth(seeded_app["admin_token"]))
+    assert plain.status_code == 200
+    assert "SharePoint ·" not in plain.text
+
+    index = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    assert index.status_code == 200
+    assert label in index.text
+
+
+def test_a_split_collection_page_names_every_sibling_part(seeded_app, tmp_path):
+    """Two parts of one site split feed ONE collection. The page must show
+    the family and both folders — the same descriptor the API returns —
+    not the first part alone (Devin Review on #2577)."""
+    from src.repositories import source_connections_repo
+
+    doc = tmp_path / "f.csv"
+    doc.write_text("f\n")
+    corpus_id = _new_corpus("split-shared-ui")
+    _add_file(corpus_id, "f.csv", "csv", str(doc))
+    for part, folder in ((1, "Clients/Acme"), (2, "Clients/Beta")):
+        source_connections_repo().create(
+            id=f"conn-ui-split-{part}",
+            name=f"Corp — part {part}/2",
+            source_type="sharepoint",
+            config={
+                "split": {"parent_connection_id": "conn-ui-split-parent", "part": part, "n": 2},
+                "scopes": [{"source_scope_id": f"f{part}", "display_path": folder, "collection_id": corpus_id}],
+            },
+        )
+
+    r = seeded_app["client"].get("/library/split-shared-ui", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+    assert "SharePoint · Corp (2 parts) · Clients/Acme, Clients/Beta" in r.text
+
+
+def test_library_pages_still_render_when_the_connections_table_is_unreadable(seeded_app, tmp_path, monkeypatch):
+    """The collection and file pages consult the managing connection only
+    to pick controls. A repository failure must cost them the source notice,
+    not the page — the API's fail-closed 503 guards the write itself
+    (Devin Review on #2577)."""
+    doc = tmp_path / "g.csv"
+    doc.write_text("g\n")
+    corpus_id = _new_corpus("unreadable-conns-ui")
+    file_id = _add_file(corpus_id, "g.csv", "csv", str(doc))
+
+    class _BrokenRepo:
+        def list(self, *a, **k):
+            raise RuntimeError("relation source_connections does not exist")
+
+    monkeypatch.setattr("src.repositories.source_connections_repo", lambda: _BrokenRepo())
+    headers = _auth(seeded_app["admin_token"])
+    page = seeded_app["client"].get("/library/unreadable-conns-ui", headers=headers)
+    assert page.status_code == 200, page.text
+    assert "SharePoint ·" not in page.text
+    file_page = seeded_app["client"].get(f"/library/unreadable-conns-ui/f/{file_id}", headers=headers)
+    assert file_page.status_code == 200, file_page.text

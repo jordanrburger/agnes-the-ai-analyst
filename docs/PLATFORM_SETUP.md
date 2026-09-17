@@ -6,10 +6,11 @@ Operator playbook for bootstrapping and running an Agnes instance with full tele
 
 - Clone the OSS image (`ghcr.io/keboola/agnes-the-ai-analyst:stable`) or pin a `:keboola-deploy-*` tag (see `docs/DEPLOYMENT.md` for release-train discipline).
 - `config/instance.yaml` — copy from `config/instance.yaml.example`. The fields worth setting on
-  every instance: `instance.name` (branding), `server.hostname` plus `server.public_url` (the
-  absolute base URL request-less surfaces build links from), `auth.allowed_domain` (comma-separated
-  email domains allowed to sign in) and `auth.webapp_secret_key`. Google OAuth is optional —
-  add `auth.google_client_id` / `auth.google_client_secret` to enable it alongside
+  every instance: `instance.name` (branding), `server.public_url` (the absolute base URL
+  request-less surfaces build links from; add `server.hostname` too if you run the Telegram
+  bot) and `auth.allowed_domain` (comma-separated
+  email domains allowed to sign in). Google OAuth is optional — set `GOOGLE_CLIENT_ID` /
+  `GOOGLE_CLIENT_SECRET` in `.env` (they have no YAML keys) to enable it alongside
   password sign-in, which works with no external service. The email magic link is
   opt-in only (`auth.providers: [..., email]`) — its single-use verify link can be
   silently burned by a corporate mail scanner before the human clicks.

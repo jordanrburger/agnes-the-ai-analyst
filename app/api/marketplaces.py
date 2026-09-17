@@ -27,6 +27,7 @@ from src.marketplace import (
     is_valid_slug,
     sync_marketplaces,
     sync_one,
+    validate_clone_url,
 )
 
 from src.repositories import (
@@ -168,6 +169,22 @@ def _validate_branch_ref_pair(branch: Optional[str], ref: Optional[str]) -> None
             status_code=400,
             detail="ref must be a valid tag name or a 40-character commit SHA",
         )
+
+
+def _validate_clone_userinfo(url: str) -> None:
+    """400 when the clone URL's ``user[:pass]@`` part is unusable.
+
+    The username half is meaningful — it is the HTTP Basic username git sends
+    for token auth, which hosts other than GitHub validate (``x-token-auth`` on
+    Bitbucket Cloud, ``oauth2`` on GitLab). The password half is never accepted:
+    this URL is stored verbatim in ``marketplace_registry.url``, echoed into the
+    audit log and rendered in the admin table, so a secret belongs in the
+    access-token field instead (persisted to ``.env_overlay``, never the DB).
+    """
+    try:
+        validate_clone_url(url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
 
 
 def _token_provenance(marketplace_ids: List[str]) -> dict[str, dict]:
@@ -375,6 +392,7 @@ async def create_marketplace(
     from app.api.admin import _validate_url_not_private
 
     _validate_url_not_private(payload.url.strip(), field_name="url")
+    _validate_clone_userinfo(payload.url.strip())
     if not (payload.name or "").strip():
         raise HTTPException(status_code=400, detail="name is required")
 
@@ -472,6 +490,7 @@ async def update_marketplace(
         from app.api.admin import _validate_url_not_private
 
         _validate_url_not_private(url, field_name="url")  # SSRF guard (audit L2)
+        _validate_clone_userinfo(url)
         updated["url"] = url
         changed["url"] = url
     if payload.branch is not None:
@@ -678,7 +697,7 @@ def trigger_sync_all(
     checks, login redirects, and every other concurrent request keep
     serving while the bulk sync churns through the registry.
 
-    One audit row per call summarises the outcome — per-marketplace details
+    One audit row per call summarizes the outcome — per-marketplace details
     live in ``marketplace_registry`` and the per-call result payload below.
     """
     result = sync_marketplaces()

@@ -55,9 +55,9 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable, Optional
 
 import typer
 
@@ -83,7 +83,7 @@ def _agnes_version() -> str:
 
 
 def _utc_stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -104,7 +104,7 @@ def _mask_volatile_dates(text: str) -> str:
     return _ISO_DATE_RE.sub("<date>", text)
 
 
-def _resolve_workspace() -> Optional[Path]:
+def _resolve_workspace() -> Path | None:
     """Locate the analyst workspace, so `agnes update` works from any cwd.
 
     Order: ``AGNES_LOCAL_DIR`` (an explicit operator/CI override — nothing in
@@ -319,7 +319,7 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
 # Step 1b — token expiry (#477; workspace-independent, report-only — never
 # interactive, mirrors the CLI step's placement).
 # --------------------------------------------------------------------------- #
-def _step_token(token: Optional[str], report: list[dict]) -> None:
+def _step_token(token: str | None, report: list[dict]) -> None:
     """Surface the stored PAT's expiry as a convergence report line.
 
     Proactive re-mint (issue #477, Option 3): no refresh-token grant, no PAT
@@ -745,7 +745,7 @@ def _step_pull(workspace: Path, *, server_url: str, token: str, quiet: bool, rep
 # --------------------------------------------------------------------------- #
 # Step 6 — report
 # --------------------------------------------------------------------------- #
-def _write_report(workspace: Path, entry: dict) -> Optional[Path]:
+def _write_report(workspace: Path, entry: dict) -> Path | None:
     log = workspace / ".claude" / "agnes" / "update.log"
     try:
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -810,8 +810,8 @@ def update(
         # token routes to the "no token configured" skip below; a None
         # workspace routes to the "no initialised workspace" skip.
         server_url = ""
-        token: Optional[str] = None
-        workspace: Optional[Path] = None
+        token: str | None = None
+        workspace: Path | None = None
         try:
             server_url = get_server_url()
             token = get_token()
@@ -854,7 +854,7 @@ def update(
                 {
                     "stage": "workspace",
                     "status": "skipped",
-                    "detail": "no initialised workspace found (run from the workspace or `agnes init`)",
+                    "detail": "no initialized workspace found (run from the workspace or `agnes init`)",
                 }
             )
         elif not token:

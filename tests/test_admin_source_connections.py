@@ -312,7 +312,7 @@ class TestSeedFromInstanceCredentials:
         # The reported reason is the human one (A16), not the wire text — a
         # `str()` of the structured detail would have dragged the whole
         # upstream body back into an admin-facing field.
-        assert "does not recognise this storage token" in body["token_seed_error"]
+        assert "does not recognize this storage token" in body["token_seed_error"]
         assert "storage.tokenInvalid" not in body["token_seed_error"]
         assert body["has_secret"] is False
 
@@ -1689,7 +1689,7 @@ class TestARefusedTokenGetsAHumanMessage:
         assert resp.status_code == 400, resp.text
         message = resp.json()["detail"]["message"]
         assert message == (
-            "Keboola connection.example.com does not recognise this master token — expired, "
+            "Keboola connection.example.com does not recognize this master token — expired, "
             "revoked, or issued on another stack. Master (owner) tokens are valid only on "
             "their own stack and project — is this token from connection.example.com?"
         )
@@ -1740,7 +1740,7 @@ class TestARefusedTokenGetsAHumanMessage:
 
         assert resp.status_code == 400, resp.text
         assert resp.json()["detail"]["message"] == (
-            "Keboola connection.example.com does not recognise this storage token — expired, "
+            "Keboola connection.example.com does not recognize this storage token — expired, "
             "revoked, or issued on another stack. A Keboola token is valid only on the stack "
             "and project it was created in — is this token from connection.example.com?"
         )
@@ -1760,7 +1760,7 @@ class TestARefusedTokenGetsAHumanMessage:
         )
 
         assert resp.status_code == 400, resp.text
-        assert "does not recognise this master token" in resp.json()["detail"]["message"]
+        assert "does not recognize this master token" in resp.json()["detail"]["message"]
 
     def test_a_proxys_own_401_page_is_not_read_as_a_refusal(self, seeded_app):
         """The over-match this narrowing closes: an authenticating proxy in
@@ -1792,7 +1792,7 @@ class TestARefusedTokenGetsAHumanMessage:
         detail = resp.json()["detail"]
         assert isinstance(detail, str), detail
         assert "401 Authorization Required" in detail
-        assert "does not recognise" not in detail
+        assert "does not recognize" not in detail
 
     def test_a_refused_token_is_still_not_stored(self, seeded_app):
         """A16 confirmed the behaviour was already correct — pinned here so a
@@ -1843,7 +1843,7 @@ class TestARefusedTokenGetsAHumanMessage:
         detail = resp.json()["detail"]
         assert "project_mismatch" in detail
         assert "9999" in detail and "1234" in detail
-        assert "does not recognise" not in detail
+        assert "does not recognize" not in detail
 
     def _store_storage_token(self, c, token, conn_id):
         """`/test` needs a resolvable token before it probes anything."""
@@ -1891,7 +1891,7 @@ class TestARefusedTokenGetsAHumanMessage:
         reported = resp.json()
         assert reported["ok"] is False
         assert reported["error"] == (
-            "Keboola connection.example.com does not recognise this connection's token — expired, "
+            "Keboola connection.example.com does not recognize this connection's token — expired, "
             "revoked, or issued on another stack. A Keboola token is valid only on the stack and "
             "project it was created in — is this token from connection.example.com?"
         )
@@ -1927,7 +1927,7 @@ class TestARefusedTokenGetsAHumanMessage:
 
         error = resp.json()["error"]
         assert "401 Authorization Required" in error
-        assert "does not recognise" not in error
+        assert "does not recognize" not in error
 
     def test_an_upstream_failure_that_is_not_a_refusal_still_surfaces(self, seeded_app):
         """Only the refusal is translated. A stack that is merely broken must

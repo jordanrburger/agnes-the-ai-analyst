@@ -23,7 +23,7 @@ import asyncio
 import logging
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
@@ -45,7 +45,7 @@ router = APIRouter(tags=["health"])
 # Captured at module import (i.e., app process start) — proxy for "deployed at".
 # When the cron auto-upgrade pulls a new digest and recreates the container,
 # this resets. Accurate enough for a UI "last updated" badge.
-_DEPLOYED_AT = datetime.now(timezone.utc).isoformat()
+_DEPLOYED_AT = datetime.now(UTC).isoformat()
 
 
 def _check_bq_billing_project() -> dict | None:
@@ -190,7 +190,7 @@ def _check_session_pipeline() -> dict:
 
     if last_processed is None:
         # Files exist but verification has no state rows — pipeline never ran here.
-        if (datetime.now(timezone.utc).timestamp() - latest_session_mtime) > grace_seconds:
+        if (datetime.now(UTC).timestamp() - latest_session_mtime) > grace_seconds:
             return {
                 "status": "warning",
                 "detail": (
@@ -206,7 +206,7 @@ def _check_session_pipeline() -> dict:
     # (`src.db._open_duckdb`) pins the session timezone to UTC, so the
     # naive read is UTC-clock. Compare against UTC-naive `now` to keep
     # both sides on the same axis.
-    now_utc_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    now_utc_naive = datetime.now(UTC).replace(tzinfo=None)
     if hasattr(last_processed, "tzinfo") and last_processed.tzinfo is not None:
         last_processed = last_processed.replace(tzinfo=None)
     proc_age_seconds = (now_utc_naive - last_processed).total_seconds()
@@ -403,7 +403,7 @@ async def health_check_detailed(
         "",
         description=(
             "Comma-separated list of optional checks to include. "
-            "Recognised values: `schema` (DB schema version against the "
+            "Recognized values: `schema` (DB schema version against the "
             "expected migration). The default response omits these because "
             "they're rarely actionable on a healthy instance and add noise "
             "to `agnes diagnose` output (issue #204). Pass `?include=schema` "
@@ -458,16 +458,14 @@ async def health_check_detailed(
         total_tables = len(all_states)
         total_rows = sum(s.get("rows", 0) or 0 for s in all_states)
         stale = []
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for s in all_states:
             last = s.get("last_sync")
             if last:
                 try:
                     # Handle both tz-aware and tz-naive datetimes from DuckDB
                     if hasattr(last, "tzinfo") and last.tzinfo is None:
-                        from datetime import timezone as tz
-
-                        last = last.replace(tzinfo=tz.utc)
+                        last = last.replace(tzinfo=UTC)
                     if (now - last).total_seconds() > 86400:
                         stale.append(s["table_id"])
                 except (TypeError, AttributeError):
@@ -557,6 +555,8 @@ async def health_check_detailed(
             "version": os.environ.get("AGNES_VERSION", "dev"),
             "channel": os.environ.get("RELEASE_CHANNEL", "dev"),
             "image_tag": os.environ.get("AGNES_TAG", "unknown"),
+            "delivery_channel": _delivery_channel(),
+            "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
             "commit_sha": os.environ.get("AGNES_COMMIT_SHA", "unknown"),
         }
     else:
@@ -580,7 +580,7 @@ async def health_check_detailed(
         **build_meta,
         "schema_version": SCHEMA_VERSION,
         "deployed_at": _DEPLOYED_AT,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "services": services,
     }
 
@@ -619,12 +619,26 @@ async def debug_throw(
     raise cls(msg)
 
 
+def _delivery_channel() -> str:
+    """The tag this deployment follows. Compose sets AGNES_DELIVERY_CHANNEL from
+    the same `${AGNES_TAG:-stable}` expression that picks the image; AGNES_TAG
+    alone is the fallback for runtimes that do not (it is the baked build tag
+    when nothing overrides it)."""
+    return os.environ.get("AGNES_DELIVERY_CHANNEL") or os.environ.get("AGNES_TAG", "unknown")
+
+
 @router.get("/api/version")
 async def version_info():
     """Lightweight version info — cacheable, no DB touch. Used by UI footer badge."""
     return {
         "version": os.environ.get("AGNES_VERSION", "dev"),
+        # Build channel baked at build time (stable/dev) — the same on every
+        # delivery channel. `delivery_channel` is the tag this instance follows
+        # (rapid/daily/a CalVer pin); `build_tag` is the immutable tag of the
+        # build it runs.
         "channel": os.environ.get("RELEASE_CHANNEL", "dev"),
         "image_tag": os.environ.get("AGNES_TAG", "unknown"),
+        "delivery_channel": _delivery_channel(),
+        "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
         "deployed_at": _DEPLOYED_AT,
     }

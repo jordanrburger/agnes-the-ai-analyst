@@ -1007,6 +1007,105 @@ class TestLateFeedbackAuxSweep:
         assert feedback_entry["verdict"] == "up"
         assert feedback_entry["comment"] == "great answer"
 
+    def test_feedback_on_a_system_identity_session_is_not_redelivered(self, pg_client, pg_engine):
+        """Review finding: the aux sweep picks session ids by feedback time and
+        hands them straight to `records_for_session_ids`, bypassing the main
+        walk's owner predicate -- so a thumbs-up filed against the semantic
+        drafter's own session would have re-introduced Agnes talking to
+        itself into the outbound corpus. The sweep's query now carries the
+        same predicate, and the sweep still advances past the row."""
+        from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
+        from app.worker.kinds_conversation_export import run_conversation_export_once
+        from src.repositories import chat_message_feedback_repo, export_watermarks_repo
+
+        ensure_semantic_drafter_user()
+        drafter_id = _seed_session(pg_engine, index=0, user_email=SEMANTIC_DRAFTER_USER_EMAIL, surface="api")
+        person_id = _seed_session(pg_engine, index=1)
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200)
+
+        first = run_conversation_export_once(client=_mock_client(handler), sleep=lambda *_: None)
+        assert first == {"sent": 1, "batches": 1, "batches_failed": 0, "oversized_skipped": 0, "refreshed": 0}
+        (delivered,) = [json.loads(line) for line in requests[0].content.decode("utf-8").splitlines()]
+        assert delivered["thread_id"] == person_id
+
+        chat_message_feedback_repo().upsert(
+            session_id=drafter_id, turn_id="t0", user_id="analyst-1", verdict="up", comment="nice draft"
+        )
+
+        second = run_conversation_export_once(client=_mock_client(handler), sleep=lambda *_: None)
+
+        assert second == {"sent": 0, "batches": 0, "batches_failed": 0, "oversized_skipped": 0, "refreshed": 0}
+        assert len(requests) == 1
+        # The sweep ran and moved on -- the excluded row is not a stall.
+        assert export_watermarks_repo().get(_feedback_watermark_name_for()) is not None
+
+    def test_the_direct_id_builder_refuses_a_system_identity_session(self, pg_client, pg_engine):
+        """The belt under the SQL predicate: `records_for_session_ids` is the
+        one builder that takes ids directly, so it refuses the owner itself."""
+        from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL, ensure_semantic_drafter_user
+        from app.worker.kinds_conversation_export import _repo_bundle
+        from src.conversation_export import ConversationExportRepoBundle, records_for_session_ids
+
+        ensure_semantic_drafter_user()
+        drafter_id = _seed_session(pg_engine, index=0, user_email=SEMANTIC_DRAFTER_USER_EMAIL, surface="api")
+        person_id = _seed_session(pg_engine, index=1)
+
+        bundle = ConversationExportRepoBundle(content_mode="full", **_repo_bundle())
+        records = records_for_session_ids(bundle, [drafter_id, person_id])
+
+        assert [r["thread_id"] for r in records] == [person_id]
+
+    def test_an_owner_lookup_failure_fails_the_run_closed_and_the_next_run_delivers(self, pg_client, pg_engine):
+        """Review finding: the direct-id builder must not guess when it
+        cannot classify the owner. A users-store error marks the run failed,
+        leaves the aux watermark where it was, and the next healthy run
+        delivers the late feedback -- nothing leaked, nothing lost."""
+        import app.worker.kinds_conversation_export as mod
+        from app.worker.kinds_conversation_export import run_conversation_export_once
+        from src.repositories import chat_message_feedback_repo, export_watermarks_repo
+
+        session_id = _seed_session(pg_engine, index=0)
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200)
+
+        first = run_conversation_export_once(client=_mock_client(handler), sleep=lambda *_: None)
+        assert first["sent"] == 1
+        chat_message_feedback_repo().upsert(
+            session_id=session_id, turn_id="t0", user_id="analyst-1", verdict="up", comment="late"
+        )
+        aux_before = export_watermarks_repo().get(_feedback_watermark_name_for())
+        assert aux_before is not None
+
+        real_bundle = mod._repo_bundle
+
+        class _Down:
+            def get_by_email(self, _email):
+                raise RuntimeError("users store down")
+
+        def _broken_bundle():
+            repos = real_bundle()
+            repos["users"] = _Down()
+            return repos
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(mod, "_repo_bundle", _broken_bundle)
+            failed = run_conversation_export_once(client=_mock_client(handler), sleep=lambda *_: None)
+
+        assert failed == {"failed": "RuntimeError"}
+        assert len(requests) == 1  # nothing left the instance
+        assert export_watermarks_repo().get(_feedback_watermark_name_for()) == aux_before
+
+        third = run_conversation_export_once(client=_mock_client(handler), sleep=lambda *_: None)
+        assert third["refreshed"] == 1
+        assert len(requests) == 2
+
     def test_with_no_new_feedback_the_next_run_sends_zero_records(self, pg_client, pg_engine):
         from app.worker.kinds_conversation_export import run_conversation_export_once
 
