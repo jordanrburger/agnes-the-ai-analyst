@@ -531,22 +531,36 @@ function _spStateChip(fs, status) {
   // The server already knows at render time whether this connection has ever
   // run: `file_source.last_crawl` (app/web/router.py::
   // `_sharepoint_pipeline_cell`) is its newest top-level `extraction_runs`
-  // row. Consulted ONLY on the synchronous first paint (`status` is `null`
+  // row, with its liveness already derived (`_crawl_liveness_status`), so
+  // `seed.status` speaks the SAME vocabulary as `st.running.outcome` —
+  // `stalled` included, never a raw stored `running` for a dead worker.
+  // Consulted ONLY on the synchronous first paint (`status` is `null`
   // until the first poll lands) — every rung below prefers the live poll,
   // which is both newer and richer. Issue #2595: without this, a card whose
   // poll had not landed yet claimed "Never run" about a connection the
   // server could already prove had finished a crawl.
   const seed = status ? null : fs.last_crawl || null;
-  if ((st.last_failed && !st.running) || (seed && seed.status === "failed")) {
+  // A row stored as `running` is not necessarily live: the server DERIVES an
+  // outcome for it (`_derived_outcome`, app/api/admin_extraction.py — the
+  // owning job failed, or the checkpoint has gone quiet), and that verdict
+  // arrives on `st.running.outcome` while the run is still filed under
+  // `running`. Read once here so every rung below branches on the same word.
+  // The ladder used to special-case only `stalled` and then treat ANY
+  // `st.running` as Running, so a run the server had already called `failed`
+  // drew a live blue chip — visibly contradicting the `Last run` tile, which
+  // reads the same derived outcome and goes red (#2623 review).
+  const liveOutcome = (st.running && st.running.outcome) || null;
+  const seedStatus = (seed && seed.status) || null;
+  if ((st.last_failed && !st.running) || liveOutcome === "failed" || seedStatus === "failed") {
     return { tone: "is-err", label: "Failed" };
   }
-  if (st.running && st.running.outcome === "stalled") {
+  if (liveOutcome === "stalled" || seedStatus === "stalled") {
     return { tone: "is-warn", label: "Stalled" };
   }
   if (st.provider_limit) {
     return { tone: "is-warn", label: "Paused — provider limit" };
   }
-  if (st.running || (seed && seed.status === "running")) {
+  if (st.running || seedStatus === "running") {
     return { tone: "is-info is-live", label: "Running" };
   }
   if (st.crawl_job) {

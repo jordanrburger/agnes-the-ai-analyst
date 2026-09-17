@@ -10907,6 +10907,42 @@ def _enrich_sharepoint_rejection_rows(rows: list[dict], doc_labels: dict[str, di
     return enriched
 
 
+def _crawl_liveness_status(run: dict) -> str:
+    """This run's status as the card may honestly CLAIM it, not as the row
+    happens to store it.
+
+    A worker killed outright finalizes nothing, so a row can sit at
+    ``running`` forever. `GET …/extraction/status` already refuses to repeat
+    that (``app/api/admin_extraction.py::_derived_outcome``) — but the source
+    card's own poll is gated on `document.visibilityState`, so a background
+    tab never reaches that endpoint and would keep rendering "Running" for a
+    crawl that died in the night. That is the same defect as issue #2595 with
+    its sign flipped, and it belongs to the server-rendered path too.
+
+    Deliberately the CHECKPOINT-AGE half of `_derived_outcome` only, reusing
+    its threshold (``_stall_after_s``) rather than a second copy of the
+    number. The other half asks the ``jobs`` table whether the owning job
+    failed, and that is one query PER CONNECTION on a page fold whose whole
+    cost contract is "one batched read" (this function's own history: a
+    per-scope loop here once took the app down). So: a quiet row is reported
+    ``stalled``, which is true and cheap; a row whose JOB failed while its
+    checkpoint is still fresh keeps reading ``running`` until the first poll
+    lands, which is a window of seconds on a visible tab and the narrower,
+    shorter-lived of the two claims. `_derived_outcome` remains the whole
+    rule; this is its cheap, strictly-weaker prefix, and it never contradicts
+    it — every status it returns is one that endpoint would also return.
+    """
+    stored = str(run.get("status") or "running")
+    if stored != "running":
+        return stored
+    from app.api.admin_extraction import _age_s, _stall_after_s
+
+    stale_s = _age_s(run.get("checkpoint_at"))
+    if stale_s is not None and stale_s > _stall_after_s():
+        return "stalled"
+    return "running"
+
+
 def _sharepoint_pipeline_cell(
     conn: dict,
     user: dict | None,
@@ -11047,7 +11083,8 @@ def _sharepoint_pipeline_cell(
         if run:
             cell["last_crawl"] = {
                 "id": run.get("id"),
-                "status": run.get("status"),
+                "status": _crawl_liveness_status(run),
+                "stored_status": run.get("status"),
                 "started_at": run.get("started_at"),
                 "finished_at": run.get("finished_at"),
                 "checkpoint_at": run.get("checkpoint_at"),

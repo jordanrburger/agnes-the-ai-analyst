@@ -4788,6 +4788,31 @@ console.log(JSON.stringify(_spStateChip(fs, {status})));
         )
         assert self._chip(status=status) == {"tone": "is-warn", "label": "Stalled"}
 
+    def test_a_live_run_the_server_called_failed_reads_failed_not_running(self):
+        """#2623 review. `_derived_outcome` can call a row FAILED while it is
+        still filed under `running` (its owning job failed before the run was
+        finalized). The ladder used to special-case only `stalled` and then
+        treat any `st.running` as Running, so the chip drew a live blue
+        "Running" beside a `Last run` tile that had already gone red off the
+        same derived outcome — one card, two verdicts."""
+        import json
+
+        status = json.dumps(
+            {
+                "running": {"id": "er_2", "outcome": "failed", "stored_status": "running"},
+                "last_failed": None,
+                "next_run_at": None,
+            }
+        )
+        assert self._chip(status=status) == {"tone": "is-err", "label": "Failed"}
+
+    def test_first_paint_says_stalled_when_the_server_derived_it(self):
+        """The seed speaks the same vocabulary as the poll: a row stored
+        `running` whose checkpoint has gone quiet arrives as `stalled`
+        (`_crawl_liveness_status`), and must not draw a live chip."""
+        chip = self._chip(fs_overrides={"last_crawl": {"id": "er_1", "status": "stalled", "stored_status": "running"}})
+        assert chip == {"tone": "is-warn", "label": "Stalled"}
+
     def test_a_provider_limit_outranks_a_completed_crawl(self):
         import json
 

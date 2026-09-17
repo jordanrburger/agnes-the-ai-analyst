@@ -1268,3 +1268,99 @@ def test_admin_data_sources_page_costs_one_extraction_runs_statement(tmp_path, m
         f"GET /admin/data-sources issued {len(run_statements)} statement(s) against `extraction_runs` "
         f"for 8 connections — expected exactly 1 batched read: {run_statements[:3]!r}"
     )
+
+
+# --- #2623 review: the server-rendered seed must not claim a dead crawl is live ---
+
+
+def test_last_crawl_reports_a_quiet_running_row_as_stalled(tmp_path, monkeypatch, pg_engine):
+    """A worker killed outright finalizes nothing, so a row can sit at
+    `running` forever. The card's own poll is gated on
+    `document.visibilityState`, so a background tab never reaches the endpoint
+    that would derive `stalled` — the server-rendered seed has to do it, or
+    the fix for #2595 buys back its own defect with the sign flipped.
+
+    Cheap by construction: the checkpoint-age half of `_derived_outcome`,
+    which needs no extra query at all (see `_crawl_liveness_status`)."""
+    import sqlalchemy as sa
+
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+
+    from src.repositories import extraction_runs_repo
+
+    run_id = extraction_runs_repo().start(connection_id=conn_id, job_id="job-dead")
+    # Drag the checkpoint back well past the stall threshold — the worker died
+    # two hours ago and wrote nothing since.
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as c:
+        c.execute(
+            sa.text("UPDATE extraction_runs SET checkpoint_at = now() - interval '2 hours' WHERE id = :id"),
+            {"id": run_id},
+        )
+
+    from app.web.router import _source_pipelines
+
+    last_crawl = _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
+    assert last_crawl["status"] == "stalled", "a quiet `running` row must not render as live work"
+    # The stored value is never rewritten — the DERIVATION is the reader's job,
+    # and the row keeps saying what it actually says.
+    assert last_crawl["stored_status"] == "running"
+
+
+def test_last_crawl_still_reports_a_fresh_running_row_as_running(tmp_path, monkeypatch, pg_engine):
+    """The other side of the same rule: a run that checkpointed a moment ago
+    is live, and must keep saying so."""
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
+
+    from src.repositories import extraction_runs_repo
+
+    extraction_runs_repo().start(connection_id=conn_id, job_id="job-live")
+
+    from app.web.router import _source_pipelines
+
+    last_crawl = _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]
+    assert last_crawl["status"] == "running"
+    assert last_crawl["stored_status"] == "running"
+
+
+def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(tmp_path, monkeypatch, pg_engine):
+    """`_crawl_liveness_status` returns immediately for any row that already
+    ended, so the common case (every connection idle) pays nothing for the
+    derivation — and it never reaches the `jobs` table on ANY path, which is
+    what keeps the page fold at its one batched read."""
+    import sqlalchemy as sa
+    from fastapi.testclient import TestClient
+
+    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    for i in range(4):
+        cid = _create_sharepoint_connection_named(f"sp-conn-idle-{i}", scopes=_TWO_SCOPES)
+        _finished_crawl(cid, files_done=i + 1)
+
+    import src.db_pg as db_pg
+    from app.auth.jwt import create_access_token
+    from app.main import create_app
+
+    client = TestClient(create_app())
+    client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
+
+    statements: list = []
+
+    def _capture(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = db_pg.get_engine()
+    sa.event.listen(engine, "before_cursor_execute", _capture)
+    try:
+        resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", _capture)
+
+    assert resp.status_code == 200, resp.text
+    assert len([s for s in statements if "extraction_runs" in s]) == 1
+    job_statements = [s for s in statements if " jobs" in s or "FROM jobs" in s]
+    assert not job_statements, (
+        f"the liveness derivation must never reach the `jobs` table on the page fold: {job_statements[:3]!r}"
+    )

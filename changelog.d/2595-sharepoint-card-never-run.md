@@ -20,4 +20,9 @@
   browser tab never runs. The live poll still refreshes it, through the same
   formatter, and the chip reads the same server-rendered run when no poll has
   landed yet: a failed last run says `Failed`, an open one says `Running`,
-  and a connection that genuinely never ran still says `Never run`.
+  and a connection that genuinely never ran still says `Never run`. A run
+  whose worker died without finalizing it — the row sits at `running`
+  forever — reads `Stalled` rather than live work, by the same
+  checkpoint-age rule the status endpoint already applies, and the state
+  chip now honours that verdict wherever it comes from instead of drawing
+  a live chip beside a red `Last run`.
