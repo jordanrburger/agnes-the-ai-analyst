@@ -792,6 +792,43 @@ notifications:
 issues:
   webhook_url: ""
 
+# --- Support mirror (optional) ---
+# Mirrors issue reports and their replies to an external support tracker over
+# a configured HTTPS endpoint, and applies that tracker's changes back onto
+# the local record. Vendor-neutral by design: Agnes talks to a URL and knows
+# nothing about what is behind it. Leave every key unset and the feature is
+# absent — no outbound job is registered and POST /api/support/changes
+# answers 503. Requires the Postgres app-state backend.
+#
+# THE TWO SECRETS ARE ENVIRONMENT-ONLY and are deliberately not read from
+# this file, because this overlay is admin-writable at runtime through
+# /admin/server-config. Set them in .env:
+#
+#   AGNES_SUPPORT_INTAKE_SECRET   authenticates THIS instance TO the tracker
+#                                 (outbound; sent as a bearer token)
+#   AGNES_SUPPORT_PUSH_SECRET     authenticates the TRACKER to this instance
+#                                 (inbound; checked by /api/support/changes)
+#
+# They are different credentials in opposite directions — never reuse one for
+# both. Writing ${AGNES_SUPPORT_PUSH_SECRET} as a value below also works, but
+# only because config/loader.py resolves it from the environment first.
+# support:
+#   intake_url: ""                 # HTTPS endpoint reports are mirrored to.
+#                                  # Empty = outbound off (inbound still works).
+#                                  # Env override: AGNES_SUPPORT_INTAKE_URL.
+#   cutover_at: "2026-09-17"       # ISO-8601 date or timestamp. Reports created
+#                                  # BEFORE this are never mirrored, so enabling
+#                                  # the feature on an instance with history does
+#                                  # not raise a ticket (and send a mail) for every
+#                                  # report ever filed. A naive value is read as
+#                                  # UTC, never server-local. Unset or unparseable
+#                                  # = nothing is mirrored.
+#                                  # Env override: AGNES_SUPPORT_CUTOVER_AT.
+#   retry_interval: 900            # Seconds between retry-worker runs. Delivery is
+#                                  # immediate (a background task on the write), so
+#                                  # this only picks up what failed. Default 900.
+#                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
+
 # --- Jira integration (optional) ---
 # NOT configured here. connectors/jira/service.py reads JIRA_* environment
 # variables directly (os.environ) — there is no instance.yaml wiring for this
