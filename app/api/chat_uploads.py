@@ -38,8 +38,8 @@ from app.chat.workdir import UPLOADS_DIRNAME, _safe_email_dir
 from app.corpus_ingest import create_single_file_artefact
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
-from src.chat_upload_types import ALLOWED_CONTENT_TYPES as _ALLOWED_CONTENT_TYPES
-from src.chat_upload_types import accepted_extensions
+from src.chat_upload_types import GENERIC_CONTENT_TYPES as _GENERIC_CONTENT_TYPES
+from src.chat_upload_types import accepted_extensions, is_accepted
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -61,9 +61,11 @@ MAX_CHAT_UPLOAD_BYTES: int = 20 * 1024 * 1024  # 20 MB
 
 _CHUNK_SIZE = 64 * 1024  # 64 KB read chunks
 
-# Allowed content types per kind — see src/chat_upload_types.py for why this
-# lives there rather than here: it is the single source both this endpoint's
-# validation and the agent-facing prompt (app/chat/agent_profile.py) read.
+# What an upload may be — see src/chat_upload_types.py for why the allowlist
+# and the "does this qualify" decision live there rather than here: it is the
+# single source this endpoint's validation, this endpoint's rejection message,
+# the browse dialog's `accept` and the agent-facing prompt
+# (app/chat/agent_profile.py) all read.
 
 # Extensions that qualify as data files for table registration.
 _DATA_EXTENSIONS: frozenset[str] = frozenset({".csv", ".parquet", ".xlsx", ".xls"})
@@ -345,17 +347,30 @@ async def chat_upload(
     safe_name = _validate_filename(file.filename)
 
     # --- validate content type ---------------------------------------------
+    # Content type OR extension — see ``is_accepted``. A browser reads the
+    # type it declares out of the machine's OS registry, so checking only the
+    # type made this an OS-registry check wearing an allowlist's clothes: the
+    # same `.rtf` uploaded for one user and 415'd for the next (#2592).
     ct = (file.content_type or "").split(";")[0].strip().lower()
-    allowed_ct = _ALLOWED_CONTENT_TYPES[kind.value]
-    if ct and ct not in allowed_ct:
-        # Names the actual reason (the content type that got rejected) and
-        # what IS accepted, in extensions rather than raw MIME strings — a
-        # wrong type, an oversized file, and a bad filename used to read
-        # alike once this reached the client (#2492).
+    if not is_accepted(kind.value, ct, safe_name):
+        # Names the actual reason and what IS accepted, in extensions rather
+        # than raw MIME strings — a wrong type, an oversized file, and a bad
+        # filename used to read alike once this reached the client (#2492).
+        # Which reason is honest depends on what the browser said: a type it
+        # never identified is not the ground for the refusal, the extension
+        # is, so naming `application/octet-stream` would send the reader
+        # looking for a fix that does not exist.
+        if ct in _GENERIC_CONTENT_TYPES:
+            reason = (
+                f"'{safe_name}' is not a file kind='{kind.value}' accepts. "
+                "Your browser did not identify its type, so its extension decides."
+            )
+        else:
+            reason = f"Content type '{ct}' is not allowed for kind='{kind.value}'."
         raise HTTPException(
             status_code=415,
             detail=(
-                f"Content type '{ct}' is not allowed for kind='{kind.value}'. "
+                f"{reason} "
                 f"Accepted for kind='{kind.value}': {', '.join(accepted_extensions(kind.value))}. "
                 "Rename the file or choose the correct kind."
             ),
