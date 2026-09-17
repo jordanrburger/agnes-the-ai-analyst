@@ -1,7 +1,7 @@
 """Contract for pinning the third-party images the stack runs.
 
-A deployment can pin the reverse proxy and the Postgres side-cars to exact
-references (typically a digest in a registry it controls) through the
+A deployment can pin the reverse proxy and the Postgres side-cars by digest
+(typically to images in a registry it controls) through the
 customer-instance module's ``caddy_image`` / ``postgres_image`` variables. The
 seam is two ``.env`` keys, ``AGNES_CADDY_IMAGE`` / ``AGNES_POSTGRES_IMAGE``:
 
@@ -271,6 +271,36 @@ def test_every_accepted_postgres_pin_is_one_the_datadog_bootstrap_selects(ref, a
     proc = subprocess.run(["bash", "-c", snippet, "_", ref], capture_output=True, text=True, check=True)
     if accepted:
         assert proc.stdout.strip() == "match"
+
+
+def test_postgres_image_contract_names_the_uid_the_module_owns_the_data_dirs_as():
+    """The module prepares every Postgres data directory for one fixed uid, so
+    a pinned image whose `postgres` user has another uid cannot open it. The
+    documented contract must name the uid the chowns actually use."""
+    owners = set()
+    side_car_dirs = set()
+    for path in (TPL, REPO / "scripts/ops/agnes-state-applier-bootstrap.service"):
+        for m in re.finditer(r"chown -R (\d+):(\d+) (\S*postgres)\b", path.read_text()):
+            owners.add((m.group(1), m.group(2)))
+            side_car_dirs.add(m.group(3).rsplit("/", 1)[-1])
+    applier = (REPO / "scripts/ops/agnes-state-applier.sh").read_text()
+    m = re.search(r"stat -c '%u:%g' /data/postgres .*?!= \"(\d+):(\d+)\"", applier)
+    assert m, "agnes-state-applier.sh must check the side-car data dir ownership"
+    owners.add((m.group(1), m.group(2)))
+
+    assert side_car_dirs == {"postgres", "dispatcher-postgres", "kai-agent-postgres"}
+    assert len(owners) == 1, f"the Postgres data dirs disagree on their owner: {sorted(owners)}"
+    (uid, gid) = owners.pop()
+    assert uid == gid
+
+    block = _variable_block((MODULE / "variables.tf").read_text(), "postgres_image")
+    description = re.sub(r"\s+", " ", re.search(r"description = <<-EOT\n(.*?)\n\s*EOT\n", block, re.DOTALL).group(1))
+    docs = re.sub(r"\s+", " ", (REPO / "docs/DEPLOYMENT.md").read_text())
+    section = docs[docs.index("### Pinning the proxy and Postgres images") :]
+    section = section[: section.index("### ", 4)]
+    for where, text in (("postgres_image description", description), ("DEPLOYMENT.md", section)):
+        assert f"uid {uid}" in text, f"{where} must state the uid {uid} the module owns the data dirs as"
+        assert "Alpine variant" in text, f"{where} must require the Alpine variant of the official image"
 
 
 def test_main_tf_forwards_both_variables_into_the_startup_script():

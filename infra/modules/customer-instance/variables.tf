@@ -869,9 +869,16 @@ variable "postgres_image" {
     runs — the app-state `postgres` service and, where enabled,
     `kai-agent-pg` and `dispatcher-pg` — e.g.
     "<registry>/postgres@sha256:<digest>". Empty (the default) keeps
-    `postgres:16-alpine`. Pin the same major version the data
-    directory was initialised with: Postgres does not start on a data
-    directory from another major version.
+    `postgres:16-alpine`.
+
+    The digest must be of the Alpine variant of the official `postgres`
+    image, or of an image with the same `postgres` user (uid 70) and the
+    same entrypoint, at the major version the instance already runs. The
+    module creates and owns the data directories of the `postgres`,
+    `dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image
+    whose `postgres` user has another uid (the Debian variants use 999)
+    cannot open them, and Postgres does not start on a data directory from
+    another major version.
 
     When set, written into /opt/agnes/.env as AGNES_POSTGRES_IMAGE, which
     docker compose interpolates at boot and on every agnes-auto-upgrade tick.
