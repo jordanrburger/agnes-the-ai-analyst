@@ -427,6 +427,27 @@ def _acl_sync_schedule() -> str:
     return schedule if is_valid_schedule(schedule) else "every 4h"
 
 
+def _support_sync_schedule() -> "str | None":
+    """``every Nm`` row for ``support-sync``, or ``None`` when no tracker is
+    configured.
+
+    Off by default, same registration discipline as
+    :func:`_conversation_export_schedule`: absent config means no scheduler
+    row at all rather than a guessed cadence. The cadence is the operator's
+    own ``support.retry_interval`` — this is the retry path, and the
+    immediate sends are what decide how long a reporter actually waits.
+    """
+    try:
+        from app import support_config
+
+        if not support_config.intake_url():
+            return None
+        return _seconds_to_schedule(support_config.retry_interval_seconds())
+    except Exception:
+        logger.exception("scheduler: failed to read the support config")
+        return None
+
+
 def _conversation_export_schedule() -> Optional[str]:
     """``every Nm``/``every Nh`` row for the ``conversation-export`` push-sink
     job (design 2026-09-08 §3.12, Task 11), or ``None`` when
@@ -745,6 +766,11 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # an endpoint IS configured (see _conversation_export_schedule below),
     # unlike ducklake-maintenance/sharepoint-acl, which enqueue
     # unconditionally and rely solely on the handler's own no-op.
+    # The outbound support mirror's retry half. The write paths deliver
+    # immediately; this picks up whatever they did not finish. Registered
+    # only when a tracker is configured (see _support_sync_schedule), and
+    # the handler re-checks that itself against a stale enqueue.
+    "support-sync": {"kind": "support-sync", "idempotency_key": "support-sync"},
     "conversation-export": {
         "kind": "conversation-export",
         "idempotency_key": "conversation-export",
@@ -1175,6 +1201,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # (see `_ENQUEUE_BODIES`) rather than running inline — the handler can
     # legitimately walk the whole conversation history on a cold-start
     # backfill.
+    support_sync_sched = _support_sync_schedule()
+    if support_sync_sched is not None:
+        jobs.append(
+            (
+                "support-sync",
+                support_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["support-sync"],
+            )
+        )
+
     conversation_export_sched = _conversation_export_schedule()
     if conversation_export_sched is not None:
         jobs.append(

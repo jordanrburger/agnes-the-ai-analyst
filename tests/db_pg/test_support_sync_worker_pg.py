@@ -1,0 +1,286 @@
+"""The ``support-sync`` worker: the retry half of the mirror.
+
+The write paths are the delivery path; this is the safety net for whatever
+they did not finish — a tracker that was down, a comment posted before its
+report had filed, a process that died between a successful call and recording
+its result. It calls the SAME ``deliver_*`` the write paths do, so the two
+cannot drift.
+
+Three rules here exist because getting them wrong is not a delay but a
+corruption:
+
+* **An issue stops at its first failed comment, and other issues continue.**
+  A failed first comment and a delivered second puts the conversation
+  backwards in the tracker permanently — nothing reorders a thread after the
+  fact. But one stuck issue must not hold up everyone else's replies.
+* **A tick has a deadline.** Sends are sequential with a 30 s timeout each,
+  so against an unreachable tracker a full drain (50 reports + 100 comments)
+  would run ~75 minutes against a 15-minute interval and ticks would pile up
+  several deep. The batch is abandoned when the interval is nearly spent; the
+  queue is durable and the next tick resumes.
+* **Reports before comments.** A comment cannot land until its report has
+  filed, so doing comments first wastes the whole window on sends that are
+  refused locally anyway.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from tests.db_pg._issue_helpers import add_comment as _comment
+from tests.db_pg._issue_helpers import file_report as _file
+from tests.db_pg._issue_helpers import repo as _repo
+
+
+def _pg_only(state_backend):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
+
+
+@pytest.fixture
+def configured(monkeypatch):
+    """Configured, with the wire severed — see test_support_delivery_pg."""
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    import app.services.support_sender as sender
+
+    def _no_wire(*_a, **_kw):
+        raise AssertionError("a test reached the real HTTP layer")
+
+    monkeypatch.setattr(sender, "_post", _no_wire)
+
+
+def _run():
+    from app.worker.kinds_support_sync import run_support_sync
+
+    return run_support_sync({})
+
+
+def _quiet_write_path(monkeypatch):
+    """Stop the write paths from mirroring, so the worker has work to do."""
+    import app.services.support_sender as sender
+
+    monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult())
+    monkeypatch.setattr(sender, "post_comment", lambda c: sender.SendResult())
+
+
+# ---------------------------------------------------------------------------
+# Off by default
+# ---------------------------------------------------------------------------
+
+
+def test_the_worker_no_ops_when_no_tracker_is_configured(state_backend, seeded_app_both, monkeypatch):
+    """An instance that configures nothing must not be doing work for a
+    feature it does not have — the scheduler row is omitted too, and this is
+    the belt to that braces (a stale manual enqueue)."""
+    _pg_only(state_backend)
+    monkeypatch.delenv("AGNES_SUPPORT_INTAKE_URL", raising=False)
+    monkeypatch.setattr("app.support_config.intake_url", lambda: "")
+
+    assert _run() == {"skipped": "not_configured"}
+
+
+# ---------------------------------------------------------------------------
+# Draining
+# ---------------------------------------------------------------------------
+
+
+def test_it_sends_what_the_write_path_could_not(state_backend, seeded_app_both, configured, monkeypatch):
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    _quiet_write_path(monkeypatch)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    assert _repo().get(row["id"])["external_key"] is None, "the write path left it queued"
+
+    monkeypatch.setattr(sender, "post_file", lambda r: sender.SendResult(external_id="SUP-7"))
+    result = _run()
+
+    assert result["reports_sent"] == 1
+    assert _repo().get(row["id"])["external_key"] == "SUP-7"
+
+
+def test_reports_are_sent_before_comments(state_backend, seeded_app_both, configured, monkeypatch):
+    """A comment cannot land until its report has filed, so comments first
+    would spend the whole window on sends refused locally anyway."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    _comment(c, row["id"], token, "a follow-up")
+
+    order: list[str] = []
+    monkeypatch.setattr(sender, "post_file", lambda r: order.append("file") or sender.SendResult(external_id="SUP-7"))
+    monkeypatch.setattr(
+        sender, "post_comment", lambda cm: order.append("comment") or sender.SendResult(external_id="120388")
+    )
+    _run()
+
+    assert order == ["file", "comment"], "the comment had nothing to attach to until the report filed"
+
+
+def test_one_issue_stops_at_its_first_failed_comment(state_backend, seeded_app_both, configured, monkeypatch):
+    """Ordering is permanent in the tracker: a failed first comment and a
+    delivered second reads backwards for ever.
+
+    Note WHERE this is enforced. The worker keeps a `stalled` set, but that
+    is an optimization — `deliver_comment` independently refuses any comment
+    that is not its issue's oldest unsent one, so this property survives the
+    worker's set being removed. The assertion below on `attempted` is what
+    tells the two apart: it pins the optimization, while `sent` pins the
+    guarantee.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    first = _comment(c, row["id"], token, "first")
+    second = _comment(c, row["id"], token, "second")
+
+    sent: list[str] = []
+    considered: list[str] = []
+
+    def _fail_the_first(cm):
+        if cm["id"] == first["id"]:
+            return sender.SendResult()  # transient
+        sent.append(cm["id"])
+        return sender.SendResult(external_id="120388")
+
+    # Count at the DELIVERY layer, not the wire: without the worker's
+    # `stalled` set the second comment still reaches `deliver_comment` and is
+    # refused there, so counting `post_comment` cannot tell the two apart.
+    real_deliver = sender.deliver_comment
+
+    def _counting_deliver(cm):
+        considered.append(cm["id"])
+        return real_deliver(cm)
+
+    monkeypatch.setattr(sender, "post_comment", _fail_the_first)
+    monkeypatch.setattr(sender, "deliver_comment", _counting_deliver)
+    _run()
+
+    assert sent == [], "the second must not overtake the first"
+    assert considered == [first["id"]], "the stalled issue's later comments should not be re-examined"
+    assert _repo().list_comments(row["id"])[1]["id"] == second["id"]
+
+
+def test_a_stuck_issue_does_not_hold_up_another(state_backend, seeded_app_both, configured, monkeypatch):
+    """The other half of the same rule: stopping one thread must not stop
+    every other reporter's replies behind it."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    stuck = _file(c, token, title="stuck")
+    healthy = _file(c, token, title="healthy")
+    _repo().mark_external_filed(stuck["id"], external_key="SUP-1")
+    _repo().mark_external_filed(healthy["id"], external_key="SUP-2")
+    _comment(c, stuck["id"], token, "cannot send")
+    ok_comment = _comment(c, healthy["id"], token, "can send")
+
+    sent: list[str] = []
+
+    def _fail_only_the_stuck_issue(cm):
+        if cm["issue_id"] == stuck["id"]:
+            return sender.SendResult()
+        sent.append(cm["id"])
+        return sender.SendResult(external_id="120388")
+
+    monkeypatch.setattr(sender, "post_comment", _fail_only_the_stuck_issue)
+    _run()
+
+    assert sent == [ok_comment["id"]]
+
+
+# ---------------------------------------------------------------------------
+# The deadline
+# ---------------------------------------------------------------------------
+
+
+def test_a_tick_stops_at_its_deadline_instead_of_overrunning(state_backend, seeded_app_both, configured, monkeypatch):
+    """Sends are sequential with a 30s timeout each, so an unreachable
+    tracker would make one full drain run far past the retry interval and
+    ticks would pile up several deep — the thing the timeout exists to
+    prevent, arriving by another route.
+
+    The queue is durable, so abandoning a batch costs nothing but time: the
+    next tick resumes where this one stopped.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+    import app.worker.kinds_support_sync as worker
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    for n in range(4):
+        _file(c, token, title=f"report {n}")
+
+    attempts: list[str] = []
+
+    def _slow(row):
+        attempts.append(row["id"])
+        return sender.SendResult(external_id="SUP-7")
+
+    monkeypatch.setattr(sender, "post_file", _slow)
+    # A deadline already spent: the loop must stop before the second send.
+    monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 0.0)
+
+    result = _run()
+
+    assert len(attempts) <= 1, f"kept sending past the deadline: {len(attempts)} attempts"
+    assert result.get("deadline_reached") is True
+
+
+def test_what_a_deadline_leaves_behind_is_sent_by_the_next_tick(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """Abandoning a batch must lose nothing — the absence of a delivery
+    marker IS the queue, so the rest is still queued."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+    import app.worker.kinds_support_sync as worker
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    rows = [_file(c, token, title=f"report {n}") for n in range(3)]
+
+    monkeypatch.setattr(sender, "post_file", lambda r: sender.SendResult(external_id="SUP-7"))
+    monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 0.0)
+    _run()
+
+    monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 900.0)
+    _run()
+
+    assert all(_repo().get(r["id"])["external_key"] == "SUP-7" for r in rows)
+
+
+def test_one_exploding_row_does_not_end_the_tick(state_backend, seeded_app_both, configured, monkeypatch):
+    """The delivery layer carries its own boundary; this pins that the worker
+    benefits from it rather than dying on the first bad row."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    bad = _file(c, token, title="explodes")
+    good = _file(c, token, title="fine")
+
+    def _explode_on_one(row):
+        if row["id"] == bad["id"]:
+            raise RuntimeError("bad row")
+        return sender.SendResult(external_id="SUP-7")
+
+    monkeypatch.setattr(sender, "post_file", _explode_on_one)
+    _run()
+
+    assert _repo().get(good["id"])["external_key"] == "SUP-7"
+    assert _repo().get(bad["id"])["external_key"] is None, "still queued, not stranded"
