@@ -9,6 +9,7 @@ builds its own cannot skip the validation the decoder does.
 from __future__ import annotations
 
 import base64
+from collections.abc import Sequence
 from typing import NoReturn
 
 from fastapi import HTTPException
@@ -20,6 +21,16 @@ _PREFIX = "o:"
 #: another: an offset decoded as a row id (or the reverse) would silently
 #: page the wrong thing instead of answering `invalid_cursor`.
 _ID_PREFIX = "k:"
+
+#: Composite-key cursors (`encode_key_cursor`) carry every component of the
+#: ordering, under their own prefix for the same reason.
+_KEY_PREFIX = "t:"
+
+#: Field separator inside a cursor payload. ASCII Unit Separator: it cannot
+#: occur in an id, an ISO timestamp or any other ordering component we
+#: encode, and `encode_*` refuses a part that contains it rather than
+#: producing a cursor that decodes into a different shape.
+_SEP = "\x1f"
 
 #: The one `400 invalid_cursor` body every paged route in this family
 #: answers with (task-13 final-review I-3) — `agnes library list` and
@@ -102,7 +113,7 @@ def _decode_payload(cursor: str) -> str:
         raise ValueError("malformed cursor") from exc
 
 
-def encode_id_cursor(row_id: str) -> str:
+def encode_id_cursor(row_id: str, *, scope: str = "") -> str:
     """A KEYSET cursor naming the last row of a page.
 
     The offset pair above is right for a list the server rebuilds per
@@ -114,19 +125,66 @@ def encode_id_cursor(row_id: str) -> str:
     """
     if not row_id:
         raise ValueError("row id must not be empty")
-    return base64.urlsafe_b64encode(f"{_ID_PREFIX}{row_id}".encode()).decode().rstrip("=")
+    if _SEP in scope or _SEP in row_id:
+        raise ValueError("cursor parts must not contain the separator")
+    return base64.urlsafe_b64encode(f"{_ID_PREFIX}{scope}{_SEP}{row_id}".encode()).decode().rstrip("=")
 
 
-def decode_id_cursor(cursor: str | None) -> str | None:
+def decode_id_cursor(cursor: str | None, *, scope: str = "") -> str | None:
     """Row id for a keyset `cursor`, or `None` when it is absent (start of
-    the sequence). Raises ValueError on junk — including an OFFSET cursor,
-    which names a different kind of position entirely."""
+    the sequence).
+
+    Raises ValueError on junk — including an OFFSET cursor (a different kind
+    of position entirely) and a cursor issued for a DIFFERENT `scope`. The
+    scope is what binds a cursor to the collection it names a position in:
+    a messages cursor carries its conversation id, so one conversation's
+    cursor replayed against another is refused instead of resolving that
+    other conversation's row and silently skipping messages (Devin Review on
+    #2529, round 5)."""
     if not cursor:
         return None
     raw = _decode_payload(cursor)
     if not raw.startswith(_ID_PREFIX):
         raise ValueError("malformed cursor")
-    row_id = raw[len(_ID_PREFIX) :]
-    if not row_id:
+    payload = raw[len(_ID_PREFIX) :]
+    cursor_scope, sep, row_id = payload.partition(_SEP)
+    if not sep or not row_id or cursor_scope != scope:
         raise ValueError("malformed cursor")
     return row_id
+
+
+def encode_key_cursor(parts: Sequence[str]) -> str:
+    """A keyset cursor over a COMPOSITE ordering key — every component of
+    the sort, in the order the list sorts by, ending with a value that makes
+    it unique (a row id).
+
+    For a list whose order is rebuilt per request (the conversations list:
+    pinned first, then last message, then start), an offset cursor is not a
+    position at all — a conversation pinned or answered between two pages
+    shifts the whole list under it, and the next page repeats or skips rows
+    (Devin Review on #2529, round 5). Comparing sort keys instead means the
+    next page is "everything that sorts after this row", which no longer
+    depends on how many rows precede it.
+    """
+    if not parts:
+        raise ValueError("a key cursor needs at least one part")
+    if any(_SEP in part for part in parts):
+        raise ValueError("cursor parts must not contain the separator")
+    raw = _KEY_PREFIX + _SEP.join(parts)
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def decode_key_cursor(cursor: str | None, *, parts: int) -> tuple[str, ...] | None:
+    """The composite key in `cursor`, or `None` when it is absent. Raises
+    ValueError on junk, on an offset/id cursor, and on a key of the wrong
+    width (a cursor minted by an older, differently-ordered version of the
+    same list must not be applied to the new ordering)."""
+    if not cursor:
+        return None
+    raw = _decode_payload(cursor)
+    if not raw.startswith(_KEY_PREFIX):
+        raise ValueError("malformed cursor")
+    key = tuple(raw[len(_KEY_PREFIX) :].split(_SEP))
+    if len(key) != parts:
+        raise ValueError("malformed cursor")
+    return key

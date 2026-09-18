@@ -39,10 +39,10 @@ from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.cursor import (
     check_limit,
-    decode_cursor,
     decode_id_cursor,
-    encode_cursor,
+    decode_key_cursor,
     encode_id_cursor,
+    encode_key_cursor,
     raise_invalid_cursor,
 )
 from app.resource_types import ResourceType
@@ -397,6 +397,31 @@ def _session_row(s: Any, agent_label_cache: dict[str, str]) -> dict:
     }
 
 
+#: The conversation list's ordering, component by component, exactly as the
+#: repositories sort it (`pinned_at DESC NULLS LAST, last_message_at DESC
+#: NULLS LAST, started_at DESC`) plus the row id as a total tie-break. Named
+#: once because the paging cursor carries this key and `decode_key_cursor`
+#: refuses a cursor of a different width — a cursor minted by a version that
+#: ordered the list differently must not be applied to this one.
+_SESSION_KEY_FIELDS = ("pinned_at", "last_message_at", "started_at", "id")
+
+
+def _session_sort_key(s) -> tuple[str, str, str, str]:
+    """One conversation's position in the list, as comparable strings.
+
+    ISO-8601 sorts lexicographically in timestamp order, and `""` for a NULL
+    sorts below every real timestamp — which under the descending comparison
+    is exactly the repositories' `NULLS LAST`. The id last makes the key
+    total, so two conversations that tie on all three timestamps still have
+    a stable, reproducible order to page across.
+    """
+
+    def _iso(value) -> str:
+        return value.isoformat() if value is not None else ""
+
+    return (_iso(s.pinned_at), _iso(s.last_message_at), _iso(s.started_at), str(s.id))
+
+
 @router.get("/sessions")
 async def list_sessions(
     request: Request,
@@ -438,18 +463,35 @@ async def list_sessions(
     if not paged:
         return [_session_row(s, agent_label_cache) for s in rows]
     try:
-        offset = decode_cursor(cursor)
+        boundary = decode_key_cursor(cursor, parts=len(_SESSION_KEY_FIELDS))
     except ValueError:
         raise_invalid_cursor()
     size = limit or SESSIONS_DEFAULT_PAGE_SIZE
-    total = len(rows)
+    # KEYSET, not an offset (Devin Review on #2529, round 5). This list is
+    # rebuilt and re-sorted on every request, so an offset is not a position
+    # in it: a conversation pinned or answered between two pages shifts the
+    # whole list, and the next page repeated a row it had already returned.
+    # Comparing sort keys makes the next page "everything that sorts after
+    # this row", which does not depend on how many rows precede it.
+    #
+    # Traversal is deliberately NOT a snapshot: a conversation that moves
+    # AHEAD of the boundary mid-traversal (it gets pinned, or answers) is
+    # not repeated, and one that moves BEHIND it can be missed — the list a
+    # caller is walking is live. What the keyset guarantees is that no row
+    # is served twice and no row is skipped merely because its neighbours
+    # moved.
+    rows = sorted(rows, key=_session_sort_key, reverse=True)
+    if boundary is not None:
+        rows = [s for s in rows if _session_sort_key(s) < boundary]
     # Slice BEFORE projecting (task-5-review Important 4): `_session_row`
     # does an agent-label lookup per distinct agent id, so projecting the
     # whole result set before slicing did that work for every row a caller
     # asked NOT to see on a `?limit=1` page over a large history.
-    page = [_session_row(s, agent_label_cache) for s in rows[offset : offset + size]]
-    more = offset + size < total
-    return {"sessions": page, "next_cursor": encode_cursor(offset + size) if more else None}
+    window = rows[:size]
+    page = [_session_row(s, agent_label_cache) for s in window]
+    more = len(rows) > size
+    next_cursor = encode_key_cursor(_session_sort_key(window[-1])) if more and window else None
+    return {"sessions": page, "next_cursor": next_cursor}
 
 
 class PinSessionBody(BaseModel):
@@ -1475,8 +1517,19 @@ async def list_messages(
         # the long-transcript export this paging exists to serve. `cursor`
         # wins over `after_id` when both arrive: it already accounts for
         # where the first page started.
-        resume_id = decode_id_cursor(cursor) if cursor else after_id
+        # `scope=chat_id` binds the cursor to THIS conversation: one
+        # conversation's cursor replayed against another used to resolve
+        # that conversation's message and silently skip everything older
+        # (Devin Review on #2529, round 5). The repository now scopes the
+        # `after_id` lookup by session too, so a hand-written `after_id`
+        # cannot reach across conversations either.
+        resume_id = decode_id_cursor(cursor, scope=chat_id) if cursor else after_id
     except ValueError:
+        raise_invalid_cursor()
+    if cursor and resume_id and not repo.has_message(chat_id, resume_id):
+        # A well-formed cursor for this conversation that names a message it
+        # no longer has (deleted mid-export) is not a position in it — say so
+        # instead of quietly restarting the transcript from the top.
         raise_invalid_cursor()
     size = limit or MESSAGES_DEFAULT_PAGE_SIZE
     # One row beyond the page is what says whether there IS a next page,
@@ -1489,7 +1542,10 @@ async def list_messages(
     # `resolve_document_url` lookup per `document:` claim — for every
     # assistant message.
     page = [_message_row(m, user) for m in rows]
-    return {"messages": page, "next_cursor": encode_id_cursor(rows[-1].id) if more and rows else None}
+    return {
+        "messages": page,
+        "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
+    }
 
 
 @router.delete("/sessions/{chat_id}", status_code=204)

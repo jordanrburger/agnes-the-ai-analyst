@@ -775,7 +775,16 @@ class ChatRepository:
         cutoff = None
         cutoff_id = None
         if after_id:
-            row = self._conn.execute("SELECT created_at FROM chat_messages WHERE id = ?", [after_id]).fetchone()
+            # Resolved WITHIN this session (Devin Review on #2529, round 5):
+            # an id from another conversation used to resolve that
+            # conversation's `created_at` and apply it as this one's lower
+            # bound, so a foreign cursor silently skipped every message
+            # older than it. Out of scope now means "no cutoff", the same
+            # answer an unknown id has always produced.
+            row = self._conn.execute(
+                "SELECT created_at FROM chat_messages WHERE id = ? AND session_id = ?",
+                [after_id, session_id],
+            ).fetchone()
             if row is not None:
                 cutoff = row[0]
                 cutoff_id = after_id
@@ -841,6 +850,26 @@ class ChatRepository:
         if self._messages_pg is not None:
             return self._messages_pg.has_turn(session_id, turn_id)
         return False
+
+    def has_message(self, session_id: str, message_id: str) -> bool:
+        """Whether ``message_id`` is a message of ``session_id``.
+
+        The paged messages route's cursor check: a cursor naming a message
+        this conversation does not have is not a position in it, and must
+        answer `invalid_cursor` rather than silently restarting the
+        transcript from the beginning (Devin Review on #2529, round 5).
+        Unlike ``has_turn`` this works on both backends — ``id`` and
+        ``session_id`` are columns the frozen DuckDB schema has too.
+        """
+        if self._messages_pg is not None:
+            return self._messages_pg.has_message(session_id, message_id)
+        if not session_id or not message_id:
+            return False
+        row = self._conn.execute(
+            "SELECT 1 FROM chat_messages WHERE id = ? AND session_id = ?",
+            [message_id, session_id],
+        ).fetchone()
+        return row is not None
 
     def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
         """See ``ChatMessagePgRepository.assistant_message_for_turn``. The

@@ -872,6 +872,61 @@ def test_sessions_limit_switches_to_the_paged_envelope(api_client: TestClient, l
     assert body2["next_cursor"] is None
 
 
+def test_sessions_paging_does_not_repeat_a_row_when_the_list_reorders(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 5: the sessions cursor was an array offset over a
+    list that is rebuilt and re-sorted per request, so pinning (or answering)
+    a conversation between two pages shifted everything under the offset and
+    page two handed back a row page one had already returned.
+
+    Traversal is not a snapshot — a row that moves AHEAD of the boundary is
+    not chased — but no row may be served twice."""
+    a = _seed_session(api_client, title="a")
+    b = _seed_session(api_client, title="b")
+    _seed_session(api_client, title="c")
+
+    page1 = api_client.get("/api/chat/sessions", params={"limit": 1}).json()
+    assert len(page1["sessions"]) == 1
+    first_id = page1["sessions"][0]["id"]
+
+    # The mutation Devin's example uses: pin a conversation that has not been
+    # returned yet, which moves it to the head of the list.
+    moved = b if b != first_id else a
+    assert api_client.put(f"/api/chat/sessions/{moved}/pin", json={"pinned": True}).status_code == 200
+
+    page2 = api_client.get("/api/chat/sessions", params={"limit": 5, "cursor": page1["next_cursor"]}).json()
+    returned = [row["id"] for row in page2["sessions"]]
+    assert first_id not in returned, "an offset cursor re-served page one's row after the reorder"
+
+
+def test_sessions_full_traversal_covers_every_row_exactly_once(api_client: TestClient, logged_in_user):
+    ids = {_seed_session(api_client, title=f"s{i}") for i in range(7)}
+    seen: list[str] = []
+    cursor = None
+    for _ in range(10):
+        params: dict = {"limit": 2}
+        if cursor:
+            params["cursor"] = cursor
+        body = api_client.get("/api/chat/sessions", params=params).json()
+        seen.extend(row["id"] for row in body["sessions"])
+        cursor = body["next_cursor"]
+        if not cursor:
+            break
+    assert cursor is None
+    assert sorted(seen) == sorted(ids)
+    assert len(seen) == len(set(seen)), "a row was served twice"
+
+
+def test_sessions_rejects_an_offset_cursor(api_client: TestClient, logged_in_user):
+    """The old cursor shape is not a position in the new (keyset) ordering —
+    it must be refused, never reinterpreted."""
+    from app.cursor import encode_cursor
+
+    _seed_session(api_client, title="one")
+    r = api_client.get("/api/chat/sessions", params={"limit": 1, "cursor": encode_cursor(1)})
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
 def test_sessions_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_in_user):
     r = api_client.get("/api/chat/sessions", params={"limit": 1, "cursor": "not-a-cursor"})
     assert r.status_code == 400
@@ -1053,6 +1108,65 @@ def test_paged_messages_read_one_page_per_request(api_client: TestClient, logged
     assert len(calls) == 3, f"one repository read per page, got {len(calls)}"
     assert [call["limit"] for call in calls] == [401, 401, 401]
     assert calls[0]["after_id"] is None and calls[1]["after_id"] and calls[2]["after_id"]
+
+
+def test_a_cursor_from_another_conversation_is_refused(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 5: a keyset cursor is a message id, and both
+    repositories resolved it with an UNSCOPED lookup — conversation A's
+    cursor replayed against B applied A's timestamp as B's lower bound and
+    silently dropped every earlier B message. The cursor is bound to its
+    conversation now."""
+    repo = api_client.app.state.chat_repo
+    a = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    b = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    for i in range(3):
+        repo.append_message(session_id=a["id"], role="user", content=f"a{i}", sender_email=None)
+    for i in range(3):
+        repo.append_message(session_id=b["id"], role="user", content=f"b{i}", sender_email=None)
+
+    page_a = api_client.get(f"/api/chat/sessions/{a['id']}/messages", params={"limit": 1}).json()
+    foreign = page_a["next_cursor"]
+    assert foreign
+
+    r = api_client.get(f"/api/chat/sessions/{b['id']}/messages", params={"cursor": foreign})
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["error"] == "invalid_cursor"
+
+    # And B's own transcript is still whole.
+    whole = api_client.get(f"/api/chat/sessions/{b['id']}/messages", params={"limit": 50}).json()
+    assert [m["content"] for m in whole["messages"]] == ["b0", "b1", "b2"]
+
+
+def test_a_raw_after_id_from_another_conversation_cannot_skip_messages(api_client: TestClient, logged_in_user):
+    """`after_id` is a query parameter of its own, so the repository-level
+    scoping is what protects it — a foreign id is simply not a position in
+    this conversation, and the transcript answers from the start rather than
+    from another conversation's timestamp."""
+    repo = api_client.app.state.chat_repo
+    a = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    b = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo.append_message(session_id=b["id"], role="user", content="b-old", sender_email=None)
+    late = repo.append_message(session_id=a["id"], role="user", content="a-late", sender_email=None)
+    repo.append_message(session_id=b["id"], role="user", content="b-new", sender_email=None)
+
+    late_id = late.id if hasattr(late, "id") else late["id"]
+    rows = api_client.get(f"/api/chat/sessions/{b['id']}/messages", params={"after_id": late_id}).json()
+    assert [m["content"] for m in rows] == ["b-old", "b-new"], "a foreign after_id must not bound this transcript"
+
+
+def test_a_cursor_naming_a_deleted_message_is_refused(api_client: TestClient, logged_in_user):
+    repo = api_client.app.state.chat_repo
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    for i in range(3):
+        repo.append_message(session_id=c["id"], role="user", content=f"m{i}", sender_email=None)
+    body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 1}).json()
+    from app.cursor import encode_id_cursor
+
+    ghost = encode_id_cursor("msg_does_not_exist", scope=c["id"])
+    assert body["next_cursor"]
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"cursor": ghost})
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_cursor"
 
 
 def test_messages_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_in_user):

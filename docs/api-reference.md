@@ -3564,7 +3564,14 @@ field ever being non-empty.
 
 - /api/chat/citation
 - /api/chat/journey
-- /api/chat/sessions
+- /api/chat/sessions — `GET`. `archived`/`all`/`limit`/`cursor` opt into the
+  paged envelope `{sessions, next_cursor}`. The cursor is KEYSET over the
+  list's own ordering (pinned, last message, start, id): the list is rebuilt
+  per request, so an offset would repeat or skip rows whenever a conversation
+  was pinned or answered mid-traversal. Traversal is deliberately not a
+  snapshot — a conversation that moves ahead of the boundary between pages is
+  not chased — but no row is served twice. An offset cursor from an older
+  build answers `400 invalid_cursor`.
 - /api/chat/sessions/{chat_id}
 - /api/chat/sessions/{chat_id}/archived
 - /api/chat/sessions/{chat_id}/cost
@@ -3583,7 +3590,12 @@ field ever being non-empty.
   stays bounded by the repository's own slice. The cursor is KEYSET (it
   names the page's last message, so one page of output costs one read — an
   offset would re-read the thread per page) and, like every cursor here,
-  opaque: a corrupted or foreign one answers `400 invalid_cursor`.
+  opaque: a corrupted one answers `400 invalid_cursor`, and so does one
+  issued for a DIFFERENT conversation or naming a message this conversation
+  no longer has — a cursor is a position in one transcript, never a bare
+  timestamp that another transcript could be cut at. (`after_id`, the
+  route's own parameter, is likewise resolved only within this conversation
+  in both repository backends.)
 - /api/chat/sessions/{chat_id}/permanent — `DELETE`, permanently deletes one
   of the caller's own conversations. Optional `require_archived=true` makes
   the server refuse a conversation that is not archived with a typed `409

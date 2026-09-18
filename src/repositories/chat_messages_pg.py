@@ -133,9 +133,12 @@ class ChatMessagePgRepository:
             cutoff = None
             cutoff_id = None
             if after_id:
+                # Scoped to THIS session — see the DuckDB sibling: a foreign
+                # id used to resolve another conversation's timestamp and
+                # apply it as this conversation's lower bound.
                 cutoff = conn.execute(
-                    sa.text("SELECT created_at FROM chat_messages WHERE id = :id"),
-                    {"id": after_id},
+                    sa.text("SELECT created_at FROM chat_messages WHERE id = :id AND session_id = :session_id"),
+                    {"id": after_id, "session_id": session_id},
                 ).scalar()
                 if cutoff is not None:
                     cutoff_id = after_id
@@ -379,6 +382,19 @@ class ChatMessagePgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def has_message(self, session_id: str, message_id: str) -> bool:
+        """Whether ``message_id`` is a message of ``session_id`` — the paged
+        messages route's cursor check (see the DuckDB sibling
+        ``ChatRepository.has_message``)."""
+        if not session_id or not message_id:
+            return False
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT 1 FROM chat_messages WHERE id = :id AND session_id = :session_id LIMIT 1"),
+                {"id": message_id, "session_id": session_id},
+            ).first()
+        return row is not None
 
     def has_turn(self, session_id: str, turn_id: str) -> bool:
         """Whether ``turn_id`` is a turn of ``session_id`` -- i.e. at least

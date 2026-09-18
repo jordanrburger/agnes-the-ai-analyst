@@ -79,6 +79,14 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **A conversation's transcript can no longer be cut short by another
+  conversation's paging token.** A cursor (or `after_id`) from a different
+  conversation resolved that conversation's position and silently dropped
+  the older half of the transcript it was used on; a cursor now belongs to
+  one conversation and anything else answers `invalid_cursor`.
+- **Paging the conversations list no longer repeats or loses rows when the
+  list reorders.** Pinning a conversation, or receiving an answer in one,
+  while paging used to hand back a row the previous page had already shown.
 - **`agnes library upload` streams the file** instead of reading all of it
   into memory first, so a large artifact no longer costs its own size in RAM.
 - **`GET /api/me` always tells a client where to open this instance.**
