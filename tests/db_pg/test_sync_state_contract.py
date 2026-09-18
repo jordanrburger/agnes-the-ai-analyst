@@ -642,3 +642,48 @@ def test_a_reassigning_sync_keeps_only_its_own_history_event(sync_repo):
         history = repo.get_sync_history("sales")
         assert len(history) == 1
         assert history[0]["rows"] == 1
+
+
+def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine, monkeypatch):
+    """`FOR UPDATE` locks a row that EXISTS. On a key neither writer has
+    created yet it locks nothing, so a resolved `'id'` writer and a fallback
+    `'name'` writer both passed the verdict, and Postgres then serialized
+    them at the primary key with no second check — the upsert kept the
+    `'id'` and took the name writer's snapshot (Devin Review on #2633).
+
+    Whichever order they land in, the row must end up wholly the id writer's:
+    either the name writer went first and was reassigned away, or it went
+    second and was refused.
+    """
+    import threading
+
+    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    start = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def _write(kind: str, hash_: str, rows: int):
+        try:
+            start.wait(timeout=10)
+            repo.update_sync(table_id="sales", rows=rows, file_size_bytes=rows, hash=hash_, key_kind=kind)
+        except BaseException as e:  # noqa: BLE001 — surfaced by the assert below
+            errors.append(e)
+
+    threads = [
+        threading.Thread(target=_write, args=(KEY_KIND_ID, "live", 5)),
+        threading.Thread(target=_write, args=(KEY_KIND_NAME, "orphan", 99)),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors, errors
+    state = repo.get_table_state("sales")
+    assert state["key_kind"] == KEY_KIND_ID
+    # The decisive part: never the name writer's payload under the id's
+    # provenance, which is what the unserialized version produced.
+    assert state["hash"] == "live"
+    assert state["rows"] == 5
+    assert len(repo.get_sync_history("sales")) == 1

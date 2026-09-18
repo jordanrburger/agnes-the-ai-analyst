@@ -295,7 +295,11 @@ costs a live table its manifest entry and keeping it mis-advertises.
   branch means — no registry row carried that name) never lands on a row
   already claimed as some table's `'id'`, because `key_kind_upsert_sql` would
   keep the `'id'` while the rest of the write replaced that table's hash,
-  timestamp and status, and no reader could tell.
+  timestamp and status, and no reader could tell. Both decisions are taken
+  under a transaction-scoped advisory lock on the key rather than a row lock:
+  `FOR UPDATE` protects only a row that exists, so on a key neither writer had
+  created yet both passed the verdict and Postgres serialized them at the
+  primary key with no second check.
 - **Every surface, not just the loud ones.** A keyed `get_table_state(id)` is
   the same collision on a quieter surface — the registry list refuses the
   orphan and then the table page renders it. So the detail views (catalog page,

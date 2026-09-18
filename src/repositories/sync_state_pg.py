@@ -28,6 +28,13 @@ from src.sync_state_key import (
 
 logger = logging.getLogger(__name__)
 
+#: Advisory-lock namespace for the per-key `sync_state` write serialization
+#: in `_claim_row`. Distinct from the registry write lock's 1979
+#: (`src/repositories/access_policy_revisions_pg.py`) so writers of the two
+#: never wait on each other; both are keyed on `hashtext(<the key>)`, so
+#: writers of DIFFERENT keys never do either.
+_LOCK_NAMESPACE = 2606
+
 
 def _status_upsert_snapshot_sql() -> str:
     """The SET-clause fragment `set_error` / `set_skipped` append so a
@@ -50,10 +57,22 @@ class SyncStatePgRepository:
         prepare the row if it is changing hands. Returns False when the write
         must be dropped entirely.
 
-        Must be called first inside the caller's transaction: it takes
-        ``FOR UPDATE`` on the row, so the verdict and the write that follows
-        it are one critical section against a concurrent writer of the same
-        key.
+        Must be called first inside the caller's transaction. It takes a
+        transaction-scoped ADVISORY lock on the key, then reads the row, so
+        the verdict and the write that follows it are one critical section
+        against a concurrent writer of the same key.
+
+        The advisory lock is what makes that true, and ``FOR UPDATE`` alone
+        was not: a row lock protects only a row that EXISTS, so two FIRST
+        writes to one key — a resolved ``'id'`` writer and a fallback
+        ``'name'`` one — both saw no row, both passed, and Postgres then
+        serialized them at the primary key with no second verdict. The
+        upsert kept the ``'id'`` and took the name writer's snapshot, which
+        is the case this whole method exists to prevent (Devin Review on
+        #2633). An advisory lock exists whether the row does or not, and
+        being transaction-scoped it is released by the commit or rollback
+        rather than by this method. It is also cross-process, which the
+        api-plus-worker shape of these writers requires.
 
         Two cases, both #2606 collisions between a table's key and another's
         (Devin Review on #2633):
@@ -74,6 +93,10 @@ class SyncStatePgRepository:
         runs as the new owner's in the Activity Center and in
         ``get_sync_history``.
         """
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(:ns, hashtext(:t))"),
+            {"ns": _LOCK_NAMESPACE, "t": table_id},
+        )
         prior = conn.execute(
             sa.text("SELECT key_kind FROM sync_state WHERE table_id = :t FOR UPDATE"),
             {"t": table_id},
