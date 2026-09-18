@@ -100,6 +100,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.sync_state_key import sync_state_row_for_registry_row
 
 
 def _resolved_home_route() -> str:
@@ -6092,7 +6093,9 @@ async def catalog_package_detail(
     tables = []
     for tr in table_rows:
         full = table_repo.get(tr["id"]) or {}
-        st = sync_states.get(tr["id"]) or {}
+        # #2606: through the shared resolver, so an orphan keyed by the NAME
+        # of an unregistered table is not reported as this table's state.
+        st = sync_state_row_for_registry_row(full or tr, sync_states) or {}
         size = st.get("file_size_bytes") or 0
         tables.append(
             {
@@ -9759,7 +9762,7 @@ async def admin_package_detail(
             # is a member they cannot remove.
             tables.append({"id": tid, "name": tid, "missing": True, "mode": _mode_words(None)})
             continue
-        st = states.get(tid) or {}
+        st = sync_state_row_for_registry_row(row, states) or {}  # #2606
         last = _aware(st.get("last_sync"))
         if last is not None and (newest_sync is None or last > newest_sync):
             newest_sync = last
@@ -10901,7 +10904,7 @@ def _source_inventory(user: dict | None = None) -> dict:
         errors = 0
         latest = None
         for t in own:
-            st = states.get(t["id"]) or {}
+            st = sync_state_row_for_registry_row(t, states) or {}  # #2606
             if (st.get("status") or "") not in ("", "ok", "skipped"):
                 errors += 1
             ts = st.get("last_sync")

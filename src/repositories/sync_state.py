@@ -66,6 +66,7 @@ class SyncStateRepository:
         duration_ms: Optional[int] = None,
         bump_last_sync: bool = True,
         parts: Optional[List[Dict[str, Any]]] = None,
+        key_kind: Optional[str] = None,
     ) -> None:
         """Upsert the row's sync bookkeeping.
 
@@ -78,6 +79,18 @@ class SyncStateRepository:
         list of ``{path, hash, size_bytes}``. ``None`` (the default) means a
         single-file table and writes SQL NULL, so the manifest/pull keep
         treating it as single-file (backward compatible).
+
+        ``key_kind`` is the #2606 provenance for ``table_id`` — ``'id'`` when
+        the key is a ``table_registry.id``, ``'name'`` when it is the bare
+        table name (``src.sync_state_key``). **Accepted and ignored here:**
+        the column is Postgres-only under the A3 ratchet (``docs/
+        migrations.md`` -> "Extending an EXISTING (frozen pre-A3) pair"), so
+        this frozen DuckDB sibling has nothing to store it in and its rows
+        read back without the key — which every reader treats as
+        ``'unknown'`` and resolves the legacy id-first/name-second way. The
+        parameter exists so the two repos keep identical signatures
+        (``tests/db_pg/test_repo_method_parity.py``) and so a writer threads
+        the provenance once, for whichever backend can keep it.
         """
         now = datetime.now(timezone.utc) if bump_last_sync else None
         parts_json = json.dumps(parts) if parts is not None else None
@@ -145,7 +158,7 @@ class SyncStateRepository:
         ).fetchall()
         return {r[0]: int(r[1]) for r in rows}
 
-    def set_error(self, table_id: str, error_message: str) -> None:
+    def set_error(self, table_id: str, error_message: str, key_kind: Optional[str] = None) -> None:
         """Record a per-table sync failure on the existing `error` /`status`
         columns so admin endpoints can surface it (`GET /api/admin/registry`
         joins this column into each row's `last_sync_error`).
@@ -158,6 +171,18 @@ class SyncStateRepository:
         `error` flip — so analysts who already pulled the prior good
         parquet via `agnes pull` keep serving from it while the operator fixes
         the source.
+
+        ``key_kind`` is the #2606 provenance for ``table_id`` — ``'id'`` when
+        the key is a ``table_registry.id``, ``'name'`` when it is the bare
+        table name (``src.sync_state_key``). **Accepted and ignored here:**
+        the column is Postgres-only under the A3 ratchet (``docs/
+        migrations.md`` -> "Extending an EXISTING (frozen pre-A3) pair"), so
+        this frozen DuckDB sibling has nothing to store it in and its rows
+        read back without the key — which every reader treats as
+        ``'unknown'`` and resolves the legacy id-first/name-second way. The
+        parameter exists so the two repos keep identical signatures
+        (``tests/db_pg/test_repo_method_parity.py``) and so a writer threads
+        the provenance once, for whichever backend can keep it.
         """
         self.conn.execute(
             """INSERT INTO sync_state (table_id, status, error)
@@ -168,7 +193,7 @@ class SyncStateRepository:
             [table_id, error_message],
         )
 
-    def set_skipped(self, table_id: str, reason: str) -> None:
+    def set_skipped(self, table_id: str, reason: str, key_kind: Optional[str] = None) -> None:
         """Record a per-table sync SKIP on the existing `error`/`status`
         columns (#754) — same shape as `set_error`, distinct status value
         so `GET /api/admin/registry` and `agnes admin list-tables` can tell
@@ -188,6 +213,18 @@ class SyncStateRepository:
         `last_sync` / `rows` / `hash` from a prior successful sync so a
         table that was previously synced keeps serving its last-good
         parquet while this run's skip reason is surfaced alongside it.
+
+        ``key_kind`` is the #2606 provenance for ``table_id`` — ``'id'`` when
+        the key is a ``table_registry.id``, ``'name'`` when it is the bare
+        table name (``src.sync_state_key``). **Accepted and ignored here:**
+        the column is Postgres-only under the A3 ratchet (``docs/
+        migrations.md`` -> "Extending an EXISTING (frozen pre-A3) pair"), so
+        this frozen DuckDB sibling has nothing to store it in and its rows
+        read back without the key — which every reader treats as
+        ``'unknown'`` and resolves the legacy id-first/name-second way. The
+        parameter exists so the two repos keep identical signatures
+        (``tests/db_pg/test_repo_method_parity.py``) and so a writer threads
+        the provenance once, for whichever backend can keep it.
         """
         self.conn.execute(
             """INSERT INTO sync_state (table_id, status, error)

@@ -154,8 +154,10 @@ parquet to `agnes pull` that does not exist) and the `view_ownership` claim
 (which would park the view name so no live source could ever take it). A
 `sync_state` row an earlier rebuild already wrote is left alone: this stops the
 orphan being *republished*, it does not delete bookkeeping. Deleting it needs
-provenance on the row to be safe — `sync_state.table_id` holds either a
-registry id or a bare name with nothing recording which — which is issue #2606. This
+provenance on the row to be safe, and that provenance now exists:
+`sync_state.key_kind` (#2606) records whether `table_id` is a registry id or a
+bare name, so an orphan can be told from a live table's row instead of guessed
+at — see "Sync state key provenance" below. This
 applies on both analytics backends — the legacy `_attach_and_create_views` and
 the DuckLake `_ingest_source_ducklake`, which would otherwise re-claim the
 names its own pre-scan had just released. Local and materialized rows in the
@@ -216,6 +218,57 @@ see below.
 
 Both `source_name` and `table_name` are checked against `^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`
 before being interpolated into SQL. Invalid names are skipped with a warning.
+
+### Sync state key provenance
+
+`sync_state.table_id` (and `sync_history.table_id`) holds **either** a
+`table_registry.id` **or** a bare table name. `src/sync_state_key.py` is the
+one place a writer decides which: the registry id when the table's name
+resolves to a registered row, otherwise the name unchanged, so an unregistered
+or since-renamed table keeps its bookkeeping instead of losing it.
+
+The two meanings collide whenever one table's **name** equals another table's
+**id**, and for a long time the row recorded nothing about which of them it
+carried. A leftover row named `sales`, from a source that is no longer
+connected, was resolved id-first onto a live table registered as `Sales`
+(id `sales`) — so the manifest advertised that table with the stale row's hash
+and a parquet stem that does not exist, and `/api/admin/registry`,
+`agnes catalog`, the package pages, the access-policy mapping probe and the
+distribution mirror all reported the same row as its status (#2606). Nothing
+at the reader or in a cleanup could fix it: from the row alone, deleting it
+costs a live table its manifest entry and keeping it mis-advertises.
+
+`sync_state.key_kind` is that provenance — `'id'`, `'name'`, or `'unknown'`:
+
+- **Writers** get it from `resolve_sync_state_key_and_kind(name, registry_row)`,
+  which returns the key and the branch it took together. It cannot be
+  recomputed later from the stored value, which is the whole point: both
+  branches can produce the same string.
+- **Readers** never index `table_registry` themselves. Row -> table goes
+  through `registry_row_for_sync_state_row`, table -> row through
+  `sync_state_row_for_registry_row`; both keep the historical
+  id-first/name-second lookup and simply refuse a hit the row's own `key_kind`
+  contradicts.
+- **`'unknown'`** is a row written before the column existed, and every row on
+  the frozen DuckDB app-state backend — the column is Postgres-only under the
+  A3 ratchet (`docs/migrations.md` -> "Extending an EXISTING (frozen pre-A3)
+  pair"). Such a row keeps the exact pre-#2606 resolution, so this is not a
+  flag day; its next sync stamps it authoritatively.
+- **Orphan policy.** A `key_kind='name'` row that no registry row is named is
+  an orphan: its table is absent from the catalog, so it has no `query_mode`,
+  no `source_type` and no RBAC gate of its own. `_build_manifest_for_user`
+  omits it (one warning per build naming the keys) and the distribution mirror
+  skips it, rather than serving a download the registry never authorised.
+
+The migration's backfill (`0125_sync_state_key_kind`) stamps `'name'` only
+where it is provable — no `table_registry.id` matches the key — and leaves the
+ambiguous id-matching row `'unknown'` rather than asserting a branch it cannot
+determine.
+
+The parquet **filename** is a separate, unrelated convention: the extractor and
+the materialize pass name files after `table_registry.name`, never the id, so a
+reader that needs the actual bytes resolves the registry row and uses its
+`name`. `key_kind` does not touch that.
 
 ---
 

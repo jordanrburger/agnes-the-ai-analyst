@@ -25,6 +25,29 @@ the distribution mirror job) must resolve the registry row itself and use its
 module intentionally does not touch that; see `app/api/sync.py::_build_
 manifest_for_user` and `app/worker/kinds.py::_run_distribution_mirror` for
 the read-side half.
+
+Provenance (#2606)
+------------------
+
+The persisted value alone does not say WHICH branch produced it, and the two
+meanings collide: a row keyed ``sales`` is either the id-keyed row of a
+registry table ``id='sales', name='Sales Report'`` or the name-fallback row
+of an unregistered table literally named ``sales``. An id-first reader
+resolves the second as the first, so the manifest advertises `Sales Report`
+carrying the orphan's hash and a parquet stem that does not exist.
+
+``sync_state.key_kind`` records the branch the writer took — ``'id'`` or
+``'name'`` — so no reader has to guess. ``'unknown'`` is the legacy value: a
+row written before the column existed, and every row on the frozen DuckDB
+app-state backend, where the column does not exist at all (it is
+Postgres-only, per ``docs/migrations.md`` -> "Extending an EXISTING (frozen
+pre-A3) pair"). An ``'unknown'`` row keeps the historical
+id-first/name-second resolution, so nothing changes for it until its next
+sync rewrites it authoritatively.
+
+Every read-side resolution of a ``sync_state`` row against ``table_registry``
+goes through :func:`registry_row_for_sync_state_row` — the only place that
+policy lives.
 """
 
 from __future__ import annotations
@@ -35,26 +58,123 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
-def resolve_sync_state_key_for_row(name: str, registry_row: Optional[dict[str, Any]]) -> str:
+#: ``sync_state.key_kind`` — the row's key IS a ``table_registry.id``.
+KEY_KIND_ID = "id"
+#: ``sync_state.key_kind`` — the row's key is a bare table NAME (the
+#: name-fallback branch: no registry row carried that name at write time).
+KEY_KIND_NAME = "name"
+#: ``sync_state.key_kind`` — provenance not recorded. A row written before
+#: the column existed, or any row on the frozen DuckDB app-state backend,
+#: which does not have the column. Readers fall back to the historical
+#: id-first/name-second resolution for these.
+KEY_KIND_UNKNOWN = "unknown"
+
+
+def resolve_sync_state_key_and_kind(name: str, registry_row: Optional[dict[str, Any]]) -> tuple[str, str]:
     """Pure resolver: given a table's name and its (possibly ``None``,
-    already-looked-up) ``table_registry`` row, return the value a writer
-    should persist as ``sync_state.table_id`` / ``sync_history.table_id``.
+    already-looked-up) ``table_registry`` row, return the ``(value, key_kind)``
+    a writer should persist as ``sync_state.table_id`` +
+    ``sync_state.key_kind``.
 
     Split out from :func:`resolve_sync_state_key` for callers that already
     hold the registry row (avoids a redundant lookup) — e.g. the
     materialized-sync loop iterates ``table_registry_repo().list_all()``
     directly, and the filesystem-fallback publish path already fetches the
     row to decide whether the table is materialized.
+
+    The ``key_kind`` half is the provenance the row could not carry before
+    #2606 — see this module's docstring. It is a pure function of WHICH
+    branch ran here, which is exactly why no later reader can recompute it
+    from the stored value: both branches can produce the same string.
     """
     if registry_row and registry_row.get("id"):
-        return registry_row["id"]
+        return registry_row["id"], KEY_KIND_ID
     logger.warning(
         "sync_state: no table_registry row named %r; writing sync_state.table_id "
         "under the name instead of the registry id (legacy fallback — this row "
         "will not agree with an id-keyed reader until it is registered)",
         name,
     )
-    return name
+    return name, KEY_KIND_NAME
+
+
+def resolve_sync_state_key_for_row(name: str, registry_row: Optional[dict[str, Any]]) -> str:
+    """The key half of :func:`resolve_sync_state_key_and_kind`, for callers
+    that need only the value — a reader doing a keyed lookup (the scheduler's
+    ``get_last_sync``, the access-policy mapping probe), where the row being
+    looked up already dictates the branch."""
+    return resolve_sync_state_key_and_kind(name, registry_row)[0]
+
+
+def registry_row_for_sync_state_row(
+    state: dict[str, Any],
+    registry_by_id: dict[str, dict[str, Any]],
+    registry_by_name: dict[str, dict[str, Any]],
+) -> Optional[dict[str, Any]]:
+    """The single read-side resolution of one ``sync_state`` row onto its
+    ``table_registry`` row. Returns that row, or ``None`` when the sync_state
+    row has no owner — an orphan, whose table is not (or is no longer)
+    registered.
+
+    ``key_kind`` decides which index is consulted, and a row that HAS
+    provenance is never resolved through the other one:
+
+    ``'id'``      -> ``registry_by_id`` only.
+    ``'name'``    -> ``registry_by_name`` only.
+    ``'unknown'`` -> id first, name second (the pre-#2606 behaviour), for a
+    legacy row and for every row on the DuckDB app-state backend, which has
+    no ``key_kind`` column.
+
+    The narrowing is the whole point. An orphan keyed by the NAME of a table
+    nobody registered used to resolve, id-first, onto an unrelated live
+    registry row whose ``id`` happened to equal that name — serving that
+    table's identity with the orphan's hash and a parquet stem that does not
+    exist (#2606). With ``key_kind='name'`` the same row resolves to ``None``
+    and each reader treats it as the orphan it is.
+    """
+    key = state.get("table_id") or ""
+    kind = state.get("key_kind") or KEY_KIND_UNKNOWN
+    if kind == KEY_KIND_ID:
+        return registry_by_id.get(key)
+    if kind == KEY_KIND_NAME:
+        return registry_by_name.get(key)
+    return registry_by_id.get(key) or registry_by_name.get(key)
+
+
+def sync_state_row_for_registry_row(
+    registry_row: dict[str, Any],
+    states_by_key: dict[str, dict[str, Any]],
+) -> Optional[dict[str, Any]]:
+    """:func:`registry_row_for_sync_state_row` in the other direction: given a
+    ``table_registry`` row and ``{sync_state.table_id: row}``, return that
+    table's own sync_state row, or ``None``.
+
+    The collision is symmetric, so the guard is too. Looking up by ``id``
+    first and ``name`` second is what a reader must do (a writer may have
+    stored either), but a row that has declared itself ``key_kind='name'``
+    is never accepted as an ``id`` hit, nor an ``'id'`` row as a ``name``
+    hit. Without that, a data-package entry for ``id='sales', name='Sales
+    Report'`` picks up the row of an unregistered table literally named
+    ``sales`` and advertises its hash (#2606).
+
+    A ``'unknown'`` row is accepted from either direction — the pre-#2606
+    behaviour, kept for legacy rows and for the DuckDB app-state backend,
+    which has no ``key_kind`` column.
+    """
+    rid = registry_row.get("id")
+    name = registry_row.get("name")
+    if rid:
+        state = states_by_key.get(rid)
+        if state is not None and (state.get("key_kind") or KEY_KIND_UNKNOWN) != KEY_KIND_NAME:
+            return state
+    # No `name != rid` guard: when a table's id and name are the SAME string
+    # (the common shape) the single row under that key is unambiguously its
+    # own, whichever branch wrote it, so it must survive the id-side refusal.
+    if name:
+        state = states_by_key.get(name)
+        if state is not None and (state.get("key_kind") or KEY_KIND_UNKNOWN) != KEY_KIND_ID:
+            return state
+    return None
 
 
 def resolve_sync_state_key(name: str) -> str:

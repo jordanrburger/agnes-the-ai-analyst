@@ -30,10 +30,10 @@ def fake_state():
         def get_last_sync(self, _id):
             return None
 
-        def set_error(self, table_id, msg):
+        def set_error(self, table_id, msg, key_kind=None):
             self.set_error_calls.append((table_id, msg))
 
-        def set_skipped(self, table_id, reason):
+        def set_skipped(self, table_id, reason, key_kind=None):
             pass
 
         def update_sync(self, **kw):

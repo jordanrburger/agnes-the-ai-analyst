@@ -170,3 +170,4 @@
 0122_session_facets
 0123_knowledge_item_follow_ups
 0124_issue_reports_external
+0125_sync_state_key_kind

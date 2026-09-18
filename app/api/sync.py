@@ -27,7 +27,12 @@ from src.distribution import cached_mirror_index
 from src.object_store import ObjectStore, object_store
 from src.rbac import get_accessible_tables
 from src.scheduler import filter_due_tables, is_table_due
-from src.sync_state_key import resolve_sync_state_key_for_row
+from src.sync_state_key import (
+    KEY_KIND_NAME,
+    registry_row_for_sync_state_row,
+    resolve_sync_state_key_and_kind,
+    sync_state_row_for_registry_row,
+)
 
 from src.repositories import (
     audit_repo,
@@ -508,7 +513,11 @@ def _run_materialized_pass(
         # same sync. `row` is already the registry row, so this is a plain
         # field read, not a second lookup — see `resolve_sync_state_key`
         # for the name-only variant `_update_sync_state` uses.
-        sync_key = resolve_sync_state_key_for_row(ref_name, row)
+        # `row` IS the registry row, so this always takes the id branch —
+        # `sync_kind` is 'id'. It is threaded anyway (#2606) rather than
+        # hard-coded, so the provenance a row carries always comes from the
+        # one resolver that decided it.
+        sync_key, sync_kind = resolve_sync_state_key_and_kind(ref_name, row)
 
         # Partial-rebuild scoping (POST /api/sync/trigger?source=…). Compute
         # the row's source_type once, with the same `or "bigquery"` legacy
@@ -521,7 +530,7 @@ def _run_materialized_pass(
             # bounded-frequency request (not a routine per-tick skip), so an
             # operator later looking at `GET /api/admin/registry` for "why
             # didn't this sync" sees the real reason instead of a stale row.
-            state.set_skipped(sync_key, "source_filter")
+            state.set_skipped(sync_key, "source_filter", key_kind=sync_kind)
             continue
 
         # `explicitly_targeted` is True once we know this row survived the
@@ -530,7 +539,7 @@ def _run_materialized_pass(
         explicitly_targeted = target_set is not None
         if explicitly_targeted and not (ref_name in target_set or row.get("id") in target_set):
             summary["skipped"].append({"table": ref_name, "reason": "not_in_target"})
-            state.set_skipped(sync_key, "not_in_target")
+            state.set_skipped(sync_key, "not_in_target", key_kind=sync_kind)
             continue
 
         last = state.get_last_sync(sync_key)
@@ -577,7 +586,7 @@ def _run_materialized_pass(
                         sc_url, sc_token = _resolve_keboola_credentials(conn_id)
                     except _KeboolaCredentialError as cred_err:
                         summary["errors"].append({"table": ref_name, "error": str(cred_err)})
-                        state.set_error(sync_key, str(cred_err))
+                        state.set_error(sync_key, str(cred_err), key_kind=sync_kind)
                         continue
                     keboola_clients[conn_id] = KeboolaStorageClient(
                         url=sc_url,
@@ -650,7 +659,7 @@ def _run_materialized_pass(
                             databricks_client_error = f"Databricks client init failed: {e}"
                 if databricks_client is None:
                     summary["errors"].append({"table": ref_name, "error": databricks_client_error})
-                    state.set_error(sync_key, databricks_client_error)
+                    state.set_error(sync_key, databricks_client_error, key_kind=sync_kind)
                     continue
                 stats = _materialize_databricks_table(
                     table_id=ref_name,
@@ -673,7 +682,7 @@ def _run_materialized_pass(
                         )
                 if sf_settings is None:
                     summary["errors"].append({"table": ref_name, "error": sf_settings_error})
-                    state.set_error(sync_key, sf_settings_error)
+                    state.set_error(sync_key, sf_settings_error, key_kind=sync_kind)
                     continue
                 from connectors.snowflake.extractor import materialize_query as sf_materialize_query
 
@@ -704,7 +713,7 @@ def _run_materialized_pass(
             # `GET /api/admin/registry` explains the miss instead of leaving
             # the row's prior state unexplained.
             summary["skipped"].append({"table": ref_name, "reason": "in_flight"})
-            state.set_skipped(sync_key, "in_flight")
+            state.set_skipped(sync_key, "in_flight", key_kind=sync_kind)
             continue
         except MaterializeBudgetError as e:
             logger.warning(
@@ -725,7 +734,7 @@ def _run_materialized_pass(
             # `last_sync_error` to the admin UI / `agnes admin status`.
             # Without this, scheduler stderr was the only place the cap
             # failure showed up and operators had no API path to it.
-            state.set_error(sync_key, str(e))
+            state.set_error(sync_key, str(e), key_kind=sync_kind)
             continue
         except Exception as e:
             logger.exception("Materialize failed for %s", ref_name)
@@ -738,7 +747,7 @@ def _run_materialized_pass(
                 # admin registry UI keeps surfacing it per-table.
                 entry["permanent"] = True
             summary["errors"].append(entry)
-            state.set_error(sync_key, str(e))
+            state.set_error(sync_key, str(e), key_kind=sync_kind)
             continue
 
         # `materialize_query` returns the parquet's MD5 inline — hashing
@@ -783,6 +792,7 @@ def _run_materialized_pass(
             rows=stats["rows"],
             file_size_bytes=stats["size_bytes"],
             hash=parquet_hash,
+            key_kind=sync_kind,
         )
         summary["materialized"].append(ref_name)
 
@@ -844,7 +854,8 @@ def _record_extractor_crash(*, table_configs: list, returncode: int, stderr: str
             name = tc.get("name") or tc.get("id")
             if not name:
                 continue
-            state.set_error(resolve_sync_state_key_for_row(name, registry_by_name.get(name)), message)
+            crash_key, crash_kind = resolve_sync_state_key_and_kind(name, registry_by_name.get(name))
+            state.set_error(crash_key, message, key_kind=crash_kind)
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not record extractor crash in sync_state: %s", exc)
 
@@ -1066,7 +1077,8 @@ sys.exit(compute_exit_code(result, len(configs)))
                     # `src.sync_state_key`) so this error lands under
                     # the same key `_update_sync_state` will use for
                     # this table on the next successful rebuild.
-                    err_state.set_error(resolve_sync_state_key_for_row(tname, err_registry_by_name.get(tname)), terror)
+                    err_key, err_kind = resolve_sync_state_key_and_kind(tname, err_registry_by_name.get(tname))
+                    err_state.set_error(err_key, terror, key_kind=err_kind)
                     collected_errors.append({"table": tname, "error": terror})
 
         # Issue #81 Group B: three exit codes. 0 = full success,
@@ -1549,7 +1561,8 @@ def _run_sync(
                         if _tname:
                             # B1: `_tc` is the registry row, so resolve the
                             # canonical id-first sync_state key directly.
-                            err_state.set_error(resolve_sync_state_key_for_row(_tname, _tc), "missing_connection_token")
+                            _err_key, _err_kind = resolve_sync_state_key_and_kind(_tname, _tc)
+                            err_state.set_error(_err_key, "missing_connection_token", key_kind=_err_kind)
                             collected_errors.append({"table": _tname, "error": "missing_connection_token"})
                     continue
                 _group_env = {**env, "KEBOOLA_STACK_URL": _sc_url, "KEBOOLA_STORAGE_TOKEN": _sc_token}
@@ -2118,9 +2131,12 @@ def _build_data_packages_section(conn, user, registry_by_name: dict, states_by_t
             # genuine data_packages junction row, not a sync_state lookup).
             # `states_by_table_id` keys on whatever a writer stored: the
             # registry id (B1, the common case going forward) or — for a
-            # legacy/unmatched row — the name. Try both.
+            # legacy/unmatched row — the name. The shared resolver tries both
+            # in that order and refuses a hit the row's own `key_kind`
+            # contradicts, so this entry can't pick up an unregistered
+            # table's row whose NAME happens to equal this table's id (#2606).
             reg = registry_by_name.get(t["name"]) or {}
-            state = states_by_table_id.get(t["id"]) or states_by_table_id.get(t["name"]) or {}
+            state = sync_state_row_for_registry_row(t, states_by_table_id) or {}
             entry_obj = _table_manifest_entry(state, reg or {"id": t["id"]}, principal=user)
             if not entry.materialized:
                 # Auto-membership: authorized + listed, but not downloaded
@@ -2385,8 +2401,15 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     # B1: `sync_state.table_id` is the registry `id` when a matching row
     # existed at write time (`src.sync_state_key.resolve_sync_state_key`);
     # a legacy row a backfill hasn't reached yet, or one from a table with
-    # no registry match at write time, is still keyed by name. Every lookup
-    # below tries `id` first, `name` second, via `_reg_for`.
+    # no registry match at write time, is still keyed by name.
+    #
+    # #2606: WHICH of those two a row is comes off the row itself now
+    # (`sync_state.key_kind`), through the one shared resolver — a name-keyed
+    # row is no longer allowed to fall through to the id index, where an
+    # orphan from a disconnected source used to land on an unrelated live
+    # table whose `id` equalled that name and get served under ITS identity,
+    # hash and (nonexistent) parquet stem. A legacy `'unknown'` row keeps the
+    # id-first/name-second resolution until its next sync stamps it.
     #
     # The manifest itself, however, must keep exposing the actual on-disk
     # parquet stem — `table_registry.name`, what the extractor / materialize
@@ -2398,8 +2421,35 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     registry_by_id = {t["id"]: t for t in all_tables}
     registry_by_name = {t["name"]: t for t in all_tables}
 
-    def _reg_for(raw_table_id: str) -> dict:
-        return registry_by_id.get(raw_table_id) or registry_by_name.get(raw_table_id) or {}
+    def _reg_for(state: dict) -> dict:
+        return registry_row_for_sync_state_row(state, registry_by_id, registry_by_name) or {}
+
+    # #2606 — decided policy for a row whose provenance no longer exists: a
+    # row that says it is keyed by NAME and whose name no registry row
+    # carries is an orphan, and an orphan is not manifested. It advertises a
+    # table absent from the catalog, so it has no `query_mode`, no
+    # `source_type` and no RBAC gate of its own; served, it either hands the
+    # caller a download for something the registry never authorised or — when
+    # its bare name collides with a live table's id — smuggles itself past
+    # the accessible-id filter below under that table's identity.
+    #
+    # Deliberately NOT extended to a `'unknown'` row that resolves to
+    # nothing: that is every legacy orphan plus every row on the DuckDB
+    # app-state backend, and dropping those would be a silent flag day for
+    # instances this change has no provenance for. They keep being served
+    # exactly as before.
+    _orphans = [s for s in all_states if not _reg_for(s) and s.get("key_kind") == KEY_KIND_NAME]
+    if _orphans:
+        # One line per manifest build, not one per row per request.
+        logger.warning(
+            "manifest: omitting %d name-keyed sync_state row(s) with no table_registry "
+            "row: %s — unregister left the bookkeeping behind, or the table was never "
+            "registered (see #2606)",
+            len(_orphans),
+            ", ".join(sorted(str(s.get("table_id")) for s in _orphans)),
+        )
+        _orphan_keys = {s["table_id"] for s in _orphans}
+        all_states = [s for s in all_states if s["table_id"] not in _orphan_keys]
 
     # Filter by user's accessible tables. `get_accessible_tables` resolves the
     # caller's accessible id set ONCE (None => admin/all) instead of the old
@@ -2407,7 +2457,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     # semantics, collapsed from an N+1 to a single resolution + in-memory
     # membership test (FAI-132).
     def _id_for(state):
-        reg = _reg_for(state["table_id"])
+        reg = _reg_for(state)
         return reg.get("id") or state["table_id"]
 
     _accessible_ids = get_accessible_tables(user, conn)
@@ -2447,7 +2497,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     _signed_url_store, _mirror_index = _resolve_signed_url_context()
     tables = {}
     for state in all_states:
-        reg = _reg_for(state["table_id"])
+        reg = _reg_for(state)
         # The flat dict's key IS the parquet stem `agnes pull` downloads
         # under and the distribution mirror uploads under — see the
         # docstring note above. Falls back to the raw sync_state key for an

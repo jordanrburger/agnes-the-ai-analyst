@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.sync_state import _deserialize_parts
+from src.sync_state_key import KEY_KIND_UNKNOWN
 
 
 class SyncStatePgRepository:
@@ -60,6 +61,7 @@ class SyncStatePgRepository:
         duration_ms: Optional[int] = None,
         bump_last_sync: bool = True,
         parts: Optional[List[Dict[str, Any]]] = None,
+        key_kind: Optional[str] = None,
     ) -> None:
         """Upsert the row's sync bookkeeping.
 
@@ -71,6 +73,15 @@ class SyncStatePgRepository:
         ``parts`` is the per-partition manifest for a partitioned table — a
         list of ``{path, hash, size_bytes}``. ``None`` (the default) means a
         single-file table and writes SQL NULL (backward compatible).
+
+        ``key_kind`` is the #2606 provenance for ``table_id`` — ``'id'`` when
+        the key is a ``table_registry.id``, ``'name'`` when it is the bare
+        table name (``src.sync_state_key``). ``None`` from a caller that has
+        not been taught to thread it writes ``'unknown'``, which reads back
+        as the legacy id-first/name-second resolution rather than as a claim.
+        It is rewritten on every upsert, so a row whose provenance was
+        indeterminate becomes authoritative at its next sync. The DuckDB
+        sibling has no such column (A3 ratchet) and ignores this argument.
         """
         now = datetime.now(timezone.utc) if bump_last_sync else None
         parts_json = json.dumps(parts) if parts is not None else None
@@ -79,9 +90,10 @@ class SyncStatePgRepository:
                 sa.text(
                     """INSERT INTO sync_state
                        (table_id, last_sync, rows, file_size_bytes,
-                        uncompressed_size_bytes, columns, hash, parts, status, error)
+                        uncompressed_size_bytes, columns, hash, parts, status, error,
+                        key_kind)
                        VALUES (:table_id, :now, :rows, :fsb, :usb, :cols, :hash,
-                               CAST(:parts AS JSONB), :status, :error)
+                               CAST(:parts AS JSONB), :status, :error, :key_kind)
                        ON CONFLICT (table_id) DO UPDATE SET
                          last_sync = COALESCE(EXCLUDED.last_sync, sync_state.last_sync),
                          rows = EXCLUDED.rows,
@@ -91,7 +103,8 @@ class SyncStatePgRepository:
                          hash = EXCLUDED.hash,
                          parts = EXCLUDED.parts,
                          status = EXCLUDED.status,
-                         error = EXCLUDED.error"""
+                         error = EXCLUDED.error,
+                         key_kind = EXCLUDED.key_kind"""
                 ),
                 {
                     "table_id": table_id,
@@ -104,6 +117,7 @@ class SyncStatePgRepository:
                     "parts": parts_json,
                     "status": status,
                     "error": error,
+                    "key_kind": key_kind or KEY_KIND_UNKNOWN,
                 },
             )
             conn.execute(
@@ -167,32 +181,45 @@ class SyncStatePgRepository:
             ).all()
         return {r[0]: int(r[1]) for r in rows}
 
-    def set_error(self, table_id: str, error_message: str) -> None:
+    def set_error(self, table_id: str, error_message: str, key_kind: Optional[str] = None) -> None:
+        """Mirrors ``SyncStateRepository.set_error``.
+
+        ``key_kind`` (#2606) is written on INSERT — this upsert can be the
+        first thing that ever creates the row, and a row born here must carry
+        its provenance like any other. It is deliberately NOT updated on
+        conflict: this method flips a STATUS on a row whose identity an
+        earlier real sync already established, and a status flip has no
+        business rewriting identity.
+        """
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    """INSERT INTO sync_state (table_id, status, error)
-                       VALUES (:t, 'error', :err)
+                    """INSERT INTO sync_state (table_id, status, error, key_kind)
+                       VALUES (:t, 'error', :err, :key_kind)
                        ON CONFLICT (table_id) DO UPDATE SET
                          status = 'error',
                          error = EXCLUDED.error"""
                 ),
-                {"t": table_id, "err": error_message},
+                {"t": table_id, "err": error_message, "key_kind": key_kind or KEY_KIND_UNKNOWN},
             )
 
-    def set_skipped(self, table_id: str, reason: str) -> None:
+    def set_skipped(self, table_id: str, reason: str, key_kind: Optional[str] = None) -> None:
         """Mirrors ``SyncStateRepository.set_skipped`` — see its docstring
-        for the reasoning (#754) on which skip reasons are worth persisting."""
+        for the reasoning (#754) on which skip reasons are worth persisting.
+
+        ``key_kind`` (#2606) follows ``set_error``'s rule: written on INSERT,
+        left alone on conflict.
+        """
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    """INSERT INTO sync_state (table_id, status, error)
-                       VALUES (:t, 'skipped', :reason)
+                    """INSERT INTO sync_state (table_id, status, error, key_kind)
+                       VALUES (:t, 'skipped', :reason, :key_kind)
                        ON CONFLICT (table_id) DO UPDATE SET
                          status = 'skipped',
                          error = EXCLUDED.error"""
                 ),
-                {"t": table_id, "reason": reason},
+                {"t": table_id, "reason": reason, "key_kind": key_kind or KEY_KIND_UNKNOWN},
             )
 
     def clear_error(self, table_id: str) -> None:

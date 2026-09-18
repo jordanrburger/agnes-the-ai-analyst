@@ -6115,6 +6115,14 @@ def _read_registry():
     # migration hasn't reached yet, or a fallback write for a table whose
     # `_meta.table_name` had no registry match — is picked up by name so it
     # doesn't silently vanish from this view.
+    #
+    # #2606: that id-then-name join is what let an orphan's name-keyed row
+    # be reported as the sync status of an unrelated live table whose `id`
+    # equalled that name. `sync_state_row_for_registry_row` keeps the same
+    # two-step lookup but refuses a hit the row's own `key_kind`
+    # contradicts; a legacy `'unknown'` row still matches either way.
+    from src.sync_state_key import sync_state_row_for_registry_row
+
     state_by_key: dict[str, dict[str, Any]] = {}
     try:
         rows = sync_state_repo().get_all_states()
@@ -6129,7 +6137,7 @@ def _read_registry():
         logger.exception("Failed to read sync_state for registry")
 
     for t in tables:
-        state = state_by_key.get(t.get("id")) or state_by_key.get(t.get("name"))
+        state = sync_state_row_for_registry_row(t, state_by_key)
         status = state.get("status") if state else None
         error = state.get("error") if state else None
         ls = state.get("last_sync") if state else None

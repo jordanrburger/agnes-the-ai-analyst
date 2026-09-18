@@ -346,3 +346,95 @@ def test_prune_history_older_than_never_touches_sync_state(sync_repo):
     assert state is not None
     assert state["rows"] == 42
     assert state["hash"] == "abc123"
+
+
+# ---------------------------------------------------------------------------
+# key_kind (#2606) — a DELIBERATELY asymmetric contract
+#
+# `sync_state.key_kind` is the provenance of `table_id`: which of its two
+# meanings (a `table_registry.id` or a bare table name) a writer stored. It is
+# Postgres-only under the A3 ratchet — `sync_state` predates the freeze, but
+# the freeze applies to the TABLE, not the repository (docs/migrations.md ->
+# "Extending an EXISTING (frozen pre-A3) pair"). So the two backends agree on
+# the SIGNATURE and diverge on the storage, and that divergence is a contract
+# in its own right: every reader must keep working against a row that carries
+# no key at all, because that is what the DuckDB backend always returns.
+# ---------------------------------------------------------------------------
+
+
+def test_update_sync_records_key_kind_on_pg_and_omits_it_on_duckdb(sync_repo):
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID
+
+    repo.update_sync(table_id="orders", rows=1, file_size_bytes=1, hash="h", key_kind=KEY_KIND_ID)
+    state = repo.get_table_state("orders")
+
+    if backend == "pg":
+        assert state["key_kind"] == KEY_KIND_ID
+    else:
+        assert "key_kind" not in state
+
+
+def test_update_sync_defaults_key_kind_to_unknown_rather_than_claiming_one(sync_repo):
+    """A writer that has not been taught to thread provenance must leave the
+    row UNRESOLVED, never assert a kind it did not determine — `'unknown'`
+    reads back as the legacy id-first/name-second resolution."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_UNKNOWN
+
+    repo.update_sync(table_id="orders", rows=1, file_size_bytes=1, hash="h")
+
+    if backend == "pg":
+        assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_UNKNOWN
+
+
+def test_update_sync_rewrites_key_kind_on_conflict(sync_repo):
+    """The self-healing path: a row left `'unknown'` by the backfill becomes
+    authoritative at its next real sync."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    repo.update_sync(table_id="orders", rows=1, file_size_bytes=1, hash="h", key_kind=KEY_KIND_NAME)
+    repo.update_sync(table_id="orders", rows=2, file_size_bytes=2, hash="h2", key_kind=KEY_KIND_ID)
+
+    if backend == "pg":
+        assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_ID
+
+
+def test_set_error_stamps_key_kind_on_the_row_it_creates(sync_repo):
+    """`set_error` can be the first write a table ever gets (a first-ever
+    materialize that failed), so the row it creates carries provenance."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID
+
+    repo.set_error("orders", "boom", key_kind=KEY_KIND_ID)
+    state = repo.get_table_state("orders")
+    assert state["status"] == "error"
+
+    if backend == "pg":
+        assert state["key_kind"] == KEY_KIND_ID
+
+
+def test_set_error_does_not_rewrite_the_key_kind_of_an_existing_row(sync_repo):
+    """A status flip is not an identity claim: the kind an actual sync
+    established survives a later failure."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    repo.update_sync(table_id="orders", rows=1, file_size_bytes=1, hash="h", key_kind=KEY_KIND_ID)
+    repo.set_error("orders", "boom", key_kind=KEY_KIND_NAME)
+
+    if backend == "pg":
+        assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_ID
+
+
+def test_set_skipped_stamps_key_kind_on_the_row_it_creates(sync_repo):
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID
+
+    repo.set_skipped("orders", "source_filter", key_kind=KEY_KIND_ID)
+    state = repo.get_table_state("orders")
+    assert state["status"] == "skipped"
+
+    if backend == "pg":
+        assert state["key_kind"] == KEY_KIND_ID

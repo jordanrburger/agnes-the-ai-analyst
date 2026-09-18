@@ -42,10 +42,10 @@ def fake_registry_with_one_materialized(monkeypatch, tmp_path):
         def get_last_sync(self, _id):
             return None
 
-        def set_error(self, table_id, msg):
+        def set_error(self, table_id, msg, key_kind=None):
             self.set_error_calls.append((table_id, msg))
 
-        def set_skipped(self, table_id, reason):
+        def set_skipped(self, table_id, reason, key_kind=None):
             self.set_skipped_calls.append((table_id, reason))
 
         def update_sync(self, **kw):
