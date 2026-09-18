@@ -1288,6 +1288,74 @@ def test_a_confirmed_loss_stops_the_stream_before_the_grace_period(monkeypatch):
     coordination().lease_release(lock_key, "competitor")
 
 
+def test_the_lease_is_renewed_while_a_slow_consumer_holds_the_stream(monkeypatch):
+    """Devin review round 7: renewal used to ride the stream's tick loop, so a
+    consumer that takes its time accepting a chunk suspended the generator at a
+    `yield` and NOTHING renewed until it came back — past the TTL the lease
+    lapses and a competitor is admitted onto the same session, caused by
+    nothing worse than a slow reader.
+
+    The consumer here parks inside the `async for` (transport backpressure,
+    staged) and the test waits for a renewal to happen anyway. Synchronised on
+    the renewal itself, never on a sleep long enough to "probably" work."""
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.01)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.01)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 1000.0)
+
+    renewals: list[str] = []
+    real_renew = agent_sessions._renew_turn_lease
+    renewed = asyncio.Event()
+
+    async def _recording_renew(lock_key, lock_holder):
+        result = await real_renew(lock_key, lock_holder)
+        renewals.append(result)
+        renewed.set()
+        return result
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _recording_renew)
+
+    lock_key = "agent-session-turn:slow-consumer"
+    lock_holder = "holder-slow"
+    assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
+
+    class OneFrameSink:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.sleep(0)
+            return {"type": "token", "text": "x", "id": "f1"}
+
+    class RecordingManager:
+        def __init__(self):
+            self.detached: list[str] = []
+
+        async def detach_sink(self, session_id, sink) -> None:
+            self.detached.append(session_id)
+
+    manager = RecordingManager()
+
+    async def _drive():
+        gen = agent_sessions._event_stream(manager, "sess-slow", OneFrameSink(), lock_key, lock_holder)
+        agen = gen.__aiter__()
+        await agen.__anext__()  # the first chunk reaches the "client"
+        # ...which now takes its time before asking for the next one. The
+        # generator is suspended at its `yield` for this whole window.
+        await asyncio.wait_for(renewed.wait(), timeout=5)
+        await agen.aclose()
+
+    asyncio.run(asyncio.wait_for(_drive(), timeout=10))
+
+    assert renewals, "no renewal happened while the consumer held the stream"
+    assert all(r == agent_sessions._RENEW_OK for r in renewals)
+    assert coordination().lease_owner(lock_key) is None, "the lease must be released on the way out"
+
+
 def _drive_lease_loss_stream(monkeypatch, manager, *, turn_id, lock_suffix):
     """Drive `_event_stream` to a CONFIRMED lease loss and return its body.
 
