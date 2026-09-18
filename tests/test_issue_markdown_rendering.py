@@ -283,6 +283,16 @@ def test_the_same_globs_unquoted_are_left_alone_too():
     assert text_of(tree_) == source
 
 
+def test_an_unmatched_delimiter_run_does_not_promote_italics_to_bold():
+    """"**bold* text" closes a ONE-asterisk emphasis: the opening run is two
+    long, the closing run is one, and a closer shorter than its opener is not
+    a closer. Dropping that length check turned the line into bold and ate
+    the space after it."""
+    tree_ = render("**bold* text")
+    assert tags(tree_) == ["p", "em"]
+    assert text_of(tree_) == "*bold text"
+
+
 # ── Images are not rendered ───────────────────────────────────────────────
 
 
