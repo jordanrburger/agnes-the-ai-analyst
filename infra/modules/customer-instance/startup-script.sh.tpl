@@ -328,11 +328,28 @@ fi
 DATA_DEV="/dev/disk/by-id/google-data"
 DATA_MNT="/data"
 if [ -b "$DATA_DEV" ]; then
+# --- data-disk-mount begin (extracted + executed by tests/test_startup_data_disk_mount.py) ---
     if ! blkid "$DATA_DEV" | grep -q ext4; then
         mkfs.ext4 -F "$DATA_DEV"
     fi
     mkdir -p "$DATA_MNT"
     mountpoint -q "$DATA_MNT" || mount -o discard,defaults "$DATA_DEV" "$DATA_MNT"
+    # Reconcile the filesystem with the device on every boot. Raising
+    # `data_disk_gb` is an in-place resize: the device grows while the VM
+    # keeps running, and nothing else ever grows the ext4 on it — the mkfs
+    # above only fires on a disk carrying no filesystem yet, so a replaced VM
+    # inherits the old size too, and the extra capacity stays invisible to
+    # plan, apply and the health check alike. Idempotent (a no-op exiting 0
+    # when the sizes already agree) and online, so a mounted /data with
+    # containers writing to it grows without an outage.
+    #
+    # Not fatal, deliberately: the script runs under `set -euo pipefail`, so a
+    # bare call would cost the VM its whole boot over a filesystem that is
+    # merely smaller than its device — the state every boot before this line
+    # left it in anyway. Loud in the log, and the boot continues. Enforced by
+    # tests/test_startup_data_disk_mount.py.
+    resize2fs "$DATA_DEV" || echo "ERROR: resize2fs failed on $DATA_DEV — /data stays at its current size"
+# --- data-disk-mount end ---
     grep -qF "$DATA_DEV" /etc/fstab || echo "$DATA_DEV $DATA_MNT ext4 discard,defaults,nofail 0 2" >> /etc/fstab
     mkdir -p "$DATA_MNT/state" "$DATA_MNT/analytics" "$DATA_MNT/extracts" "$DATA_MNT/uploads" "$DATA_MNT/caddy"
     # Match Dockerfile USER agnes (uid:gid 999:999). A freshly-attached PD is
