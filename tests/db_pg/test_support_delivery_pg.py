@@ -421,3 +421,149 @@ def test_the_delivery_layer_refuses_a_report_still_awaiting_its_screenshot(
     _repo().set_screenshot(row["id"], f"issues/{row['id']}/screenshot.png")
     assert sender.deliver_report(row["id"]) is True
     assert calls["file"] == 1
+
+
+def test_a_resolve_that_wins_the_race_is_not_overwritten(state_backend, seeded_app_both, configured, monkeypatch):
+    """`resolve()` and the filing UPDATE now guard on each other.
+
+    The sender checks `status` before a request that can take 30 seconds, and
+    `resolve()` only refuses while `external_key` is set — which it is not
+    during that window. So an admin closing the report mid-flight won, and the
+    link was then recorded anyway: the tracker owned the status of a report
+    Agnes had closed, and its next snapshot reopened it, stranding the note.
+
+    The tracker ticket still exists; that request was made before either
+    write. A pre-send claim could prevent it, at the cost of a claim that
+    leaks on a crash and blocks the report for ever — a worse failure than an
+    orphan ticket a human can close.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+
+    def _resolve_mid_flight(_row):
+        # Exactly the window: the request is away, the answer has not landed.
+        done = c.post(
+            f"/api/admin/issues/{row['id']}/resolve",
+            json={"resolution_note": "fixed while it was being filed"},
+            headers=_auth(seeded_app_both["admin_token"]),
+        )
+        assert done.status_code == 200, done.text
+        return sender.SendResult(external_id="SUP-42")
+
+    monkeypatch.setattr(sender, "post_file", _resolve_mid_flight)
+
+    assert sender.deliver_report(row["id"]) is False
+
+    stored = _repo().get(row["id"])
+    assert stored["status"] == "resolved", "the local resolve must stand"
+    assert stored["external_key"] is None, "the tracker must not take over a report Agnes closed"
+    assert stored["resolution_note"] == "fixed while it was being filed"
+
+
+def test_an_unconfigured_instance_records_no_attempt(state_backend, seeded_app_both, monkeypatch):
+    """Declining to send is not a failed send.
+
+    `_post` returns early when no tracker is configured. If that counted as an
+    attempt, every instance that never turned this on would accumulate retry
+    backoff on reports it is never going to send, and a mistyped URL would
+    push the whole backlog hours into the future while the operator fixed it.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    monkeypatch.setattr("app.support_config.intake_url", lambda: "")
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+
+    assert sender.deliver_report(row["id"]) is False
+
+    stored = _repo().get(row["id"])
+    assert stored["external_attempts"] == 0, "nothing was sent, so nothing failed"
+    assert stored["next_attempt_at"] <= datetime.now(UTC), "it must stay immediately eligible"
+
+
+def test_a_transient_comment_failure_backs_the_thread_off(state_backend, seeded_app_both, configured, monkeypatch):
+    """The mirror of the report backoff, for the half 0126 did not cover.
+
+    `list_pending_comments` orders threads by their oldest pending comment and
+    caps the window, so threads whose oldest reply the tracker keeps refusing
+    filled every tick and a newer thread's reply was never attempted. The
+    per-issue cap does not cover it — that bounds one issue's share, not how
+    many issues.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    cm = _comment(c, row["id"], token)
+    _stub(monkeypatch, comment_result=sender.SendResult())
+
+    assert sender.deliver_comment(cm) is False
+
+    stored = _repo().list_comments(row["id"])[0]
+    assert stored["external_error"] is None and stored["external_comment_id"] is None, "must not stamp"
+    assert stored["external_attempts"] == 1
+    assert stored["next_attempt_at"] > datetime.now(UTC)
+    assert _repo().list_pending_comments() == [], "a backed-off thread is not offered"
+
+
+def test_the_backoff_never_lets_a_comment_jump_its_thread(state_backend, seeded_app_both, configured, monkeypatch):
+    """The deliberate difference from the report side, and the reason the
+    review's recommended fix was not taken as written.
+
+    Devin proposed excluding backed-off comments from
+    `oldest_pending_comment_id` too. That would let a later reply overtake an
+    older one that is merely waiting out its backoff — and a reordered thread
+    is wrong permanently, not late. The schedule governs which THREADS the
+    queue offers; the ordering guard ignores it entirely.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    first = _comment(c, row["id"], token, "first")
+    second = _comment(c, row["id"], token, "second")
+
+    _stub(monkeypatch, comment_result=sender.SendResult())
+    assert sender.deliver_comment(first) is False  # first is now backed off
+
+    # The ordering guard must still see `first`, schedule or no schedule.
+    assert _repo().oldest_pending_comment_id(row["id"]) == first["id"]
+
+    sent: list[str] = []
+    monkeypatch.setattr(
+        sender, "post_comment", lambda cm: sent.append(cm["id"]) or sender.SendResult(external_id="120388")
+    )
+    assert sender.deliver_comment(second) is False, "the second overtook a backed-off first"
+    assert sent == []
+
+
+def test_an_unconfigured_instance_records_no_comment_attempt(state_backend, seeded_app_both, monkeypatch):
+    """The comment half of the same rule.
+
+    Covered separately because the two paths guard it independently, and a
+    test of only the report side passes with the comment side's check removed
+    — which is exactly what a mutation of it showed.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    cm = _comment(c, row["id"], token)
+    monkeypatch.setattr("app.support_config.intake_url", lambda: "")
+
+    assert sender.deliver_comment(cm) is False
+
+    stored = _repo().list_comments(row["id"])[0]
+    assert stored["external_attempts"] == 0, "nothing was sent, so nothing failed"
+    assert stored["next_attempt_at"] <= datetime.now(UTC), "the thread must stay immediately eligible"

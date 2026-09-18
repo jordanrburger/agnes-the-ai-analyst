@@ -49,3 +49,15 @@
 - The admin unlink route also releases the report's comments from their own
   permanent send failures (`released_comments` in the response). That stamp was
   documented as clearable and had no route back short of SQL.
+
+- **A stuck comment thread no longer starves newer ones.** The mirror of the
+  report backoff, for the half the first fix missed (migration
+  `0127_issue_comment_send_backoff`): threads whose oldest reply the tracker
+  keeps refusing filled every tick and a newer thread's reply was never
+  attempted. The schedule governs which threads are offered, never the order
+  within one — a reordered thread is permanent.
+- **Resolving a report while it is being filed now wins.** The outbound
+  request can take 30 seconds and the local Resolve was free to commit during
+  it, after which the tracker took ownership of a report Agnes had closed and
+  its next snapshot reopened it. The filing UPDATE and `resolve()` now guard on
+  each other, so exactly one lands.

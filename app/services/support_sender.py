@@ -118,6 +118,15 @@ class SendResult:
 
     external_id: str | None = None
     permanent_error: str | None = None
+    #: Whether a request was actually made. ``False`` means this module
+    #: declined to send at all — no tracker configured, or a URL it refused —
+    #: which is NOT a failure of the row and must not count as an attempt.
+    #: Backing off on it would make an unconfigured instance accumulate
+    #: retry delay on reports it is never going to send, and a
+    #: misconfigured one push its whole backlog into the future while the
+    #: operator fixes a typo. Defaults to ``True`` so anything that reached
+    #: the wire, including every test stub, counts.
+    attempted: bool = True
 
     @property
     def ok(self) -> bool:
@@ -304,9 +313,9 @@ def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
         # Not an error: an instance that configures no tracker simply does
         # not mirror. Silent by design — logging per report would fill the
         # log of every instance that has never turned this on.
-        return SendResult()
+        return SendResult(attempted=False)
     if not _refuse_cleartext(url, op=op):
-        return SendResult()
+        return SendResult(attempted=False)
 
     # NOT gated on AGNES_REMOTE_ATTACH_HOST_ALLOWLIST, deliberately, though
     # `conversation-export` does exactly that for its own endpoint. That list
@@ -527,7 +536,24 @@ def _deliver_report(issue_id: str) -> bool:
 
     result = post_file(row)
     if result.ok and result.external_id:
-        repo.mark_external_filed(issue_id, external_key=result.external_id)
+        # The status was checked above, but `post_file` can run for 30
+        # seconds and `resolve()` is free to win during it — so the link is
+        # recorded CONDITIONALLY and the answer is read. Without that the
+        # tracker took ownership of a report an admin had just closed, and
+        # its next snapshot reopened it.
+        if not repo.mark_external_filed(issue_id, external_key=result.external_id):
+            # The ticket exists on the tracker and Agnes will not point at
+            # it. That is the better of the two outcomes — the alternative
+            # reopens a closed report — but it is not free, so it is said
+            # plainly rather than logged as a debug line.
+            logger.warning(
+                "issue %s was resolved locally while it was being filed; the tracker created %s and Agnes "
+                "will not link it. Close %s there — nothing will retry it.",
+                issue_id,
+                result.external_id,
+                result.external_id,
+            )
+            return False
         from src.audit_helpers import log_safe
 
         log_safe(
@@ -546,6 +572,12 @@ def _deliver_report(issue_id: str) -> bool:
     # of an ordered, LIMITed window for ever, and newer reports behind it were
     # never attempted at all. The row still has no delivery marker and is
     # still queued; it just stops being first.
+    if not result.attempted:
+        # Nothing was sent, so nothing failed. Backing off here would make an
+        # unconfigured instance schedule delay onto reports it will never
+        # send, and a mistyped URL push the whole backlog hours out while the
+        # operator is fixing it.
+        return False
     attempts = repo.record_failed_send(
         issue_id,
         base_seconds=_BACKOFF_BASE_SECONDS,
@@ -622,6 +654,27 @@ def _deliver_comment(comment: dict[str, Any]) -> bool:
         return False
 
     result = post_comment(comment)
+    if not result.ok and not result.permanent_error and result.attempted:
+        # Transient. Back the THREAD off, for the same reason a report backs
+        # off: the comment window is ordered with a LIMIT, so threads whose
+        # oldest reply keeps failing would fill every tick and a newer
+        # thread's reply would never be attempted. The per-issue cap does not
+        # cover this — it bounds one issue's share, not how many issues.
+        #
+        # Ordering is untouched: this decides WHEN the thread is offered, and
+        # `oldest_pending_comment_id` still refuses to let anything overtake
+        # this comment meanwhile.
+        attempts = repo.record_failed_comment_send(
+            str(comment["id"]),
+            base_seconds=_BACKOFF_BASE_SECONDS,
+            max_seconds=_BACKOFF_MAX_SECONDS,
+        )
+        logger.info(
+            "support comment %s failed transiently (attempt %d); the thread backs off",
+            comment["id"],
+            attempts,
+        )
+        return False
     if result.ok and result.external_id:
         # **No audit row here, unlike the report path, and that asymmetry is
         # deliberate.** `issue.external_filed` records an AUTHORITY change —

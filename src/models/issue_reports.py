@@ -172,6 +172,15 @@ class IssueComment(Base):
     #: re-push of the same thread inserts nothing. Authorship cannot do this
     #: job: both reply channels produce reporter-authored comments.
     external_comment_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Outbound send scheduling (migration 0127) — the mirror of the report
+    #: columns, for the same starvation. It governs which THREADS the queue
+    #: offers, never the order within one: ordering inside a thread is a
+    #: correctness property (nothing reorders a tracker thread afterwards),
+    #: so `oldest_pending_comment_id` ignores this column by design.
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    external_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     external_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Who wrote it, as the tracker names them. ``author_kind`` only decides
     #: which side of the conversation a comment renders on; this is the
@@ -210,6 +219,7 @@ class IssueComment(Base):
         # query excludes.
         Index(
             "idx_issue_comments_send_pending",
+            "next_attempt_at",
             "issue_id",
             "created_at",
             "id",

@@ -477,8 +477,25 @@ class IssueReportsPgRepository:
                 {"id": issue_id},
             ).scalar()
 
-    def mark_external_filed(self, issue_id: str, *, external_key: str) -> None:
+    def mark_external_filed(self, issue_id: str, *, external_key: str) -> bool:
         """Record that this report now exists in the external tracker.
+
+        Returns whether the link was actually recorded.
+
+        **The guard is in the UPDATE, mirroring ``resolve()``\'s.** The sender
+        checks ``status`` before a request that may take 30 seconds, and
+        ``resolve()`` only refuses while ``external_key`` is set — which it is
+        not during that window. So an admin closing the report mid-flight won
+        the race, and this method then handed its status to the tracker
+        anyway: the next inbound snapshot reopened a report Agnes had closed,
+        and the resolution note was stranded. Making the two UPDATEs guard on
+        each other means exactly one of them wins.
+
+        What this does NOT undo is the ticket the tracker already created —
+        that request was made before either write. A pre-send claim could
+        prevent it, at the cost of a claim that leaks on a crash and blocks
+        the report for ever, which is a worse failure than an orphan ticket a
+        human can close. The caller logs loudly instead.
 
         Setting ``external_key`` is what hands the report's status over: from
         here the tracker is the system of record for it, and the local
@@ -499,7 +516,18 @@ class IssueReportsPgRepository:
         key = (external_key or "").strip()
         if not key:
             raise ValueError(f"external_key must be a non-empty string (issue {issue_id})")
-        self._update(issue_id, "external_key = :key, external_filed_at = current_timestamp", {"key": key})
+        with self._engine.begin() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports "
+                        "   SET external_key = :key, external_filed_at = current_timestamp, "
+                        "       updated_at = current_timestamp "
+                        " WHERE id = :id AND status <> 'resolved' AND external_key IS NULL"
+                    ),
+                    {"id": issue_id, "key": key},
+                ).rowcount
+            )
 
     def mark_external_error(self, issue_id: str, *, error: str | None) -> None:
         """Record — or clear — a NON-RETRYABLE outbound failure on a report.
@@ -552,6 +580,47 @@ class IssueReportsPgRepository:
                     ),
                     {
                         "id": issue_id,
+                        "base_seconds": max(1, int(base_seconds)),
+                        "max_seconds": max(1, int(max_seconds)),
+                    },
+                ).scalar()
+                or 0
+            )
+
+    def record_failed_comment_send(self, comment_id: str, *, base_seconds: int, max_seconds: int) -> int:
+        """The comment-level counterpart of :meth:`record_failed_send`.
+
+        Same reason, same shape: the comment window is ordered with a LIMIT,
+        so threads whose oldest reply keeps failing would otherwise fill every
+        tick and a newer thread's reply would never be attempted. The
+        per-issue cap does not cover this — it bounds how many comments ONE
+        issue may take, not how many issues.
+
+        **What this does NOT do is reorder a thread.** The schedule decides
+        which threads the queue offers; within a thread
+        :meth:`oldest_pending_comment_id` still sees every unsent reporter
+        comment regardless of its schedule, because a comment that jumped an
+        older unsent sibling is wrong permanently rather than merely late.
+        """
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_comments
+                           SET external_attempts = external_attempts + 1,
+                               next_attempt_at = current_timestamp + make_interval(
+                                   secs => LEAST(
+                                       :max_seconds,
+                                       :base_seconds * (2 ^ LEAST(external_attempts, 12))
+                                   )
+                               )
+                         WHERE id = :id
+                        RETURNING external_attempts
+                        """
+                    ),
+                    {
+                        "id": comment_id,
                         "base_seconds": max(1, int(base_seconds)),
                         "max_seconds": max(1, int(max_seconds)),
                     },
@@ -715,6 +784,7 @@ class IssueReportsPgRepository:
                              WHERE c.author_kind = 'reporter'
                                AND c.external_comment_id IS NULL
                                AND c.external_error IS NULL
+                               AND c.next_attempt_at <= current_timestamp
                                AND r.external_key IS NOT NULL
                                AND r.external_error IS NULL
                         ) ranked
@@ -846,7 +916,8 @@ class IssueReportsPgRepository:
             released_comments = int(
                 conn.execute(
                     sa.text(
-                        "UPDATE issue_comments SET external_error = NULL "
+                        "UPDATE issue_comments SET external_error = NULL, external_attempts = 0, "
+                        "       next_attempt_at = current_timestamp "
                         "WHERE issue_id = :id AND external_error IS NOT NULL"
                     ),
                     {"id": issue_id},

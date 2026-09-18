@@ -58,22 +58,31 @@ def ids(rows) -> list[str]:
 
 
 def make_due(issue_id: str | None = None) -> None:
-    """Pretend the backoff has elapsed on one report, or on all of them.
+    """Pretend the backoff has elapsed — on one report and its thread, or on
+    everything.
 
-    A transient send failure now schedules the row into the future
-    (`record_failed_send`) so a report nobody can deliver stops occupying the
-    head of an ordered, LIMITed window. Tests that stage a failed write-path
-    send and then run the worker in the same millisecond have to say that time
-    passed; this is how they say it.
+    A transient send failure schedules the row into the future
+    (`record_failed_send` / `record_failed_comment_send`) so neither a report
+    nor a thread that nobody can deliver occupies the head of an ordered,
+    LIMITed window. Tests that stage a failed write-path send and then run the
+    worker in the same millisecond have to say that time passed; this is how
+    they say it.
+
+    **Both tables**, because the two queues schedule independently: a helper
+    that reset only the reports left every comment test staging a failed send
+    silently exercising the backoff instead of the behaviour it named.
     """
     import sqlalchemy as sa
 
     from src.db_pg import get_engine
 
-    sql = "UPDATE issue_reports SET next_attempt_at = current_timestamp"
+    reports = "UPDATE issue_reports SET next_attempt_at = current_timestamp"
+    comments = "UPDATE issue_comments SET next_attempt_at = current_timestamp"
     params: dict = {}
     if issue_id is not None:
-        sql += " WHERE id = :id"
+        reports += " WHERE id = :id"
+        comments += " WHERE issue_id = :id"
         params["id"] = issue_id
     with get_engine().begin() as conn:
-        conn.execute(sa.text(sql), params)
+        conn.execute(sa.text(reports), params)
+        conn.execute(sa.text(comments), params)
