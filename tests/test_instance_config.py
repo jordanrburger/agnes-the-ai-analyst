@@ -871,3 +871,79 @@ class TestLintKnobs:
         (state / "instance.yaml").write_text(yaml.dump({"guardrails": {"lint_audit_min_interval_hours": -50}}))
         self._reset_cache()
         assert get_lint_audit_min_interval_hours() == 1
+
+
+class TestPersistedInstanceId:
+    """The `${STATE_DIR}/.instance_id` file — `generated_for.instance_id` in
+    `GET /api/library` and `GET /api/me` (Devin Review on #2529)."""
+
+    def _fresh(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("AGNES_INSTANCE_ID", raising=False)
+        monkeypatch.delenv("STATE_DIR", raising=False)
+        from app.instance_config import _persisted_instance_id
+
+        return _persisted_instance_id, tmp_path / "state" / ".instance_id"
+
+    def test_an_empty_file_from_an_interrupted_first_boot_is_repaired(self, tmp_path, monkeypatch):
+        """A crash between creating the file and writing to it used to leave a
+        zero-byte `.instance_id`, which every later boot read as "" — an empty
+        instance id on every response until someone deleted the file by hand."""
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+
+        value = call()
+        assert value, "an empty id file must be regenerated, not returned as ''"
+        assert path.read_text().strip() == value
+        assert call() == value, "the repaired id must then be stable"
+
+    def test_a_whitespace_only_file_is_repaired_too(self, tmp_path, monkeypatch):
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("   \n")
+        value = call()
+        assert value.strip() == value and value
+        assert path.read_text().strip() == value
+
+    def test_an_existing_id_is_never_rewritten(self, tmp_path, monkeypatch):
+        """Including one an operator placed there by hand — this function's job
+        is ONE stable id, not enforcing a format."""
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("operator-chosen-id\n")
+        assert call() == "operator-chosen-id"
+        assert path.read_text() == "operator-chosen-id\n", "the file must not be rewritten"
+
+    def test_concurrent_first_boots_converge_on_one_id(self, tmp_path, monkeypatch):
+        import threading
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        n = 12
+        barrier = threading.Barrier(n)
+        results: list[str] = [""] * n
+        errors: list[BaseException] = []
+
+        def _call(i: int) -> None:
+            try:
+                barrier.wait(timeout=5)
+                results[i] = call()
+            except BaseException as exc:  # noqa: BLE001 - surfaced via `errors`
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_call, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+        assert not errors, errors
+        assert all(results)
+        assert len(set(results)) == 1, f"concurrent first boots diverged: {set(results)}"
+        assert path.read_text().strip() == results[0]
+
+    def test_no_temp_files_are_left_in_the_state_dir(self, tmp_path, monkeypatch):
+        call, path = self._fresh(tmp_path, monkeypatch)
+        call()
+        leftovers = [p.name for p in path.parent.iterdir() if p.name != ".instance_id"]
+        assert leftovers == [], f"publish must leave nothing behind: {leftovers}"

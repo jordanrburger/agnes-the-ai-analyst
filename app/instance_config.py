@@ -1147,6 +1147,78 @@ def get_agent_profiles_enabled() -> bool:
     return feature_enabled("agent_profiles", "enabled", env_var="AGNES_AGENT_PROFILES_ENABLED", default=True)
 
 
+def _read_instance_id_file(path) -> str:
+    """The id stored in `path`, or `""` when there is none to read.
+
+    `""` covers a missing file, an unreadable one, AND a file that exists
+    but holds nothing usable — the remnant of a first boot that died between
+    creating the file and writing to it (`_publish_instance_id` exists so
+    that window is gone, but a file left by an older build is still out
+    there). An empty id is never a legitimate value: it would make
+    `generated_for.instance_id` an empty string on every response forever,
+    so it reads as "absent" and gets regenerated.
+    """
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def _publish_instance_id(path, value: str) -> str:
+    """Put `value` in `path` atomically; return whichever id ended up there.
+
+    The id file is only ever PUBLISHED complete — written to a temp file in
+    the same directory, fsynced, and only then given its final name (the
+    same publish-by-rename shape the parquet writers use). The previous
+    version opened the destination itself with `O_CREAT | O_EXCL` and wrote
+    into it afterwards, so a crash in between left a zero-byte
+    `.instance_id` that every later boot read as "" (Devin Review on
+    #2529) — identity and the Library answering with an empty instance id,
+    until someone deleted the file by hand.
+
+    `os.link` keeps the concurrency guarantee the `O_EXCL` version had:
+    it is an atomic create-only publish, so exactly one of N racing first
+    boots wins and every loser reads the winner's id instead of overwriting
+    it with its own. A filesystem that cannot hard-link degrades to
+    `os.replace` — still atomic, still never an empty file, only
+    last-writer-wins instead of first.
+    """
+    import tempfile
+
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".instance_id.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(value)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.link(tmp, path)
+            return value
+        except FileExistsError:
+            existing = _read_instance_id_file(path)
+            if existing:
+                # Lost the race to a concurrent creator — its id is the
+                # instance's id, ours is thrown away.
+                return existing
+            # The file exists but is empty: the crash remnant above. Replace
+            # it (a create-only link cannot), then read back so a
+            # simultaneous repairer's value wins over ours rather than the
+            # two of us reporting different ids.
+            os.replace(tmp, path)
+            return _read_instance_id_file(path) or value
+        except OSError:
+            os.replace(tmp, path)
+            return _read_instance_id_file(path) or value
+    finally:
+        # `os.link` leaves the temp name behind (the content now has two
+        # names); `os.replace` consumed it. Either way nothing may be left
+        # in the state dir.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
 def _persisted_instance_id() -> str:
     """Read-or-create the plain, non-secret instance id file.
 
@@ -1160,6 +1232,13 @@ def _persisted_instance_id() -> str:
     private-but-already-reused-in-this-file helper `load_instance_config`
     calls a few functions up for the overlay path — not for the
     generate-and-persist behavior itself.
+
+    A file that exists but holds nothing usable is treated as ABSENT and
+    regenerated (`_read_instance_id_file`), so an interrupted first boot
+    repairs itself on the next call instead of pinning the instance's
+    identity to "" forever. A file holding anything else is never rewritten:
+    the value could have been placed there deliberately by an operator, and
+    this function's job is to have ONE stable id, not to enforce a format.
     """
     import uuid
 
@@ -1169,38 +1248,19 @@ def _persisted_instance_id() -> str:
     if env_override:
         return env_override
     path = _state_dir() / ".instance_id"
+    existing = _read_instance_id_file(path)
+    if existing:
+        return existing
     if path.exists():
-        value = path.read_text().strip()
-        if value:
-            return value
-    # Atomic first-boot creation (task-2-rereview.md, residual on Finding 4):
-    # two processes racing to create this file on a truly fresh STATE_DIR
-    # (two replicas booting together, or two threads in one process) must
-    # converge on ONE id, not each mint their own and let the last
-    # `write_text` win. `O_CREAT | O_EXCL` makes the create atomic at the
-    # OS level — exactly one opener wins it; every loser gets `FileExistsError`
-    # and reads back whatever the winner wrote instead of generating its own.
+        logger.warning(
+            "instance id file %s is empty — regenerating it (an interrupted first boot can leave one behind)",
+            path,
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
-    value = uuid.uuid4().hex
-    try:
-        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        # Lost the race — the winner's file exists now (or is still being
-        # written; retry the read a few times rather than trusting a single
-        # read of a possibly-empty, in-progress file).
-        import time
-
-        for _ in range(50):
-            existing = path.read_text().strip()
-            if existing:
-                return existing
-            time.sleep(0.02)
-        raise RuntimeError(f"instance id file {path} exists but never became readable")
-    try:
-        os.write(fd, value.encode())
-    finally:
-        os.close(fd)
-    logger.info("Generated instance id -> %s (set AGNES_INSTANCE_ID to use a fixed value)", path)
+    generated = uuid.uuid4().hex
+    value = _publish_instance_id(path, generated)
+    if value == generated:
+        logger.info("Generated instance id -> %s (set AGNES_INSTANCE_ID to use a fixed value)", path)
     return value
 
 

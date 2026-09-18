@@ -79,6 +79,12 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **An interrupted first boot can no longer leave this instance without an
+  identity.** The instance id file was created and only then written to, so a
+  crash in between left an empty file that every later start read as an empty
+  id — identity and Library responses stayed broken until someone deleted it
+  by hand. The id is now written in full before it takes its final name, and
+  an empty file left by an older build repairs itself on the next start.
 - **"More rows" now prints a command that actually continues the same list.**
   The continuation for a filtered or searched page carried only the cursor,
   so running it paged the unfiltered list instead; it now repeats every
