@@ -56,10 +56,15 @@ turns onto the same runner.
 The lease is RENEWED every `_TURN_LOCK_RENEW_S` while the response is open,
 because the TTL is wall-clock and the runner's idle watchdog pauses during a
 human-input gate — an interactive turn can legitimately outlive `_TURN_LOCK_
-TTL_S`. A renewal failure alone does not end the stream (a coordination blip
-is retried every tick); only once the lease would ACTUALLY have lapsed
-(`_TURN_LOCK_RENEW_GRACE_S` past the last successful renewal) does the stream
-end with `RUN_ERROR{code: "lease_lost"}`. Closing the stream at that point
+TTL_S`. An UNCERTAIN renewal (the coordination
+backend was unavailable, so ownership is unknown) does not end the stream on
+its own — it is retried every tick, and only once the lease would ACTUALLY
+have lapsed (`_TURN_LOCK_RENEW_GRACE_S` past the last successful renewal)
+does the stream end with `RUN_ERROR{code: "lease_lost"}`. A renewal the
+backend answers with `False` is different: that PROVES the lease is no longer
+ours, so the stream ends with the same `lease_lost` immediately, with no
+grace at all — otherwise a competitor that acquired the freed lease would run
+a second turn alongside this one. Closing the stream at that point
 does not itself stop the runner — same as any other client disconnect, the
 runner keeps running and burning budget, and a competitor's `POST .../
 messages` can now legitimately start a second turn on it, since the
@@ -140,19 +145,34 @@ _IDLE_TIMEOUT_S = 300.0
 #: renewal for the entire duration of such a turn (review finding 1).
 _TURN_LOCK_RENEW_S = 60.0
 
-#: Grace period, in seconds, that renewal FAILURES are tolerated before the
-#: turn is actually ended with `lease_lost`. A failed renewal (the backend
-#: returned `False`, or was unavailable) is retried on every subsequent tick
-#: rather than aborting immediately; the stream only gives up once this many
-#: seconds have passed since the last *successful* renewal (or since the
-#: lease was originally acquired, if none has succeeded yet) — i.e. once the
-#: lease, measured from the last point we know we held it, would actually
-#: have lapsed. Derived from (and equal to) `_TURN_LOCK_TTL_S`: ending sooner
-#: would give up exclusivity the lease still provably grants us; a single
-#: coordination blip (one `CoordinationUnavailable`, one lost race with our
-#: own retry) must not abort a live turn while nine-plus minutes of provable
-#: validity remain.
+#: Grace period, in seconds, that UNCERTAIN renewals are tolerated before the
+#: turn is actually ended with `lease_lost`. It applies to exactly one failure
+#: mode: the coordination backend was unavailable, so whether we still hold
+#: the lease is UNKNOWN. That case is retried on every subsequent tick rather
+#: than aborting immediately; the stream only gives up once this many seconds
+#: have passed since the last *successful* renewal (or since the lease was
+#: originally acquired, if none has succeeded yet) — i.e. once the lease,
+#: measured from the last point we know we held it, would actually have
+#: lapsed. Derived from (and equal to) `_TURN_LOCK_TTL_S`: ending sooner would
+#: give up exclusivity the lease still provably grants us; a single
+#: coordination blip must not abort a live turn while nine-plus minutes of
+#: provable validity remain.
+#:
+#: It does NOT apply to a `lease_renew(...) -> False`. That return is PROOF
+#: the lease expired, was released, or now belongs to another holder
+#: (`app/coordination/base.py::lease_renew`) — exclusivity is already gone at
+#: that instant, and another `POST .../messages` can acquire the free lease
+#: and start a second turn on the same runner. Granting the grace there kept
+#: the old stream running for up to the full TTL alongside it (Devin review,
+#: "Lost lease permits concurrent turns"), which is the exact overlap the
+#: lease exists to prevent, so a confirmed loss ends the stream on the spot.
 _TURN_LOCK_RENEW_GRACE_S = _TURN_LOCK_TTL_S
+
+#: `_renew_turn_lease`'s three-valued result. The distinction between
+#: "provably lost" and "unknown" is load-bearing — see the grace period above.
+_RENEW_OK = "ok"
+_RENEW_LOST = "lost"
+_RENEW_UNAVAILABLE = "unavailable"
 
 #: How often the stream wakes while waiting for a frame, and therefore how
 #: often a `: keepalive` comment goes out. Comfortably inside the CLI's 320 s
@@ -218,28 +238,36 @@ def _track_pending_request(deadlines: dict[str, float], event: dict, now: float)
         deadlines.pop(request_id, None)
 
 
-async def _renew_turn_lease(lock_key: str, lock_holder: str) -> bool:
-    """Extend this turn's lease, iff we still hold it.
+async def _renew_turn_lease(lock_key: str, lock_holder: str) -> str:
+    """Extend this turn's lease, iff we still hold it. Returns `_RENEW_OK`,
+    `_RENEW_LOST`, or `_RENEW_UNAVAILABLE`.
 
     `lease_renew` is declared on `CoordinationBackend` and implemented by both
     backends, so no re-acquire fallback is needed. Off the event loop
     (`asyncio.to_thread`) because the Redis backend does network I/O
     synchronously — the same treatment `app/coordination/leases.py` gives it.
 
-    Only `CoordinationUnavailable` (a transport failure the backend itself
-    raises) is treated as a failed renewal here — anything else is a bug
+    The two failure modes are deliberately NOT collapsed into one `False`.
+    `lease_renew(...) -> False` is a fact about ownership — the lease expired,
+    was released, or another holder has it — so exclusivity is already gone
+    (`_RENEW_LOST`). `CoordinationUnavailable` is a transport failure that
+    says nothing about ownership (`_RENEW_UNAVAILABLE`). The CALLER (the
+    `_event_stream` tick loop) ends the stream immediately on the first
+    `_RENEW_LOST` and applies `_TURN_LOCK_RENEW_GRACE_S` only to
+    `_RENEW_UNAVAILABLE`.
+
+    Only `CoordinationUnavailable` is caught here — anything else is a bug
     (wrong argument types, a broken backend refactor) and must propagate
     rather than being silently swallowed into a client-visible `lease_lost`.
-    The CALLER (the `_event_stream` tick loop) decides how many consecutive
-    failures to tolerate before actually ending the stream (spec-mandated
-    grace period, `_TURN_LOCK_RENEW_GRACE_S`) — this helper reports only
-    whether THIS attempt succeeded.
     """
     try:
-        return await asyncio.to_thread(coordination().lease_renew, lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S)
+        renewed = await asyncio.to_thread(
+            coordination().lease_renew, lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S
+        )
     except CoordinationUnavailable:
         logger.warning("agent-session turn lease renewal unavailable for %s", lock_key, exc_info=True)
-        return False
+        return _RENEW_UNAVAILABLE
+    return _RENEW_OK if renewed else _RENEW_LOST
 
 
 class CreateAgentSessionBody(BaseModel):
@@ -506,13 +534,21 @@ async def _event_stream(
 
             if now - last_renew_at >= _TURN_LOCK_RENEW_S:
                 last_renew_at = now
-                if await _renew_turn_lease(lock_key, lock_holder):
+                renew = await _renew_turn_lease(lock_key, lock_holder)
+                if renew == _RENEW_OK:
                     last_renew_ok_at = now
-                elif now - last_renew_ok_at >= _TURN_LOCK_RENEW_GRACE_S:
-                    # A failed renewal alone is retried every tick (a single
-                    # coordination blip must not abort a live turn); only
-                    # once the lease, measured from the last point we KNOW we
-                    # held it, would actually have lapsed do we give up.
+                elif renew == _RENEW_LOST or now - last_renew_ok_at >= _TURN_LOCK_RENEW_GRACE_S:
+                    # `_RENEW_LOST` is PROOF another holder can already be on
+                    # this session (the lease is free or theirs), so the grace
+                    # period does not apply — continuing here is what let two
+                    # turns share one runner. An UNAVAILABLE backend says
+                    # nothing about ownership, so it is retried every tick and
+                    # only gives up once the lease, measured from the last
+                    # point we KNOW we held it, would actually have lapsed.
+                    # Either way this stream stops now; the runner itself is
+                    # deliberately NOT cancelled, because on a confirmed loss
+                    # the runner may already belong to the turn that took the
+                    # lease from us.
                     yield sse_bytes(
                         {"type": "RUN_ERROR", "message": "turn lease lost", "code": "lease_lost"},
                         None,

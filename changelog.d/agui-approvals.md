@@ -22,9 +22,12 @@
 ### Fixed
 - A long agent-session turn no longer loses its exclusivity: the per-session
   turn lease is renewed every 60 s while the response is open (its TTL is
-  wall-clock, and the runner's idle watchdog pauses while a human decides), and
-  a failed renewal ends the stream with `RUN_ERROR{code: "lease_lost"}` instead
-  of letting a second turn onto the same runner.
+  wall-clock, and the runner's idle watchdog pauses while a human decides). A
+  renewal that proves the lease is gone (expired, released, or another
+  holder's) ends the stream with `RUN_ERROR{code: "lease_lost"}` immediately,
+  instead of letting a second turn run on the same runner alongside it; only an
+  unreachable coordination backend — where ownership is unknown — is retried
+  for the lease's remaining lifetime before giving up with the same error.
 - An agent-session stream emits a `: keepalive` comment every 15 s and stretches
   its idle window while a card is pending, so a turn waiting on a person is no
   longer cut off as a wedged turn — nor left unbounded.

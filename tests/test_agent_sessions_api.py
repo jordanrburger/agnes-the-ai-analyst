@@ -1025,7 +1025,7 @@ def test_a_long_interactive_turn_renews_its_lease_and_still_blocks_a_competitor(
     from app.api import agent_sessions
     from app.coordination.factory import coordination
 
-    renewal_results: list[bool] = []
+    renewal_results: list[str] = []
     real_renew = agent_sessions._renew_turn_lease
 
     async def _recording_renew(lock_key, lock_holder):
@@ -1072,7 +1072,9 @@ def test_a_long_interactive_turn_renews_its_lease_and_still_blocks_a_competitor(
 
     assert r.status_code == 200
     assert renewal_results, "the turn lease was never renewed"
-    assert all(renewal_results), "a renewal attempt returned False under normal operation"
+    assert all(r == agent_sessions._RENEW_OK for r in renewal_results), (
+        "a renewal attempt did not succeed under normal operation"
+    )
     assert competitor_result.get("acquired") is False, (
         "a competitor acquired the lease after the original (shrunk) TTL lapsed — renewal did not actually extend it"
     )
@@ -1080,17 +1082,19 @@ def test_a_long_interactive_turn_renews_its_lease_and_still_blocks_a_competitor(
 
 
 def test_a_lost_lease_ends_the_stream_with_lease_lost(env, monkeypatch):
-    """With the grace period ALSO shrunk to zero, the very first failed
-    renewal ends the stream — the grace period itself is covered separately
-    by the "blip then recovery" and "failures past the TTL" tests below."""
+    """A CONFIRMED loss (`_RENEW_LOST`) ends the stream on the very first
+    renewal even though the grace period here is enormous: the grace applies
+    only to an UNAVAILABLE backend (Devin review, "Lost lease permits
+    concurrent turns"). A `lease_renew -> False` proves the lease is free or
+    another holder's, so a competitor can already be running a second turn."""
     from app.api import agent_sessions
 
     async def _always_lost(lock_key, lock_holder):
-        return False
+        return agent_sessions._RENEW_LOST
 
     monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _always_lost)
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.0)
-    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 0.0)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 3600.0)
     monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
     monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 30.0)
 
@@ -1109,6 +1113,74 @@ def test_a_lost_lease_ends_the_stream_with_lease_lost(env, monkeypatch):
     assert manager.detached == [session_id], "the sink must still be detached on the way out"
 
 
+def test_a_confirmed_loss_stops_the_stream_before_the_grace_period(monkeypatch):
+    """Devin review, "Lost lease permits concurrent turns": the lease is taken
+    away mid-turn (released externally, then grabbed by a competitor), so the
+    REAL `_renew_turn_lease` observes `lease_renew -> False`. Exclusivity is
+    gone at that instant, so this stream must end immediately — even though
+    the grace period is set to an hour, which is what used to keep the old
+    stream running alongside the competitor's turn.
+
+    Drives `_event_stream` directly against the real coordination backend (no
+    stub for the helper under test), and is synchronised on the competitor
+    actually holding the lease before the first renewal tick — no sleeps.
+    """
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.01)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.0)  # renew on every tick
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 3600.0)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 3600.0)
+
+    lock_key = "agent-session-turn:lost-to-competitor"
+    lock_holder = "holder-original"
+    assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
+    # The turn's exclusivity is taken away: released, then held by someone
+    # else. `lease_renew` for the original holder now returns False.
+    coordination().lease_release(lock_key, lock_holder)
+    assert coordination().lease_acquire(lock_key, "competitor", ttl_s=600), (
+        "the competitor must actually hold the lease before the stream renews"
+    )
+
+    class StallingSink:
+        """Never produces a frame — only the renewal path can end this."""
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.sleep(3600)
+            raise StopAsyncIteration
+
+    class RecordingManager:
+        def __init__(self):
+            self.detached: list[str] = []
+
+        async def detach_sink(self, session_id, sink) -> None:
+            self.detached.append(session_id)
+
+    manager = RecordingManager()
+
+    async def _drive():
+        chunks: list[bytes] = []
+        gen = agent_sessions._event_stream(manager, "sess-lost", StallingSink(), lock_key, lock_holder)
+        async for chunk in gen:
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    body = asyncio.run(asyncio.wait_for(_drive(), timeout=10)).decode()
+
+    assert "event: RUN_ERROR" in body
+    assert '"code": "lease_lost"' in body
+    assert manager.detached == ["sess-lost"]
+    # The competitor's lease is untouched by the loser's teardown release.
+    assert coordination().lease_owner(lock_key) == "competitor"
+    coordination().lease_release(lock_key, "competitor")
+
+
 def test_a_renewal_blip_then_recovery_keeps_the_turn_alive(env, monkeypatch):
     """Review finding 3 (ruling): a failed renewal is retried every tick, and
     the turn is NOT ended as long as a subsequent renewal succeeds before the
@@ -1121,7 +1193,9 @@ def test_a_renewal_blip_then_recovery_keeps_the_turn_alive(env, monkeypatch):
     async def _fail_once_then_succeed(lock_key, lock_holder):
         calls["n"] += 1
         if calls["n"] == 1:
-            return False
+            # An UNAVAILABLE backend — ownership unknown, which is the only
+            # failure mode the grace period forgives.
+            return agent_sessions._RENEW_UNAVAILABLE
         return await real_renew(lock_key, lock_holder)
 
     monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _fail_once_then_succeed)
@@ -1150,16 +1224,16 @@ def test_a_renewal_blip_then_recovery_keeps_the_turn_alive(env, monkeypatch):
 
 
 def test_renewal_failures_past_the_ttl_grace_end_the_turn(env, monkeypatch):
-    """Review finding 3 (ruling): once failures persist long enough that the
-    lease, measured from the last successful renewal, would actually have
-    lapsed, the turn DOES end with `lease_lost` — the grace period is a
-    bounded tolerance, not unconditional forgiveness."""
+    """Review finding 3 (ruling): once an UNAVAILABLE backend persists long
+    enough that the lease, measured from the last successful renewal, would
+    actually have lapsed, the turn DOES end with `lease_lost` — the grace
+    period is a bounded tolerance, not unconditional forgiveness."""
     from app.api import agent_sessions
 
-    async def _always_lost(lock_key, lock_holder):
-        return False
+    async def _always_unavailable(lock_key, lock_holder):
+        return agent_sessions._RENEW_UNAVAILABLE
 
-    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _always_lost)
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _always_unavailable)
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.02)
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 0.05)
     monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.02)
@@ -1196,7 +1270,7 @@ def test_a_continuously_streaming_turn_still_renews_every_tick(monkeypatch):
     monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 0.2)
     monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 1000.0)
 
-    renewal_results: list[bool] = []
+    renewal_results: list[str] = []
     real_renew = agent_sessions._renew_turn_lease
 
     async def _recording_renew(lock_key, lock_holder):
@@ -1254,7 +1328,7 @@ def test_a_continuously_streaming_turn_still_renews_every_tick(monkeypatch):
     asyncio.run(_drive())
 
     assert renewal_results, "renewal was never attempted on a continuously streaming turn"
-    assert any(renewal_results), "no renewal attempt succeeded"
+    assert any(r == agent_sessions._RENEW_OK for r in renewal_results), "no renewal attempt succeeded"
     assert competitor_result.get("acquired") is False, (
         "a competitor acquired the lease mid-stream even though renewal should have kept it "
         "held past the original TTL — the renewal check must run every tick, not only on a "
@@ -1306,15 +1380,17 @@ def test_renew_turn_lease_direct_branches(monkeypatch):
             self.seen_ttl_s = ttl_s
             return True
 
+    # The two failure modes must stay DISTINGUISHABLE: an unavailable backend
+    # says nothing about ownership, a `False` return proves the lease is gone.
     monkeypatch.setattr(agent_sessions, "coordination", lambda: _RaisingBackend())
-    assert asyncio.run(agent_sessions._renew_turn_lease("k", "h")) is False
+    assert asyncio.run(agent_sessions._renew_turn_lease("k", "h")) == agent_sessions._RENEW_UNAVAILABLE
 
     monkeypatch.setattr(agent_sessions, "coordination", lambda: _DenyingBackend())
-    assert asyncio.run(agent_sessions._renew_turn_lease("k", "h")) is False
+    assert asyncio.run(agent_sessions._renew_turn_lease("k", "h")) == agent_sessions._RENEW_LOST
 
     granting = _GrantingBackend()
     monkeypatch.setattr(agent_sessions, "coordination", lambda: granting)
-    assert asyncio.run(agent_sessions._renew_turn_lease("k", "h")) is True
+    assert asyncio.run(agent_sessions._renew_turn_lease("k", "h")) == agent_sessions._RENEW_OK
     assert granting.seen_ttl_s == agent_sessions._TURN_LOCK_TTL_S
 
 
