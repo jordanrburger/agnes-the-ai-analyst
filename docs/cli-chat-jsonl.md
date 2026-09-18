@@ -50,6 +50,12 @@ agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/
   CLI speaks its current major (`1`) and the client decides after `HELLO` —
   by then a session may already exist, so a client that cares should pass
   the flag.
+- `sessions --limit N` is, for now, a **local cut of the full response**:
+  `GET /api/chat/sessions` takes no limit/cursor parameters yet, so every
+  row is fetched and the command slices it — and says so (`source: server
+  (showing N of M)`, or a `note:` line on stderr with `--json`), because a
+  silent partial scope is forbidden. It switches to server-side paging when
+  the route gains it, with no change in what the flag means.
 - `sessions` is server-only and has no `--scope`: conversations live in the
   server's app-state and are never mirrored locally, so there is no local
   scope to select (see the command-UX playbook's server-only exemption
