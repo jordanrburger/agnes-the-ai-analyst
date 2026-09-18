@@ -425,22 +425,34 @@ def test_the_comment_phase_stops_at_the_deadline_too(state_backend, seeded_app_b
         _comment(c, row["id"], token, f"reply {n}")
 
     sent: list[str] = []
+    monkeypatch.setattr(
+        sender, "post_comment", lambda cm: sent.append(cm["id"]) or sender.SendResult(external_id=f"1203{len(sent)}")
+    )
 
-    def _slow(cm):
-        # Sends are sequential; each one has to cost real time or the loop
-        # reaches the end of the batch before the deadline can ever trip.
-        time.sleep(0.06)
-        sent.append(cm["id"])
-        return sender.SendResult(external_id=f"1203{len(sent)}")
+    # A CONTROLLED clock rather than real sleeps against a real budget. Making
+    # each send cost wall-clock works on this laptop and is a coin toss on a
+    # loaded runner: the two queue reads are charged to the same budget, so a
+    # slow moment before the loop sends everything or nothing and the test
+    # reports whichever it got. Stepping the clock by a fixed amount per
+    # reading makes the crossing exact — three sends, then the break — while
+    # still running the real loop and the real comparison.
+    class _Clock:
+        def __init__(self):
+            self.now = 0.0
 
-    monkeypatch.setattr(sender, "post_comment", _slow)
-    # There are no pending reports, so the report phase costs nothing and the
-    # whole budget is the comment phase's to overrun.
-    monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 0.1)
+        def monotonic(self):
+            value = self.now
+            self.now += 0.2
+            return value
+
+    monkeypatch.setattr(worker, "time", _Clock())
+    # There are no pending reports, so the report phase reads the clock not at
+    # all and the whole budget is the comment phase's to overrun.
+    monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 1.0)
 
     result = _run()
 
     assert result["deadline_reached"] is True, "the comment loop ran past its deadline"
-    assert 0 < len(sent) < 4, f"expected a partial drain, got {len(sent)} of 4"
+    assert len(sent) == 3, f"expected the fourth send to be cut off, got {len(sent)} of 4"
     # Durable: what the deadline left behind is still queued, not lost.
-    assert len(_repo().list_pending_comments()) == 4 - len(sent)
+    assert len(_repo().list_pending_comments()) == 1
