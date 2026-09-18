@@ -156,7 +156,9 @@ def test_harvest_two_files_creates_two_rows(fake_store, fake_repo):
     assert filenames == {"report.csv", "summary.txt"}
     for r in result:
         assert r["md5"]
-        key = f"agent-artifacts/sess-1/{r['filename']}"
+        # Content-addressed: the digest sits between the session and the name,
+        # so a later version of the same filename cannot overwrite these bytes.
+        key = f"agent-artifacts/sess-1/{r['md5']}/{r['filename']}"
         assert r["object_key"] == key
         assert key in fake_store.objects
     assert len(fake_repo.rows) == 2
@@ -250,7 +252,7 @@ def test_harvest_sanitizes_path_traversal_filename(fake_store, fake_repo):
     result = asyncio.run(harvest_session_artifacts("sess-7", None, "owner-1", handle))
     assert len(result) == 1
     assert result[0]["filename"] == "evil"
-    assert result[0]["object_key"] == "agent-artifacts/sess-7/evil"
+    assert result[0]["object_key"] == f"agent-artifacts/sess-7/{result[0]['md5']}/evil"
 
 
 def test_harvest_strips_crlf_from_filename(fake_store, fake_repo):
@@ -273,10 +275,10 @@ def test_sanitize_filename_strips_double_quote():
     assert '"' not in sanitize_filename('evil".txt"; x=y')
 
 
-def test_harvest_twice_dedupes_same_object_key(fake_store, fake_repo):
-    """Re-harvesting a session (e.g. once at run completion, once again at
-    DELETE teardown) must not create a second `agent_artifacts` row for a
-    file it already harvested — one row per object_key, not two."""
+def test_harvest_twice_dedupes_unchanged_content(fake_store, fake_repo):
+    """Re-harvesting a session (every turn end, then again at DELETE
+    teardown) must not create a second `agent_artifacts` row for content it
+    already harvested — one row per (filename, md5), not one per call."""
     from app.chat.artifact_harvest import harvest_session_artifacts
 
     handle = FakeHandle(outputs={"report.csv": b"a,b,c\n1,2,3\n"})
@@ -288,8 +290,34 @@ def test_harvest_twice_dedupes_same_object_key(fake_store, fake_repo):
     assert second == []
 
     assert len(fake_repo.rows) == 1
-    object_keys = {r["object_key"] for r in fake_repo.rows.values()}
-    assert object_keys == {"agent-artifacts/sess-dedupe/report.csv"}
+    assert {r["object_key"] for r in fake_repo.rows.values()} == {first[0]["object_key"]}
+
+
+def test_a_rewritten_output_file_is_harvested_again_as_a_new_version(fake_store, fake_repo):
+    """Devin review round 6: dedup by object key alone meant a later turn
+    that OVERWROTE `outputs/report.csv` was skipped before its bytes were
+    ever read — every download kept serving the first version, permanently.
+    Dedup is on the content now, and the new version gets its own key so it
+    cannot overwrite the bytes the earlier row points at."""
+    from app.chat.artifact_harvest import harvest_session_artifacts
+
+    handle = FakeHandle(outputs={"report.csv": b"draft"})
+    first = asyncio.run(harvest_session_artifacts("sess-rewrite", None, "owner-1", handle))
+    assert len(first) == 1
+
+    handle.files._outputs["report.csv"] = b"final report"  # the next turn overwrites it
+    second = asyncio.run(harvest_session_artifacts("sess-rewrite", None, "owner-1", handle))
+
+    assert len(second) == 1, "the overwritten file was skipped — the download would stay stale"
+    assert second[0]["filename"] == "report.csv"
+    assert second[0]["object_key"] != first[0]["object_key"]
+    assert fake_store.objects[second[0]["object_key"]][0] == b"final report"
+    assert fake_store.objects[first[0]["object_key"]][0] == b"draft", "the earlier version was overwritten"
+    assert len(fake_repo.rows) == 2, "the listing must show the new version alongside the old"
+
+    # And a third harvest with nothing changed adds nothing.
+    assert asyncio.run(harvest_session_artifacts("sess-rewrite", None, "owner-1", handle)) == []
+    assert len(fake_repo.rows) == 2
 
 
 def test_harvest_handle_without_files_api_returns_empty(fake_store, fake_repo):
@@ -510,6 +538,43 @@ def test_list_artifacts_rejects_an_undecodable_cursor(env, monkeypatch):
         assert r.json()["detail"]["code"] == "invalid_cursor"
 
 
+def test_list_artifacts_rejects_a_cursor_for_a_row_this_session_does_not_have(env, monkeypatch):
+    """Devin review round 6: a syntactically valid cursor naming a key this
+    session never issued used to page from that made-up position. It is a
+    cursor we handed out or it is `invalid_cursor` — including one that names
+    ANOTHER session's row, and one whose row has since been deleted."""
+    from app.api.agent_sessions import _artifact_cursor_encode
+
+    session_id = _create_session(env, monkeypatch)
+    other_session = _create_session(env, monkeypatch)
+    mine = _seed_artifact(session_id, env["agent_id"], filename="mine.csv")
+    theirs = _seed_artifact(other_session, env["agent_id"], filename="theirs.csv")
+
+    from src.repositories import agent_artifacts_repo
+
+    rows = {r["id"]: r for r in agent_artifacts_repo().list_for_session(session_id)}
+    good = _artifact_cursor_encode(rows[mine])
+    ok = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts", params={"cursor": good}, headers=_auth(env["owner_token"])
+    )
+    assert ok.status_code == 200, ok.text
+
+    other_rows = {r["id"]: r for r in agent_artifacts_repo().list_for_session(other_session)}
+    cross = _artifact_cursor_encode(other_rows[theirs])
+    r = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts", params={"cursor": cross}, headers=_auth(env["owner_token"])
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["code"] == "invalid_cursor"
+
+    invented = _artifact_cursor_encode({"created_at": rows[mine]["created_at"], "id": "no-such-row"})
+    r2 = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts", params={"cursor": invented}, headers=_auth(env["owner_token"])
+    )
+    assert r2.status_code == 400
+    assert r2.json()["detail"]["code"] == "invalid_cursor"
+
+
 def test_list_artifacts_does_not_read_the_whole_session_to_serve_one_page(env, monkeypatch):
     """Devin review round 4: the route used to load every row through
     `list_for_session` and slice it, so a one-row page cost the session's whole
@@ -528,6 +593,11 @@ def test_list_artifacts_does_not_read_the_whole_session_to_serve_one_page(env, m
         def page_for_session(self, sid, *, limit, after=None):
             calls.append({"session_id": sid, "limit": limit, "after": after})
             return real.page_for_session(sid, limit=limit, after=after)
+
+        def get(self, artifact_id):
+            # The cursor-validation lookup (round 6) — one row, not the
+            # session's history.
+            return real.get(artifact_id)
 
         def list_for_session(self, sid):  # pragma: no cover - must not be called
             raise AssertionError("the paged listing must not read the whole session")

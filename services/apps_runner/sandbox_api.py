@@ -764,6 +764,10 @@ def sandbox_read_files(
                     "name": parts[1],
                     "path": f"{path}/{parts[1]}",
                     "type": "DIR" if member.isdir() else "FILE",
+                    # Free here (the tar header carries it) and it is what lets
+                    # the artifact harvest tell an unchanged file from a
+                    # rewritten one without reading it back.
+                    "size": int(member.size) if member.isfile() else 0,
                 }
             )
     return {"entries": entries}

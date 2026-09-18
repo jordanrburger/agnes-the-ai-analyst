@@ -125,6 +125,15 @@ def sanitize_filename(raw: str) -> str:
     return name
 
 
+#: Below this, an unchanged-looking file is still read back and hashed, so a
+#: same-length rewrite is never missed; above it, a size match is taken as
+#: proof enough and the bytes are not re-read (harvest runs every turn — see
+#: `harvest_session_artifacts`). 256 KiB covers the deliverables that get
+#: edited in place (CSV, JSON, Markdown, a small XLSX) while keeping a
+#: multi-megabyte export off the wire.
+_CHEAP_REREAD_BYTES = 256 * 1024
+
+
 def _entry_type(entry: Any) -> str:
     """Normalize an EntryInfo-shaped object's `.type` — mirrors
     the provider file-API shim's entry shape (str or enum across
@@ -288,12 +297,27 @@ async def harvest_session_artifacts(
     it would push that running total over the cap, even if the individual
     file itself is small.
 
-    Already-harvested files (same ``object_key`` already present in
-    ``agent_artifacts_repo().list_for_session(session_id)``) are skipped
-    without re-inserting a row — this function can be called more than
-    once for the same session (one-shot completion, then again at `DELETE
-    /api/v1/sessions/{id}` teardown) and must not create duplicate rows
-    for files it already harvested.
+    Already-harvested CONTENT — same filename AND same md5 as a row this
+    session already has — is skipped without re-inserting a row: this
+    function is called more than once per session (every turn end, then
+    again at `DELETE /api/v1/sessions/{id}` teardown) and must not create
+    duplicate rows for files it already harvested.
+
+    Dedup is on the bytes, not on the name (Devin review round 6 on #2489).
+    Skipping by ``object_key`` alone meant a later turn that OVERWROTE
+    ``outputs/report.csv`` was never harvested at all: the key was already
+    recorded, so the new bytes were never read and every download kept
+    serving the first version, permanently. The object key carries the digest
+    (``…/{session}/{md5}/{name}``), so a new version is stored beside the old
+    one rather than over it, and the listing shows both with the newest last.
+
+    Harvesting every turn still has to stay affordable, so a file is only
+    read back when it might have changed: an entry whose reported size still
+    matches a version this session stored, and which is larger than
+    :data:`_CHEAP_REREAD_BYTES`, is skipped unread. Smaller files are read and
+    hashed every time — that is what catches a same-length in-place edit,
+    which is the ordinary shape of "the agent rewrote the report". A backend
+    whose listing reports no size (the engine adapter) always reads.
     """
     from app.chat.provider import SANDBOX_WORKDIR
 
@@ -326,14 +350,19 @@ async def harvest_session_artifacts(
         )
         return []
 
+    existing_digests: set[tuple[str, str]] = set()
+    stored_sizes: dict[str, set[int]] = {}
     try:
-        existing_keys = {row["object_key"] for row in agent_artifacts_repo().list_for_session(session_id)}
+        for row in agent_artifacts_repo().list_for_session(session_id):
+            existing_digests.add((row["filename"], row["md5"]))
+            stored_sizes.setdefault(row["filename"], set()).add(int(row["size_bytes"]))
     except Exception:
         logger.exception(
             "harvest_session_artifacts: list_for_session failed for session %s — proceeding without dedupe",
             session_id,
         )
-        existing_keys = set()
+        existing_digests = set()
+        stored_sizes = {}
 
     results: list[dict] = []
     bytes_harvested = 0
@@ -352,12 +381,25 @@ async def harvest_session_artifacts(
             continue
 
         safe_name = sanitize_filename(raw_name)
-        object_key = f"{OBJECT_KEY_PREFIX}/{session_id}/{safe_name}"
 
-        if object_key in existing_keys:
-            logger.info(
-                "harvest_session_artifacts: %s already harvested for session %s — skipping",
-                object_key,
+        # The cheap skip: a LARGE file whose size still matches a version this
+        # session already stored is taken as unchanged and never read back.
+        # Below `_CHEAP_REREAD_BYTES` the bytes are read and hashed instead,
+        # so an in-place edit that happens to keep the same length — the
+        # ordinary case for a small deliverable rewritten between turns — is
+        # still caught. See the module docstring for why "skip by name alone"
+        # was wrong and why "read everything every turn" is not the answer
+        # either.
+        entry_size = getattr(entry, "size", None)
+        if (
+            isinstance(entry_size, int)
+            and entry_size > _CHEAP_REREAD_BYTES
+            and entry_size in stored_sizes.get(safe_name, ())
+        ):
+            logger.debug(
+                "harvest_session_artifacts: %s unchanged in size (%d bytes) for session %s — not re-read",
+                safe_name,
+                entry_size,
                 session_id,
             )
             continue
@@ -373,6 +415,18 @@ async def harvest_session_artifacts(
             )
             continue
 
+        md5 = hashlib.md5(data).hexdigest()
+        if (safe_name, md5) in existing_digests:
+            logger.debug(
+                "harvest_session_artifacts: %s unchanged since an earlier harvest of session %s — skipping",
+                safe_name,
+                session_id,
+            )
+            continue
+        # Content-addressed: a later version of the same filename gets its own
+        # key, so it never overwrites the bytes an existing row points at.
+        object_key = f"{OBJECT_KEY_PREFIX}/{session_id}/{md5}/{safe_name}"
+
         if bytes_harvested + len(data) > max_bytes:
             logger.warning(
                 "harvest_session_artifacts: %s (%d bytes) would push session %s's cumulative "
@@ -385,7 +439,6 @@ async def harvest_session_artifacts(
             )
             continue
 
-        md5 = hashlib.md5(data).hexdigest()
         content_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
 
         try:
@@ -425,7 +478,8 @@ async def harvest_session_artifacts(
             continue
 
         bytes_harvested += len(data)
-        existing_keys.add(object_key)
+        existing_digests.add((safe_name, md5))
+        stored_sizes.setdefault(safe_name, set()).add(len(data))
         results.append(
             {
                 "id": artifact_id,

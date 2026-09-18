@@ -112,6 +112,11 @@ class EntryInfo:
     name: str
     path: str
     type: str
+    #: Size in bytes when the backend reports one (the sidecar does), else
+    #: ``None``. The artifact harvest uses it to skip re-reading a large file
+    #: that has not changed; a backend that cannot report it just means the
+    #: harvest hashes the bytes instead.
+    size: int | None = None
 
 
 class _SandboxFiles:
@@ -131,6 +136,7 @@ class _SandboxFiles:
                 name=str(r.get("name") or ""),
                 path=str(r.get("path") or ""),
                 type=str(r.get("type") or "FILE"),
+                size=int(r["size"]) if isinstance(r.get("size"), (int, float)) else None,
             )
             for r in rows
         ]

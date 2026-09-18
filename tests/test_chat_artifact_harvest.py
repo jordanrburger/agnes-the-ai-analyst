@@ -22,6 +22,7 @@ the artifacts repo factory. No real sandbox, no real engine, no sockets.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -56,9 +57,14 @@ OTHER = {"id": "user_other", "email": "other@test.com", "is_admin": False}
 
 
 class _FakeEntry:
-    def __init__(self, name: str, is_dir: bool = False) -> None:
+    def __init__(self, name: str, is_dir: bool = False, size: int | None = None) -> None:
         self.name = name
         self.type = "DIR" if is_dir else "FILE"
+        #: The sidecar reports a size on every listing entry (it is free from
+        #: the tar header) and the harvest uses it to skip re-reading a large
+        #: unchanged file — mirrored here so this fake behaves like the
+        #: provider it stands in for.
+        self.size = size
 
 
 class _FakeFiles:
@@ -73,7 +79,7 @@ class _FakeFiles:
         self.list_calls.append(path)
         if self._outputs is None:
             raise FileNotFoundError(path)
-        return [_FakeEntry(name) for name in self._outputs]
+        return [_FakeEntry(name, size=len(data)) for name, data in self._outputs.items()]
 
     async def read(self, path: str, format: str = "bytes") -> bytes:
         self.read_calls.append(path)
@@ -300,22 +306,32 @@ def test_turn_end_harvests_the_outputs_dir(
 
         rows = fake_repo.list_for_session(session.id)
         assert [r["filename"] for r in rows] == ["report.docx"]
-        assert fake_store.objects[f"agent-artifacts/{session.id}/report.docx"][0] == b"deliverable bytes"
+        key = f"agent-artifacts/{session.id}/{hashlib.md5(b'deliverable bytes').hexdigest()}/report.docx"
+        assert fake_store.objects[key][0] == b"deliverable bytes"
 
     asyncio.run(_run())
 
 
-def test_unchanged_outputs_are_not_re_read_on_the_next_turn(
+def test_a_large_unchanged_output_is_not_re_read_on_the_next_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:
-    """Harvesting every turn is only affordable if an unchanged file costs one
-    directory listing, never a re-read + re-upload of its bytes."""
+    """Harvesting every turn is only affordable if a big unchanged file costs
+    one directory listing, never a re-read + re-upload of its bytes.
+
+    Narrowed from "no unchanged file is ever re-read" (Devin review round 6):
+    a file that is skipped unread can never be noticed when the agent rewrites
+    it in place, so the free pass now applies only above
+    `_CHEAP_REREAD_BYTES`, where the size the listing reports is the evidence.
+    Small files are re-read and hashed — see the test below."""
     _stub_owner_lookup(monkeypatch)
 
     async def _run() -> None:
+        from app.chat.artifact_harvest import _CHEAP_REREAD_BYTES
+
         mgr = _make_manager(tmp_path)
         session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
-        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        big = b"x" * (_CHEAP_REREAD_BYTES + 1)
+        files = _FakeFiles({"report.docx": big})
         live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
 
         await mgr._harvest_turn_artifacts(live)
@@ -331,6 +347,164 @@ def test_unchanged_outputs_are_not_re_read_on_the_next_turn(
         await mgr._harvest_turn_artifacts(live)
         assert {r["filename"] for r in fake_repo.list_for_session(session.id)} == {"report.docx", "chart.png"}
         assert len(files.read_calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_delete_waits_for_an_in_flight_turn_end_harvest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 6: deleting right after `done` could overlap the
+    background turn-end harvest with the delete's own — duplicate rows, or a
+    teardown that truncates the background read. `quiesce_harvests` joins the
+    in-flight one and closes the session to new ones before teardown.
+
+    Gated, not slept on: the harvest is parked inside its file read while the
+    delete path runs."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        gate = asyncio.Event()
+        entered = asyncio.Event()
+        real_read = files.read
+
+        async def _gated_read(path: str, format: str = "bytes") -> bytes:
+            entered.set()
+            await gate.wait()
+            return await real_read(path, format)
+
+        files.read = _gated_read  # type: ignore[method-assign]
+
+        mgr._schedule_artifact_harvest(live)  # the turn-end harvest, now parked
+        task = mgr._harvest_tasks[session.id]
+        await asyncio.wait_for(entered.wait(), timeout=5)
+
+        quiesce = asyncio.create_task(mgr.quiesce_harvests(session.id))
+        await asyncio.sleep(0.05)
+        assert not quiesce.done(), "the delete path did not wait for the in-flight harvest"
+
+        gate.set()
+        await quiesce
+        assert task.done()
+
+        # And the session is closed to further turn-end harvests, so a `done`
+        # frame landing before `kill()` cannot start one under the teardown.
+        mgr._schedule_artifact_harvest(live)
+        assert session.id not in mgr._harvest_tasks or mgr._harvest_tasks[session.id] is task
+
+        # The delete's own harvest still runs, and adds nothing new.
+        rows_before = len(fake_repo.list_for_session(session.id))
+        await mgr.harvest_session_now(session.id)
+        assert len(fake_repo.list_for_session(session.id)) == rows_before == 1
+
+    asyncio.run(_run())
+
+
+def test_shutdown_waits_for_in_flight_harvests_instead_of_tearing_down_under_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 6: `_harvest_tasks` sat outside the shutdown drain,
+    so a harvest could still be uploading — with its row not yet written —
+    while the process tore its storage down. The drain waits for them."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        gate = asyncio.Event()
+        entered = asyncio.Event()
+        real_read = files.read
+
+        async def _gated_read(path: str, format: str = "bytes") -> bytes:
+            entered.set()
+            await gate.wait()
+            return await real_read(path, format)
+
+        files.read = _gated_read  # type: ignore[method-assign]
+        mgr._schedule_artifact_harvest(live)
+        task = mgr._harvest_tasks[session.id]
+        await asyncio.wait_for(entered.wait(), timeout=5)
+
+        drain = asyncio.create_task(mgr.shutdown())
+        await asyncio.sleep(0.05)
+        assert not drain.done(), "shutdown did not wait for the in-flight harvest"
+
+        gate.set()
+        await drain
+        assert task.done() and not task.cancelled()
+        assert len(fake_repo.list_for_session(session.id)) == 1, "the harvest's row never landed"
+
+    asyncio.run(_run())
+
+
+def test_shutdown_cancels_a_harvest_that_outlives_the_drain_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The wait is bounded by the same budget as the rest of the drain: a
+    harvest that will not finish must not hold the lifespan open until the
+    container SIGKILLs it, which would drain nothing at all."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        never = asyncio.Event()
+
+        async def _wedged_read(path: str, format: str = "bytes") -> bytes:
+            await never.wait()
+            raise AssertionError("unreachable")
+
+        files.read = _wedged_read  # type: ignore[method-assign]
+        mgr._schedule_artifact_harvest(live)
+        task = mgr._harvest_tasks[session.id]
+
+        await mgr.shutdown(budget_s=0.1)
+
+        assert task.done(), "the wedged harvest was left running past the drain"
+
+    asyncio.run(_run())
+
+
+def test_a_rewritten_output_reaches_the_listing_as_a_new_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 6: a later turn overwriting a deliverable used to be
+    skipped by name before its bytes were read, so every download served the
+    first version forever. Same length on purpose — the size alone cannot tell
+    these apart, which is why a small file is hashed rather than trusted."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"draft.."})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        await mgr._harvest_turn_artifacts(live)
+        files.write("report.csv", b"final!!")  # same length, different bytes
+        await mgr._harvest_turn_artifacts(live)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert [r["filename"] for r in rows] == ["report.csv", "report.csv"]
+        keys = [r["object_key"] for r in rows]
+        assert keys[0] != keys[1], "the new version overwrote the old one's bytes"
+        assert fake_store.objects[keys[-1]][0] == b"final!!"
+        assert fake_store.objects[keys[0]][0] == b"draft.."
+
+        # Nothing changed since: no third row.
+        await mgr._harvest_turn_artifacts(live)
+        assert len(fake_repo.list_for_session(session.id)) == 2
 
     asyncio.run(_run())
 
@@ -578,7 +752,8 @@ def test_an_engine_backed_session_harvests_through_the_adapter(
 
         rows = fake_repo.list_for_session(session.id)
         assert [r["filename"] for r in rows] == ["deck.pptx"]
-        assert fake_store.objects[f"agent-artifacts/{session.id}/deck.pptx"][0] == b"deck"
+        key = f"agent-artifacts/{session.id}/{hashlib.md5(b'deck').hexdigest()}/deck.pptx"
+        assert fake_store.objects[key][0] == b"deck"
 
     asyncio.run(_run())
 
@@ -1004,7 +1179,8 @@ def test_harvest_session_now_uses_the_engine_adapter_for_a_handle_without_files(
 
         assert summary.skipped is None
         assert [a["filename"] for a in summary.artifacts] == ["deck.pptx"]
-        assert fake_store.objects[f"agent-artifacts/{session.id}/deck.pptx"][0] == b"deck"
+        key = f"agent-artifacts/{session.id}/{hashlib.md5(b'deck').hexdigest()}/deck.pptx"
+        assert fake_store.objects[key][0] == b"deck"
 
     asyncio.run(_run())
 
