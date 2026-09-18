@@ -76,6 +76,15 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **A failed download no longer destroys the file it was replacing.** `agnes
+  chat sessions files download --force` (and every other streamed download)
+  wrote straight into the destination, so a connection dropped mid-transfer
+  left a partial file where a complete one had been. The stream now lands
+  beside the destination and replaces it only once the whole file arrived.
+- **A rejected credential on a download says so.** A 401 during a streamed
+  download reported a generic failure instead of the shared
+  `not_signed_in` / `credential_expired` / `credential_rejected` vocabulary
+  every other command uses.
 - **"Permanently delete an archived conversation only" is now enforced by the
   server.** `agnes chat sessions delete --permanent` checked the archived
   state in a separate request, so a conversation restored from another client

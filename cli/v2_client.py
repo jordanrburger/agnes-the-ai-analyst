@@ -203,23 +203,45 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, **params) -> int:
         if is_redirect(r.status_code):
             raise V2ClientError(status_code=r.status_code, body=redirect_body(r, get_server_url()))
         if r.status_code >= 400:
-            # Read the (likely small) error body before raising.
+            # Read the (likely small) error body, then hand it to the SAME
+            # classifier every other verb uses — a 401 here must raise the
+            # typed `cli.auth_errors` error (`not_signed_in` /
+            # `credential_expired` / `credential_rejected`), not a generic
+            # `V2ClientError` that reports an expired credential as an
+            # unexplained download failure.
             body = b"".join(r.iter_bytes())
-            try:
-                parsed = httpx.Response(r.status_code, content=body, headers=r.headers)
-                raise V2ClientError(status_code=r.status_code, body=_parse_error_body(parsed))
-            except V2ClientError:
-                raise
-        owns = isinstance(dest, str)
-        fh = open(dest, "wb") if owns else dest
+            _raise_for_status(httpx.Response(r.status_code, content=body, headers=r.headers))
+        if not isinstance(dest, str):
+            total = 0
+            for chunk in r.iter_bytes():
+                dest.write(chunk)
+                total += len(chunk)
+            return total
+        # A path destination is written ATOMICALLY: the stream lands in a
+        # temporary file beside the destination and only replaces it once
+        # the whole body arrived. Opening `dest` itself with "wb" truncated
+        # it up front, so a mid-stream failure (a dropped connection, a
+        # server error after the headers) replaced an existing, complete
+        # file with a partial one — with `--force` on a real download, that
+        # is data loss for a file the caller already had.
+        import os
+        import tempfile
+
+        directory = os.path.dirname(os.path.abspath(dest)) or "."
+        fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(dest)}.", suffix=".part")
         total = 0
         try:
-            for chunk in r.iter_bytes():
-                fh.write(chunk)
-                total += len(chunk)
-        finally:
-            if owns:
-                fh.close()
+            with os.fdopen(fd, "wb") as fh:
+                for chunk in r.iter_bytes():
+                    fh.write(chunk)
+                    total += len(chunk)
+            os.replace(tmp_path, dest)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
         return total
 
 
