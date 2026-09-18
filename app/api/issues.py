@@ -657,15 +657,12 @@ async def unlink_external(
     itself — which is also why this is safe to offer at all.
 
     **``/admin/issues`` offers this, and the ``reason`` is what keeps it
-    deliberate.** It did not at first — the banner named the CLI command
-    instead, on the grounds that a button beside Resolve would make handing
-    status back a convenience click. That reasoning held while the only
-    thing the page could show was a linked report; it does not hold for
-    ``external_error``, which nothing clears on its own, so a web-only
-    admin's report parked by a misclassified send failure had no ending at
-    all. The friction now lives where it belongs: the page's Clear button
-    ships disabled, types nothing into the reason for you, and stays
-    disabled until an admin has written one.
+    deliberate** — the page's Clear button ships disabled, prefills nothing,
+    and arms only from what an admin has typed. The banner named the CLI
+    command instead until a permanently-stamped report needed releasing from
+    the web: such a report resolves locally (the ``resolve()`` guard is
+    ``external_key``, which it never has), but nothing else puts it back in
+    the send queue once the cause is fixed.
 
     ``404`` when there is no such report, ``409 not_externally_managed``
     when nothing was linked — never a silent 200, which would put an audit

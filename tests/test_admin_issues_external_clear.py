@@ -85,7 +85,7 @@ class TestTheQueueShowsWhatIsParked:
 
     def test_the_drawer_shows_the_error_verbatim(self):
         body = _fn(_js(), "renderExternal")
-        assert "errBox.textContent = row.external_error;" in body, (
+        assert "errBox.textContent = row.external_error || \"\";" in body, (
             "the drawer must show the tracker's own words, not a paraphrase"
         )
 
@@ -103,19 +103,32 @@ class TestClearingIsDeliberate:
 
     def test_the_reason_field_carries_no_value(self):
         """`ds.drawer_field`'s `value` defaults to empty; passing one here
-        would prefill the audit trail's only explanation."""
+        would prefill the audit trail's only explanation.
+
+        Sliced from the macro CALL, not from the `id=` argument: a `value=`
+        passed before `id=` is exactly the shape that would slip past a
+        narrower slice.
+        """
         drawer = DRAWER.read_text(encoding="utf-8")
-        field = drawer[drawer.index('id="iss-external-reason"') : drawer.index("iss-external-clear")]
+        field = drawer[drawer.index("ds.drawer_field(id=\"iss-external-reason\"") : drawer.index("iss-external-clear")]
         assert "value=" not in field
         assert "optional=True" not in field, "the reason is required, and the label must say so"
 
     def test_every_render_clears_what_was_typed_before(self):
         """The drawer is one set of controls reused for every report. A
         reason left in the box from the last report would be submitted as
-        the explanation for this one."""
+        the explanation for this one.
+
+        And the reset has to precede the EARLY RETURN: hiding the panel does
+        not empty it, so resetting only on the visible branch left a typed
+        reason and an armed button sitting behind the hidden panel of the
+        next report opened.
+        """
         body = _fn(_js(), "renderExternal")
         assert "reason.value = \"\";" in body
         assert "btn.disabled = true;" in body
+        assert body.index("reason.value") < body.index("box.hidden = true;")
+        assert body.index("btn.disabled = true;") < body.index("box.hidden = true;")
 
     def test_typing_is_what_enables_the_button(self):
         js = _js()
@@ -147,11 +160,21 @@ class TestClearingIsDeliberate:
         assert "var generation = detailGeneration;" in body
         assert "encodeURIComponent(currentDetailId)" not in body
 
-    def test_the_shared_button_is_re_enabled_before_every_guard_return(self):
+    def test_the_shared_button_is_restored_before_every_guard_return(self):
+        """The shared button must never be left dead for the next report —
+        and must never be left ARMED over a blank reason either.
+
+        An unconditional `disabled = false` does the first and breaks the
+        second: open another report while a clear is in flight,
+        `renderExternal` empties the box, then the response lands and arms
+        Clear over nothing. Restoring from the box is what does both jobs.
+        """
         body = _fn(_js(), "submitClearExternal")
-        assert body.count("btn.disabled = false;") == 2, "both the then and the catch must restore it"
+        assert "btn.disabled = false" not in body, "an unconditional re-enable arms Clear over a blank reason"
+        restore = "btn.disabled = !reasonBox.value.trim();"
+        assert body.count(restore) == 2, "both the then and the catch must restore it"
         for guard in ("if (generation !== detailGeneration) {", "if (generation !== detailGeneration) return;"):
-            assert body.index("btn.disabled = false;") < body.index(guard)
+            assert body.index(restore) < body.index(guard)
 
 
 class TestThePanelOnlyExistsForAdmins:
@@ -187,11 +210,22 @@ class TestTheBannerNoLongerSendsAWebAdminToTheCli:
     def test_the_tracked_banner_points_at_the_panel(self):
         body = _fn(_js(), "renderResolve")
         assert "agnes admin issue unlink" not in body
-        assert "Clear the external link below" in body
+        assert "Use the External tracker panel to clear the external link" in body
+        assert "below" not in body, "the panel's position is layout — do not pin it into a sentence"
 
 
-class TestTheStyleSheetStaysThemeable:
-    def test_no_raw_colour_literals(self):
+class TestThePanelSharesTheDrawersBoxStyle:
+    """`.iss-external` and `.iss-resolve` are one box, declared once — two
+    copies of the same five declarations drift apart the first time either
+    panel is restyled.
+
+    Raw-hex/token discipline is NOT re-asserted here:
+    ``tests/test_design_system_contract.py`` already sweeps every sheet under
+    ``static/css``, and a per-panel copy of that rule would only add a second
+    place to fail for an unrelated reason.
+    """
+
+    def test_one_declaration_serves_both_panels(self):
         css = CSS.read_text(encoding="utf-8")
-        panel = css[css.index(".iss-external") :]
-        assert "#" not in panel, "page CSS uses --ds-* tokens only (design-system.md)"
+        assert ".iss-resolve,\n.iss-external {" in css
+        assert css.count(".iss-external {") == 1, "the panel must not re-declare the shared box"

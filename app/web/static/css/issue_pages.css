@@ -137,16 +137,6 @@
 
 /* ── External tracker panel (admin queue only) ──────────────────────── */
 
-.iss-external {
-  margin: 0 0 var(--space-5);
-  padding: var(--space-4);
-  background: var(--ds-surface-dim);
-  border: 1px solid var(--ds-border-light);
-  border-radius: var(--radius-lg);
-}
-.iss-external .iss-section-title {
-  margin-bottom: var(--space-2);
-}
 .iss-external-state {
   margin: 0 0 var(--space-2);
   font-size: var(--text-sm);
@@ -164,11 +154,6 @@
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
-.iss-external-note {
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--ds-text-muted);
-}
 
 .iss-resolved-banner {
   margin: 0 0 var(--space-4);
@@ -179,14 +164,18 @@
   font-size: var(--text-sm);
 }
 
-.iss-resolve {
+/* The drawer's two action panels — Resolve and External tracker — are one
+   box style, declared once so they cannot drift apart. */
+.iss-resolve,
+.iss-external {
   margin: 0 0 var(--space-5);
   padding: var(--space-4);
   background: var(--ds-surface-dim);
   border: 1px solid var(--ds-border-light);
   border-radius: var(--radius-lg);
 }
-.iss-resolve .iss-section-title {
+.iss-resolve .iss-section-title,
+.iss-external .iss-section-title {
   margin-bottom: var(--space-2);
 }
 

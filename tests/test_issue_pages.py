@@ -230,18 +230,20 @@ class TestEveryAsyncPathIsGuarded:
         wrote into the wrong drawer — while the server had correctly stored
         it on the original.
 
-        The exact count is the ratchet: it is what makes a THIRD action
-        added without pinning (clear-external was) fail here rather than
-        pass by saying nothing. Three today — comment, resolve, clear
-        external link.
+        Counted against the number of `postJson(` CALL SITES rather than
+        against a hard-coded number. A hard-coded count only fires when
+        somebody pins correctly and forgets to bump it, and stays silent on
+        the actual bug — a new action that pins nothing leaves the count
+        where it was. Tied to the call sites, an unpinned fourth action
+        fails here on the day it is written.
         """
         src = self._source()
-        assert src.count("var issueId = currentDetailId;") == 3
-        assert src.count("var generation = detailGeneration;") == 3
+        actions = src.count('postJson("')  # call sites; the definition is `function postJson(url,`
+        assert actions >= 3, "comment, resolve and clear-external at least"
+        assert src.count("var issueId = currentDetailId;") == actions
+        assert src.count("var generation = detailGeneration;") == actions
         # the request itself must address the pinned id, not the live one
-        assert 'encodeURIComponent(currentDetailId) + "/comments"' not in src
-        assert 'encodeURIComponent(currentDetailId) + "/resolve"' not in src
-        assert 'encodeURIComponent(currentDetailId) + "/unlink-external"' not in src
+        assert "encodeURIComponent(currentDetailId)" not in src
 
     def test_a_dropped_connection_never_strands_a_spinner(self):
         """`getJson` rejects on transport failure rather than returning a

@@ -18,20 +18,14 @@ from __future__ import annotations
 
 import pytest
 
-
-def _auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
+from ._issue_helpers import auth as _auth
+from ._issue_helpers import file_report as _file
+from ._issue_helpers import repo as _repo
 
 
 def _pg_only(state_backend):
     if state_backend != "pg":
         pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
-
-
-def _file(client, analyst_token: str) -> dict:
-    r = client.post("/api/issues", json={"title": "Tables render raw"}, headers=_auth(analyst_token))
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 def _queue_row(client, admin_token: str, issue_id: str, *, status: str = "open") -> dict | None:
@@ -52,11 +46,9 @@ def test_the_queue_carries_the_stamp_and_the_trackers_own_words(state_backend, s
     a paraphrase is how they end up fixing the wrong thing.
     """
     _pg_only(state_backend)
-    from src.repositories import issue_reports_repo
-
     c = seeded_app_both["client"]
     row = _file(c, seeded_app_both["analyst_token"])
-    issue_reports_repo().mark_external_error(row["id"], error=_ERROR)
+    _repo().mark_external_error(row["id"], error=_ERROR)
 
     parked = _queue_row(c, seeded_app_both["admin_token"], row["id"])
 
@@ -86,11 +78,9 @@ def test_clearing_takes_the_stamp_off_the_queue_row(state_backend, seeded_app_bo
     place the web page looks.
     """
     _pg_only(state_backend)
-    from src.repositories import issue_reports_repo
-
     c, admin = seeded_app_both["client"], seeded_app_both["admin_token"]
     row = _file(c, seeded_app_both["analyst_token"])
-    issue_reports_repo().mark_external_error(row["id"], error=_ERROR)
+    _repo().mark_external_error(row["id"], error=_ERROR)
 
     cleared = c.post(
         f"/api/admin/issues/{row['id']}/unlink-external",
@@ -107,11 +97,9 @@ def test_the_queue_still_carries_the_key_for_a_linked_report(state_backend, seed
     not parked — it is somewhere else — and the page distinguishes the two,
     so the envelope has to carry both columns."""
     _pg_only(state_backend)
-    from src.repositories import issue_reports_repo
-
     c = seeded_app_both["client"]
     row = _file(c, seeded_app_both["analyst_token"])
-    issue_reports_repo().mark_external_filed(row["id"], external_key="SUP-7")
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
 
     linked = _queue_row(c, seeded_app_both["admin_token"], row["id"])
 

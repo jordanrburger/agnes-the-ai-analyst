@@ -3173,11 +3173,12 @@ a convenience.
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships
-disabled, nothing prefills or defaults the reason, and it stays disabled
-until an admin has written one. The page named the CLI command in its banner
-instead until then, which worked while the only state it could show was a
-linked report — but a report parked by `external_error` has nothing clearing
-it automatically, so a web-only admin had no ending for it at all.
+disabled, nothing prefills or defaults the reason, and it arms only from what
+an admin has typed. The page named the CLI command in its banner instead
+until then. A report parked by `external_error` still resolves locally — the
+`resolve()` guard is `external_key`, which a stamped report never has — but
+nothing else shows a web-only admin that it never reached support, or returns
+it to the send queue once the cause is fixed.
 
 It **releases rather than severs**: a tracker that still holds the item
 re-asserts ownership on its next push (`apply_external_change` restores the
