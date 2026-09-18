@@ -74,14 +74,16 @@ instead and does not get that early-resolution treatment.
 
 ## Framing
 
-Both directions: UTF-8, one JSON **object** per line, `\n`-terminated,
+Both directions: UTF-8, one JSON **object** per line, `\n`-terminated
+(a client may send `\r\n`; the terminator is stripped before parsing and
+never counted against `stdin_line_bytes`),
 `ensure_ascii=False`, no ANSI escapes. stdout is flushed after every record.
 Additive fields and unknown record types must be tolerated by clients — a
 new protocol major is cut only for a breaking change.
 
 | limit (published in `HELLO.limits`) | value | behavior when exceeded |
 |---|---|---|
-| `stdin_line_bytes` | 1 MiB | `bad_request reason=line_too_long`; the rest of the line is discarded |
+| `stdin_line_bytes` | 1 MiB | measured on the line's **payload**, excluding its `\n` or `\r\n` terminator; over it: `bad_request reason=line_too_long` and the rest of the line is discarded |
 | `op_id_bytes` | 128 | `bad_request reason=op_id_too_long` (uncorrelated, `op_id: null`); the id is not remembered |
 | `history_messages` | 200 | most recent kept, `history_truncated: true` |
 | `message_content_bytes` | 256 KiB | per history message, `content` cut, `content_truncated: true` on that message |

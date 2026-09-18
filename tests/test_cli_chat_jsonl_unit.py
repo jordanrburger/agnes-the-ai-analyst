@@ -1402,38 +1402,41 @@ class TestStartupAbort:
         assert recs[-1]["reason"] == "eof"  # EOF ended the loop, not the rejected exit
 
     @staticmethod
-    def _exit_line_of_exactly(n_bytes: int) -> bytes:
+    def _exit_line_of_exactly(n_bytes: int, terminator: bytes = b"\n") -> bytes:
         """A valid `exit` command padded (with an ignored field) to exactly
-        `n_bytes`, plus the reader's newline terminator."""
+        `n_bytes` of payload, plus the client's line terminator."""
         head = b'{"op":"exit","op_id":"e1","pad":"'
         tail = b'"}'
         line = head + b"p" * (n_bytes - len(head) - len(tail)) + tail
         assert len(line) == n_bytes
-        return line + b"\n"
+        return line + terminator
 
-    def test_exit_at_exactly_the_line_limit_aborts_startup(self, monkeypatch):
-        """Devin round 6: the peek parsed the terminator too, so a command
-        padded to exactly `stdin_line_bytes` was `line_too_long` at startup
-        and a valid `exit` in the main loop — one byte apart, and the
-        session was created anyway."""
+    @pytest.mark.parametrize("terminator", [b"\n", b"\r\n"])
+    def test_exit_at_exactly_the_line_limit_aborts_startup(self, monkeypatch, terminator):
+        """Devin rounds 6 and 7: the peek used to parse the terminator too
+        (so an exact-limit command was `line_too_long` at startup and a
+        valid `exit` in the loop), and the reader used to count a CRLF's
+        carriage return against the limit (so the same command was legal
+        from an LF client and refused from a CRLF one). One payload
+        measurement, one verdict."""
         monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 128)
-        line = self._exit_line_of_exactly(128)
         lines: queue.Queue = queue.Queue()
-        lines.put(line)
+        lines.put(self._exit_line_of_exactly(128, terminator))
         assert j._startup_abort_reason(lines) == "exit"
 
-    def test_the_same_line_is_an_exit_in_the_main_loop(self, monkeypatch):
+    @pytest.mark.parametrize("terminator", [b"\n", b"\r\n"])
+    def test_the_same_line_is_an_exit_in_the_main_loop(self, monkeypatch, terminator):
         monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 128)
-        line = self._exit_line_of_exactly(128)
         h = _Harness()
         lines: queue.Queue = queue.Queue()
-        lines.put(line)
+        lines.put(self._exit_line_of_exactly(128, terminator))
         assert j._main_loop(h.coord, lines) == 0
         assert h.records()[-1]["reason"] == "exit"  # identical verdict, both places
 
-    def test_one_byte_over_the_limit_is_neither(self, monkeypatch):
+    @pytest.mark.parametrize("terminator", [b"\n", b"\r\n"])
+    def test_one_byte_over_the_limit_is_neither(self, monkeypatch, terminator):
         monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 128)
-        line = self._exit_line_of_exactly(129)
+        line = self._exit_line_of_exactly(129, terminator)
         lines: queue.Queue = queue.Queue()
         lines.put(line)
         assert j._startup_abort_reason(lines) is None
@@ -1443,6 +1446,16 @@ class TestStartupAbort:
         recs = h.records()
         assert recs[0]["code"] == "bad_request" and recs[0]["reason"] == "line_too_long"
         assert recs[-1]["reason"] == "eof"
+
+    @pytest.mark.parametrize("terminator", [b"\n", b"\r\n"])
+    def test_the_reader_delivers_the_exact_limit_line_either_way(self, monkeypatch, terminator):
+        """End to end through the real reader, not a hand-filled queue: the
+        boundary line survives `_read_bounded_line` and still aborts."""
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 128)
+        line = self._exit_line_of_exactly(128, terminator)
+        lines: queue.Queue = queue.Queue()
+        j._stdin_reader_thread(io.BytesIO(line), lines)
+        assert j._startup_abort_reason(lines) == "exit"
 
     def test_the_peek_consumes_no_op_id(self):
         """The peek parses with a throwaway `seen`, so the main loop's own
@@ -1814,7 +1827,7 @@ class TestStdinBounds:
         lines: queue.Queue = queue.Queue()
         j._stdin_reader_thread(stream, lines)
         items = list(lines.queue)
-        assert stream.max_returned <= 65  # limit + 1, never the 500-byte line
+        assert stream.max_returned <= 66  # limit + 2 (room for a CRLF), never the 500-byte line
         assert isinstance(items[0], j._LineTooLong)
         assert items[1] == b'{"op":"exit","op_id":"e1"}\n'
         assert items[2] is None
@@ -1826,12 +1839,25 @@ class TestStdinBounds:
         assert recs[0]["type"] == "CLI_ERROR" and recs[0]["reason"] == "line_too_long" and recs[0]["op_id"] is None
         assert recs[-1]["type"] == "CLI_EXIT" and recs[-1]["reason"] == "exit"
 
-    def test_exactly_at_the_limit_is_a_normal_line(self, monkeypatch):
+    @pytest.mark.parametrize("terminator", [b"\n", b"\r\n"])
+    def test_exactly_at_the_limit_is_a_normal_line(self, monkeypatch, terminator):
+        """`stdin_line_bytes` measures the payload: the terminator, LF or
+        CRLF, is never counted against it (Devin round 7 — a CRLF client's
+        exact-limit line used to be rejected where an LF client's was not)."""
         monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 32)
-        payload = b"a" * 32 + b"\n"
+        payload = b"a" * 32 + terminator
         lines: queue.Queue = queue.Queue()
         j._stdin_reader_thread(io.BytesIO(payload), lines)
         assert list(lines.queue) == [payload, None]
+
+    @pytest.mark.parametrize("terminator", [b"\n", b"\r\n"])
+    def test_one_byte_of_payload_over_the_limit_is_too_long(self, monkeypatch, terminator):
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 32)
+        lines: queue.Queue = queue.Queue()
+        j._stdin_reader_thread(io.BytesIO(b"a" * 33 + terminator + b"ok\n"), lines)
+        items = list(lines.queue)
+        assert isinstance(items[0], j._LineTooLong)
+        assert items[1] == b"ok\n" and items[2] is None  # the reader resynchronised on the newline
 
     def test_reader_blocks_once_the_queue_is_full(self):
         """The hand-off queue is bounded, so an idle consumer backpressures
