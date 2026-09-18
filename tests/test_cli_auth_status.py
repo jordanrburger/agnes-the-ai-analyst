@@ -868,3 +868,66 @@ def test_no_bogus_agnes_login_remedy_survives_under_cli():
         if pattern.search(text):
             offenders.append(str(path.relative_to(repo_root)))
     assert not offenders, f"bogus 'agnes login' remedy in: {offenders}"
+
+
+# ---------------------------------------------------------------------------
+# `logout` — the revoke request must actually be authenticated (Devin #2529)
+# ---------------------------------------------------------------------------
+
+
+def _pat_jwt(jti: str = "pat-1") -> str:
+    import jwt as pyjwt
+
+    return pyjwt.encode({"sub": "u-1", "email": "a@b.test", "jti": jti}, "unused", algorithm="HS256")
+
+
+def test_logout_revoke_carries_the_saved_token_as_its_bearer(monkeypatch):
+    """Devin #2529: `logout` clears the local token FIRST, and the revoke
+    call built its `Authorization` header from `get_token()` — empty by
+    then. The DELETE went out unauthenticated, so the server rejected it and
+    the credential stayed usable until expiry. The saved token must be
+    passed explicitly, and never re-read from disk."""
+    from unittest.mock import MagicMock
+
+    token = _pat_jwt("pat-42")
+    seen: dict = {}
+
+    def _fake_delete(path, *, timeout=30.0, **kwargs):
+        seen["path"] = path
+        seen["headers"] = kwargs.get("headers")
+        seen["timeout"] = timeout
+        resp = MagicMock()
+        resp.status_code = 204
+        return resp
+
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: token)
+    monkeypatch.setattr("cli.commands.auth.clear_token", lambda: None)
+    monkeypatch.setattr("cli.client.api_delete", _fake_delete)
+    # `get_token` inside cli.client would answer for a caller that let the
+    # client build its own header — make it empty, exactly as it is after
+    # `clear_token()`, so this test fails if the header is not explicit.
+    monkeypatch.setattr("cli.client.get_token", lambda: "")
+
+    body = json.loads(runner.invoke(app, ["auth", "logout", "--json"]).stdout)
+    assert body["server_token_revoked"] is True
+    assert seen["path"] == "/auth/tokens/pat-42"
+    assert seen["headers"] == {"Authorization": f"Bearer {token}"}
+
+
+def test_logout_reports_a_rejected_revoke_rather_than_claiming_success(monkeypatch):
+    """A 401/403 on the revoke is exactly the bug above — it must surface as
+    `server_token_revoked: false`, never be swallowed into a success."""
+    from unittest.mock import MagicMock
+
+    def _fake_delete(path, *, timeout=30.0, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 401
+        return resp
+
+    monkeypatch.setattr("cli.commands.auth.get_token", lambda: _pat_jwt())
+    monkeypatch.setattr("cli.commands.auth.clear_token", lambda: None)
+    monkeypatch.setattr("cli.client.api_delete", _fake_delete)
+
+    body = json.loads(runner.invoke(app, ["auth", "logout", "--json"]).stdout)
+    assert body["signed_out"] is True
+    assert body["server_token_revoked"] is False

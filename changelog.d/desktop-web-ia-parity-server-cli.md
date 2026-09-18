@@ -76,6 +76,19 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **`agnes auth logout` now really revokes the server-side token.** The
+  revocation request was sent after the local credential was cleared and
+  therefore carried no credential of its own, so it always failed and the
+  token stayed usable until it expired. It now authenticates with the token
+  being revoked, and a refused revocation is still reported as
+  `server_token_revoked: false` rather than claimed as success.
+- **A conversation longer than 500 messages exports in full.** `agnes chat
+  transcript` (and any paged read of a conversation's messages) stopped at
+  the first 500 messages while reporting itself complete.
+- **A corrupted paging cursor is refused instead of silently becoming a
+  different page.** Junk characters were discarded during decoding, so a
+  damaged cursor could decode to a valid offset; it now answers
+  `invalid_cursor`.
 - **A failed download no longer destroys the file it was replacing.** `agnes
   chat sessions files download --force` (and every other streamed download)
   wrote straight into the destination, so a connection dropped mid-transfer

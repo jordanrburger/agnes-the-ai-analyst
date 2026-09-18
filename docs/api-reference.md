@@ -3576,7 +3576,12 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/files/preview
 - /api/chat/sessions/{chat_id}/files/raw
 - /api/chat/sessions/{chat_id}/files/save-artefact
-- /api/chat/sessions/{chat_id}/messages
+- /api/chat/sessions/{chat_id}/messages — `GET`. Passing `limit` or
+  `cursor` opts into the paged envelope `{messages, next_cursor}`, whose
+  paging covers the WHOLE conversation (`agnes chat transcript` walks it and
+  is never capped); passing neither keeps the historical bare array, which
+  stays bounded by the repository's own slice. A corrupted `cursor` answers
+  `400 invalid_cursor`.
 - /api/chat/sessions/{chat_id}/permanent — `DELETE`, permanently deletes one
   of the caller's own conversations. Optional `require_archived=true` makes
   the server refuse a conversation that is not archived with a typed `409

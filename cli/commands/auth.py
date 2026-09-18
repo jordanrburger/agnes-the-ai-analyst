@@ -343,9 +343,24 @@ def _revoke_server_token(token: str | None = None) -> bool:
     try:
         from cli.client import api_delete
 
-        resp = api_delete(f"/auth/tokens/{token_id}", timeout=BEST_EFFORT_TIMEOUT)
+        # The bearer is the token being revoked, passed EXPLICITLY (Devin
+        # Review on #2529). `cli.client.get_client` builds its
+        # `Authorization` header from `get_token()`, which `logout` has
+        # already cleared by the time this runs — the DELETE therefore went
+        # out unauthenticated, the server rejected it, and the credential
+        # stayed valid until expiry while the local file was gone. A
+        # per-request header wins over the client's own, and nothing here
+        # re-reads the file, so local-first ordering is unchanged.
+        resp = api_delete(
+            f"/auth/tokens/{token_id}",
+            timeout=BEST_EFFORT_TIMEOUT,
+            headers={"Authorization": f"Bearer {token}"},
+        )
     except Exception:
         return False
+    # Only a confirmed 204 is a revocation: a 401 (the very bug above) must
+    # be reported as `server_token_revoked: false`, never swallowed into a
+    # cheerful "Server-side token revoked."
     return resp.status_code == 204
 
 
