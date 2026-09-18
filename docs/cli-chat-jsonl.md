@@ -75,8 +75,10 @@ instead and does not get that early-resolution treatment.
 ## Framing
 
 Both directions: UTF-8, one JSON **object** per line, `\n`-terminated
-(a client may send `\r\n`; the terminator is stripped before parsing and
-never counted against `stdin_line_bytes`),
+(a client may send `\r\n`; exactly one terminator — `\r\n` or `\n`, never
+a bare `\r` and never two — is stripped before parsing and is not counted
+against `stdin_line_bytes`, so anything else, including a trailing bare
+`\r`, is payload),
 `ensure_ascii=False`, no ANSI escapes. stdout is flushed after every record.
 Additive fields and unknown record types must be tolerated by clients — a
 new protocol major is cut only for a breaking change.

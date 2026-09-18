@@ -1798,6 +1798,56 @@ class TestParseCommandRecursionError:
         assert r.reason == "not_json_object"
 
 
+class TestStdinLineNormalisation:
+    """Devin round 8: `stdin_line` used `rstrip(b"\r\n")`, which eats every
+    trailing CR/LF byte. A payload of exactly the limit plus a bare `\r` at
+    EOF then measured as the limit and slipped past `line_too_long`. Only
+    `\r\n` and `\n` terminate a line here, exactly one of them comes off,
+    and everything else is payload.
+    """
+
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            (b"x\n", b"x"),
+            (b"x\r\n", b"x"),
+            (b"x\r", b"x\r"),  # a bare CR is payload, not a terminator
+            (b"x\r\r\n", b"x\r"),  # one terminator off; the first CR stays
+            (b"x\n\n", b"x\n"),  # never two
+            (b"x", b"x"),
+            (b"\n", b""),
+        ],
+    )
+    def test_exactly_one_real_terminator_comes_off(self, raw, expected):
+        assert j.stdin_line(raw) == expected
+
+    def test_limit_payload_plus_bare_cr_at_eof_is_too_long(self, monkeypatch):
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 32)
+        lines: queue.Queue = queue.Queue()
+        j._stdin_reader_thread(io.BytesIO(b"a" * 32 + b"\r"), lines)  # no newline: EOF ends it
+        items = list(lines.queue)
+        assert isinstance(items[0], j._LineTooLong) and items[1] is None
+
+    def test_limit_payload_plus_crlf_is_accepted(self, monkeypatch):
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 32)
+        payload = b"a" * 32 + b"\r\n"
+        lines: queue.Queue = queue.Queue()
+        j._stdin_reader_thread(io.BytesIO(payload), lines)
+        assert list(lines.queue) == [payload, None]
+
+    def test_cr_crlf_counts_the_first_cr_as_payload(self, monkeypatch):
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 32)
+        lines: queue.Queue = queue.Queue()
+        j._stdin_reader_thread(io.BytesIO(b"a" * 32 + b"\r\r\n" + b"ok\n"), lines)
+        items = list(lines.queue)
+        assert isinstance(items[0], j._LineTooLong)  # payload is 33 bytes, not 32
+        assert items[1] == b"ok\n" and items[2] is None
+        # one byte less of `a`s and the same line fits
+        lines2: queue.Queue = queue.Queue()
+        j._stdin_reader_thread(io.BytesIO(b"a" * 31 + b"\r\r\n"), lines2)
+        assert list(lines2.queue) == [b"a" * 31 + b"\r\r\n", None]
+
+
 class TestStdinBounds:
     """Devin review: the 1 MiB `stdin_line_bytes` limit used to apply only
     *after* `readline()` had already allocated the whole line into an

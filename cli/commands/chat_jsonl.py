@@ -129,10 +129,21 @@ def stdin_line(raw: bytes) -> bytes:
     mean different things depending on who looked: the startup peek used
     to parse the terminator too, so a command padded to exactly
     `stdin_line_bytes` was `line_too_long` there and a valid command in
-    the main loop, one byte apart. `_main_loop` and `_is_exit_line` both
-    go through here so that cannot drift again.
+    the main loop, one byte apart. `_main_loop`, `_is_exit_line` and the
+    reader's own length check all go through here so that cannot drift.
+
+    Exactly **one** terminator comes off, and only a real one: `\r\n` or
+    `\n`. A bare `\r` is not a line terminator in this protocol, and
+    neither is a second `\r\n` — both are payload, and both count
+    against `stdin_line_bytes`. (An `rstrip(b"\r\n")` would eat every
+    trailing CR/LF byte, which let a payload of exactly the limit plus a
+    bare `\r` measure as the limit and slip past `line_too_long`.)
     """
-    return raw.rstrip(b"\r\n")
+    if raw.endswith(b"\r\n"):
+        return raw[:-2]
+    if raw.endswith(b"\n"):
+        return raw[:-1]
+    return raw
 
 
 class _OpIdMemory(Protocol):
