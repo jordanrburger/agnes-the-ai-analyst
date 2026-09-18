@@ -251,6 +251,17 @@ variable "prod_instance" {
     # Empty = this VM's name, which is what an operator filters on anyway
     # (until now the line was absent and the logs said `unknown`).
     deployment_env = optional(string, "")
+    # Per-VM additions to the module-wide `runtime_secret_env`, merged over
+    # it for THIS VM only. Same shape and rules; startup-script-owned, so it
+    # lands on VM recreate rather than on apply.
+    #
+    # It scopes which VM gets the .env LINE, not which VM may read the
+    # secret: every VM in this module call shares one SA (see the OAuth note
+    # in main.tf), so the grant is fleet-wide either way and a per-VM SA
+    # refactor is tracked separately. Every destination env var must be
+    # distinct across this map, the module-wide one and the multiline one —
+    # they share one .env namespace and a collision is refused at plan time.
+    runtime_secret_env = optional(map(string), {})
     # Opt-in extraction lane on this VM: a Redis coordination backend + the
     # `extraction-worker` compose service (AGNES_ROLE=worker), which makes the
     # deployment role-split. Per-VM (like dispatcher_enabled) and OFF by
@@ -593,6 +604,10 @@ variable "dev_instances" {
     otlp_headers_secret  = optional(string, "")
     otlp_capture_content = optional(bool, false)
     deployment_env       = optional(string, "")
+    # Per-VM additions to the module-wide `runtime_secret_env` — see
+    # prod_instance for the full contract (and for why this scopes the .env
+    # line, not read access); same default, same "must be on the type" rule.
+    runtime_secret_env = optional(map(string), {})
     # Opt-in extraction lane (Redis coordination + extraction-worker) — see
     # prod_instance for the full contract; same defaults ("auto" mem limit),
     # OFF by default so a module bump alone never moves existing VMs.
