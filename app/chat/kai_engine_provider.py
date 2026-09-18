@@ -944,6 +944,13 @@ class KaiEngineHandle:
             state.pending_approvals.discard(request_id)
         # The resolution goes out BEFORE the POST, not after it.
         #
+        # What the frame MEANS, precisely: this card is retired and the
+        # decision below is the one SUBMITTED for it — never that the engine
+        # has applied it. Nothing on this stream ever promises application
+        # (`Delivery`'s `delivered` says the same thing for the HTTP route),
+        # and if the POST fails the error frame at the bottom of this method
+        # carries the same `request_id` with `card_state: "delivery_failed"`.
+        #
         # The claim above already retired this card locally, so the frame is
         # true the moment it is fed; feeding it after the network round trip
         # made the ORDER depend on scheduling instead. The engine is released
@@ -995,12 +1002,19 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: approval post failed for %s", self._chat_id, exc_info=True)
             # No second resolution here — the card was retired above, and two
             # resolutions for one card is exactly what the single-resolution
-            # claim exists to prevent.
+            # claim exists to prevent. The error frame carries the card's id
+            # and `card_state: "delivery_failed"` instead (Devin review round
+            # 7), so a consumer can mark THAT card as not-delivered rather than
+            # having to infer it from a bare stream error: the resolution it
+            # already drew said the decision was SUBMITTED, and this is what
+            # says it never arrived.
             self.stdout.feed_frame(
                 {
                     "type": "error",
                     "kind": "engine_approval_failed",
                     "message": "The approval decision could not be delivered to the engine.",
+                    "request_id": request_id,
+                    "card_state": "delivery_failed",
                 }
             )
             return

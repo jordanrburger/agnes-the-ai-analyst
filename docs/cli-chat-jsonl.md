@@ -216,6 +216,15 @@ screen must not sit for a minute waiting on a stalled server. `artifacts`
 uses the `history`/`upload` pools' deadline (`HISTORY_DEADLINE_S`, default
 60 s) and returns the server's envelope verbatim.
 
+An `APPROVAL_RESOLVED`/`QUESTION_RESOLVED` event means the card is retired and
+carries the decision that was SUBMITTED for it, never that the runtime applied
+it. On the embedded engine it is emitted as soon as the decision is claimed,
+before the hand-over to the engine — so a tool line never completes under a
+card that still has live buttons. If that hand-over fails, a following
+`RUN_ERROR` event carries the same `request_id` with
+`card_state: "delivery_failed"`; the card stays retired, and re-answering it is
+not possible.
+
 An answer's `OP_RESULT` and the matching `APPROVAL_RESOLVED`/
 `QUESTION_RESOLVED` `EVENT` arrive **in either order** and a client must
 tolerate both: the `OP_RESULT` is an HTTP response on the answer lane, the

@@ -1414,6 +1414,29 @@ def test_an_unknown_approval_id_is_dropped_locally():
     asyncio.run(_run())
 
 
+def test_a_delivered_decision_carries_no_delivery_failed_signal():
+    """The other outcome: when the POST succeeds there is exactly one frame
+    for the card — the resolution — and no error naming it. Pinned alongside
+    the failure case so "the resolution means SUBMITTED" cannot quietly become
+    "every decision looks undelivered"."""
+
+    async def _run():
+        handle, engine, gate = await _handle_with_pending_approval("call-1")
+        try:
+            await handle._post_approval("call-1", "allow")
+            frames = await _read_trailing(handle)
+            assert [f["type"] for f in frames] == ["approval_resolved"], frames
+            assert frames[0]["decision"] == "allow"
+            assert "card_state" not in frames[0]
+            assert engine.approvals == [{"toolUseId": "call-1", "approved": True}]
+        finally:
+            gate.set()
+            await _drain_until_done(handle)
+            await handle.kill()
+
+    asyncio.run(_run())
+
+
 def test_the_card_is_retired_before_its_tool_result_can_arrive():
     """A card must stop being live BEFORE the result of the call it gated
     shows up — otherwise the reader sees a tool line complete under a card
@@ -2917,6 +2940,11 @@ def test_allow_for_session_is_not_remembered_when_the_engine_refused_the_post():
         assert seen[0]["decision"] == "allow_session"
         assert "reason" not in seen[0]
         assert seen[1]["kind"] == "engine_approval_failed"
+        # The error names the card it is about (Devin review round 7): the
+        # resolution above said the decision was SUBMITTED, this says it never
+        # reached the engine, and a client can mark that exact card.
+        assert seen[1]["request_id"] == "call-a"
+        assert seen[1]["card_state"] == "delivery_failed"
         assert handle.knows_approval("call-a") is False
         gate.set()
         await _drain_until_done(handle)

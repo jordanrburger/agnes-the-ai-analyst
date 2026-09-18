@@ -36,6 +36,18 @@
 - A duplicate approval decision on the embedded engine no longer terminates the
   stream: the request id is claimed once, and a second decision for it is
   dropped instead of being posted upstream a second time.
+- A large deliverable rewritten to the same length is harvested again: the
+  cheap "unchanged" check needs the file's size AND its modification time to
+  match what was stored, not the size alone.
+- An artifact listing cursor whose timestamp was altered is refused, not paged
+  from — both halves of the key are checked, not just the id.
+- A long turn keeps its lease while a slow client drains the stream: renewal
+  runs on its own task instead of between the stream's own yields, so
+  backpressure can no longer let the lease lapse and admit a second turn.
+- An approval decision that cannot be handed to the engine now says so against
+  the card it belongs to (`card_state: "delivery_failed"` on the error event).
+  The resolution event means the decision was submitted, which is now written
+  down in the API reference and the `--jsonl` protocol doc.
 - A deliverable the agent rewrites in a later turn is harvested again instead
   of being skipped by filename, so downloads stop serving the first version
   forever. Each version is stored under its own key, and the listing shows

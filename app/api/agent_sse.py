@@ -16,14 +16,25 @@ Internal frame -> AG-UI event mapping:
 - ``tool_call``         -> ``TOOL_CALL_START`` (name, args)
 - ``tool_result``       -> ``TOOL_CALL_END`` (result)
 - ``done``              -> ``RUN_FINISHED``
-- ``error``             -> ``RUN_ERROR`` (message, + code per the code/kind rule)
+- ``error``             -> ``RUN_ERROR`` (message, + code per the code/kind
+  rule, + ``request_id``/``card_state`` when the error is about one card)
 - ``approval_request``  -> ``APPROVAL_REQUEST``
-- ``approval_resolved`` -> ``APPROVAL_RESOLVED``
+- ``approval_resolved`` -> ``APPROVAL_RESOLVED`` (the decision SUBMITTED for
+  that card — see below)
 - ``question_request``  -> ``QUESTION_REQUEST``
 - ``question_resolved`` -> ``QUESTION_RESOLVED``
 - ``confirmation_required`` -> ``CONFIRMATION_REQUIRED``
 - ``cancelled``         -> ``RUN_ERROR`` (message="cancelled", code="cancelled")
 - anything else (incl. ``session_renamed``) -> dropped (``None``)
+
+``APPROVAL_RESOLVED``/``QUESTION_RESOLVED`` mean the card is retired and this
+was the decision SUBMITTED for it — never that the runtime applied it. The
+embedded engine emits the resolution as soon as it claims the decision, ahead
+of the round trip that hands it over, precisely so a tool line can never
+complete on screen under a card that still has live buttons. If that hand-over
+then fails, a ``RUN_ERROR`` follows carrying the same ``request_id`` with
+``card_state: "delivery_failed"``: the card stays retired (re-answering it is
+not possible) and the client can show that the decision never landed.
 
 There is deliberately NO artifact event in this vocabulary, on this stream or
 any other. Sandbox artifacts are harvested by a detached task AFTER the turn's
@@ -159,6 +170,15 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
             code = frame.get("kind")
         if isinstance(code, str) and code:
             run_error["code"] = code
+        # An error ABOUT a specific card carries it (`engine_approval_failed`
+        # — the decision never reached the engine). Forwarded so a client can
+        # mark that card as undelivered instead of guessing which one the
+        # error was about; absent on every other error (Devin review round 7).
+        request_id = frame.get("request_id")
+        card_state = frame.get("card_state")
+        if isinstance(request_id, str) and request_id and isinstance(card_state, str) and card_state:
+            run_error["request_id"] = request_id
+            run_error["card_state"] = card_state
         return run_error
     if ftype == "cancelled":
         return {"type": "RUN_ERROR", "message": "cancelled", "code": "cancelled"}
