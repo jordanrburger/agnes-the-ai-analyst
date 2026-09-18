@@ -21,6 +21,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -93,11 +94,21 @@ function tree(node) {
 """
 
 
-def _node_run(script: str) -> str:
+def _node_run(script: str, timeout_s: float | None = None) -> str:
+    """Run `script` on node and return its stdout.
+
+    The script goes in a FILE, never `node -e`. `-e` puts the whole thing in
+    the process arguments, and Linux caps a single argument at 128 KB
+    (MAX_ARG_STRLEN) — the hostile-input corpus below is larger than that, so
+    `-e` failed on CI with "Argument list too long" while passing locally on
+    macOS, whose limit is higher."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "run.js"
+        path.write_text(script, encoding="utf-8")
+        out = subprocess.run([node, str(path)], capture_output=True, text=True, check=False, timeout=timeout_s)
     assert out.returncode == 0, out.stderr
     return out.stdout
 
@@ -388,9 +399,6 @@ def _render_timed(sources: list[str], timeout_s: int) -> list[float]:
     apart, so a per-body threshold tight enough to catch a regression would
     also fire on a busy `-n auto` lane. What is being distinguished here is
     seconds from minutes."""
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
     script = (
         DOM_SHIM
         + MARKDOWN_JS.read_text(encoding="utf-8")
@@ -405,9 +413,18 @@ var timings = sources.map(function (s) {
 process.stdout.write(JSON.stringify(timings));
 """
     )
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False, timeout=timeout_s)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)
+    return json.loads(_node_run(script, timeout_s=timeout_s))
+
+
+def test_the_node_runner_survives_a_script_bigger_than_arg_max():
+    """The corpus below builds a ~340 KB script, and the nested-list test a
+    ~280 KB one. Passed through `node -e` those are a single process
+    ARGUMENT, and Linux caps one at 128 KB — so both died on CI with
+    `OSError: [Errno 7] Argument list too long` while passing locally on
+    macOS, whose cap is 1 MiB. Two megabytes is past both platforms' limits,
+    so this fails anywhere the script goes back on argv."""
+    script = "var s = '" + "x" * (2 * 1024 * 1024) + "';\nprocess.stdout.write(String(s.length));\n"
+    assert _node_run(script).strip() == str(2 * 1024 * 1024)
 
 
 def test_no_scan_in_the_renderer_is_superlinear():
