@@ -162,7 +162,9 @@ class TestOpIdLifetimeIsShared:
         # a complete turn under `t1`
         self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "x"})
         h.coord.turn_headers("t1")
-        h.coord.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        h.coord.turn_done(
+            "t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0
+        )
         assert h.records()[-1]["type"] == "TURN_END" and h.coord.phase == "idle"
         # push `t1` out of the window with two unrelated ops
         monkeypatch.setattr(j, "api_get", lambda *a, **kw: _FakeResp(200, {"state": "active", "messages": []}))
@@ -175,7 +177,9 @@ class TestOpIdLifetimeIsShared:
         assert isinstance(parsed, j.Command)
         assert h.coord.current_op_id == "t1" and h.coord.phase == "turn:starting"
         h.coord.turn_headers("t1")
-        h.coord.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        h.coord.turn_done(
+            "t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0
+        )
         last = h.records()[-1]
         assert last["type"] == "TURN_END" and last["op_id"] == "t1" and last["outcome"] == "finished"
         assert h.coord.phase == "idle"  # never wedged in turn:starting
@@ -186,6 +190,50 @@ class TestOpIdLifetimeIsShared:
         self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "x"})  # running, never finished
         self._feed(h.coord, seen, {"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
         assert "t1" in seen  # pinned by the live turn, kept over the window
+        dup = self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "y"})
+        assert isinstance(dup, j.Rejected) and dup.reason == "duplicate_op_id"
+
+    def test_a_queued_answer_lane_op_pins_its_id(self, monkeypatch):
+        """The `approve`/`answer`/`artifacts` lane registers in `outstanding`
+        like the pool does, so a card answer still queued (or in flight)
+        counts as live state and its id survives the window. Without that,
+        the parser would admit a recycled id while this op is still about to
+        write its own terminal record under it."""
+        h = _Harness()
+        seen = j._SeenOpIds(window=1, forget=h.coord.forget_op)
+        self._feed(h.coord, seen, {"op": "approve", "op_id": "a1", "request_id": "r", "decision": "allow"})
+        assert "a1" in h.coord.outstanding  # queued on the answer lane, deliberately not run
+        self._feed(h.coord, seen, {"op": "artifacts", "op_id": "f1"})  # window=1: would evict `a1`
+        assert "a1" in seen
+        dup = self._feed(h.coord, seen, {"op": "approve", "op_id": "a1", "request_id": "r2", "decision": "deny"})
+        assert isinstance(dup, j.Rejected) and dup.reason == "duplicate_op_id"
+
+    def test_a_finished_answer_lane_op_is_forgotten(self, monkeypatch):
+        """The other half: once the lane wrote the op's terminal record it is
+        no longer live state, so the id is released like any other."""
+        h = _Harness()
+        seen = j._SeenOpIds(window=1, forget=h.coord.forget_op)
+        monkeypatch.setattr(
+            j, "api_post", lambda *a, **kw: _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+        )
+        self._feed(h.coord, seen, {"op": "approve", "op_id": "a1", "request_id": "r", "decision": "allow"})
+        h.run_answer()
+        assert h.records()[-1]["type"] == "OP_RESULT" and "a1" not in h.coord.outstanding
+        monkeypatch.setattr(j, "api_get", lambda *a, **kw: _FakeResp(200, {"data": [], "has_more": False}))
+        self._feed(h.coord, seen, {"op": "artifacts", "op_id": "f1"})
+        h.run_answer()
+        assert "a1" not in seen and "a1" not in h.coord.consumed
+
+    def test_a_turn_holding_a_pending_card_pins_its_id(self, monkeypatch):
+        """A turn parked on an approval card has written no `TURN_END`, so it
+        is still `current_op_id` — the case this branch adds to the existing
+        live-turn rule rather than a new one."""
+        h = _Harness()
+        seen = j._SeenOpIds(window=1, forget=h.coord.forget_op)
+        self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "x", "interactive": True})
+        h.coord.turn_headers("t1")
+        self._feed(h.coord, seen, {"op": "approve", "op_id": "a1", "request_id": "r", "decision": "allow"})
+        assert "t1" in seen and h.coord.current_op_id == "t1"
         dup = self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "y"})
         assert isinstance(dup, j.Rejected) and dup.reason == "duplicate_op_id"
 
