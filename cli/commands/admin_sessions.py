@@ -184,7 +184,12 @@ def list_sessions(
         # Highlight error rows with a leading `!`
         prefix = "! " if (r.get("tool_errors") or 0) > 0 else "  "
         tokens = _fmt_tokens(r.get("total_tokens"))
+        # `priced_as` is None exactly when the price table did not recognize
+        # the session's model and the guardrail default priced it: an upper
+        # bound, marked `~` rather than printed as a measurement.
         cost = _fmt_cost(r.get("cost_usd"))
+        if r.get("cost_usd") is not None and r.get("priced_as") is None:
+            cost = "~" + cost
         typer.echo(
             f"{prefix}{when:<15} {uname:<20} {active:>7} {tools:>6} {errs:>5} "
             f"{tokens:>8} {cost:>9} {model_s:<28} {fname:<24}"
@@ -384,6 +389,12 @@ def kpis(
         typer.echo(f"Cost total:         {_fmt_cost(data.get('cost_usd_total'))}")
     if data.get("cost_basis") == "primary_model":
         typer.echo("                    (each session priced at its primary model's rates)")
+    guessed = data.get("default_priced_sessions") or 0
+    if guessed:
+        typer.echo(
+            f"                    ({guessed} session(s) on an unrecognized model, "
+            "charged at the fallback guardrail rate — an upper bound)"
+        )
     if data.get("cache_accounting") == "unknown":
         # A transcript that never recorded cache tokens is stored as zero, so
         # every figure above is a floor — say it rather than let the number

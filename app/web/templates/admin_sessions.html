@@ -415,9 +415,12 @@
   // than reporting the `$0.00` those same sessions render as a dash.
   function costCoverageNote(d) {
     const tokens = fmtTokens(d.tokens_total) + ' tokens';
-    if (d.session_coverage === 'complete' || d.session_coverage == null) return tokens;
+    const guessed = d.default_priced_sessions
+      ? ' · ' + fmtN(d.default_priced_sessions) + ' at fallback rate'
+      : '';
+    if (d.session_coverage === 'complete' || d.session_coverage == null) return tokens + guessed;
     const seen = (d.measured_sessions || 0) + (d.unmeasured_sessions || 0);
-    return tokens + ' · ' + fmtN(d.measured_sessions) + ' of ' + fmtN(seen) + ' sessions measured';
+    return tokens + ' · ' + fmtN(d.measured_sessions) + ' of ' + fmtN(seen) + ' sessions measured' + guessed;
   }
   function costPhrase(d) {
     if (d.session_coverage === 'none') {
@@ -535,6 +538,16 @@
                        + ' MCP · ' + (r.subagent_dispatches || 0) + ' subagent';
       // The split matters for reading the cost beside it: a cache read is a
       // tenth of an input token's price and a cache write a multiple of it.
+      // `priced_as` is null exactly when the price table did not recognize
+      // this session's model and the guardrail default (the most expensive
+      // general-purpose tier) priced it. That is an upper bound, so the cell
+      // says `~` rather than presenting a guess as a measurement.
+      const guessed = r.cost_usd != null && r.priced_as == null;
+      const costText = guessed ? '~' + fmtCost(r.cost_usd) : fmtCost(r.cost_usd);
+      const costTitle = guessed
+        ? ' title="Model ' + escapeHtml(r.primary_model || '(unrecorded)')
+          + ' is not in the price table — charged at the fallback guardrail rate, so this is an upper bound."'
+        : (r.priced_as ? ' title="Priced as ' + escapeHtml(r.priced_as) + '"' : '');
       const tokensTitle = r.total_tokens == null
         ? ' title="No usage recorded for this session yet."'
         : ' title="' + [
@@ -550,7 +563,7 @@
         '<td class="obs-num" title="' + callsTitle + '">' + fmtN(callsTotal) + '</td>' +
         '<td class="obs-num">' + errCell + '</td>' +
         '<td class="obs-num"' + tokensTitle + '>' + escapeHtml(fmtTokens(r.total_tokens)) + '</td>' +
-        '<td class="obs-num">' + escapeHtml(fmtCost(r.cost_usd)) + '</td>' +
+        '<td class="obs-num"' + costTitle + '>' + escapeHtml(costText) + '</td>' +
         '<td>' + escapeHtml(r.primary_model || '—') + '</td>' +
         '<td><a href="' + viewerHref + '">View transcript</a></td>';
       tr.addEventListener('click', e => {

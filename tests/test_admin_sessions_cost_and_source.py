@@ -489,3 +489,79 @@ class TestCacheAccountingIsNotClaimed:
         ).json()
         assert "session_coverage" in d
         assert "cost_coverage" not in d
+
+
+class TestUnknownModelsAreNotAssertedSpend:
+    """PR #2653 review: `cost_usd` falls back to `DEFAULT_PRICE` — the most
+    expensive general-purpose tier — when a model is missing or unrecognized.
+    That fallback is a SPEND-CAP guardrail ("guess in the direction that stops
+    sooner"); reported as-is on a cost surface it overstates a cheap session.
+    `src.llm_pricing.resolve_price_key` exists to say which of the two
+    happened, and these pin that it is actually said.
+    """
+
+    def test_a_recognized_model_names_the_price_key_it_used(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "pk/known.jsonl", model="claude-sonnet-4-6", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "pk/known.jsonl")
+        assert row["priced_as"] == "claude-sonnet-4-6"
+        assert row["cost_basis"] == "primary_model"
+
+    def test_an_unknown_model_is_flagged_as_the_fallback_rate(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "pk/mystery.jsonl", model="some-vendor-alias-v9", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "pk/mystery.jsonl")
+        assert row["priced_as"] is None
+        assert row["cost_basis"] == "default_rate"
+
+    def test_the_window_counts_how_many_sessions_it_had_to_guess_at(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "pk/w-known.jsonl", model="claude-haiku-4-5", input_tokens=1_000)
+            _seed_session(conn, "pk/w-mystery.jsonl", model="some-vendor-alias-v9", input_tokens=1_000)
+            # An UNMEASURED session with an unknown model contributes no cost,
+            # so it must not inflate the caveat either.
+            _seed_session(conn, "pk/w-blank.jsonl", model="another-alias")
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["default_priced_sessions"] == 1
+
+    def test_a_window_with_no_guesses_says_zero(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "pk/clean.jsonl", model="claude-opus-5", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["default_priced_sessions"] == 0

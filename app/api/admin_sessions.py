@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
-from src.llm_pricing import cost_usd
+from src.llm_pricing import cost_usd, resolve_price_key
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -65,7 +65,17 @@ _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_cre
 #: (session, model) pair exactly needs the per-turn `usage_turns` rows,
 #: which exist only on the Postgres app-state backend — tracked as a
 #: follow-up on #2649 rather than smuggled in behind an unmarked number.
+#:
+#: `default_rate` is the OTHER case: the session's model is missing or not in
+#: the price table, so `cost_usd` charged it at `DEFAULT_PRICE`. That
+#: fallback is a spend-CAP guardrail — "a guardrail that must guess should
+#: guess in the direction that stops sooner", i.e. the most expensive
+#: general-purpose tier — and on a reporting surface it reads as an
+#: overstatement, not a measurement. `resolve_price_key` exists to tell the
+#: two apart (it returns `None` exactly when the default was used), so both
+#: the row and the window say which one they are.
 _COST_BASIS = "primary_model"
+_COST_BASIS_DEFAULT = "default_rate"
 
 #: The second honesty marker, and the reason every figure here is a FLOOR.
 #:
@@ -85,6 +95,12 @@ _CACHE_ACCOUNTING = "unknown"
 
 def _token_counts(row: dict) -> dict[str, int]:
     return {k: int(row.get(k) or 0) for k in _TOKEN_KINDS}
+
+
+def _cost_basis_of(model: str | None) -> str:
+    """`primary_model` when the price table recognized this session's model,
+    `default_rate` when it fell back to the guardrail tier."""
+    return _COST_BASIS if resolve_price_key(model) else _COST_BASIS_DEFAULT
 
 
 def _cost_of(model: str | None, counts: dict[str, int]) -> float:
@@ -188,7 +204,13 @@ def list_sessions(
         # Deriving per response also means a price-table correction reprices
         # history on the next render instead of needing a backfill.
         d["total_tokens"], d["cost_usd"] = _tokens_and_cost(d)
-        d["cost_basis"] = _COST_BASIS
+        # `priced_as` names the price-table key the figure was derived from,
+        # mirroring `chat-cost`'s field of the same name, and is None exactly
+        # when the guardrail default priced it — the number is then an upper
+        # bound, and `cost_basis` says so in one word.
+        model = d.get("primary_model")
+        d["cost_basis"] = _cost_basis_of(model)
+        d["priced_as"] = resolve_price_key(model)
         d["cache_accounting"] = _CACHE_ACCOUNTING
         out.append(d)
     return {
@@ -249,6 +271,12 @@ def kpis(
     # `_CACHE_ACCOUNTING` for the half this table cannot answer.
     measured = sum(int(g.get("measured_sessions") or 0) for g in by_model)
     sessions_seen = sum(int(g.get("sessions") or 0) for g in by_model)
+    # How much of this total is a guess at the guardrail tier. Counted over
+    # MEASURED sessions only: an unmeasured one contributes no cost, so
+    # counting it here would inflate the caveat instead of sizing it.
+    default_priced = sum(
+        int(g.get("measured_sessions") or 0) for g in by_model if not resolve_price_key(g.get("model"))
+    )
     unmeasured = max(sessions_seen - measured, 0)
     coverage = "complete" if not unmeasured else ("partial" if measured else "none")
 
@@ -265,6 +293,7 @@ def kpis(
         "measured_sessions": measured,
         "unmeasured_sessions": unmeasured,
         "cost_basis": _COST_BASIS,
+        "default_priced_sessions": default_priced,
         "cache_accounting": _CACHE_ACCOUNTING,
     }
 

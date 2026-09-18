@@ -248,6 +248,15 @@ Two honesty markers, both load-bearing, mirroring `chat-cost`'s:
   floor, which the page renders as "at least $X" and the CLI as "≥ $X". It
   is named for what it counts: every session was measured, never that each
   one's four counters are complete — that is the next marker's question.
+- **`cost_basis`** is `primary_model` when the price table recognized the
+  session's model, and `default_rate` when it did not — a missing or
+  unrecognized model is charged at `DEFAULT_PRICE`, which is a spend-CAP
+  guardrail (guess in the direction that stops sooner), not a measured rate.
+  Rows also carry **`priced_as`**, the price-table key the figure came from,
+  `null` exactly in the fallback case; the KPI carries
+  **`default_priced_sessions`**, counted over measured sessions only. The
+  page marks such a row `~$0.42` and the CLI prefixes it the same way, so a
+  guardrail guess is never read as spend.
 - **`cache_accounting`** is `unknown`, and it is why every figure here is a
   floor. `usage_session_summary`'s counters are `NOT NULL DEFAULT 0`, and
   the processor writes 0 for a transcript with no `cache_*` keys — any
