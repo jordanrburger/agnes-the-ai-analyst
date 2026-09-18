@@ -927,6 +927,91 @@ _LOCKABLE_ENDPOINT_PATHS: frozenset[tuple[str, ...]] = frozenset(
 )
 
 
+#: The same credential endpoint, addressed the other way. A pin names an
+#: `instance.yaml` leaf, but since the connection registry the runtime reads
+#: several of those endpoints from an admin-editable `source_connections` ROW
+#: instead — `resolve_databricks_settings` is row-FIRST and touches
+#: `instance.yaml` only when no row exists
+#: (`connectors/databricks/semantic_layer.py`). A pin that governed only the
+#: config leaf would therefore protect a field nothing reads on any instance
+#: that has registered a connection, and the credential could still be
+#: redirected by editing the row (Devin Review on PR #2636).
+#:
+#: So each lockable path that has a row equivalent declares it here, and both
+#: ends honour it: `src/connection_specs.py` refuses to STORE a row whose
+#: endpoint contradicts the pin, and `src/connection_resolver.py` overrides
+#: the endpoint it RESOLVES, so a row written before the operator pinned the
+#: field cannot keep sending the credential somewhere else.
+#:
+#: `auth.keboola.*` has no row equivalent — those leaves are auth config, not
+#: a data-source connection — so it is deliberately absent rather than
+#: missing.
+_CONNECTION_ENDPOINT_FIELDS: dict[str, tuple[tuple[str, ...], str]] = {
+    "keboola": (("data_source", "keboola", "stack_url"), "stack_url"),
+    "databricks": (("data_source", "databricks", "host"), "host"),
+}
+
+
+def normalize_endpoint(url: str) -> str:
+    """Canonical form of a credential-endpoint URL, for comparing a pin
+    against a stored or supplied value (#2515).
+
+    Both sides of every pin comparison go through here, because the two are
+    not always the same text for the same destination: the Databricks client
+    runs its host through ``validate_workspace_host``, which LOWERCASES the
+    hostname, so a pin written ``https://DBC-X.cloud.databricks.com`` and a
+    row storing that exact text passed the write check and were then refused
+    by the constructor (Devin Review on PR #2647).
+
+    Normalizes what genuinely does not distinguish an HTTPS destination —
+    surrounding whitespace, scheme and host case (both case-insensitive per
+    RFC 3986), an explicit default port, and trailing slashes. It does NOT
+    touch the path, query or fragment: those are case-sensitive, and a pinned
+    endpoint is a bare host anyway.
+
+    Never raises: an unparseable value falls back to the stripped, trailing-
+    slash-free original, so two equal strings still compare equal and the
+    caller's fail-closed behaviour is unchanged.
+    """
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parts = urlsplit(raw if "://" in raw else f"//{raw}")
+        host = (parts.hostname or "").lower()
+        if not host:
+            return raw.rstrip("/")
+        if ":" in host:  # IPv6 literal — urlsplit hands it back unbracketed
+            host = f"[{host}]"
+        scheme = parts.scheme.lower()
+        port = parts.port
+        if port is not None and port == {"https": 443, "http": 80}.get(scheme):
+            port = None
+        netloc = host if port is None else f"{host}:{port}"
+        return urlunsplit((scheme, netloc, parts.path, parts.query, parts.fragment)).rstrip("/")
+    except Exception:  # noqa: BLE001 — an unparseable endpoint is compared as written
+        return raw.rstrip("/")
+
+
+def pinned_connection_endpoint(source_type: str) -> tuple[str, str] | None:
+    """``(config field, pinned value)`` for ``source_type``'s connection rows,
+    or ``None`` when that type's endpoint is not pinned (#2515).
+
+    See :data:`_CONNECTION_ENDPOINT_FIELDS` for why a config-leaf pin has to
+    reach the connection registry at all.
+    """
+    mapping = _CONNECTION_ENDPOINT_FIELDS.get(source_type)
+    if mapping is None:
+        return None
+    path, field = mapping
+    value = get_config_endpoint_locks().get(path)
+    if not value:
+        return None
+    return field, value
+
+
 def get_config_endpoint_locks() -> dict[tuple[str, ...], str]:
     """Return ``{key path: pinned value}`` from
     :data:`_CONFIG_ENDPOINT_LOCKS_ENV`.
@@ -978,6 +1063,73 @@ def get_config_endpoint_locks() -> dict[tuple[str, ...], str]:
             sorted(".".join(p) for p in conflicting),
         )
     return locks
+
+
+def endpoint_pin_refusal(source_type: str, url: str) -> str:
+    """Why this deployment may not send ``source_type``'s credential to
+    ``url``, or "" (#2515).
+
+    Enforced at the CLIENT CONSTRUCTOR of each pinnable connector — the one
+    place an endpoint and a credential are finally paired to make a request.
+    Three earlier placements were each wrong, and the progression is the
+    argument for this one:
+
+    * at ``src/connection_resolver`` only — ~30 call sites read a connection
+      row straight from the repository and never pass through it;
+    * rewriting the host in each repository's row decoder — that reached
+      every reader, but the registry deliberately holds SEVERAL rows per
+      type, so it retargeted a legitimate second stack's row at the pinned
+      host and would have sent ITS token there;
+    * refusing at a handful of credential-resolution sites — still a list of
+      call sites, and the list was still incomplete: connection tests,
+      discovery, preflights, chat tools and semantic sync each reach a stack
+      by their own route (Devin Review on PR #2647, three rounds).
+
+    A constructor cannot be bypassed by a caller, which is the property none
+    of the three had. ``KeboolaClient``, ``KeboolaStorageClient`` and
+    ``DatabricksStatementClient`` are the three; every one of the ~25
+    construction sites, and any added later, is covered by construction.
+
+    Host-level rather than row-level, deliberately: the question a credential
+    destination poses is "may this deployment talk to this host", which needs
+    no row and is the same question whether the URL came from a
+    ``source_connections`` row, from ``instance.yaml``, or from an argument.
+
+    The complementary half is ``src/connection_specs.py``, which refuses to
+    STORE an off-pin row at all. This covers the row written BEFORE the
+    operator pinned the field, and every non-row path besides.
+    """
+    try:
+        pin = pinned_connection_endpoint(source_type)
+        if pin is None:
+            return ""
+        _field, pinned = pin
+        given = normalize_endpoint(url)
+        if not given or given == normalize_endpoint(pinned):
+            return ""
+        return (
+            f"refusing to send a {source_type} credential to {given!r}: this deployment pins "
+            f"{'.'.join(_CONNECTION_ENDPOINT_FIELDS[source_type][0])} to {pinned!r} "
+            f"({_CONFIG_ENDPOINT_LOCKS_ENV}). Update the connection or the config, or drop the "
+            "lock on the deployment side."
+        )
+    except Exception:
+        # Fail CLOSED: a policy we cannot evaluate is not a policy we can
+        # claim this endpoint satisfies.
+        logger.exception("could not evaluate the endpoint pin for %s", source_type)
+        return "could not evaluate the deployment's endpoint pin; refusing to send the credential"
+
+
+def assert_endpoint_pin_allows(source_type: str, url: str) -> None:
+    """Raise :class:`ValueError` when :func:`endpoint_pin_refusal` refuses.
+
+    The form the client constructors use — they already raise ``ValueError``
+    for a missing url/token, so a refused endpoint fails the same way rather
+    than returning a half-built client.
+    """
+    refusal = endpoint_pin_refusal(source_type, url)
+    if refusal:
+        raise ValueError(refusal)
 
 
 def escape_sql_string_literal(value: str) -> str:

@@ -109,6 +109,14 @@ def test_modules_using_assert_never_are_in_the_typed_core():
     )
 
 
+# The two tests below spawn mypy in a subprocess. It measures ~1.3s
+# (`.test_durations`), but on 2026-09-18 it blew the suite-wide 60s
+# `--timeout` on a contended runner — a 47x outlier that failed a shard and
+# dequeued a green PR. The work is bounded and small; what is not bounded is
+# how starved the runner is while four xdist workers share it, so these get
+# room rather than the global default. A real type error still fails in ~1s;
+# only the starvation case changes.
+@pytest.mark.timeout(300)
 def test_typed_core_type_checks_clean():
     """The gate itself: a dropped dispatch arm fails here."""
     _require_mypy()
@@ -121,6 +129,7 @@ def test_typed_core_type_checks_clean():
     assert result.returncode == 0, f"typed core is not mypy-clean:\n{result.stdout}\n{result.stderr}"
 
 
+@pytest.mark.timeout(300)
 def test_a_missing_dispatch_arm_is_actually_rejected(tmp_path):
     """Prove the mechanism bites, so it cannot rot into a no-op.
 
@@ -155,7 +164,7 @@ def test_a_missing_dispatch_arm_is_actually_rejected(tmp_path):
     )
 
     result = subprocess.run(
-        [*mypy, str(snippet), "--ignore-missing-imports"],
+        [*mypy, str(snippet), "--ignore-missing-imports", "--follow-imports=silent"],
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
@@ -171,6 +180,7 @@ def test_a_missing_dispatch_arm_is_actually_rejected(tmp_path):
     )
 
 
+@pytest.mark.timeout(300)
 def test_a_complete_dispatch_is_accepted(tmp_path):
     """The other half: the gate must not reject correct code.
 
@@ -203,7 +213,7 @@ def test_a_complete_dispatch_is_accepted(tmp_path):
     )
 
     result = subprocess.run(
-        [*mypy, str(snippet), "--ignore-missing-imports"],
+        [*mypy, str(snippet), "--ignore-missing-imports", "--follow-imports=silent"],
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
