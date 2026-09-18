@@ -26,9 +26,10 @@ NULL and the indexed subset is empty. The predicate matches the query's own
 Not UNIQUE, deliberately. The key belongs to the tracker's namespace, not
 ours, and we take whatever it pushes: a duplicate is the tracker's mistake,
 and a unique index would turn it into a failed inbound sync
-(``apply_external_change`` writes the key) rather than a cosmetic ambiguity.
-``get`` resolves a duplicate deterministically instead — id first, then the
-newest filed row.
+(``apply_external_change`` writes the key) rather than an ambiguity we can
+handle on our side. ``get`` handles it by REFUSING to guess — an id or a
+number still resolves, a key matching two rows resolves to nothing — so
+nothing is rejected at write time and no read is answered arbitrarily.
 
 PG-ONLY (A3 PG-first ratchet): no ``src/db.py`` ladder step, no DuckDB
 sibling. ``SCHEMA_VERSION`` does not move.

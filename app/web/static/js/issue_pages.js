@@ -458,11 +458,14 @@
 
   function renderDetail(row) {
     document.getElementById("iss-detail-title").textContent = issueRef(row) + " " + (row.title || "");
-    // The title names the tracker's key once there is one, and no lookup
-    // surface accepts that key: `repo.get()` resolves a number or an `iss_…`
-    // id, never `SUP-123`. So when the key is on screen the local number goes
-    // here — otherwise the identifier a reporter reads is one no command they
-    // can run will take.
+    // The title names the tracker's key once there is one, and `repo.get()`
+    // now resolves that key as well as a number and an `iss_…` id — so it IS
+    // an identifier a reader can act on. The local number still goes here,
+    // for the two cases the key cannot cover: a key that collides with
+    // another report's (ambiguous keys resolve to nothing, by design) and one
+    // carrying punctuation a URL path segment will not take. The number is
+    // the identifier a report has from the moment it is filed and never
+    // loses.
     document.getElementById("iss-detail-sub").textContent =
       (row.external_key ? "#" + row.number + " · " : "") +
       "Reported " + relTime(row.created_at) + " · " + row.source_surface + " · last activity " + relTime(row.last_activity_at);

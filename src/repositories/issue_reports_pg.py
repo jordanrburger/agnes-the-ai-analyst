@@ -97,6 +97,9 @@ class IssueReportsPgRepository:
           once the list and the drawer started SHOWING that key as the
           report's identifier: the identifier on screen has to be the
           identifier a link takes, or the first thing a reader copies fails.
+          Nothing enforces uniqueness on it (the namespace is the tracker's),
+          so a key matching more than one report resolves to NOTHING rather
+          than to a guess — see the ambiguity branch below.
 
         **This resolves; it does not authorize.** Every user-facing caller
         checks ownership on the row that comes back
@@ -146,18 +149,36 @@ class IssueReportsPgRepository:
             # intent: NULL is the NORMAL state here — its absence is the
             # outbound send queue — so most rows must never be candidates.
             #
-            # `ORDER BY` decides two things. The id wins over a tracker key,
-            # so nothing an external tracker writes can shadow a row addressed
-            # by its own id. And nothing enforces uniqueness on `external_key`
-            # (no constraint, no unique index), so two rows CAN carry the same
-            # key; the newest filed one wins, deterministically, rather than
-            # whichever the planner happened to return first.
+            # The id sorts first, so nothing an external tracker writes can
+            # shadow a row addressed by its own id. `LIMIT 2` is how the
+            # ambiguity below is detected — see the branch after the query.
             where = "(r.id = :ref OR (r.external_key IS NOT NULL AND UPPER(r.external_key) = UPPER(:ref)))"
             params = {"ref": ref}
-        order = " ORDER BY (r.id = :ref) DESC, r.number DESC LIMIT 1" if not m else ""
+        order = " ORDER BY (r.id = :ref) DESC, r.number DESC LIMIT 2" if not m else ""
         with self._engine.connect() as conn:
-            row = conn.execute(sa.text(_ROW_SELECT + f" WHERE {where}{order}"), params).mappings().first()
-        return _row(row) if row else None
+            rows = conn.execute(sa.text(_ROW_SELECT + f" WHERE {where}{order}"), params).mappings().all()
+        if not rows:
+            return None
+        if m or rows[0]["id"] == ref:
+            # The number and the id are unique, so a match on either is the
+            # answer however many tracker keys also collided with it.
+            return _row(rows[0])
+        if len(rows) > 1:
+            # An AMBIGUOUS tracker key resolves to nothing, rather than to the
+            # newest of the candidates. Picking one was the earlier answer and
+            # it was wrong: every write surface resolves a ref and then mutates
+            # the row it got back (`add_comment`, `resolve`, `unlink_external`),
+            # so a deterministic-but-arbitrary winner does not merely show the
+            # wrong report, it redirects a comment or a resolution onto it
+            # (Devin Review). Refusing is the safe failure — the reporter is
+            # told the ref is not available and the `iss_` id, which is never
+            # ambiguous, still works.
+            #
+            # This is NOT a uniqueness constraint by another name: nothing is
+            # refused at WRITE time, so a tracker that pushes a duplicate key
+            # still syncs. Only the ambiguous READ declines to guess.
+            return None
+        return _row(rows[0])
 
     def list_for_user(self, user_id: str, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         return self._list("r.created_by = :uid", {"uid": user_id}, status=status, limit=limit)

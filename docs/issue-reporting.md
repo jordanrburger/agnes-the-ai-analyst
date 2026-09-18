@@ -125,9 +125,12 @@ The drawer keeps the local `#42` in its sub-line whenever the title is showing
 a tracker key, because the local number is the one identifier a report has
 from the moment it is filed and never loses. Either will resolve: `agnes issue
 show`, the `get_issue` MCP tool and the `?report=` deep link all take a
-number, an `iss_…` id, or the tracker key. A purely numeric ref is always the
-local number, so a tracker whose keys are bare digits is the one case where
-you need the `iss_…` id to be unambiguous.
+number, an `iss_…` id, or the tracker key. The local number is the one that
+always works: a purely numeric ref is read as the local number, a tracker key
+that somehow labels two reports resolves to neither (rather than to a guess,
+since the same lookup serves `comment` and `resolve`), and a key containing a
+`/` cannot travel in a URL path segment at all. In any of those cases the
+`iss_…` id reaches the report.
 
 The **Category** column is the tracker's classification after triage
 (`external_category`). Empty means no verdict has been reached, which covers

@@ -68,10 +68,21 @@ def _fail(resp) -> None:
 
 
 def _ref(issue_id: str) -> str:
-    """Normalize `#42` / `42` / `iss_…` to whatever the API path segment
-    accepts — the server resolves all three forms itself, so this only
-    strips the leading `#` a caller may have typed."""
-    return issue_id.lstrip("#")
+    """Normalize a ref into a safe URL path segment.
+
+    The server resolves every form itself (`42`, `#42`, `iss_…`, a tracker
+    key), so this only strips the leading `#` a caller may have typed and then
+    percent-encodes what is left — the same treatment the MCP tools already
+    give it (`app/api/mcp/foundation_tools.py::_issue_ref`). Encoding stopped
+    mattering only in theory once tracker keys became resolvable: their
+    alphabet is the tracker's, and an unencoded `?` or `#` in one re-shapes
+    the request instead of naming a report. A key containing `/` is still not
+    addressable by ref at all — no single path segment can carry it — and
+    `agnes issue show <iss_ id>` is the way to reach such a report.
+    """
+    from urllib.parse import quote
+
+    return quote(issue_id.strip().lstrip("#"), safe="")
 
 
 def _display_ref(ref: str) -> str:

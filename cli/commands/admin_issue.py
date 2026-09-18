@@ -58,7 +58,13 @@ def _fail(resp) -> None:
 
 
 def _ref(issue_id: str) -> str:
-    return issue_id.lstrip("#")
+    """Same normalization as `cli/commands/issue.py::_ref` — see the reasoning
+    there. Strip a typed leading `#`, then percent-encode, because a tracker
+    key's alphabet is the tracker's and an unencoded `?` or `#` in one
+    re-shapes the request instead of naming a report."""
+    from urllib.parse import quote
+
+    return quote(issue_id.strip().lstrip("#"), safe="")
 
 
 def _display_ref(ref: str) -> str:

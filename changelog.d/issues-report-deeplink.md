@@ -7,7 +7,10 @@
   the identifier a link takes. The resolution is shared, so `agnes issue show
   TEAG-123` and the `get_issue` MCP tool take the tracker key too. A tracker
   key is a way to NAME a report, never a way to read one: ownership is
-  checked on the row it resolves to, exactly as for an `iss_` id.
+  checked on the row it resolves to, exactly as for an `iss_` id. A tracker
+  key that labels two reports resolves to neither rather than to a guess - the
+  same lookup serves `comment` and `resolve`, so guessing would redirect a
+  write - and the `iss_` id always reaches either one.
   Opening a report by clicking it now puts the same link in the address bar
   (`replaceState`, so Back still leaves the page), written from the canonical
   `iss_` id so one report has one link. A link to a report the caller cannot

@@ -147,8 +147,9 @@ class IssueReport(Base):
         # out of an email. Partial for the same reason as the queue index
         # above, from the other side: NULL is the normal state, so on an
         # instance with no tracker the indexed subset is empty. NOT unique —
-        # the namespace is the tracker's, and a duplicate must stay a
-        # resolvable ambiguity rather than a failed inbound sync.
+        # the namespace is the tracker's, so a duplicate must keep syncing;
+        # `get` declines to resolve the ambiguous READ instead of rejecting
+        # the write.
         Index(
             "idx_issue_reports_external_key_upper",
             text("UPPER(external_key)"),

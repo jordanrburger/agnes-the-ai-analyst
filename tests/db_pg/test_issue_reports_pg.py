@@ -241,19 +241,39 @@ def test_the_row_id_wins_over_a_tracker_key_that_collides_with_it(repo):
     assert got["id"] != shadow["id"]
 
 
-def test_a_duplicate_tracker_key_resolves_to_the_newest_deterministically(repo):
-    """Nothing enforces uniqueness on `external_key` — no constraint, no
-    unique index — so two rows CAN carry the same key (a mispushed key, for
-    instance). The answer must not be whichever row the planner returned
-    first; it is the newest filed one, every time."""
-    _filed(repo, title="older")
-    older = repo.get("DUP-1")
-    assert older is None
+def test_an_ambiguous_tracker_key_resolves_to_nothing(repo):
+    """Nothing enforces uniqueness on `external_key` — the namespace is the
+    tracker's, not ours — so two rows CAN carry the same key.
+
+    The first answer here was "the newest one, deterministically", and it was
+    wrong. Every write surface resolves a ref and then mutates the row it got
+    back (`add_comment`, `resolve`, `unlink_external`), so a
+    deterministic-but-arbitrary winner does not merely show the wrong report,
+    it redirects a comment or a resolution onto it. Refusing is the safe
+    failure: the caller is told the ref is not available, and the `iss_` id —
+    never ambiguous — still reaches either report. (Devin Review.)
+
+    Note what is NOT refused: the duplicate is still stored. Nothing fails at
+    write time, so a tracker that pushes a colliding key keeps syncing.
+    """
     first = _filed(repo, title="first", key="DUP-1")
+    assert repo.get("DUP-1")["id"] == first["id"], "one match is not ambiguous"
+
     second = _filed(repo, title="second", key="DUP-1")
-    assert first["id"] != second["id"]
-    for _ in range(5):
-        assert repo.get("DUP-1")["id"] == second["id"]
+    assert repo.get("DUP-1") is None, "two are, so it resolves to neither"
+    assert repo.get("dup-1") is None, "case-folding does not smuggle one back"
+    for row in (first, second):
+        assert repo.get(row["id"])["id"] == row["id"], "and both stay reachable by id"
+
+
+def test_an_ambiguous_key_never_outranks_an_exact_id(repo):
+    """The id is unique, so a match on it is the answer however many tracker
+    keys also collided with the same string — the ambiguity refusal must not
+    swallow a row addressed by its own id."""
+    victim = _filed(repo, title="victim")
+    _filed(repo, title="shadow one", key=victim["id"])
+    _filed(repo, title="shadow two", key=victim["id"])
+    assert repo.get(victim["id"])["id"] == victim["id"]
 
 
 def test_a_numeric_ref_is_still_the_local_number(repo):
