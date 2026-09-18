@@ -168,7 +168,11 @@ agnes chat suggestions         [--json]
   conversation, reversible with `unarchive`). `--permanent` is the web's
   "Delete permanently" — only for an ALREADY-archived conversation,
   irreversible, and asks for confirmation outside `--json` (skip with
-  `--yes`).
+  `--yes`). The "already archived" rule is enforced by the
+  SERVER (`require_archived=true`, answering a typed `not_archived` refusal),
+  not only by the local check that produces the early message — so a
+  conversation restored from another client between the two is refused
+  rather than erased.
 - `files` lists the conversation's workspace files (uploaded and
   generated); `files download` streams one straight to disk (never through
   an in-memory buffer), defaulting the local filename to the file's own

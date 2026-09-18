@@ -502,6 +502,44 @@ class TestArchiveRestoreDelete:
         assert repo.get_session(sid) is None
         assert repo.list_messages(sid) == []
 
+    def test_require_archived_refuses_a_live_conversation(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529: `agnes chat sessions delete --permanent` enforces
+        "archived only", and a client-side check races an unarchive from
+        another client. With `require_archived=true` the server re-reads the
+        row and refuses a LIVE one with a typed 409 — nothing is deleted."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Still live", messages=2)
+        r = web_client.delete(
+            f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "not_archived"
+        assert web_client.app.state.chat_repo.get_session(sid) is not None
+
+    def test_require_archived_allows_an_archived_conversation(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archived then gone")
+        assert (
+            web_client.put(
+                f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie
+            ).status_code
+            == 200
+        )
+        r = web_client.delete(
+            f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie
+        )
+        assert r.status_code == 204, r.text
+        assert web_client.app.state.chat_repo.get_session(sid) is None
+
+    def test_the_web_page_may_still_delete_a_live_conversation(self, web_client, admin_cookie, monkeypatch):
+        """The precondition is opt-in: `/chats`'s own Delete (chats_page.js::
+        destroy, behind its danger confirmation) deliberately works on live
+        rows and must keep working."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Live delete")
+        assert web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie).status_code == 204
+        assert web_client.app.state.chat_repo.get_session(sid) is None
+
     def test_repo_restore_and_hard_delete_are_idempotent_and_honest(self, web_client, monkeypatch):
         repo = web_client.app.state.chat_repo
         sid = _seed(web_client, title="Round trip")

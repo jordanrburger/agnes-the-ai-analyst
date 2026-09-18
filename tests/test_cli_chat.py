@@ -890,6 +890,46 @@ class TestSessionsDelete:
         assert result.exit_code == 0
         assert mock_delete.call_count == 1
 
+    def test_permanent_delete_asks_the_server_to_enforce_archived_only(self):
+        """Devin #2529: the CLI precheck is a TOCTOU window — a conversation
+        unarchived between the listing and the DELETE would still be erased.
+        The request must carry `require_archived=true` so the SERVER refuses
+        on the state it sees at delete time."""
+        archived_row = {**_ROW, "archived": True}
+        with (
+            patch("cli.commands.chat.api_get_json", return_value={"sessions": [archived_row], "next_cursor": None}),
+            patch("cli.commands.chat.api_delete", return_value={}) as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--permanent", "--json"])
+        assert result.exit_code == 0
+        assert mock_delete.call_args.kwargs == {"require_archived": "true"}
+
+    def test_soft_delete_sends_no_precondition(self):
+        with patch("cli.commands.chat.api_delete", return_value={}) as mock_delete:
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--json"])
+        assert result.exit_code == 0
+        assert mock_delete.call_args.args == ("/api/chat/sessions/c1",)
+        assert mock_delete.call_args.kwargs == {}
+
+    def test_permanent_delete_renders_the_servers_not_archived_refusal(self):
+        """The race the precheck cannot see: the row listed as archived, the
+        server refuses because it was restored in between. The CLI must
+        render the server's typed answer, not its own optimistic success."""
+        archived_row = {**_ROW, "archived": True}
+        from cli.v2_client import V2ClientError
+
+        refusal = V2ClientError(
+            status_code=409,
+            body={"detail": {"error": "not_archived", "message": "Archive this conversation first."}},
+        )
+        with (
+            patch("cli.commands.chat.api_get_json", return_value={"sessions": [archived_row], "next_cursor": None}),
+            patch("cli.commands.chat.api_delete", side_effect=refusal),
+        ):
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--permanent", "--json"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error"] == "not_archived"
+
     def test_permanent_delete_unknown_id_is_not_found(self):
         with (
             patch("cli.commands.chat.api_get_json", return_value={"sessions": [], "next_cursor": None}),

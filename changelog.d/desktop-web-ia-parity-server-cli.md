@@ -76,6 +76,13 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **"Permanently delete an archived conversation only" is now enforced by the
+  server.** `agnes chat sessions delete --permanent` checked the archived
+  state in a separate request, so a conversation restored from another client
+  in between was still erased. The delete request now carries that condition
+  and the server refuses a live conversation with a typed `not_archived`
+  answer. The web Chats page's own Delete is unchanged — it deliberately
+  offers permanent delete on live conversations behind its confirmation.
 - **`GET /api/library/{kind}/{item_id}` no longer fails, or over-answers, for
   an agent-scoped session.** Skill, plugin, agent-template, recipe and
   hosted-app rows an agent could see returned a 500 on `show` (their detail

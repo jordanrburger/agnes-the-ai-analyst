@@ -96,9 +96,15 @@ def api_post_json(path: str, payload: dict, *, headers: dict | None = None) -> d
     return r.json()
 
 
-def api_delete(path: str) -> dict:
+def api_delete(path: str, /, **params) -> dict:
+    """DELETE `path`, optionally with query parameters.
+
+    ``path`` is positional-only for the same reason ``api_get_stream``'s is:
+    a route whose own query parameter is named ``path`` must not collide
+    with this function's first argument.
+    """
     url = f"{get_server_url().rstrip('/')}{path}"
-    r = httpx.delete(url, headers=_headers(), timeout=30)
+    r = httpx.delete(url, headers=_headers(), params=params or None, timeout=30)
     _raise_for_status(r)
     if not r.content:
         return {}

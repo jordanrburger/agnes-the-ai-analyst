@@ -998,6 +998,7 @@ async def set_session_archived(
 async def delete_session_permanently(
     chat_id: str,
     request: Request,
+    require_archived: bool = False,
     user: dict = Depends(require_chat_access),
 ):
     """Permanently delete a conversation and its messages.
@@ -1010,12 +1011,32 @@ async def delete_session_permanently(
 
     Same ownership gate (404, never 403) and the same sandbox kill first: the
     row is about to go, so a runner still holding it would be orphaned.
+
+    ``require_archived=true`` is a server-side PRECONDITION for a caller whose
+    own product rule is "permanent delete only from the archived view" — today
+    `agnes chat sessions delete --permanent` (spec §5.3). The route re-reads
+    the row and refuses with a typed ``409 not_archived`` when it is live, so
+    the rule survives the window between the caller's own check and this
+    request (Devin Review on #2529: a concurrent unarchive used to make a
+    client-side check meaningless). It is opt-in rather than unconditional
+    because the web `/chats` page deliberately offers permanent delete on LIVE
+    rows too (`app/web/static/js/chats_page.js::destroy`, behind its own
+    danger confirmation) — enforcing archived-only for every caller would
+    remove a shipped, intentional flow rather than close a hole.
     """
     _reject_restricted_principal(user, "delete a conversation")
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
+    if require_archived and not getattr(s, "archived", False):
+        raise HTTPException(
+            409,
+            detail={
+                "error": "not_archived",
+                "message": "Archive this conversation before deleting it permanently.",
+            },
+        )
     await _kill_quietly(request, chat_id, reason="user_delete")
     repo.hard_delete_session(chat_id)
     log_safe(user_id=user["id"], action="chat.session.delete", resource=f"session:{chat_id}")

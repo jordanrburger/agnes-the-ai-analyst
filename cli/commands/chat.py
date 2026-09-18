@@ -1182,10 +1182,19 @@ def chat_sessions_delete(
                 abort=True,
             )
         path = f"/api/chat/sessions/{chat_id}/permanent"
+        # `require_archived=true` is what actually enforces the rule: the
+        # precheck above is only for the early, friendly message (and to
+        # decide whether to prompt at all). Between that listing and this
+        # request the conversation can be unarchived from another client,
+        # and only the server can refuse on the state it sees at delete
+        # time — it answers a typed `409 not_archived`, rendered by
+        # `_render_chat_error` like every other typed refusal.
+        params = {"require_archived": "true"}
     else:
         path = f"/api/chat/sessions/{chat_id}"
+        params = {}
     try:
-        body = api_delete(path)
+        body = api_delete(path, **params)
     except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return

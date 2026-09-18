@@ -3577,7 +3577,13 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/files/raw
 - /api/chat/sessions/{chat_id}/files/save-artefact
 - /api/chat/sessions/{chat_id}/messages
-- /api/chat/sessions/{chat_id}/permanent
+- /api/chat/sessions/{chat_id}/permanent — `DELETE`, permanently deletes one
+  of the caller's own conversations. Optional `require_archived=true` makes
+  the server refuse a conversation that is not archived with a typed `409
+  not_archived` (the precondition `agnes chat sessions delete --permanent`
+  sends, so its "archived conversations only" rule cannot be raced by a
+  concurrent unarchive); omitted, a live conversation is deleted, which is
+  what the web `/chats` page's own Delete does.
 - /api/chat/sessions/{chat_id}/pin
 - /api/chat/sessions/{chat_id}/prepare
 - /api/chat/sessions/{chat_id}/ticket

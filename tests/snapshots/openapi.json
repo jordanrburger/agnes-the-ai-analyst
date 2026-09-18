@@ -45760,7 +45760,7 @@
     },
     "/api/chat/sessions/{chat_id}/permanent": {
       "delete": {
-        "description": "Permanently delete a conversation and its messages.\n\nThe counterpart to the reversible archive above: with Archive a named state\nthe Chats page can list and undo, Delete has to mean the row is gone. The\nplain ``DELETE /sessions/{chat_id}`` keeps its long-standing soft-archive\nbehavior \u2014 every existing caller (the chat page and rail row menus) is\nunchanged.\n\nSame ownership gate (404, never 403) and the same sandbox kill first: the\nrow is about to go, so a runner still holding it would be orphaned.",
+        "description": "Permanently delete a conversation and its messages.\n\nThe counterpart to the reversible archive above: with Archive a named state\nthe Chats page can list and undo, Delete has to mean the row is gone. The\nplain ``DELETE /sessions/{chat_id}`` keeps its long-standing soft-archive\nbehavior \u2014 every existing caller (the chat page and rail row menus) is\nunchanged.\n\nSame ownership gate (404, never 403) and the same sandbox kill first: the\nrow is about to go, so a runner still holding it would be orphaned.\n\n``require_archived=true`` is a server-side PRECONDITION for a caller whose\nown product rule is \"permanent delete only from the archived view\" \u2014 today\n`agnes chat sessions delete --permanent` (spec \u00a75.3). The route re-reads\nthe row and refuses with a typed ``409 not_archived`` when it is live, so\nthe rule survives the window between the caller's own check and this\nrequest (Devin Review on #2529: a concurrent unarchive used to make a\nclient-side check meaningless). It is opt-in rather than unconditional\nbecause the web `/chats` page deliberately offers permanent delete on LIVE\nrows too (`app/web/static/js/chats_page.js::destroy`, behind its own\ndanger confirmation) \u2014 enforcing archived-only for every caller would\nremove a shipped, intentional flow rather than close a hole.",
         "operationId": "delete_session_permanently_api_chat_sessions__chat_id__permanent_delete",
         "parameters": [
           {
@@ -45770,6 +45770,16 @@
             "schema": {
               "title": "Chat Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "require_archived",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Require Archived",
+              "type": "boolean"
             }
           },
           {
