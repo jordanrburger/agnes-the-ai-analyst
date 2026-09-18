@@ -45,7 +45,7 @@ import httpx
 
 from cli.client import api_get, api_post, stream_download
 from cli.config import get_sync_state, save_sync_state
-from cli.query_hints import policied_auto_snapshot_skip_hint
+from cli.query_hints import policied_auto_snapshot_skip_hint, scan_truncated_error
 from cli.snapshot_meta import SnapshotMeta, list_snapshots, read_meta, snapshot_lock, write_meta
 from cli.v2_client import api_post_arrow_with_headers, api_post_json
 from src.distribution import CONTENT_MD5_HEADER
@@ -1789,6 +1789,16 @@ def run_pull(
             workspace,
             parquet_dir,
             blocked_names=blocked_snapshot_names | _stale_policy_snapshot_names(workspace, manifest),
+            # Devin review, PR #2618, round 7 — ONLY this run's own
+            # auto-snapshot names, not every snapshot-vs-base-table
+            # collision: an ordinary snapshot correctly losing to a
+            # long-standing server table or upload (precedence that
+            # predates this feature and is completely normal) must not be
+            # reported through `snapshot_views_blocked`, whose callers
+            # describe every entry as revoked/stale/inaccessible. Only a
+            # collision that actually breaks THIS run's own promised
+            # auto-snapshot outcome belongs there.
+            auto_snapshot_names=set(result.access_policy_auto_snapshots),
         )
 
     result.duration_s = time.monotonic() - started
@@ -2110,11 +2120,26 @@ def _sync_knowledge_digests(manifest: dict, workspace: Path, local_state: dict, 
 
 
 def _is_valid_parquet(path: Path) -> bool:
-    """Cheap structural check — parquet files begin and end with `PAR1`.
+    """Is `path` a Parquet file DuckDB/pyarrow can actually open?
 
-    Used as a fallback when the manifest has no hash (legacy snapshots) and
-    during view rebuild to skip obviously-broken files. Does not guarantee
-    the footer is well-formed — that's DuckDB's job at CREATE VIEW time.
+    Used as a fallback when the manifest has no hash (legacy snapshots),
+    during view rebuild to skip obviously-broken files, and (via
+    `_local_snapshot_identity`) to decide whether an existing local
+    auto-snapshot is recoverable-as-is.
+
+    Two layers (Devin review, PR #2618, round 7): the cheap magic-byte
+    check (`PAR1` at both ends) rules out an obviously truncated or
+    non-Parquet file without opening it, but corruption in the footer
+    metadata or a column chunk can leave BOTH markers intact while DuckDB
+    still refuses to read the file -- which used to mean the auto-snapshot
+    candidate check treated such a file as "already have a usable copy"
+    forever, while `_register_snapshot_views` (the SAME criterion this
+    function's docstring used to point at as "DuckDB's job") silently
+    skipped registering a view for it on every single pull. Actually
+    parsing the footer via `pyarrow.parquet.ParquetFile(...).metadata` (a
+    metadata-only read, not a full data scan) is the one readability
+    criterion both call sites now share, so they can never disagree about
+    what "usable" means the way the magic-byte check alone let them.
     """
     try:
         size = path.stat().st_size
@@ -2124,9 +2149,17 @@ def _is_valid_parquet(path: Path) -> bool:
             head = f.read(4)
             f.seek(-4, 2)
             tail = f.read(4)
-        return head == b"PAR1" and tail == b"PAR1"
+        if head != b"PAR1" or tail != b"PAR1":
+            return False
     except OSError:
         return False
+    try:
+        import pyarrow.parquet as pq
+
+        pq.ParquetFile(str(path)).metadata
+    except Exception:
+        return False
+    return True
 
 
 def _local_snapshot_identity(snap_dir: Path, table_id: str) -> str | None:
@@ -2360,7 +2393,12 @@ def _stale_policy_snapshot_names(workspace: Path, manifest: dict) -> set[str]:
     return stale
 
 
-def _rebuild_duckdb_views(workspace: Path, parquet_dir: Path, blocked_names: set[str] | None = None) -> list[str]:
+def _rebuild_duckdb_views(
+    workspace: Path,
+    parquet_dir: Path,
+    blocked_names: set[str] | None = None,
+    auto_snapshot_names: set[str] | None = None,
+) -> list[str]:
     """Recreate DuckDB views from downloaded parquets. Preserve user tables.
 
     The DuckDB file at `<workspace>/user/duckdb/analytics.duckdb` is
@@ -2501,7 +2539,7 @@ def _rebuild_duckdb_views(workspace: Path, parquet_dir: Path, blocked_names: set
             except duckdb.Error:
                 pass
 
-        return _register_snapshot_views(conn, workspace, blocked_names)
+        return _register_snapshot_views(conn, workspace, blocked_names, auto_snapshot_names)
     finally:
         conn.close()
 
@@ -2567,7 +2605,12 @@ def _quote_ident(name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
 
-def _register_snapshot_views(conn, workspace: Path, blocked_names: set[str] | None = None) -> list[str]:
+def _register_snapshot_views(
+    conn,
+    workspace: Path,
+    blocked_names: set[str] | None = None,
+    auto_snapshot_names: set[str] | None = None,
+) -> list[str]:
     """Re-register views over local snapshots after the clean-slate drop.
 
     `agnes snapshot create` writes `user/snapshots/<name>.parquet` and
@@ -2607,20 +2650,24 @@ def _register_snapshot_views(conn, workspace: Path, blocked_names: set[str] | No
         if view_name in taken:
             # Devin review, PR #2618, round 6 — a base table (a chat "+"
             # upload materialized above, or one the analyst created
-            # directly) claiming this name is a REAL namespace collision,
-            # not a benign no-op: a caller like `agnes pull`'s
-            # auto-snapshot can report this exact name as successfully
-            # fetched (design decision 4's whole point is that the bare
-            # name then resolves), while this loop -- correctly, by design
-            # ("a registered table always wins") -- never actually
-            # registers a competing view for it. Folding it into the same
-            # `withheld` list `blocked_names` already uses reuses the one
-            # disclosure channel every caller of `agnes pull` already
-            # reads (`snapshot_views_blocked` / `[scope]` note / the
-            # SessionStart-hook run report) instead of inventing a second
-            # one, so the analyst learns the name didn't resolve to what
-            # they expect either way.
-            withheld.append(view_name)
+            # directly) claiming a name THIS RUN'S auto-snapshot just
+            # fetched is a real regression: `agnes pull` already reported
+            # that name as successfully fetched (design decision 4's whole
+            # point is that the bare name then resolves), while this loop
+            # -- correctly, by design ("a registered table always wins")
+            # -- never actually registers a competing view for it.
+            #
+            # An ORDINARY snapshot losing this same race is NOT reported
+            # (round 7 correction to the round-6 fix above, which
+            # over-broadened this to every collision): a manually-created
+            # snapshot correctly yielding to a long-standing server table
+            # or upload is completely normal precedence that predates
+            # auto-snapshotting, and `snapshot_views_blocked`'s other
+            # callers describe every entry there as revoked/stale/
+            # inaccessible -- which a benign, permanent, expected
+            # precedence loss is not.
+            if auto_snapshot_names and view_name in auto_snapshot_names:
+                withheld.append(view_name)
             continue
         if blocked_names and view_name in blocked_names:
             withheld.append(view_name)
@@ -2777,15 +2824,7 @@ def _auto_snapshot_policied_table(
     # silent skip -- refusing to auto-fetch is the only response given
     # this class of failure was already flagged upstream as a real risk.
     if resp_headers.get("X-Agnes-Scan-Truncated"):
-        return False, {
-            "table": table_id,
-            "error": (
-                f"the server truncated `{table_id}`'s scan result before auto-snapshot could "
-                f"fetch the whole table -- refusing to store an incomplete slice. Fetch a "
-                f"narrower shape yourself: agnes snapshot create {table_id} --select ... "
-                f'--where "..."'
-            ),
-        }
+        return False, {"table": table_id, "error": scan_truncated_error(table_id)}
 
     # Table access policies §3.4/§10.3 — stamped exactly like a manual
     # `agnes snapshot create` (design decision 3), so the existing
@@ -2841,24 +2880,50 @@ def _auto_snapshot_policied_table(
             #    1 finding 6).
             if _has_recoverable_local_snapshot(snap_dir, table_id, expected_registry_id=resolved_id):
                 return False, None
+            # Reaching here means candidate discovery found the EXISTING
+            # `parquet_path` (if any) not recoverable-as-this-table's-own
+            # copy -- but a structurally valid PRIOR parquet can still sit
+            # there (e.g. invalid/missing metadata beside an otherwise
+            # fine file, round 2 finding 3's scenario). Devin review, PR
+            # #2618, round 7: `atomic_publish`'s `os.replace` is atomic,
+            # but once it lands the OLD bytes are gone -- if `write_meta`
+            # then fails, naively deleting the freshly-committed new file
+            # (round 2's fix) would leave NEITHER version on disk. Move
+            # any prior file aside first (an atomic same-filesystem
+            # rename, not a copy) so metadata failure can restore it
+            # instead of destroying it; only remove the destination
+            # outright when there is genuinely nothing to restore.
+            prior_backup_path = None
+            if parquet_path.exists():
+                prior_backup_path = parquet_path.with_name(f"{parquet_path.name}.round7-backup.{os.getpid()}.tmp")
+                try:
+                    os.replace(parquet_path, prior_backup_path)
+                except OSError as exc:
+                    return False, {"table": table_id, "error": str(exc)}
+
+            def _restore_or_remove() -> None:
+                if prior_backup_path is not None:
+                    os.replace(prior_backup_path, parquet_path)
+                else:
+                    parquet_path.unlink(missing_ok=True)
+
             # Publish so no concurrent reader (another process's `agnes
             # query` against the DuckDB view this same directory backs)
             # ever observes a partial parquet — same protocol
             # `src/parquet_publish.py` requires for every non-connector
             # parquet writer (Devin review, PR #2618, finding 5;
-            # CONTRIBUTING.md sync-map). Split into two try/excepts (round
-            # 3): `atomic_publish` ALREADY guarantees a failure inside this
-            # first block leaves `parquet_path` untouched (a preserved
-            # prior file if there was one, absent otherwise) — nothing
-            # here needs to, or may, clean that up. Only a failure AFTER
-            # this block commits (i.e. building or writing the metadata) is
-            # a case where WE know for a fact the parquet at `parquet_path`
-            # is the one we just wrote.
+            # CONTRIBUTING.md sync-map).
             try:
                 with atomic_publish(parquet_path) as tmp:
                     pq.write_table(table, tmp)
                     result_hash = hashlib.md5(tmp.read_bytes()[:1_000_000]).hexdigest()
             except Exception as exc:
+                # `atomic_publish` never touched `parquet_path` on this
+                # path (its own temp file is what failed/was cleaned up),
+                # so there is nothing at that path to restore -- but the
+                # backup we moved aside above must still come back.
+                if prior_backup_path is not None:
+                    os.replace(prior_backup_path, parquet_path)
                 return False, {"table": table_id, "error": str(exc)}
 
             try:
@@ -2887,21 +2952,28 @@ def _auto_snapshot_policied_table(
                     policy_table_id=policy_table_id,
                 )
                 write_meta(snap_dir, meta)
+                # Both artifacts committed -- the backup (if any) has done
+                # its job and is no longer needed.
+                if prior_backup_path is not None:
+                    prior_backup_path.unlink(missing_ok=True)
             except Exception as exc:
                 # A metadata failure here must read exactly like the
                 # estimate/scan network failures above -- a genuine error
                 # for THIS table, never an unhandled exception that aborts
                 # every other candidate and the rest of `run_pull` (the
                 # same "one bad table can't take down the pull" posture as
-                # findings 2 and 4). The parquet from the block above is
-                # KNOWN to be freshly committed at this point (that block
-                # already returned on its own failure), so removing it
-                # here can never delete a preserved prior file -- it only
-                # prevents a NEW parquet from being left paired with STALE
-                # metadata (or none at all), which
+                # findings 2 and 4). Restore whatever was there before this
+                # call (round 7) rather than unconditionally deleting the
+                # new parquet (round 2's fix, which -- unnoticed at the
+                # time -- could destroy a still-valid PRIOR snapshot this
+                # same call had already overwritten): a prior backup comes
+                # back exactly as it was; no prior file means there was
+                # nothing to restore, so the new one is simply removed --
+                # either way, a NEW parquet is never left paired with
+                # STALE metadata (or none at all), which
                 # `_has_recoverable_local_snapshot` cannot detect by
                 # checking each file independently (round 2 finding 3).
-                parquet_path.unlink(missing_ok=True)
+                _restore_or_remove()
                 return False, {"table": table_id, "error": str(exc)}
     except Exception as exc:
         return False, {"table": table_id, "error": str(exc)}

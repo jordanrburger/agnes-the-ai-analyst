@@ -81,6 +81,25 @@ def _no_stream_download(path, target_path, progress_callback=None):
     raise AssertionError(f"a server_only table's parquet must never be downloaded via stream_download: {path!r}")
 
 
+def _write_real_parquet(path, n=1):
+    """A genuinely openable Parquet file, not just `PAR1`-flanked bytes.
+
+    Round 7's `_is_valid_parquet` strengthening (Devin review, PR #2618)
+    actually opens the footer via pyarrow, so a fixture built from fake
+    magic-byte-only content no longer reads as "recoverable" the way it
+    did before -- these tests need a real file to exercise the behavior
+    they're testing, not the readability check itself.
+    """
+    import duckdb
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = duckdb.connect()
+    try:
+        conn.execute(f"COPY (SELECT range AS id FROM range({n})) TO '{path}' (FORMAT PARQUET)")
+    finally:
+        conn.close()
+
+
 class TestAutoSnapshotFetchesOnFirstPull:
     def test_no_local_copy_triggers_auto_snapshot(self, tmp_path, monkeypatch):
         monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
@@ -140,7 +159,7 @@ class TestAutoSnapshotFetchesOnFirstPull:
 
         snap_dir = tmp_path / "user" / "snapshots"
         snap_dir.mkdir(parents=True)
-        (snap_dir / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 100 + b"PAR1")
+        _write_real_parquet(snap_dir / "orders.parquet", 3)
         write_meta(
             snap_dir,
             SnapshotMeta(
@@ -583,8 +602,7 @@ class TestDevinReviewFixes:
         def _scan_but_another_process_wins_first(path, payload):
             # Simulate a concurrent writer landing its snapshot between this
             # call's estimate check and its own scan-lock acquisition.
-            snap_dir.mkdir(parents=True, exist_ok=True)
-            (snap_dir / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 20 + b"PAR1")
+            _write_real_parquet(snap_dir / "orders.parquet", 1)
             write_meta(
                 snap_dir,
                 SnapshotMeta(
@@ -977,8 +995,8 @@ class TestDevinReviewRound3Fixes:
 
         snap_dir = tmp_path / "user" / "snapshots"
         snap_dir.mkdir(parents=True)
-        alias_content = b"PAR1" + b"CUSTOMERS-ALIAS-DATA" + b"PAR1"
-        (snap_dir / "orders.parquet").write_bytes(alias_content)
+        _write_real_parquet(snap_dir / "orders.parquet", 1)
+        alias_content = (snap_dir / "orders.parquet").read_bytes()
         write_meta(
             snap_dir,
             SnapshotMeta(
@@ -1207,7 +1225,7 @@ class TestDevinReviewRound5Fixes:
                     result_hash_md5="x",
                 ),
             )
-            (snap_dir / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 20 + b"PAR1")
+            _write_real_parquet(snap_dir / "orders.parquet", 1)
             return pa.table({"id": [1], "country": ["CZ"]}), {}
 
         monkeypatch.setattr(
@@ -1305,3 +1323,90 @@ class TestDevinReviewRound6Fixes:
 
         assert result.access_policy_auto_snapshots == ["orders"]
         assert result.errors == []
+
+
+class TestDevinReviewRound7Fixes:
+    """Regression coverage for the round-7 Devin review findings on this
+    same PR (#2618)."""
+
+    def test_a_corrupt_footer_with_intact_magic_bytes_is_not_treated_as_recoverable(self, tmp_path, monkeypatch):
+        """Finding: the old magic-byte-only check proved a file starts and
+        ends like Parquet, but corruption between those two markers can
+        leave both intact while DuckDB refuses to open the file --
+        `_is_valid_parquet` must actually confirm the footer is readable,
+        or a corrupted snapshot blocks recovery forever."""
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        # Real PAR1 markers, garbage in between -- not a real parquet file.
+        (snap_dir / "orders.parquet").write_bytes(b"PAR1" + b"\xde\xad\xbe\xef" * 10 + b"PAR1")
+        from cli.snapshot_meta import SnapshotMeta, write_meta
+
+        write_meta(
+            snap_dir,
+            SnapshotMeta(
+                name="orders",
+                table_id="orders",
+                select=None,
+                where=None,
+                limit=None,
+                order_by=None,
+                fetched_at="2026-01-01T00:00:00+00:00",
+                effective_as_of="2026-01-01T00:00:00+00:00",
+                rows=1,
+                bytes_local=1,
+                estimated_scan_bytes_at_fetch=1,
+                result_hash_md5="x",
+                policy_fingerprint="fp1",
+                policy_table_id="orders",
+            ),
+        )
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == ["orders"]
+
+    def test_a_failed_metadata_write_restores_the_valid_prior_parquet(self, tmp_path, monkeypatch):
+        """Finding: replacing a structurally-valid parquet that merely had
+        invalid metadata, then failing to write the new metadata, must
+        restore the PRIOR valid parquet -- not delete the (now orphaned)
+        replacement and leave nothing on disk."""
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        _write_real_parquet(snap_dir / "orders.parquet", 5)  # a valid PRIOR snapshot
+        prior_content = (snap_dir / "orders.parquet").read_bytes()
+        (snap_dir / "orders.meta.json").write_text("{not valid json", encoding="utf-8")  # invalid -> replaceable
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        def _fail_write_meta(*a, **k):
+            raise OSError("simulated disk-full writing metadata")
+
+        monkeypatch.setattr("cli.lib.pull.write_meta", _fail_write_meta, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert any(e.get("table") == "orders" for e in result.errors)
+        # The PRIOR valid parquet is back -- neither lost nor left paired
+        # with the still-broken metadata.
+        assert (snap_dir / "orders.parquet").read_bytes() == prior_content
+        # No leftover backup file.
+        assert list(snap_dir.glob("*.round7-backup.*.tmp")) == []
