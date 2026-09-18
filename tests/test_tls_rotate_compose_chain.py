@@ -176,27 +176,46 @@ def test_a_duckdb_instance_gets_no_postgres_overlay(tmp_path):
 
 
 def test_deploy_layer_overlays_from_env_survive_the_recreate(tmp_path):
-    """docker-compose.mtier.yml gates the monolithic `app`/`scheduler` behind
-    the `standalone` profile. Dropping it starts both alongside the running
-    role-split replicas — two schedulers against one instance."""
+    """The resolver owns the managed overlays; whatever else the deploy layer
+    put in .env is state this script cannot know about and must not drop."""
     _result, calls = _run_block(
         tmp_path,
         backend="side_car",
         env_compose_file=(
             "docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml"
             ":docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml"
-            ":docker-compose.mtier.yml:docker-compose.dispatcher.yml"
+            ":docker-compose.dispatcher.yml:docker-compose.kai-agent.yml"
         ),
     )
 
     chain = calls[0]["compose_file"]
-    assert "docker-compose.mtier.yml" in chain
     assert "docker-compose.dispatcher.yml" in chain
+    assert "docker-compose.kai-agent.yml" in chain
 
 
-def test_a_missing_resolver_leaves_the_stack_alone(tmp_path):
-    """No fallback chain: an unresolvable overlay set stops the run instead of
-    recreating the stack from a guess."""
+def test_a_role_split_chain_is_left_alone(tmp_path):
+    """docker-compose.mtier.yml puts `app` behind the `standalone` profile
+    while base `caddy` still declares `depends_on: app`, so a tls-profile
+    project over that chain is not a valid compose project at all — and TLS
+    there is terminated upstream anyway (deploy/caddy/Caddyfile.mtier serves a
+    plain :8080). Touching the base caddy service is neither possible nor
+    wanted; the pre-fix chain instead started the monolith next to the
+    role-split replicas."""
+    result, calls = _run_block(
+        tmp_path,
+        backend="side_car",
+        env_compose_file=(
+            "docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml"
+            ":docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml"
+            ":docker-compose.mtier.yml"
+        ),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert calls == [], f"no docker command may run on a role-split chain, got {calls}"
+
+
+def _run_without_resolver(tmp_path: Path, running_services: str = "") -> tuple[subprocess.CompletedProcess, list[dict[str, str]]]:
     compose_dir = tmp_path / "opt-agnes"
     state_dir = tmp_path / "state"
     compose_dir.mkdir()
@@ -204,17 +223,42 @@ def test_a_missing_resolver_leaves_the_stack_alone(tmp_path):
 
     log = tmp_path / "docker.log"
     bin_dir = tmp_path / "bin"
-    _stub_docker(bin_dir, log)
+    _stub_docker(bin_dir, log, running_services)
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
 
     block = _compose_block().replace("/opt/agnes", str(compose_dir))
-    prog = f'set -euo pipefail\nCHANGED=1\nSTATE_DIR="{state_dir}"\nCOMPOSE_FILE=""\n{block}\n'
+    prog = (
+        "set -euo pipefail\nCHANGED=1\n"
+        f'STATE_DIR="{state_dir}"\nCOMPOSE_FILE="docker-compose.yml:docker-compose.postgres.yml"\n{block}\n'
+    )
     result = subprocess.run([_BASH, "-c", prog], capture_output=True, text=True, env=env, timeout=60)
+    calls: list[dict[str, str]] = []
+    if log.exists():
+        lines = log.read_text().splitlines()
+        for i in range(0, len(lines) - 1, 2):
+            calls.append({"compose_file": lines[i].removeprefix("COMPOSE_FILE="), "argv": lines[i + 1].removeprefix("ARGV=")})
+    return result, calls
+
+
+def test_a_missing_resolver_never_recreates_the_stack(tmp_path):
+    """No fallback chain for the MUTATING path: an unresolvable overlay set
+    refuses rather than recreating services from a guess."""
+    result, calls = _run_without_resolver(tmp_path)
 
     assert result.returncode != 0
     assert "agnes-compose-file.sh" in result.stderr
-    assert not log.exists(), "no docker command may run once the chain is unknown"
+    assert not any("up -d" in c["argv"] for c in calls), f"no recreate may run once the chain is unknown: {calls}"
+
+
+def test_a_missing_resolver_still_reloads_a_running_caddy(tmp_path):
+    """The reload only SIGNALS a container that is already running, so it must
+    not be gated on the resolver — the alternative is Caddy serving the
+    superseded certificate until an operator notices."""
+    result, calls = _run_without_resolver(tmp_path, running_services="caddy\n")
+
+    assert result.returncode == 0, result.stderr
+    assert any("kill" in c["argv"] for c in calls), f"expected the SIGUSR1 reload, got {calls}"
 
 
 # ---------------------------------------------------------------------------
@@ -248,3 +292,64 @@ def test_no_ops_script_builds_its_own_compose_chain(script):
         "Source scripts/ops/agnes-compose-file.sh and call "
         "agnes_resolve_compose_file + agnes_compose_file_reconcile instead."
     )
+
+
+# ---------------------------------------------------------------------------
+# The emitted chains are real compose projects
+# ---------------------------------------------------------------------------
+
+_DOCKER = shutil.which("docker")
+
+
+def _compose_config(chain: str) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env["COMPOSE_FILE"] = chain
+    env.setdefault("POSTGRES_PASSWORD", "test")
+    env.setdefault("JWT_SECRET_KEY", "test")
+    env.setdefault("SESSION_SECRET", "test")
+    return subprocess.run(
+        [_DOCKER, "compose", "--profile", "tls", "config", "--services"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+
+
+@pytest.mark.skipif(_DOCKER is None, reason="docker CLI not available")
+@pytest.mark.parametrize(
+    "chain",
+    [
+        # Postgres side-car, the A1 default.
+        "docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml"
+        ":docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml"
+        ":docker-compose.tls.yml",
+        # Legacy DuckDB app-state.
+        "docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml:docker-compose.tls.yml",
+    ],
+)
+def test_the_emitted_chain_is_a_valid_tls_profile_project(chain):
+    """A chain the rotator hands to `up -d` has to load. Resolving the overlays
+    correctly is not enough on its own — an overlay can move a service behind a
+    profile and leave another service's `depends_on` dangling, which compose
+    rejects as an invalid project rather than ignoring."""
+    result = _compose_config(chain)
+    assert result.returncode == 0, f"{chain}\n{result.stderr}"
+    assert "caddy" in result.stdout.split()
+
+
+@pytest.mark.skipif(_DOCKER is None, reason="docker CLI not available")
+def test_a_role_split_chain_is_not_a_valid_tls_profile_project():
+    """Why the rotator short-circuits on docker-compose.mtier.yml instead of
+    resolving a chain and running `ps` over it: the overlay moves `app` and
+    `duckdb-seed` behind profiles the tls profile does not activate, leaving
+    several `depends_on` edges dangling, so every compose call over that chain
+    — `ps` included — fails. Compose reports only the first such edge and
+    which one that is is not stable, so assert the verdict, not the message."""
+    result = _compose_config(
+        "docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml"
+        ":docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml"
+        ":docker-compose.tls.yml:docker-compose.mtier.yml"
+    )
+    assert result.returncode != 0
+    assert "invalid compose project" in result.stderr

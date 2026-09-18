@@ -3,13 +3,16 @@
   chain of its own.** When a new certificate landed while Caddy was not running
   — the designed bring-up path on a corp-PKI VM, where the boot script leaves
   the `tls` profile inactive until certs exist — `scripts/ops/agnes-tls-rotate.sh`
-  ran `docker compose up -d` against a hardcoded
-  `base:prod:host-mount:tls` list. That omitted both Postgres overlays, so
-  `app` and `scheduler` were recreated without `DATABASE_URL` (the overlay is
-  the only source of it on a self-hosted install — `config/.env.template` ships
-  it commented out), and it omitted every deploy-layer overlay, so on an m-tier
-  VM `docker-compose.mtier.yml` went with it and the monolithic `app` +
-  `scheduler` started alongside the running role-split replicas. The chain now
-  comes from the one shared resolver (`scripts/ops/agnes-compose-file.sh`),
-  reconciled against `/opt/agnes/.env` exactly as `agnes-auto-upgrade.sh` does
-  it; an absent resolver stops the run instead of guessing.
+  ran `docker compose up -d` against a hardcoded `base:prod:host-mount:tls`
+  list. That omitted both Postgres overlays, so `app` and `scheduler` were
+  recreated without `DATABASE_URL` (the overlay is the only source of it on a
+  self-hosted install — `config/.env.template` ships it commented out), and it
+  omitted every deploy-layer overlay. The chain now comes from the one shared
+  resolver (`scripts/ops/agnes-compose-file.sh`), reconciled against
+  `/opt/agnes/.env` exactly as `agnes-auto-upgrade.sh` does it. A missing
+  resolver no longer blocks the `SIGUSR1` reload of an already-running Caddy —
+  it only refuses the recreate. On a role-split (`docker-compose.mtier.yml`)
+  chain the rotator now stands down entirely: TLS is terminated upstream of the
+  base `caddy` service there, and that overlay leaves `depends_on` edges
+  dangling under the `tls` profile, so no compose call over that chain is even
+  valid.

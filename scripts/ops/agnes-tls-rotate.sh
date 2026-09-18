@@ -206,21 +206,39 @@ if [ "$CHANGED" -eq 1 ]; then
   # The overlay chain comes from the single shared resolver, never from a
   # list kept here: it is what knows whether this instance runs the
   # postgres side-car, and reconciling it against /opt/agnes/.env keeps the
-  # deploy-layer overlays this script has no opinion about. Same sourcing
-  # contract as agnes-auto-upgrade.sh — absolute path, and an absent
-  # resolver ends the run rather than falling back to a guessed chain; the
-  # certs are already on disk, so the cost is one deferred Caddy reload.
+  # deploy-layer overlays this script has no opinion about. Sourced by
+  # absolute path, as agnes-auto-upgrade.sh does it.
+  #
+  # Its absence is not fatal on its own. The reload below only signals a
+  # container that is already running, so it stays available; only the
+  # `up -d` that RECREATES services needs an authoritative chain, and that
+  # one refuses rather than guessing.
   RESOLVER="/opt/agnes/scripts/ops/agnes-compose-file.sh"
-  if [ ! -f "$RESOLVER" ]; then
-    echo "ERROR: $RESOLVER missing — certs are rotated, but the stack is left exactly as it is rather than recreated from a guessed compose overlay chain" >&2
-    exit 1
+  RESOLVED=0
+  if [ -f "$RESOLVER" ]; then
+    # shellcheck source=./agnes-compose-file.sh
+    . "$RESOLVER"
+    COMPOSE_FILE="$(agnes_compose_file_reconcile \
+      "$(agnes_resolve_compose_file /opt/agnes "$STATE_DIR")" "${COMPOSE_FILE:-}")"
+    RESOLVED=1
+  else
+    echo "WARN: $RESOLVER missing — reloading a running caddy from /opt/agnes/.env's own COMPOSE_FILE, but the stack will not be recreated from a guessed chain" >&2
   fi
-  # shellcheck source=./agnes-compose-file.sh
-  . "$RESOLVER"
-  COMPOSE_FILE="$(agnes_compose_file_reconcile \
-    "$(agnes_resolve_compose_file /opt/agnes "$STATE_DIR")" "${COMPOSE_FILE:-}")"
   export COMPOSE_FILE
   echo "$(date -Is) compose overlays: $COMPOSE_FILE"
+
+  # This block manages the BASE `caddy` service. The role-split overlay
+  # terminates TLS upstream instead (deploy/caddy/Caddyfile.mtier serves a
+  # plain :8080), so there is nothing here to reload — and asking compose
+  # for a tls-profile project there is not even valid, because the overlay
+  # puts `app` behind the `standalone` profile while base `caddy` still
+  # declares `depends_on: app`.
+  case ":$COMPOSE_FILE:" in
+    *":docker-compose.mtier.yml:"*)
+      echo "$(date -Is) role-split topology — TLS is terminated upstream of the base caddy service; certs rotated, stack untouched"
+      exit 0
+      ;;
+  esac
 
   # docker compose reads COMPOSE_FILE from the environment, so no -f flags.
   # ps --status flag requires Compose v2.6.1+; if your VMs are older,
@@ -232,12 +250,15 @@ if [ "$CHANGED" -eq 1 ]; then
     docker compose --profile tls kill -s SIGUSR1 caddy >/dev/null 2>&1 \
       && echo "$(date -Is) caddy reloaded" \
       || echo "$(date -Is) caddy reload signal failed"
-  else
+  elif [ "$RESOLVED" -eq 1 ]; then
     # Caddy not running yet — first time certs land on this VM, or
     # operator hasn't brought up the tls profile yet. Flip the stack
     # in place so this script is self-sufficient: no separate manual
     # `docker compose up` step after seeding certs.
     echo "$(date -Is) caddy not running — bringing tls profile up"
     docker compose --profile tls up -d 2>&1 | tail -5
+  else
+    echo "ERROR: caddy is not running and $RESOLVER is missing — certs are rotated, but the stack is left exactly as it is rather than recreated from a guessed compose overlay chain" >&2
+    exit 1
   fi
 fi
