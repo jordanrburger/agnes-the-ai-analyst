@@ -126,7 +126,20 @@ What stops the orphan existing is the connector side: every
 `rebuild_from_registry` disarms the row (`src/remote_attach_cleanup.py`) on its
 nothing-to-build branches rather than returning `skipped` with the file
 untouched. Nothing deletes the extract directory or an existing `sync_state`
-row — this change withholds rather than deletes; see #2606.
+row — this change withholds rather than deletes.
+
+A `sync_state` row an earlier rebuild already wrote is therefore still on
+disk, and telling it apart from a live table's used to be impossible:
+`sync_state.table_id` holds a `table_registry.id` OR a bare table name, with
+nothing recording which, so an orphan keyed by a name that equals a live
+table's id resolved onto that table on every reader. `sync_state.key_kind`
+(#2606) is that provenance — `'id'` / `'name'` / `'unknown'`, written by the
+one resolver that decides the key (`src/sync_state_key.py`) and honoured by
+the one helper every reader resolves through. Postgres-only under the A3
+ratchet; an `'unknown'` row, which is every row on the DuckDB app-state
+backend, keeps the legacy id-first/name-second resolution until its next sync
+stamps it. A name-keyed row no registry row backs is an orphan, and an orphan
+is not manifested and not mirrored.
 
 Deeper architecture notes: [`docs/architecture.md`](docs/architecture.md).
 

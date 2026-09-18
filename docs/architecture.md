@@ -154,8 +154,10 @@ parquet to `agnes pull` that does not exist) and the `view_ownership` claim
 (which would park the view name so no live source could ever take it). A
 `sync_state` row an earlier rebuild already wrote is left alone: this stops the
 orphan being *republished*, it does not delete bookkeeping. Deleting it needs
-provenance on the row to be safe — `sync_state.table_id` holds either a
-registry id or a bare name with nothing recording which — which is issue #2606. This
+provenance on the row to be safe, and that provenance now exists:
+`sync_state.key_kind` (#2606) records whether `table_id` is a registry id or a
+bare name, so an orphan can be told from a live table's row instead of guessed
+at — see "Sync state key provenance" below. This
 applies on both analytics backends — the legacy `_attach_and_create_views` and
 the DuckLake `_ingest_source_ducklake`, which would otherwise re-claim the
 names its own pre-scan had just released. Local and materialized rows in the
@@ -216,6 +218,114 @@ see below.
 
 Both `source_name` and `table_name` are checked against `^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`
 before being interpolated into SQL. Invalid names are skipped with a warning.
+
+### Sync state key provenance
+
+`sync_state.table_id` (and `sync_history.table_id`) holds **either** a
+`table_registry.id` **or** a bare table name. `src/sync_state_key.py` is the
+one place a writer decides which: the registry id when the table's name
+resolves to a registered row, otherwise the name unchanged, so an unregistered
+or since-renamed table keeps its bookkeeping instead of losing it.
+
+The two meanings collide whenever one table's **name** equals another table's
+**id**, and for a long time the row recorded nothing about which of them it
+carried. A leftover row named `sales`, from a source that is no longer
+connected, was resolved id-first onto a live table registered as `Sales`
+(id `sales`) — so the manifest advertised that table with the stale row's hash
+and a parquet stem that does not exist, and `/api/admin/registry`,
+`agnes catalog`, the package pages, the access-policy mapping probe and the
+distribution mirror all reported the same row as its status (#2606). Nothing
+at the reader or in a cleanup could fix it: from the row alone, deleting it
+costs a live table its manifest entry and keeping it mis-advertises.
+
+`sync_state.key_kind` is that provenance — `'id'`, `'name'`, or `'unknown'`:
+
+- **Writers** get it from `resolve_sync_state_key_and_kind(name, registry_row)`,
+  which returns the key and the branch it took together. It cannot be
+  recomputed later from the stored value, which is the whole point: both
+  branches can produce the same string.
+- **Readers** never index `table_registry` themselves. Row -> table goes
+  through `registry_row_for_sync_state_row`, table -> row through
+  `sync_state_row_for_registry_row`; both keep the historical
+  id-first/name-second lookup and simply refuse a hit the row's own `key_kind`
+  contradicts.
+- **`'unknown'`** is a row written before the column existed, and every row on
+  the frozen DuckDB app-state backend — the column is Postgres-only under the
+  A3 ratchet (`docs/migrations.md` -> "Extending an EXISTING (frozen pre-A3)
+  pair"). Such a row keeps the exact pre-#2606 resolution, so this is not a
+  flag day; its next sync stamps it authoritatively.
+- **Orphan policy.** A row that DECLARES a kind and that no registry row
+  answers to is an orphan: its table is absent from the catalog, so it has no
+  `query_mode`, no `source_type` and no RBAC gate of its own.
+  `_build_manifest_for_user` omits it (one warning per build naming the keys)
+  and the distribution mirror skips it, rather than serving a download the
+  registry never authorised. Both kinds count — an id-keyed row whose id is
+  gone is what a failed unregister cleanup leaves behind — and an `'unknown'`
+  row is never called an orphan, having made no claim to contradict
+  (`is_orphan_sync_state_row`).
+- **The one shape it cannot decide.** An unstamped row keyed by the `id` of a
+  differently-named table is either that table's own row or an orphan named
+  after its id, and nothing on the row tells them apart. It keeps being served
+  (the recoverable direction the issue chose: withholding costs a live table
+  its manifest entry until a sync that a rebuild will not trigger), but the
+  manifest build now names the collision in a warning so an operator can end
+  it deliberately — syncing that table rewrites its row with real provenance.
+  `id == name` rows are not ambiguous and are not reported.
+- **Writes, not just reads.** `key_kind` moves only *upwards* on an upsert
+  (`key_kind_upsert_sql`): `'id'` always wins because it is a proof (a
+  resolver found the registry row), `'name'` is taken only over `'unknown'`
+  because it is the absence of that proof. Both directions of one collision
+  force the asymmetry — a live table's first failure can land on a key an
+  orphan holds, and leaving it `'name'` makes every reader refuse it so the
+  failure is invisible; letting `'name'` win the other way lets a writer whose
+  lookup missed downgrade a healthy resolved row. Unregistering a table
+  likewise clears a key only when no still-registered table resolves to the
+  row under it — `clear_for_table` drops the whole `sync_history` trail, and
+  the id and name namespaces overlap. That verdict and its DELETE run under
+  the per-table registry write lock **for the key being cleared**, not the one
+  the registry drop took, so a replacement registration cannot sync between
+  them and lose its fresh row. A `'name'` -> `'id'` upgrade is treated as an
+  identity replacement, not a status update: the row's whole snapshot
+  (`last_sync`, `rows`, sizes, `columns`, `hash`, `parts`) is cleared, because
+  preserving it — which is right while a row stays one table's — would hand
+  the new owner the previous one's hash and timestamp. Its `sync_history`
+  goes with it, since that trail carries no provenance of its own and would
+  otherwise show the previous table's runs as the new owner's. The mirror
+  case is refused outright: a write from the NAME branch (which is what the
+  branch means — no registry row carried that name) never lands on a row
+  already claimed as some table's `'id'`, because `key_kind_upsert_sql` would
+  keep the `'id'` while the rest of the write replaced that table's hash,
+  timestamp and status, and no reader could tell. Both decisions are taken
+  under a transaction-scoped advisory lock on the key rather than a row lock:
+  `FOR UPDATE` protects only a row that exists, so on a key neither writer had
+  created yet both passed the verdict and Postgres serialized them at the
+  primary key with no second check.
+- **Every surface, not just the loud ones.** A keyed `get_table_state(id)` is
+  the same collision on a quieter surface — the registry list refuses the
+  orphan and then the table page renders it. So the detail views (catalog page,
+  chat citation panel), the diagnostics (support bundle, `/api/v2` sample 404
+  detail), the Tables lens delivery map, the incremental-sync **watermark**
+  read and both **cadence gates** (`filter_due_tables` for the connector path,
+  the materialized pass's own) all go through the same two helpers. The last
+  three matter most: those are not display surfaces. A foreign `last_sync`
+  moves `changedSince` forward and silently skips rows, or suppresses the sync
+  outright so the table is never synced at all.
+
+The migration's backfill (`0129_sync_state_key_kind`) stamps `'name'` only
+where the label cannot attach the row to anything: a key matching **neither** a
+`table_registry.id` **nor** a `table_registry.name`. Such a row is an orphan
+under either reading, which is what the omit-an-orphan policy keys on.
+Everything else stays `'unknown'` and keeps the resolution it has today,
+because neither branch is provable: a key matching an id is the ambiguous case
+itself, and a key matching a *name* is not provably name-keyed either — a table
+registered with `id != name` writes an id-keyed row, and `unregister_table` used
+to clear `sync_state` by name alone, so that row could outlive its registration.
+(It no longer can: unregister clears by both keys.)
+
+The parquet **filename** is a separate, unrelated convention: the extractor and
+the materialize pass name files after `table_registry.name`, never the id, so a
+reader that needs the actual bytes resolves the registry row and uses its
+`name`. `key_kind` does not touch that.
 
 ---
 

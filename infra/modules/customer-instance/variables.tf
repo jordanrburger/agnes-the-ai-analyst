@@ -902,6 +902,10 @@ variable "caddy_image" {
     reference is refused: agnes-auto-upgrade pulls a moved tag but does not
     recreate the container for it, so a tag would not be a pin.
 
+    The image must run as root: the module pre-creates the host /data/caddy
+    that backs the container's /data as 0700 root:root, so a Caddy running as
+    any other uid cannot write its certificate store.
+
     Registry access: same rule as image_repo — a *-docker.pkg.dev host is
     authenticated with `gcloud auth configure-docker`; any other private
     registry needs pre-authenticated pull access on the VM.

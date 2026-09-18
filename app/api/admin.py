@@ -6275,6 +6275,14 @@ def _read_registry():
     # migration hasn't reached yet, or a fallback write for a table whose
     # `_meta.table_name` had no registry match — is picked up by name so it
     # doesn't silently vanish from this view.
+    #
+    # #2606: that id-then-name join is what let an orphan's name-keyed row
+    # be reported as the sync status of an unrelated live table whose `id`
+    # equalled that name. `sync_state_row_for_registry_row` keeps the same
+    # two-step lookup but refuses a hit the row's own `key_kind`
+    # contradicts; a legacy `'unknown'` row still matches either way.
+    from src.sync_state_key import sync_state_row_for_registry_row
+
     state_by_key: dict[str, dict[str, Any]] = {}
     try:
         rows = sync_state_repo().get_all_states()
@@ -6289,7 +6297,7 @@ def _read_registry():
         logger.exception("Failed to read sync_state for registry")
 
     for t in tables:
-        state = state_by_key.get(t.get("id")) or state_by_key.get(t.get("name"))
+        state = sync_state_row_for_registry_row(t, state_by_key)
         status = state.get("status") if state else None
         error = state.get("error") if state else None
         ls = state.get("last_sync") if state else None
@@ -6856,7 +6864,15 @@ def register_table(
                 # rebuild did fail for this row too.
                 if not failed_tables or request.name in failed_tables:
                     try:
-                        sync_state_repo().set_error(request.name, message)
+                        # #2606: through the resolver, so this row carries the
+                        # same key AND provenance the next successful rebuild
+                        # will write — a first-ever failure creates the row.
+                        from src.sync_state_key import resolve_sync_state_key_and_kind
+
+                        _key, _kind = resolve_sync_state_key_and_kind(
+                            request.name, table_registry_repo().get_by_name(request.name)
+                        )
+                        sync_state_repo().set_error(_key, message, key_kind=_kind)
                     except Exception as exc:
                         logger.warning(
                             "could not record rebuild failure for %s in sync_state (%s); the 500 "
@@ -10643,8 +10659,11 @@ async def unregister_table(
     # and, since ids are derived from names, handing it to whatever is
     # registered at that reused id next. Reading the row inside the lock too
     # means the 404 and the drop cannot disagree with a concurrent
-    # re-registration. Released before the filesystem/sync_state cleanup
-    # below, which no other writer of this id contends for.
+    # re-registration. Released before the filesystem cleanup below, which no
+    # other writer of this id contends for. The sync_state cleanup DOES
+    # contend — a replacement registration can sync between the verdict and
+    # the delete — so it retakes this lock per candidate key rather than
+    # riding this one, which covers only `table_id` (#2606).
     with _access_policy_write_lock(table_id):
         existing = repo.get(table_id)
         if not existing:
@@ -10734,15 +10753,83 @@ async def unregister_table(
     # serves regardless of registry state). Pre-fix, the manifest still
     # advertised the dropped table to `agnes pull` because sync_state was
     # never cleaned up, and analysts kept getting it through the manifest.
-    try:
-        sync_state_repo().clear_for_table(name)
-    except Exception as e:
-        logger.warning(
-            "Failed to clear sync_state for unregistered table %s: %s — "
-            "manifest may still advertise the dropped row to agnes pull",
-            table_id,
-            e,
-        )
+    #
+    # BOTH keys, because `sync_state.table_id` holds either (B1,
+    # `src.sync_state_key`): since writers resolve the registry id, a table
+    # with `id != name` has an ID-keyed row that a name-only clear left
+    # behind — an orphan under a string that is now free for any other table
+    # to be NAMED, which is how one table's stale bookkeeping ends up
+    # answering for another (#2606, Devin Review on #2633). Clearing by name
+    # as well keeps the legacy/pre-B1 row covered. `clear_for_table` is a
+    # keyed DELETE, so the second call is a no-op when id == name.
+    #
+    # But a key is not a deed. The id and name namespaces are not disjoint —
+    # table A (`id='sales_report'`, `name='sales'`) and table B (`id='sales'`)
+    # can coexist — and `clear_for_table` deletes `sync_state` AND the whole
+    # `sync_history` trail, so clearing A's NAME would destroy B's current
+    # state and its entire history while B is still registered (Devin Review
+    # on #2633). So each candidate key is checked before it is deleted: if
+    # any STILL-REGISTERED table resolves to the row under that key, the row
+    # is that table's and is left alone. The registry row being unregistered
+    # is already gone by this point, so its own rows resolve to nothing and
+    # are cleared; an unresolvable key is at worst an orphan, which the
+    # manifest already withholds.
+    #
+    # Each key is attempted on its own, because they are independent and this
+    # block is best-effort by design: the registry row drops whether or not
+    # the cleanup succeeds — a stuck registry row is worse than a leftover
+    # sync_state row, which re-running the unregister clears. Wrapping both
+    # keys in ONE try meant a failure on the first silently skipped the
+    # second, which is the partial state this is trying to avoid.
+    from src.sync_state_key import registry_row_for_sync_state_row
+
+    for _key in dict.fromkeys((table_id, name)):
+        if not _key:
+            continue
+        try:
+            # Under the per-table registry write lock FOR THIS KEY, not the
+            # one the drop above took. The registry read, the ownership
+            # verdict and the DELETE have to be one critical section against
+            # a registration at this id: taking a snapshot outside it let a
+            # replacement register and sync between the read and the delete,
+            # and the cleanup then deleted the replacement's fresh row and
+            # its whole history from a registry view that predated it (Devin
+            # Review on #2633). `register_table` takes this same lock, so
+            # holding it here serialises the two.
+            with _access_policy_write_lock(_key):
+                repo_ = sync_state_repo()
+                _row = repo_.get_table_state(_key)
+                if _row is None:
+                    continue
+                _live_tables = table_registry_repo().list_all()
+                _owner = registry_row_for_sync_state_row(
+                    _row,
+                    {t["id"]: t for t in _live_tables},
+                    {t["name"]: t for t in _live_tables},
+                )
+                if _owner is not None:
+                    logger.info(
+                        "Not clearing sync_state keyed %r while unregistering %s — that row "
+                        "belongs to the still-registered table %r (see #2606)",
+                        _key,
+                        table_id,
+                        _owner.get("id"),
+                    )
+                    continue
+                repo_.clear_for_table(_key)
+        except Exception as e:
+            # Fail CLOSED, as this whole block does: without a verdict we
+            # leave the row. Deleting another table's history is not
+            # recoverable; leaving ours behind is — the manifest withholds an
+            # ownerless row anyway, and re-running the unregister clears it.
+            logger.warning(
+                "Failed to clear sync_state keyed %r for unregistered table %s: %s — "
+                "manifest may still advertise the dropped row to agnes pull; re-running "
+                "the unregister clears it",
+                _key,
+                table_id,
+                e,
+            )
 
     audit_repo().log(
         user_id=user.get("id"),
