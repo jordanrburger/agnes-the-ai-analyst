@@ -339,6 +339,7 @@ async def create_issue(
         import anyio
 
         from app.services.issue_notifier import notify_issue_filed
+        from app.services.support_sender import deliver_report
 
         loop_deadline = anyio.current_time() + _SCREENSHOT_WAIT_SEC if body.expect_screenshot else 0.0
         current = row
@@ -364,7 +365,7 @@ async def create_issue(
             posted = await anyio.to_thread.run_sync(lambda: notify_issue_filed(current, public_base_url=base_url))
             if posted:
                 await anyio.to_thread.run_sync(lambda: repo.mark_webhook_delivered(current["id"]))
-        except Exception:  # noqa: BLE001 - the operator mirror is best-effort
+        except Exception:
             logger.exception("operator mirror failed for issue %s; continuing to the support mirror", current["id"])
 
         # The support mirror rides the SAME wait, after the operator webhook.
@@ -406,8 +407,6 @@ async def create_issue(
                 _SCREENSHOT_WAIT_SEC,
             )
             return
-
-        from app.services.support_sender import deliver_report
 
         await anyio.to_thread.run_sync(lambda: deliver_report(current["id"]))
 
@@ -538,14 +537,14 @@ async def add_comment(
     # has nowhere to land, so it is left for the worker. Scheduled
     # unconditionally because those are the sender's rules to apply, not
     # this route's to duplicate.
-    async def _mirror_comment() -> None:
-        import anyio
+    from app.services.support_sender import deliver_comment
 
-        from app.services.support_sender import deliver_comment
-
-        await anyio.to_thread.run_sync(lambda: deliver_comment(comment))
-
-    background.add_task(_mirror_comment)
+    # Registered as a plain sync callable: Starlette's `BackgroundTask` runs a
+    # non-coroutine through `run_in_threadpool` itself, so an `async def`
+    # wrapper around `to_thread.run_sync` would only re-implement the
+    # framework. Same idiom as `app/api/upload.py`. (The report path above is
+    # NOT this case — it lives inside a coroutine that needs `anyio.sleep`.)
+    background.add_task(deliver_comment, comment)
     return comment
 
 

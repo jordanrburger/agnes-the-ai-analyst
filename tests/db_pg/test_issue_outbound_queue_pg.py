@@ -29,6 +29,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.db_pg._issue_helpers import add_comment as _comment
+from tests.db_pg._issue_helpers import backdate as _backdate
+from tests.db_pg._issue_helpers import file_report as _file
+from tests.db_pg._issue_helpers import ids as _ids
+from tests.db_pg._issue_helpers import repo as _repo
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -37,35 +43,6 @@ def _auth(token: str) -> dict:
 def _pg_only(state_backend):
     if state_backend != "pg":
         pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
-
-
-def _repo():
-    from src.repositories import issue_reports_repo
-
-    return issue_reports_repo()
-
-
-def _file(client, analyst_token: str, *, title: str = "Tables render raw") -> dict:
-    r = client.post("/api/issues", json={"title": title}, headers=_auth(analyst_token))
-    assert r.status_code == 201, r.text
-    return r.json()
-
-
-def _backdate(issue_id: str, when: datetime) -> None:
-    """Move a report's ``created_at``, which is what ``cutover_at`` compares."""
-    import sqlalchemy as sa
-
-    from src.db_pg import get_engine
-
-    with get_engine().begin() as conn:
-        conn.execute(
-            sa.text("UPDATE issue_reports SET created_at = :t WHERE id = :id"),
-            {"t": when, "id": issue_id},
-        )
-
-
-def _ids(rows) -> list[str]:
-    return [r["id"] for r in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -203,12 +180,6 @@ def test_filing_with_a_blank_key_is_refused(state_backend, seeded_app_both):
 # ---------------------------------------------------------------------------
 # Comments
 # ---------------------------------------------------------------------------
-
-
-def _comment(client, issue_id: str, token: str, body: str) -> dict:
-    r = client.post(f"/api/issues/{issue_id}/comments", json={"body": body}, headers=_auth(token))
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 def test_only_reporter_comments_are_queued(state_backend, seeded_app_both):

@@ -27,6 +27,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.db_pg._issue_helpers import add_comment as _comment
+from tests.db_pg._issue_helpers import file_report as _file
+from tests.db_pg._issue_helpers import repo as _repo
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -35,15 +39,6 @@ def _auth(token: str) -> dict:
 def _pg_only(state_backend):
     if state_backend != "pg":
         pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
-
-
-def _repo():
-    from src.repositories import issue_reports_repo
-
-    return issue_reports_repo()
-
-
-_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 
 @pytest.fixture
@@ -71,12 +66,6 @@ def sends(monkeypatch):
     monkeypatch.setattr(sender, "post_file", _f)
     monkeypatch.setattr(sender, "post_comment", _c)
     return seen
-
-
-def _file(client, token: str, **body) -> dict:
-    r = client.post("/api/issues", json={"title": "Tables render raw", **body}, headers=_auth(token))
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 # ---------------------------------------------------------------------------
@@ -142,7 +131,7 @@ def test_a_report_before_the_cutover_is_not_mirrored(state_backend, seeded_app_b
     assert sends["file"] == []
 
 
-def test_a_tracker_failure_never_reaches_the_reporter(state_backend, seeded_app_both, configured, monkeypatch):
+def test_a_raising_sender_leaves_the_report_queued(state_backend, seeded_app_both, configured, monkeypatch):
     """The record is the source of truth; the mirror is a copy. A tracker
     having a bad day must not turn a filed report into an error."""
     _pg_only(state_backend)
@@ -178,12 +167,6 @@ def test_the_operator_webhook_still_fires_when_the_mirror_fails(
 # ---------------------------------------------------------------------------
 # Comments
 # ---------------------------------------------------------------------------
-
-
-def _comment(client, issue_id: str, token: str, body: str = "more detail") -> dict:
-    r = client.post(f"/api/issues/{issue_id}/comments", json={"body": body}, headers=_auth(token))
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 def test_a_reporters_comment_is_mirrored(state_backend, seeded_app_both, configured, sends):
@@ -227,7 +210,7 @@ def test_a_comment_on_an_unfiled_report_is_left_for_the_worker(state_backend, se
     assert cm["id"] == stored["id"]
 
 
-def test_a_comment_failure_never_reaches_the_reporter(state_backend, seeded_app_both, configured, monkeypatch):
+def test_a_raising_sender_leaves_the_comment_queued(state_backend, seeded_app_both, configured, monkeypatch):
     _pg_only(state_backend)
     import app.services.support_sender as sender
 

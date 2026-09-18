@@ -19,6 +19,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.db_pg._issue_helpers import add_comment as _comment
+from tests.db_pg._issue_helpers import file_report as _file
+from tests.db_pg._issue_helpers import repo as _repo
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
@@ -27,12 +31,6 @@ def _auth(token: str) -> dict:
 def _pg_only(state_backend):
     if state_backend != "pg":
         pytest.skip("PG-only feature — the DuckDB contract is the typed 501")
-
-
-def _repo():
-    from src.repositories import issue_reports_repo
-
-    return issue_reports_repo()
 
 
 @pytest.fixture
@@ -58,18 +56,6 @@ def configured(monkeypatch):
         raise AssertionError("a test reached the real HTTP layer; stub post_file/post_comment")
 
     monkeypatch.setattr(sender, "_post", _no_wire)
-
-
-def _file(client, token: str, *, title: str = "Tables render raw") -> dict:
-    r = client.post("/api/issues", json={"title": title}, headers=_auth(token))
-    assert r.status_code == 201, r.text
-    return r.json()
-
-
-def _comment(client, issue_id: str, token: str, body: str = "more detail") -> dict:
-    r = client.post(f"/api/issues/{issue_id}/comments", json={"body": body}, headers=_auth(token))
-    assert r.status_code == 201, r.text
-    return r.json()
 
 
 def _stub(monkeypatch, *, file_result=None, comment_result=None):
