@@ -481,18 +481,14 @@ def _deliver_comment(comment: dict[str, Any]) -> bool:
         return False
 
     # **Never overtake an older unsent comment on the same issue.**
-    # The queue query orders a thread by time precisely because nothing
-    # reorders a tracker thread after the fact — but the write path schedules
-    # each comment as its own background task, so two follow-ups posted
-    # seconds apart race, and whichever POST wins is the order support reads.
-    # Deferring to the worker is what puts them back in order: it drains the
-    # thread oldest-first in one pass.
-    pending = repo.list_pending_comments(limit=500)
-    for earlier in pending:
-        if earlier["issue_id"] != comment["issue_id"]:
-            continue
-        if str(earlier["id"]) == str(comment["id"]):
-            break  # this one is the oldest unsent — send it
+    # The queue orders a thread by time precisely because nothing reorders a
+    # tracker thread after the fact — but the write path schedules each
+    # comment as its own background task, so two follow-ups posted seconds
+    # apart race, and whichever POST wins is the order support reads.
+    # Deferring puts them back in order: the worker drains a thread
+    # oldest-first in one pass.
+    oldest = repo.oldest_pending_comment_id(str(comment["issue_id"]))
+    if oldest is not None and str(oldest) != str(comment["id"]):
         logger.info(
             "comment %s waits for an older unsent comment on the same issue; leaving it to the retry worker",
             comment["id"],

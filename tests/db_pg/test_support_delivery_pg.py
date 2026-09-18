@@ -108,7 +108,7 @@ def test_filing_twice_sends_once(state_backend, seeded_app_both, configured, mon
     assert calls["file"] == 1, "a second delivery must not raise a second ticket"
 
 
-def test_a_report_before_the_cutover_is_never_sent(state_backend, seeded_app_both, monkeypatch):
+def test_a_report_before_the_cutover_is_never_sent(state_backend, seeded_app_both, configured, monkeypatch):
     """The write path does not go through `list_pending_reports`, so this
     check is the only thing between a misconfigured instance and mailing
     every historical reporter."""
@@ -118,8 +118,11 @@ def test_a_report_before_the_cutover_is_never_sent(state_backend, seeded_app_bot
     import app.services.support_sender as sender
     from src.db_pg import get_engine
 
-    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
-    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    # Takes `configured` (which severs the wire) and overrides only the
+    # cutover. Setting the three vars inline instead missed that severing —
+    # and since the row is backdated only AFTER filing, the write path passed
+    # the cutover check and posted for real, which is the one credential-
+    # egress path the fixture exists to prevent.
     monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", datetime.now(UTC).isoformat())
     row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
     with get_engine().begin() as conn:
@@ -133,14 +136,12 @@ def test_a_report_before_the_cutover_is_never_sent(state_backend, seeded_app_bot
     assert calls["file"] == 0, "no request at all for a pre-cutover report"
 
 
-def test_nothing_is_sent_with_no_cutover_configured(state_backend, seeded_app_both, monkeypatch):
+def test_nothing_is_sent_with_no_cutover_configured(state_backend, seeded_app_both, configured, monkeypatch):
     """Unset means mirror nothing, and an unparseable value reads as unset —
     so a typo in the operator's config is silence, not a backfill."""
     _pg_only(state_backend)
     import app.services.support_sender as sender
 
-    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
-    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
     monkeypatch.delenv("AGNES_SUPPORT_CUTOVER_AT", raising=False)
     monkeypatch.setattr("app.support_config.cutover_at", lambda: None)
     row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])

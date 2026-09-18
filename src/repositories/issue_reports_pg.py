@@ -433,6 +433,39 @@ class IssueReportsPgRepository:
 
         return {"applied": True, "reason": "applied", "comments_added": added}
 
+    def oldest_pending_comment_id(self, issue_id: str) -> str | None:
+        """The id of the oldest not-yet-sent reporter comment on one issue.
+
+        Answers "may this comment go now?" for the immediate send path, which
+        must not overtake an older unsent comment on the same issue — nothing
+        reorders a tracker thread after the fact.
+
+        **Per issue, deliberately, rather than filtering the shared queue.**
+        Scanning ``list_pending_comments``'s window and picking this issue out
+        in Python has a hole exactly where it matters: with a backlog longer
+        than the window, this issue's comments fall outside it, the caller
+        finds no earlier entry and sends — the overtake the check exists to
+        prevent, under precisely the conditions that make ordering matter. One
+        indexed row has no window to fall out of.
+
+        Served by the same partial index as the queue (migration 0125).
+        """
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    """
+                    SELECT c.id FROM issue_comments c
+                     WHERE c.issue_id = :id
+                       AND c.author_kind = 'reporter'
+                       AND c.external_comment_id IS NULL
+                       AND c.external_error IS NULL
+                     ORDER BY c.created_at, c.id
+                     LIMIT 1
+                    """
+                ),
+                {"id": issue_id},
+            ).scalar()
+
     def mark_external_filed(self, issue_id: str, *, external_key: str) -> None:
         """Record that this report now exists in the external tracker.
 
