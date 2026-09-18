@@ -411,7 +411,17 @@ class TestPolicyWriteLock:
         drops the registry row. Unserialized, a policy save already holding
         the lock could append a revision between the two, stranding history
         under a dead table id -- and offering it to whatever is registered at
-        that reused id next."""
+        that reused id next.
+
+        The handler takes the lock a SECOND time afterwards, once per
+        `sync_state` key it clears (#2606). That cleanup decides whether each
+        key's row is this table's or a still-registered one's, and the
+        verdict plus the delete have to be one critical section against a
+        replacement registering at that id — which takes this same lock. It
+        is deliberately a separate acquisition, not this one held wider: the
+        purge-and-drop is keyed on the table id, while the cleanup is keyed
+        on each of the id AND the name, which can be a different string
+        entirely. Here they are the same, so it appears once."""
         c, token = seeded_app["client"], seeded_app["admin_token"]
         table_id = _register(c, token, name="rev_lock_delete", server_only=True)
         fake_store.events.clear()
@@ -425,6 +435,36 @@ class TestPolicyWriteLock:
             f"delete_for_table:{table_id}",
             "unregister",
             f"lock_exit:{table_id}",
+            # The sync_state cleanup's own acquisition — AFTER the registry
+            # drop committed, so its ownership check sees a registry this
+            # table has already left.
+            f"lock_enter:{table_id}",
+            f"lock_exit:{table_id}",
+        ], fake_store.events
+
+    def test_unregister_takes_the_lock_for_each_sync_state_key_it_clears(self, seeded_app, fake_store, monkeypatch):
+        """#2606: `sync_state.table_id` holds either the registry id or the
+        bare name, so the cleanup checks both — and a table whose id and name
+        differ needs the lock for each, because a replacement can register at
+        either string."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        table_id = _register(c, token, name="Rev Lock Pair", server_only=True)
+        assert table_id != "Rev Lock Pair"
+        fake_store.events.clear()
+        self._spy_repo_method(monkeypatch, fake_store, "unregister")
+
+        r = c.delete(f"/api/admin/registry/{table_id}", headers=_auth(token))
+        assert r.status_code == 204, r.text
+
+        assert fake_store.events == [
+            f"lock_enter:{table_id}",
+            f"delete_for_table:{table_id}",
+            "unregister",
+            f"lock_exit:{table_id}",
+            f"lock_enter:{table_id}",
+            f"lock_exit:{table_id}",
+            "lock_enter:Rev Lock Pair",
+            "lock_exit:Rev Lock Pair",
         ], fake_store.events
 
     def test_register_purges_and_inserts_under_the_lock(self, seeded_app, fake_store, monkeypatch):

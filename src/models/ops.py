@@ -101,6 +101,17 @@ class SyncState(Base):
     parts: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     status: Mapped[str] = mapped_column(String, server_default=text("'ok'"), nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # #2606: which of the two meanings `table_id` carries — 'id' (a
+    # table_registry.id) or 'name' (the name-fallback branch of
+    # src.sync_state_key, taken when no registry row carried that name at
+    # write time). 'unknown' is the legacy default: a row written before
+    # this column existed. Without it an orphan's name-keyed row resolves,
+    # id-first, onto an unrelated live registry row whose id equals that
+    # name, and the manifest serves that table's identity with the orphan's
+    # hash. Postgres-only under the A3 ratchet (docs/migrations.md ->
+    # "Extending an EXISTING (frozen pre-A3) pair"); the frozen DuckDB
+    # sibling has no such column and keeps the legacy resolution.
+    key_kind: Mapped[str] = mapped_column(String, server_default=text("'unknown'"), nullable=False)
 
 
 class SyncHistory(Base):
