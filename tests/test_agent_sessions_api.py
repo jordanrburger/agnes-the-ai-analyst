@@ -1254,18 +1254,26 @@ def _drive_lease_loss_stream(monkeypatch, manager, *, turn_id, lock_suffix):
 
 
 class _LeaseLossManager:
-    """Manager stand-in that records cancels and reports a turn id."""
+    """Manager stand-in that records cancels and answers the turn-id check the
+    way `ChatManager.cancel` does — under its own lock, not in the caller."""
 
     def __init__(self, current_turn: str | None):
         self._current_turn = current_turn
         self.detached: list[str] = []
         self.cancelled: list[str] = []
+        self.refused: list[str] = []
 
     def current_turn_id(self, chat_id: str) -> str | None:
         return self._current_turn
 
-    async def cancel(self, chat_id: str) -> None:
+    async def cancel(self, chat_id: str, *, expected_turn_id: str | None = None) -> str:
+        from app.chat.manager import CANCEL_DELIVERED, CANCEL_TURN_CHANGED
+
+        if expected_turn_id is not None and expected_turn_id != self._current_turn:
+            self.refused.append(chat_id)
+            return CANCEL_TURN_CHANGED
         self.cancelled.append(chat_id)
+        return CANCEL_DELIVERED
 
     async def detach_sink(self, session_id, sink) -> None:
         self.detached.append(session_id)
@@ -1294,6 +1302,9 @@ def test_a_confirmed_lease_loss_never_cancels_a_newer_holders_turn(monkeypatch):
 
     assert '"code": "lease_lost"' in body
     assert manager.cancelled == [], "the loser of the lease cancelled someone else's turn"
+    assert manager.refused == ["sess-no-cross-cancel"], (
+        "the turn id must travel INTO the cancel, so the manager can check it under the runner's lock"
+    )
 
 
 def test_a_lease_loss_with_no_live_turn_id_cancels_nothing(monkeypatch):

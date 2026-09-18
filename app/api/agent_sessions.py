@@ -97,6 +97,7 @@ from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.manager import (
     APPROVAL_DECISIONS,
+    CANCEL_TURN_CHANGED,
     ChatManager,
     ConcurrencyCapHit,
     Delivery,
@@ -496,21 +497,27 @@ async def _cancel_turn_on_lease_loss(manager: Any, session_id: str, turn_id: str
     """
     if turn_id is None:
         return False
-    if manager.current_turn_id(session_id) != turn_id:
-        # Checked immediately before the cancel: both run on this event loop,
-        # so no other task can slip a turn change between them.
-        logger.info(
-            "agent-session %s lost its turn lease, but the runner has moved on to another turn — not cancelling",
-            session_id,
-        )
-        return False
     logger.warning("agent-session %s lost its turn lease — cancelling the runner it started", session_id)
+    outcome = None
     with contextlib.suppress(Exception):
         # Best-effort: the stream is ending with `lease_lost` either way, and
         # a cancel that cannot be delivered (gateway gone, publish failed)
         # must not turn into a 500 on a response that is already streaming.
-        await manager.cancel(session_id)
-    return True
+        #
+        # The turn id goes INTO the cancel rather than being checked here
+        # first: `ChatManager.cancel` compares it while holding the runner's
+        # `_stdin_lock`, which is the same lock a replacement turn holds while
+        # installing its own id. Checking out here and cancelling after left a
+        # window in which the replacement took the lock and was cancelled in
+        # place of ours (Devin review round 5).
+        outcome = await manager.cancel(session_id, expected_turn_id=turn_id)
+    if outcome == CANCEL_TURN_CHANGED:
+        logger.info(
+            "agent-session %s lost its turn lease, but the runner had already moved on — nothing cancelled",
+            session_id,
+        )
+        return False
+    return outcome is not None
 
 
 async def _event_stream(
@@ -1107,12 +1114,41 @@ async def download_session_artifact(
         else:
             return RedirectResponse(url=url, status_code=307)
 
-    data = store.get_bytes(row["object_key"])
+    headers = {"content-disposition": f'attachment; filename="{safe_filename}"'}
+
+    # Off the event loop AND out of memory (Devin review round 5). The store's
+    # reads are blocking network calls, so running them inline stalled every
+    # other request for the length of the transfer, and `get_bytes` holds the
+    # whole object — up to `agent_api_artifact_max_bytes` (25 MiB default) per
+    # concurrent download. `open_stream` is opened in a worker thread (so a
+    # missing object is still a clean 404, before any response starts) and
+    # then pulled one chunk per hop.
+    open_stream = getattr(store, "open_stream", None)
+    if callable(open_stream):
+        stream = await asyncio.to_thread(open_stream, row["object_key"])
+        if stream is None:
+            raise HTTPException(status_code=404, detail={"code": "artifact_not_found"})
+
+        async def _chunks() -> AsyncIterator[bytes]:
+            try:
+                while True:
+                    chunk = await asyncio.to_thread(next, stream, None)
+                    if not chunk:
+                        return
+                    yield chunk
+            finally:
+                # Closing the iterator releases the underlying response —
+                # including when the client disconnects mid-download and
+                # Starlette throws this generator away.
+                with contextlib.suppress(Exception):
+                    stream.close()
+
+        return StreamingResponse(_chunks(), media_type=content_type, headers=headers)
+
+    # A store without a streaming read (a test double, an older backend) still
+    # gets the read off the loop; only the buffering remains.
+    data = await asyncio.to_thread(store.get_bytes, row["object_key"])
     if data is None:
         raise HTTPException(status_code=404, detail={"code": "artifact_not_found"})
 
-    return Response(
-        content=data,
-        media_type=content_type,
-        headers={"content-disposition": f'attachment; filename="{safe_filename}"'},
-    )
+    return Response(content=data, media_type=content_type, headers=headers)

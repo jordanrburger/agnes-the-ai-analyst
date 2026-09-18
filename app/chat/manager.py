@@ -784,6 +784,15 @@ def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
             return
 
 
+#: `ChatManager.cancel`'s outcomes. `turn_changed` is the one a caller has to
+#: reason about: the session moved on to a different turn, so nothing was
+#: cancelled and nothing should be retried.
+CANCEL_DELIVERED = "delivered"
+CANCEL_TURN_CHANGED = "turn_changed"
+CANCEL_PUBLISHED = "published"
+CANCEL_NO_RUNNER = "no_runner"
+
+
 def _approval_attended(live: LiveSession) -> bool:
     """True when some attached sink can actually answer an approval request.
 
@@ -5994,8 +6003,19 @@ class ChatManager:
         live = self._live.get(chat_id)
         return live.turn_id if live is not None else None
 
-    async def cancel(self, chat_id: str) -> None:
-        """Cancel ``chat_id``'s in-flight turn.
+    async def cancel(self, chat_id: str, *, expected_turn_id: str | None = None) -> str:
+        """Cancel ``chat_id``'s in-flight turn. Returns what happened, one of
+        :data:`CANCEL_DELIVERED`, :data:`CANCEL_TURN_CHANGED`,
+        :data:`CANCEL_PUBLISHED` or :data:`CANCEL_NO_RUNNER`.
+
+        ``expected_turn_id`` makes this "cancel THAT turn, or nothing": the id
+        is compared against ``live.turn_id`` while holding ``_stdin_lock``,
+        the same lock a new turn holds while installing its own id
+        (``_deliver_local_user_message``). A caller that checked the id itself
+        and then called this would be checking outside the lock — a
+        replacement turn can take the lock in between and be cancelled in
+        place of the one the caller meant (Devin review round 5). Omitted, the
+        behaviour is exactly as before: cancel whatever is running.
 
         Multi-replica gate lift: a REST/webhook cancel (e.g. the Slack
         Stop button — a load-balanced HTTP POST) can land on a replica
@@ -6016,9 +6036,21 @@ class ChatManager:
                 owner = await asyncio.to_thread(routing.owner_of, chat_id)
                 if owner is not None and owner != this_gw:
                     await inbound.publish_control(chat_id, "cancel")
-            return
+                    return CANCEL_PUBLISHED
+            return CANCEL_NO_RUNNER
         payload = json.dumps({"type": "cancel"}) + "\n"
         async with live._stdin_lock:
+            # Inside the lock, never before it: this is the only point at
+            # which "the turn I mean is the turn that is running" is still
+            # true when the cancel frame goes out.
+            if expected_turn_id is not None and live.turn_id != expected_turn_id:
+                logger.info(
+                    "cancel for %s skipped — turn %s is no longer the one running (%s)",
+                    chat_id,
+                    expected_turn_id,
+                    live.turn_id,
+                )
+                return CANCEL_TURN_CHANGED
             live.handle.stdin.write(payload.encode("utf-8"))
             await live.handle.stdin.drain()
         # Synthetic tool_result so the agent's conversation history reflects
@@ -6045,6 +6077,7 @@ class ChatManager:
         # the publish itself is a no-op until the state actually moves.
         self._note_turn_outcome(live, "cancelled")
         self._publish_status(live)
+        return CANCEL_DELIVERED
 
     async def kill(self, chat_id: str, *, reason: str) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).

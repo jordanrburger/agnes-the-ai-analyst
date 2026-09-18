@@ -6169,6 +6169,65 @@ def test_a_card_answered_during_its_own_fan_out_is_accepted(manager: ChatManager
     asyncio.run(_run())
 
 
+def test_cancel_with_an_expected_turn_id_never_cancels_the_turn_that_replaced_it(manager: ChatManager):
+    """Devin review round 5: checking `turn_id` in the CALLER and cancelling
+    afterwards is not atomic — `cancel` awaits `_stdin_lock`, and a
+    replacement turn installs its own id while holding that same lock. The
+    check therefore has to happen inside the lock.
+
+    The interleaving is staged, not waited for: the lock is held by a fake
+    "replacement turn" that swaps `live.turn_id` before letting the cancel in,
+    which is precisely the window the race needs.
+    """
+
+    async def _run():
+        from app.chat.manager import CANCEL_DELIVERED, CANCEL_TURN_CHANGED
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+
+        # A replacement turn holds the stdin lock and installs its own id —
+        # exactly what `_deliver_local_user_message` does — while the cancel
+        # for turn-a is already on its way in.
+        await live._stdin_lock.acquire()
+        cancel_task = asyncio.create_task(manager.cancel(s.id, expected_turn_id="turn-a"))
+        for _ in range(100):  # let the cancel reach the lock
+            if live._stdin_lock.locked() and not cancel_task.done():
+                break
+            await asyncio.sleep(0.005)
+        live.turn_id = "turn-b"
+        live._stdin_lock.release()
+
+        assert await cancel_task == CANCEL_TURN_CHANGED
+        assert b"cancel" not in b"".join(live.handle._stdin_buf), "the replacement turn was cancelled"
+
+        # And the ordinary case still cancels: the id that is running.
+        assert await manager.cancel(s.id, expected_turn_id="turn-b") == CANCEL_DELIVERED
+        assert b"cancel" in b"".join(live.handle._stdin_buf)
+
+    asyncio.run(_run())
+
+
+def test_cancel_without_an_expected_turn_id_is_unchanged(manager: ChatManager):
+    """Every existing caller (the Stop button, the cancel route, teardown)
+    passes no id and keeps cancelling whatever is running."""
+
+    async def _run():
+        from app.chat.manager import CANCEL_DELIVERED
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+
+        assert await manager.cancel(s.id) == CANCEL_DELIVERED
+        assert b"cancel" in b"".join(live.handle._stdin_buf)
+
+    asyncio.run(_run())
+
+
 def test_an_answer_for_a_card_this_session_never_raised_is_refused(manager: ChatManager):
     """Devin review round 3, second half: ONE rule for both runtimes. The
     native gate lives in another process, so the manager uses its own registry
