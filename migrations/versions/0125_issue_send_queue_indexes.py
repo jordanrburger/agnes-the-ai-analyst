@@ -18,8 +18,15 @@ external_comment_id IS NOT NULL``, i.e. it indexes precisely the rows the
 send queue excludes. It is the deduplication guard for INBOUND pushes and
 cannot serve this query.
 
-Both indexes carry their ORDER BY columns in order, so the planner satisfies
-the sort from the index and the queue read stays bounded.
+The reports index carries its ORDER BY columns in order, so the planner
+satisfies that sort from the index.
+
+**The comments index does not, and the docstring should not pretend
+otherwise.** That query orders by ``MIN(created_at) OVER (PARTITION BY
+issue_id)`` — the index can feed the window's partitioning, but the outer sort
+is on the window's OUTPUT, so the matching set is sorted before ``LIMIT``
+applies. What keeps it cheap is the partial predicate holding that set to the
+handful of genuinely pending comments, not the ordering.
 
 ``author_kind = 'reporter'`` is a literal in both the predicate and the query,
 which is what lets Postgres prove the index applies; it is not a parameter.

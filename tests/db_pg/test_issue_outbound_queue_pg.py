@@ -364,3 +364,28 @@ def test_the_window_is_ordered_by_age_not_by_issue_id(state_backend, seeded_app_
     _comment(c, newer_issue["id"], token, "filed second")
 
     assert _ids(_repo().list_pending_comments(limit=1)) == [older["id"]]
+
+
+def test_a_locally_resolved_report_is_never_filed(state_backend, seeded_app_both):
+    """`resolve()` permits closing a report that has no `external_key` — an
+    instance with no tracker, or one whose send has not landed, must still be
+    able to work its queue.
+
+    So this sequence is ordinary, not exotic: the tracker is down for an
+    afternoon, an admin closes #42 locally, the tracker comes back. Filing it
+    then would raise a ticket for something already closed, mail the reporter
+    about it, and hand the tracker ownership of the status — so its next
+    snapshot would reopen a report Agnes shows as resolved.
+    """
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    resolved = c.post(
+        f"/api/admin/issues/{row['id']}/resolve",
+        json={"resolution_note": "fixed while the tracker was down"},
+        headers=_auth(seeded_app_both["admin_token"]),
+    )
+    assert resolved.status_code == 200, resolved.text
+
+    since = datetime.now(UTC) - timedelta(days=1)
+    assert row["id"] not in _ids(_repo().list_pending_reports(cutover_at=since, limit=50))

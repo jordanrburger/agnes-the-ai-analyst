@@ -196,14 +196,34 @@ def test_a_file_response_without_a_key_is_not_a_success(monkeypatch):
 
 
 @pytest.mark.parametrize("status", [400, 404, 413, 422])
-def test_a_4xx_is_permanent(monkeypatch, status):
-    """Nothing about retrying a rejected payload makes it acceptable later."""
-    _capture(monkeypatch, _FakeResponse(status, {"error": "invalid_payload"}))
+def test_a_4xx_the_tracker_authored_is_permanent(monkeypatch, status):
+    """Nothing about retrying a payload the tracker rejected makes it
+    acceptable later — when the tracker is the one rejecting it."""
+    _capture(monkeypatch, _FakeResponse(status, {"error": "invalid_payload", "retryable": False}))
 
     result = sender.post_file(_row())
 
     assert not result.ok
     assert result.permanent_error and str(status) in result.permanent_error
+
+
+@pytest.mark.parametrize("status", [400, 404, 405, 415])
+def test_a_4xx_with_no_tracker_body_is_retried(monkeypatch, status):
+    """The blast-radius guard, on the URL instead of the secret.
+
+    The tracker states `retryable` on every refusal it authors, so a 4xx with
+    no such body is evidence the peer is not the tracker: a mistyped
+    `AGNES_SUPPORT_INTAKE_URL` hitting someone's web server, a WAF, a proxy.
+    Reading a status table there would stamp `external_error` on the entire
+    backlog on the first tick after a typo — the identical failure this module
+    refuses to accept for a bad secret.
+    """
+    _capture(monkeypatch, _FakeResponse(status, None))
+
+    result = sender.post_file(_row())
+
+    assert not result.ok
+    assert result.permanent_error is None, "a typo'd URL must not strand every report"
 
 
 @pytest.mark.parametrize("status", [401, 403])
@@ -346,16 +366,17 @@ def test_an_auth_failure_overrides_even_an_explicit_retryable_false(monkeypatch)
     assert result.permanent_error is None
 
 
-def test_a_destination_outside_the_egress_allowlist_is_not_sent_to(monkeypatch):
-    """Same gate the credentialed remote ATTACH and the conversation-export
-    sink use: `intake_url` falls back to an admin-writable config overlay, so
-    the destination is operator-controlled and a bearer secret is the payload.
-    Checked before the secret is attached."""
-    called = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
+def test_the_send_is_not_gated_on_the_warehouse_attach_allowlist(monkeypatch):
+    """That list authorizes warehouse credentials into a DuckDB ATTACH.
+
+    Reusing it would make an operator authorize the support tracker for
+    warehouse egress to turn support on, and would silently stop mirroring on
+    every instance that has pinned it — which is the whole point of pinning
+    it. `src/orchestrator_security.py` says consumer classes must not share
+    membership by accident.
+    """
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
     monkeypatch.setattr("src.orchestrator_security.is_attach_host_allowed", lambda url: False)
 
-    result = sender.post_file(_row())
-
-    assert not result.ok
-    assert result.permanent_error is None, "an allowlist not yet updated is config, not a bad report"
-    assert called == {}, "no request, and the secret never left the process"
+    assert sender.post_file(_row()).ok
+    assert sent["url"] == "https://intake.example.com/x1"

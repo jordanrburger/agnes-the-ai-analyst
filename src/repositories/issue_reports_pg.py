@@ -487,6 +487,14 @@ class IssueReportsPgRepository:
         ticket per historical report and one email per ticket, to people who
         filed long ago. That is not a mistake anybody can take back.
 
+        **A locally resolved report is excluded.** ``resolve()`` deliberately
+        permits closing a report with no ``external_key`` — an instance with
+        no tracker, or one whose send has not landed, must still be able to
+        work its own queue. Filing such a report afterwards would raise a
+        ticket for something already closed, MAIL the reporter about it, and
+        hand the tracker ownership of its status, so the next inbound
+        snapshot would reopen it.
+
         The comparison is ``>=`` so a report filed in the same instant the
         operator named is mirrored. Oldest first, so a backlog drains in the
         order people filed it; ``limit`` is what bounds one tick.
@@ -501,9 +509,13 @@ class IssueReportsPgRepository:
                         # correlated COUNT(*) of comments per row, and the
                         # send path never reads it — up to `limit` wasted
                         # subqueries per tick for a discarded column.
-                        """SELECT r.* FROM issue_reports r
+                        # Only the id: `deliver_report` takes one and
+                        # re-reads the row itself, so selecting more would
+                        # read every pending report twice per tick.
+                        """SELECT r.id FROM issue_reports r
                              WHERE r.external_key IS NULL
                                 AND r.external_error IS NULL
+                                AND r.status <> 'resolved'
                                 AND r.created_at >= :cutover
                               ORDER BY r.created_at, r.number
                               LIMIT :limit"""
@@ -513,7 +525,7 @@ class IssueReportsPgRepository:
                 .mappings()
                 .all()
             )
-        return [_row(r) for r in rows]
+        return [{"id": r["id"]} for r in rows]
 
     def list_pending_comments(self, *, limit: int = 100) -> list[dict[str, Any]]:
         """Reporter comments that are SENDABLE NOW, grouped by issue.
@@ -599,7 +611,15 @@ class IssueReportsPgRepository:
 
         Returns the refreshed row plus ``cleared_external_key``; ``None``
         when there is no such report; raises
-        :class:`IssueNotExternallyManaged` when nothing was linked.
+        :class:`IssueNotExternallyManaged` when the report is neither linked
+        NOR stamped with a send failure — when nothing is holding it.
+
+        **It releases a permanently-failed report too, not only a linked
+        one.** ``external_error`` is documented as clearable precisely so one
+        misclassified failure cannot strand a report for ever — but such a
+        report never got a key, so keying this on ``external_key`` alone
+        would leave the stranded rows with no route out at all. That is this
+        feature's own trap, one column over.
 
         **The counterpart to ``resolve()``'s ``external_key IS NULL``
         guard.** Setting the key hands a report's status to the tracker, and
@@ -632,7 +652,7 @@ class IssueReportsPgRepository:
             # would be racing a concurrent `resolve()` in either direction.
             current = (
                 conn.execute(
-                    sa.text("SELECT external_key, status FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    sa.text("SELECT external_key, external_error, status FROM issue_reports WHERE id = :id FOR UPDATE"),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -650,7 +670,12 @@ class IssueReportsPgRepository:
             # to NULL (`app/api/support.py::_text`), but
             # `mark_external_filed` does not, so the state is one unguarded
             # caller away rather than impossible.
-            if cleared is None:
+            # A report stamped with a permanent SEND failure is stuck in
+            # the same way and has the same one route out — and it never got
+            # a key, so keying this on `external_key` alone would refuse
+            # exactly the rows that most need releasing. Both states are
+            # "the external mirror is holding this report".
+            if cleared is None and current["external_error"] is None:
                 raise IssueNotExternallyManaged(issue_id, status=current["status"])
             conn.execute(
                 sa.text(f"UPDATE issue_reports SET {assignments}, updated_at = current_timestamp WHERE id = :id"),

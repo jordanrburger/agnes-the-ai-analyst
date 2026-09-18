@@ -522,3 +522,39 @@ def test_the_refusal_carries_the_status_from_inside_the_transaction(state_backen
     with pytest.raises(IssueNotExternallyManaged) as resolved_refusal:
         repo.clear_external_link(row["id"])
     assert resolved_refusal.value.status == "resolved"
+
+
+def test_a_permanently_failed_report_can_be_released_too(state_backend, seeded_app_both):
+    """`external_error` is documented as clearable so one misclassified
+    failure cannot strand a report for ever — but such a report never got an
+    `external_key`, so keying the unlink on the key alone would refuse
+    exactly the rows that most need releasing.
+
+    The scenario is ordinary: a mistyped intake URL stamps a backlog, the
+    operator fixes the URL, and every stamped report needs a way back into
+    the queue that is not raw SQL.
+    """
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    issue_reports_repo().mark_external_error(row["id"], error="400 invalid_payload")
+
+    released = _unlink(c, row["id"], seeded_app_both["admin_token"])
+
+    assert released.status_code == 200, released.text
+    assert _row(row["id"])["external_error"] is None
+    assert released.json()["cleared_external_key"] is None, "there was never a key, only an error"
+
+
+def test_a_report_with_neither_a_key_nor_an_error_is_still_409(state_backend, seeded_app_both):
+    """Widening the unlink must not turn it into a no-op success on a report
+    nothing is holding."""
+    _pg_only(state_backend)
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+
+    r = _unlink(c, row["id"], seeded_app_both["admin_token"])
+
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "not_externally_managed"

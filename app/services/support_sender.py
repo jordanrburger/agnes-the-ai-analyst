@@ -67,17 +67,20 @@ CONTRACT_VERSION = 1
 #: attachment on the far side.
 _TIMEOUT_SECONDS = 30.0
 
-#: FALLBACK only — the tracker states its own intent (see ``_classify``), and
-#: this is for a peer that answers without a body. Statuses that mean "this
-#: will never succeed": the payload is wrong, or the thing it refers to is
-#: gone. ``408``/``429`` are deliberately absent, being the server asking for
-#: a later attempt.
+#: **There is no status fallback, and that is the point.** A report leaves the
+#: queue permanently only when the tracker EXPLICITLY said so — its error
+#: contract carries ``{"ok": false, "error": <code>, "retryable": <bool>}`` on
+#: every refusal it authors, so a 4xx with no such body is evidence the peer
+#: is not the tracker at all: a mistyped ``AGNES_SUPPORT_INTAKE_URL`` hitting
+#: somebody's web server, a WAF, a proxy. Reading a status table there would
+#: stamp ``external_error`` on the entire backlog on the first tick after a
+#: typo — the identical blast radius this module refuses to accept for a bad
+#: secret, arriving through the URL instead.
 #:
-#: ``409`` is absent too, and deliberately: the INBOUND half of this same
-#: mirror answers ``409 apply_conflict`` to mean "a concurrent write won,
-#: re-push" (``app/api/support.py``). One feature must not read one status two
-#: ways, so a bare 409 here is retried rather than stamped.
-_PERMANENT_STATUSES = frozenset({400, 404, 405, 410, 413, 415, 422})
+#: Cost of the other direction: a genuinely malformed payload the tracker
+#: rejects without a body retries once per tick for ever, logged each time.
+#: That is one wasted request against a stranded report, which is the trade
+#: this module makes everywhere else.
 
 
 @dataclass(frozen=True)
@@ -154,31 +157,31 @@ def _iso(value: datetime | None) -> str | None:
     """
     if value is None:
         return None
+    if not isinstance(value, datetime):
+        # Named, and a TypeError rather than the AttributeError a bare
+        # `.tzinfo` would raise: this runs inside a batch drain, so the
+        # message is what tells whoever reads the log which field was wrong.
+        raise TypeError(f"expected a datetime for the outbound payload, got {type(value).__name__}")
     return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
 
 
 def _classify(status: int, body: Any, url: str, op: str) -> SendResult:
     """Turn a non-2xx answer into a retry decision.
 
-    **The tracker's own ``retryable`` flag wins when it sends one.** Its error
-    contract carries ``{"ok": false, "error": <code>, "retryable": <bool>}``,
-    so inferring intent from the status number would be second-guessing a peer
-    that already said what it meant — and the two disagree in practice, since
-    this feature's own inbound half uses ``409`` for "retry" while a generic
-    status table reads 4xx as fatal. The table below is the fallback for an
-    answer with no body (a proxy, a gateway, a crash).
+    **Only an explicit ``retryable: false`` is permanent.** The tracker states
+    its intent on every refusal it authors, so inferring from the status
+    number would both second-guess a peer that already answered and mistake a
+    stranger's 404 for the tracker's. See ``_PERMANENT_*`` note above.
 
-    **An auth failure is retried anyway, and that overrides the flag.** The
-    tracker marks ``unauthorized`` non-retryable, reasonably from where it
-    sits: the secret it was handed does not resolve. From here the blast
-    radius is what matters — a wrong or not-yet-registered intake secret
-    rejects EVERY report on the instance, so honoring that flag would walk the
-    whole queue stamping ``external_error``, and the operator who then fixed
-    the secret would be left with a silent backlog nothing retries. The
-    tracker's own file makes exactly this argument about a stale permission
-    set (``RETRYABLE_JIRA_STATUSES``); it simply does not apply it to its own
-    401. Retrying a genuinely dead secret costs one request per tick and logs
-    loudly every time.
+    **An auth failure is retried even if the tracker calls it permanent.** It
+    marks ``unauthorized`` non-retryable, reasonably from where it sits: the
+    secret it was handed does not resolve. From here the blast radius decides
+    — a wrong or not-yet-registered secret rejects EVERY report on the
+    instance, so honoring that flag would walk the whole queue stamping
+    ``external_error``, and the operator who then fixed the secret would be
+    left with a silent backlog. The tracker's own file makes exactly this
+    argument about a stale permission set; it simply does not apply it to its
+    own 401.
     """
     if status in (401, 403):
         logger.error(
@@ -191,15 +194,21 @@ def _classify(status: int, body: Any, url: str, op: str) -> SendResult:
         return SendResult()
 
     retryable = body.get("retryable") if isinstance(body, dict) else None
-    if retryable is True:
-        logger.warning("support %s failed with %s; the tracker says retry (host %s)", op, status, _redact(url))
-        return SendResult()
-    permanent = retryable is False or (retryable is None and status in _PERMANENT_STATUSES)
-    if permanent:
+    if retryable is False:
         code = body.get("error") if isinstance(body, dict) else None
         detail = f"{status} {code}" if code else str(status)
         logger.warning("support %s refused permanently: %s (host %s)", op, detail, _redact(url))
         return SendResult(permanent_error=f"{detail} from support intake")
+    if retryable is None and 400 <= status < 500:
+        # A 4xx carrying no contract body: most likely not the tracker.
+        logger.error(
+            "support %s got %s with no tracker error body (host %s) — is AGNES_SUPPORT_INTAKE_URL right? "
+            "Retrying rather than stranding the report.",
+            op,
+            status,
+            _redact(url),
+        )
+        return SendResult()
     logger.warning("support %s failed with %s; will retry (host %s)", op, status, _redact(url))
     return SendResult()
 
@@ -222,24 +231,17 @@ def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
         # log of every instance that has never turned this on.
         return SendResult()
 
-    # The same egress gate the credentialed remote ATTACH and the
-    # conversation-export sink use (security playbook: gate credential egress
-    # with a host allowlist). `intake_url` falls back to `instance.yaml`,
-    # which is admin-writable at runtime through /admin/server-config, so the
-    # destination is operator-controlled and a bearer secret is the payload —
-    # the exact shape that allowlist exists for. Checked BEFORE the secret is
-    # attached, and retryable rather than permanent: an allowlist that has
-    # not been updated yet is configuration, not a bad report.
-    from src.orchestrator_security import is_attach_host_allowed
-
-    if not is_attach_host_allowed(url):
-        logger.error(
-            "support %s destination is not in AGNES_REMOTE_ATTACH_HOST_ALLOWLIST (host %s); not sending",
-            op,
-            _redact(url),
-        )
-        return SendResult()
-
+    # NOT gated on AGNES_REMOTE_ATTACH_HOST_ALLOWLIST, deliberately, though
+    # `conversation-export` does exactly that for its own endpoint. That list
+    # authorizes shipping WAREHOUSE credentials into a DuckDB ATTACH, and
+    # `src/orchestrator_security.py` is explicit that consumer classes must
+    # not share membership by accident — it gave semantic-git sources their
+    # own list rather than reuse this one. Borrowing it here would mean an
+    # operator has to authorize the support tracker's host for warehouse
+    # credential egress to turn support on, and that every instance which has
+    # pinned the list (the whole point of the control) silently stops
+    # mirroring. If this destination needs an allowlist it needs its own;
+    # DNS-rebinding and redirect safety already come from the client above.
     try:
         resp = _client().post(
             url,
@@ -371,7 +373,23 @@ def _repo() -> Any:
     return issue_reports_repo()
 
 
-def deliver_report(issue_id: str) -> bool:
+def _guarded(what: str, ref: str, fn: Any) -> bool:
+    """Run one delivery, absorbing an unexpected failure.
+
+    Both callers drain batches — the write path a background task, the worker
+    a loop — so an exception from ONE row must not take the rest of the tick
+    with it. Deliberately not a bare pass: the traceback is logged, and the
+    row keeps its markers, so it is retried next tick rather than silently
+    dropped.
+    """
+    try:
+        return bool(fn())
+    except Exception:
+        logger.exception("support %s failed unexpectedly for %s; leaving it queued", what, ref)
+        return False
+
+
+def _deliver_report(issue_id: str) -> bool:
     """File one report if it still needs filing. Safe to call twice.
 
     Every precondition is re-checked HERE rather than trusted from the
@@ -427,7 +445,7 @@ def deliver_report(issue_id: str) -> bool:
     return False
 
 
-def deliver_comment(comment: dict[str, Any]) -> bool:
+def _deliver_comment(comment: dict[str, Any]) -> bool:
     """Send one reporter comment if it still needs sending.
 
     Takes the row rather than an id: both callers already hold one (the write
@@ -460,3 +478,13 @@ def deliver_comment(comment: dict[str, Any]) -> bool:
     if result.permanent_error:
         repo.mark_comment_external_error(str(comment["id"]), error=result.permanent_error)
     return False
+
+
+def deliver_report(issue_id: str) -> bool:
+    """:func:`_deliver_report`, with the batch boundary."""
+    return _guarded("file", issue_id, lambda: _deliver_report(issue_id))
+
+
+def deliver_comment(comment: dict[str, Any]) -> bool:
+    """:func:`_deliver_comment`, with the batch boundary."""
+    return _guarded("comment", str(comment.get("id")), lambda: _deliver_comment(comment))
