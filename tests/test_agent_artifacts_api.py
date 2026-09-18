@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -539,10 +539,12 @@ def test_list_artifacts_rejects_an_undecodable_cursor(env, monkeypatch):
 
 
 def test_list_artifacts_rejects_a_cursor_for_a_row_this_session_does_not_have(env, monkeypatch):
-    """Devin review round 6: a syntactically valid cursor naming a key this
-    session never issued used to page from that made-up position. It is a
+    """Devin review rounds 6 and 7: a syntactically valid cursor naming a key
+    this session never issued used to page from that made-up position. It is a
     cursor we handed out or it is `invalid_cursor` — including one that names
-    ANOTHER session's row, and one whose row has since been deleted."""
+    ANOTHER session's row, one whose row has since been deleted, and one whose
+    id is real but whose TIMESTAMP was edited (the timestamp is what the
+    keyset actually pages from)."""
     from app.api.agent_sessions import _artifact_cursor_encode
 
     session_id = _create_session(env, monkeypatch)
@@ -566,6 +568,15 @@ def test_list_artifacts_rejects_a_cursor_for_a_row_this_session_does_not_have(en
     )
     assert r.status_code == 400, r.text
     assert r.json()["detail"]["code"] == "invalid_cursor"
+
+    tampered = _artifact_cursor_encode(
+        {"created_at": rows[mine]["created_at"] - timedelta(hours=1), "id": mine}
+    )
+    r_t = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts", params={"cursor": tampered}, headers=_auth(env["owner_token"])
+    )
+    assert r_t.status_code == 400, r_t.text
+    assert r_t.json()["detail"]["code"] == "invalid_cursor"
 
     invented = _artifact_cursor_encode({"created_at": rows[mine]["created_at"], "id": "no-such-row"})
     r2 = env["client"].get(

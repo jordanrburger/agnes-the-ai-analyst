@@ -81,7 +81,7 @@ import contextlib
 import logging
 import uuid
 from collections.abc import AsyncIterator
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
@@ -554,6 +554,44 @@ async def _cancel_turn_on_lease_loss(manager: Any, session_id: str, turn_id: str
     return outcome is not None
 
 
+async def _renew_until_lost(
+    lock_key: str,
+    lock_holder: str,
+    lost: asyncio.Event,
+) -> None:
+    """Hold this turn's lease for as long as the stream is open.
+
+    Its OWN task, started with the stream and cancelled when the stream exits
+    (Devin review round 7). Renewal used to ride the stream's tick loop, which
+    only runs between yields — so a slow consumer (transport backpressure, a
+    client that stops reading) suspended the generator at a `yield` and nothing
+    renewed until it came back. Past `_TURN_LOCK_TTL_S` the lease lapses and a
+    competitor is admitted onto the same session, which is the exact overlap
+    the lease exists to prevent, caused by nothing worse than a slow reader.
+
+    Sets `lost` when the turn is no longer ours — on the first PROOF
+    (`_RENEW_LOST`), or once an unreachable backend has left the lease
+    unrenewed for `_TURN_LOCK_RENEW_GRACE_S`. The stream notices at its next
+    tick and ends with `RUN_ERROR{code: "lease_lost"}`; ending it from here
+    would mean yielding from a task that does not own the generator.
+    """
+    loop = asyncio.get_running_loop()
+    last_renew_ok_at = loop.time()
+    while not lost.is_set():
+        try:
+            await asyncio.wait_for(lost.wait(), timeout=_TURN_LOCK_RENEW_S)
+            return  # the stream ended, or the loss is already known
+        except TimeoutError:
+            pass
+        renew = await _renew_turn_lease(lock_key, lock_holder)
+        now = loop.time()
+        if renew == _RENEW_OK:
+            last_renew_ok_at = now
+        elif renew == _RENEW_LOST or now - last_renew_ok_at >= _TURN_LOCK_RENEW_GRACE_S:
+            lost.set()
+            return
+
+
 async def _event_stream(
     manager: Any,
     session_id: str,
@@ -586,11 +624,13 @@ async def _event_stream(
     loop = asyncio.get_running_loop()
     pending: asyncio.Task | None = None
     last_frame_at = loop.time()
-    last_renew_at = loop.time()
-    # Last time a renewal actually SUCCEEDED (or the lease was acquired, at
-    # generator start). A failed renewal does not move this forward, so it is
-    # the clock `_TURN_LOCK_RENEW_GRACE_S` measures against (finding 3).
-    last_renew_ok_at = loop.time()
+    # Renewal runs in its own task (`_renew_until_lost`) rather than on this
+    # loop's ticks: this generator is suspended for as long as a slow consumer
+    # takes to accept a chunk, and a lease that is only renewed between yields
+    # can lapse behind such a consumer (Devin review round 7). This loop only
+    # READS the outcome.
+    lease_lost = asyncio.Event()
+    renewer = asyncio.ensure_future(_renew_until_lost(lock_key, lock_holder, lease_lost))
     # Open human-input cards, keyed by request_id -> monotonic deadline
     # (`_track_pending_request`). Stretches the idle allowance while a card
     # is open; never shortens it below `_IDLE_TIMEOUT_S` (spec Decision 7).
@@ -614,30 +654,31 @@ async def _event_stream(
             done, _ = await asyncio.wait({pending}, timeout=wait_s)
             now = loop.time()
 
-            if now - last_renew_at >= _TURN_LOCK_RENEW_S:
-                last_renew_at = now
-                renew = await _renew_turn_lease(lock_key, lock_holder)
-                if renew == _RENEW_OK:
-                    last_renew_ok_at = now
-                elif renew == _RENEW_LOST or now - last_renew_ok_at >= _TURN_LOCK_RENEW_GRACE_S:
-                    # `_RENEW_LOST` is PROOF another holder can already be on
-                    # this session (the lease is free or theirs), so the grace
-                    # period does not apply — continuing here is what let two
-                    # turns share one runner. An UNAVAILABLE backend says
-                    # nothing about ownership, so it is retried every tick and
-                    # only gives up once the lease, measured from the last
-                    # point we KNOW we held it, would actually have lapsed.
-                    # Either way this stream stops now — and the runner it
-                    # started is cancelled with it, but only while it is still
-                    # running OUR turn (`_cancel_turn_on_lease_loss`): the
-                    # runner is per session, so a new holder's turn must never
-                    # be killed by the loser of the lease.
-                    await _cancel_turn_on_lease_loss(manager, session_id, turn_id)
-                    yield sse_bytes(
-                        {"type": "RUN_ERROR", "message": "turn lease lost", "code": "lease_lost"},
-                        None,
-                    )
-                    break
+            if renewer.done() and not renewer.cancelled():
+                # A renewal that raised something other than
+                # `CoordinationUnavailable` is a BUG (wrong argument types, a
+                # broken backend refactor), and moving renewal off this loop
+                # must not turn it into a task exception nobody retrieves.
+                # Re-raised here, on the stream's own stack, exactly as it
+                # surfaced before the renewer had its own task.
+                renew_error = renewer.exception()
+                if renew_error is not None:
+                    raise renew_error
+
+            if lease_lost.is_set():
+                # The renewer proved the turn is no longer ours (or an
+                # unreachable backend outlasted the grace). This stream stops
+                # now — and the runner it started is cancelled with it, but
+                # only while it is still running OUR turn
+                # (`_cancel_turn_on_lease_loss`): the runner is per session, so
+                # a new holder's turn must never be killed by the loser of the
+                # lease.
+                await _cancel_turn_on_lease_loss(manager, session_id, turn_id)
+                yield sse_bytes(
+                    {"type": "RUN_ERROR", "message": "turn lease lost", "code": "lease_lost"},
+                    None,
+                )
+                break
 
             if not done:
                 # Same reference-point fix as the `wait_s` computation above:
@@ -679,6 +720,12 @@ async def _event_stream(
             if event["type"] in SSE_TERMINAL_TYPES:
                 break
     finally:
+        # The renewer outlives nothing: its whole purpose is to hold the lease
+        # while this stream is open, and the lease is released just below.
+        lease_lost.set()
+        renewer.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await renewer
         if pending is not None:
             pending.cancel()
             # Drain the cancellation here rather than leaving it scheduled —
@@ -1075,6 +1122,21 @@ def _artifact_cursor_encode(row: dict) -> str:
     return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
 
 
+def _same_instant(stored: Any, from_cursor: Any) -> bool:
+    """Whether a row's `created_at` and a cursor's are the same instant.
+
+    Both sides are normalized to UTC first: a backend can hand back a naive
+    datetime (DuckDB) or an aware one (Postgres) for the very same row, and a
+    cursor round-trips through ISO-8601 text, so a bare `==` would reject a
+    perfectly good cursor on one backend and accept it on the other.
+    """
+    if not isinstance(stored, datetime) or not isinstance(from_cursor, datetime):
+        return False
+    left = stored if stored.tzinfo is not None else stored.replace(tzinfo=UTC)
+    right = from_cursor if from_cursor.tzinfo is not None else from_cursor.replace(tzinfo=UTC)
+    return left == right
+
+
 def _artifact_cursor_decode(cursor: str) -> tuple:
     """The `(created_at, id)` key a cursor points at, or `400 invalid_cursor`.
 
@@ -1126,6 +1188,12 @@ async def list_session_artifacts(
         # than a plausible-looking wrong page.
         row = repo.get(after[1])
         if row is None or row.get("session_id") != principal.session.id:
+            raise HTTPException(status_code=400, detail={"code": "invalid_cursor"})
+        # BOTH halves, not just the id (Devin review round 7): the timestamp is
+        # what the keyset predicate actually pages from, so a token whose id is
+        # real but whose stamp was edited would hand back a position the server
+        # never issued — repeating or skipping rows rather than being refused.
+        if not _same_instant(row.get("created_at"), after[0]):
             raise HTTPException(status_code=400, detail={"code": "invalid_cursor"})
     page, has_more = repo.page_for_session(principal.session.id, limit=limit, after=after)
     return {
