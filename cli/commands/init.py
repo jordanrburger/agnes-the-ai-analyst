@@ -304,19 +304,23 @@ def _unattended_trust_optin_sentence(server_url: str = "") -> str:
     part of the fix, not decoration — an agent told only "run it yourself"
     still tries, then reports a bare refusal that reads as a broken install.
 
-    The reason is stated as a norm ("yours to make") plus a possibility ("may
-    refuse"), never as a prediction. Whether the classifier actually stops the
-    write depends on the surface: an interactive Claude Code session refused
-    it, a headless `claude -p --permission-mode auto` run did not — it let an
-    agent hand-write its own invented trust line into the user's real
-    user-scope settings. A message promising a block that does not always come
-    is the failure mode this branch already has once.
+    Every clause here is a norm or a possibility, never a prediction about the
+    classifier — because the classifier is not predictable from here. Measured
+    on one machine: an interactive session refused the write; one headless
+    `claude -p --permission-mode auto` run refused it too ("This command
+    requires approval"); another, with different allowed directories, did not,
+    and let an agent hand-write its own invented trust line into real
+    user-scope settings. "Auto mode will stop it" and "approving in chat will
+    not help" are both false somewhere in that spread — an agent that asks you
+    to approve its own run of this command has, in fact, handed it back to
+    itself. So the message says whose change it is and what may happen, and
+    leaves the prediction out.
     """
     return (
         "Declaring it once instead is that same machine-wide settings write, so it is yours to "
         f"make rather than an agent's: run `{_trust_optin_command(server_url)}` yourself at a "
-        "shell prompt. Approving it in chat does not hand it to the agent — auto mode may "
-        "refuse the write on your behalf."
+        "shell prompt rather than approving it for an agent — auto mode may refuse it on your "
+        "behalf anyway."
     )
 
 

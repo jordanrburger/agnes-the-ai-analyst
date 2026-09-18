@@ -6,5 +6,5 @@
   unattended" and then offered, as the alternative, re-running a command that
   performs exactly that write — so the agent relayed it, the operator approved
   it, and nothing could happen. The command is still named; the message now
-  says a person runs it at a shell prompt, and why auto mode will not let an
-  agent do it for them.
+  says a person runs it at a shell prompt rather than approving it for an
+  agent, and that auto mode may refuse it on their behalf anyway.

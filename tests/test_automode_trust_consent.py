@@ -710,6 +710,24 @@ _READER_IMPERATIVES = (
     "or re-run",
 )
 
+# A claim about what auto mode DOES needs a hedge; a claim about whose change
+# it is does not. Split on sentence boundaries so one hedged clause elsewhere
+# cannot launder an unhedged promise.
+_HEDGES = ("may", "might", "can refuse", "could", "not guaranteed", "sometimes")
+
+
+def _auto_mode_sentences(text: str) -> list[str]:
+    import re
+
+    return [s for s in re.split(r"(?<=[.;:])\s+", text) if "auto mode" in s.lower()]
+
+
+def _is_hedged(sentence: str) -> bool:
+    import re
+
+    return any(re.search(rf"\b{re.escape(h)}\b", sentence.lower()) for h in _HEDGES)
+
+
 # Phrases that hand the command to a human instead.
 _HUMAN_RUN_MARKERS = (
     "yourself",
@@ -766,16 +784,37 @@ class TestTheUnattendedMessageDoesNotSendTheAgentIntoAWall:
         assert any(w in lowered for w in ("refuse", "block", "cannot run", "will not run"))
 
     def test_the_classifier_is_not_promised_to_stop_it(self):
-        """Measured, not assumed: an interactive Claude Code session refused
-        the write, and a headless `claude -p --permission-mode auto` run did
-        not — it let an agent hand-write its own invented trust line into the
-        real user-scope settings. So "auto mode WILL block it" is false on a
-        surface we ship. The sentence carries the norm (whose write it is) and
-        at most a possibility; promising a block that may not come is how this
-        branch earned its first defect."""
+        """Measured, not assumed: one interactive session refused the write,
+        one headless `claude -p --permission-mode auto` run refused it too,
+        and another — different allowed directories — did not, and let an
+        agent hand-write its own invented trust line into real user-scope
+        settings. Any indicative claim about what auto mode does is therefore
+        false on some surface we ship, in one direction or the other.
+
+        So the rule is structural rather than a phrase blacklist: a blacklist
+        of the literal first draft ("will block") waves through "auto mode
+        blocks the write" and "auto mode stops it every time", which are the
+        same promise. Every sentence that speaks about auto mode must hedge.
+        """
+        for sentence in _auto_mode_sentences(self._sentence()):
+            assert _is_hedged(sentence), f"states auto mode's behaviour as certain: {sentence!r}"
+
+    def test_the_hedge_rule_rejects_the_promises_a_blacklist_waved_through(self):
+        """Non-vacuity for the rule above, with the cases that motivated it."""
+        for promise in (
+            "Auto mode blocks the write when an agent attempts it.",
+            "Auto mode refuses the write on your behalf.",
+            "An agent cannot run this command; auto mode stops it every time.",
+            "auto mode will block an agent from doing it on your behalf",
+        ):
+            found = _auto_mode_sentences(promise)
+            assert found, f"rule did not even look at: {promise!r}"
+            assert not all(_is_hedged(s) for s in found), f"unhedged promise accepted: {promise!r}"
+
+    def test_the_sentence_still_says_whose_change_it_is(self):
+        """The hedge rule alone would accept a message that says nothing. The
+        norm is the half that survived from the first draft."""
         lowered = self._sentence().lower()
-        overpromises = [p for p in ("will block", "will refuse", "always block", "cannot write") if p in lowered]
-        assert not overpromises, f"states the classifier's behaviour as certain: {overpromises}"
         assert "yours to" in lowered or "not an agent" in lowered or "rather than an agent" in lowered
 
     def test_the_real_unattended_output_carries_it(self, init_env, monkeypatch):
