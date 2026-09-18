@@ -496,19 +496,64 @@ def test_list_artifacts_rejects_a_limit_above_the_cap(env, monkeypatch):
     assert r.status_code == 422
 
 
-def test_list_artifacts_rejects_an_unusable_cursor(env, monkeypatch):
-    """A cursor that cannot be decoded, and one naming a row that is gone, are
-    both `400 invalid_cursor` — never a silent restart from the first page,
-    which would loop a polling client forever."""
+def test_list_artifacts_rejects_an_undecodable_cursor(env, monkeypatch):
+    """A cursor that cannot be decoded is `400 invalid_cursor` — never a silent
+    restart from the first page, which would loop a polling client forever."""
     session_id = _create_session(env, monkeypatch)
     _seed_artifact(session_id, env["agent_id"])
 
-    for bad in ("!!!not-base64!!!", "bm8tc3VjaC1yb3c"):  # garbage, then b64("no-such-row")
+    for bad in ("!!!not-base64!!!", "bm8tc3VjaC1yb3c", "MjAyNi0wMS0wMVQwMDowMDowMA"):  # garbage, no key halves
         r = env["client"].get(
             f"/api/v1/sessions/{session_id}/artifacts", params={"cursor": bad}, headers=_auth(env["owner_token"])
         )
         assert r.status_code == 400, r.text
         assert r.json()["detail"]["code"] == "invalid_cursor"
+
+
+def test_list_artifacts_does_not_read_the_whole_session_to_serve_one_page(env, monkeypatch):
+    """Devin review round 4: the route used to load every row through
+    `list_for_session` and slice it, so a one-row page cost the session's whole
+    history. Paging is pushed into the repository query now — this pins the
+    call shape so a future refactor cannot quietly go back to slicing."""
+    from src.repositories import agent_artifacts_repo
+
+    session_id = _create_session(env, monkeypatch)
+    for i in range(4):
+        _seed_artifact(session_id, env["agent_id"], filename=f"f{i}.csv")
+
+    real = agent_artifacts_repo()
+    calls: list[dict] = []
+
+    class _RecordingRepo:
+        def page_for_session(self, sid, *, limit, after=None):
+            calls.append({"session_id": sid, "limit": limit, "after": after})
+            return real.page_for_session(sid, limit=limit, after=after)
+
+        def list_for_session(self, sid):  # pragma: no cover - must not be called
+            raise AssertionError("the paged listing must not read the whole session")
+
+    from app.api import agent_sessions
+
+    monkeypatch.setattr(agent_sessions, "agent_artifacts_repo", lambda: _RecordingRepo())
+
+    r = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts", params={"limit": 2}, headers=_auth(env["owner_token"])
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["data"]) == 2 and body["has_more"] is True
+
+    r2 = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts",
+        params={"limit": 2, "cursor": body["next_cursor"]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r2.status_code == 200, r2.text
+
+    assert len(calls) == 2, "one repository call per request, no extra reads"
+    assert calls[0] == {"session_id": session_id, "limit": 2, "after": None}
+    assert calls[1]["limit"] == 2
+    assert calls[1]["after"] is not None, "the second page must resume from the keyset, not from an offset"
 
 
 def test_list_artifacts_cross_owner_returns_404(env, monkeypatch):

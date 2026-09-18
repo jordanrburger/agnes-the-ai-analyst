@@ -81,6 +81,7 @@ import contextlib
 import logging
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime
 from typing import Any
 
 import duckdb
@@ -475,12 +476,50 @@ async def create_agent_session(
     return {"session_id": session.id}
 
 
+async def _cancel_turn_on_lease_loss(manager: Any, session_id: str, turn_id: str | None) -> bool:
+    """Stop the runner this stream started, but ONLY if it is still running
+    that same turn. Returns whether the cancel was issued.
+
+    Closing the stream alone left the original runner going while a new lease
+    holder started a second turn on the same session — the overlap the lease
+    exists to prevent, one layer down (Devin review round 4). The runner is
+    per SESSION, not per request, so an unconditional cancel here would kill
+    whatever is running — including the NEW holder's turn, which is precisely
+    the turn that is legitimately entitled to that runner. `turn_id` is the
+    discriminator: the manager mints one per turn (`LiveSession.turn_id`), we
+    captured ours when this turn was sent, and a mismatch means the runner has
+    already moved on to someone else's work.
+
+    `turn_id is None` (no live session on this process — the runner is on
+    another gateway, or already gone) is left alone for the same reason: there
+    is nothing here to prove ownership of.
+    """
+    if turn_id is None:
+        return False
+    if manager.current_turn_id(session_id) != turn_id:
+        # Checked immediately before the cancel: both run on this event loop,
+        # so no other task can slip a turn change between them.
+        logger.info(
+            "agent-session %s lost its turn lease, but the runner has moved on to another turn — not cancelling",
+            session_id,
+        )
+        return False
+    logger.warning("agent-session %s lost its turn lease — cancelling the runner it started", session_id)
+    with contextlib.suppress(Exception):
+        # Best-effort: the stream is ending with `lease_lost` either way, and
+        # a cancel that cannot be delivered (gateway gone, publish failed)
+        # must not turn into a 500 on a response that is already streaming.
+        await manager.cancel(session_id)
+    return True
+
+
 async def _event_stream(
     manager: Any,
     session_id: str,
     sink: StreamingSink,
     lock_key: str,
     lock_holder: str,
+    turn_id: str | None = None,
 ) -> AsyncIterator[bytes]:
     """SSE body generator: drain `sink`, mapping each frame to an AG-UI
     event, until a terminal event or an idle timeout. Always detaches the
@@ -547,10 +586,12 @@ async def _event_stream(
                     # nothing about ownership, so it is retried every tick and
                     # only gives up once the lease, measured from the last
                     # point we KNOW we held it, would actually have lapsed.
-                    # Either way this stream stops now; the runner itself is
-                    # deliberately NOT cancelled, because on a confirmed loss
-                    # the runner may already belong to the turn that took the
-                    # lease from us.
+                    # Either way this stream stops now — and the runner it
+                    # started is cancelled with it, but only while it is still
+                    # running OUR turn (`_cancel_turn_on_lease_loss`): the
+                    # runner is per session, so a new holder's turn must never
+                    # be killed by the loser of the lease.
+                    await _cancel_turn_on_lease_loss(manager, session_id, turn_id)
                     yield sse_bytes(
                         {"type": "RUN_ERROR", "message": "turn lease lost", "code": "lease_lost"},
                         None,
@@ -701,8 +742,12 @@ async def post_session_message(
     )
 
     request_id = request_id_var.get() or uuid.uuid4().hex
+    # Captured now, while this turn is the one the runner is executing: the
+    # lease-loss path compares against it before cancelling anything.
+    turn_id = manager.current_turn_id(session_id) if hasattr(manager, "current_turn_id") else None
+
     return StreamingResponse(
-        _event_stream(manager, session_id, sink, lock_key, lock_holder),
+        _event_stream(manager, session_id, sink, lock_key, lock_holder, turn_id),
         media_type="text/event-stream",
         headers={"x-request-id": request_id},
     )
@@ -956,19 +1001,29 @@ _ARTIFACT_PAGE_DEFAULT = 50
 _ARTIFACT_PAGE_MAX = 200
 
 
-def _artifact_cursor_encode(artifact_id: str) -> str:
-    return base64.urlsafe_b64encode(artifact_id.encode("utf-8")).decode("ascii").rstrip("=")
+def _artifact_cursor_encode(row: dict) -> str:
+    """Opaque token for the keyset `(created_at, id)` of `row`."""
+    created = row["created_at"]
+    stamp = created.isoformat() if hasattr(created, "isoformat") else str(created)
+    raw = f"{stamp}\x1f{row['id']}"
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
 
 
-def _artifact_cursor_decode(cursor: str) -> str:
-    """The id a cursor points at, or `400 invalid_cursor`.
+def _artifact_cursor_decode(cursor: str) -> tuple:
+    """The `(created_at, id)` key a cursor points at, or `400 invalid_cursor`.
 
     Opaque on purpose (`command-ux.md`): callers carry it verbatim and never
     construct one, which keeps the pagination key an implementation detail.
+    It carries BOTH halves of the key because the repository pages on the key
+    itself — so resuming does not depend on the row it names still existing
+    (artifacts are deleted with their agent).
     """
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
-        return base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+        stamp, _, artifact_id = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8").partition("\x1f")
+        if not artifact_id:
+            raise ValueError("cursor is missing its id half")
+        return (datetime.fromisoformat(stamp), artifact_id)
     except (ValueError, UnicodeDecodeError, binascii.Error):
         raise HTTPException(status_code=400, detail={"code": "invalid_cursor"}) from None
 
@@ -987,23 +1042,13 @@ async def list_session_artifacts(
     malformed cursor is `400 invalid_cursor` rather than a silent restart from
     the beginning, which would loop a polling client forever.
 
-    Paging is over `(created_at, id)`, which is the repository's own stable
-    order (both backends) — `created_at` alone ties within a single harvest,
-    and an unstable order would skip or repeat rows across pages.
+    Paging is over `(created_at, id)` — `created_at` alone ties within a single
+    harvest, and an unstable order would skip or repeat rows across pages. The
+    keyset and the limit are pushed into the repository query (both backends),
+    so the work per request is one page, never the session's whole history.
     """
-    rows = agent_artifacts_repo().list_for_session(principal.session.id)
-    start = 0
-    if cursor is not None:
-        after_id = _artifact_cursor_decode(cursor)
-        index = next((i for i, r in enumerate(rows) if r["id"] == after_id), None)
-        if index is None:
-            # The row a cursor names can legitimately disappear (the session's
-            # artifacts are deleted with the agent), and resuming from an
-            # arbitrary point would silently hand back the wrong page.
-            raise HTTPException(status_code=400, detail={"code": "invalid_cursor"})
-        start = index + 1
-    page = rows[start : start + limit]
-    has_more = len(rows) > start + limit
+    after = _artifact_cursor_decode(cursor) if cursor is not None else None
+    page, has_more = agent_artifacts_repo().page_for_session(principal.session.id, limit=limit, after=after)
     return {
         "data": [
             {
@@ -1016,7 +1061,7 @@ async def list_session_artifacts(
             for r in page
         ],
         "has_more": has_more,
-        "next_cursor": _artifact_cursor_encode(page[-1]["id"]) if has_more and page else None,
+        "next_cursor": _artifact_cursor_encode(page[-1]) if has_more and page else None,
     }
 
 
