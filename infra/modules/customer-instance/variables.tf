@@ -847,6 +847,18 @@ variable "config_endpoint_locks" {
   EOT
   type        = string
   default     = ""
+
+  # The rendered startup script writes this into `/opt/agnes/.env`, which the
+  # same script later runs through `set -a; . .env` before `docker compose up`
+  # — so a value carrying `$(...)`, a backtick or a quote would execute as
+  # root during VM startup (Devin Review on PR #2636). The legal alphabet of a
+  # `<dotted.key.path>=<https url>` list has no shell metacharacter in it, so
+  # the value is held to that alphabet here, at the one place a human types
+  # it, rather than escaped somewhere downstream.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/=,@%~+-]*$", var.config_endpoint_locks))
+    error_message = "config_endpoint_locks may contain only letters, digits and . _ : / = , @ % ~ + - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "llm_base_url_host_allowlist" {
@@ -864,6 +876,14 @@ variable "llm_base_url_host_allowlist" {
   EOT
   type        = string
   default     = ""
+
+  # Same reason as `config_endpoint_locks` above: this reaches a sourced
+  # `.env`, and a comma-separated `host[:port]` list (bracketed for IPv6) has
+  # no shell metacharacter in its alphabet.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:,\\[\\]-]*$", var.llm_base_url_host_allowlist))
+    error_message = "llm_base_url_host_allowlist may contain only letters, digits and . _ : , [ ] - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "image_repo" {

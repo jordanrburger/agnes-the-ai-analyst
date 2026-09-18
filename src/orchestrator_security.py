@@ -927,6 +927,48 @@ _LOCKABLE_ENDPOINT_PATHS: frozenset[tuple[str, ...]] = frozenset(
 )
 
 
+#: The same credential endpoint, addressed the other way. A pin names an
+#: `instance.yaml` leaf, but since the connection registry the runtime reads
+#: several of those endpoints from an admin-editable `source_connections` ROW
+#: instead — `resolve_databricks_settings` is row-FIRST and touches
+#: `instance.yaml` only when no row exists
+#: (`connectors/databricks/semantic_layer.py`). A pin that governed only the
+#: config leaf would therefore protect a field nothing reads on any instance
+#: that has registered a connection, and the credential could still be
+#: redirected by editing the row (Devin Review on PR #2636).
+#:
+#: So each lockable path that has a row equivalent declares it here, and both
+#: ends honour it: `src/connection_specs.py` refuses to STORE a row whose
+#: endpoint contradicts the pin, and `src/connection_resolver.py` overrides
+#: the endpoint it RESOLVES, so a row written before the operator pinned the
+#: field cannot keep sending the credential somewhere else.
+#:
+#: `auth.keboola.*` has no row equivalent — those leaves are auth config, not
+#: a data-source connection — so it is deliberately absent rather than
+#: missing.
+_CONNECTION_ENDPOINT_FIELDS: dict[str, tuple[tuple[str, ...], str]] = {
+    "keboola": (("data_source", "keboola", "stack_url"), "stack_url"),
+    "databricks": (("data_source", "databricks", "host"), "host"),
+}
+
+
+def pinned_connection_endpoint(source_type: str) -> tuple[str, str] | None:
+    """``(config field, pinned value)`` for ``source_type``'s connection rows,
+    or ``None`` when that type's endpoint is not pinned (#2515).
+
+    See :data:`_CONNECTION_ENDPOINT_FIELDS` for why a config-leaf pin has to
+    reach the connection registry at all.
+    """
+    mapping = _CONNECTION_ENDPOINT_FIELDS.get(source_type)
+    if mapping is None:
+        return None
+    path, field = mapping
+    value = get_config_endpoint_locks().get(path)
+    if not value:
+        return None
+    return field, value
+
+
 def get_config_endpoint_locks() -> dict[tuple[str, ...], str]:
     """Return ``{key path: pinned value}`` from
     :data:`_CONFIG_ENDPOINT_LOCKS_ENV`.

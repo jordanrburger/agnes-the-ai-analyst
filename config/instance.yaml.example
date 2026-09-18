@@ -656,7 +656,11 @@ theme:
 # editor renders it read-only ("Set by deployment (Terraform)") and refuses a
 # save that touches it (409 field_locked_by_deployment). OPT-IN — those are
 # the only four lockable paths, and an instance that sets nothing behaves
-# exactly as it did before. The related-but-different control for
+# exactly as it did before. The pin follows the endpoint rather than the
+# file: a `source_connections` row (/admin/connections) whose `stack_url` /
+# `host` contradicts it is refused on save, and an older row resolves to the
+# pinned value — the settings resolvers read the row first, so pinning only
+# this file would govern a field nothing reads. The related-but-different control for
 # `ai.base_url`, which stays editable, is AGNES_LLM_BASE_URL_HOST_ALLOWLIST
 # (see the `ai:` section).
 data_source:

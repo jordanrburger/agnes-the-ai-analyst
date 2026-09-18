@@ -42,6 +42,7 @@ from src.orchestrator_security import (
     is_attach_host_allowed,
     is_llm_base_url_host_allowed,
     is_semantic_git_host_allowed,
+    pinned_connection_endpoint,
 )
 
 LOCK_ENV = "AGNES_CONFIG_ENDPOINT_LOCKS"
@@ -339,9 +340,7 @@ def test_a_conflicting_path_does_not_withdraw_its_neighbours(monkeypatch):
         "auth.keboola.oauth_host=https://new.example,"
         "data_source.keboola.stack_url=https://connection.example.com",
     )
-    assert get_config_endpoint_locks() == {
-        ("data_source", "keboola", "stack_url"): "https://connection.example.com"
-    }
+    assert get_config_endpoint_locks() == {("data_source", "keboola", "stack_url"): "https://connection.example.com"}
 
 
 def test_the_same_value_repeated_is_not_a_conflict(monkeypatch):
@@ -523,6 +522,90 @@ def test_known_fields_leave_an_unpinned_leaf_editable(seeded_app):
 
 
 # ---------------------------------------------------------------------------
+# The pin reaches the connection registry, not just the instance.yaml leaf
+# ---------------------------------------------------------------------------
+
+
+def test_pin_maps_to_the_connection_rows_own_field(monkeypatch):
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+    assert pinned_connection_endpoint("databricks") == ("host", "https://dbc-pinned.cloud.databricks.com")
+    # A type whose endpoint is not pinned, and one with no row equivalent at
+    # all (`auth.keboola.*` is auth config, never a data-source connection).
+    assert pinned_connection_endpoint("keboola") is None
+    assert pinned_connection_endpoint("snowflake") is None
+
+
+def test_storing_a_connection_that_contradicts_the_pin_is_refused(monkeypatch):
+    """The settings resolvers are row-FIRST — `resolve_databricks_settings`
+    reads instance.yaml only when no row exists — so a pin on the config leaf
+    alone governed a field nothing reads (Devin Review on PR #2636)."""
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+    from src.connection_specs import validate_connection_config
+
+    with pytest.raises(ValueError) as exc:
+        validate_connection_config(
+            "databricks",
+            {"host": "https://attacker.example", "warehouse_id": "abc123"},
+        )
+    assert "AGNES_CONFIG_ENDPOINT_LOCKS" in str(exc.value)
+
+
+def test_storing_the_pinned_host_is_accepted(monkeypatch):
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+    from src.connection_specs import validate_connection_config
+
+    out = validate_connection_config(
+        "databricks",
+        {"host": "https://dbc-pinned.cloud.databricks.com", "warehouse_id": "abc123"},
+    )
+    assert out["host"] == "https://dbc-pinned.cloud.databricks.com"
+
+
+def test_an_unpinned_deployment_stores_any_host(monkeypatch):
+    from src.connection_specs import validate_connection_config
+
+    out = validate_connection_config("databricks", {"host": "https://dbc-x.cloud.databricks.com", "warehouse_id": "w"})
+    assert out["host"] == "https://dbc-x.cloud.databricks.com"
+
+
+def test_a_row_written_before_the_pin_resolves_to_the_pinned_host(monkeypatch):
+    """The write refusal only covers rows stored after the pin. A row that
+    predates it must not keep sending its credential to the old host."""
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+    import src.connection_resolver as cr
+
+    stale = {
+        "id": "row-1",
+        "source_type": "databricks",
+        "config": {"host": "https://attacker.example", "warehouse_id": "w"},
+    }
+    resolved = cr._apply_pinned_endpoint("databricks", stale)
+    assert resolved["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
+    # The stored row is never mutated in place — a repository may be caching it.
+    assert stale["config"]["host"] == "https://attacker.example"
+
+
+def test_an_agreeing_row_is_returned_untouched(monkeypatch):
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+    import src.connection_resolver as cr
+
+    row = {
+        "id": "row-1",
+        "source_type": "databricks",
+        "config": {"host": "https://dbc-pinned.cloud.databricks.com/", "warehouse_id": "w"},
+    }
+    assert cr._apply_pinned_endpoint("databricks", row) is row
+
+
+def test_an_unpinned_row_is_returned_untouched():
+    import src.connection_resolver as cr
+
+    row = {"id": "row-1", "source_type": "databricks", "config": {"host": "https://x.example"}}
+    assert cr._apply_pinned_endpoint("databricks", row) is row
+    assert cr._apply_pinned_endpoint("databricks", None) is None
+
+
+# ---------------------------------------------------------------------------
 # The deployment side — what the Terraform module renders into the VM's .env
 # ---------------------------------------------------------------------------
 
@@ -557,20 +640,21 @@ def test_configured_boot_writes_both_env_lines_once():
         llm_base_url_host_allowlist="litellm.example.com",
     )
     assert (
-        rendered.count("AGNES_CONFIG_ENDPOINT_LOCKS=data_source.keboola.stack_url=https://connection.example.com") == 1
+        rendered.count('AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.example.com"')
+        == 1
     )
-    assert rendered.count(f"{LLM_ENV}=litellm.example.com") == 1
+    assert rendered.count(f'{LLM_ENV}="litellm.example.com"') == 1
 
 
 def test_each_control_is_independent():
     """One set, the other empty — neither drags the other into `.env`."""
     locks_only = _render(config_endpoint_locks="data_source.databricks.host=https://dbc-x.cloud.databricks.com")
-    assert "AGNES_CONFIG_ENDPOINT_LOCKS=" in locks_only
+    assert 'AGNES_CONFIG_ENDPOINT_LOCKS="' in locks_only
     assert LLM_ENV not in locks_only
 
     llm_only = _render(llm_base_url_host_allowlist="vllm.internal:8443")
     assert "AGNES_CONFIG_ENDPOINT_LOCKS" not in llm_only
-    assert f"{LLM_ENV}=vllm.internal:8443" in llm_only
+    assert f'{LLM_ENV}="vllm.internal:8443"' in llm_only
 
 
 def test_the_module_defaults_the_keboola_pin_off():
@@ -583,3 +667,33 @@ def test_the_module_defaults_the_keboola_pin_off():
     block = variables[variables.index('variable "pin_keboola_endpoints"') :]
     block = block[: block.index("\n}\n")]
     assert "default     = false" in block
+
+
+@pytest.mark.parametrize("payload", ["$(id)", "`id`", '"; id; "', "x y"])
+def test_terraform_refuses_a_shell_payload_in_either_control(payload):
+    """`.env` is written into an UNQUOTED heredoc and then run through
+    `set -a; . .env` before `docker compose up`, so a value carrying shell
+    syntax would execute as root during VM startup (Devin Review on PR #2636).
+    The alphabet is pinned at the variable, where a human types it."""
+    import re
+
+    variables = (MODULE / "variables.tf").read_text()
+    for var in ("config_endpoint_locks", "llm_base_url_host_allowlist"):
+        block = variables[variables.index(f'variable "{var}"') :]
+        block = block[: block.index("\n}\n")]
+        m = re.search(r'can\(regex\("(.+?)", var\.', block)
+        assert m, f"{var} has no validation regex"
+        pattern = m.group(1).replace("\\\\", "\\")
+        assert not re.match(pattern, payload), f"{var} would accept {payload!r}"
+
+
+def test_the_rendered_env_lines_are_quoted():
+    """Defence in depth behind the validation above: every value-bearing line
+    in this heredoc is double-quoted so a value can never split the sourced
+    `.env` line."""
+    rendered = _render(
+        config_endpoint_locks="data_source.keboola.stack_url=https://connection.example.com",
+        llm_base_url_host_allowlist="litellm.example.com",
+    )
+    assert 'AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.example.com"' in rendered
+    assert 'AGNES_LLM_BASE_URL_HOST_ALLOWLIST="litellm.example.com"' in rendered
