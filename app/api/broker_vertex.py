@@ -95,11 +95,20 @@ def parse_vertex_path(normalized_path: str) -> VertexTarget | None:
     return VertexTarget(project=m.group(1), location=m.group(2), model=m.group(3), verb=m.group(4))
 
 
+# The multi-regions are served neither by the global host nor by the regional
+# "<region>-aiplatform" pattern -- "eu-aiplatform.googleapis.com" is not a host
+# Vertex answers on. They have their own endpoint namespace. Kept a closed set
+# so only these two names are ever interpolated into a hostname.
+_MULTI_REGIONS = frozenset({"eu", "us"})
+
+
 def vertex_upstream_base(region: str) -> str:
     """The pinned Vertex API host for a configured region."""
     r = (region or "").strip().lower()
     if r == "global":
         return "https://aiplatform.googleapis.com"
+    if r in _MULTI_REGIONS:
+        return f"https://aiplatform.{r}.rep.googleapis.com"
     return f"https://{r}-aiplatform.googleapis.com"
 
 

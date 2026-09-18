@@ -73,6 +73,16 @@ def test_upstream_base_global_vs_regional():
     assert bv.vertex_upstream_base("europe-west1") == "https://europe-west1-aiplatform.googleapis.com"
 
 
+def test_upstream_base_multi_regions_use_their_own_namespace():
+    # Measured against a live project on 2026-09-18: this host answers a turn
+    # on locations/eu, while both the global host and "eu-aiplatform" do not.
+    assert bv.vertex_upstream_base("eu") == "https://aiplatform.eu.rep.googleapis.com"
+    assert bv.vertex_upstream_base(" US ") == "https://aiplatform.us.rep.googleapis.com"
+    # A region that merely starts with one of them stays on the regional form.
+    assert bv.vertex_upstream_base("europe-west1") == "https://europe-west1-aiplatform.googleapis.com"
+    assert bv.vertex_upstream_base("us-east5") == "https://us-east5-aiplatform.googleapis.com"
+
+
 def test_validate_target_pins_project_and_location():
     t = bv.parse_vertex_path(_NATIVE)
     assert bv.validate_vertex_target(t, "proj-1", "europe-west1") is None
