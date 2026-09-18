@@ -10,6 +10,7 @@
  *   GET  /api/issues/{id}                     (both — owner-or-admin)
  *   POST /api/issues/{id}/comments            (both)
  *   POST /api/admin/issues/{id}/resolve       (mode "admin" only)
+ *   POST /api/admin/issues/{id}/unlink-external  (mode "admin" only)
  *   GET  /api/issues/{id}/screenshot          (both — plain <img>, cookie
  *                                               auth, when screenshot_path
  *                                               is set)
@@ -188,6 +189,20 @@
     tr.appendChild(el("td", { text: kindLabel(row.kind) }));
     var statusTd = el("td");
     statusTd.appendChild(statusBadge(row.status));
+    // "Which reports are parked", answered in the table. `external_error` is
+    // the stamp the outbound sender puts on a report it will not retry, and
+    // NOTHING clears it on its own — so without a marker here a parked report
+    // is indistinguishable from an ordinary open one and the operator has no
+    // signal at all. The tracker's own words are the title, so the queue can
+    // be scanned without opening every row; the full text is in the drawer.
+    // Admin-only, like the Reporter cell: this is the mirror's plumbing, not
+    // something a reporter has any business reading.
+    if (IS_ADMIN && row.external_error) {
+      var parked = badge("Parked", "danger");
+      // A string the TRACKER authored — `setAttribute`, never markup.
+      parked.setAttribute("title", row.external_error);
+      statusTd.appendChild(parked);
+    }
     tr.appendChild(statusTd);
     // `data-field` rather than a positional index: "mine" and "admin" don't
     // share a column count (the Reporter column only exists in admin mode),
@@ -288,6 +303,7 @@
 
     renderContext(row);
     renderScreenshot(row);
+    if (IS_ADMIN) renderExternal(row);
     if (IS_ADMIN) renderResolve(row);
     renderComments(row.comments || []);
 
@@ -376,12 +392,14 @@
       // The second sentence is the recovery, and this banner is the only
       // place a web-only admin can meet it: the resolve box is hidden here,
       // so unlike the CLI and MCP they never see the 409 whose hint names
-      // the command. Deliberately a command and not a button — releasing a
-      // report's status back to the local Resolve should not be one click
-      // away from Resolve itself.
+      // the route. It used to name the CLI command, because there was no
+      // control on this page at all; pointing at the External tracker panel
+      // instead is the whole point of that panel, and a sentence telling an
+      // admin to go and open a terminal, sitting a few pixels above a button
+      // that does the same thing, is how they end up doing neither.
       banner.textContent =
         "Tracked as " + row.external_key + " — resolve it in the support tracker and it syncs back here. " +
-        "If no tracker holds it any more: agnes admin issue unlink " + row.number + " --reason '<why>'";
+        "Clear the external link below if no tracker holds it any more.";
       banner.hidden = false;
       box.hidden = true;
     } else {
@@ -390,6 +408,46 @@
       var note = document.getElementById("iss-resolve-note");
       if (note) note.value = "";
     }
+  }
+
+  function renderExternal(row) {
+    // The mirror's state for this report, and the one route back. Hidden
+    // unless something IS holding it: a tracker key, a permanent send
+    // failure, or both. An instance that mirrors nothing never sees it.
+    var box = document.getElementById("iss-external");
+    if (!box) return;
+    var parked = !!row.external_error;
+    var linked = !!row.external_key;
+    if (!parked && !linked) {
+      box.hidden = true;
+      return;
+    }
+    var state = document.getElementById("iss-external-state");
+    var errBox = document.getElementById("iss-external-error");
+    state.textContent = linked
+      ? "Tracked as " + row.external_key + ". That tracker owns this report's status."
+      : "Never filed. The sender stopped retrying this report, so it is out of the outbound queue " +
+        "and nothing will put it back on its own.";
+    if (parked) {
+      // The tracker's OWN words, verbatim. A paraphrase is how an operator
+      // ends up fixing the wrong thing, and a bare "delivery failed" says
+      // nothing they can act on.
+      errBox.textContent = row.external_error;
+      errBox.hidden = false;
+    } else {
+      errBox.textContent = "";
+      errBox.hidden = true;
+    }
+    // These controls are ONE set reused for every report. Re-cleared on every
+    // render so a reason typed against the last report can never be submitted
+    // as the explanation for this one — and never defaulted or prefilled,
+    // because it is the only thing the audit row can say about why the
+    // report's status was handed back to the local Resolve.
+    var reason = document.getElementById("iss-external-reason");
+    var btn = document.getElementById("iss-external-clear");
+    reason.value = "";
+    btn.disabled = true;
+    box.hidden = false;
   }
 
   function renderComments(comments) {
@@ -529,6 +587,62 @@
       });
   }
 
+  function submitClearExternal() {
+    if (!currentDetailId || !IS_ADMIN) return;
+    // Pinned like submitComment/submitResolve: the callback re-renders the
+    // live drawer, so a response landing after the admin moved on would stamp
+    // this report's released state onto another's panel (#2402).
+    var issueId = currentDetailId;
+    var generation = detailGeneration;
+    var reasonBox = document.getElementById("iss-external-reason");
+    var btn = document.getElementById("iss-external-clear");
+    var reason = (reasonBox.value || "").trim();
+    // The third of four guards on "no reason, no clear": the button ships
+    // disabled, typing enables it, this survives someone re-enabling it from
+    // a console, and the server answers 400 missing_reason regardless.
+    if (!reason) {
+      reasonBox.focus();
+      return;
+    }
+    btn.disabled = true;
+    postJson("/api/admin/issues/" + encodeURIComponent(issueId) + "/unlink-external", { reason: reason })
+      .then(function (res) {
+        // Shared button: restore it before any early return, or the next
+        // report opens with Clear dead (#2402).
+        btn.disabled = false;
+        if (generation !== detailGeneration) {
+          // The drawer moved on. The clear DID happen, so refresh the list —
+          // just do not touch the panel now showing another report.
+          loadList();
+          return;
+        }
+        if (res.status !== 200) {
+          // A 409 says whether there was anything to clear, and its hint
+          // names what to do instead — surface it verbatim.
+          toast("warn", detailMessage(res.body, "Couldn't clear the external link."));
+          return;
+        }
+        // `res.body` is `repo.get()`'s shape plus `cleared_external_key` /
+        // `released_comments` — no `comments` key, so merge rather than
+        // replace or the thread on screen vanishes.
+        currentDetailRow = Object.assign({}, currentDetailRow, res.body);
+        renderDetail(currentDetailRow);
+        loadList();
+        var freed = res.body.cleared_external_key;
+        toast(
+          "ok",
+          freed
+            ? "Released #" + res.body.number + " from " + freed + "."
+            : "Cleared the send failure on #" + res.body.number + "."
+        );
+      })
+      .catch(function () {
+        btn.disabled = false;
+        if (generation !== detailGeneration) return;
+        toast("warn", "Couldn't clear the external link.");
+      });
+  }
+
   // ── Wiring ────────────────────────────────────────────────────────────
 
   var seg = document.getElementById("iss-status-filter");
@@ -571,6 +685,17 @@
   if (commentSubmitBtn) commentSubmitBtn.addEventListener("click", submitComment);
   var resolveBtn = document.getElementById("iss-resolve-btn");
   if (resolveBtn) resolveBtn.addEventListener("click", submitResolve);
+
+  // Typing a reason is what arms the clear. The button ships disabled in the
+  // markup, so an admin who never types one never has a control to click.
+  var reasonInput = document.getElementById("iss-external-reason");
+  var clearBtn = document.getElementById("iss-external-clear");
+  if (reasonInput && clearBtn) {
+    reasonInput.addEventListener("input", function () {
+      clearBtn.disabled = !reasonInput.value.trim();
+    });
+    clearBtn.addEventListener("click", submitClearExternal);
+  }
 
   loadList();
 })();

@@ -7882,13 +7882,15 @@ async def admin_issues_page(
     reporting design, pulled forward on its own (see ``/me/issues`` above and
     docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
 
-    Same static-shell shape as ``/me/issues``: list, filter, detail, reply
-    and resolve all run against the EXISTING JSON API (``GET
-    /api/admin/issues``, ``GET /api/issues/{id}``, ``POST
-    /api/issues/{id}/comments``, ``POST /api/admin/issues/{id}/resolve``) via
-    ``issue_pages.js`` in its admin mode — no new REST surface. Same
-    Postgres-only gate as ``/me/issues``: a DuckDB-backed instance redirects
-    home rather than rendering a queue that would 501 on load.
+    Same static-shell shape as ``/me/issues``: list, filter, detail, reply,
+    resolve and clearing a report's external-tracker link all run against the
+    EXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,
+    ``POST /api/issues/{id}/comments``, ``POST
+    /api/admin/issues/{id}/resolve``, ``POST
+    /api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its
+    admin mode — no new REST surface. Same Postgres-only gate as
+    ``/me/issues``: a DuckDB-backed instance redirects home rather than
+    rendering a queue that would 501 on load.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)

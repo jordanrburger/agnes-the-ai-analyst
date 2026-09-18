@@ -656,9 +656,16 @@ async def unlink_external(
     re-asserts ownership on its next push, so an unnecessary unlink undoes
     itself — which is also why this is safe to offer at all.
 
-    **No web button, deliberately.** ``/admin/issues`` names this command in
-    the banner instead: a button next to Resolve would make an act that
-    hands status back a convenience click.
+    **``/admin/issues`` offers this, and the ``reason`` is what keeps it
+    deliberate.** It did not at first — the banner named the CLI command
+    instead, on the grounds that a button beside Resolve would make handing
+    status back a convenience click. That reasoning held while the only
+    thing the page could show was a linked report; it does not hold for
+    ``external_error``, which nothing clears on its own, so a web-only
+    admin's report parked by a misclassified send failure had no ending at
+    all. The friction now lives where it belongs: the page's Clear button
+    ships disabled, types nothing into the reason for you, and stays
+    disabled until an admin has written one.
 
     ``404`` when there is no such report, ``409 not_externally_managed``
     when nothing was linked — never a silent 200, which would put an audit

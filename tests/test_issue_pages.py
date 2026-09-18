@@ -1,6 +1,4 @@
 """``/me/issues`` and ``/admin/issues`` — the reporter and admin-queue web
-
-import re
 pages for issue reports (issue reporting, step 3 of the design, pulled
 forward on its own — see docs/superpowers/specs/2026-09-09-issue-reporting-
 step1-design.md). Both are static shells: list/detail/comment/resolve are
@@ -226,16 +224,24 @@ class TestEveryAsyncPathIsGuarded:
         assert "var generation = ++listGeneration;" in src
         assert "generation !== listGeneration" in src
 
-    def test_comment_and_resolve_pin_the_issue_and_the_opening(self):
-        """Both used to read `currentDetailId` in their callbacks, so a
-        response landing after the user switched reports wrote into the wrong
-        drawer — while the server had correctly stored it on the original."""
+    def test_every_drawer_action_pins_the_issue_and_the_opening(self):
+        """Comment and resolve both used to read `currentDetailId` in their
+        callbacks, so a response landing after the user switched reports
+        wrote into the wrong drawer — while the server had correctly stored
+        it on the original.
+
+        The exact count is the ratchet: it is what makes a THIRD action
+        added without pinning (clear-external was) fail here rather than
+        pass by saying nothing. Three today — comment, resolve, clear
+        external link.
+        """
         src = self._source()
-        assert src.count("var issueId = currentDetailId;") == 2
-        assert src.count("var generation = detailGeneration;") == 2
+        assert src.count("var issueId = currentDetailId;") == 3
+        assert src.count("var generation = detailGeneration;") == 3
         # the request itself must address the pinned id, not the live one
         assert 'encodeURIComponent(currentDetailId) + "/comments"' not in src
         assert 'encodeURIComponent(currentDetailId) + "/resolve"' not in src
+        assert 'encodeURIComponent(currentDetailId) + "/unlink-external"' not in src
 
     def test_a_dropped_connection_never_strands_a_spinner(self):
         """`getJson` rejects on transport failure rather than returning a

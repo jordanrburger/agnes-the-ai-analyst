@@ -3169,8 +3169,15 @@ linkage on the report (`external_key`, `external_filed_at`,
 refreshed row plus `cleared_external_key`; `issue_comments.external_comment_id`
 is deliberately untouched. `reason` is required and recorded on the audit
 trail (`issue.external_unlinked`) — clearing the key is a deliberate act, not
-a convenience, which is also why `/admin/issues` names the CLI command in its
-banner rather than offering a button beside Resolve.
+a convenience.
+
+`/admin/issues` offers it, in the detail drawer's **External tracker** panel,
+and the required reason is what keeps it deliberate: the Clear button ships
+disabled, nothing prefills or defaults the reason, and it stays disabled
+until an admin has written one. The page named the CLI command in its banner
+instead until then, which worked while the only state it could show was a
+linked report — but a report parked by `external_error` has nothing clearing
+it automatically, so a web-only admin had no ending for it at all.
 
 It **releases rather than severs**: a tracker that still holds the item
 re-asserts ownership on its next push (`apply_external_change` restores the
@@ -3195,7 +3202,11 @@ tracker that is still configured. `409 not_externally_managed` when there was no
 unlink that released nothing.
 
 It also releases a report the OUTBOUND sender stamped with a permanent
-failure (`external_error` set, no `external_key`). That stamp takes a report
+failure (`external_error` set, no `external_key`). `/admin/issues` marks such
+a report **Parked** in its Status column (the stamp's own text on the chip's
+tooltip) and shows the tracker's refusal verbatim in the drawer, since a
+paraphrase of a refusal is how an operator ends up fixing the wrong thing.
+That stamp takes a report
 out of the send queue until a human clears it, and such a report never got a
 key — so keying the release on `external_key` alone would refuse exactly the
 rows that most need it, which is this feature's own trap one column over. The

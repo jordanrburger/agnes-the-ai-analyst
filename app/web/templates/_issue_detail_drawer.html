@@ -5,11 +5,13 @@
 
   Populated ENTIRELY client-side by js/issue_pages.js from the existing JSON
   API (`GET /api/issues/{id}`, `POST /api/issues/{id}/comments` and, in the
-  admin queue, `POST /api/admin/issues/{id}/resolve`) — no server-rendered
-  data here, so the same markup serves both pages. `is_admin_queue` (set by
-  the including template before this include) only toggles copy and whether
-  the Resolve section exists at all; the JS reads the SAME flag off
-  `#iss-page`'s `data-mode` attribute rather than trusting a second source.
+  admin queue, `POST /api/admin/issues/{id}/resolve` and `POST
+  /api/admin/issues/{id}/unlink-external`) — no server-rendered data here,
+  so the same markup serves both pages. `is_admin_queue` (set by the
+  including template before this include) only toggles copy and whether the
+  Resolve and External-tracker sections exist at all; the JS reads the SAME
+  flag off `#iss-page`'s `data-mode` attribute rather than trusting a second
+  source.
 
   Chrome follows the shared `.ds-drawer` right-side panel (drawer.css) — the
   same head/body anatomy every admin editor drawer already uses
@@ -47,6 +49,42 @@
         </div>
 
         {% if is_admin_queue %}
+        {#
+          What the external support mirror did with this report, and the one
+          route back. Rendered only when something IS holding the report — a
+          tracker key, a permanent send failure, or both — so an instance
+          that mirrors nothing never sees it.
+
+          `external_error` is the stamp with no automatic recovery behind
+          it: a transient failure leaves the row in the outbound queue and
+          the next tick re-sends, a permanent one stamps this column and
+          NOTHING clears it. Until this panel existed a web-only admin could
+          not see that a report was parked, let alone why.
+
+          The reason is REQUIRED, starts empty, and is never defaulted or
+          prefilled: clearing hands the report's status back to the local
+          Resolve, so it is a transfer of authority, and the reason is the
+          only thing the audit row can say about why. The button ships
+          disabled; `issue_pages.js` enables it once something non-blank has
+          been typed, re-clears both on every render (these controls are
+          reused for every report), and refuses a blank reason itself — the
+          server's `400 missing_reason` is the last of the four guards, not
+          the only one.
+        #}
+        <div id="iss-external" class="iss-external" hidden>
+          <h3 class="iss-section-title">External tracker</h3>
+          <p class="iss-external-state" id="iss-external-state"></p>
+          <p class="iss-external-error" id="iss-external-error" hidden></p>
+          <p class="iss-external-note">
+            Clearing releases this report and its comment thread from the tracker and hands
+            its status back to Resolve here. It goes on the audit trail with your reason.
+          </p>
+          {{ ds.drawer_field(id="iss-external-reason", label="Reason", type="textarea",
+                              placeholder="Why this report is being released, in a sentence.",
+                              attrs='maxlength="500" rows="2"') }}
+          {{ ds.button('Clear external link', variant='danger', id='iss-external-clear', disabled=True) }}
+        </div>
+
         <div id="iss-resolved-banner" class="iss-resolved-banner" hidden></div>
         <div id="iss-resolve-box" class="iss-resolve">
           <h3 class="iss-section-title">Resolve</h3>
