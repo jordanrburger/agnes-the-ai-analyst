@@ -850,6 +850,56 @@ class TestStartupHardStops:
         assert out[2]["exit_code"] == 1 and code == 1 and exits == [1]
 
 
+class TestSignalDuringSlowStartup:
+    """Devin review: a signal during a startup request armed the same 2 s
+    force-exit timer used for a blocked writer, so a startup slower than
+    that died with `os._exit` and no `CLI_EXIT` at all — the transcript
+    looked like an unhandled process death. During startup the timer now
+    writes the framed record itself.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _restore_signal_handlers(self):
+        import signal as signal_mod
+
+        saved = {sig: signal_mod.getsignal(sig) for sig in (signal_mod.SIGINT, signal_mod.SIGTERM)}
+        yield
+        for sig, handler in saved.items():
+            signal_mod.signal(sig, handler)
+
+    def test_sigterm_while_the_create_is_still_blocked_still_writes_cli_exit(self, monkeypatch, capsys):
+        import os
+        import signal as signal_mod
+
+        monkeypatch.setattr(j, "HARD_EXIT_S", 0.05)
+        monkeypatch.setattr("sys.stdin", _idle_stdin())
+        exited = threading.Event()
+        exits = []
+
+        def record_exit(code):
+            exits.append(code)
+            exited.set()
+
+        monkeypatch.setattr(j, "_hard_exit", record_exit)
+
+        def slow_open(slug):
+            os.kill(os.getpid(), signal_mod.SIGTERM)
+            # Return only once the deadline already fired: this is the
+            # scenario — a startup request outliving `HARD_EXIT_S`.
+            assert exited.wait(5), "the startup deadline never fired"
+            return "s-new", None
+
+        monkeypatch.setattr("cli.commands.chat._open_session", slow_open)
+        monkeypatch.setattr(
+            "cli.commands.chat._resume_session", lambda sid: pytest.fail("startup must abort on the signal")
+        )
+        code = j.run_jsonl(slug="bot", session_id=None, expected_protocol=None)
+        out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert [r["type"] for r in out] == ["HELLO", "CLI_EXIT"]  # exactly one terminal record
+        assert out[-1]["reason"] == "sigterm" and out[-1]["exit_code"] == 143
+        assert code == 143 and exits[0] == 143
+
+
 class TestStartupAbort:
     """Devin review: `exit`/EOF sent right after `HELLO` could not abort
     startup, because stdin was only read once both startup requests had

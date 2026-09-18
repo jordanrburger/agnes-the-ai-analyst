@@ -451,6 +451,11 @@ class _SignalState:
 
     def __init__(self) -> None:
         self.reason: str | None = None
+        # Set by `run_jsonl` for the duration of the startup phase only:
+        # while a session call blocks the main thread, a signal's deadline
+        # timer calls this instead of `os._exit`, so the abort still gets
+        # its `CLI_EXIT`. `None` again once a `Coordinator` owns shutdown.
+        self.startup_exit: Callable[[str, int], None] | None = None
 
 
 def _fatal_for_exception(exc: BaseException) -> tuple[str, int, str]:
@@ -1224,7 +1229,42 @@ def run_turn(coord: Coordinator, op_id: str, text: str) -> None:
 # --------------------------------------------------------------------------
 
 
-def _startup_failed(out: Output, err: tuple[int, Any, str], created: str | None) -> int:
+class _StartupExit:
+    """Writes the startup phase's one terminal record, from whichever thread.
+
+    Two threads can end startup: the main thread (a request came back, a
+    checkpoint fired, a hard stop was raised) and the timer a SIGINT/
+    SIGTERM arms while a session call still blocks the main thread. The
+    first to `claim()` writes; the other writes nothing, so a client never
+    sees two `CLI_EXIT`s or a record after one. `created` is kept current
+    so the timer can name the session the POST already opened.
+
+    Once startup is over, `run_jsonl` claims the guard itself and clears
+    `_SignalState.startup_exit`: a still-pending timer then degenerates to
+    the plain hard deadline it was before, and the `Coordinator` owns
+    every later record.
+    """
+
+    def __init__(self, out: Output) -> None:
+        self._out = out
+        self._lock = threading.Lock()
+        self._claimed = False
+        self.created: str | None = None
+
+    def claim(self) -> bool:
+        with self._lock:
+            if self._claimed:
+                return False
+            self._claimed = True
+            return True
+
+    def on_signal(self, reason: str, code: int) -> None:
+        if self.claim():
+            self._out.write(cli_exit(reason, code, self.created))
+        _hard_exit(code)
+
+
+def _startup_failed(guard: _StartupExit, out: Output, err: tuple[int, Any, str], created: str | None) -> int:
     """Write `FATAL startup_failed` + `CLI_EXIT` and hard-exit with code 1.
 
     `created` is set when a fresh session was already opened before the
@@ -1233,13 +1273,14 @@ def _startup_failed(out: Output, err: tuple[int, Any, str], created: str | None)
     or the freshly created session is unreachable through this process.
     """
     status, body, message = err
-    out.write(fatal("startup_failed", message, status=status, body=body, session_id=created))
-    out.write(cli_exit("fatal", 1, created))
+    if guard.claim():
+        out.write(fatal("startup_failed", message, status=status, body=body, session_id=created))
+        out.write(cli_exit("fatal", 1, created))
     _hard_exit(1)
     return 1
 
 
-def _startup_fatal(out: Output, exc: BaseException, created: str | None) -> int:
+def _startup_fatal(guard: _StartupExit, out: Output, exc: BaseException, created: str | None) -> int:
     """Frame a hard stop raised by a startup request as `FATAL` + `CLI_EXIT`.
 
     The shared HTTP client's response hooks raise two deliberate hard stops
@@ -1251,8 +1292,9 @@ def _startup_fatal(out: Output, exc: BaseException, created: str | None) -> int:
     Same codes, same exit statuses, both phases.
     """
     code, exit_code, message = _fatal_for_exception(exc)
-    out.write(fatal(code, message, session_id=created))
-    out.write(cli_exit("fatal", exit_code, created))
+    if guard.claim():
+        out.write(fatal(code, message, session_id=created))
+        out.write(cli_exit("fatal", exit_code, created))
     _hard_exit(exit_code)
     return exit_code
 
@@ -1292,7 +1334,7 @@ def _startup_abort_reason(lines: queue.Queue[StdinItem]) -> str | None:
     return None
 
 
-def _abort_during_startup(out: Output, reason: str, created: str | None) -> int:
+def _abort_during_startup(guard: _StartupExit, out: Output, reason: str, created: str | None) -> int:
     """`exit`/EOF arrived before `SESSION`: `CLI_EXIT` only, exit code 0.
 
     No `SESSION` and no `FATAL` — the client asked to stop, which is not an
@@ -1300,12 +1342,13 @@ def _abort_during_startup(out: Output, reason: str, created: str | None) -> int:
     `CLI_EXIT.session_id` so the client can resume or delete it rather than
     leak it.
     """
-    out.write(cli_exit(reason, 0, created))
+    if guard.claim():
+        out.write(cli_exit(reason, 0, created))
     _hard_exit(0)
     return 0
 
 
-def _signal_during_startup(out: Output, reason: str, created: str | None) -> int:
+def _signal_during_startup(guard: _StartupExit, out: Output, reason: str, created: str | None) -> int:
     """A SIGINT/SIGTERM landed before any `Coordinator` existed to catch it.
 
     No `FATAL` — a signal isn't an error — just `CLI_EXIT{reason, exit_code,
@@ -1316,7 +1359,8 @@ def _signal_during_startup(out: Output, reason: str, created: str | None) -> int
     the signal landed before `_open_session` even returned).
     """
     code = _SIGNAL_EXIT_CODES[reason]
-    out.write(cli_exit(reason, code, created))
+    if guard.claim():
+        out.write(cli_exit(reason, code, created))
     _hard_exit(code)
     return code
 
@@ -1420,7 +1464,17 @@ def _install_signal_handlers(state: _SignalState) -> None:
 
         def handler(signum: int, frame: Any) -> None:
             state.reason = reason
-            _arm_hard_deadline(code)
+            startup_exit = state.startup_exit
+            if startup_exit is None:
+                _arm_hard_deadline(code)
+            else:
+                # Startup phase: the main thread is (or may be) blocked in a
+                # session call and cannot reach its own signal checkpoint, so
+                # the deadline writes the framed `CLI_EXIT` itself instead of
+                # force-exiting silently.
+                timer = threading.Timer(HARD_EXIT_S, startup_exit, [reason, code])
+                timer.daemon = True
+                timer.start()
 
         return handler
 
@@ -1574,11 +1628,17 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     # because a handler only sets a flag and arms the hard deadline — it
     # writes no record, so `HELLO` is still the first record out.
     signal_state = _SignalState()
+    guard = _StartupExit(out)
+    # While startup owns the process, a signal's deadline must still write
+    # the framed `CLI_EXIT` (the main thread can be blocked in a session
+    # call far longer than `HARD_EXIT_S`); `_main_loop` takes that duty
+    # back below, where the plain force-exit deadline is right again.
+    signal_state.startup_exit = guard.on_signal
     _install_signal_handlers(signal_state)
 
     out.write(hello(cli_version))
     if signal_state.reason is not None:
-        return _signal_during_startup(out, signal_state.reason, None)
+        return _signal_during_startup(guard, out, signal_state.reason, None)
 
     if expected_protocol is not None and expected_protocol != PROTOCOL:
         out.write(
@@ -1587,6 +1647,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
                 f"this CLI speaks protocol {PROTOCOL}, client expects {expected_protocol}",
             )
         )
+        guard.claim()
         out.write(cli_exit("fatal", 2, None))
         _hard_exit(2)
         return 2
@@ -1608,33 +1669,40 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     try:
         abort = _startup_abort_reason(lines)
         if abort is not None:
-            return _abort_during_startup(out, abort, None)
+            return _abort_during_startup(guard, out, abort, None)
         if session_id is None:
             assert slug is not None  # typer's own option validation guarantees one of the two
             created, err = chat_mod._open_session(slug)
             if err is not None:
-                return _startup_failed(out, err, None)
+                return _startup_failed(guard, out, err, None)
+            guard.created = created  # a signal timer firing from here on can name it
             session_id = created
         if signal_state.reason is not None:
-            return _signal_during_startup(out, signal_state.reason, created)
+            return _signal_during_startup(guard, out, signal_state.reason, created)
         abort = _startup_abort_reason(lines)
         if abort is not None:
-            return _abort_during_startup(out, abort, created)
+            return _abort_during_startup(guard, out, abort, created)
         assert session_id is not None
         body, err = chat_mod._resume_session(session_id)
         if err is not None:
-            return _startup_failed(out, err, created)
+            return _startup_failed(guard, out, err, created)
         if signal_state.reason is not None:
-            return _signal_during_startup(out, signal_state.reason, created)
+            return _signal_during_startup(guard, out, signal_state.reason, created)
         abort = _startup_abort_reason(lines)
         if abort is not None:
-            return _abort_during_startup(out, abort, created)
+            return _abort_during_startup(guard, out, abort, created)
     except AgnesTransportError as exc:
-        return _startup_failed(out, (0, {"text": exc.user_message}, exc.user_message), created)
+        return _startup_failed(guard, out, (0, {"text": exc.user_message}, exc.user_message), created)
     except BaseException as exc:  # noqa: BLE001 - framed as FATAL, never left to the human-facing handler
-        return _startup_fatal(out, exc, created)
+        return _startup_fatal(guard, out, exc, created)
 
     assert session_id is not None and body is not None
+    # Startup is over: claim the guard so a signal timer armed moments ago
+    # can no longer write a second terminal record (it degenerates to the
+    # ordinary force-exit deadline), and hand later signals back to the
+    # plain `_arm_hard_deadline` path the `Coordinator` is built around.
+    guard.claim()
+    signal_state.startup_exit = None
     messages, truncated = cap_messages(body.get("messages", []))
     out.write(
         session_record(

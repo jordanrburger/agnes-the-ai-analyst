@@ -189,23 +189,25 @@ class TestStartup:
         recs = c.read_until("CLI_EXIT")
         assert recs[1]["type"] == "FATAL" and recs[1]["session_id"] == "s1" and c.exit_code() == 1
 
-    def test_exit_during_slow_create_aborts(self, fake, child_factory):
+    def test_signal_during_slow_create_aborts_with_cli_exit(self, fake, child_factory):
         fake.script["create_hold"] = threading.Event()  # server blocks POST /sessions until set
         c = child_factory("bot", "--jsonl")
         c.read()
         c.send({"op": "exit", "op_id": "e"})
         # the CLI has not read stdin yet (SESSION not out); SIGTERM is the client's way to abort a slow startup
         c.proc.send_signal(signal.SIGTERM)
-        # `exit_code()` is the raw, unnormalized return code: signal
-        # handlers are installed BEFORE HELLO is written (and before any
-        # network call), so reading HELLO above is proof they are already
-        # armed — the handler runs immediately, and since `_open_session`
-        # is still blocked on the held POST, it's the hard deadline that
-        # forces a real `os._exit(143)` — a positive 143. An unhandled raw
-        # kill (handler never installed, or never ran) would show up as the
-        # negative `-15` instead; `signaled()` makes that distinction explicit.
-        code = c.exit_code(timeout=5)
-        assert code == 143
+        # Signal handlers are installed BEFORE HELLO is written (and before
+        # any network call), so reading HELLO above is proof they are armed.
+        # `_open_session` is still blocked on the held POST, so the startup
+        # deadline fires — and, per the protocol, it writes the framed
+        # `CLI_EXIT` itself rather than force-exiting silently.
+        rec = c.read(timeout=5)
+        assert rec["type"] == "CLI_EXIT" and rec["reason"] == "sigterm" and rec["exit_code"] == 143
+        # `exit_code()` is the raw, unnormalized return code: a real
+        # `os._exit(143)` is a positive 143, while an unhandled raw kill
+        # (handler never installed, or never ran) would show up as the
+        # negative `-15`; `signaled()` makes that distinction explicit.
+        assert c.exit_code(timeout=5) == 143
         assert c.signaled() is None
         fake.script["create_hold"].set()
 

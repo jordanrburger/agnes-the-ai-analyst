@@ -296,7 +296,10 @@ Triggers: `exit`, `delete`, stdin EOF, `SIGINT`, `SIGTERM`, `EPIPE` on
 stdout, and any `FATAL`. A daemon hard-deadline timer (`AGNES_CHAT_JSONL_
 HARD_EXIT_S`, default 2.0s) is armed the instant a trigger fires and force-
 exits regardless of a stuck writer or lock — final records are therefore
-best-effort under backpressure. `exit`/EOF/signals **keep the session** and
+best-effort under backpressure. During startup that same deadline writes
+`CLI_EXIT` itself before exiting, so a signal sent while a session call is
+still in flight (which can outlast the deadline by a lot) is framed rather
+than looking like an unhandled process death. `exit`/EOF/signals **keep the session** and
 do **not** cancel a running turn (a REPL disconnect does the same today); a
 client that wants the run stopped sends `cancel` with the turn's `op_id`,
 waits for that turn's `TURN_END`, then `exit`.
