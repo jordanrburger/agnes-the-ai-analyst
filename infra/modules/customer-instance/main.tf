@@ -799,8 +799,21 @@ resource "google_compute_instance" "vm" {
     # 2026-08) — the app-visible value rides `instance_branding_b64`'s
     # `data_source.type` first-boot seed instead. See
     # `instance_data_source_map` above.
-    data_source                     = var.data_source
-    keboola_stack_url               = var.keboola_stack_url
+    data_source       = var.data_source
+    keboola_stack_url = var.keboola_stack_url
+    # #2515 credential-endpoint egress. Assembled here rather than in the
+    # shell so "which leaves are pinned" is reviewable in the plan diff, and
+    # so an instance with no `keboola_stack_url` renders an empty string
+    # (= nothing pinned) instead of three locks pointing at "".
+    config_endpoint_locks = join(",", compact(concat(
+      var.pin_keboola_endpoints && var.keboola_stack_url != "" ? [
+        "data_source.keboola.stack_url=${var.keboola_stack_url}",
+        "auth.keboola.stack_url=${var.keboola_stack_url}",
+        "auth.keboola.oauth_host=${var.keboola_stack_url}",
+      ] : [],
+      [var.config_endpoint_locks],
+    )))
+    llm_base_url_host_allowlist     = var.llm_base_url_host_allowlist
     seed_admin_email                = var.seed_admin_email
     seed_admin_password             = var.enable_seed_password ? var.seed_admin_password : ""
     role                            = each.value.role

@@ -467,12 +467,67 @@ def load_instance_config(*, strict: bool = False) -> dict:
         _last_built_instance_config_id = id(_instance_config)
         return _instance_config
 
+    # LAST, over both layers: a deployment-pinned credential endpoint wins
+    # over whatever instance.yaml (static or overlay) holds underneath it.
+    # Applied here rather than at each reader so a single place decides, and
+    # applied to the value that is about to be cached so the early cache-hit
+    # return above and the degraded `_last_good_config` returns both serve an
+    # already-pinned config.
+    base = _apply_config_endpoint_locks(base)
+
     _instance_config = base
     _last_good_config = base
     _loaded_once = True
     _overlay_cache_fingerprint = current_fingerprint
     _last_built_instance_config_id = id(_instance_config)
     return _instance_config
+
+
+def _apply_config_endpoint_locks(config: dict) -> dict:
+    """Overwrite each credential-endpoint leaf an operator pinned through
+    ``AGNES_CONFIG_ENDPOINT_LOCKS`` with the pinned value (#2515).
+
+    The write side (``POST /api/admin/server-config``) refuses a patch that
+    touches a pinned leaf, so in the ordinary case the two agree and this is a
+    no-op. It still has to run: the overlay may already hold an older value
+    from before the operator pinned the field, a restored backup or a
+    hand-edited file can reintroduce one, and the static
+    ``config/instance.yaml`` is never written through the editor at all. What
+    makes the lock real is that the value the READERS see comes from the
+    deployment.
+
+    Never raises — a lock that cannot be applied must not take config loading
+    (i.e. every request path) down with it.
+    """
+    try:
+        from src.orchestrator_security import get_config_endpoint_locks
+
+        locks = get_config_endpoint_locks()
+    except Exception:  # an unreadable policy is "nothing pinned", never an outage
+        logger.exception("could not resolve the pinned credential endpoints; serving config as loaded")
+        return config
+    if not locks:
+        return config
+    for path, value in locks.items():
+        node = config
+        for key in path[:-1]:
+            child = node.get(key)
+            if not isinstance(child, dict):
+                child = {}
+                node[key] = child
+            node = child
+        previous = node.get(path[-1])
+        node[path[-1]] = value
+        if previous is not None and previous != value:
+            _warn_once(
+                f"endpoint_lock:{'.'.join(path)}",
+                (
+                    f"instance.yaml sets {'.'.join(path)}={previous!r} but the deployment pins it to "
+                    f"{value!r} via AGNES_CONFIG_ENDPOINT_LOCKS — the pinned value is in force. "
+                    "Remove the stale value from the config, or drop the lock on the deployment side."
+                ),
+            )
+    return config
 
 
 def get_value(*keys, default=None) -> Any:

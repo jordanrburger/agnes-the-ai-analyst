@@ -809,6 +809,63 @@ variable "keboola_stack_url" {
   default     = ""
 }
 
+variable "pin_keboola_endpoints" {
+  description = <<-EOT
+    Pin the Keboola credential endpoints — `data_source.keboola.stack_url`,
+    `auth.keboola.stack_url`, `auth.keboola.oauth_host` — to
+    `keboola_stack_url` via AGNES_CONFIG_ENDPOINT_LOCKS (#2515). Those fields
+    are where the Storage token and the OAuth client secret are SENT, and
+    they are editable in /admin/server-config — so an admin could otherwise
+    redirect a credential they never see in clear. Pinned means: this value is
+    what the runtime uses, the admin panel renders the field read-only, and a
+    save touching it is refused (409).
+
+    OFF by default, and deliberately so. It asserts that ONE stack URL serves
+    both the data source and the auth provider, which is the ordinary
+    deployment but not a guarantee: an instance whose `auth.keboola.*` points
+    somewhere else would have its sign-in re-pointed by the pin. Turn it on
+    per instance once you have confirmed the single-stack assumption holds —
+    the app-side default is "nothing pinned", so until then behaviour is
+    unchanged. A no-op unless `keboola_stack_url` is set.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "config_endpoint_locks" {
+  description = <<-EOT
+    Extra AGNES_CONFIG_ENDPOINT_LOCKS entries, comma-separated
+    `<dotted.key.path>=<value>` (#2515), merged with whatever
+    `pin_keboola_endpoints` contributes. This is the escape hatch for
+    everything that convenience flag does not cover: `data_source.databricks.
+    host`, or a deployment whose auth stack differs from its data stack.
+
+    Only these four paths are lockable — `auth.keboola.stack_url`,
+    `auth.keboola.oauth_host`, `data_source.keboola.stack_url`,
+    `data_source.databricks.host`. Anything else is dropped by the app with a
+    warning naming the path.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "llm_base_url_host_allowlist" {
+  description = <<-EOT
+    Hosts an `ai.provider: openai_compat` endpoint may be pointed at
+    (comma-separated `host[:port]`) — AGNES_LLM_BASE_URL_HOST_ALLOWLIST
+    (#2515). The resolved `ai.api_key` is sent there as a bearer token and
+    `ai.base_url` is admin-editable, so the destination is pinned by the
+    deployment rather than by whoever can reach the config editor.
+
+    DEFAULT-CLOSED on the app side: empty allows nothing. An instance on the
+    shipped `ai.provider: anthropic` never reads `base_url`, so leaving this
+    empty is correct for it; set it only when running a LiteLLM/vLLM/
+    OpenRouter endpoint.
+  EOT
+  type        = string
+  default     = ""
+}
+
 variable "image_repo" {
   description = <<-EOT
     Docker image repo the instance runs (and extracts host artifacts from).
