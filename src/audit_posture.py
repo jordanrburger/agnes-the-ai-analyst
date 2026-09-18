@@ -179,6 +179,11 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/facts/stats/rebuild": "facts.stats.rebuild",
+    # -- app.api.admin_session_analysis --
+    # A dry-run diagnostic: reports what a backfill would cost, spends and
+    # writes nothing. POST only because it takes no cacheable identity.
+    "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
+    "POST /api/admin/session-analysis/run": "session_analysis.run",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -323,6 +328,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{slug}/responses": "agent.invoke",
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
+    "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
     # -- app.api.agent_schedules -----------------------------------------------
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.delete",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
@@ -338,6 +344,9 @@ POSTURE: dict[str, str] = {
     # -- app.api.agent_webhooks ------------------------------------------------
     "DELETE /api/v1/agents/{slug}/webhooks/{webhook_id}": "agent.webhook.delete",
     "POST /api/v1/agents/{slug}/webhooks": "agent.webhook.create",
+    # -- app.api.admin_agents --------------------------------------------------
+    "DELETE /api/admin/agents/{agent_id}": "agent.admin_delete",
+    "POST /api/admin/agents/{agent_id}/revoke-tokens": "agent.admin_tokens_revoke",
     # -- app.api.agents_admin --------------------------------------------------
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
@@ -369,7 +378,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/chat/sessions/{chat_id}": "chat.session.archive",
     "DELETE /api/chat/sessions/{chat_id}/permanent": "chat.session.delete",
     "POST /api/chat/sessions": "chat.session.create",
+    "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
+    "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
+    "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
+    "POST /api/chat/status/ticket": "chat.status.ticket",
     "PUT /api/chat/journey": "chat.journey_update",
     "PUT /api/chat/sessions/{chat_id}/archived": "chat.session.archive",
     "PUT /api/chat/sessions/{chat_id}/pin": "chat.session.pin_set",
@@ -411,6 +424,11 @@ POSTURE: dict[str, str] = {
     # (owner|viewer — app/api/data_apps.py::patch_data_app); the handler
     # always writes its own row(s), so the fallback here is never used.
     "PATCH /api/data-apps/{slug}": "data_app.set_description",
+    # The primary/success action. The `repo_mode='linked'` branch (#2345)
+    # writes its own cataloged `data_app.link_create` row instead — a
+    # different domain effect (a catalogue entry for an app running
+    # elsewhere, no repo and no container), and the posture contract names
+    # one action per route, not one per branch.
     "POST /api/data-apps": "data_app.create",
     "POST /api/data-apps/reap-idle": "data_app.reap_idle",
     # apps-runner's own report-back channel (Wave 2 — Task 3): a single route
@@ -426,6 +444,15 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/preview-grant": "data_app.preview_grant",
     "POST /api/data-apps/{slug}/stop": "data_app.stop",
     "PUT /api/data-apps/{slug}/secrets": "data_app.secrets_update",
+    # -- app.api.data_apps_tables (app-owned tables, task C) --------------------
+    # `POST /api/data-apps/compact-tables` (task G): nightly (or manually
+    # triggered) compaction sweep over EVERY declared app-owned table across
+    # every app — `require_admin`-gated, called by the scheduler whose bearer
+    # resolves to a synthetic Admin, same shape as `data_app.reap_idle` above.
+    "POST /api/data-apps/compact-tables": "data_app.tables_compact",
+    "DELETE /api/data-apps/{slug}/tables/{table}": "data_app.table_delete",
+    "POST /api/data-apps/{slug}/tables/{table}/rows": "data_app.table_rows_append",
+    "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
     # -- app.api.data_apps_git -------------------------------------------------
     # Same fetch-vs-push shape as app.marketplace_server.git_router above,
     # applied to one app's own repo instead of the aggregated marketplace.
@@ -517,6 +544,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/me/display-name": "user_display_name_updated",
     "POST /api/me/elevation": "admin_elevation_paused",
     "POST /api/me/onboarded": "user_onboarded",
+    "POST /api/me/setup-code": "setup_code_minted",
     # -- app.api.memory --------------------------------------------------------
     "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
     "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
@@ -756,6 +784,14 @@ POSTURE: dict[str, str] = {
     # not the emitter.
     "POST /admin/view-as": "view_as.start",
     "POST /admin/view-as/exit": "view_as.end",
+    # -- app.api.issues (issue reporting, step 1) -------------------------
+    "POST /api/issues": "issue.report",
+    "PUT /api/issues/{issue_id}/screenshot": "issue.screenshot",
+    "POST /api/issues/{issue_id}/comments": "issue.comment",
+    "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
+    "POST /api/admin/issues/{issue_id}/unlink-external": "issue.external_unlinked",
+    # -- app.api.support -------------------------------------------------------
+    "POST /api/support/changes": "issue.external_changes_applied",
 }
 
 
@@ -879,6 +915,17 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
     # -- app.api.admin_reports --
     "GET /api/admin/reports/marketplace-digest": "reports.marketplace_digest",
+    # -- app.api.admin_session_analysis --
+    "GET /api/admin/session-analysis/audit": "exempt:ui_support",
+    # NOT ui_support. That reason is defined as "list/lookup backing a page,
+    # no sensitive content", and this route returns per-conversation prose
+    # about OTHER USERS' conversations — task summaries, failure detail,
+    # what the user said. It is the same shape of access as
+    # `admin.sessions_browse` below, which is cataloged, so this is too.
+    "GET /api/admin/session-analysis/facets": "session_analysis.facets_browse",
+    "GET /api/admin/session-analysis/status": "exempt:ui_support",
+    "GET /api/admin/session-analysis/summary": "exempt:ui_support",
+    "GET /api/admin/session-analysis/tools": "exempt:ui_support",
     # -- app.api.admin_sessions --
     "GET /api/admin/sessions/facets": "exempt:ui_support",
     "GET /api/admin/sessions/kpis": "exempt:ui_support",
@@ -985,6 +1032,15 @@ READ_POSTURE: dict[str, str] = {
     # action rather than exempt:ui_support per the read-posture policy.
     "GET /api/admin/telemetry/chat-cost": "usage.chat_cost",
     "GET /api/admin/telemetry/export": "usage.export",
+    # Cross-workload cost/detail/feedback reads (LLM observability design
+    # 2026-09-08 §3.4/§3.5) — same cross-user disclosure class as chat-cost
+    # right above, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/llm-cost": "usage.llm_cost",
+    "GET /api/admin/telemetry/llm-calls": "usage.llm_calls",
+    "GET /api/admin/telemetry/feedback": "usage.feedback_list",
+    # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
+    # aggregate like chat-cost, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/next-actions": "usage.next_actions",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",
@@ -996,8 +1052,25 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/sessions/download-all": "session_bulk_download",
     "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download": "session_download",
     # -- app.api.agent_runtime --
+    # A caller reading their OWN agents' run history (the run detail's
+    # `prompt` is the prompt they or their own schedule supplied), and the
+    # attention feed is scoped to `owner_user_id` — so `self` throughout,
+    # same as `/usage` and `/schedules` beside it.
+    "GET /api/v1/agent-runs/attention": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
-    "GET /api/v1/jobs/{job_id}": "exempt:noise",
+    # Not noise like the admin worker-queue read below: a completed read
+    # here hands back `result` -- the agent's actual answer, the owner's own
+    # content, not an ops status blip -- so it is a real, cataloged read
+    # action. Self-audited (not left to AuditFallbackMiddleware): PAT
+    # resolution can write its own `token.first_use_new_ip` row earlier in
+    # the SAME request (MCP transport auth records no client IP, so this
+    # route's localhost self-call from `agent_job_get` looks like a new IP
+    # to the token), which would leave the fallback's zero-counter check
+    # believing this route's own action already fired and skip it --
+    # exactly on the PAT-over-MCP path this route exists for.
+    "GET /api/v1/jobs/{job_id}": "agent.job_read",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     # -- app.api.agent_sessions --
@@ -1026,10 +1099,42 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/catalog/metrics/{metric_path:path}": "exempt:ui_support",
     "GET /api/catalog/profile/{table_name}": "exempt:ui_support",
     "GET /api/catalog/tables": "exempt:ui_support",
+    # -- app.api.chat_citation --
+    # What the chat's citation panel shows for one `sources` chip (#2258). It
+    # composes reads that are each already declared here, and takes the
+    # WEAKEST-privilege classification of the set rather than inventing one:
+    # the catalog reads it fans out to are `exempt:ui_support`
+    # (`/api/catalog/tables`, `/api/catalog/profile/{table_name}` — which
+    # serves min/max/sample_values, strictly more than this does), as are the
+    # metric and glossary lookups.
+    #
+    # Deliberately NOT `catalog.schema`, and the distinction is the point:
+    # that action belongs to `GET /api/v2/schema/{table_id}`, the AGENT-facing
+    # schema API an analyst reaches with a durable credential. This route is
+    # browser-only by construction (see its `_EXEMPT` entry in
+    # tests/test_documentation_api_triple_surface.py) and its column list is
+    # the same one `/catalog/t/{table_id}` draws for the same caller through
+    # the same helper (`app.web.catalog_view.table_columns`) — and that route
+    # is declared `exempt:ui_support` a few hundred lines below. Classifying
+    # the panel harder than the page it mirrors would record one read under
+    # two names depending on which pixel the reader clicked.
+    #
+    # Nothing here is an audit gap: a document's TEXT is not served by this
+    # route — the client fetches it from
+    # `/api/collections/{id}/files/{id}/preview`, which is cataloged as
+    # `collection.file_preview` and writes its own row.
+    "GET /api/chat/citation": "exempt:ui_support",
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    # A self-service read of the caller's OWN session's measured cost
+    # (TEAG-28) -- ownership-gated in the handler the same way as the
+    # messages/files reads right below, so it carries the same exemption.
+    "GET /api/chat/sessions/{chat_id}/cost": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
+    # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
+    # UI affordance over the caller's own turn, no sensitive content.
+    "GET /api/chat/sessions/{chat_id}/next-actions/memory": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
     # -- app.api.chat_copresence --
     "GET /api/chat/{session_id}/messages": "exempt:self",
@@ -1066,6 +1171,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/connectors/manifest": "exempt:ui_support",
     "GET /api/connectors/params": "exempt:ui_support",
     "GET /api/connectors/{slug}/prompt": "exempt:ui_support",
+    # -- app.api.conversations_export (design 2026-09-08 §3.12) --
+    # The evaluation-corpus pull. Real content (messages, tool calls), so a
+    # cataloged action rather than exempt -- same reasoning as
+    # `catalog.sample` / `collection.file_preview` above.
+    "GET /api/admin/conversations/corpus": "conversations.export",
     # -- app.api.cowork_bundle --
     "GET /api/user/setup-tokens": "exempt:self",
     # -- app.api.data --
@@ -1076,6 +1186,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/data-apps/{slug}": "exempt:ui_support",
     "GET /api/data-apps/{slug}/logs": "data_app.logs_read",
     "GET /api/data-apps/{slug}/readiness": "exempt:health",
+    # -- app.api.data_apps_tables (app-owned tables, task C) --
+    # Declaration + running stats (row/size/part counts) only — no row
+    # content ever comes back from either GET.
+    "GET /api/data-apps/{slug}/tables": "exempt:ui_support",
+    "GET /api/data-apps/{slug}/tables/{table}": "exempt:ui_support",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     # -- app.api.data_apps_proxy --
@@ -1174,9 +1289,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/mcp/http": "exempt:noise",
     # -- app.api.mcp_user_secrets --
     "GET /api/mcp/sources/{source_id}/my-secret": "mcp_user_secret.read",
+    # -- app.api.llms_txt --
+    # Public, secret-free setup guide an agent fetches from the two-line
+    # prompt on /home — a served discovery document, like /.well-known/*.
+    "GET /llms.txt": "exempt:static",
     # -- app.api.me --
     "GET /api/me/external-identity": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
+    "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
@@ -1362,6 +1482,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
+    # Lists other people's agents (owner, reach, grants, live tokens) — new
+    # admin reach, so a real read action rather than the HTML-shell exemption.
+    "GET /admin/agents": "admin.agents_browse",
     "GET /admin/agent-prompt": "exempt:ui_support",
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",
@@ -1379,6 +1502,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",
     "GET /admin/initial-workspace": "exempt:ui_support",
+    # Renders a static shell; list/detail/reply/resolve all run client-side
+    # against the ALREADY-declared /api/issues* and /api/admin/issues* routes
+    # above, which carry their own posture.
+    "GET /admin/issues": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
@@ -1396,6 +1523,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
+    "GET /admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
@@ -1442,6 +1570,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
+    # The Facts section of `GET /library/{slug}`, split into its own HTML
+    # fragment so the page no longer waits on the fact-graph read. Same
+    # collection-access gate and same read as the section it replaced, so it
+    # inherits that route's posture rather than earning a new one.
+    "GET /library/{slug}/facts": "exempt:ui_support",
     # An HTML FRAGMENT of the collection page's own file rows, fetched by the
     # Library's live search (#2141). Same posture as the two pages above and
     # for the same reason — it renders rows the caller can already read on
@@ -1471,6 +1604,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
+    # Renders a static shell; list/detail/comment all run client-side against
+    # the ALREADY-declared /api/issues* routes above, which carry their own
+    # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
+    "GET /me/issues": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
@@ -1494,6 +1631,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",
+    # -- app.api.issues (issue reporting, step 1) -------------------------
+    "GET /api/admin/issues": "issue.queue_read",
+    "GET /api/issues/mine": "exempt:ui_support",
+    "GET /api/issues/{issue_id}": "issue.read",
+    "GET /api/issues/{issue_id}/screenshot": "issue.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -1576,6 +1718,9 @@ WS_POSTURE: dict[str, str] = {
     # wave 2 plan's self-review notes); both streams are owner/participant-scoped.
     "WS /api/chat/sessions/{chat_id}/stream": "exempt:self",
     "WS /api/chat/sessions/{session_id}/join": "exempt:self",
+    # The caller's OWN conversations' status changes (running / awaiting input /
+    # idle) — no content, no other user's data; its ticket issuance is audited.
+    "WS /api/chat/status/stream": "exempt:self",
     # -- app.api.mcp_streamable / app.api.mcp_sse --------------------------------
     # Transport-level mounts; the actual tool invocations they carry are audited
     # per-call elsewhere (`mcp.tool_call`, `mcp.passthrough_call`).
@@ -1677,6 +1822,18 @@ JOB_POSTURE: dict[str, str] = {
     "distribution-mirror": "job.run",
     "webhook-deliver": "job.run",
     "knowledge-packaging": "job.run",
+    "conversation-export": "conversations.export",
+    # Chat-corpus facet extraction (design 2026-09-14, Task 9) writes no
+    # `log_safe` row of its own -- the generic `job.run` row `dispatch_job`
+    # already writes is the only one, so there is nothing more specific to
+    # name (see "Supplements" above).
+    "session-facets": "job.run",
+    # next-action-mining (spec 2026-09-16 §3) proposes pending knowledge
+    # items through the repository factory and writes no `log_safe` row of
+    # its own -- the generic `job.run` row `dispatch_job` writes is the only
+    # one, so there is nothing more specific to name (same reasoning as
+    # `corporate-memory` and `session-facets` above).
+    "next-action-mining": "job.run",
     "analytics-rebuild": "job.run",
     "collections-purge": "job.run",
     "corpus-extraction": "job.run",
@@ -1692,12 +1849,21 @@ JOB_POSTURE: dict[str, str] = {
     # across these three transports), so `job.run` remains the correct
     # declaration here.
     "sharepoint-acl-sync": "job.run",
+    # Like sharepoint-acl-sync above: the generic row, but the handler also
+    # writes its own `issue.external_filed` per successful send.
+    "support-sync": "job.run",
     "sharepoint-subtree-sweep": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager
     # -- see register_all_kinds()'s docstring) but still a real, enumerable
     # kind name when it IS registered, so it still needs an entry here.
     "agent_response": "job.run",
+    # The conversation-corpus export push sink (design 2026-09-08 §3.12,
+    # Task 11) writes its OWN more-specific row -- `conversations.export`,
+    # `delivery="push"` -- via `log_safe` on every run (success, partial,
+    # or a caught mid-walk failure), same shape as the pull endpoint's own
+    # `conversations.export` row. Per the "Names a more specific action"
+    # bullet above, the generic `job.run` row still fires too.
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
@@ -1826,7 +1992,20 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_analytics_migrate": "analytics.migrate",
     "agent_list": "exempt:self",
     "agent_ask": "agent.invoke",
+    # Non-admin owner-scoped job-status/result read — a thin HTTP self-call
+    # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
+    # exact action per the "names a more specific action" shape.
+    "agent_job_get": "agent.job_read",
     "agent_usage": "exempt:self",
+    # A caller reading their OWN agents' run history / attention feed —
+    # `self` for the same reason the REST siblings are (see the
+    # app.api.agent_runtime block in READ_POSTURE above). There is
+    # deliberately no acknowledge tool to declare: that write is REST+UI
+    # only (tests/test_documentation_api_triple_surface.py's
+    # _AGENT_RUN_ACK_REASON).
+    "agent_runs": "exempt:self",
+    "agent_run_get": "exempt:self",
+    "agent_attention": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",
@@ -1836,6 +2015,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_git_credential": "data_app.git_credential",
     "data_app_logs": "data_app.logs_read",
     "data_app_set_description": "data_app.set_description",
+    # Catalogue an externally hosted app as a grantable linked row (#2345) —
+    # the same REST route as `data_app_create`, different domain effect and so
+    # a different action (see the POST /api/data-apps comment above).
+    "data_app_link": "data_app.link_create",
     # Owner-scoped sharing for the `data_app` resource type (TCRD-291) — same
     # posture as the underlying REST routes (`GET/PUT /api/sharing/...` in
     # HTTP_POSTURE above): the read is UI-support (no content, just group
@@ -1849,6 +2032,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # it gets its own cataloged action rather than piggybacking on
     # `data_app.set_description`.
     "data_app_set_data_identity": "data_app.data_identity_changed",
+    # App-owned tables (data-apps write-back path, task C).
+    "data_app_tables_list": "exempt:ui_support",
+    "data_app_table_declare": "data_app.table_declare",
+    "data_app_table_append": "data_app.table_rows_append",
+    "data_app_table_delete": "data_app.table_delete",
     # Placeholder call (empty `url`) makes no server request at all; the
     # live-URL call is the one that mints the preview grant -- named primary.
     "agnes_data_app_preview": "data_app.preview_grant",
@@ -1856,6 +2044,17 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agnes_data_app_refresh": "mcp.tool_call",
     "agnes_data_app_close": "mcp.tool_call",
     "agnes_data_app_credentials": "exempt:ui_support",
+    # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
+    # reporting-step1-design.md) -- same actions as the REST routes each
+    # tool self-calls (app/api/issues.py, catalog entries added by Task 2).
+    "report_issue": "issue.report",
+    "list_my_issues": "exempt:ui_support",
+    "get_issue": "issue.read",
+    "issue_comment": "issue.comment",
+    "issue_queue_list": "issue.queue_read",
+    "issue_reply": "issue.comment",
+    "issue_resolve": "issue.resolved",
+    "issue_unlink_external": "issue.external_unlinked",
 }
 
 # Slack (`/agnes`, `/agnes-new`, `/agnes-status`) and Telegram (`/start`,

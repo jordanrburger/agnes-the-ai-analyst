@@ -194,6 +194,8 @@ __all__ = [
     "agent_memories_repo",
     # Agent schedules (v119, agent schedules)
     "agent_schedules_repo",
+    # Agent runs (0121_agent_runs) — Postgres-only
+    "agent_runs_repo",
     # Cross-domain semantic coverage (F4.1) — Postgres-only
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
@@ -212,6 +214,20 @@ __all__ = [
     "sharepoint_collection_consolidation_repo",
     # SharePoint split-merge (crawl/facts state union) — Postgres-only
     "sharepoint_connection_merge_repo",
+    # Issue reporting, step 1 (report a problem from every surface) — Postgres-only
+    "issue_reports_repo",
+    # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
+    "llm_calls_repo",
+    "chat_message_feedback_repo",
+    # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
+    "export_watermarks_repo",
+    # App-owned tables for hosted data apps (write-back declarations) —
+    # Postgres-only
+    "data_app_tables_repo",
+    # Session facets (0122_session_facets) — Postgres-only
+    "session_facets_repo",
+    # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
+    "knowledge_follow_ups_repo",
 ]
 
 
@@ -443,6 +459,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "knowledge": {
         DUCKDB: ("src.repositories.knowledge", "KnowledgeRepository"),
         PG: ("src.repositories.knowledge_pg", "KnowledgePgRepository"),
+    },
+    # Knowledge item follow-ups (0123_knowledge_item_follow_ups, spec
+    # 2026-09-16 §2.1) — POSTGRES-ONLY under the A3 ratchet: a side table of
+    # the frozen knowledge pair, so no DuckDB sibling and no DuckDB step.
+    "knowledge_follow_ups": {
+        PG: ("src.repositories.knowledge_follow_ups_pg", "KnowledgeFollowUpsPgRepository"),
     },
     # data packages / memory / recipes / subscriptions
     "data_packages": {
@@ -683,6 +705,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         DUCKDB: ("src.repositories.agent_schedules", "AgentSchedulesRepository"),
         PG: ("src.repositories.agent_schedules_pg", "AgentSchedulesPgRepository"),
     },
+    # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
+    # DUCKDB key by design: a brand-new app-state table gets no DuckDB
+    # sibling, so resolving this on a DuckDB instance raises
+    # RequiresPostgresBackend (typed 501 via app/main.py) rather than
+    # querying a table that is not there. Every WRITE call site additionally
+    # swallows that error — recording a run must never break the run.
+    "agent_runs": {
+        PG: ("src.repositories.agent_runs_pg", "AgentRunsPgRepository"),
+    },
     # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY, the first entry
     # registered under the A3 PG-first ratchet. No DUCKDB key by design: the
     # DuckDB app-state backend is frozen, so resolving this on a DuckDB
@@ -706,6 +737,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # a separate, finer-grained table, not a second backend for it.
     "usage_turns": {
         PG: ("src.repositories.usage_turns_pg", "UsageTurnsPgRepository"),
+    },
+    # LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY, A3
+    # ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
+    # instance raises RequiresPostgresBackend; the ledger sink
+    # (src.observability.llm_ledger) and UsageAccumulator.flush() both
+    # catch that and drop the rows at DEBUG rather than failing the call
+    # they are observing.
+    "llm_calls": {
+        PG: ("src.repositories.llm_calls_pg", "LlmCallsPgRepository"),
+    },
+    # Chat turn thumbs feedback (design 2026-09-08) — POSTGRES-ONLY, same
+    # reasoning as the entry above.
+    "chat_message_feedback": {
+        PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
     },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
@@ -756,6 +801,33 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # DuckDB sibling itself.
     "sharepoint_connection_merge": {
         PG: ("src.repositories.sharepoint_connection_merge_pg", "SharePointConnectionMergePgRepository"),
+    },
+    # Issue reporting, step 1 (report a problem from every surface) —
+    # POSTGRES-ONLY, A3 ratchet: brand-new app-state table pair, no DuckDB
+    # backend. Resolving this key on a DuckDB-backed instance raises
+    # RequiresPostgresBackend, translated to a typed 501 by app/main.py.
+    "issue_reports": {
+        PG: ("src.repositories.issue_reports_pg", "IssueReportsPgRepository"),
+    },
+    # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) —
+    # POSTGRES-ONLY, A3 ratchet: no DuckDB backend. The ``conversation-export``
+    # worker job resolves ``llm_calls_repo()`` (itself PG-only) FIRST and
+    # swallows RequiresPostgresBackend before ever reaching this repo, so a
+    # DuckDB-backed instance never resolves this key at all.
+    "export_watermarks": {
+        PG: ("src.repositories.export_watermarks_pg", "ExportWatermarksPgRepository"),
+    },
+    # App-owned tables for hosted data apps (write-back declarations,
+    # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
+    # app-state table, no DuckDB backend.
+    "data_app_tables": {
+        PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
+    },
+    # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
+    # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
+    # raises RequiresPostgresBackend, which app/main.py turns into a 501.
+    "session_facets": {
+        PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
     },
 }
 
@@ -941,6 +1013,16 @@ def store_lint_repo() -> Any:
 # knowledge
 def knowledge_repo() -> Any:
     return _build("knowledge")
+
+
+# Knowledge item follow-ups (spec 2026-09-16 §2.1) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance, naming the feature the
+# way the 501 body and the CLI hint read it.
+def knowledge_follow_ups_repo() -> Any:
+    try:
+        return _build("knowledge_follow_ups")
+    except RequiresPostgresBackend:
+        raise RequiresPostgresBackend("knowledge follow-ups") from None
 
 
 # data packages / memory / recipes / subscriptions
@@ -1202,6 +1284,13 @@ def agent_schedules_repo() -> Any:
     return _build("agent_schedules")
 
 
+# Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
+# propagate to the 501 handler, write paths swallow it.
+def agent_runs_repo() -> Any:
+    return _build("agent_runs")
+
+
 # Cross-domain semantic coverage (F4.1) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def resource_source_tags_repo() -> Any:
@@ -1265,3 +1354,48 @@ def sharepoint_collection_consolidation_repo() -> Any:
 
 def sharepoint_connection_merge_repo() -> Any:
     return _build("sharepoint_connection_merge")
+
+
+# Issue reporting, step 1 — POSTGRES-ONLY. Raises RequiresPostgresBackend on
+# a DuckDB-backed instance; let it propagate.
+def issue_reports_repo() -> Any:
+    """Issue reports + comments (PG-only, step 1 of issue reporting)."""
+    return _build("issue_reports")
+
+
+# LLM observability ledger (design 2026-09-08) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; the ledger sink
+# (src.observability.llm_ledger.record_call) and UsageAccumulator.flush()
+# both catch that and drop the rows at DEBUG rather than failing the call
+# being observed.
+def llm_calls_repo() -> Any:
+    return _build("llm_calls")
+
+
+# Chat turn thumbs feedback (design 2026-09-08) — POSTGRES-ONLY, same
+# posture as llm_calls_repo above.
+def chat_message_feedback_repo() -> Any:
+    return _build("chat_message_feedback")
+
+
+# Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
+# same posture as llm_calls_repo above. The ``conversation-export`` worker
+# job never reaches this factory on a DuckDB-backed instance: it resolves
+# ``llm_calls_repo()`` first and swallows the resulting
+# RequiresPostgresBackend before ever asking for a watermark.
+def export_watermarks_repo() -> Any:
+    return _build("export_watermarks")
+
+
+# App-owned tables for hosted data apps (write-back declarations) —
+# POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance;
+# the app tables REST/CLI/MCP surface (a later task) lets that propagate to
+# the app-wide 501 handler.
+def data_app_tables_repo() -> Any:
+    return _build("data_app_tables")
+
+
+# Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
+def session_facets_repo() -> Any:
+    return _build("session_facets")

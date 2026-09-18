@@ -36,13 +36,17 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from app.api.builder_core import (
+    ATTACHMENT_JOB,
     ENGINE_MODEL,
     ENGINE_STUB,
+    MAX_ATTACHMENTS,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
-    SUGGESTIONS_DESCRIPTION,
+    BuilderAttachment,
     BuilderMessage,
     Slot,
+    attachments_prompt_section,
+    clamp_attachments,
     history_prompt_section,
     is_opening_turn,
     merged_draft,
@@ -114,6 +118,18 @@ class EntityTurnRequest(BaseModel):
     message: str = Field(max_length=MAX_MESSAGE_CHARS)
     history: List[BuilderMessage] = Field(default_factory=list)
     draft: Optional[EntityDraft] = None
+    #: Files the author attached to THIS turn, already read as text by the
+    #: page. Not replayed in ``history`` — the material is spent on the turn
+    #: that carried it, and re-sending 20 KB of a runbook with every later
+    #: message would make one attachment the permanent cost of the
+    #: conversation. What survives is whatever the author accepted into the
+    #: panel, which the prompt shows them anyway.
+    #
+    # Capped HERE, not only in `clamp_attachments`: that trim runs after
+    # Pydantic has already built and length-clipped every element, so an
+    # array of thousands of near-cap entries would be allocated in full and
+    # then thrown away — cost with no answer at the end of it.
+    attachments: List[BuilderAttachment] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
 
 
 SYSTEM = """You are the builder inside Agnes, a governed data platform, helping
@@ -132,6 +148,20 @@ is a button only they can press.
 Rules:
 - Every turn must leave the panel further along. Filling something in and
   saying what you assumed beats asking, whenever you can infer it well.
+- NAME and DESCRIPTION are always derived, never asked — an author who has
+  just told you what the thing does has already told you what to call it and
+  when to reach for it. Derive them IN ADDITION to the work of the turn,
+  never instead of it: the turn that first writes the body writes the body
+  AND both of these, in one patch. Filling in identity is not progress on
+  its own and never a turn's whole output. Do not leave either empty once
+  there is anything to derive them from, and do not spend a later turn on
+  them; if a better name or trigger becomes obvious as the item takes shape,
+  rewrite it in passing and say you did.
+- The BODY is the item. On your very first substantive turn write a real
+  first draft of it — the actual steps, not a placeholder and not an
+  outline — however much you have to assume. Say what you assumed and invite
+  correction. An author looking at a filled-in name and an empty body has
+  been given the packaging and none of the thing.
 - One question per turn, at most, and only about the slot you were given.
 - Never re-ask something already settled or already answered in the
   transcript.
@@ -287,11 +317,10 @@ def _schema(entity_type: str, categories: List[str]) -> Dict[str, Any]:
                 "properties": props,
                 "additionalProperties": False,
             },
-            "suggestions": {
-                "type": "array",
-                "description": SUGGESTIONS_DESCRIPTION,
-                "items": {"type": "string"},
-            },
+            # No `suggestions`. The page stopped rendering the model's
+            # follow-up chips — a chip is a command whose effect cannot be
+            # known before the click — so asking for them spent tokens on
+            # three sentences nothing displays.
         },
         "required": ["reply"],
         "additionalProperties": False,
@@ -305,6 +334,7 @@ def _prompt(
     history: List[BuilderMessage],
     draft: Dict[str, Any],
     categories: List[str],
+    attachments: Optional[List[BuilderAttachment]] = None,
 ) -> str:
     lines = [TYPE_BRIEF[entity_type], ""]
     lines += panel_prompt_section(PATCHABLE[entity_type], draft, truncate={"body": 2000})
@@ -313,9 +343,50 @@ def _prompt(
         lines.append("Categories you may choose from: " + ", ".join(categories))
     lines += slots_prompt_section(_SLOTS[entity_type], draft)
     lines += history_prompt_section(history)
+    # The material comes AFTER the transcript and BEFORE the job, so the
+    # fenced document sits next to the instruction that says what to do with
+    # it rather than being separated from it by the whole conversation.
+    lines += attachments_prompt_section(attachments or [])
     lines.append("")
-    lines.append(OPENING_JOB if is_opening_turn(message, history) else f"Author: {message}")
+    lines.append(_job_line(message, history, attachments))
     return "\n".join(lines)
+
+
+#: What a turn carrying a file and no typed message IS. Dropping a runbook in
+#: and pressing send is a complete request — the commonest first use there
+#: is — and it arrives shaped exactly like an opening turn (empty message,
+#: empty history). Without this it took ``OPENING_JOB``: a fenced document
+#: followed by "the author has not said anything yet, introduce yourself".
+FILE_ONLY_JOB = (
+    "The author has said nothing besides attaching the material above. That IS "
+    "the request: work from it."
+)
+
+
+def _job_line(message: str, history: List[BuilderMessage], attachments: Optional[List[BuilderAttachment]]) -> str:
+    """The last line of the prompt — what this particular turn is for."""
+    if message:
+        return f"Author: {message}"
+    if attachments:
+        return FILE_ONLY_JOB
+    if is_opening_turn(message, history):
+        return OPENING_JOB
+    # Unreachable from the endpoint (it 400s an empty, attachment-less later
+    # turn) but a bare "Author: " would be the worst possible fallback.
+    return OPENING_JOB
+
+
+def _system(attachments: Optional[List[BuilderAttachment]] = None) -> str:
+    """The system channel for this turn.
+
+    ``ATTACHMENT_JOB`` rides here rather than in the prompt on purpose: it is
+    the rule for how to treat a third-party document, and the document is in
+    the prompt. A rule concatenated onto the same untrusted string it governs
+    is a rule the document is allowed to argue with.
+    """
+    if not attachments:
+        return SYSTEM
+    return SYSTEM + "\n" + ATTACHMENT_JOB
 
 
 def _sanitize_patch(raw: Any, *, entity_type: str, categories: List[str]) -> Dict[str, Any]:
@@ -355,7 +426,12 @@ def _slugify(text: str) -> str:
     return slug.strip("-")[:MAX_NAME_CHARS]
 
 
-def _stub_turn(message: str, entity_type: str, draft: Dict[str, Any]) -> Dict[str, Any]:
+def _stub_turn(
+    message: str,
+    entity_type: str,
+    draft: Dict[str, Any],
+    attachments: Optional[List[BuilderAttachment]] = None,
+) -> Dict[str, Any]:
     """A deterministic stand-in for the model.
 
     Not a simulation of quality — it exists so the whole path (page → API →
@@ -363,6 +439,34 @@ def _stub_turn(message: str, entity_type: str, draft: Dict[str, Any]) -> Dict[st
     by tests with no credential and no network. Every response it produces is
     labelled ``engine: "stub"`` on the way out, so nobody mistakes it for one.
     """
+    attachments = attachments or []
+    if attachments:
+        # Drafting FROM the material, in the same shape a real turn produces:
+        # a patch the page can park and offer. The body is the file's own
+        # opening, which is enough to exercise the whole offer/accept path
+        # (and honest about being a stand-in — the engine says `stub`).
+        a = attachments[0]
+        head = " ".join(a.text.split())[:200]
+        from_file: Dict[str, Any] = {}
+        if not (draft.get("name") or "").strip():
+            stem = a.name.rsplit(".", 1)[0] if "." in a.name else a.name
+            slug = _slugify(stem)
+            if slug:
+                from_file["name"] = slug
+        if not (draft.get("description") or "").strip():
+            from_file["description"] = (
+                f"Use when … {head[:160]}" if entity_type == "skill" else head[:160]
+            )
+        if "body" in PATCHABLE[entity_type]:
+            from_file["body"] = a.text
+        return {
+            "reply": (
+                f"Read {a.name or 'that file'} and drafted from it. Anything it would write over "
+                "work you already have is offered, not applied."
+            ),
+            "patch": from_file,
+            "suggestions": [],  # nothing renders these — see builder_core.usable_suggestions
+        }
     if not message.strip():
         # The opening turn. Named the same way a real one would be, so the
         # unprompted-first-turn path is exercisable without a credential.
@@ -386,13 +490,11 @@ def _stub_turn(message: str, entity_type: str, draft: Dict[str, Any]) -> Dict[st
         )
     if entity_type == "plugin":
         reply = "Described it from that. The bundle itself is yours to upload — I cannot write a plugin's contents."
-        suggestions = ["Make the description shorter", "Suggest a category"]
     else:
         if "body" in PATCHABLE[entity_type] and not (draft.get("body") or "").strip():
             patch["body"] = f"## Steps\n\n1. {message.strip()[:200]}\n2. …\n"
         reply = "Drafted that into the panel. Edit anything on the right, or tell me what to change."
-        suggestions = ["Add a worked example", "Make it stricter about numbers", "Shorten the body"]
-    return {"reply": reply, "patch": patch, "suggestions": suggestions}
+    return {"reply": reply, "patch": patch, "suggestions": []}
 
 
 def _open_slot_label(entity_type: str, draft: Dict[str, Any]) -> Optional[str]:
@@ -402,23 +504,32 @@ def _open_slot_label(entity_type: str, draft: Dict[str, Any]) -> Optional[str]:
     return still_open[0].label if still_open else None
 
 
-def _llm_turn(prompt: str, schema: Dict[str, Any]) -> Dict[str, Any]:
+def _llm_turn(
+    prompt: str,
+    schema: Dict[str, Any],
+    *,
+    system: str = SYSTEM,
+    user_id: str | None = None,
+    subject_id: str | None = None,
+) -> Dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from app.instance_config import load_instance_config
     from connectors.llm import create_extractor_from_env_or_config
+    from src.observability.llm_context import llm_context
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
-    return extractor.extract_json(
-        prompt=prompt,
-        max_tokens=4000,
-        json_schema=schema,
-        schema_name="entity_builder_turn",
-        system=SYSTEM,
-    )
+    with llm_context(workload="builder", purpose="entity_builder_turn", user_id=user_id, subject_id=subject_id):
+        return extractor.extract_json(
+            prompt=prompt,
+            max_tokens=4000,
+            json_schema=schema,
+            schema_name="entity_builder_turn",
+            system=system,
+        )
 
 
 @router.post("/entities/builder/turn")
@@ -436,10 +547,15 @@ async def entity_builder_turn(
         raise HTTPException(status_code=400, detail={"kind": "unknown_type"})
 
     message = (payload.message or "").strip()
+    attachments = clamp_attachments(payload.attachments)
     # An empty message is the builder opening the conversation — allowed only
     # on the FIRST turn. Later, it is a client bug, and answering it would let
     # a page spend tokens on whitespace.
-    if not message and not is_opening_turn(message, payload.history):
+    #
+    # An attachment is the exception, and the common case rather than an edge
+    # one: dropping a runbook in and pressing send, with nothing typed, IS the
+    # request. There is something to reason about, so the turn is not empty.
+    if not message and not attachments and not is_opening_turn(message, payload.history):
         raise HTTPException(status_code=400, detail={"kind": "empty_message"})
 
     from src.store_categories import STORE_CATEGORIES
@@ -449,7 +565,7 @@ async def entity_builder_turn(
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: Dict[str, Any] = _stub_turn(message, entity_type, draft)
+        result: Dict[str, Any] = _stub_turn(message, entity_type, draft, attachments)
     else:
         prompt = _prompt(
             entity_type=entity_type,
@@ -457,10 +573,15 @@ async def entity_builder_turn(
             history=payload.history,
             draft=draft,
             categories=categories,
+            attachments=attachments,
         )
         schema = _schema(entity_type, categories)
         try:
-            result = await asyncio.to_thread(_llm_turn, prompt, schema)
+            # No subject_id: an entity draft has no row until Save — there is
+            # nothing yet to attribute this turn's calls to.
+            result = await asyncio.to_thread(
+                _llm_turn, prompt, schema, system=_system(attachments), user_id=user["id"]
+            )
         except ValueError as e:
             # Nothing configured — say so in a way the page can act on, and
             # keep the hand-editable panel as the working path.

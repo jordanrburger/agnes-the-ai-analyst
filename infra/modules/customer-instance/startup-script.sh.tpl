@@ -334,7 +334,7 @@ if [ -b "$DATA_DEV" ]; then
     mkdir -p "$DATA_MNT"
     mountpoint -q "$DATA_MNT" || mount -o discard,defaults "$DATA_DEV" "$DATA_MNT"
     grep -qF "$DATA_DEV" /etc/fstab || echo "$DATA_DEV $DATA_MNT ext4 discard,defaults,nofail 0 2" >> /etc/fstab
-    mkdir -p "$DATA_MNT/state" "$DATA_MNT/analytics" "$DATA_MNT/extracts" "$DATA_MNT/uploads"
+    mkdir -p "$DATA_MNT/state" "$DATA_MNT/analytics" "$DATA_MNT/extracts" "$DATA_MNT/uploads" "$DATA_MNT/caddy"
     # Match Dockerfile USER agnes (uid:gid 999:999). A freshly-attached PD is
     # root-owned by default; without this chown the non-root container cannot
     # write to /data/state/system.duckdb and every authed request 500s after
@@ -356,10 +356,19 @@ if [ -b "$DATA_DEV" ]; then
     # everything EXCEPT those dirs, then re-asserting uid 70 on them below,
     # keeps both app and DB ownership correct across reboots and also
     # self-heals disks damaged by the old blanket chown.
+    #
+    # The caddy exclusion matches by NAME, and uid 999 owns $DATA_MNT, so it
+    # may rename entries there — a renamed /data/caddy is swept like any other
+    # directory. This assumes the uid the application runs as is not hostile.
     find "$DATA_MNT" -mindepth 1 -maxdepth 1 \
-        ! -name postgres ! -name dispatcher-postgres ! -name kai-agent-postgres \
+        ! -name postgres ! -name dispatcher-postgres ! -name kai-agent-postgres ! -name caddy \
         -exec chown -R 999:999 {} +
     chown 999:999 "$DATA_MNT"
+    # /data/caddy holds the Let's Encrypt private keys, and the app container
+    # runs as uid 999 with the host /data bind-mounted — hence the exclusion
+    # above and root-only ownership here.
+    chown -R 0:0 "$DATA_MNT/caddy"
+    chmod 700 "$DATA_MNT/caddy"
 fi
 
 # Initial instance.yaml::database = {backend: "side_car"} so a fresh
@@ -385,8 +394,8 @@ YAML
     # Vendor-neutral per-instance branding (logo_svg / brand / subtitle /
     # copyright / favicon / theme colours / custom_scripts) PLUS — since D1,
     # 2026-08 — the presentation knobs that used to be always-wins `.env`
-    # lines: `instance.theme` (palette name), `instance.experience`,
-    # `instance.home_route`, `studio.enabled` and — D1 residual —
+    # lines: `instance.theme` (palette name), `instance.home_route`,
+    # `studio.enabled` and — D1 residual —
     # `data_source.type` (the connector type: keboola/bigquery/local). All
     # of it comes from the Terraform variables, pre-rendered to a base64'd
     # top-level `instance:` + `theme:` + `studio:` + `data_source:` YAML
@@ -502,6 +511,21 @@ case "$IMAGE_HOST" in
     *-docker.pkg.dev) gcloud auth configure-docker "$IMAGE_HOST" --quiet \
         || echo "WARN: gcloud auth configure-docker $IMAGE_HOST failed — the image pull will likely fail below" >&2 ;;
 esac
+%{ if caddy_image != "" || postgres_image != "" ~}
+# Pinned caddy_image / postgres_image: the same best-effort registry auth,
+# keyed on each reference's own host. Compose pulls them in section 5 and on
+# every agnes-auto-upgrade tick, both as root, so the helper carries over.
+# --- third-party-image-registry-auth begin (extracted + executed by tests/test_third_party_image_pins.py) ---
+for PINNED_IMAGE in "${caddy_image}" "${postgres_image}"; do
+    [ -n "$PINNED_IMAGE" ] || continue
+    PINNED_IMAGE_HOST="$${PINNED_IMAGE%%/*}"
+    case "$PINNED_IMAGE_HOST" in
+        *-docker.pkg.dev) gcloud auth configure-docker "$PINNED_IMAGE_HOST" --quiet \
+            || echo "WARN: gcloud auth configure-docker $PINNED_IMAGE_HOST failed — the $PINNED_IMAGE pull will likely fail" >&2 ;;
+    esac
+done
+# --- third-party-image-registry-auth end ---
+%{ endif ~}
 docker pull "$${IMAGE_REPO}:$${IMAGE_TAG}"
 EXTRACT_CONTAINER=$(docker create "$${IMAGE_REPO}:$${IMAGE_TAG}")
 trap "docker rm '$EXTRACT_CONTAINER' >/dev/null 2>&1 || true" EXIT
@@ -801,9 +825,14 @@ if [ -f "$APP_DIR/scripts/ops/agnes-compose-file.sh" ]; then
     fi
 else
     rm -f "$APP_DIR/.gcp-logging-ok"
-    # Stub the gate so section 4's append below stays a clean "no" instead
-    # of a command-not-found.
+    # Stub the gates so section 4's / section 5's appends below stay a clean
+    # "no" instead of a command-not-found.
     agnes_gcp_logging_active() { false; }
+    # No profile for the chat egress proxy either. Fail-safe in the direction
+    # that surfaces itself: an allowlist instance then boots WITHOUT the
+    # sidecar, and the app's own gate refuses the ChatManager with the fix in
+    # the log line rather than serving sessions that silently cannot egress.
+    agnes_chat_egress_allowlist_active() { false; }
     echo "WARNING: $APP_DIR/scripts/ops/agnes-compose-file.sh missing from this image (AGNES_TAG predates the shared resolver?) — Cloud Logging overlay disabled" >&2
 fi
 
@@ -1248,11 +1277,20 @@ fi
 # trips app/main.py's RFC 8414 issuer check so the streamable MCP connector
 # degrades gracefully — both intended for a direct-access plain-HTTP
 # deployment; a fronted deployment should set a domain or hand-set
-# SERVER_URL. AGNES_INTERNAL_URL is not a module-level knob: the .env
-# heredoc below rewrites the file wholesale each boot and has never carried
-# that variable, so no module-provisioned VM can rely on it and auto-setting
-# SERVER_URL shadows nothing here (split-horizon support would be a new
-# module variable, not an .env edit).
+# SERVER_URL.
+#
+# Split horizon (#2418): SERVER_URL is the PUBLIC origin, which is exactly
+# what a `chat_provider = "docker"` sandbox cannot reach — under the secure
+# default `chat.docker_egress_mode: none` it sits on an internal bridge with
+# no route off the host and no external DNS, so on a domain VM every chat
+# turn died with ECONNRESET. The app now resolves the docker rails from
+# AGNES_INTERNAL_URL first, which makes the fix one derived .env line rather
+# than the new module variable this comment used to call for: the value is
+# fully determined by the compose file this module itself deploys (service
+# `app`, port 8000), so there is nothing for a caller to choose. Emitted
+# below only for the docker provider — the only one whose sandbox needs it —
+# and an operator-edited value in the existing .env wins, the same
+# precedence SERVER_URL uses here.
 EXISTING_SERVER_URL=""
 if [ -f "$APP_DIR/.env" ]; then
     EXISTING_SERVER_URL=$(grep -E '^SERVER_URL=' "$APP_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"' || true)
@@ -1312,6 +1350,30 @@ SERVER_URL_LINE=""
 if [ -n "$SERVER_URL" ]; then
     SERVER_URL_LINE="SERVER_URL=$SERVER_URL"
 fi
+
+# AGNES_INTERNAL_URL — the container-reachable twin of SERVER_URL, read ONLY
+# by the chat sandbox rails (app/chat/config.py::sandbox_rails_url), where it
+# takes precedence over SERVER_URL for `chat.provider: docker`. See the split
+# horizon note above.
+# --- agnes-internal-url begin (executable block, guarded by
+# tests/test_startup_chat_provider_toggle.py — keep the markers)
+AGNES_INTERNAL_URL_LINE=""
+%{ if chat_provider == "docker" ~}
+EXISTING_AGNES_INTERNAL_URL=""
+if [ -f "$APP_DIR/.env" ]; then
+    EXISTING_AGNES_INTERNAL_URL=$(grep -E '^AGNES_INTERNAL_URL=' "$APP_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"' || true)
+fi
+if [ -n "$EXISTING_AGNES_INTERNAL_URL" ]; then
+    AGNES_INTERNAL_URL_LINE="AGNES_INTERNAL_URL=$EXISTING_AGNES_INTERNAL_URL"
+else
+    # `app` is the compose service name in the docker-compose.yml this module
+    # deploys, attached to agnes-apps-internal precisely so a no-route-out
+    # sandbox can still reach the rails. Deliberately NOT derived from DOMAIN
+    # or the VM's external IP: neither resolves from inside that network.
+    AGNES_INTERNAL_URL_LINE="AGNES_INTERNAL_URL=http://app:8000"
+fi
+%{ endif ~}
+# --- agnes-internal-url end
 
 # Select the docker-compose overlay set from the persisted backend state.
 # instance.yaml is written above only when absent, so a VM an operator migrated
@@ -1441,7 +1503,7 @@ services:
       dispatcher-pg:
         condition: service_healthy
   dispatcher-pg:
-    image: postgres:16-alpine
+    image: $${AGNES_POSTGRES_IMAGE:-postgres:16-alpine}
     restart: always
     environment:
       POSTGRES_USER: dispatcher
@@ -1458,13 +1520,15 @@ DISPYAML
 
 COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.dispatcher.yml"
 %{ endif ~}
-%{ if data_apps_enabled || chat_provider == "docker" ~}
-# --- apps-runner sidecar (data apps AND/OR chat.provider=docker) ---
-# Two features ride the same sidecar: hosted data apps, and web chat with
-# `chat_provider = "docker"`, whose sandboxes it creates (it is the only
-# process holding the Docker socket). The token + gid below are therefore
-# minted whenever EITHER is on; only the runtime-image lines further down are
-# data-apps-specific.
+%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}
+# --- apps-runner sidecar (data apps, chat.provider=docker, kai sandbox gateway) ---
+# Three features ride the same sidecar: hosted data apps, web chat with
+# `chat_provider = "docker"`, whose sandboxes it creates, and the kai-agent
+# engine's local sandbox gateway (`kai_sandbox_gateway_enabled`, on whenever
+# `kai_sandbox_backend = "docker"`), the E2B-compatible gateway it serves (it
+# is the only process holding the Docker socket). The token + gid
+# below are therefore minted whenever ANY of them is on; only the
+# runtime-image lines further down are data-apps-specific.
 # APPS_RUNNER_TOKEN — shared secret between the app and the apps-runner sidecar
 # (both source the same .env). Preserve across reboots like SCHEDULER_API_TOKEN:
 # read back from an existing .env, mint fresh only on first boot.
@@ -1480,6 +1544,12 @@ fi
 # a supplementary group. Resolve the host socket's gid so uid 999 can talk to
 # the daemon (else every up()/stop() 502s with PermissionError(13)).
 DOCKER_GID=$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 999)
+%{ if kai_sandbox_gateway_enabled ~}
+# Defined up front (set -u): the engine section (4c) mints the real value, but
+# only on a boot that materializes the engine; the app .env write further down
+# names it either way, and an empty key makes the gateway fail closed.
+KAI_SANDBOX_GATEWAY_KEY=""
+%{ endif ~}
 %{ if data_apps_enabled ~}
 # The runner only pulls images under this prefix (everything before the last
 # ':' of the full runtime image); the app reads the full image via the env var.
@@ -1769,6 +1839,42 @@ if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
 # HOST_JWT_ISSUER/AUDIENCE mirror the app-side defaults in app/api/kai.py.
 # The caller's kai_agent_env is appended AFTER these lines: env_file gives
 # later duplicate keys precedence, so the map can override any derived value.
+%{ if kai_sandbox_gateway_enabled ~}
+# --- 4c'. Local Docker sandbox gateway for the engine ---
+# The engine's chat sandboxes can run as containers of ${kai_sandbox_image} on
+# THIS VM, created and proxied by the apps-runner sidecar's E2B-compatible
+# gateway (services/apps_runner/kai_sandbox_gateway.py) — no E2B microVM, no
+# Kubernetes. The engine keeps speaking the e2b SDK; only its target changes.
+# Two knobs, deliberately: the GATEWAY (this block: sidecar, key, URLs) stays
+# configured for every chat that already lives on it, while the DEFAULT for
+# new chats (SANDBOX_BACKEND_DEFAULT below) follows kai_sandbox_backend — so
+# rolling the default back to e2b never strands a chat whose sandbox is a
+# local container (the engine pins each chat to the backend it started on).
+#
+# KAI_SANDBOX_GATEWAY_KEY is the shared secret between the engine (its
+# SANDBOX_KEBOOLA_API_KEY) and the gateway. Same durability dance as
+# APPS_RUNNER_TOKEN: read back from an existing .env, mint fresh only on first
+# boot. The shape is the e2b SDK's own (`e2b_` + hex) — the SDK refuses any
+# other key format client-side before making a single call.
+if [ -f "$APP_DIR/.env" ]; then
+    KAI_SANDBOX_GATEWAY_KEY=$(grep -E '^KAI_SANDBOX_GATEWAY_KEY=' "$APP_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"' || true)
+fi
+if [ -z "$KAI_SANDBOX_GATEWAY_KEY" ]; then
+    KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl rand -hex 20)"
+fi
+# Pre-pull the sandbox image (best effort, same registry-auth posture as the
+# engine image above) so the first chat does not wait on a multi-GB fetch
+# inside the sidecar's Docker call; the gateway pulls on first use otherwise.
+KAI_SANDBOX_IMAGE_HOST="${kai_sandbox_image}"
+KAI_SANDBOX_IMAGE_HOST="$${KAI_SANDBOX_IMAGE_HOST%%/*}"
+case "$KAI_SANDBOX_IMAGE_HOST" in
+    *-docker.pkg.dev) gcloud auth configure-docker "$KAI_SANDBOX_IMAGE_HOST" --quiet \
+        || echo "WARN: gcloud auth configure-docker $KAI_SANDBOX_IMAGE_HOST failed — the sandbox image pull will likely fail" >&2 ;;
+esac
+docker pull "${kai_sandbox_image}" \
+    || echo "WARN: could not pre-pull the kai sandbox image ${kai_sandbox_image}; the gateway pulls it on the first chat instead" >&2
+%{ endif ~}
+
 cat > "$KAI_DIR/.env" <<KAIENVEOF
 HOST_MODULE=jwt
 HOST_JWT_SECRET=$KAI_HOST_JWT_SECRET
@@ -1785,6 +1891,15 @@ HOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp
 %{ endif ~}
 POSTGRES_URL=postgresql://kai:$KAI_AGENT_PG_PASSWORD@kai-agent-pg:5432/kai_agent
 E2B_API_KEY=$KAI_E2B_API_KEY
+%{ if kai_sandbox_gateway_enabled ~}
+SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b
+SANDBOX_KEBOOLA_SANDBOX_URL=http://apps-runner:8600/e2b
+SANDBOX_KEBOOLA_API_KEY=$KAI_SANDBOX_GATEWAY_KEY
+SANDBOX_KEBOOLA_TEMPLATE=kai
+%{ endif ~}
+%{ if kai_sandbox_backend == "docker" ~}
+SANDBOX_BACKEND_DEFAULT=keboola
+%{ endif ~}
 KAIENVEOF
 echo "${kai_agent_env_b64}" | base64 -d >> "$KAI_DIR/.env"
 chmod 600 "$KAI_DIR/.env"
@@ -1833,7 +1948,7 @@ services:
       kai-agent-pg:
         condition: service_healthy
   kai-agent-pg:
-    image: postgres:16-alpine
+    image: $${AGNES_POSTGRES_IMAGE:-postgres:16-alpine}
     restart: always
     environment:
       POSTGRES_USER: kai
@@ -1864,9 +1979,16 @@ cat > "$APP_DIR/.env" <<ENVEOF
 JWT_SECRET_KEY=$JWT_KEY
 SESSION_SECRET=$SESSION_KEY
 $SERVER_URL_LINE
+$AGNES_INTERNAL_URL_LINE
 DATA_DIR=$DATA_MNT
 KEBOOLA_STORAGE_TOKEN=$KEBOOLA_TOKEN
 KEBOOLA_STACK_URL=$KEBOOLA_STACK_URL
+%{ if config_endpoint_locks != "" ~}
+AGNES_CONFIG_ENDPOINT_LOCKS=${config_endpoint_locks}
+%{ endif ~}
+%{ if llm_base_url_host_allowlist != "" ~}
+AGNES_LLM_BASE_URL_HOST_ALLOWLIST=${llm_base_url_host_allowlist}
+%{ endif ~}
 SEED_ADMIN_EMAIL=$SEED_ADMIN_EMAIL
 SEED_ADMIN_PASSWORD=$SEED_ADMIN_PASSWORD
 SCHEDULER_API_TOKEN=$SCHEDULER_API_TOKEN
@@ -1883,6 +2005,12 @@ AGNES_OTEL_CAPTURE_CONTENT=${otlp_capture_content}
 DOMAIN=$DOMAIN
 AGNES_TAG=$EFFECTIVE_AGNES_TAG
 AGNES_IMAGE_REPO=$IMAGE_REPO
+%{ if caddy_image != "" ~}
+AGNES_CADDY_IMAGE=${caddy_image}
+%{ endif ~}
+%{ if postgres_image != "" ~}
+AGNES_POSTGRES_IMAGE=${postgres_image}
+%{ endif ~}
 AGNES_APP_MEM_LIMIT=$RESOLVED_APP_MEM_LIMIT
 AGNES_SCHEDULER_MEM_LIMIT=$RESOLVED_SCHEDULER_MEM_LIMIT
 AGNES_APP_CPUS=${app_cpus}
@@ -1934,6 +2062,11 @@ AGNES_PG_MAX_CONNECTIONS=$AGNES_PG_MAX_CONNECTIONS
 # extraction-worker=N` the boot sequence below uses, instead of silently
 # collapsing to one replica on the next tick.
 AGNES_EXTRACTION_WORKER_REPLICAS=$RESOLVED_EXTRACTION_WORKER_REPLICAS
+%{ if upgrade_max_defer_seconds != "" ~}
+# Cap on how long agnes-auto-upgrade.sh defers a pending recreate while a
+# sync / data-refresh runs. Absent = unbounded (the historical behavior).
+AGNES_UPGRADE_MAX_DEFER_SECONDS=${upgrade_max_defer_seconds}
+%{ endif ~}
 %{ if dispatcher_enabled ~}
 DISPATCHER_IMAGE=${dispatcher_image}
 DISPATCHER_PG_PASSWORD=$DISPATCHER_PG_PASSWORD
@@ -1990,14 +2123,25 @@ APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN
 APPS_RUNNER_IMAGE_PREFIX=$APPS_RUNNER_IMAGE_PREFIX
 DOCKER_GID=$DOCKER_GID
 %{ endif ~}
-%{ if chat_provider == "docker" && !data_apps_enabled ~}
-# chat.provider=docker needs the same sidecar as data apps, but NOT the
-# data-apps feature itself: no AGNES_DATA_APPS_ENABLED here, so the app keeps
-# hosted apps off while the sandbox half of the sidecar's API stays reachable.
-# The negated guard exists only to keep these two keys from being written
-# twice when both features are on.
+%{ if !data_apps_enabled ~}
+%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}
+# chat.provider=docker and the engine's docker sandbox backend need the same
+# sidecar as data apps, but NOT the data-apps feature itself: no
+# AGNES_DATA_APPS_ENABLED here, so the app keeps hosted apps off while the
+# sidecar's sandbox APIs stay reachable. The negated guard exists only to keep
+# these two keys from being written twice when several features are on.
 APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN
 DOCKER_GID=$DOCKER_GID
+%{ endif ~}
+%{ endif ~}
+%{ if kai_sandbox_gateway_enabled ~}
+# kai-sandbox gateway (apps-runner `/e2b/*`): the engine's chat sandboxes run
+# as containers of this image on this VM. The key is the engine's
+# SANDBOX_KEBOOLA_API_KEY — same value, written to the engine env in 4c above —
+# and agnes-auto-upgrade reads its presence as "keep --profile apps".
+KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY
+KAI_SANDBOX_IMAGE=${kai_sandbox_image}
+KAI_SANDBOX_WARM_POOL=${kai_sandbox_warm_pool}
 %{ endif ~}
 $CADDY_TLS_LINE
 $DOMAIN_ALIAS_LINE
@@ -2030,7 +2174,7 @@ COMPOSE_PROFILES_ARG=""
 if [ "$TLS_MODE" = "caddy" ] && [ -n "$DOMAIN" ]; then
     COMPOSE_PROFILES_ARG="--profile tls"
 fi
-%{ if data_apps_enabled || chat_provider == "docker" ~}
+%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}
 # The `apps` profile MUST be a command-line --profile flag, not COMPOSE_PROFILES
 # in .env: docker compose does not merge the two — the moment ANY --profile flag
 # is passed (e.g. `--profile tls` on the default caddy/TLS instance) the
@@ -2042,6 +2186,29 @@ fi
 # upgrade tick keeps the sidecar running.
 COMPOSE_PROFILES_ARG="$COMPOSE_PROFILES_ARG --profile apps"
 %{ endif ~}
+
+# The egress proxy's profile is DERIVED from the configured egress mode rather
+# than from a Terraform flag of its own: chat.docker_egress_mode lives in the
+# applier-owned /data/state/instance.yaml that the app itself reads, so a
+# second copy in .tf could only drift from it. agnes_chat_egress_allowlist_active
+# (scripts/ops/agnes-compose-file.sh, sourced in section 3 above) is the one
+# gate this boot and the 5-minute auto-upgrade tick share.
+#
+# It matters because allowlist mode makes that sidecar the sandboxes' ONLY
+# route off the host: without it every chat session runs with no egress at
+# all, and with the profile inactive `docker compose up -d` does not even
+# manage the container — an exited proxy stayed exited, invisible, for five
+# days (#1250). A flag, not COMPOSE_PROFILES in .env, for the same reason as
+# `apps` above.
+#
+# Deliberately NOT gated on chat_provider: the mode only means anything for
+# the docker provider, but instance.yaml is authoritative for the provider too
+# (an instance.yaml-only `docker` provider is a supported shape), so following
+# the configured mode alone is what keeps the two in step. Unconfigured,
+# `open` and `none` instances render no flag at all.
+if agnes_chat_egress_allowlist_active "$DATA_MNT/state"; then
+    COMPOSE_PROFILES_ARG="$COMPOSE_PROFILES_ARG --profile chat-docker-egress"
+fi
 
 # Honor COMPOSE_FILE from /opt/agnes/.env. The .env write above sets the
 # full list ``docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml:docker-compose.host-mount.yml``
@@ -2179,6 +2346,19 @@ else
     done
 fi
 # --- container-metadata-hardening end ---
+%{ endif ~}
+%{ if kai_sandbox_gateway_enabled ~}
+# --- kai-sandbox-metadata-hardening begin (the helper is executed by tests/test_startup_kai_sandbox_metadata_hardening.py) ---
+# Same hardening for the kai sandbox bridge: a chat sandbox runs agent-authored
+# code, and the agnes-kai-sandbox network is deliberately NOT internal (the
+# sandbox reaches the LLM broker and package registries), so without this rule
+# it could read the VM's service-account token from the metadata server.
+# Shared helper rather than a copy of the block above so agnes-auto-upgrade can
+# re-apply it every tick — the rule follows the live subnet, so a recreated
+# network is covered again within one tick, not only at the next boot.
+"$APP_DIR/scripts/ops/agnes-metadata-harden.sh" agnes-kai-sandbox "kai sandbox" \
+    || echo "WARN: kai-sandbox metadata hardening helper failed; sandboxes may reach the cloud metadata server until the next auto-upgrade tick" >&2
+# --- kai-sandbox-metadata-hardening end ---
 %{ endif ~}
 %{ if kai_agent_enabled ~}
 # Now the engine, tolerantly: the base stack (incl. Caddy/TLS) is up, and the

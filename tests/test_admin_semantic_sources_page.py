@@ -48,9 +48,7 @@ class TestOwnedModelCountColumn:
     """
 
     def _body(self, seeded_app) -> str:
-        return seeded_app["client"].get(
-            "/admin/semantic-sources", headers=_auth(seeded_app["admin_token"])
-        ).text
+        return seeded_app["client"].get("/admin/semantic-sources", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_table_has_a_models_column(self, seeded_app):
         assert "<th>Models</th>" in self._body(seeded_app)
@@ -91,7 +89,32 @@ class TestOwnedModelCountColumn:
         renderer = body.split("function fmtOwnedModels")[1].split("\nfunction ")[0]
         positive = renderer.split("if (n > 0)")[1]
         assert "<a class=" in positive
-        assert 'href="/semantic-layer?tab=models"' in positive
+        assert 'href="/semantic-layer?tab=models' in positive
+
+    def test_the_link_narrows_to_this_source_via_source_ref(self, seeded_app):
+        """#2534: the door must open onto THIS source's models, not every
+        model the caller can read — two sources of the same connector type
+        (e.g. two git sources) are otherwise indistinguishable on the
+        unfiltered list."""
+        body = self._body(seeded_app)
+        renderer = body.split("function fmtOwnedModels")[1].split("\nfunction ")[0]
+        positive = renderer.split("if (n > 0)")[1]
+        assert "source_ref=" in positive
+        assert "encodeURIComponent(ref)" in positive
+
+    def test_the_link_uses_the_resolved_ref_not_the_bare_source_id(self, seeded_app):
+        """#2534 (Devin review): a migrated source's models are stamped under
+        its RESOLVED provenance ref, which can differ from its own row id —
+        `owned_model_count` already resolves this to get the count right, and
+        the link must use the same value (`owned_model_source_ref`,
+        `src/semantic/ownership.py`) or a migrated source's own link opens an
+        empty list while its cell states a positive count. `s.id` survives
+        only as the fallback for the (already-`null`-count) unresolvable
+        case."""
+        body = self._body(seeded_app)
+        renderer = body.split("function fmtOwnedModels")[1].split("\nfunction ")[0]
+        positive = renderer.split("if (n > 0)")[1]
+        assert "s.owned_model_source_ref || s.id" in positive
 
     def test_a_count_of_zero_is_not_a_link(self, seeded_app):
         """Nothing to open. A link landing on a list this source contributed
@@ -121,15 +144,13 @@ class TestScanScopeBesideTheSyncResult:
     silent."""
 
     def _body(self, seeded_app) -> str:
-        return seeded_app["client"].get(
-            "/admin/semantic-sources", headers=_auth(seeded_app["admin_token"])
-        ).text
+        return seeded_app["client"].get("/admin/semantic-sources", headers=_auth(seeded_app["admin_token"])).text
 
     def test_the_row_renders_the_api_field(self, seeded_app):
         assert "scan_scope" in self._body(seeded_app)
 
     def test_it_is_rendered_in_the_last_sync_cell(self, seeded_app):
-        """"Scanned X" belongs next to the result of the scan, not in a column
+        """ "Scanned X" belongs next to the result of the scan, not in a column
         of its own — it is context for the sync line, not a fourth status."""
         assert "${fmtLastSync(s)}${fmtScanScope(s)}" in self._body(seeded_app)
 

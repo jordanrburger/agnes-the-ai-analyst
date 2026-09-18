@@ -829,7 +829,9 @@ def test_page_header_carries_the_controls_and_the_bands_own_the_top(seeded_app):
     head_rule = text.split(".library-page .idx-head {", 1)[1].split("}", 1)[0]
     assert "position: sticky" not in head_rule
     band_rule = text.split(".lib-band { position: sticky;", 1)[1].split("}", 1)[0]
-    assert "top: 0;" in band_rule
+    # 0px under the column rail; under `nav_style: topbar` the same rule reads
+    # the bar's height, so "own the top" means "own the top below any chrome".
+    assert "top: var(--app-header-height, 0px);" in band_rule
 
     # The dock is gone from THIS page — markup, veil and the card the retired
     # resize animation observed.

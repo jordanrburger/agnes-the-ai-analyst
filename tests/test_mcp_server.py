@@ -16,7 +16,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-
 # ── helpers ────────────────────────────────────────────────────────────────
 
 
@@ -341,9 +340,8 @@ class TestQueryLocalTool:
         with duckdb.connect(str(db_path)) as conn:
             conn.execute("CREATE TABLE t (x INTEGER)")
 
-        with patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}):
-            with pytest.raises(Exception):
-                srv.query_local("SELECT x FROM t; SELECT 1;")
+        with patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}), pytest.raises(Exception):
+            srv.query_local("SELECT x FROM t; SELECT 1;")
 
     def test_table_miss_hints_at_query_tool(self, tmp_path):
         import duckdb
@@ -430,14 +428,43 @@ class TestPullTool:
         # And the broken key is gone — locks against silent re-introduction.
         assert "elapsed_s" not in result
 
+    def test_pull_surfaces_access_policy_auto_snapshot_fields(self, tmp_path):
+        """Devin review, PR #2618, round 2 finding 2: an MCP client has no
+        other way to learn that a policied table was auto-fetched (or
+        declined for exceeding the cost cap) than through this response --
+        the same reasoning that already got `snapshot_views_blocked` a key
+        here (#1129 review)."""
+        srv = _import_server()
+        from cli.lib.pull import PullResult
+
+        mock_result = PullResult(
+            tables_updated=1,
+            parquets_total=3,
+            access_policy_auto_snapshots=["orders"],
+            access_policy_auto_snapshot_skipped=[{"table": "huge_orders", "reason": "cost_cap_exceeded"}],
+        )
+
+        with (
+            patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
+            patch("cli.mcp.server.get_token", return_value="tok_test"),
+            patch("cli.lib.pull.run_pull", return_value=mock_result),
+            patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}),
+        ):
+            result = srv.pull()
+
+        assert result["access_policy_auto_snapshots"] == ["orders"]
+        assert result["access_policy_auto_snapshot_skipped"] == [
+            {"table": "huge_orders", "reason": "cost_cap_exceeded"}
+        ]
+
     def test_pull_raises_without_token(self):
         srv = _import_server()
         with (
             patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
             patch("cli.mcp.server.get_token", return_value=None),
+            pytest.raises(ValueError, match="No Agnes token"),
         ):
-            with pytest.raises(ValueError, match="No Agnes token"):
-                srv.pull()
+            srv.pull()
 
 
 class TestServerInfoTool:
@@ -447,7 +474,7 @@ class TestServerInfoTool:
             patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
             patch("cli.mcp.server.get_token", return_value="tok"),
             patch("cli.mcp.server.api_get") as m_get,
-            patch("cli.mcp.server.api_get_json", return_value={"email": "analyst@test.com"}),
+            patch("cli.mcp.server.api_get_json", return_value={"is_admin": True, "items": [], "tables": []}),
         ):
             mock_resp = MagicMock()
             mock_resp.status_code = 200
@@ -458,7 +485,57 @@ class TestServerInfoTool:
 
         assert result["server_url"] == "http://localhost:8000"
         assert result["authenticated"] is True
-        assert result["user_email"] == "analyst@test.com"
+        # `user_email` is gone: it was read from `/api/me`, which the server
+        # does not serve. See tests/test_mcp_http.py::TestServerInfoTool.
+        assert result["is_admin"] is True
+        assert "user_email" not in result
+
+
+# ── data_apps_list tool (stdio twin of the SSE/streamable tool — this file's
+# _is_data_apps_disabled/_data_apps_disabled_payload helpers already exist
+# and are used by agnes_data_app_preview/agnes_data_app_credentials, but were
+# never wired into data_apps_list itself, so a disabled instance surfaced a
+# raw tool error here too, same class as the SSE-side bug) ──────────────────
+
+
+class TestDataAppsListTool:
+    def test_disabled_feature_gets_a_clean_answer_not_an_error(self):
+        srv = _import_server()
+        from cli.v2_client import V2ClientError
+
+        with patch(
+            "cli.mcp.server.api_get_json",
+            side_effect=V2ClientError(404, {"detail": "data_apps_disabled"}),
+        ):
+            result = srv.data_apps_list()
+
+        assert result == {
+            "error": "data_apps_disabled",
+            "message": "Data apps are disabled on this instance.",
+        }
+
+    def test_enabled_returns_the_real_list(self):
+        srv = _import_server()
+        data = [{"slug": "app1", "kind": "hosted"}]
+
+        with patch("cli.mcp.server.api_get_json", return_value=data) as m:
+            result = srv.data_apps_list()
+
+        m.assert_called_once_with("/api/data-apps")
+        assert result == data
+
+    def test_an_unrelated_404_still_raises(self):
+        srv = _import_server()
+        from cli.v2_client import V2ClientError
+
+        with (
+            patch(
+                "cli.mcp.server.api_get_json",
+                side_effect=V2ClientError(404, {"detail": "not_found"}),
+            ),
+            pytest.raises(ValueError, match="data_apps_list"),
+        ):
+            srv.data_apps_list()
 
 
 # ── tool_docs + progressive descriptions + output guard ─────────────────────

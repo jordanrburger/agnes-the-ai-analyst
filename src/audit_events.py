@@ -128,6 +128,14 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.chat_cost", "read", "Measured chat token/cost breakdown was read across users."
     ),
     "usage.export": AuditEvent("usage.export", "read", "Usage data was exported."),
+    "usage.feedback_list": AuditEvent("usage.feedback_list", "read", "An admin read chat feedback rows."),
+    "usage.llm_calls": AuditEvent(
+        "usage.llm_calls", "read", "An admin read LLM call ledger rows for a session, turn or job."
+    ),
+    "usage.llm_cost": AuditEvent("usage.llm_cost", "read", "An admin read the cross-workload LLM cost summary."),
+    "usage.next_actions": AuditEvent(
+        "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
+    ),
     "usage.summary": AuditEvent("usage.summary", "read", "A usage summary was read."),
     # -- system: scheduler ticks, startup, broker guardrails, review internals
     "admin_elevation_paused": AuditEvent(
@@ -176,6 +184,13 @@ CATALOG: dict[str, AuditEvent] = {
     "marketplace.sync_all": AuditEvent("marketplace.sync_all", "system", "The scheduled full marketplace sync ran."),
     "reports.marketplace_digest": AuditEvent(
         "reports.marketplace_digest", "system", "The scheduled marketplace digest report ran."
+    ),
+    "session_analysis.run": AuditEvent(
+        "session_analysis.run",
+        "system",
+        "An admin triggered a conversation-facet pass from /admin/session-analysis. "
+        "Cataloged rather than exempt because it spends money — one LLM call per "
+        "conversation in the batch — so who started it and when is worth keeping.",
     ),
     "run_audit_prune": AuditEvent("run_audit_prune", "system", "The scheduled audit-log retention prune ran."),
     "run_blocked_purge": AuditEvent("run_blocked_purge", "system", "The scheduled blocked-content purge ran."),
@@ -311,6 +326,12 @@ CATALOG: dict[str, AuditEvent] = {
         "user_display_name_updated", "mutation", "A user's display name was updated."
     ),
     "user_onboarded": AuditEvent("user_onboarded", "mutation", "A new user completed onboarding."),
+    "setup_code_minted": AuditEvent(
+        "setup_code_minted",
+        "mutation",
+        "A signed-in user minted a single-use setup code for the universal setup "
+        "prompt on /home (the row records the TTL only, never the code).",
+    ),
     # --- entries below appended by later audit-coverage tasks ---
     # Task 2 (F1 — fallback middleware + route-posture ratchet)
     "http.request": AuditEvent(
@@ -452,8 +473,14 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.create": AuditEvent("chat.session.create", "mutation", "A chat session was created."),
     "chat.session.delete": AuditEvent("chat.session.delete", "mutation", "A chat session was permanently deleted."),
     "chat.session.archive": AuditEvent("chat.session.archive", "mutation", "A chat session was archived or restored."),
+    "chat.session.prepare": AuditEvent(
+        "chat.session.prepare", "mutation", "A chat session's sandbox was pre-warmed before a turn."
+    ),
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
+    ),
+    "chat.status.ticket": AuditEvent(
+        "chat.status.ticket", "mutation", "A WebSocket ticket was issued for a user's own session status stream."
     ),
     "chat.user_message": AuditEvent(
         "chat.user_message", "read", "A user message reached the chat manager's delivery ingress."
@@ -820,6 +847,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.builder_turn": AuditEvent(
         "agent.builder_turn", "mutation", "An admin exchanged one turn with the agent-profile builder assistant."
     ),
+    "agent_run.acknowledge": AuditEvent(
+        "agent_run.acknowledge",
+        "mutation",
+        "A human marked an agent run's question or failure as seen.",
+    ),
     "agent_schedules.delete": AuditEvent(
         "agent_schedules.delete", "mutation", "A scheduled agent invocation was deleted."
     ),
@@ -832,6 +864,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.delete": AuditEvent("agent.delete", "mutation", "An agent profile was deleted."),
     "agent.create": AuditEvent("agent.create", "mutation", "An agent profile was created."),
     "agent.token_create": AuditEvent("agent.token_create", "mutation", "A PAT scoped to an agent profile was minted."),
+    "agent.admin_delete": AuditEvent(
+        "agent.admin_delete", "mutation", "An admin deleted another user's agent profile (/admin/agents)."
+    ),
+    "agent.admin_tokens_revoke": AuditEvent(
+        "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
+    ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
     "agent.scope_update": AuditEvent(
         "agent.scope_update", "mutation", "An agent profile's authority scope was updated."
@@ -852,6 +890,7 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.title_update": AuditEvent(
         "chat.session.title_update", "mutation", "A chat session's title was changed."
     ),
+    "chat.feedback": AuditEvent("chat.feedback", "mutation", "A user rated one chat turn (thumbs up/down)."),
     "chat.copresence.fork": AuditEvent(
         "chat.copresence.fork", "mutation", "A shared chat session was forked into the caller's own copy."
     ),
@@ -1109,14 +1148,28 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.kpis", "read", "An admin viewed the adoption dashboard's global KPI summary."
     ),
     "adoption.user_kpis": AuditEvent("adoption.user_kpis", "read", "An admin viewed one user's adoption KPI summary."),
+    "session_analysis.facets_browse": AuditEvent(
+        "session_analysis.facets_browse",
+        "read",
+        "An admin read the per-conversation session-analysis drill-through "
+        "(cross-user conversation summaries and verdicts).",
+    ),
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
+    ),
+    "admin.agents_browse": AuditEvent(
+        "admin.agents_browse", "read", "An admin opened the cross-owner agent inventory (/admin/agents)."
     ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
     ),
     "agent.session.artifact_download": AuditEvent(
         "agent.session.artifact_download", "read", "An agent-API session's harvested artifact was downloaded."
+    ),
+    "agent.job_read": AuditEvent(
+        "agent.job_read",
+        "read",
+        "A background agent-response job's status/result was read by its owner (GET /api/v1/jobs/{job_id}).",
     ),
     "chat.session.admin_list": AuditEvent(
         "chat.session.admin_list", "read", "An admin listed every currently-live chat session across all users."
@@ -1246,6 +1299,36 @@ CATALOG: dict[str, AuditEvent] = {
         "A hosted data app's data identity (owner|viewer — whose grants it "
         "reads data with) was changed by its owner or an Admin; params carry "
         "from/to and whether the container was redeployed.",
+    ),
+    # App-owned tables (data-apps write-back path, task C) —
+    # src/data_apps/tables_service.py.
+    "data_app.table_declare": AuditEvent(
+        "data_app.table_declare",
+        "mutation",
+        "A hosted data app's table was declared (created) or additively "
+        "evolved (new columns only) — see src/data_apps/tables_service.py"
+        "::declare_table.",
+    ),
+    "data_app.table_rows_append": AuditEvent(
+        "data_app.table_rows_append",
+        "mutation",
+        "Rows were appended to a hosted data app's own table. Params carry row/byte counts only, never row content.",
+    ),
+    "data_app.table_delete": AuditEvent(
+        "data_app.table_delete",
+        "mutation",
+        "A hosted data app's table was deleted — parquet, registry row, and declaration all removed.",
+    ),
+    "data_app.tables_apply": AuditEvent(
+        "data_app.tables_apply",
+        "mutation",
+        "A deploy applied an app's agnes-config/tables.json declarations "
+        "(task F — src/data_apps/tables_service.py::apply_tables_file).",
+    ),
+    "data_app.tables_compact": AuditEvent(
+        "data_app.tables_compact",
+        "mutation",
+        "The nightly compaction sweep merged old parquet parts for one or more app-owned tables (task G).",
     ),
     "notifications.ws_connect": AuditEvent(
         "notifications.ws_connect",
@@ -1533,6 +1616,64 @@ CATALOG: dict[str, AuditEvent] = {
         "access_policy.columns_view",
         "read",
         "An admin read a table's schema + sample values for the no-SQL policy builder.",
+    ),
+    # -- issue reports (app/api/issues.py) ----------------------------------
+    # "Report a problem" from any surface; the record stays in the instance.
+    "issue.report": AuditEvent("issue.report", "mutation", "A user filed an issue report"),
+    "issue.screenshot": AuditEvent(
+        "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
+    ),
+    "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
+    "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    "issue.external_filed": AuditEvent(
+        "issue.external_filed",
+        "mutation",
+        "An issue report was mirrored to the external support tracker and is now owned by it",
+    ),
+    "issue.external_unlinked": AuditEvent(
+        "issue.external_unlinked",
+        "mutation",
+        "An admin released an issue report from the external tracker that owned its status",
+    ),
+    # The external support tracker pushing a snapshot back (POST
+    # /api/support/changes). No actor: the caller is a machine holding the
+    # instance's push secret, not a user, so `user_id` is None and the
+    # counts in `params` are what a reader has to go on.
+    "issue.external_changes_applied": AuditEvent(
+        "issue.external_changes_applied",
+        "mutation",
+        "An external support tracker pushed status, category and comment changes onto issue reports",
+    ),
+    # Reads that return somebody's words. A reporter paging their OWN list is
+    # ui_support noise, but an admin opening the queue or a single report is
+    # reading another person's report body, their identity and the page they
+    # were on — the cross-user read CONTRIBUTING.md wants on the record
+    # (#2402).
+    "issue.queue_read": AuditEvent(
+        "issue.queue_read", "read", "An admin read the issue-report queue across every reporter"
+    ),
+    "issue.read": AuditEvent("issue.read", "read", "An issue report and its comments were read"),
+    # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
+    # policy is written once at startup so the decision is in the trail.
+    # Written by src/observability/content_policy.py with no actor: nobody
+    # asks for it per request; the process announces what it will export.
+    # The basis TEXT stays in instance.yaml — the row records only that one
+    # was recorded.
+    "observability.content_export": AuditEvent(
+        "observability.content_export",
+        "system",
+        "The instance's effective content-export policy (mode, placement, approver) at startup.",
+    ),
+    # -- 2026-09-08 LLM observability design §3.12 -- the evaluation-corpus
+    # export, both deliveries (pull and the scheduled push sink). One row
+    # per pull request or push batch: window, count, content_mode,
+    # placement and delivery ("pull"/"push") -- never the exported content
+    # itself.
+    "conversations.export": AuditEvent(
+        "conversations.export",
+        "read",
+        "A conversation-corpus export was delivered -- an admin's pull request or a "
+        "scheduled push-sink batch -- under the content-export policy.",
     ),
 }
 

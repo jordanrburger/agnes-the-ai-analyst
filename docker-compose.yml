@@ -17,6 +17,10 @@ services:
     env_file: .env
     environment:
       - DATA_DIR=/data
+      # The tag this deployment follows, exactly as the image reference below
+      # resolves it — including the `stable` default when .env sets no
+      # AGNES_TAG, where the image's own baked AGNES_TAG would name the build.
+      - AGNES_DELIVERY_CHANNEL=${AGNES_TAG:-stable}
       # Steer per-call tempdirs (Snowflake UNLOAD slice staging,
       # CSV→parquet intermediates) onto the data volume. The container
       # default ``/tmp`` lives on overlayfs (boot disk), which fills
@@ -36,6 +40,14 @@ services:
       # discovery step. Guarded by tests/test_compose_hardening.py.
       - CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
       - SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+      # Legacy hostname during a domain migration: the same interpolated value
+      # the caddy service receives below. `env_file` alone only covers a value
+      # written into `.env`; a shell- or `--env-file`-provided DOMAIN_ALIAS
+      # would otherwise reach Caddy (which then proxies the MCP surface from
+      # that host) but not the app, whose protected-resource metadata and 401
+      # challenge would keep naming the canonical host. Empty resolves to
+      # "no alias" in the app, like unset.
+      - DOMAIN_ALIAS=${DOMAIN_ALIAS:-}
     # The 1024-fd default is too small for a server juggling ~100 remote
     # tables, marketplace git clones, and parquet handles; fd exhaustion
     # during bursts makes libcurl's CA-file open fail with the same
@@ -296,6 +308,55 @@ services:
       # default matches the default chat.docker_image tag. Same fail-closed
       # posture as the token: an empty prefix rejects every create.
       - CHAT_SANDBOX_IMAGE_PREFIX=${CHAT_SANDBOX_IMAGE_PREFIX:-agnes-chat-sandbox}
+      # kai-sandbox gateway (`/e2b/*`, services/apps_runner/kai_sandbox_gateway.py):
+      # the kai-agent turn engine's `keboola` sandbox backend runs its chat
+      # sandboxes as containers of KAI_SANDBOX_IMAGE on this host instead of
+      # E2B microVMs (docs/cloud-chat.md → "Sandbox backend: E2B or local
+      # Docker"). Off unless the key is set. The key MUST match ^e2b_[0-9a-f]+$
+      # (the engine's SDK refuses any other shape client-side) and equal the
+      # engine's SANDBOX_KEBOOLA_API_KEY. Soft-defaults for the same reason as
+      # APPS_RUNNER_TOKEN above; an empty key fails every gateway call closed.
+      - KAI_SANDBOX_GATEWAY_KEY=${KAI_SANDBOX_GATEWAY_KEY:-}
+      - KAI_SANDBOX_IMAGE=${KAI_SANDBOX_IMAGE:-}
+      - KAI_SANDBOX_NETWORK=agnes-kai-sandbox
+      - KAI_SANDBOX_MEM_LIMIT=${KAI_SANDBOX_MEM_LIMIT:-}
+      - KAI_SANDBOX_CPUS=${KAI_SANDBOX_CPUS:-}
+      # The rest of the gateway's knobs. Listed for the same reason as
+      # APPS_RUNNER_DOCKER_TIMEOUT above — with no `env_file`, a value an
+      # operator puts in .env otherwise never reaches this process, so the
+      # knob is dead however well it is documented and unit-tested. Empty
+      # means "use the code's default" in every case.
+      - KAI_SANDBOX_PIDS_LIMIT=${KAI_SANDBOX_PIDS_LIMIT:-}
+      - KAI_SANDBOX_STATE_DIR=${KAI_SANDBOX_STATE_DIR:-}
+      - KAI_SANDBOX_DEFAULT_TIMEOUT_S=${KAI_SANDBOX_DEFAULT_TIMEOUT_S:-}
+      - KAI_SANDBOX_PAUSED_MAX_AGE_S=${KAI_SANDBOX_PAUSED_MAX_AGE_S:-}
+      - KAI_SANDBOX_READY_TIMEOUT_S=${KAI_SANDBOX_READY_TIMEOUT_S:-}
+      - KAI_SANDBOX_PROXY_READY_TIMEOUT_S=${KAI_SANDBOX_PROXY_READY_TIMEOUT_S:-}
+      - KAI_SANDBOX_ENVD_PORT=${KAI_SANDBOX_ENVD_PORT:-}
+      # Warm pool: how many pre-started sandbox containers to keep so a chat's
+      # first turn is a rename instead of a container start. 0 (the default)
+      # is off — each spare holds its share of the host's memory whether or
+      # not anyone chats, so it is sized per deployment.
+      - KAI_SANDBOX_WARM_POOL=${KAI_SANDBOX_WARM_POOL:-}
+      - KAI_SANDBOX_SPARE_MAX_AGE_S=${KAI_SANDBOX_SPARE_MAX_AGE_S:-}
+      # This sidecar configures logging itself (services/apps_runner/__main__.py)
+      # and reads the same two vars the app does. Without them here every line
+      # it writes would land at the default level in the default format, on the
+      # process that holds the Docker socket.
+      - LOG_LEVEL=${LOG_LEVEL:-}
+      - DEBUG=${DEBUG:-}
+      # What `app/logging_config.py` stamps every line with as `env`. Without
+      # it the sidecar's lines land in a different bucket from the app's on the
+      # same host — which would undo the point of making them visible.
+      #
+      # Only this one. `_deployment_env` falls through to RELEASE_CHANNEL, and
+      # that one is BAKED INTO THE IMAGE (Dockerfile `ENV RELEASE_CHANNEL`,
+      # set per channel by release.yml), so a deployment deliberately leaves it
+      # out of `.env`. Listing it here would resolve `${RELEASE_CHANNEL:-}` to
+      # an empty string on the host and hand the container an explicit empty
+      # override — erasing the baked value and turning a working fallback into
+      # `unknown`, the very thing this block is here to prevent.
+      - AGNES_DEPLOYMENT_ENV=${AGNES_DEPLOYMENT_ENV:-}
     # The bind-mounted docker socket is owned by root:docker, and its gid
     # varies per host. The agnes image runs as the non-root uid 999 (USER
     # agnes in the Dockerfile), so the sidecar can only talk to the daemon if
@@ -316,7 +377,7 @@ services:
     # DOCKER_GID is set, the same fail-safe posture as the empty token.
     group_add:
       - "${DOCKER_GID:-999}"
-    networks: [default, agnes-apps]
+    networks: [default, agnes-apps, agnes-kai-sandbox]
     restart: unless-stopped
     mem_limit: 256m
     cpus: 0.25
@@ -327,6 +388,28 @@ services:
   # out). Sandboxes point HTTP(S)_PROXY here; the proxy enforces the
   # hostname allowlist with a post-resolution IP re-check
   # (services/egress_proxy/authz.py — DNS-rebinding/metadata protection).
+  #
+  # The `chat-docker-egress` profile below is NOT an optional extra an
+  # operator remembers alongside the mode — allowlist mode without this
+  # container means sandboxes with no egress AT ALL, and an inactive profile
+  # also puts the container outside compose's view entirely: `up -d` will not
+  # create, recreate, restart or health-check it, so one that exited stays
+  # exited (#1250). Both halves of the deployment therefore derive the profile
+  # from the configured mode instead:
+  #   - host scripts: scripts/ops/agnes-compose-file.sh's
+  #     agnes_chat_egress_allowlist_active reads chat.docker_egress_mode from
+  #     /data/state/instance.yaml, and VM boot
+  #     (infra/modules/customer-instance/startup-script.sh.tpl) plus every
+  #     agnes-auto-upgrade.sh tick pass `--profile chat-docker-egress`;
+  #   - the app: app/main.py::_chat_docker_egress_proxy_ok refuses to spawn
+  #     the ChatManager when the mode is allowlist and nothing answers on
+  #     chat.docker_egress_proxy_url, naming this profile in the refusal.
+  # A hand-run stack still needs the flag (`docker compose --profile
+  # chat-docker-egress up -d`) — the app's refusal is what says so.
+  #
+  # NOT wired with depends_on: compose rejects the WHOLE project when an
+  # enabled service depends on one whose profile is inactive ("depends on
+  # undefined service"), which would break every default `docker compose up`.
   egress-proxy:
     build: .
     command: python -m services.egress_proxy
@@ -430,9 +513,9 @@ services:
   # TLS reverse proxy. Corporate-CA certs mounted from /data/state/certs
   # (managed by scripts/ops/agnes-tls-rotate.sh on the VM). For local
   # development without certs, run without --profile tls and hit :8000
-  # directly.
+  # directly. AGNES_CADDY_IMAGE in .env pins an exact image reference.
   caddy:
-    image: caddy:2-alpine
+    image: ${AGNES_CADDY_IMAGE:-caddy:2-alpine}
     ports:
       - "80:80"
       - "443:443"
@@ -466,6 +549,11 @@ services:
       # editing `.env` to `DOMAIN_ALIAS=` is the obvious operator action, and it
       # was the one that broke. Compose's `:-` treats empty and unset alike, so
       # both spellings now land on the inert loopback address.
+      #
+      # The `app` service receives the same interpolated DOMAIN_ALIAS in its
+      # own `environment` above (for the alias-aware MCP protected-resource
+      # metadata and 401 challenge it serves), so both services always read
+      # one source — `.env`, the shell, or `--env-file` alike.
       - DOMAIN_ALIAS=${DOMAIN_ALIAS:-127.0.0.1:8081}
       # Base for hosted data-app origins, `<slug>.<base>` (Caddyfile.apps-subdomain,
       # appended at boot when it is set). Same `:-` treatment as DOMAIN_ALIAS above
@@ -497,3 +585,10 @@ networks:
   agnes-apps-internal:
     name: agnes-apps-internal
     internal: true
+  # Bridge the kai-sandbox gateway's containers join (docs/cloud-chat.md →
+  # "Sandbox backend: E2B or local Docker"). apps-runner is attached so it can
+  # reach each sandbox's envd by IP; deliberately NOT `internal` — the sandbox
+  # reaches the LLM broker over the deployment's public origin exactly as an
+  # E2B sandbox does, and in-sandbox package installs need the internet.
+  agnes-kai-sandbox:
+    name: agnes-kai-sandbox

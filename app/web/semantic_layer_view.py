@@ -426,8 +426,108 @@ def projected_metric_ids(row: dict) -> dict[str, str]:
     return ids
 
 
+#: What a row with no declaring document says about itself, on every surface
+#: that asks. A metric written by hand, imported from a YAML pack or projected
+#: by a connector with no Ossie document behind it is not missing provenance —
+#: it HAS provenance, and this is it.
+DIRECT_LABEL = "Defined directly"
+
+
+def newest_by_slug(rows) -> dict[str, dict]:
+    """`{slug: the newest row carrying it}`.
+
+    Semantic-model slugs are unique only within ``(source, source_ref)`` —
+    ``upsert`` prunes no further than that — so a hand-authored ``manual``
+    model and an imported ``ossie_git`` one can share a slug, and everything
+    that LINKS by slug resolves to the newest readable row
+    (``router._readable_model_by_slug``). Anything that reads the rows must
+    therefore collapse them the same way first, or it will answer a question
+    about one row with a link that opens another: the model list was bitten by
+    this (Devin #1398), so was the per-metric deep-link map, and so was the
+    citation panel's provenance (Devin on #2472) until this became the one
+    definition all three call.
+    """
+    newest: dict[str, dict] = {}
+    for row in rows:
+        slug = row["slug"]
+        current = newest.get(slug)
+        if current is None or str(row.get("updated_at") or "") > str(current.get("updated_at") or ""):
+            newest[slug] = row
+    return newest
+
+
+class DeclaringModels:
+    """Which semantic model declares a given term or metric.
+
+    Built from the rows a caller may READ, so it can never name a model the
+    asker has no access to — the provenance line degrades to
+    :data:`DIRECT_LABEL` instead, which is the same thing it says for a row no
+    document declares. (A provenance badge is not a side channel: "defined in
+    Finance model" would otherwise confirm the existence and title of a
+    document the caller was never granted.)
+
+    `/semantic-layer` built this inline and the chat's citation panel needed
+    the same answer for one row (#2258). Two hand-rolled walks over the same
+    documents is exactly how the page's own two tabs once came to label the
+    same model two different ways.
+    """
+
+    def __init__(self, rows) -> None:
+        #: term (casefolded) -> [slug, …]; a term can be declared by more than
+        #: one model, and naming whichever was seen last is a provenance claim
+        #: decided by iteration order.
+        self._terms: dict[str, list[str]] = {}
+        self._metrics: dict[str, str] = {}
+        self._titles: dict[str, str] = {}
+        # Collapsed to one row per slug FIRST. `_entry` builds
+        # `/semantic-layer/{slug}`, which resolves to the newest readable row —
+        # so letting an older same-slug row contribute a term or a metric would
+        # label it "defined in <model>" under a link that opens a model not
+        # declaring it. See `newest_by_slug`.
+        for row in newest_by_slug(rows).values():
+            slug = str(row.get("slug") or "")
+            try:
+                doc = model_of(row)
+                self._titles[slug] = row.get("name") or doc.get("name") or slug
+                for entry in model_glossary(doc):
+                    term = str(entry.get("term") or "").strip()
+                    if term:
+                        self._terms.setdefault(term.casefold(), []).append(slug)
+                for mid in projected_metric_ids(row):
+                    self._metrics[mid] = slug
+            except Exception:  # noqa: BLE001 — one bad document costs its own provenance, not the page
+                import logging
+
+                logging.getLogger(__name__).warning("provenance unavailable for semantic model %s", slug)
+
+    def slugs(self) -> list[str]:
+        return sorted(self._titles)
+
+    def title(self, slug: str) -> str:
+        return self._titles.get(slug, slug)
+
+    def slugs_for_term(self, term: str) -> list[str]:
+        return sorted(set(self._terms.get(str(term or "").strip().casefold(), [])))
+
+    def slug_for_metric(self, metric_id: str) -> Optional[str]:
+        return self._metrics.get(str(metric_id or ""))
+
+    def for_term(self, term: str) -> list[dict]:
+        """`[{slug, title, href}, …]` — every model declaring ``term``."""
+        return [self._entry(s) for s in self.slugs_for_term(term)]
+
+    def for_metric(self, metric_id: str) -> list[dict]:
+        slug = self.slug_for_metric(metric_id)
+        return [self._entry(slug)] if slug else []
+
+    def _entry(self, slug: str) -> dict:
+        return {"slug": slug, "title": self.title(slug), "href": f"/semantic-layer/{slug}"}
+
+
 __all__ = [
     "AI_GROUPS",
+    "DIRECT_LABEL",
+    "DeclaringModels",
     "OBJECT_TYPE_LABELS",
     "OBJECT_TYPE_TAB",
     "agnes_extension_payload",
@@ -441,6 +541,7 @@ __all__ = [
     "model_dialects",
     "model_glossary",
     "model_of",
+    "newest_by_slug",
     "object_counts",
     "object_id",
     "projected_metric_ids",

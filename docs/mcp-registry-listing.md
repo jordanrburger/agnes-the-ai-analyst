@@ -39,6 +39,25 @@ serves — see `app/auth/mcp_oauth.py`.
 Publishing is **immediate and unreviewed** — there is no approval step between
 running the command and the entry appearing. Treat it as a release action.
 
+**This now happens automatically.** `.github/workflows/tag-release.yml` runs a
+`publish-mcp-registry` job after the tag + Release are created and verified,
+authenticated via `mcp-publisher login github-oidc` (a GitHub Actions OIDC
+token, no stored secret — the registry trusts it because the workflow runs in
+`keboola/agnes-the-ai-analyst`, which is what proves the `io.github.keboola`
+namespace). It is a separate job (`continue-on-error: true`, its own narrowly
+scoped `id-token: write`) so a failure there can never fail the tag/Release
+job itself, because the registry listing is a discoverability nicety, not
+something a release should block on. "Already published" for a version that
+went out before (versions are immutable, see below) is treated as success and
+logged quietly; any other failure — a bad download, a checksum mismatch, a
+login failure, or a genuine publish rejection — is reported with `::error::`
+and a `$GITHUB_STEP_SUMMARY` line, so it is visible on the run even though the
+job stays green. Re-running the workflow for a tag whose version is already
+live is expected to no-op every time after the first.
+
+To publish manually (recovering from a run where the automated step never
+executed, or publishing a version that predates this automation):
+
 ```bash
 brew install mcp-publisher          # or the release tarball
 
@@ -75,9 +94,10 @@ would point every reader at one company's instance.
 
 ## Which AI clients can connect (CON-5)
 
-The connector picker at `/me/ai-connector` lists only clients that can complete
-an OAuth handshake against a *third-party, self-hosted* MCP server on their
-own. Gemini and Microsoft Copilot were removed from it in June 2026 for
+The connector picker at `/how-it-works#connect` (`/me/ai-connector` and the
+older `/me/mcp` / `/me/cowork` aliases 302-redirect there) lists only clients
+that can complete an OAuth handshake against a *third-party, self-hosted* MCP
+server on their own. Gemini and Microsoft Copilot were removed from it in June 2026 for
 failing that bar. Re-checked August 2026 — the picture has moved, but not
 enough to put either back:
 

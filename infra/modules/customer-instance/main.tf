@@ -248,8 +248,8 @@ locals {
   # partial branding (e.g. a logo but no theme colours) emits exactly its subset.
   #
   # D1 (config-ownership remediation, 2026-08): `theme` (the palette NAME —
-  # "blue"/"paper"/etc., not the colour-override `theme:` block below) and
-  # `experience` moved into this seed from an always-wins `.env` line the
+  # "blue"/"paper"/etc., not the colour-override `theme:` block below) moved
+  # into this seed from an always-wins `.env` line the
   # startup script used to rewrite on EVERY boot, which permanently shadowed
   # the admin UI's `/admin/server-config` control of the same knob. Seeded
   # here instead: Terraform still sets the day-1 value, the admin UI owns it
@@ -260,6 +260,7 @@ locals {
   instance_brand_scalars = {
     for inst in local.all_instances : inst.name => {
       for k, v in {
+        name        = try(inst.display_name, "")
         logo_svg    = try(inst.logo_svg, "")
         brand       = try(inst.brand, "")
         brand_short = try(inst.brand_short, "")
@@ -267,7 +268,6 @@ locals {
         copyright   = try(inst.copyright, "")
         favicon     = try(inst.favicon, "")
         theme       = try(inst.theme, "")
-        experience  = try(inst.experience, "")
         home_route  = var.home_route
       } : k => v if v != null && v != ""
     }
@@ -287,12 +287,11 @@ locals {
         warning        = try(inst.theme_colors.warning, null)
         error          = try(inst.theme_colors.error, null)
         font_primary   = try(inst.theme_colors.font_primary, null)
-        font_url       = try(inst.theme_colors.font_url, null)
         radius         = try(inst.theme_colors.radius, null)
       } : k => v if v != null && v != ""
     }
   }
-  # D1: studio toggle — same first-boot-seed handoff as theme/experience/
+  # D1: studio toggle — same first-boot-seed handoff as theme/
   # home_route above, module-wide (studio_enabled applies uniformly to every
   # VM, mirroring its historical `var.studio_enabled` env behavior). Emitted
   # only when explicitly TRUE, and the variable defaults to false: the app's
@@ -759,30 +758,33 @@ resource "google_compute_instance" "vm" {
   }
 
   metadata_startup_script = templatefile("${path.module}/startup-script.sh.tpl", {
-    customer_name       = var.customer_name
-    image_repo          = var.image_repo
-    image_tag           = each.value.image_tag
-    app_mem_limit       = each.value.app_mem_limit
-    scheduler_mem_limit = each.value.scheduler_mem_limit
-    app_cpus            = each.value.app_cpus
-    scheduler_cpus      = each.value.scheduler_cpus
-    upgrade_mode        = each.value.upgrade_mode
-    upgrade_schedule    = each.value.upgrade_schedule
-    tls_mode            = each.value.tls_mode
-    domain              = each.value.domain
-    domain_alias        = each.value.domain_alias
+    customer_name             = var.customer_name
+    image_repo                = var.image_repo
+    caddy_image               = var.caddy_image
+    postgres_image            = var.postgres_image
+    image_tag                 = each.value.image_tag
+    app_mem_limit             = each.value.app_mem_limit
+    scheduler_mem_limit       = each.value.scheduler_mem_limit
+    app_cpus                  = each.value.app_cpus
+    scheduler_cpus            = each.value.scheduler_cpus
+    upgrade_mode              = each.value.upgrade_mode
+    upgrade_schedule          = each.value.upgrade_schedule
+    upgrade_max_defer_seconds = each.value.upgrade_max_defer_seconds
+    tls_mode                  = each.value.tls_mode
+    domain                    = each.value.domain
+    domain_alias              = each.value.domain_alias
     # ui_layout is deliberately NOT forwarded: the rail chrome is
     # unconditional in the app (Wave 0, 2026-08), so there is no env line to
     # write. The variable stays declared + validated in variables.tf so a root
     # still asking for "topnav" fails the plan instead of silently getting rail.
     #
-    # theme / experience are likewise NOT forwarded as separate template vars
+    # theme is likewise NOT forwarded as a separate template var
     # (D1, 2026-08): they ride the `instance_branding_b64` first-boot seed
     # blob below instead of an always-wins `.env` line — see
     # `instance_brand_scalars` above.
     # Web-chat provider pin (AGNES_CHAT_PROVIDER) — "" writes no env line and
-    # the instance follows instance.yaml / the app default. Unlike theme/
-    # experience above, this ONE stays an env line: it pins deployment-
+    # the instance follows instance.yaml / the app default. Unlike theme
+    # above, this ONE stays an env line: it pins deployment-
     # provisioned backing (the kai-agent sidecar / apps-runner), not a pure
     # presentation choice, so it is out of scope for the D1 handoff.
     chat_provider = each.value.chat_provider
@@ -797,8 +799,21 @@ resource "google_compute_instance" "vm" {
     # 2026-08) — the app-visible value rides `instance_branding_b64`'s
     # `data_source.type` first-boot seed instead. See
     # `instance_data_source_map` above.
-    data_source                     = var.data_source
-    keboola_stack_url               = var.keboola_stack_url
+    data_source       = var.data_source
+    keboola_stack_url = var.keboola_stack_url
+    # #2515 credential-endpoint egress. Assembled here rather than in the
+    # shell so "which leaves are pinned" is reviewable in the plan diff, and
+    # so an instance with no `keboola_stack_url` renders an empty string
+    # (= nothing pinned) instead of three locks pointing at "".
+    config_endpoint_locks = join(",", compact(concat(
+      var.pin_keboola_endpoints && var.keboola_stack_url != "" ? [
+        "data_source.keboola.stack_url=${var.keboola_stack_url}",
+        "auth.keboola.stack_url=${var.keboola_stack_url}",
+        "auth.keboola.oauth_host=${var.keboola_stack_url}",
+      ] : [],
+      [var.config_endpoint_locks],
+    )))
+    llm_base_url_host_allowlist     = var.llm_base_url_host_allowlist
     seed_admin_email                = var.seed_admin_email
     seed_admin_password             = var.enable_seed_password ? var.seed_admin_password : ""
     role                            = each.value.role
@@ -807,7 +822,7 @@ resource "google_compute_instance" "vm" {
     runtime_secret_env              = var.runtime_secret_env
     runtime_secret_env_multiline    = var.runtime_secret_env_multiline
     # home_route / studio_enabled are likewise NOT forwarded as separate
-    # template vars (D1, 2026-08) — see the theme/experience note above; both
+    # template vars (D1, 2026-08) — see the theme note above; both
     # ride instance_branding_b64 now.
     data_apps_enabled             = each.value.data_apps_enabled
     data_apps_subdomain_base      = each.value.data_apps_subdomain_base
@@ -832,13 +847,28 @@ resource "google_compute_instance" "vm" {
     kai_agent_pg_mem_limit        = each.value.kai_agent_pg_mem_limit
     kai_agent_broker_mcp_enabled  = each.value.kai_agent_broker_mcp_enabled
     kai_agent_broker_otlp_enabled = each.value.kai_agent_broker_otlp_enabled
+    # Per-VM sandbox backend for the engine ("e2b" | "docker") + the image the
+    # docker backend runs; validated together in the precondition below.
+    kai_sandbox_backend = each.value.kai_sandbox_backend
+    kai_sandbox_image   = var.kai_sandbox_image
+    # The gateway follows the backend unless pinned explicitly — a VM rolling
+    # its DEFAULT back to e2b keeps the gateway (and every chat already on it)
+    # by setting kai_sandbox_gateway_enabled = true alongside.
+    kai_sandbox_gateway_enabled = each.value.kai_sandbox_gateway_enabled == null ? each.value.kai_sandbox_backend == "docker" : each.value.kai_sandbox_gateway_enabled
+    # Pre-started spares the gateway keeps ready. A TF field and not an .env
+    # hand-edit for the reason kai_agent_mem_limit is one: the startup script
+    # rewrites .env from scratch on every boot, so a hand-set value would
+    # silently drop back to 0 at the next one.
+    kai_sandbox_warm_pool = each.value.kai_sandbox_warm_pool
     # Opt-in OTLP export (per-VM) + the deployment label. Only the SECRET
     # NAME reaches the template; the startup script fetches the value.
-    otlp_endpoint               = each.value.otlp_endpoint
-    otlp_headers_secret         = each.value.otlp_headers_secret
-    otlp_capture_content        = each.value.otlp_capture_content ? "1" : "0"
-    deployment_env              = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
-    kai_agent_image             = var.kai_agent_image
+    otlp_endpoint        = each.value.otlp_endpoint
+    otlp_headers_secret  = each.value.otlp_headers_secret
+    otlp_capture_content = each.value.otlp_capture_content ? "1" : "0"
+    deployment_env       = each.value.deployment_env != "" ? each.value.deployment_env : each.value.name
+    # Per-VM override first, module-wide pin otherwise (see the instance
+    # object's kai_agent_image field).
+    kai_agent_image             = each.value.kai_agent_image != "" ? each.value.kai_agent_image : var.kai_agent_image
     kai_agent_jwt_secret        = var.kai_agent_jwt_secret
     kai_agent_e2b_key_secret    = var.kai_agent_e2b_key_secret
     extraction_worker_enabled   = each.value.extraction_worker_enabled
@@ -918,7 +948,7 @@ resource "google_compute_instance" "vm" {
     # silent-fallback class the dispatcher's policies check exists to catch.
     precondition {
       condition = !each.value.kai_agent_enabled || (
-        var.kai_agent_image != "" &&
+        (each.value.kai_agent_image != "" || var.kai_agent_image != "") &&
         var.kai_agent_jwt_secret != "" &&
         var.kai_agent_e2b_key_secret != "" &&
         contains(keys(var.kai_agent_env), "HOST_AGENT_IDENTITY") &&
@@ -928,7 +958,46 @@ resource "google_compute_instance" "vm" {
           contains(keys(var.kai_agent_env), "ANTHROPIC_UPSTREAM_API_KEY")
         ))
       )
-      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires kai_agent_image, kai_agent_jwt_secret and kai_agent_e2b_key_secret on the module, plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
+      error_message = "kai_agent_enabled=true on instance ${each.value.name} requires an engine image (the instance's own kai_agent_image or the module's), plus kai_agent_jwt_secret and kai_agent_e2b_key_secret on the module, plus kai_agent_env carrying HOST_AGENT_IDENTITY and CLOUD_LLM_PROVIDER (and the ANTHROPIC_UPSTREAM_URL/ANTHROPIC_UPSTREAM_API_KEY pair when the provider is anthropic) — the engine's env validation refuses to boot without them."
+    }
+
+    # The docker sandbox backend has two halves that only work together: the
+    # engine env that selects it and the sidecar that serves it. Both are
+    # rendered by the startup script off these values, so catch a VM that
+    # selects the backend with nothing to run (no engine, or no image) at
+    # plan time rather than as a 503 on the first chat.
+    precondition {
+      condition     = contains(["e2b", "docker"], each.value.kai_sandbox_backend)
+      error_message = "kai_sandbox_backend on instance ${each.value.name} must be \"e2b\" or \"docker\"."
+    }
+
+    precondition {
+      condition = !coalesce(each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == "docker") || (
+        each.value.kai_agent_enabled && var.kai_sandbox_image != ""
+      )
+      error_message = "the kai sandbox gateway on instance ${each.value.name} (kai_sandbox_backend = \"docker\", or kai_sandbox_gateway_enabled = true) requires kai_agent_enabled = true on the same VM and kai_sandbox_image on the module — the sidecar gateway would have no image to run and the engine nothing to point at."
+    }
+
+    precondition {
+      condition     = !(each.value.kai_sandbox_backend == "docker" && each.value.kai_sandbox_gateway_enabled == false)
+      error_message = "kai_sandbox_backend = \"docker\" on instance ${each.value.name} cannot be combined with kai_sandbox_gateway_enabled = false — new chats would be sent to a gateway this VM does not run."
+    }
+
+    # A pool nothing reads is a memory ceiling an operator believes they set.
+    precondition {
+      condition = each.value.kai_sandbox_warm_pool == 0 || coalesce(
+        each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == "docker"
+      )
+      error_message = "kai_sandbox_warm_pool on instance ${each.value.name} needs the local sandbox gateway (kai_sandbox_backend = \"docker\", or kai_sandbox_gateway_enabled = true) — without it nothing reads the setting and no spare is ever started."
+    }
+
+    # 64 is the gateway's own ceiling (`_env_float(..., maximum=64)`), and it
+    # falls back to the DEFAULT when a value is out of range — so 100 would not
+    # clamp to 64, it would silently turn the pool off. Refuse it here, where
+    # the operator can still see why.
+    precondition {
+      condition     = each.value.kai_sandbox_warm_pool >= 0 && each.value.kai_sandbox_warm_pool <= 64 && floor(each.value.kai_sandbox_warm_pool) == each.value.kai_sandbox_warm_pool
+      error_message = "kai_sandbox_warm_pool on instance ${each.value.name} must be a whole number of containers between zero and 64 — the gateway reads anything outside that range as 0 and runs no pool at all."
     }
   }
 

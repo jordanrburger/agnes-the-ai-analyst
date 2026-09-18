@@ -298,6 +298,63 @@ def test_no_request_fails_closed(client):
 
 
 # --------------------------------------------------------------------------
+# The data-app table CRUD surface (`_DATA_APP_ALLOWED_PATTERNS`)
+# --------------------------------------------------------------------------
+#
+# A later change adds `GET/PUT/DELETE /api/data-apps/{slug}/tables/{table}`,
+# `GET /api/data-apps/{slug}/tables`, and
+# `POST /api/data-apps/{slug}/tables/{table}/rows` that the service token
+# must reach. These routes are nested two path parameters below
+# `/api/data-apps`, which the exact/subtree mechanism cannot express (a
+# subtree only anchors one parameter, at its own tail), hence the third,
+# regex-based list. Exercised directly against `_data_app_path_allowed` —
+# no `shared_app`, no HTTP — since the routes themselves do not exist yet in
+# this codebase; `test_the_admitted_route_set_is_pinned` below is what pins
+# the real route table once they do.
+
+_DATA_APP_TABLES_ALLOWED = [
+    "/api/data-apps/demo/tables",
+    "/api/data-apps/demo/tables/answers",
+    "/api/data-apps/demo/tables/answers/rows",
+    # The literal route-template segments FastAPI's route table itself uses
+    # — the pattern must admit these as well as a concrete slug/table, since
+    # `test_the_admitted_route_set_is_pinned` feeds them straight from
+    # `shared_app.routes` without expanding `{slug}`/`{table}`.
+    "/api/data-apps/{slug}/tables",
+    "/api/data-apps/{slug}/tables/{table}",
+    "/api/data-apps/{slug}/tables/{table}/rows",
+]
+
+_DATA_APP_TABLES_DENIED = [
+    "/api/data-apps/demo",
+    "/api/data-apps/demo/deploy",
+    "/api/data-apps/demo/secrets",
+    "/api/data-apps/compact-tables",
+    "/api/data-apps/demo/tables/answers/rows/x",
+    "/api/data-apps/demo/tablesx",
+    "/api/data-apps//tables",
+]
+
+
+@pytest.mark.parametrize("path", _DATA_APP_TABLES_ALLOWED)
+def test_data_app_table_routes_are_admitted(path):
+    from app.auth.pat_resolver import _data_app_path_allowed
+
+    assert _data_app_path_allowed(path) is True, f"{path} is part of the hosted app's own table CRUD surface"
+
+
+@pytest.mark.parametrize("path", _DATA_APP_TABLES_DENIED)
+def test_data_app_table_routes_boundary_is_not_matched(path):
+    """Siblings of the table CRUD surface — the app's own control-plane
+    routes (`/deploy`, `/secrets`, `/compact-tables`), the bare app resource,
+    anything nested below `/rows`, a name that merely starts with `tables`,
+    and an empty slug segment — must not ride in on the pattern."""
+    from app.auth.pat_resolver import _data_app_path_allowed
+
+    assert _data_app_path_allowed(path) is False, f"{path} must not be admitted by the table-CRUD pattern"
+
+
+# --------------------------------------------------------------------------
 # The admin bypass (§12) must not follow the service token
 # --------------------------------------------------------------------------
 #
@@ -424,6 +481,11 @@ def test_the_admitted_route_set_is_pinned(client, shared_app):
         "/api/v2/scan",
         "/api/v2/scan/estimate",
         "/api/v2/metadata-cache/status",
+        # the hosted app's own data-table CRUD surface (task C) — now that
+        # app/api/data_apps_tables.py registers these routes for real.
+        "/api/data-apps/{slug}/tables",
+        "/api/data-apps/{slug}/tables/{table}",
+        "/api/data-apps/{slug}/tables/{table}/rows",
     }
 
     unexpected = admitted - expected
@@ -630,3 +692,90 @@ def test_viewer_principal_binds_row_policies_and_audit_to_the_viewer(viewer_env)
     assert (uid, email) == ("u2", "viewer@test.com")
     assert identity_for_audit(p) == ("u2", "viewer@test.com")
     assert _identity_for_audit(p) == ("u2", "viewer@test.com")
+
+
+# ---------------------------------------------------------------------------
+# HTTP-level scope tests — the app-owned tables surface (task C).
+#
+# `data_app_tables_repo()` is PG-only (A3 ratchet); this whole test module
+# runs on the DuckDB-backed `shared_app` fixture, so a request that clears
+# authorization still hits `RequiresPostgresBackend` -> a typed 501 the
+# instant it needs the declaration repository. That 501 IS this file's
+# "authorization passed" signal for a PG-only feature under a DuckDB-backed
+# test client — see `tests/test_data_app_tables_endpoint_duckdb.py` for the
+# full, dedicated 501-contract coverage. A 403 here always means the
+# authorization check itself fired, never the backend gap.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def tables_client(client, tmp_path, monkeypatch):
+    """`client` (real user `u1`/owner@test.com) plus `data_apps.enabled=true`
+    and two seeded app rows owned by `u1` — `demo-a` and `demo-b` — so a
+    `data-app:demo-a` service token can be tested against both its own app
+    and a sibling one owned by the SAME user.
+    """
+    import yaml
+
+    import app.instance_config as instance_config
+    from src.db import get_system_db
+    from src.repositories.data_apps import DataAppsRepository
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
+    instance_config._instance_config = None
+
+    conn = get_system_db()
+    try:
+        repo = DataAppsRepository(conn)
+        repo.create(slug="demo-a", name="Demo A", owner_user_id="u1")
+        repo.create(slug="demo-b", name="Demo B", owner_user_id="u1")
+    finally:
+        conn.close()
+
+    return client
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+class TestTablesServiceTokenScope:
+    def test_a_service_token_cannot_reach_a_different_apps_tables(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.get("/api/data-apps/demo-b/tables", headers=_auth(token))
+        assert resp.status_code == 403
+
+    def test_own_slug_service_token_is_refused_on_delete(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.delete("/api/data-apps/demo-a/tables/answers", headers=_auth(token))
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "service_token_cannot_delete"
+
+    def test_own_slug_service_token_passes_authorization_on_list(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.get("/api/data-apps/demo-a/tables", headers=_auth(token))
+        # Cleared RBAC, hit the PG-only gate next — never a 403.
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"
+
+    def test_own_slug_service_token_passes_authorization_on_declare(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.put(
+            "/api/data-apps/demo-a/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"
+
+    def test_own_slug_service_token_passes_authorization_on_append(self, tables_client):
+        token = _mint_scoped_pat("data-app:demo-a")
+        resp = tables_client.post(
+            "/api/data-apps/demo-a/tables/answers/rows",
+            json={"rows": [{"q1": "a"}]},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 501, resp.text
+        assert resp.json()["error"] == "requires_postgres_backend"

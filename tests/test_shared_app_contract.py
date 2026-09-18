@@ -42,6 +42,11 @@ ALLOWED: dict[tuple[str, str], str] = {
         "parametrized over the DuckDB/Postgres state backend; the app must be "
         "built after the backend env is set for that param"
     ),
+    ("db_pg/test_agent_ask_run_bridge_pg.py", "pg_bridge_env"): (
+        "Postgres-backed: AGNES_DB_URL must be set before the app is built, "
+        "same reason as seeded_app_both above. Its alembic run IS hoisted — "
+        "it takes the module-scoped pg_engine_with_schema"
+    ),
 }
 
 

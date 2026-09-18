@@ -9,11 +9,12 @@ import os
 import re
 import threading
 import time
-from typing import Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
+
+from app.api.access_policy_http import assert_no_empty_policy_mapping
 
 # Imported at module level so tests can monkeypatch via
 # `app.api.query._bq_dry_run_bytes` without resolving lazy imports inside
@@ -39,7 +40,6 @@ from connectors.internal.access import (
     find_internal_refs,
     is_internal_table,
 )
-from app.api.access_policy_http import assert_no_empty_policy_mapping
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -51,9 +51,10 @@ from src.access_policy import (
     rewrite_sql,
     row_scope_payload,
 )
-from src.audit_helpers import client_kind_from_user
 from src.access_policy_udf import POLICY_UDF_NAMES
+from src.audit_helpers import client_kind_from_user
 from src.db import _open_duckdb, get_analytics_db_readonly
+from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
@@ -62,9 +63,9 @@ from src.remote_engines import (
     name_reference_re,
     qualified_path_re,
     rewrite_bare_names,
-    strip_one_trailing_semicolon,
 )
 from src.remote_query import _strip_leading_sql_comments
+from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
 from src.repositories import (
     audit_repo,
     table_registry_repo,
@@ -998,7 +999,13 @@ class _UnterminatedSqlLiteralError(ValueError):
     """
 
 
-def _scan_and_mask_sql(sql: str, *, mask_comments: bool, strict: bool, mask_literals: bool = True) -> str:
+def _scan_and_mask_sql(
+    sql: str,
+    *,
+    mask_comments: bool,
+    strict: bool,
+    mask_literals: bool = True,
+) -> str:
     """One left-to-right, linear-time pass recognizing every span DuckDB
     itself treats as opaque, blanking the ones each caller (``_mask_sql_noise``,
     ``_mask_sql_for_guard``) needs blanked while preserving length and offsets.
@@ -1035,7 +1042,10 @@ def _scan_and_mask_sql(sql: str, *, mask_comments: bool, strict: bool, mask_lite
       ``/* a /* b */`` alone is a parser error), so the depth counter below
       is required for correctness, not just extra caution — a non-nesting
       scanner would close on the first inner ``*/`` and un-comment real SQL
-      that DuckDB itself still treats as commented out.
+      that DuckDB itself still treats as commented out. DuckDB does NOT
+      treat ``#`` as a comment opener, so this scanner never does either —
+      the BigQuery ``#`` comment style is handled by the engine-accurate
+      lexer in ``src/sql_masking.py`` instead.
 
     ``strict`` — see ``_UnterminatedSqlLiteralError``.
     """
@@ -1375,7 +1385,18 @@ def _first_table_from_sql(sql: str) -> str | None:
 # by `execute_query` (the /api/query handler) and `run_remote_select_to_arrow`
 # (the snapshot `from_query` materialize path) so the two surfaces can never
 # drift on what counts as a safe single-SELECT.
-_BLOCKED_SQL_TOKENS = [
+#
+# Grouped into REASON CLASSES (#2424 follow-up, 2026-09-09 production
+# finding): a caller who tripped ANY of these used to get back the one
+# generic "Only single SELECT queries are allowed" string — false for every
+# class below except the last, and useless for recovery. The reported case:
+# `SELECT column_name, data_type FROM information_schema.columns WHERE
+# table_name IN (...)  ORDER BY ...` IS a single SELECT; the caller had no
+# way to learn it was refused for touching a blocked catalog view, not for
+# being multi-statement or non-SELECT. `_assert_select_only` below raises
+# the MATCHED CLASS's own message — naming the class already implied by the
+# caller's own statement, never the rest of the blocklist.
+_BLOCKED_DML_DDL_TOKENS: tuple[str, ...] = (
     "drop ",
     "delete ",
     "insert ",
@@ -1391,7 +1412,20 @@ _BLOCKED_SQL_TOKENS = [
     "import ",
     "pragma ",
     "call ",
-    # File access functions
+)
+_DML_DDL_MESSAGE = (
+    "Only read-only SELECT/WITH statements are allowed; this statement "
+    "contains a data-modification, DDL, or administrative keyword (e.g. "
+    "DROP, CREATE, INSERT, ATTACH, PRAGMA). Query registered views by name "
+    "instead."
+)
+
+# File-reading / file-writing / remote-query-execution functions, plus a
+# literal quoted path — DuckDB resolves a quoted string in table position as
+# a file-replacement scan with no function call at all (see
+# `_has_file_table_source` below for the precise sqlglot-based version of
+# this same check; these substring tokens are the fast first-pass reject).
+_BLOCKED_FILE_ACCESS_TOKENS: tuple[str, ...] = (
     "read_csv",
     "read_json",
     "read_parquet",
@@ -1418,11 +1452,38 @@ _BLOCKED_SQL_TOKENS = [
     "list_files",
     "'/",
     '"/',
+    # Relative path traversal
+    "'../",
+    '"../',
+)
+_FILE_ACCESS_MESSAGE = (
+    "File-access and remote-query functions (read_csv, read_parquet, "
+    "write_parquet, bigquery_query, …) and literal file paths are not "
+    "allowed in a query; query registered views by name instead."
+)
+
+# URL / remote-storage scheme literals — reachable inside a SQL comment
+# (never masked, so a hidden keyword can't be smuggled through one either)
+# even when no blocked function name is present.
+_BLOCKED_URL_SCHEME_TOKENS: tuple[str, ...] = (
     "http://",
     "https://",
     "s3://",
     "gcs://",
-    # DuckDB metadata (leaks schema info regardless of RBAC)
+)
+_URL_SCHEME_MESSAGE = (
+    "URL and remote-storage scheme references (http://, https://, s3://, "
+    "gcs://) are not allowed in a query; query registered views by name "
+    "instead."
+)
+
+# DuckDB/SQLite catalog & metadata views — leak schema info regardless of
+# RBAC. `SELECT sql FROM sqlite_master` returns every view's full CREATE VIEW
+# body — which for the orchestrator's master views is `... AS SELECT * FROM
+# read_parquet('/data/extracts/...')`, disclosing absolute on-disk parquet
+# paths; `duckdb_external_file_cache` leaks the same paths directly; the rest
+# expose table/column/schema names a caller's RBAC would otherwise filter.
+_BLOCKED_CATALOG_METADATA_TOKENS: tuple[str, ...] = (
     "information_schema",
     "duckdb_tables",
     "duckdb_columns",
@@ -1432,27 +1493,81 @@ _BLOCKED_SQL_TOKENS = [
     "duckdb_views",
     "duckdb_indexes",
     "duckdb_schemas",
-    # DuckDB's SQLite-compat catalog views. `SELECT sql FROM sqlite_master`
-    # returns every view's full CREATE VIEW body — which for the orchestrator's
-    # master views is `... AS SELECT * FROM read_parquet('/data/extracts/...')`,
-    # disclosing absolute on-disk parquet paths. Same class as duckdb_views
-    # above; the `duckdb_*` names just didn't cover the `sqlite_*` aliases
-    # (sqlite_master / sqlite_schema / sqlite_temp_master / sqlite_temp_schema —
-    # all four resolve in DuckDB).
+    # DuckDB's SQLite-compat catalog view aliases (sqlite_master /
+    # sqlite_schema / sqlite_temp_master / sqlite_temp_schema all resolve).
     "sqlite_master",
     "sqlite_schema",
     "sqlite_temp_master",
     "sqlite_temp_schema",
-    # Leaks cached external file paths (absolute parquet paths) directly.
     "duckdb_external_file_cache",
     "pragma_table_info",
     "pragma_storage_info",
-    # Relative path traversal
-    "'../",
-    '"../',
-    # Multiple statements
-    ";",
-]
+)
+_CATALOG_METADATA_MESSAGE = (
+    "Catalog/metadata views (information_schema, duckdb_*, sqlite_*) are "
+    "not allowed — they disclose schema details regardless of access "
+    "rules. Use the `schema` tool (or `agnes schema <table>`) to inspect a "
+    "table's columns, and `catalog` (or `agnes catalog`) to list what's "
+    "registered."
+)
+
+# A genuine second statement — the ONE class for which "Only single SELECT
+# queries are allowed" is actually true, so it keeps that wording. Checked
+# FIRST below: a statement carrying both a `;` and, say, a DROP after it is
+# reported as multi-statement, since that is the more fundamental problem.
+_BLOCKED_MULTI_STATEMENT_TOKENS: tuple[str, ...] = (";",)
+_MULTI_STATEMENT_MESSAGE = (
+    "Only single SELECT queries are allowed; this statement contains more than one (a `;` outside of a string literal)."
+)
+
+# Checked in this order — a statement matching more than one class (rare) is
+# reported under whichever comes first here.
+_BLOCKED_TOKEN_CLASSES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (_MULTI_STATEMENT_MESSAGE, _BLOCKED_MULTI_STATEMENT_TOKENS),
+    (_DML_DDL_MESSAGE, _BLOCKED_DML_DDL_TOKENS),
+    (_FILE_ACCESS_MESSAGE, _BLOCKED_FILE_ACCESS_TOKENS),
+    (_URL_SCHEME_MESSAGE, _BLOCKED_URL_SCHEME_TOKENS),
+    (_CATALOG_METADATA_MESSAGE, _BLOCKED_CATALOG_METADATA_TOKENS),
+)
+
+# Flat view of every token across all classes above — `query_table` and
+# `bigquery_query` (referenced from `_SQL_STRING_TABLE_FUNCTIONS` below) are
+# still "on `_BLOCKED_SQL_TOKENS`" in that sense, and this is kept as the one
+# list a future audit can diff against DuckDB's own function catalog without
+# needing to care which class a token belongs to.
+_BLOCKED_SQL_TOKENS: tuple[str, ...] = tuple(token for _, tokens in _BLOCKED_TOKEN_CLASSES for token in tokens)
+
+
+def _blocked_token_message(masked_body: str, *, scan_statement_separator: bool = True) -> str | None:
+    """The reason-class message for the first blocked token found in
+    ``masked_body``, or ``None`` if none match.
+
+    Naming the CLASS — never the full blocklist, and never more of it than
+    the one class the caller's own statement already triggered — is what
+    turns "Only single SELECT queries are allowed" (false for every class
+    but the last) into an actionable refusal.
+
+    ``scan_statement_separator=False`` drops the multi-statement (``;``)
+    class from the sweep, for a caller that checks ``;`` itself over a
+    comments-MASKED copy — see ``_STATEMENT_SEPARATOR_TOKEN``. Every other
+    class stays scanned with comments visible either way."""
+    for message, tokens in _BLOCKED_TOKEN_CLASSES:
+        if not scan_statement_separator and tokens is _BLOCKED_MULTI_STATEMENT_TOKENS:
+            continue
+        if any(token in masked_body for token in tokens):
+            return message
+    return None
+
+
+# The one token on the list above that must NOT be scanned inside comments.
+# Everything else stays scanned there on purpose (see `_assert_select_only`) —
+# the blocklist is the only boundary for DML/DDL keywords, so `-- drop this
+# table` has to keep failing. A `;` is different in kind: it is not a keyword a
+# comment could smuggle past a parser, it is a statement TERMINATOR, and inside
+# a comment DuckDB never terminates anything. Refusing it turned a routine
+# generated/dbt-style header (`-- generated by tool; do not edit`) into
+# "Only single SELECT queries are allowed".
+_STATEMENT_SEPARATOR_TOKEN = ";"
 
 
 # Security audit F8: DuckDB resolves a quoted string in table position as a
@@ -1618,6 +1733,24 @@ def _has_sql_string_table_function(sql: str) -> bool:
     return False
 
 
+def _strip_trailing_semicolon_outside_comments(sql: str) -> str:
+    """Blank exactly one trailing `;` from *sql* — the normalized form every
+    caller downstream of ``_assert_select_only`` must agree on, so a
+    statement the guard accepted embeds identically wherever it is later
+    re-used (e.g. the BQ dry-run rewrite / jobs-API wrap in
+    ``execute_query`` below).
+
+    Stripped against a comments-masked copy, never the raw text: the LAST
+    `;` in ``"select 1; -- generated;"`` lives INSIDE the trailing comment,
+    and blindly removing that one would leave the real terminator in place —
+    refusing a routine trailing-comment statement as multi-statement. Case
+    is irrelevant to comment/literal detection, so this is safe to call on
+    either the lower-cased guard input or the original-case ``request.sql``
+    and get the same offset back.
+    """
+    return strip_trailing_statement_separator(sql, _mask_sql_for_guard(sql, mask_comments=True))
+
+
 def _assert_select_only(sql_lower: str) -> None:
     """Raise HTTPException(400) unless ``sql_lower`` is a single SELECT/WITH
     query free of the blocked keywords/functions. ``sql_lower`` MUST already
@@ -1626,17 +1759,31 @@ def _assert_select_only(sql_lower: str) -> None:
     # (LLM-generated queries, most CLI/DB clients) rather than a second
     # statement. A ";" that remains after stripping it is a genuine
     # multi-statement attempt and still blocked below.
-    body = strip_one_trailing_semicolon(sql_lower)
+    body = _strip_trailing_semicolon_outside_comments(sql_lower)
     # The blocklist below scans for plain substrings, so it must run over a
     # copy with string/dollar-quoted literals blanked first — otherwise a
     # literal that merely CONTAINS an ordinary word like "load " or "delete "
     # (`SELECT 'load failed' AS x`), or a URL, 400s as if it were the keyword
     # (#1513). Comments stay SCANNED on purpose — see `_mask_sql_for_guard`'s
     # docstring — this blocklist is the only boundary for DML/DDL keywords,
-    # so `-- drop this table` must still be caught.
+    # so `-- drop this table` must still be caught. The single exception is the
+    # `;` token, checked separately above over a comments-masked copy.
     masked_body = _mask_sql_for_guard(body, mask_comments=False)
-    if any(keyword in masked_body for keyword in _BLOCKED_SQL_TOKENS):
-        raise HTTPException(status_code=400, detail="Only single SELECT queries are allowed")
+    # `;` is checked FIRST and over a comments-MASKED copy — see
+    # `_STATEMENT_SEPARATOR_TOKEN`. The extra masking pass runs only when a `;`
+    # is present at all, so SQL without one keeps the exact scan it had. A
+    # second statement still cannot hide behind a comment: masking a comment
+    # blanks the comment, it does not blank what follows it, so
+    # `select 1 -- c\n; select 2` still shows its `;`. An unterminated comment
+    # or literal raises out of `_mask_sql_for_guard` as a 400 — fail closed,
+    # never "assume the rest is commented out".
+    if _STATEMENT_SEPARATOR_TOKEN in body and _STATEMENT_SEPARATOR_TOKEN in _mask_sql_for_guard(
+        body, mask_comments=True
+    ):
+        raise HTTPException(status_code=400, detail=_MULTI_STATEMENT_MESSAGE)
+    _blocked_message = _blocked_token_message(masked_body, scan_statement_separator=False)
+    if _blocked_message is not None:
+        raise HTTPException(status_code=400, detail=_blocked_message)
     # File-path table source anywhere in the FROM graph (direct / comma-list /
     # glob), detected precisely via sqlglot — the position regex is used only as
     # the parse-failure fallback inside _has_file_table_source, so functional
@@ -1658,10 +1805,7 @@ def _assert_select_only(sql_lower: str) -> None:
         if _reserved in masked_body:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    f"{_reserved}() is reserved for access-policy bodies and cannot be "
-                    "called from a query"
-                ),
+                detail=(f"{_reserved}() is reserved for access-policy bodies and cannot be called from a query"),
             )
     # SQL-as-a-string table functions (query/query_table/…): their target never
     # appears as a matchable token, so the RBAC name denylist cannot see it.
@@ -1757,7 +1901,7 @@ def execute_query(
     # Accepted/rejected outcomes do not change: the guard above has already
     # ruled on the statement, and `sql_lower` is recomputed from the
     # normalized text so every check below reads the same string that runs.
-    request.sql = strip_one_trailing_semicolon(request.sql)
+    request.sql = _strip_trailing_semicolon_outside_comments(request.sql)
     sql_lower = request.sql.strip().lower()
 
     # ----- Internal-source short-circuit ----------------------------------
@@ -2072,7 +2216,7 @@ def execute_query(
                         # buffer the full table into the worker process — the cap
                         # is pushed into the BQ job itself. Aliased subquery so the
                         # outer LIMIT applies to the final rewritten result.
-                        execution_sql = f"SELECT * FROM ({execution_sql}) AS _bqq_outer LIMIT {request.limit + 1}"
+                        execution_sql = f"SELECT * FROM ({terminate_subquery_body(execution_sql)}) AS _bqq_outer LIMIT {request.limit + 1}"
                         # BigQuery composes and runs the inner statement here
                         # (DuckDB only relays it), so this is BQ dialect —
                         # unless the fallback below undoes it.
@@ -2296,6 +2440,18 @@ def execute_query(
         # instead of DuckDB's bare error.
         msg = str(e)
         helpful = _materialized_hint_for_query_error(conn, request.sql, msg)
+        if helpful is None:
+            # Neither shape below hides or replaces DuckDB's own text — an
+            # agent debugging its own SQL still needs the raw diagnostic
+            # (including a `Candidate bindings:` list, when DuckDB gives
+            # one). They only APPEND the one thing DuckDB never says: which
+            # command resolves it. #1974's production finding: 27 failures
+            # in one day on this tool, nearly all a guessed column name,
+            # and DuckDB's own message either names an alias (never the
+            # underlying table) or names no relation at all.
+            _hint = column_not_found_hint(msg, request.sql) or unregistered_table_hint(msg)
+            if _hint:
+                helpful = f"Query error: {msg}\n\n{_hint}"
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:
@@ -2400,39 +2556,12 @@ def _build_materialized_hint(row: dict) -> str:
     )
 
 
-def _bq_row_target(row: dict) -> tuple[str, str, str | None]:
-    """Resolve a BQ registry row to ``(dataset, table, project_override)``.
-
-    ``bq_fqn`` (v51, issue #343) pins a row's own ``project.dataset.table``
-    and overrides all three legs of the legacy configured-project +
-    ``bucket`` + ``source_table`` convention. ``bucket`` is a UX/RBAC label
-    that need not equal the physical dataset. ``project_override`` is
-    ``None`` for pre-v51 rows, meaning "use the configured data project".
-
-    Malformed values degrade to the legacy triplet rather than raising:
-    registration validates ``bq_fqn`` at the API boundary, so a bad value
-    here means the row was written out-of-band, and one such row must not
-    500 every query that merely mentions a sibling table.
-    """
-    from connectors.bigquery.extractor import parse_bq_fqn
-
-    legacy = (row.get("bucket") or "", row.get("source_table") or "", None)
-    raw = row.get("bq_fqn")
-    if not raw:
-        return legacy
-    try:
-        parsed = parse_bq_fqn(raw)
-    except ValueError:
-        logger.warning(
-            "Ignoring malformed bq_fqn on registry row %r, falling back to "
-            "the configured project. Re-register the row to fix.",
-            row.get("id") or row.get("name"),
-        )
-        return legacy
-    if parsed is None:
-        return legacy
-    project, dataset, table = parsed
-    return dataset, table, project
+# `_bq_row_target` now lives in `connectors/bigquery/access.py` — the
+# metadata paths (schema / sample / catalog refresh) need the identical
+# answer, and the two families resolving a row differently is exactly the
+# split that consolidation closes. Re-exported here so this module's call
+# sites and their tests keep their existing name.
+from connectors.bigquery.access import bq_row_target as _bq_row_target
 
 
 def _bq_guardrail_inputs(
@@ -2828,7 +2957,7 @@ def _policied_row_over_physical_source(
     return None
 
 
-def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> Optional[dict]:
+def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> dict | None:
     """Registry + RBAC gate for direct ``sf."schema"."table"`` paths.
 
     Snowflake is a DuckDB community extension, so ``sf.*`` resolves locally,
@@ -2893,7 +3022,7 @@ def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> O
     return None
 
 
-def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> Optional[dict]:
+def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> dict | None:
     """Registry + RBAC gate for direct ``kbc."bucket"."table"`` paths (#1492).
 
     The Keboola DuckDB extension resolves locally (like Snowflake's), but the
@@ -3608,13 +3737,15 @@ def _rewrite_bq_table_refs_to_native(
     2. ``bq."<ds>"."<tbl>"`` (and the unquoted variant) → ``\\`<project>.<ds>.<tbl>\\````.
        Distinct pattern from Pass 1, no overlap, separate re.sub.
 
-    The rewrite is regex-only (no SQL parser): a registered name appearing
-    inside a string literal (e.g. an `IN (...)` value or a `LIKE` pattern)
-    will also be rewritten. This is acceptable because (a) it's vanishingly
-    rare to have a string literal exactly matching a registered table name,
-    and (b) when it does happen the caller's error path covers the case
-    (dry-run falls back to per-table SELECT * estimate; execution falls
-    through to the ATTACH-catalog path).
+    The rewrite is regex-only (no SQL parser), but string literals and
+    comments are handled LEXICALLY: `rewrite_bare_names`
+    (`src/remote_engines.py`) matches Pass 1 against a copy of the SQL masked
+    by BigQuery's own lexical rules (`src.sql_masking.mask_engine_sql` —
+    backslash escapes, triple-quoted and `r`/`b`-prefixed literals, `"…"` as a
+    string, `--` / `#` / `/* */` comments) and splices replacements into the
+    ORIGINAL text by span. A registered name that is only a string's VALUE
+    (`SELECT 'unit_economics' AS tag`) or sits in a comment is therefore never
+    mistaken for a table reference.
 
     CTE shadowing: a `WITH unit_economics AS (...)` followed by `FROM
     unit_economics` would also rewrite the `FROM` reference. BQ then treats
@@ -3622,20 +3753,26 @@ def _rewrite_bq_table_refs_to_native(
     the consequence — over-estimation for dry-run, fall-through-to-ATTACH
     via BQ parse error for execution.
 
-    TODO(durable fix): the residual cases above — string literals, CTE
-    shadowing, and a non-keyword name that collides with a *column* name
-    (`SELECT revenue FROM revenue` rewrites all three occurrences) — all
-    come from the same root cause: this is a regex over unparsed SQL, so it
-    cannot tell an identifier's role apart. `_sql_referenced_names` already
-    asks DuckDB's own parser (`json_serialize_sql`) which names are
-    `BASE_TABLE` references and is the right oracle here too, but it hands
-    back a *set of names*, not source positions, so position-accurate
-    rewriting needs more than a call swap: either a placeholder
-    substitution round-tripped through `json_deserialize_sql` (which
-    reformats the statement and drops comments) or a real tokenizer. It
-    also declines on backtick-quoted BQ paths — first-class input on this
-    path — so the regex must survive as the fallback either way. Left as a
-    design task rather than smuggled into the keyword fix below.
+    TODO(durable fix): the residual cases — CTE shadowing and a non-keyword
+    name that collides with a *column* name (`SELECT revenue FROM revenue`
+    rewrites all three occurrences) — come from the same root cause: this is
+    a regex over unparsed SQL, so it cannot tell an identifier's SYNTACTIC
+    ROLE apart (a lexer, which the literal/comment fix above added, can only
+    tell DATA from CODE — it says nothing about which parsed node a bare name
+    occupies). `_sql_referenced_names` already asks DuckDB's own parser
+    (`json_serialize_sql`) which names are `BASE_TABLE` references and is the
+    right oracle here too, but it hands back a *set of names*, not source
+    positions, so position-accurate rewriting needs more than a call swap:
+    either a placeholder substitution round-tripped through
+    `json_deserialize_sql` (which reformats the statement and drops
+    comments) or a real tokenizer. It also declines on backtick-quoted BQ
+    paths — first-class input on this path — so the regex must survive as
+    the fallback either way. Left as a design task rather than smuggled into
+    the keyword fix below.
+
+    TODO: Pass 2 (`bq."ds"."tbl"`) — and the Databricks `dbx.` path pass in
+    `connectors/databricks/remote.py::rewrite_to_native` — still run on
+    UNMASKED SQL, so a path-shaped string literal is rewritten too.
     """
     out = sql
 
@@ -3675,7 +3812,7 @@ def _rewrite_bq_table_refs_to_native(
         # when Databricks needed the identical rewrite against a different
         # target syntax; every hazard it guards against (and the issue that
         # found each one) is documented at the definition.
-        out = rewrite_bare_names(out, name_to_target)
+        out = rewrite_bare_names(out, name_to_target, dialect="bigquery")
 
     # Pass 2: bq."ds"."tbl" / bq.ds.tbl → `<project>.<ds>.<tbl>`.
     def _bq_path_repl(m: re.Match) -> str:
@@ -4058,7 +4195,7 @@ def _execute_policied_remote_bq(
     # Databricks arm.
     _assert_policy_substitution_complete(expected_ids, policied_table_ids)
     if outer_limit is not None:
-        bq_sql = f"SELECT * FROM ({bq_sql}) AS _bqq_policy_outer LIMIT {outer_limit}"
+        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_policy_outer LIMIT {outer_limit}"
 
     query_parameters = bq_query_parameters_from_policy_params(policy_params)
     try:
@@ -4510,6 +4647,16 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
     """
     sql_lower = (sql or "").strip().lower()
     _assert_select_only(sql_lower)
+
+    # Normalize the tolerated trailing terminator away HERE too, exactly as
+    # `execute_query` does — same guard, same downstream embeds (the BQ
+    # dry-run rewrite, the jobs-API wrap, `wrap_with_limit` on the Databricks
+    # arm), so a statement the guard accepted must reach them in the same
+    # shape from either entry point. Without this, `--from-query` was the one
+    # accepted-but-unnormalized path: `SELECT 1; -- generated;` passed the
+    # guard here and then failed at the engine inside a subquery wrap.
+    sql = _strip_trailing_semicolon_outside_comments(sql or "")
+    sql_lower = sql.strip().lower()
 
     # Internal-source SQL (agnes_sessions/usage/audit) isn't a BQ snapshot
     # source — refuse rather than silently mis-route.

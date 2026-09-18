@@ -2,7 +2,7 @@
 
 import logging
 import os
-from typing import Any, Optional
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +21,7 @@ class InstanceConfigUnreadable(RuntimeError):
     """
 
 
-_instance_config: Optional[dict] = None
+_instance_config: dict | None = None
 # True once this process has successfully built a config. Gates the
 # unreadable-overlay refusal to startup — see `load_instance_config`.
 _loaded_once: bool = False
@@ -30,7 +30,7 @@ _loaded_once: bool = False
 # stops being readable, and it is the only thing that HAS the operator's
 # sections at that point — `_instance_config` is None by then, since
 # `load_instance_config` returns early whenever it is not.
-_last_good_config: Optional[dict] = None
+_last_good_config: dict | None = None
 
 # ``(mtime_ns, size)`` of the writable overlay the last time this process
 # built `_instance_config` from it (or ``None`` when no overlay file existed
@@ -41,7 +41,7 @@ _last_good_config: Optional[dict] = None
 # observed within seconds, with no restart and no explicit `reset_cache()`
 # call from the process that didn't handle the save. See
 # `_overlay_fingerprint`.
-_overlay_cache_fingerprint: Optional[tuple[int, int]] = None
+_overlay_cache_fingerprint: tuple[int, int] | None = None
 
 # ``id(_instance_config)`` at the moment this module itself last built and
 # cached it. The test suite widely relies on
@@ -55,7 +55,7 @@ _overlay_cache_fingerprint: Optional[tuple[int, int]] = None
 # returned as-is with no second-guessing. Deliberately not reset by
 # `reset_cache()` — an id that no longer matches `_instance_config` (which
 # `reset_cache()` sets to ``None``) is inert on its own.
-_last_built_instance_config_id: Optional[int] = None
+_last_built_instance_config_id: int | None = None
 
 # Why the static `CONFIG_DIR/instance.yaml` could not be loaded, if it could
 # not. A validation failure there is NOT fatal — the app boots on built-in
@@ -63,7 +63,7 @@ _last_built_instance_config_id: Optional[int] = None
 # the wrong name, with the wrong data source, and the only evidence is a log
 # line. `get_static_config_error()` exposes this for the admin UI to surface
 # — not wired up there yet.
-_static_config_error: Optional[str] = None
+_static_config_error: str | None = None
 
 # Keys already warned about once this process — see `_warn_once`. Process
 # lifetime, like `_loaded_once` above: a retired config value should log a
@@ -84,7 +84,7 @@ def _warn_once(key: str, message: str) -> None:
     logger.warning(message)
 
 
-def get_static_config_error() -> Optional[str]:
+def get_static_config_error() -> str | None:
     """Reason the static ``instance.yaml`` failed to load, or ``None``.
 
     Non-``None`` means the running instance is serving built-in defaults for
@@ -108,7 +108,7 @@ def get_static_config_error() -> Optional[str]:
     return _static_config_error
 
 
-def _overlay_fingerprint(path) -> Optional[tuple[int, int]]:
+def _overlay_fingerprint(path) -> tuple[int, int] | None:
     """``(mtime_ns, size)`` of ``path``, or ``None`` if it doesn't exist or
     can't be stat'd. A plain ``stat()`` — no read — so it works even while
     the file is unreadable to this process (0600 + uid mismatch): staleness
@@ -309,10 +309,11 @@ def load_instance_config(*, strict: bool = False) -> dict:
     # the static base through ``_resolve_env_refs`` already, but raw
     # ``yaml.safe_load`` here would leave overlay strings like
     # ``${ANTHROPIC_API_KEY}`` as literal placeholders. /api/admin/configure
-    # writes exactly that string into the seeded ai: block (#176), so we
-    # mirror the resolver here before the deep-merge — without it, the
-    # LLM factory receives the literal placeholder and rejects it as an
-    # invalid api key (#179 review fix).
+    # writes exactly that string into the seeded ai: block (#176), so the
+    # overlay is resolved before the deep-merge too (#179 review fix) — but
+    # through ``resolve_overlay_env_refs``, which resolves a reference only in
+    # a credential field and only for an allowlisted env var, because this
+    # file is written through the admin API (see ``app.config_env_refs``).
     #
     # `overlay_degraded` tracks whether THIS read/parse attempt failed for
     # any reason short of the fail-closed OSError-unreadable case below
@@ -431,9 +432,9 @@ def load_instance_config(*, strict: bool = False) -> dict:
             overlay_degraded = True
         try:
             overlay = yaml.safe_load(raw or "") or {}
-            from config.loader import _resolve_env_refs
+            from app.config_env_refs import resolve_overlay_env_refs
 
-            overlay = _resolve_env_refs(overlay)
+            overlay = resolve_overlay_env_refs(overlay)
             base = _deep_merge(base, overlay)
             logger.info("Merged overlay from %s", overlay_path)
         except Exception:
@@ -466,12 +467,67 @@ def load_instance_config(*, strict: bool = False) -> dict:
         _last_built_instance_config_id = id(_instance_config)
         return _instance_config
 
+    # LAST, over both layers: a deployment-pinned credential endpoint wins
+    # over whatever instance.yaml (static or overlay) holds underneath it.
+    # Applied here rather than at each reader so a single place decides, and
+    # applied to the value that is about to be cached so the early cache-hit
+    # return above and the degraded `_last_good_config` returns both serve an
+    # already-pinned config.
+    base = _apply_config_endpoint_locks(base)
+
     _instance_config = base
     _last_good_config = base
     _loaded_once = True
     _overlay_cache_fingerprint = current_fingerprint
     _last_built_instance_config_id = id(_instance_config)
     return _instance_config
+
+
+def _apply_config_endpoint_locks(config: dict) -> dict:
+    """Overwrite each credential-endpoint leaf an operator pinned through
+    ``AGNES_CONFIG_ENDPOINT_LOCKS`` with the pinned value (#2515).
+
+    The write side (``POST /api/admin/server-config``) refuses a patch that
+    touches a pinned leaf, so in the ordinary case the two agree and this is a
+    no-op. It still has to run: the overlay may already hold an older value
+    from before the operator pinned the field, a restored backup or a
+    hand-edited file can reintroduce one, and the static
+    ``config/instance.yaml`` is never written through the editor at all. What
+    makes the lock real is that the value the READERS see comes from the
+    deployment.
+
+    Never raises — a lock that cannot be applied must not take config loading
+    (i.e. every request path) down with it.
+    """
+    try:
+        from src.orchestrator_security import get_config_endpoint_locks
+
+        locks = get_config_endpoint_locks()
+    except Exception:  # an unreadable policy is "nothing pinned", never an outage
+        logger.exception("could not resolve the pinned credential endpoints; serving config as loaded")
+        return config
+    if not locks:
+        return config
+    for path, value in locks.items():
+        node = config
+        for key in path[:-1]:
+            child = node.get(key)
+            if not isinstance(child, dict):
+                child = {}
+                node[key] = child
+            node = child
+        previous = node.get(path[-1])
+        node[path[-1]] = value
+        if previous is not None and previous != value:
+            _warn_once(
+                f"endpoint_lock:{'.'.join(path)}",
+                (
+                    f"instance.yaml sets {'.'.join(path)}={previous!r} but the deployment pins it to "
+                    f"{value!r} via AGNES_CONFIG_ENDPOINT_LOCKS — the pinned value is in force. "
+                    "Remove the stale value from the config, or drop the lock on the deployment side."
+                ),
+            )
+    return config
 
 
 def get_value(*keys, default=None) -> Any:
@@ -510,7 +566,7 @@ def coerce_flag_value(raw: Any, default: bool = False) -> bool:
     return str(raw).strip().lower() not in ("0", "false", "no", "off", "")
 
 
-def feature_enabled(*keys: str, env_var: Optional[str] = None, default: bool = False) -> bool:
+def feature_enabled(*keys: str, env_var: str | None = None, default: bool = False) -> bool:
     """Canonical feature-flag resolution used across Agnes (#1022).
 
     Resolution order: ``env_var`` (if given and present in ``os.environ``) >
@@ -535,8 +591,8 @@ def feature_enabled(*keys: str, env_var: Optional[str] = None, default: bool = F
 # Re-exported under the old name because `app/web/router.py` and
 # `app/api/admin.py` import it from here. `Switch` is a superset of the old
 # `FeatureFlag`, so every attribute those callers read still resolves.
-from app.switches import SWITCHES as FEATURE_FLAGS  # noqa: E402,F401
-from app.switches import Switch as FeatureFlag  # noqa: E402,F401
+from app.switches import SWITCHES as FEATURE_FLAGS  # noqa: F401
+from app.switches import Switch as FeatureFlag  # noqa: F401
 
 
 def get_data_source_type() -> str:
@@ -646,10 +702,6 @@ def get_gws_oauth_credentials() -> dict:
 
     - ``AGNES_GWS_CLIENT_ID`` env > ``instance.gws.client_id`` YAML > None
     - ``AGNES_GWS_CLIENT_SECRET`` env > ``instance.gws.client_secret`` YAML > None
-    - ``AGNES_GWS_OAUTHLIB_INSECURE_TRANSPORT`` env > ``instance.gws.oauthlib_insecure_transport`` YAML > "1"
-      (kept as "1" by default because the gws CLI binds an HTTP loopback
-       on 127.0.0.1:8080 for the OAuth redirect, and Google's oauthlib
-       refuses non-HTTPS redirects without this flag).
 
     Both id and secret must be set for the configured branch to engage;
     a half-configured instance falls back to manual setup with a warning.
@@ -660,7 +712,7 @@ def get_gws_oauth_credentials() -> dict:
     try:
         from app.datasource_secrets import datasource_secret as _ds_secret
     except Exception:
-        _ds_secret = lambda _n: None  # noqa: E731
+        _ds_secret = lambda _n: None
 
     cid = (
         os.environ.get("AGNES_GWS_CLIENT_ID")
@@ -671,9 +723,6 @@ def get_gws_oauth_credentials() -> dict:
         os.environ.get("AGNES_GWS_CLIENT_SECRET")
         or _ds_secret("AGNES_GWS_CLIENT_SECRET")
         or get_value("instance", "gws", "client_secret", default="")
-    )
-    insecure = os.environ.get("AGNES_GWS_OAUTHLIB_INSECURE_TRANSPORT") or get_value(
-        "instance", "gws", "oauthlib_insecure_transport", default="1"
     )
     project_id = os.environ.get("AGNES_GWS_PROJECT_ID") or get_value("instance", "gws", "project_id", default="")
     cid = (cid or "").strip()
@@ -691,7 +740,6 @@ def get_gws_oauth_credentials() -> dict:
         "client_id": cid,
         "client_secret": secret,
         "project_id": project_id,
-        "oauthlib_insecure_transport": str(insecure).strip() or "1",
         "configured": bool(cid and secret),
     }
 
@@ -699,34 +747,26 @@ def get_gws_oauth_credentials() -> dict:
 def get_experience() -> str:
     """One-line adoption preset (spec 2026-08-07-default-chrome-ux-parity).
 
-    Retired as a choice in Wave 0 (2026-08, spec
-    2026-08-13-grounded-analyst-workspace-design): ``redesign`` is the only
-    option and the default. The old ``classic`` value — or any other
-    unrecognised value — resolves to ``redesign`` via the ``experience``
-    switch's ``on_invalid="default"``, so an older instance.yaml with
-    ``experience: classic`` still boots without error; it no longer changes
-    any behavior.
+    Always ``"redesign"``. Retired as a choice in Wave 0 (2026-08, spec
+    2026-08-13-grounded-analyst-workspace-design), and the switch-registry
+    entry this used to resolve through was dropped once the value became
+    fixed — an operator switch nobody can move is not a switch. So this now
+    mirrors :func:`get_ui_layout`: a configured
+    ``AGNES_INSTANCE_EXPERIENCE`` / ``instance.experience`` is ignored and an
+    older instance.yaml still boots unchanged. Only a value that asks for
+    something the app no longer does (the old ``classic``, a typo) is warned
+    about, once; a leftover ``redesign`` asks for exactly what happens, so it
+    stays silent.
 
-    Still changes only the DEFAULTS the remaining experience-coupled knobs
-    fall back to (theme, stack membership mode); any per-knob env/yaml
-    setting still wins, and each knob's own resolution order is unchanged.
-    Chrome layout is no longer part of the coupling — :func:`get_ui_layout`
-    hard-wires the rail chrome unconditionally, independent of this preset.
-
-    Resolution: ``AGNES_INSTANCE_EXPERIENCE`` env > ``instance.experience``
-    in instance.yaml > ``"redesign"`` — delegated to the ``experience`` entry
-    in :data:`app.switches.SWITCHES` (kind ``select``,
-    ``on_invalid="default"``), so the preset rides the same registry every
-    operator switch is derived from instead of a hand-rolled lookup pair.
+    Still supplies the DEFAULTS the remaining experience-coupled knobs fall
+    back to (theme, stack membership mode); any per-knob env/yaml setting
+    still wins, and each knob's own resolution order is unchanged. Chrome
+    layout is not among them — :func:`get_ui_layout` hard-wires the rail
+    chrome unconditionally, independent of this preset.
     """
-    from app.switches import switch_value
-
-    # Warn on a retired value, the same way :func:`get_ui_layout` does. The
-    # switch's own `on_invalid="default"` resolves `classic` silently — which
-    # is right for BOOTING (an old instance.yaml must not fail) but wrong for
-    # telling the operator, who otherwise gets no signal anywhere that the
-    # line in their config stopped meaning anything. Read raw rather than
-    # through the switch, since the switch has already normalised it away.
+    # Warn only when the leftover value asks for something else, the same way
+    # :func:`get_ui_layout` does for a non-`rail` layout: the operator
+    # otherwise gets no signal that their line stopped doing what it says.
     raw = os.environ.get("AGNES_INSTANCE_EXPERIENCE") or get_value("instance", "experience")
     if isinstance(raw, str) and raw.strip() and raw.strip().lower() != "redesign":
         _warn_once(
@@ -734,7 +774,7 @@ def get_experience() -> str:
             f"instance.experience={raw!r} is retired; the redesign experience is always on",
         )
 
-    return switch_value("experience")
+    return "redesign"
 
 
 #: Feature flags whose DEFAULT follows the ``instance.experience`` preset.
@@ -856,6 +896,50 @@ def get_ui_layout() -> str:
     if raw and raw != "rail":
         _warn_once("ui_layout", f"instance.ui_layout={raw!r} is retired; rail chrome is always on")
     return "rail"
+
+
+def get_nav_style() -> str:
+    """Navigation placement — ``"rail"`` (default) or ``"topbar"``.
+
+    A separate axis from the retired :func:`get_ui_layout`, which stays
+    hard-wired and inert: this one is live, and nothing here reopens the
+    old ``ui_layout`` knob.
+
+    Resolution: ``AGNES_NAV_STYLE`` env > ``instance.nav_style`` in
+    instance.yaml > ``"rail"`` — delegated to the ``nav_style`` entry in
+    :data:`app.switches.SWITCHES` (kind ``select``, ``on_invalid="default"``),
+    so the knob rides the same registry every operator switch is derived
+    from instead of a hand-rolled ``os.environ.get`` / ``get_value`` pair
+    (the sync-map row for a new user-visible switch). An unrecognised value
+    falls back to ``"rail"`` rather than stripping the navigation.
+    """
+    from app.switches import switch_value
+
+    return switch_value("nav_style")
+
+
+def get_rail_library_bands_enabled() -> bool:
+    """Whether the rail draws Marketplace, Data Packages and Memory as their
+    own rows beside Library.
+
+    Off by default: the three sections are Library BANDS, not separate
+    pages (``/library?scope=available``, ``?section=data_package``,
+    ``?section=memory_domain``), and every caller already reaches them
+    through the Library row plus the page's own section tabs. Turning this
+    on adds three siblings of Library in the rail's bottom zone for an
+    instance whose analysts don't already know those query strings. Hiding
+    the rows never removes the routes — they answer exactly as before, and
+    the Library row highlights for all three while its own siblings are
+    hidden (see ``_app_rail.html``'s ``_on_library`` computation).
+
+    Resolution: ``AGNES_RAIL_LIBRARY_BANDS`` env > ``library.rail_bands``
+    in instance.yaml > ``False`` — delegated to the ``rail_library_bands``
+    entry in :data:`app.switches.SWITCHES`, so the default and the env-var
+    name are declared once there instead of restated here.
+    """
+    from app.switches import switch_value
+
+    return bool(switch_value("rail_library_bands"))
 
 
 def get_home_automode_visibility() -> bool:
@@ -1001,6 +1085,41 @@ def get_store_moderation_enabled() -> bool:
     return feature_enabled(
         "features", "store_moderation_enabled", env_var="AGNES_STORE_MODERATION_ENABLED", default=False
     )
+
+
+def get_onboarding_enabled() -> bool:
+    """Whether the unattended ANALYST onboarding layer is exposed: the four
+    guided coach-mark tours (the welcome walkthrough on ``/chat``, the
+    ``/agents`` and Connect cards, the skill-builder mark) and the analyst
+    checklist card in the rail foot, with its popover, its replay control and
+    the profile menu's "Start over onboarding" entry.
+
+    **On by default** — a kill switch for a surface every instance already
+    has, so an upgrade changes nothing and only an explicit ``false``
+    disables. The ADMIN setup chain is a different rail card and is not
+    affected: an operator silencing the analyst walkthrough keeps their own
+    instance-setup progress.
+
+    Gates UI only. ``/api/chat/journey`` keeps serving and keeps recording
+    steps, so turning this back on resumes every user exactly where they were
+    rather than restarting them. Also outside the switch, deliberately: the
+    chat's own greeting and the empty-Stack question that recommends data
+    packages, which answer a user's question rather than narrating over it.
+
+    Resolution: ``AGNES_ONBOARDING_ENABLED`` env > ``features.onboarding_enabled``
+    in instance.yaml (static base + ``/admin/server-config`` overlay) > ``True``
+    — delegated to the ``onboarding`` entry in :data:`app.switches.SWITCHES`,
+    so the default and the env-var name are declared once there instead of
+    restated here.
+
+    THE canonical read. `app/web/router.py`'s `onboarding_enabled` Jinja
+    global and `/api/admin/config-surface` both come through this function, so
+    the operator-facing inventory and the pages cannot disagree about whether
+    onboarding is on.
+    """
+    from app.switches import switch_value
+
+    return bool(switch_value("onboarding"))
 
 
 def get_agent_profiles_enabled() -> bool:
@@ -1494,23 +1613,6 @@ def get_workspace_launcher_word() -> str:
     return launcher_word(get_workspace_dir_name())
 
 
-def get_instance_admin_email() -> str:
-    """Operator-facing contact address shown in user-side prompts that
-    suggest the user reach out to their Agnes admin (e.g. the /home GWS
-    connector tile renders an "Email admin" mailto button when no shared
-    OAuth app is provisioned). Empty string when unset — the template
-    branches on the value being truthy, so an empty value hides the
-    button rather than rendering a broken `mailto:` link.
-
-    Resolution: ``AGNES_INSTANCE_ADMIN_EMAIL`` env > ``instance.admin_email`` YAML > "".
-    Mirrors :func:`get_home_route` shape so Terraform overrides work.
-    """
-    raw = os.environ.get("AGNES_INSTANCE_ADMIN_EMAIL")
-    if raw is None:
-        raw = get_value("instance", "admin_email", default="")
-    return (raw or "").strip()
-
-
 def get_infra_repo_url() -> str:
     """Optional URL of the infrastructure/provisioning repository for this
     instance (e.g. the Terraform repo that deployed the VM). Used by the
@@ -1522,40 +1624,13 @@ def get_infra_repo_url() -> str:
     repo without hardcoding anything in shipped content.
 
     Resolution: ``AGNES_INFRA_REPO_URL`` env > ``instance.infra_repo_url``
-    YAML > ``""`` (unset). Mirrors :func:`get_instance_admin_email` shape.
+    YAML > ``""`` (unset). Mirrors :func:`get_home_route` shape so Terraform
+    overrides work.
     """
     raw = os.environ.get("AGNES_INFRA_REPO_URL")
     if raw is None:
         raw = get_value("instance", "infra_repo_url", default="")
     return (raw or "").strip()
-
-
-def get_atlassian_base_url() -> str:
-    """Operator-provisioned Atlassian Cloud site URL — baked into the
-    Atlassian connector prompt so end users don't have to guess /
-    paste their org's `https://<myorg>.atlassian.net`.
-
-    When set, the connector prompt's "ask me for the site URL" step
-    is replaced by a literal value the helper script substitutes
-    directly. When unset (empty string), the prompt falls back to
-    asking the user — same flow as today.
-
-    Normalized: trailing slashes and a trailing ``/wiki`` are stripped
-    so the value is always the bare site root. Matches the
-    normalization the per-user helper script already does at storage
-    time (see atlassian_prompt step 4 guard 2).
-
-    Resolution: ``AGNES_ATLASSIAN_BASE_URL`` env > ``instance.atlassian.base_url`` YAML > "".
-    Mirrors :func:`get_instance_admin_email` so Terraform overrides
-    work the same way.
-    """
-    raw = os.environ.get("AGNES_ATLASSIAN_BASE_URL")
-    if raw is None:
-        raw = get_value("instance", "atlassian", "base_url", default="")
-    value = (raw or "").strip().rstrip("/")
-    if value.endswith("/wiki"):
-        value = value[: -len("/wiki")]
-    return value
 
 
 def get_sync_interval() -> str:
@@ -1578,10 +1653,6 @@ def get_allowed_domains() -> list:
     return []
 
 
-def get_datasets() -> dict:
-    return get_value("datasets", default={})
-
-
 def get_theme() -> dict:
     return get_value("theme", default={})
 
@@ -1594,8 +1665,8 @@ def get_theme() -> dict:
 # too, not just the legacy chrome. `radius` and `font_primary` have no
 # single `--ds-*` counterpart (the design system splits radius into
 # `--ds-radius-btn`/`--ds-radius-pill`, and the font stack is more than a
-# swap-in-one-value change) so they stay legacy-only. `font_url` isn't a
-# CSS variable at all — it drives a `<link rel="stylesheet">` tag — and is
+# swap-in-one-value change) so they stay legacy-only. `font_url` (a retired
+# stylesheet URL nothing renders) isn't a CSS variable at all and is
 # intentionally absent here.
 #
 # The design system's status vocabulary is named "warn"/"danger", not
@@ -1677,6 +1748,18 @@ _DATA_APPS_ENV_DEFAULTS = {
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — deploy-time exposure
     # scan mode (#1946): `warn` (default) / `block` / `off`.
     "deploy_checks": "warn",
+    # App-owned tables (data-apps write-back path, task C) — flat caps, plain
+    # ints, mirrored in `app/api/data_apps.py::_CONFIG_DEFAULTS` and
+    # `src.data_apps.tables_service.TableLimits`.
+    "tables_max_tables_per_app": 20,
+    "tables_max_columns_per_table": 200,
+    "tables_max_rows_per_request": 1000,
+    "tables_max_request_bytes": 5242880,
+    "tables_max_bytes_per_app": 2147483648,
+    "tables_inline_compact_threshold": 256,
+    "tables_max_parts_per_table": 4096,
+    "tables_compact_after_hours": 6,
+    "tables_compact_max_bytes": 4294967296,
 }
 
 
@@ -1759,7 +1842,7 @@ def get_data_apps_config() -> dict:
     return cfg
 
 
-def session_cookie_domain() -> Optional[str]:
+def session_cookie_domain() -> str | None:
     """``Domain`` attribute for the session cookie (``access_token``), or
     ``None`` for no ``Domain`` attribute at all — i.e. exactly today's
     pre-data-apps behavior (cookie scoped to the exact host that set it).
@@ -1972,6 +2055,37 @@ def get_llm_usage_retention_days() -> int:
     prune is a no-op until an admin opts in).
     """
     val = get_value("retention", "llm_usage_days", default=0)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_chat_feedback_retention_days() -> int:
+    """Days to keep ``chat_message_feedback`` rows.
+
+    Reads ``retention.chat_feedback_days``. Default 0 = keep forever, the
+    same posture every other trail's knob has; the rows carry a person's
+    free-text comment, so an operator who wants a clock on them has one.
+    """
+    val = get_value("retention", "chat_feedback_days", default=0)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 0
+
+
+def get_llm_calls_retention_days() -> int:
+    """How many days to keep ``llm_calls`` rows (the LLM observability
+    ledger, design 2026-09-08) before the daily ``retention-prune``
+    scheduler job deletes them.
+
+    Reads ``retention.llm_calls_days``. Default 0 = keep forever (the
+    prune is a no-op until an admin opts in). Postgres-only table — on a
+    DuckDB-backed instance the pruner resolves no repo and reports nothing
+    pruned rather than raising.
+    """
+    val = get_value("retention", "llm_calls_days", default=0)
     try:
         return max(0, int(val))
     except (TypeError, ValueError):
@@ -2246,7 +2360,7 @@ def distribution_signed_urls_mode() -> str:
     return value
 
 
-def distribution_object_store_config() -> Optional[dict]:
+def distribution_object_store_config() -> dict | None:
     """Resolved object-store connection config, or ``None`` when no bucket
     is configured (the store is simply not set up for this instance).
 
@@ -2354,3 +2468,176 @@ def warn_retired_sharepoint_flags() -> list[str]:
             f"it was replaced by the single sharepoint.enabled switch. {tail}",
         )
     return warned
+
+
+_REJECTED_EXPORT_ENDPOINTS: set[str] = set()
+
+
+def _conversation_export_endpoint_is_acceptable(endpoint: str) -> bool:
+    """The push sink posts customer conversations plus the headers from
+    ``headers_secret_env`` to ``endpoint`` — an outbound request to an
+    operator-chosen URL with a secret attached, which is exactly the shape
+    a server-side request forgery abuses. The URL is therefore held to a
+    narrow shape before it is ever used: ``https://`` to a named host, or
+    plain ``http://`` only to the loopback host (a local relay), never a
+    URL carrying credentials in its netloc, never another scheme. Anything
+    else disables the sink (the same "off" a blank endpoint means) with one
+    warning per distinct value, so a typo is loud instead of a leak.
+    """
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(endpoint)
+        hostname = (parts.hostname or "").lower()
+    except ValueError:
+        parts = None
+        hostname = ""
+    ok = (
+        parts is not None
+        and bool(hostname)
+        and parts.username is None
+        and parts.password is None
+        and (parts.scheme == "https" or (parts.scheme == "http" and hostname in ("localhost", "127.0.0.1", "::1")))
+    )
+    if not ok and endpoint not in _REJECTED_EXPORT_ENDPOINTS:
+        _REJECTED_EXPORT_ENDPOINTS.add(endpoint)
+        logging.getLogger(__name__).warning(
+            "observability.conversation_export.endpoint is not an https URL to a named host "
+            "(or http to localhost) without credentials; the push sink stays off"
+        )
+    return ok
+
+
+def get_conversation_export_config() -> dict | None:
+    """Resolved ``observability.conversation_export`` block (design
+    2026-09-08 §3.12, Task 11) — the settings the scheduler's
+    ``conversation-export`` tick and the worker job kind of the same name
+    (``app/worker/kinds_conversation_export.py``) both read, or ``None``
+    when the feature is off.
+
+    Reads ``observability.conversation_export.{endpoint,headers_secret_env,
+    interval_minutes,surfaces}`` from instance.yaml. ``endpoint`` blank/unset
+    means the push sink is off; that single ``None`` return is what both the
+    scheduler (whether to enqueue the job at all) and the worker job's own
+    no-op guard (a stray manual enqueue via ``POST /api/jobs``) key off, so
+    there is exactly one place that decides "is push export configured".
+    Unlike most knobs in this module there is no env-var override for
+    ``endpoint`` — an outbound export destination is exactly the kind of
+    decision this module keeps out of the environment (see
+    ``docs/CONFIGURATION.md``).
+
+    ``headers_secret_env`` names an environment variable holding
+    ``OTEL_EXPORTER_OTLP_HEADERS``-shaped ``k1=v1,k2=v2`` header pairs
+    (``src.observability.otel.parse_otlp_headers``) — never the header
+    value itself, mirroring the ``token_env``/``access_key_env`` indirection
+    :func:`distribution_object_store_config` above already uses, so a
+    credential never round-trips through the instance.yaml editor.
+
+    ``interval_minutes`` defaults to ``60``; a non-positive or unparsable
+    value falls back to that default rather than producing a runaway
+    "every 0m" schedule. ``surfaces`` is an optional allowlist (empty tuple
+    = every surface) the worker job pushes into the underlying
+    ``list_completed_between`` query itself (``surface = ANY(...)``), not a
+    client-side filter on the returned records — an excluded surface is
+    never fetched at all.
+    """
+    endpoint = str(get_value("observability", "conversation_export", "endpoint", default="") or "").strip()
+    if not endpoint:
+        return None
+    if not _conversation_export_endpoint_is_acceptable(endpoint):
+        return None
+
+    raw_headers_env = get_value("observability", "conversation_export", "headers_secret_env", default=None)
+    headers_secret_env = str(raw_headers_env).strip() or None if raw_headers_env else None
+
+    raw_interval = get_value("observability", "conversation_export", "interval_minutes", default=60)
+    try:
+        interval_minutes = int(raw_interval)
+        if interval_minutes <= 0:
+            raise ValueError("interval_minutes must be positive")
+    except (TypeError, ValueError):
+        interval_minutes = 60
+
+    raw_surfaces = get_value("observability", "conversation_export", "surfaces", default=None)
+    surfaces: tuple[str, ...] = ()
+    if isinstance(raw_surfaces, (list, tuple)):
+        surfaces = tuple(str(s).strip() for s in raw_surfaces if str(s).strip())
+
+    return {
+        "endpoint": endpoint,
+        "headers_secret_env": headers_secret_env,
+        "interval_minutes": interval_minutes,
+        "surfaces": surfaces,
+    }
+
+
+def _clamped_int(raw: object, *, default: int, lo: int, hi: int) -> int:
+    """Coerce ``raw`` to an ``int`` clamped to ``[lo, hi]``, or ``default``
+    when it can't be parsed as one. Shared by :func:`get_session_analysis_config`
+    for its two bounded-int knobs, mirroring the inline try/except idiom
+    :func:`get_conversation_export_config` uses for ``interval_minutes``
+    above, plus clamping instead of a bare positivity check.
+    """
+    try:
+        value = int(raw)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, value))
+
+
+#: Corpora the facet pipeline knows how to read.
+_SESSION_ANALYSIS_CORPORA = ("chat", "analyst")
+
+#: Defaults and clamp bounds for the numeric `session_analysis` knobs, named
+#: once so the server-config panel cannot document a default the resolver
+#: below does not actually apply. `_flag_default`'s docstring records what
+#: hand-copying one costs: `chat.approvals_enabled` shipped documented as
+#: off-by-default while the registry and the runtime had it on.
+SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
+    # key: (default, lo, hi)
+    "max_conversations_per_run": (500, 1, 10000),
+    "interval_minutes": (60, 5, 1440),
+    "max_concurrent": (8, 1, 32),
+}
+
+
+def get_session_analysis_config() -> dict | None:
+    """Resolved ``session_analysis`` block, or ``None`` when the feature is off.
+
+    Returns ``None`` rather than a dict carrying ``enabled: False`` so every
+    caller guards with a single ``if cfg is None: return`` — same shape as
+    :func:`get_conversation_export_config` directly above.
+
+    A malformed value is clamped or defaulted, never raised: this is read on
+    a scheduler tick, and a typo in ``instance.yaml`` should degrade the
+    feature, not take the tick down with it.
+    """
+    if not feature_enabled("session_analysis", "enabled", env_var="AGNES_SESSION_ANALYSIS_ENABLED", default=False):
+        return None
+
+    model = str(get_value("session_analysis", "model", default="") or "").strip()
+
+    raw_corpora = get_value("session_analysis", "corpora", default=None)
+    if isinstance(raw_corpora, (list, tuple)) and raw_corpora:
+        corpora = tuple(c for c in raw_corpora if c in _SESSION_ANALYSIS_CORPORA)
+    else:
+        corpora = ()
+    if not corpora:
+        # Empty, absent or fully-invalid = every corpus.
+        corpora = _SESSION_ANALYSIS_CORPORA
+
+    def _bounded(key: str) -> int:
+        default, lo, hi = SESSION_ANALYSIS_BOUNDS[key]
+        return _clamped_int(get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi)
+
+    max_per_run = _bounded("max_conversations_per_run")
+    interval_minutes = _bounded("interval_minutes")
+    max_concurrent = _bounded("max_concurrent")
+
+    return {
+        "model": model,
+        "corpora": corpora,
+        "interval_minutes": interval_minutes,
+        "max_conversations_per_run": max_per_run,
+        "max_concurrent": max_concurrent,
+    }

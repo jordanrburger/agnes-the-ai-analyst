@@ -33,7 +33,8 @@ validity is ``invalid_models``' question in the health report, not this one.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List, Optional
+from collections.abc import Iterable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +42,43 @@ logger = logging.getLogger(__name__)
 #: rename is one edit rather than four.
 OWNED_MODEL_COUNT_FIELD = "owned_model_count"
 
+#: The field name every surface publishes the RESOLVED provenance ref under —
+#: what a source's own models are actually stamped with, which is its own
+#: `id` only in the default case. See :func:`resolved_source_refs`.
+OWNED_MODEL_SOURCE_REF_FIELD = "owned_model_source_ref"
 
-def owned_model_counts(sources: Iterable[Dict[str, Any]]) -> Dict[str, Optional[int]]:
+
+def _resolved_provenance_pairs(
+    sources: Iterable[dict[str, Any]],
+) -> dict[str, tuple | None]:
+    """``{source id: resolved (source, source_ref) pair}``, ``None`` when the
+    source's ``config.provenance`` override cannot be resolved.
+
+    The single resolution pass every public function in this module builds
+    on, so a source with an expensive resolver (the legacy Keboola branch
+    asks :func:`connectors.keboola.semantic_layer.legacy_credentials_prune_scope`
+    which connection the env credentials resolve to, a LIVE call) is only
+    ever resolved once per list, not once per field a caller wants out of it.
+    """
+    from src.semantic.transports import resolve_provenance
+
+    out: dict[str, tuple | None] = {}
+    for source in sources:
+        source_id = source.get("id")
+        try:
+            out[source_id] = resolve_provenance(source)
+        except (ValueError, KeyError) as exc:
+            logger.warning(
+                "Semantic source %s: cannot resolve its provenance, so the owned-model count is "
+                "unknown (reported as null, not 0): %s",
+                source_id,
+                exc,
+            )
+            out[source_id] = None
+    return out
+
+
+def owned_model_counts(sources: Iterable[dict[str, Any]]) -> dict[str, int | None]:
     """``{source id: how many semantic_models rows it owns}``, ``None`` when
     that cannot be determined.
 
@@ -60,39 +96,58 @@ def owned_model_counts(sources: Iterable[Dict[str, Any]]) -> Dict[str, Optional[
     must not take down the list every other row is read from.
     """
     from src.repositories import semantic_model_repo
-    from src.semantic.transports import resolve_provenance
 
     sources = list(sources)
     if not sources:
         return {}
 
     counts = semantic_model_repo().counts_by_provenance()
-    out: Dict[str, Optional[int]] = {}
-    for source in sources:
-        source_id = source.get("id")
-        try:
-            key = resolve_provenance(source)
-        except (ValueError, KeyError) as exc:
-            logger.warning(
-                "Semantic source %s: cannot resolve its provenance, so the owned-model count is "
-                "unknown (reported as null, not 0): %s",
-                source_id,
-                exc,
-            )
-            out[source_id] = None
-            continue
-        out[source_id] = counts.get(key, 0)
-    return out
+    pairs = _resolved_provenance_pairs(sources)
+    return {sid: (counts.get(key, 0) if key is not None else None) for sid, key in pairs.items()}
 
 
-def with_owned_model_count(sources: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The same rows, each with :data:`OWNED_MODEL_COUNT_FIELD` added — an
-    integer, or ``None`` when the source's provenance could not be resolved.
+def resolved_source_refs(sources: Iterable[dict[str, Any]]) -> dict[str, str | None]:
+    """``{source id: the source_ref its OWN models are actually stamped
+    with}``, ``None`` when unresolvable.
+
+    This is **not always the source's own id**. The default provenance sets
+    ``source_ref = source["id"]``, but a migrated legacy source can carry a
+    ``config.provenance`` override naming a different ref entirely (a
+    Keboola connection id, for instance). Any caller that filters
+    ``semantic_models`` rows down to "this configured source" — the Models
+    tab's ``source_ref`` query param, in particular — must use THIS value,
+    never ``source["id"]`` directly, or a migrated source's own link opens
+    empty even though its row states a positive owned-model count
+    (Devin review, #2534).
+    """
+    pairs = _resolved_provenance_pairs(sources)
+    return {sid: (pair[1] if pair is not None else None) for sid, pair in pairs.items()}
+
+
+def with_owned_model_count(sources: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The same rows, each with :data:`OWNED_MODEL_COUNT_FIELD` and
+    :data:`OWNED_MODEL_SOURCE_REF_FIELD` added — the count as an integer (or
+    ``None`` when the source's provenance could not be resolved), and the
+    resolved ``source_ref`` a caller must filter models by (see
+    :func:`resolved_source_refs`).
 
     Returns copies — the repository row a caller passed in is left untouched,
     so annotating for a response can never leak a derived field back into a
     write path that spreads the row (``{**source, …}``).
     """
+    from src.repositories import semantic_model_repo
+
     sources = list(sources)
-    counts = owned_model_counts(sources)
-    return [{**s, OWNED_MODEL_COUNT_FIELD: counts.get(s.get("id"))} for s in sources]
+    pairs = _resolved_provenance_pairs(sources)
+    counts = semantic_model_repo().counts_by_provenance() if sources else {}
+    out = []
+    for s in sources:
+        key = pairs.get(s.get("id"))
+        out.append(
+            {
+                **s,
+                OWNED_MODEL_COUNT_FIELD: (counts.get(key, 0) if key is not None else None),
+                OWNED_MODEL_SOURCE_REF_FIELD: (key[1] if key is not None else None),
+            }
+        )
+    return out

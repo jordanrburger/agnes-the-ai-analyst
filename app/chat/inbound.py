@@ -171,7 +171,15 @@ async def _publish_entry(chat_id: str, payload: dict) -> int:
     return seq
 
 
-async def publish_inbound(chat_id: str, text: str, *, slack: Optional[dict] = None) -> int:
+async def publish_inbound(
+    chat_id: str,
+    text: str,
+    *,
+    slack: Optional[dict] = None,
+    turn_id: Optional[str] = None,
+    message_id: Optional[str] = None,
+    sender: Optional[str] = None,
+) -> int:
     """Append a user message to ``chat_id``'s inbound stream and best-effort
     notify any subscribed owner. Returns the assigned seq.
 
@@ -184,12 +192,41 @@ async def publish_inbound(chat_id: str, text: str, *, slack: Optional[dict] = No
     channel before delivering, so the runner's reply actually reaches
     Slack (``ChatManager._ensure_slack_sink``). Empty values are dropped
     from the marker; a fully-empty marker is omitted.
+
+    ``turn_id``, when given, is the id the caller already minted BEFORE
+    persisting the user row it corresponds to (mirroring the direct-owner
+    path's ``send_user_message`` -- see
+    ``app.chat.manager.produce_inbound_user_message``), so the owning
+    gateway's consumer can reuse the SAME id for the turn instead of
+    minting a fresh one that would leave the user row and the assistant
+    row disagreeing. ``message_id`` is that same persisted user row's own
+    id (#2365 review: the producer used to discard it, so a forwarded
+    turn's memory provenance could record ``source_turn_id`` but never
+    ``source_message_id``).
+
+    ``sender`` is the address that actually TYPED the message, which in a
+    co-session is not the session owner. The consuming gateway needs it
+    because ``agent_runs`` records who CAUSED a chat run, and two of that
+    row's rules key on whether that person is the agent's owner
+    (``app/chat/agent_run_chat.py``) — falling back to the owner there would
+    publish a participant's message to every grantee of the agent.
+
+    All three are omitted entirely when not given, so an
+    entry published by an older replica (before any of them existed)
+    round-trips unchanged: the consumer falls back to minting its own turn
+    id and to treating the sender as unknown, as before.
     """
     payload: dict = {"type": "user_message", "text": text}
     if slack:
         origin = {k: v for k, v in slack.items() if v}
         if origin:
             payload["slack"] = origin
+    if sender:
+        payload["sender"] = sender
+    if turn_id:
+        payload["turn_id"] = turn_id
+    if message_id:
+        payload["message_id"] = message_id
     return await _publish_entry(chat_id, payload)
 
 

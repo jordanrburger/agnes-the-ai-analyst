@@ -78,6 +78,11 @@ _SKIP_SUBSTR = (
 # /api/facts/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "POST /api/admin/session-analysis/backfill/estimate": (
+        "the estimate reports analyzed_count via session_facets_repo().count_rows(), a "
+        "PG-only repo (0122_session_facets, A3 ratchet) -- DuckDB has no implementation to "
+        "resolve; see src/repositories/session_facets_pg.py"
+    ),
     "POST /api/admin/semantic-model/coverage/tags": (
         "coverage tagging writes `resource_source_tags`, a PG-only table (F4.1)"
     ),
@@ -147,6 +152,11 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "sso_config_repo() is PG-only (A3 ratchet) -- DuckDB has no "
         "implementation to resolve; see src/repositories/sso_config_pg.py"
     ),
+    # Issue reporting (step 1). `title` is required, no default -- same shape
+    # as `POST /api/semantic-feedback` above: the repo dependency resolves
+    # (and raises RequiresPostgresBackend on DuckDB) BEFORE FastAPI validates
+    # the body, so an empty `{}` 501s on DuckDB rather than 422ing.
+    "POST /api/issues": "filing an issue report writes `issue_reports`, a PG-only table (issue reporting step 1)",
 }
 
 

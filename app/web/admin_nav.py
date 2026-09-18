@@ -359,11 +359,36 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": ["/admin/store"],
                 "when": "can_store_moderation",
             },
+            # Every agent people built, whoever owns it — owner, reach, who can
+            # use it, live tokens — with revoke and delete for a leaver's. It sat
+            # under People first (offboarding, next to Tokens) and read as odd
+            # there: People lists accounts, and an agent is a thing a person
+            # MADE. It belongs with the other user-made things admins curate,
+            # beside the moderation page where agent share approvals already
+            # land, and with agent TEMPLATES one row over (TCRD-282).
+            {
+                "label": "Agents",
+                "href": "/admin/agents",
+                "gloss": "Every agent people built — owner, reach, who can use it",
+                "match": ["/admin/agents"],
+            },
             {
                 "label": "Submissions",
                 "href": "/admin/store/submissions",
                 "gloss": "Plugins, skills and agents awaiting review",
                 "match": ["/admin/store/submissions"],
+            },
+            # Conditional on the A3 PG-first ratchet, not on a feature flag an
+            # admin set: issue reports (issue_reports/issue_comments) are a
+            # Postgres-only table pair, so the route itself redirects home on
+            # a DuckDB-backed instance (`can_report_issue` = `use_pg()`, same
+            # gate as the rail's "Report a problem" button).
+            {
+                "label": "Issue reports",
+                "href": "/admin/issues",
+                "gloss": "Bugs, wrong answers and requests filed from inside the product",
+                "match": ["/admin/issues"],
+                "when": "can_report_issue",
             },
             # Conditional too, on the SAME flag as the Studio row below: the
             # route reads `get_studio_enabled()` and redirects home when it is
@@ -491,6 +516,12 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/sessions",
                 "gloss": "Collected transcripts and a viewer",
                 "match": ["/admin/sessions"],
+            },
+            {
+                "label": "Session analysis",
+                "href": "/admin/session-analysis",
+                "gloss": "Task categories, failures and sentiment across conversations",
+                "match": ["/admin/session-analysis"],
             },
             {
                 "label": "Chat runners",

@@ -134,6 +134,7 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
             raise ValueError(
                 "ai.base_url is required when provider is 'openai_compat'. Example: base_url: https://api.openai.com/v1"
             )
+        _require_allowed_base_url(base_url)
         structured_output = ai_config.get(
             "structured_output",
             DEFAULT_STRUCTURED_OUTPUT,
@@ -273,6 +274,25 @@ def _load_ai_config_or_none() -> dict | None:
         return None
 
 
+def configured_provider(ai_config: dict | None = None) -> str | None:
+    """The provider this instance EXPLICITLY selected, or None when the choice
+    is left to environment fallbacks.
+
+    Separate from :func:`vertex_config_or_none` on purpose. That function
+    answers "can Vertex be used right now", and returns None both when another
+    provider was chosen AND when Vertex was chosen but its settings are
+    incomplete — it is deliberately non-raising. A caller that needs to know
+    what was ASKED FOR cannot tell those apart from its return value, and one
+    that guesses will silently fall back to a static key on a misconfigured
+    Vertex instance (Devin Review on #2434).
+    """
+    cfg = ai_config if ai_config is not None else _load_ai_config_or_none()
+    if not isinstance(cfg, dict):
+        return None
+    provider = cfg.get("provider")
+    return provider.strip().lower() if isinstance(provider, str) and provider.strip() else None
+
+
 def vertex_config_or_none(ai_config: dict | None = None) -> tuple[str, str] | None:
     """(project_id, region) when this instance should use Vertex, else None.
 
@@ -312,6 +332,18 @@ def vertex_config_or_none(ai_config: dict | None = None) -> tuple[str, str] | No
         return None
 
 
+def assert_vertex_configured(ai_config: dict | None = None) -> tuple[str, str]:
+    """(project_id, region) for an instance that SELECTED Vertex — raising,
+    like :func:`create_vertex_extractor`, when the settings are incomplete.
+
+    For callers that need the validation without building an extractor. Uses
+    the same loader as every other function here, so it cannot disagree with
+    them about what the instance is configured to do.
+    """
+    cfg = ai_config if ai_config is not None else _load_ai_config_or_none()
+    return resolve_vertex_settings(cfg.get("vertex") if isinstance(cfg, dict) else None)
+
+
 def create_vertex_extractor(model: str, ai_config: dict | None = None) -> VertexExtractor:
     """VertexExtractor for a caller that already chose Vertex.
 
@@ -322,6 +354,38 @@ def create_vertex_extractor(model: str, ai_config: dict | None = None) -> Vertex
     vertex_block = cfg.get("vertex") if isinstance(cfg, dict) else None
     project_id, region = resolve_vertex_settings(vertex_block)
     return VertexExtractor(project_id=project_id, region=region, model=model)
+
+
+def _require_allowed_base_url(base_url: str) -> None:
+    """Refuse an ``ai.base_url`` whose host an operator has not allowlisted.
+
+    ``ai.api_key`` is resolved from the server's environment and sent to this
+    host as a bearer token, and both leaves are admin-editable through
+    ``POST /api/admin/server-config`` — so without this gate an admin can
+    redirect a credential they never see in clear (#2515). The allowlist is
+    DEFAULT-CLOSED; the shipped ``ai.provider`` default is ``anthropic``,
+    which never reaches this branch, so an instance that has configured
+    nothing is unaffected.
+
+    Enforced here as well as at the admin write path on purpose: this is the
+    last point before the key is handed to a client, and it catches a
+    ``base_url`` that arrived through a hand-edited overlay, a restored
+    backup, or the static ``config/instance.yaml`` the editor never touches.
+
+    Lazy import, like the rest of this module's optional dependencies, so the
+    factory stays importable without the ``src`` package on the path (mirrors
+    ``src/anonymization_ner.py``'s import of the sibling check).
+    """
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    if is_llm_base_url_host_allowed(base_url):
+        return
+    raise ValueError(
+        f"ai.base_url host is not allowlisted: {_sanitize_url(base_url)}. The resolved ai.api_key "
+        "is sent to this host as a bearer token, so the host must be named in "
+        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the deployment. "
+        "This allowlist is default-closed: unset allows nothing."
+    )
 
 
 def _validate_api_key(api_key: str) -> None:

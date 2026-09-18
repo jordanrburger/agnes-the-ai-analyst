@@ -6,6 +6,7 @@ for reliable JSON extraction. Includes retry logic for transient errors.
 
 import json
 import logging
+import re
 import time
 from typing import Any
 
@@ -13,6 +14,7 @@ from .exceptions import (
     LLMAuthError,
     LLMFormatError,
     LLMModelNotFoundError,
+    LLMQuotaExhaustedError,
     LLMRateLimitError,
     LLMRefusalError,
     LLMTimeoutError,
@@ -63,6 +65,37 @@ def _strict_json_schema(schema):
     if isinstance(schema, list):
         return [_strict_json_schema(item) for item in schema]
     return schema
+
+
+#: Phrases Anthropic uses for an exhausted account/workspace budget, matched
+#: case-insensitively against a 400's message. There is no machine-readable
+#: marker to key on — the error type is the same `invalid_request_error` a
+#: malformed request gets — so this is deliberately narrow: it must not
+#: swallow an ordinary bad request, and an unmatched quota wording stays
+#: `LLMUnsupportedError`, which is what it was before this split existed.
+# A provider 400 can quote the CALLER's schema, property names and all, so a
+# quota matcher must key on wording only a refusal has — never on a noun a
+# schema might contain. `billing` alone matched
+# `…schema.properties.billing`; `billing account` alone still matched a
+# property called `billing account` (Devin Review on #2436, twice). Each
+# pattern below therefore carries the grammar around the noun: a verb, or the
+# imperative a provider uses when it wants money.
+_QUOTA_PATTERNS = (
+    r"usage limits?",
+    r"credit balance is too low",
+    r"exceeded your current quota",
+    r"billing (?:is|was|has|must be|needs to be)\b",
+    r"billing account (?:is|was|has|for)\b",
+    r"(?:enable|enabling|requires?) billing\b",
+    r"billing to be enabled",
+)
+_QUOTA_RE = re.compile("|".join(_QUOTA_PATTERNS), re.IGNORECASE)
+
+
+
+def _is_quota_exhausted(exc: Exception) -> bool:
+    """True when a 400 is the provider saying the budget is spent."""
+    return bool(_QUOTA_RE.search(str(exc)))
 
 
 class AnthropicExtractor:
@@ -118,6 +151,8 @@ class AnthropicExtractor:
             LLMAuthError: Invalid API key.
             LLMModelNotFoundError: Model unknown to this provider/deployment.
             LLMUnsupportedError: The provider rejected the request as built.
+            LLMQuotaExhaustedError: The account/workspace budget is spent
+                (permanent until a billing boundary — never retried here).
             LLMRateLimitError: Rate limited after all retries.
             LLMTimeoutError: Timeout/connection error after all retries.
             LLMFormatError: Response is not valid JSON.
@@ -141,6 +176,10 @@ class AnthropicExtractor:
                     system=system,
                 )
             except LLMAuthError:
+                raise
+            except LLMQuotaExhaustedError:
+                # Permanent until a billing boundary — a backoff loop would
+                # only spend attempts against a wall.
                 raise
             except LLMRefusalError:
                 raise
@@ -238,9 +277,17 @@ class AnthropicExtractor:
                 f"model {self._model!r} not available for this provider/deployment: {e}"
             ) from e
         except anthropic.BadRequestError as e:
-            # 400: this deployment rejected the request as built. Carries the
-            # provider's own words, which are the only thing that says WHICH
-            # part it disliked.
+            # 400 covers two unrelated situations. An exhausted workspace
+            # budget arrives as a plain `invalid_request_error` with no
+            # distinguishing type, so the message is the only thing that
+            # separates "you are out of money until the 1st" from "your
+            # request is malformed" — and calling the first one
+            # "unsupported" sends an operator hunting a request defect that
+            # does not exist.
+            if _is_quota_exhausted(e):
+                raise LLMQuotaExhaustedError(f"provider budget exhausted: {e}") from e
+            # Carries the provider's own words, which are the only thing
+            # that says WHICH part it disliked.
             raise LLMUnsupportedError(f"request rejected by the provider: {e}") from e
 
         # Check for truncation - raise and let outer retry loop handle it
@@ -251,11 +298,29 @@ class AnthropicExtractor:
         if response.stop_reason == "end_turn" and not response.content:
             raise LLMRefusalError(f"Model refused to generate response for schema {schema_name}")
 
-        # Parse JSON from response
+        # Parse JSON from the first TEXT block, not from content[0].
+        #
+        # A thinking-capable model (the Claude 5 family thinks adaptively — no
+        # `thinking` request parameter is involved) puts a `thinking` block
+        # first on the turns it decides to think. That block carries
+        # `.thinking`, never `.text`, so indexing position 0 raised
+        # AttributeError on those turns and only those: an intermittent
+        # "Failed to parse ... as JSON" that the retry loop re-raises at once,
+        # because it treats every non-truncation format error as permanent.
+        #
+        # Discriminated on `.text` alone, the way `app/chat/auto_title.py`
+        # already walks blocks: no non-text block type carries one (thinking
+        # has `.thinking`, redacted_thinking `.data`, tool_use `.input`), so
+        # this needs no `type` allowlist for a future block type to fall foul of.
+        text = next((t for b in (response.content or []) if (t := getattr(b, "text", None))), None)
+        if text is None:
+            raise LLMFormatError(
+                f"Anthropic response carried no text block for schema {schema_name} "
+                f"(blocks: {[getattr(b, 'type', '?') for b in (response.content or [])]})"
+            )
         try:
-            text = response.content[0].text
             return json.loads(text)
-        except (json.JSONDecodeError, IndexError, AttributeError) as e:
+        except json.JSONDecodeError as e:
             raise LLMFormatError(
                 f"Failed to parse Anthropic response as JSON for schema {schema_name} ({type(e).__name__})"
             ) from e

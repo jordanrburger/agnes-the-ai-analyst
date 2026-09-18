@@ -85,10 +85,9 @@ def _node(script: str) -> dict:
         "let mint = async () => ({ ws_url: '/ws?ticket=t', turn_in_flight: false });\n"
         "const api = (path, init) => mint(path, init);\n"
         "const openSession = async (...args) => { opened.push(args); };\n"
-        "const fire = async (i) => { const s = scheduled[i]; if (!s.cleared) await s.fn(); };\n"
-        + _reconnect_block()
+        "const fire = async (i) => { const s = scheduled[i]; if (!s.cleared) await s.fn(); };\n" + _reconnect_block()
     )
-    out = subprocess.run([node, "-e", harness + script], capture_output=True, text=True)
+    out = subprocess.run([node, "-e", harness + script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -118,9 +117,7 @@ def test_three_attempts_on_an_exponential_schedule_then_one_line():
     assert res["delays"] == [1000, 2000, 4000], "schedule must be 2^n x 1000 ms, three attempts"
     # The abandoned turn stops reading as running at the same moment (#2156):
     # no terminal frame can reach a socket nobody is re-opening any more.
-    assert res["turnFlags"] == [False], (
-        "a spent budget must take the activity indicator and Stop button down"
-    )
+    assert res["turnFlags"] == [False], "a spent budget must take the activity indicator and Stop button down"
     # Nothing said while retrying; exactly one line once the budget is spent.
     assert res["statuses"] == [
         {
@@ -157,6 +154,26 @@ def test_a_reset_refills_the_budget():
     assert res["delays"] == [1000, 2000, 4000, 1000], "a reset must restore the first-attempt delay"
 
 
+def test_open_session_drops_the_replay_watermark_for_every_caller():
+    """History and replay are one source or the other, never both.
+
+    `openSession` always reloads the transcript, and a REST row carries no seq
+    to advance the watermark with — so a leftover `last_seq` asks the server to
+    replay a turn that COMPLETED while we were away, and those frames stream
+    into a new bubble on top of the reloaded copy. The reconnect path used to
+    drop the watermark for itself; the callers that did not (`ensureWsReady`
+    after a drop, switching chats and back) are where the duplicated answer
+    came from, so the drop belongs to `openSession`.
+    """
+    body = _open_session_body()
+    assert "lastSeenSeqByChat.delete(chatId);" in body
+    # Only correct BECAUSE the reload below it is unconditional.
+    assert "await loadAndRenderHistory(chatId);" in body
+    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index("await loadAndRenderHistory(chatId);"), (
+        "drop the watermark before the reload, not after"
+    )
+
+
 def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
     res = _node(
         """
@@ -167,15 +184,15 @@ def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
         process.stdout.write(JSON.stringify({
           opened,
           statuses,
-          watermark: lastSeenSeqByChat.has('c1'),
         }));
         """
     )
     assert res["opened"] == [["c1", "/ws?ticket=fresh", {"reconnecting": True, "turnInFlight": True}]]
     assert res["statuses"] == [], "a recovery that worked says nothing"
-    # History and replay are one source or the other — see the full_refresh
-    # handler for the same reconciliation.
-    assert res["watermark"] is False, "the replay watermark must be dropped before a transcript reload"
+    # The replay watermark is not checked here any more: `openSession` is
+    # stubbed in this harness, and dropping the watermark is now its job rather
+    # than this caller's — see the test below. Asserting it here only ever
+    # proved what the stub did.
 
 
 def test_a_mint_the_server_refuses_outright_fails_fast():
@@ -336,9 +353,13 @@ def test_a_completed_answer_refills_the_budget_and_a_bare_socket_does_not():
 
 def test_sending_a_message_refills_the_budget_before_the_socket_wait():
     js = _read()
-    submit = js[js.index("async function submitUserMessage(text)") :]
+    submit = js[js.index("async function submitUserMessage(") :]
     reset = submit.index("_resetWsReconnect();")
-    assert reset < submit.index("await ensureWsReady();"), "the refill must precede the reconnect it enables"
+    # Matched on the CALL, not its argument list: `ensureWsReady` grew a
+    # parameter and pinned text like "await ensureWsReady();" silently stopped
+    # matching, which fails as a missing substring rather than as the ordering
+    # claim this test is about.
+    assert reset < submit.index("await ensureWsReady("), "the refill must precede the reconnect it enables"
 
 
 def test_switching_conversations_starts_with_its_own_budget():
@@ -377,3 +398,281 @@ def test_the_ready_frame_marks_the_gate_settled():
     ready = frames[frames.index('case "ready":') : frames.index('case "token":')]
     assert "_serverReadySettled = true;" in ready
     assert ready.index("_serverReadySettled = true;") < ready.index("if (resolveServerReady) resolveServerReady();")
+
+
+# --------------------------------------------------------------------------
+# The REST-fetch-to-attach reconciliation
+# --------------------------------------------------------------------------
+#
+# `openSession` always reloads history from REST BEFORE the replacement
+# socket attaches, and `last_seq`-based replay is unconditionally dropped for
+# every open (see TestOpenSessionDropsTheReplayWatermark above) — so a turn
+# that completes and persists in exactly that gap is invisible to both
+# recovery paths: the REST snapshot already ran, and there is no replay to
+# recover it (a turn STILL in flight at attach time is covered separately, by
+# `_seat_sink`'s unconditional turn-buffer resend). `_historyRecheckPending`
+# closes that gap: armed on every open, consumed by the very first
+# `ready`/`runner_ready` that follows, and — only when that frame says
+# nothing is running any more — one more REST fetch (`reconcileHistory`,
+# redrawn only if it differs from what is on screen) to pick up whatever
+# quietly finished in the gap.
+
+
+def _ready_case_block() -> str:
+    """The same `ready`/`runner_ready` case body
+    `test_the_ready_frame_marks_the_gate_settled` reads statically, executed
+    here instead — real switch-case labels, so `switch (frame.type) { … }`
+    dispatches into it unmodified."""
+    js = _read()
+    start = js.index('    case "ready":')
+    end = js.index('    case "token":', start)
+    return js[start:end]
+
+
+def _run_ready_case(
+    frame: dict,
+    *,
+    history_recheck_pending: bool,
+    reattach_guessed_turn: bool = False,
+    turn_in_flight_before: bool = False,
+    local_submit_pending: bool = False,
+    current_chat_id: str | None = "c1",
+) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = f"""
+    "use strict";
+    const historyReloads = [];
+    function reconcileHistory(chatId) {{ historyReloads.push(chatId); return Promise.resolve(); }}
+    function setStatus() {{}}
+    let _turnInFlight = {json.dumps(turn_in_flight_before)};
+    function setTurnInFlight(on) {{ _turnInFlight = !!on; }}
+    let _reattachGuessedTurn = {json.dumps(reattach_guessed_turn)};
+    let _historyRecheckPending = {json.dumps(history_recheck_pending)};
+    let _localSubmitPending = {json.dumps(local_submit_pending)};
+    let _historyRecheckInFlight = null;
+    let currentChatId = {json.dumps(current_chat_id)};
+    let _serverReadySettled = false;
+    let resolveServerReady = null;
+    const frame = {json.dumps(frame)};
+    (async () => {{
+      switch (frame.type) {{
+{_ready_case_block()}
+      }}
+      const wasInFlight = !!_historyRecheckInFlight;
+      // Let the reconciliation's own `.finally()` run before we report state.
+      await Promise.resolve();
+      await Promise.resolve();
+      process.stdout.write(JSON.stringify({{
+        historyReloads, _historyRecheckPending, _turnInFlight, wasInFlight,
+        historyRecheckInFlightAfter: !!_historyRecheckInFlight,
+      }}));
+    }})();
+    """
+    out = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_a_turn_that_quietly_finished_in_the_gap_is_reconciled():
+    """The attach's own verdict says nothing is running — exactly the state a
+    turn leaves behind when it completed and persisted between the REST fetch
+    and this socket's attach. That answer is recovered by one more reload."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+    )
+    assert res["historyReloads"] == ["c1"]
+    assert res["_historyRecheckPending"] is False
+
+
+def test_the_reconciliation_records_itself_as_in_flight_then_clears():
+    """A submit reaching its own render point while this reload is still
+    running has to be able to see it (and wait) — recorded, not just fired.
+    Cleared again once the reload settles, so a later submit never waits on
+    a reconciliation that has long since finished."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+    )
+    assert res["wasInFlight"] is True
+    assert res["historyRecheckInFlightAfter"] is False
+
+
+def test_a_fresh_submits_own_bubble_is_not_wiped_by_the_recheck():
+    """A brand-new chat's first `submitUserMessage` opens the socket, then
+    renders the user's bubble and sets `_turnInFlight` true — all synchronously,
+    before this `ready` can arrive (`ensureWsReady` only waits for the socket
+    to reach OPEN, never for `ready`). The server has not received that
+    submit's message yet either way, so its own `ready` genuinely says
+    `turn_in_flight: false` — that must not read as "nothing to protect"."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+        turn_in_flight_before=True,
+    )
+    assert res["historyReloads"] == []
+    # Still consumed — this `ready` was still the one `_historyRecheckPending`
+    # was armed for; only the reload it would have triggered is suppressed.
+    assert res["_historyRecheckPending"] is False
+
+
+def test_a_fresh_submit_still_settling_attachments_is_not_wiped_either():
+    """`_turnInFlight` doesn't go true until AFTER `submitUserMessage` settles
+    any attachments and runs the (network round-trip) onboarding check, both
+    AFTER the optimistic bubble is drawn —
+    so a `ready` landing in that window saw `_turnInFlight` still false and
+    the earlier guard alone still wiped it. `_localSubmitPending`, armed
+    before `ensureWsReady()` can even open the socket, covers exactly this
+    gap."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+        turn_in_flight_before=False,
+        local_submit_pending=True,
+    )
+    assert res["historyReloads"] == []
+    assert res["_historyRecheckPending"] is False
+
+
+def test_a_wrongly_guessed_reattach_still_gets_reconciled():
+    """The ticket's pre-socket guess set `_turnInFlight` true for a turn this
+    `ready` now proves already finished — the reattach-guess correction above
+    clears it before this check runs, so a real gap is still recovered
+    instead of being mistaken for a fresh submit's own bubble."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+        reattach_guessed_turn=True,
+        turn_in_flight_before=True,
+    )
+    assert res["historyReloads"] == ["c1"]
+    assert res["_turnInFlight"] is False
+
+
+def test_a_turn_still_running_at_attach_is_left_to_the_turn_buffer():
+    """`turn_in_flight: true` means `_seat_sink` already queued the whole
+    in-flight turn buffer into this socket — reloading now would wipe the
+    streaming bubble that buffer just started painting."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": True},
+        history_recheck_pending=True,
+    )
+    assert res["historyReloads"] == []
+    # Consumed either way — a later, unrelated `ready` (a resume-from-pause
+    # broadcast, e.g.) must not retrigger this reconciliation.
+    assert res["_historyRecheckPending"] is False
+
+
+def test_the_recheck_fires_only_once_per_open():
+    """A second `ready` this tab was never gated for — the flag was already
+    consumed by the first — must not reload history again."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=False,
+    )
+    assert res["historyReloads"] == []
+
+
+def test_the_recheck_never_fires_for_no_current_chat():
+    """`currentChatId` cleared out from under the reply (e.g. a restore
+    failure tore the session down) must not reload a chat nobody is on."""
+    res = _run_ready_case(
+        {"type": "ready", "turn_in_flight": False},
+        history_recheck_pending=True,
+        current_chat_id=None,
+    )
+    assert res["historyReloads"] == []
+
+
+def test_open_session_arms_the_recheck_for_every_open():
+    body = _open_session_body()
+    assert "_historyRecheckPending = true;" in body
+    # Armed alongside the same-purpose reattach guess, before the socket is
+    # created — so it is in place before any `ready` frame can possibly beat
+    # it there.
+    assert body.index("_historyRecheckPending = true;") < body.index("ws = new WebSocket(")
+
+
+def _submit_user_message_head() -> str:
+    """`submitUserMessage`, from its signature to the real turn-start —
+    covers both `_localSubmitPending` writes and everything that can
+    possibly run between them (the connection-failure return, attachment
+    settlement, the onboarding await)."""
+    js = _read()
+    start = js.index("async function submitUserMessage(text, { echo = true } = {}) {")
+    end = js.index("onboardingNoteTurnStarted();", start)
+    return js[start:end]
+
+
+def test_submit_arms_local_submit_pending_right_before_the_bubble_it_protects():
+    """Arming the flag any earlier — before `ensureWsReady()`, during
+    attachment settlement — has nothing of THIS submit on screen yet to
+    protect, and wrongly suppresses the reconciliation for a genuinely
+    disconnected chat's own reconnect (a turn that finished while it was
+    away, which that `ready` exists to recover)."""
+    head = _submit_user_message_head()
+    assert "_localSubmitPending = true;" in head
+    arm_pos = head.index("_localSubmitPending = true;")
+    # After the socket is confirmed ready and any attachments are settled —
+    render_pos = head.index('if (echo) renderMessage({ role: "user", content: text });')
+    assert head.index("await ensureWsReady(") < arm_pos
+    if "await ChatAttachments.settle(pendingAttachments);" in head:
+        assert head.index("await ChatAttachments.settle(pendingAttachments);") < arm_pos
+    # — and immediately before the render it exists to protect, not later.
+    assert arm_pos < render_pos
+    assert render_pos - arm_pos < 400  # the render is the very next statement
+
+
+def test_submit_waits_for_an_in_flight_reconciliation_before_rendering():
+    """The reverse race: the reconciliation reload can already be running —
+    it wipes `#chat-messages` synchronously, the instant it starts — when a
+    submit reaches its own render point. Awaiting it first (scoped to the
+    SAME chat) is what keeps the bubble from landing in that empty container
+    ahead of the reconciled history."""
+    head = _submit_user_message_head()
+    assert "await _historyRecheckInFlight.promise;" in head
+    wait_pos = head.index("await _historyRecheckInFlight.promise;")
+    arm_pos = head.index("_localSubmitPending = true;")
+    assert wait_pos < arm_pos
+    # Scoped to this chat — a reconciliation for a conversation the reader
+    # has switched away from is not this submit's to wait on.
+    assert "_historyRecheckInFlight.chatId === currentChatId" in head
+
+
+def test_submit_re_hides_capabilities_after_an_awaited_reconciliation():
+    """An empty reconciliation result calls `showCapabilities()` — step 1 of
+    this same submit already hid it, but that was before the wait above, and
+    rendering the bubble below doesn't hide it again on its own."""
+    head = _submit_user_message_head()
+    wait_block = head[
+        head.index("if (_historyRecheckInFlight && _historyRecheckInFlight.chatId === currentChatId) {") : head.index(
+            "_localSubmitPending = true;"
+        )
+    ]
+    assert "await _historyRecheckInFlight.promise;" in wait_block
+    assert "hideCapabilities();" in wait_block
+    assert wait_block.index("await _historyRecheckInFlight.promise;") < wait_block.index("hideCapabilities();")
+
+
+def test_submit_does_not_touch_it_on_a_connection_failure():
+    """Nothing was ever drawn on this path, so the flag has nothing to
+    protect — and must stay untouched, so the reconciliation stays free to
+    recover an unrelated turn that finished while this reconnect attempt was
+    still in flight."""
+    head = _submit_user_message_head()
+    catch_start = head.index("} catch (err) {")
+    catch_end = head.index("return;", catch_start)
+    assert "_localSubmitPending" not in head[catch_start:catch_end]
+
+
+def test_submit_clears_it_once_the_turn_is_genuinely_tracked():
+    # The very next statement after the real `setTurnInFlight(true, ...)` —
+    # `_turnInFlight` itself is the guard from this point on (see the `ready`
+    # case), so this is the last place the flag needs to still be true.
+    assert (
+        "setTurnInFlight(true, { immediate: true });\n"
+        "  // `_turnInFlight` now stands in for it on the reconciliation guard above.\n"
+        "  _localSubmitPending = false;"
+    ) in _submit_user_message_head()

@@ -150,7 +150,12 @@ def parse_bq_fqn(value: Optional[str]) -> Optional[tuple]:
 # reach the `shutil.move(tmp, db_path)` swap and corrupt the extract file.
 # `SyncOrchestrator._rebuild_lock` only protects the master-view rebuild,
 # not the per-source extract-file write, so we need a dedicated lock here.
-_INIT_EXTRACT_LOCK = threading.Lock()
+# Reentrant since #2587: `rebuild_from_registry` holds it across the whole
+# registry-read → build-or-disarm decision, and `init_extract` takes it again
+# underneath. Without that span, a rebuild could read zero rows, pause, and
+# then disarm an extract a concurrent registration had just published — the
+# registered table would have no remote view until the next rebuild.
+_INIT_EXTRACT_LOCK = threading.RLock()
 
 _LOCK_TTL_DEFAULT_SECONDS: int = 86400  # 24h — overridable via materialize.lock_ttl_seconds
 
@@ -1233,13 +1238,36 @@ def rebuild_from_registry(
     while validation passed (the validator already used the merged view).
     See review BLOCKER 2 in PR #119.
     """
+    from src.remote_attach_cleanup import disarm_remote_attach
     from src.repositories import table_registry_repo, use_pg
+
+    # The registry read and the build-or-disarm decision that follows it must
+    # not straddle a concurrent registration — see the lock's own comment.
+    with _INIT_EXTRACT_LOCK:
+        return _rebuild_from_registry_locked(conn, output_dir, disarm_remote_attach, table_registry_repo, use_pg)
+
+
+def _rebuild_from_registry_locked(
+    conn: duckdb.DuckDBPyConnection | None,
+    output_dir: str | None,
+    disarm_remote_attach,
+    table_registry_repo,
+    use_pg,
+) -> Dict[str, Any]:
+    """Body of :func:`rebuild_from_registry`, executed under ``_INIT_EXTRACT_LOCK``."""
+    if output_dir is None:
+        data_dir = Path(os.environ.get("DATA_DIR", "./data"))
+        output_dir = str(data_dir / "extracts" / "bigquery")
 
     project_id = _resolve_bq_project_id()
 
     if not project_id:
         msg = "data_source.bigquery.project missing from instance.yaml"
         logger.error(msg)
+        # #2587 — a cleared project is a disconnection, and it must not leave
+        # a `_remote_attach` naming the old one behind. Mirrors the Snowflake
+        # and Databricks `not_configured` branches.
+        disarm_remote_attach(output_dir, source="bigquery")
         return {
             "project_id": "",
             "tables_registered": 0,
@@ -1257,16 +1285,17 @@ def rebuild_from_registry(
 
     if not tables:
         logger.warning("No BigQuery tables registered in table_registry")
+        # Issue #2587 — leaving the extract untouched here is what let a
+        # disconnected source keep re-attaching: `_remote_attach` survives
+        # the unregistration of every row that justified it. Strip it (and
+        # the remote `_meta` rows) instead of skipping silently.
+        disarm_remote_attach(output_dir, source="bigquery")
         return {
             "project_id": project_id,
             "tables_registered": 0,
             "errors": [],
             "skipped": True,
         }
-
-    if output_dir is None:
-        data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-        output_dir = str(data_dir / "extracts" / "bigquery")
 
     # Resolve init_extract via this module so tests that monkey-patch it
     # (e.g. tests/test_admin_bq_register.py) see the patched callable.
@@ -1276,6 +1305,19 @@ def rebuild_from_registry(
     out = dict(result)
     out["project_id"] = project_id
     out["skipped"] = False
+
+    # #2587 — `init_extract` writes `_remote_attach` unconditionally but skips
+    # every `query_mode='materialized'` row, so a registry holding ONLY
+    # materialized rows re-arms an attach with nothing to attach for. That is
+    # the same nothing-to-build state as "no rows", reached by a different
+    # route: unregistering the last remote row while a materialized one
+    # remains. Disarm AFTER the build rather than skipping it — the extract
+    # file itself must still exist, or `rebuild()` (which skips a source
+    # directory with no `extract.duckdb`) would stop discovering the
+    # materialized parquets through its filesystem-fallback pass.
+    if not any((t.get("query_mode") or "") != "materialized" for t in tables):
+        disarm_remote_attach(output_dir, source="bigquery")
+
     return out
 
 

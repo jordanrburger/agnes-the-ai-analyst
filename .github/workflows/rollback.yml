@@ -1,6 +1,6 @@
 name: Rollback :stable
 
-# Re-tag :stable to a previous known-good build, deprecate the failing
+# Re-tag :stable and :rapid to a previous known-good build, deprecate the failing
 # image, and open a tracking issue. Callable from release.yml on
 # smoke-test failure (workflow_call) or manually by an operator
 # (workflow_dispatch) when something breaks post-deploy.
@@ -54,7 +54,7 @@ jobs:
   rollback:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -64,7 +64,7 @@ jobs:
       # (versions that already carry a `:deprecated-*` alias from a prior
       # rollback).
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -121,7 +121,8 @@ jobs:
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
           echo "Rollback target: $TARGET"
 
-      - name: Re-tag :stable to target + mark failed image deprecated
+      - name: Re-tag :stable + :rapid to target, mark failed image deprecated
+        id: retag
         env:
           FAILED: ${{ inputs.failed_image_tag }}
           TARGET: ${{ steps.target.outputs.target }}
@@ -134,22 +135,57 @@ jobs:
           DEPRECATED="deprecated-${FAILED#stable-}"
 
           # Order matters: push :stable recovery FIRST, then the
-          # :deprecated-* audit tag. If something interrupts mid-step
+          # :rapid recovery, then the :deprecated-* audit tag. If something interrupts mid-step
           # (concurrency block above SHOULD prevent it, but defense in
           # depth), the worst case is missing audit metadata — production
           # is already healthy. The reverse order risked :stable stuck on
           # the broken image.
+          set -euo pipefail
+          # :stable and :rapid are one channel under two names and are pushed
+          # separately, so a transient registry error must not leave them on
+          # different builds: retry each push, then verify both resolve to the
+          # target digest before touching the audit tag.
+          push_with_retry() {
+            local ref="$1" attempt
+            for attempt in 1 2 3; do
+              docker push "$ref" && return 0
+              echo "::warning::push of $ref failed (attempt $attempt/3)"
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
+          }
+
           docker pull "$REPO:$TARGET"
           docker tag "$REPO:$TARGET" "$REPO:stable"
-          docker push "$REPO:stable"
+          docker tag "$REPO:$TARGET" "$REPO:rapid"
+          STATUS=0
+          push_with_retry "$REPO:stable" || STATUS=1
+          push_with_retry "$REPO:rapid" || STATUS=1
+          WANT=$(digest_of "$REPO:$TARGET")
+          for alias in stable rapid; do
+            GOT=$(digest_of "$REPO:$alias" || echo "unresolved")
+            if [ "$GOT" != "$WANT" ]; then
+              echo "::error::$REPO:$alias is $GOT, not the rollback target $TARGET ($WANT) — re-run this workflow with the same inputs"
+              STATUS=1
+            fi
+          done
+          [ "$STATUS" = "0" ] || exit 1
 
           docker pull "$REPO:$FAILED"
           docker tag "$REPO:$FAILED" "$REPO:$DEPRECATED"
           docker push "$REPO:$DEPRECATED"
 
       - name: Open tracking issue
+        # Also after a failed re-tag: a half-finished rollback is exactly when
+        # someone has to look. The report then says it did NOT complete rather
+        # than claiming a recovery that may not have happened.
+        if: ${{ !cancelled() && steps.target.outputs.target != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RETAG_OUTCOME: ${{ steps.retag.outcome }}
           FAILED: ${{ inputs.failed_image_tag }}
           TARGET: ${{ steps.target.outputs.target }}
           REPO_SLUG: ${{ github.repository }}
@@ -161,19 +197,29 @@ jobs:
           # Same channel-prefix strip as the re-tag step, so the issue body
           # shows the deprecated tag name that was actually pushed.
           DEPRECATED="deprecated-${FAILED#stable-}"
+          if [ "$RETAG_OUTCOME" = "success" ]; then
+            TITLE="Rollback: :stable and :rapid reverted from $FAILED to $TARGET"
+            STATE="- Rolled back to: \`ghcr.io/${REPO_SLUG}:${TARGET}\` (\`:stable\` and \`:rapid\`, digest verified)
+          - Deprecated tag: \`ghcr.io/${REPO_SLUG}:${DEPRECATED}\`"
+            NEXT="Investigate before re-deploying."
+          else
+            TITLE="Rollback INCOMPLETE: $FAILED -> $TARGET did not finish"
+            STATE="- Intended target: \`ghcr.io/${REPO_SLUG}:${TARGET}\`
+          - **The re-tag step failed.** \`:stable\` and \`:rapid\` may still point at the failed build, or at different builds, and \`:${DEPRECATED}\` may not exist. The run log names which alias did not move."
+            NEXT="Re-run this workflow with the same inputs; instances following :stable or :rapid may still be on the failed build until both aliases verify."
+          fi
           gh issue create \
-            --title "Rollback: :stable reverted from $FAILED to $TARGET" \
+            --title "$TITLE" \
             --body "$(cat <<EOF
           ## Rollback report
 
           - Failed image: \`ghcr.io/${REPO_SLUG}:${FAILED}\`
           - Commit: \`${SHA}\`
-          - Deprecated tag: \`ghcr.io/${REPO_SLUG}:${DEPRECATED}\`
-          - Rolled back to: \`ghcr.io/${REPO_SLUG}:${TARGET}\`
+          ${STATE}
           - Triggered by: ${EVENT}
           - Run: ${SERVER_URL}/${REPO_SLUG}/actions/runs/${RUN_ID}
 
-          Investigate before re-deploying.
+          ${NEXT}
           EOF
           )" \
             --label "bug" || echo "::warning::Failed to open rollback tracking issue — check gh auth / labels"

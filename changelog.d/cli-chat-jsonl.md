@@ -10,3 +10,10 @@
 - `agnes chat sessions [--limit N] [--json]`: list your conversations, the
   same rows as the web history rail.
 - `agnes chat --session <id>` prints the last 20 persisted messages before the prompt, so a resumed conversation (even one continued on the web) opens with its context visible.
+
+### Fixed
+- `agnes chat --jsonl`: a signal sent the moment the client reads `HELLO` —
+  the documented way to abort a slow startup — could race the signal-handler
+  install and kill the process with the raw signal instead of emitting
+  `CLI_EXIT`. Handlers are now armed before `HELLO` is written, so reading
+  `HELLO` is proof they are in place.

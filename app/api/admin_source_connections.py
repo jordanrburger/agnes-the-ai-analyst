@@ -53,28 +53,41 @@ Surface (all gated by ``Depends(require_admin)``):
                                                        ``_guard_default_repoint``). Success (204) carries an
                                                        ``X-Agnes-Semantic-References`` header — informational
                                                        only, never blocks the delete (Block 5 of #1707).
-  PUT    /api/admin/source-connections/{id}/secret  — store vault secret (kind=storage|master
+  PUT    /api/admin/source-connections/{id}/secret  — store vault secret (kind=storage|master|passphrase
                                                        in body); 409 if AGNES_VAULT_KEY missing;
                                                        kind=master is keboola-only and validated
-                                                       live via a verify_token preflight. A token
+                                                       live via a verify_token preflight;
+                                                       kind=passphrase is snowflake-only (the
+                                                       key-pair private key's passphrase) and has
+                                                       no preflight — nothing upstream can be
+                                                       asked about it. A token
                                                        the stack REFUSES answers 400 with a
                                                        structured detail — ``{error, message,
                                                        upstream}``, the wire text confined to
                                                        ``upstream`` (see ``_preflight_error``);
                                                        every other detail on this route is a
                                                        plain string
-  DELETE /api/admin/source-connections/{id}/secret  — clear vault secret (?kind=storage|master)
+  DELETE /api/admin/source-connections/{id}/secret  — clear vault secret (?kind=storage|master|passphrase)
   POST   /api/admin/source-connections/{id}/test    — verify connectivity, per source type:
                                                        ``keboola`` verifies the storage token against
                                                        ``{stack_url}/v2/storage/tokens/verify`` (10s);
                                                        ``snowflake`` opens a session against the account
                                                        and reads one row of metadata
                                                        (``_test_snowflake_connection``, bounded by
-                                                       ``_SNOWFLAKE_PROBE_TIMEOUT_S``); every other type
-                                                       answers ``{ok: false, status: "unsupported"}``
-                                                       naming the type. Failure is HTTP 200 with
-                                                       ``ok: false`` throughout — only an unknown
-                                                       connection is a status code (404).
+                                                       ``_SNOWFLAKE_PROBE_TIMEOUT_S``); ``databricks``
+                                                       reads the warehouse's own state and, only when
+                                                       it is RUNNING, confirms with a ``SELECT 1``
+                                                       (``_test_databricks_connection`` /
+                                                       ``connectors.databricks.discovery.probe_
+                                                       connection``, bounded by
+                                                       ``_DATABRICKS_PROBE_TIMEOUT_S`` — a STARTING/
+                                                       STOPPED warehouse is a PASS carrying
+                                                       ``wait: true``, never a submitted statement,
+                                                       since that would auto-start it); every other
+                                                       type answers ``{ok: false, status:
+                                                       "unsupported"}`` naming the type. Failure is
+                                                       HTTP 200 with ``ok: false`` throughout — only
+                                                       an unknown connection is a status code (404).
   GET    /api/admin/source-connections/{id}/tables  — list buckets/tables for the "add data
                                                        source" wizard; keboola only, REST-only
                                                        admin-UI helper (see _EXEMPT classification
@@ -88,7 +101,7 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -100,17 +113,22 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.keboola_identity import project_identity
-from app.secrets_vault import VaultKeyNotConfiguredError, can_store_secrets
+from app.secrets_vault import (
+    VaultKeyNotConfiguredError,
+    can_store_secrets,
+    master_secret_key,
+    passphrase_secret_key,
+)
 from connectors.keboola.semantic_layer import MasterTokenRequiredError, require_master_token
 from connectors.keboola.storage_api import KeboolaStorageClient, StorageApiError, is_upstream_client_error
+from src.audit_helpers import log_safe
 from src.keboola_chat_tools import (
     build_stdio_spec,
-    merge_env,
     derived_source_id,
     derived_tool_id,
     exposed_tool_name,
+    merge_env,
 )
-from src.audit_helpers import log_safe
 from src.repositories import (
     connection_secrets_repo,
     mcp_sources_repo,
@@ -141,6 +159,14 @@ CHAT_TOOLS_INTROSPECT_TIMEOUT_S = 300.0
 # cold container has to INSTALL and LOAD a community extension before it can
 # dial at all (`discovery._default_attach_fn`), which the HTTP probe does not.
 _SNOWFLAKE_PROBE_TIMEOUT_S = 45.0
+
+# Ceiling on the Databricks connectivity probe behind `POST .../{id}/test`
+# (connectors/databricks/discovery.py). Plain HTTPS throughout — no cold
+# extension install, unlike Snowflake's 45s — and the SQL half only ever
+# runs against a warehouse the first stage just reported RUNNING, so 20s
+# comfortably covers both stages without ever waiting out a cold start
+# (STARTING/STOPPED skip the SQL stage entirely — see the module docstring).
+_DATABRICKS_PROBE_TIMEOUT_S = 20.0
 
 # The exact keyword surface of the repos' `upsert`s. A rollback replays rows it
 # read with `get`/`list_for_source`, and those carry `created_at`/`updated_at`
@@ -184,8 +210,8 @@ _TOOL_UPSERT_FIELDS = (
 class CreateConnectionBody(BaseModel):
     name: str
     source_type: str
-    config: Dict[str, Any]
-    token_env: Optional[str] = None
+    config: dict[str, Any]
+    token_env: str | None = None
     is_default: bool = False
     # Keboola-only, opt-in: seed the new connection's own vault slot from
     # the instance-level credential unless that credential is resolvable
@@ -208,10 +234,10 @@ class UpdateConnectionBody(BaseModel):
     # `name` supports the "Add data source" wizard's rename-after-test step
     # (#755): the project name is only known once `POST .../test` succeeds,
     # which requires the row to already exist.
-    name: Optional[str] = None
-    config: Optional[Dict[str, Any]] = None
-    token_env: Optional[str] = None
-    is_default: Optional[bool] = None
+    name: str | None = None
+    config: dict[str, Any] | None = None
+    token_env: str | None = None
+    is_default: bool | None = None
     # D2.3: Snowflake/Databricks connection identity (account/database/...,
     # host/warehouse_id/...) moved off the `data_source.<type>` server-config
     # yaml overlay onto this row — same repoint-confirmation contract as
@@ -230,11 +256,39 @@ class SecretBody(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def master_secret_key(connection_id: str) -> str:
-    """Vault key for a connection's Keboola master (owner) Storage API token —
-    a separate slot from the plain storage token (see ``SecretBody.kind``).
-    Shared with the semantic-layer sync (which requires a master token)."""
-    return f"{connection_id}:master"
+# The vault-key derivations live in ``app.secrets_vault`` — the storage
+# layout belongs beside the store, and ``connectors/{keboola,snowflake}/``
+# resolve these keys too (a connector importing ``app.api.*`` for a string
+# format points the dependency the wrong way — Devin Review on #2438's PR).
+# Re-exported here because this module was their original home and is still
+# where most callers import them from.
+#
+# ``passphrase_secret_key`` names a slot with THREE meaningful states, and
+# :func:`_store_connection_secret` is what enforces them:
+#
+# * **absent** — this connection says nothing; the instance-wide
+#   ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` fallback applies. What a row saved
+#   before this slot existed, or an env-configured instance, looks like.
+# * **present, non-empty** — that passphrase; the fallback is not consulted.
+# * **present, EMPTY** — this connection's key is not encrypted; the fallback
+#   is not consulted either.
+#
+# The third state is what makes rotation safe. Without it "unencrypted key"
+# and "no per-connection setting" are the same absence, so an instance that
+# still has the legacy global passphrase set would hand it to a
+# freshly-rotated unencrypted key and fail to load it — which is why an empty
+# value is accepted for this kind alone.
+#
+# Why a slot and not a named secret at all: the passphrase used to go to the
+# ONE instance-global ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` datasource secret
+# while the private key itself went to the connection's own slot, so a second
+# key-pair connection with a differently-encrypted key silently overwrote the
+# first one's passphrase and broke its next attach with a PEM error (#2438).
+# A per-connection ENV NAME cannot fix that — the name would have to clear
+# `is_config_secret_env_allowed`, `_reject_disallowed_config_token_envs` AND
+# `DATA_SOURCE_SECRET_NAMES`, all exact-membership sets by design — whereas a
+# connection's own vault slot is per-connection by construction and is not
+# selected by an admin-writable name at all.
 
 
 def _log_host(stack_url: str) -> str:
@@ -242,9 +296,41 @@ def _log_host(stack_url: str) -> str:
     return urlsplit(stack_url).hostname or stack_url
 
 
-def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Annotate a connection row with ``has_secret``/``has_master_secret``
-    (whether a vault secret is stored under each slot).
+#: The passphrase slot's three states, as one field. A boolean cannot carry
+#: them: the slot exists-and-is-EMPTY to mean "this connection's key is not
+#: encrypted" (that is what suppresses the instance-wide fallback — see
+#: `passphrase_secret_key`), so "a row is in the vault" and "a passphrase is
+#: stored" are different questions. Reporting row existence as
+#: `has_passphrase_secret` made the wizard show a stored passphrase for an
+#: unencrypted key and warn that rotating would clear one that does not exist
+#: (Devin Review on #2438's PR).
+PASSPHRASE_ABSENT = "absent"
+PASSPHRASE_UNENCRYPTED = "unencrypted"
+PASSPHRASE_SET = "set"
+
+
+def _passphrase_state(connection_id: str) -> str:
+    """Which of the three states this connection's passphrase slot is in.
+
+    Costs a decrypt only when the slot EXISTS, which only a Snowflake
+    key-pair connection ever writes — so the common row pays one `has()` and
+    nothing more. An undecryptable slot reads as ``set``: something is
+    stored, we simply cannot read it, and calling that "unencrypted" would
+    tell the operator the opposite of the truth.
+    """
+    repo = connection_secrets_repo()
+    key = passphrase_secret_key(connection_id)
+    if not repo.has(key):
+        return PASSPHRASE_ABSENT
+    return PASSPHRASE_UNENCRYPTED if repo.get(key) == "" else PASSPHRASE_SET
+
+
+def _with_secret_status(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Annotate a connection row with ``has_secret``/``has_master_secret``/
+    ``has_passphrase_secret`` (whether a vault secret is stored under each
+    slot), plus ``passphrase_state`` — that slot has THREE states and the
+    boolean can only carry two, so it reports ``set`` alone and the tri-state
+    field carries the rest.
 
     The token's storage location isn't derivable from ``token_env`` alone —
     vault secrets live in the separate ``connection_secrets`` store. The UI
@@ -252,14 +338,32 @@ def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
     """
     if row is None:
         return None
+    # Each field is "known present", never "known absent": a vault or DB
+    # fault reads as False, so during an outage a stored secret is presented
+    # as unset and a client may invite the operator to replace it (Devin
+    # Review on #2438's PR). Kept — a status read must not 500 a page or a
+    # `connection list` over a transient fault, and re-storing a secret the
+    # operator has is recoverable — but no longer SILENT: the log is what
+    # tells an operator the badge is a fault, not a fact.
     try:
         row["has_secret"] = bool(connection_secrets_repo().has(row["id"]))
     except Exception:
+        logger.warning("could not read the storage secret status for connection %s", row["id"], exc_info=True)
         row["has_secret"] = False
     try:
         row["has_master_secret"] = bool(connection_secrets_repo().has(master_secret_key(row["id"])))
     except Exception:
+        logger.warning("could not read the master secret status for connection %s", row["id"], exc_info=True)
         row["has_master_secret"] = False
+    try:
+        state = _passphrase_state(row["id"])
+    except Exception:
+        logger.warning("could not read the passphrase secret status for connection %s", row["id"], exc_info=True)
+        state = PASSPHRASE_ABSENT
+    row["passphrase_state"] = state
+    # Kept alongside the state, and now meaning what its name says: a
+    # passphrase IS stored. An "unencrypted" slot is not one.
+    row["has_passphrase_secret"] = state == PASSPHRASE_SET
     try:
         # The switch must read what the source DOES, not merely that a row
         # exists. Both `enable_chat_tools` and `_resync_derived_chat_tools`
@@ -280,7 +384,7 @@ def _with_secret_status(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
     return row
 
 
-def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _with_secret_status_many(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The batched sibling of :func:`_with_secret_status`, for the LIST
     endpoint only.
 
@@ -290,20 +394,39 @@ def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     connection, so its own query count scaled with the number of connections
     (`app.web.router._sharepoint_pipeline_cell` had the identical shape of
     bug for the page's pipeline strip). Here every row is annotated from
-    THREE bulk reads total, regardless of ``len(rows)``: one
-    ``has_many`` covering both the plain and master secret slots (their key
-    sets are disjoint — a master key is always suffixed ``:master`` — so one
-    query answers both), and one ``mcp_sources_repo().list_all()`` — a table
-    with as many rows as there are chat-tools-enabled sources, not one query
-    per connection.
+    TWO bulk reads total, regardless of ``len(rows)``: one
+    ``has_many`` covering all three secret slots (their key sets are disjoint
+    — a master key is always suffixed ``:master``, a passphrase key
+    ``:passphrase`` — so one query answers all of them), and one
+    ``mcp_sources_repo().list_all()`` — a table with as many rows as there
+    are chat-tools-enabled sources, not one query per connection.
+
+    It must annotate the SAME field set as :func:`_with_secret_status`, or a
+    client sees one response shape for ``GET /{id}`` and another for
+    ``GET ``. ``has_passphrase_secret`` was missing here on the first cut of
+    #2438 (Devin Review + Copilot on the PR);
+    ``tests/test_connection_passphrase_slot.py`` now derives the expected
+    field set from the single-row response instead of restating it, so a
+    fourth slot cannot be added to one helper alone.
     """
     if not rows:
         return rows
     ids = [str(r["id"]) for r in rows]
     master_keys = {cid: master_secret_key(cid) for cid in ids}
+    passphrase_keys = {cid: passphrase_secret_key(cid) for cid in ids}
+    # Classifying a PRESENT passphrase slot needs its value, which `has_many`
+    # cannot give — but only a Snowflake key-pair connection ever writes one,
+    # so this reads at most as many rows as actually have a slot, and none at
+    # all on the common instance.
+    passphrase_state_by_id: dict[str, str] = {}
     try:
-        present = connection_secrets_repo().has_many([*ids, *master_keys.values()])
+        present = connection_secrets_repo().has_many([*ids, *master_keys.values(), *passphrase_keys.values()])
     except Exception:
+        # Same "known present, never known absent" contract as
+        # `_with_secret_status`, and the same reason it is not raised — but
+        # here ONE fault blanks every row's status at once, so it is the
+        # more important of the two to see in a log.
+        logger.warning("could not read secret status for %d connection(s)", len(ids), exc_info=True)
         present = set()
     try:
         derived_by_id = {d["id"]: d for d in mcp_sources_repo().list_all()}
@@ -313,13 +436,26 @@ def _with_secret_status_many(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
         cid = str(row["id"])
         row["has_secret"] = cid in present
         row["has_master_secret"] = master_keys[cid] in present
+        if passphrase_keys[cid] not in present:
+            state = PASSPHRASE_ABSENT
+        else:
+            if cid not in passphrase_state_by_id:
+                try:
+                    value = connection_secrets_repo().get(passphrase_keys[cid])
+                except Exception:
+                    logger.warning("could not read the passphrase value for connection %s", cid, exc_info=True)
+                    value = None
+                passphrase_state_by_id[cid] = PASSPHRASE_UNENCRYPTED if value == "" else PASSPHRASE_SET
+            state = passphrase_state_by_id[cid]
+        row["passphrase_state"] = state
+        row["has_passphrase_secret"] = state == PASSPHRASE_SET
         derived = derived_by_id.get(derived_source_id(cid))
         row["has_chat_tools"] = bool(derived) and derived.get("enabled", True) is not False
         row["chat_tools_source_id"] = derived["id"] if derived else None
     return rows
 
 
-def _workspace_schema_of(config: Optional[Dict[str, Any]]) -> Optional[str]:
+def _workspace_schema_of(config: dict[str, Any] | None) -> str | None:
     """The connection's ``workspace_schema``, or None when unset.
 
     ``config`` is admin-supplied free-form JSON, so the value can be any
@@ -332,12 +468,12 @@ def _workspace_schema_of(config: Optional[Dict[str, Any]]) -> Optional[str]:
     return raw.strip() or None
 
 
-def _resolve_token(connection_id: str, row: Dict[str, Any]) -> Optional[str]:
+def _resolve_token(connection_id: str, row: dict[str, Any]) -> str | None:
     """Resolve the storage token for a connection: vault secret first, then
     the ``token_env`` environment-variable fallback. Shared by ``/test`` and
     ``/tables`` so both endpoints treat "how do I get the token" identically.
     """
-    token: Optional[str] = None
+    token: str | None = None
     try:
         secrets = connection_secrets_repo()
         if secrets.has(connection_id):
@@ -369,7 +505,7 @@ def _resolve_token(connection_id: str, row: Dict[str, Any]) -> Optional[str]:
     return token or None
 
 
-def _reject_disallowed_token_env(token_env: Optional[str], field: str = "token_env") -> None:
+def _reject_disallowed_token_env(token_env: str | None, field: str = "token_env") -> None:
     """Reject a secret-ref env name that isn't on the config-secret allowlist
     (409-style 400). None/empty is allowed — vault-secret connections don't use
     token_env. Called on create/update so a bad name never lands in the row.
@@ -435,7 +571,7 @@ def _reject_disallowed_token_env(token_env: Optional[str], field: str = "token_e
 #: Snowflake/Databricks resolvers read these to know which env var (or the
 #: connection's own vault slot's env-var fallback) to pull a credential from
 #: — see connectors.snowflake.settings / connectors.databricks.semantic_layer.
-_CONFIG_TOKEN_ENV_FIELDS: Dict[str, tuple] = {
+_CONFIG_TOKEN_ENV_FIELDS: dict[str, tuple] = {
     "snowflake": ("token_env", "private_key_env", "private_key_passphrase_env"),
     "databricks": ("token_env",),
     # `connectors.sharepoint.settings.resolve_sharepoint_settings` falls back
@@ -447,7 +583,7 @@ _CONFIG_TOKEN_ENV_FIELDS: Dict[str, tuple] = {
 }
 
 
-def _reject_disallowed_config_token_envs(source_type: str, config: Optional[Dict[str, Any]]) -> None:
+def _reject_disallowed_config_token_envs(source_type: str, config: dict[str, Any] | None) -> None:
     """Reject config-EMBEDDED secret-ref env var names that aren't on the
     config-secret allowlist — the same guard :func:`_reject_disallowed_token_env`
     already applies to the request's top-level ``token_env`` field.
@@ -486,9 +622,9 @@ _ROW_REPOINT_GUARDED_SOURCE_TYPES = ("snowflake", "databricks")
 
 
 def _guard_row_repoint(
-    row: Dict[str, Any],
-    new_config: Dict[str, Any],
-    new_token_env: Optional[str],
+    row: dict[str, Any],
+    new_config: dict[str, Any],
+    new_token_env: str | None,
     confirmed: bool,
 ) -> None:
     """Refuse an unconfirmed identity-leaf change on a connection row that
@@ -583,7 +719,7 @@ def _guard_row_repoint(
     )
 
 
-def _guard_default_repoint(source_type: str, demoted_id: Optional[str], confirmed: bool) -> None:
+def _guard_default_repoint(source_type: str, demoted_id: str | None, confirmed: bool) -> None:
     """Refuse an unconfirmed change of WHICH row is the ``source_type``
     default (including "no row at all"), on a source that already has
     registrations (RBAC review Finding 1, 2026-08-26; extended to demote and
@@ -664,7 +800,7 @@ def _guard_default_repoint(source_type: str, demoted_id: Optional[str], confirme
     )
 
 
-def _validate_config_for_source_type(source_type: str, config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _validate_config_for_source_type(source_type: str, config: dict[str, Any] | None) -> dict[str, Any]:
     """400 on an unknown ``source_type`` or a malformed config, naming the
     offending field (spec 2026-08-26 Track D2 task D2.1).
 
@@ -699,7 +835,7 @@ def _validate_config_for_source_type(source_type: str, config: Optional[Dict[str
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _record_project_identity(connection_id: str, row: Dict[str, Any], payload: Dict[str, Any]) -> None:
+def _record_project_identity(connection_id: str, row: dict[str, Any], payload: dict[str, Any]) -> None:
     """Persist the upstream project's id + name onto the connection config.
 
     A connection is one Keboola project, but nothing used to record WHICH —
@@ -735,7 +871,7 @@ def _record_project_identity(connection_id: str, row: Dict[str, Any], payload: D
     source_connections_repo().update(connection_id, config=config)
 
 
-def project_mismatch_message(row: Dict[str, Any], payload: Dict[str, Any], *, what: str) -> Optional[str]:
+def project_mismatch_message(row: dict[str, Any], payload: dict[str, Any], *, what: str) -> str | None:
     """Why this token disagrees with the connection's recorded project, or
     ``None`` when there is no disagreement.
 
@@ -774,7 +910,7 @@ def project_mismatch_message(row: Dict[str, Any], payload: Dict[str, Any], *, wh
     )
 
 
-def _reject_project_mismatch(row: Dict[str, Any], payload: Dict[str, Any], *, what: str) -> None:
+def _reject_project_mismatch(row: dict[str, Any], payload: dict[str, Any], *, what: str) -> None:
     """400 if this token opens a different Keboola project than the one the
     connection is already bound to. See :func:`project_mismatch_message`."""
     message = project_mismatch_message(row, payload, what=what)
@@ -797,14 +933,14 @@ TokenKind = Literal["master token", "storage token", "connection's token"]
 #: per slot — the master token is the project owner's and the one the
 #: semantic layer needs, so the wrong hint sends the admin looking for the
 #: wrong thing.
-_TOKEN_REFUSED_HINTS: Dict[str, str] = {
+_TOKEN_REFUSED_HINTS: dict[str, str] = {
     "master token": "Master (owner) tokens are valid only on their own stack and project",
     "storage token": "A Keboola token is valid only on the stack and project it was created in",
     "connection's token": "A Keboola token is valid only on the stack and project it was created in",
 }
 
 
-def _reads_as_token_refusal(status: Optional[int], body: Any) -> bool:
+def _reads_as_token_refusal(status: int | None, body: Any) -> bool:
     """True when an upstream answer is Keboola saying "I have never seen this
     token" — parsed body and status, so both the client's exception and a
     raw ``httpx`` probe response can ask the same question.
@@ -852,7 +988,7 @@ def token_refused_message(stack_url: str, *, what: TokenKind) -> str:
     # to smooth over with another slot's sentence.
     hint = _TOKEN_REFUSED_HINTS[what]
     return (
-        f"Keboola {host} does not recognise this {what} — expired, revoked, or issued "
+        f"Keboola {host} does not recognize this {what} — expired, revoked, or issued "
         f"on another stack. {hint} — is this token from {host}?"
     )
 
@@ -907,14 +1043,14 @@ class _VerifiedTokenInfo:
     (which expects an object exposing ``verify_token() -> dict``) without a
     second Storage API round-trip just to reuse its exact error message."""
 
-    def __init__(self, info: Dict[str, Any]) -> None:
+    def __init__(self, info: dict[str, Any]) -> None:
         self._info = info
 
-    def verify_token(self) -> Dict[str, Any]:
+    def verify_token(self) -> dict[str, Any]:
         return self._info
 
 
-def _validate_stack_url(config: Optional[Dict[str, Any]], *, required: bool, resolve: bool = True) -> None:
+def _validate_stack_url(config: dict[str, Any] | None, *, required: bool, resolve: bool = True) -> None:
     """SSRF guard for a connection's stack_url. Rejects non-https and
     private/reserved/link-local hosts (e.g. the cloud metadata endpoint).
 
@@ -958,7 +1094,7 @@ def _validate_stack_url(config: Optional[Dict[str, Any]], *, required: bool, res
 
 @router.get("")
 def list_connections(
-    source_type: Optional[str] = None,
+    source_type: str | None = None,
     _user: dict = Depends(require_admin),
 ):
     """List all named source connections, optionally filtered by source_type.
@@ -1392,7 +1528,7 @@ def _resync_derived_chat_tools(connection_id: str) -> None:
             )
             return
         mcp_sources_repo().upsert(**spec)
-    except Exception:  # noqa: BLE001 — the connection edit already landed
+    except Exception:
         logger.warning(
             "updated connection %s but could not re-sync its chat-tools source",
             connection_id,
@@ -1503,6 +1639,10 @@ async def delete_connection(
         connection_secrets_repo().delete(master_secret_key(connection_id))
     except Exception:
         logger.debug("no master vault secret for connection %s (expected)", connection_id)
+    try:
+        connection_secrets_repo().delete(passphrase_secret_key(connection_id))
+    except Exception:
+        logger.debug("no passphrase vault secret for connection %s (expected)", connection_id)
     # Informational only (Block 5 of #1707) — a broken read here must not
     # turn an otherwise-successful delete into a 500; the row is already
     # gone by this point, and there is nothing left to retry.
@@ -1514,7 +1654,7 @@ async def delete_connection(
         )
 
 
-async def _store_connection_secret(connection_id: str, row: Dict[str, Any], value: str, kind: str) -> None:
+async def _store_connection_secret(connection_id: str, row: dict[str, Any], value: str, kind: str) -> None:
     """Preflight (Keboola: ``verify_token`` + project-mismatch guard), persist
     to the vault, propagate to any chat-tools copy, and record the verified
     project identity. Raises ``HTTPException`` on any failure — a doomed
@@ -1527,10 +1667,15 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
     preflight/identity-recording behavior lands in exactly one place instead
     of two copies drifting apart.
     """
-    if not value:
-        raise HTTPException(status_code=400, detail="secret value required")
-    if kind not in ("storage", "master"):
+    if kind not in ("storage", "master", "passphrase"):
         raise HTTPException(status_code=400, detail="invalid_kind")
+    if not value and kind != "passphrase":
+        raise HTTPException(status_code=400, detail="secret value required")
+    # An EMPTY passphrase is a real value, and the only way to say "this
+    # connection's key is not encrypted" — see `passphrase_secret_key` for
+    # the three states and why absence cannot mean it (Devin Review on
+    # #2438's PR). Every other kind keeps refusing an empty write: for those
+    # it is a mistake, not a statement.
 
     # Refuse a doomed write before asking Keboola anything. Both branches below
     # now preflight the token upstream, and a round-trip to validate a secret
@@ -1544,9 +1689,19 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
 
     # Stays None for a non-Keboola connection (no Storage API to ask), which
     # is what the identity-recording step below keys off.
-    info: Optional[Dict[str, Any]] = None
+    info: dict[str, Any] | None = None
 
-    if kind == "master":
+    if kind == "passphrase":
+        # No preflight: a passphrase is not a credential any upstream can be
+        # asked about — it only decrypts SNOWFLAKE_PRIVATE_KEY locally, right
+        # before the ATTACH. Snowflake-only for the same reason
+        # ``master`` is Keboola-only: no other source type has a resolver
+        # that would ever read this slot, and accepting one there would store
+        # a secret nothing can use.
+        if row.get("source_type") != "snowflake":
+            raise HTTPException(status_code=400, detail="passphrase_only_for_snowflake")
+        key = passphrase_secret_key(connection_id)
+    elif kind == "master":
         if row.get("source_type") != "keboola":
             raise HTTPException(status_code=400, detail="master_token_only_for_keboola")
         config = row.get("config") or {}
@@ -1656,9 +1811,12 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
-    if kind != "master":
+    if kind == "storage":
         # Rotation propagates to the agent's copy, symmetrically with the
-        # clear above. Copy-not-reference is a deliberate design, but it made
+        # clear above. Gated on ``storage`` specifically, not on
+        # "not master": the chat-tools copy holds the STORAGE token, so a
+        # ``passphrase`` write reaching here would overwrite the agent's
+        # credential with a Snowflake key passphrase. Copy-not-reference is a deliberate design, but it made
         # the two halves of the same admin intent behave differently: clearing
         # cut the agent off while rotating left the OLD value live in the MCP
         # vault — so rotating a leaked token left the leak working, and the
@@ -1677,7 +1835,7 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
             # (Devin Review on this PR.)
             if mcp_sources_repo().get(derived) is not None:
                 shared_secrets_repo().upsert(derived, value)
-        except Exception:  # noqa: BLE001 — the primary store already succeeded
+        except Exception:
             logger.warning(
                 "stored a new token for connection %s but could not re-sync the chat-tools copy",
                 connection_id,
@@ -1692,7 +1850,7 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
         # successful save into an error response. (Devin Review.)
         try:
             _record_project_identity(connection_id, row, info)
-        except Exception:  # noqa: BLE001 — the secret itself landed
+        except Exception:
             logger.warning(
                 "stored the token for connection %s but could not record its project identity",
                 connection_id,
@@ -1700,7 +1858,7 @@ async def _store_connection_secret(connection_id: str, row: Dict[str, Any], valu
             )
 
 
-async def _seed_keboola_instance_credential(connection_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
+async def _seed_keboola_instance_credential(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """For the derived Keboola card's "Import as managed connection" button:
     a freshly-created connection has no vault entry of its own, so unless the
     instance-level credential is resolvable under the EXACT ``token_env`` name
@@ -1747,7 +1905,7 @@ async def _seed_keboola_instance_credential(connection_id: str, row: Dict[str, A
         row["token_seeded"] = False
         row["token_seed_error"] = detail
         return row
-    except Exception as exc:  # noqa: BLE001 — the connection row already landed; never fail the POST
+    except Exception as exc:
         logger.warning(
             "Keboola import for connection %s: could not seed the instance-vault token",
             connection_id,
@@ -1785,6 +1943,16 @@ async def set_connection_secret(
     when the Storage API is unreachable or answers 5xx for a reason that is
     not a refusal.
 
+    ``kind="passphrase"``: a *third* slot, holding the passphrase that
+    decrypts a Snowflake key-pair connection's private key. 400 if the
+    connection isn't ``source_type="snowflake"``. No preflight — the
+    passphrase never leaves the server as a credential; it only decrypts
+    ``private_key`` locally before the ATTACH. Per connection, which is the
+    point: the instance-global ``SNOWFLAKE_PRIVATE_KEY_PASSPHRASE`` datasource
+    secret it replaces meant a second key-pair connection overwrote the
+    first one's passphrase (#2438). That named secret stays readable as the
+    fallback for rows saved before this slot existed.
+
     ``detail`` is a plain string on every branch EXCEPT that refusal, which
     answers the structured ``{error, message, upstream}`` shape: ``message``
     is the sentence to show a human, ``upstream`` the raw wire text kept for
@@ -1817,13 +1985,29 @@ async def delete_connection_secret(
 ):
     """Clear the vault secret for a connection (idempotent).
 
-    ``kind`` is a query param: ``storage`` (default) or ``master``.
+    ``kind`` is a query param: ``storage`` (default), ``master``, or
+    ``passphrase`` (a Snowflake key-pair passphrase).
+
+    Deliberately more permissive than the PUT about the connection's TYPE
+    (Devin Review on #2438's PR noted the asymmetry): PUT refuses
+    ``master`` off a Keboola row and ``passphrase`` off a Snowflake one,
+    because storing a secret nothing will ever read is a mistake worth
+    naming. A DELETE of a slot that cannot exist is a no-op — refusing it
+    would turn idempotent cleanup into an error the caller has to
+    special-case by source type, and grant nothing in exchange. ``master``
+    has worked this way since it was added; ``passphrase`` follows it rather
+    than introducing a second rule.
     """
     if source_connections_repo().get(connection_id) is None:
         raise HTTPException(status_code=404, detail="connection_not_found")
-    if kind not in ("storage", "master"):
+    if kind not in ("storage", "master", "passphrase"):
         raise HTTPException(status_code=400, detail="invalid_kind")
-    key = master_secret_key(connection_id) if kind == "master" else connection_id
+    if kind == "master":
+        key = master_secret_key(connection_id)
+    elif kind == "passphrase":
+        key = passphrase_secret_key(connection_id)
+    else:
+        key = connection_id
     connection_secrets_repo().delete(key)
     log_safe(
         user_id=_user.get("id"),
@@ -1831,9 +2015,13 @@ async def delete_connection_secret(
         resource=f"source_connection:{connection_id}",
         params={"kind": kind},
     )
-    if kind != "master":
+    if kind == "storage":
         # The chat-tools source holds a COPY of the storage token, taken at
-        # enable time. Clearing the connection's token is how an admin cuts a
+        # enable time. Gated on ``storage`` specifically, not on
+        # "not master": clearing a Snowflake key passphrase must not cut a
+        # Keboola project's chat tools off.
+        #
+        # Clearing the connection's token is how an admin cuts a
         # project off, and leaving the copy behind meant the agent kept
         # querying that project with a credential the admin believed they had
         # removed — until they separately noticed the chat-tools switch. The
@@ -1861,7 +2049,7 @@ async def delete_connection_secret(
                 mcp_sources_repo().upsert(
                     **{k: v for k, v in {**source, "enabled": False}.items() if k not in ("created_at", "updated_at")}
                 )
-        except Exception:  # noqa: BLE001 — best-effort; the primary delete already succeeded
+        except Exception:
             logger.warning(
                 "cleared the token for connection %s but could not clear the chat-tools copy",
                 connection_id,
@@ -1907,7 +2095,7 @@ def _remove_chat_tools(connection_id: str) -> None:
     def _step(what: str, fn) -> None:
         try:
             fn()
-        except Exception:  # noqa: BLE001 — every step runs; the caller is told which failed
+        except Exception:
             logger.warning("could not remove %s for connection %s", what, connection_id, exc_info=True)
             failed.append(what)
 
@@ -1965,7 +2153,7 @@ def _remove_chat_tools(connection_id: str) -> None:
         )
 
 
-async def _register_derived_tools(source: Dict[str, Any], connection_id: str, connection_name: str) -> int:
+async def _register_derived_tools(source: dict[str, Any], connection_id: str, connection_name: str) -> int:
     """Introspect the derived source and register its tools as passthrough.
 
     Without this the switch would create a source and nothing else: the
@@ -2004,7 +2192,7 @@ async def _register_derived_tools(source: Dict[str, Any], connection_id: str, co
             # annotates nothing yields None, and treating that as read-only
             # would mark every tool of such a server safe to call unattended.
             mutating = tool.read_only is not True
-            curated: Dict[str, Any] = {}
+            curated: dict[str, Any] = {}
         else:
             # A re-run re-derives what is THIS release's (names, schema,
             # description) and keeps what is the ADMIN's: PII masking, rate
@@ -2312,7 +2500,7 @@ async def disable_chat_tools(
     _remove_chat_tools(connection_id)
 
 
-async def _test_snowflake_connection(connection_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
+async def _test_snowflake_connection(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
     """Connectivity check for a ``source_type='snowflake'`` row.
 
     Opens a session against the account this connection names and reads one
@@ -2350,7 +2538,7 @@ async def _test_snowflake_connection(connection_id: str, row: Dict[str, Any]) ->
             run_in_threadpool(discovery.probe_connection, row),
             timeout=_SNOWFLAKE_PROBE_TIMEOUT_S,
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         # The worker thread is abandoned, not killed — the driver keeps
         # dialling until its own socket gives up, and its result is
         # discarded. Bounding the WAIT is the part that matters: it is what
@@ -2401,6 +2589,112 @@ async def _test_snowflake_connection(connection_id: str, row: Dict[str, Any]) ->
 
     logger.info("connection test for %s (snowflake): ok", connection_id)
     return {"ok": True, "project_name": f"{probe['account']}/{probe['database']}"}
+
+
+async def _test_databricks_connection(connection_id: str, row: dict[str, Any]) -> dict[str, Any]:
+    """Connectivity check for a ``source_type='databricks'`` row.
+
+    Two-stage probe (``connectors.databricks.discovery.probe_connection`` —
+    see its module docstring for the full design): reads the warehouse's own
+    state with no compute, then confirms with ``SELECT 1`` ONLY when that
+    state is RUNNING. A STARTING/STOPPED warehouse is a PASS carrying
+    ``wait: true`` — never a submitted statement, which would auto-start it
+    and turn a form validation into a multi-minute cold start.
+
+    Bounded by ``_DATABRICKS_PROBE_TIMEOUT_S``, same rationale as the
+    Snowflake branch: the abandoned worker thread keeps dialling on its own
+    timeout after this gives up on the WAIT.
+
+    Failure classes, kept apart on purpose (mirrors ``_test_snowflake_
+    connection``'s docstring):
+
+    - :class:`~connectors.databricks.discovery.RemoteAttachHostNotAllowed`
+      — an operator misconfiguration whose message already names the env
+      var to fix, passed through verbatim.
+    - a wait timeout — its own sentence; "we gave up waiting" and "the
+      workspace said no" point the operator at different things.
+    - a stage-1 (warehouse GET) :class:`~connectors.databricks.client.
+      DatabricksApiError` — classified by ``.status``, since that attribute
+      is exactly what ``DatabricksStatementClient._request_json`` sets for
+      transport failure (``None``) vs an HTTP error (the code): no answer
+      at all reads as a possible typo, 401/403 as a bad token, 404 as a
+      wrong warehouse id, anything else as a generic classified failure —
+      never the raw driver text.
+    - everything else — classified to one sentence, full text to the log
+      only.
+
+    A failing OR passing-with-a-wait probe still answers ``{ok: ...}`` at
+    HTTP 200, same convention as every other branch of this endpoint.
+    """
+    from connectors.databricks import discovery
+    from connectors.databricks.client import DatabricksApiError
+    from connectors.databricks.discovery import RemoteAttachHostNotAllowed
+
+    try:
+        probe = await asyncio.wait_for(
+            run_in_threadpool(discovery.probe_connection, row),
+            timeout=_DATABRICKS_PROBE_TIMEOUT_S,
+        )
+    except TimeoutError:
+        logger.warning(
+            "connection test for %s (databricks): timed out after %gs",
+            connection_id,
+            _DATABRICKS_PROBE_TIMEOUT_S,
+        )
+        return {
+            "ok": False,
+            "error": (
+                f"connection test timed out after {_DATABRICKS_PROBE_TIMEOUT_S:g}s — the workspace did "
+                "not answer. Check the host and warehouse id, then try again."
+            ),
+        }
+    except RemoteAttachHostNotAllowed as exc:
+        logger.info("connection test for %s (databricks): refused — %s", connection_id, exc)
+        return {"ok": False, "error": str(exc)[:300]}
+    except DatabricksApiError as exc:
+        logger.warning("connection test for %s (databricks): failed — %s", connection_id, exc)
+        return {"ok": False, "error": _classify_databricks_error(exc)}
+    except Exception as exc:  # noqa: BLE001 — reported, never raised
+        logger.warning("connection test for %s (databricks): failed — %s", connection_id, exc)
+        return {"ok": False, "error": "connection test failed — see server log for detail"}
+
+    if probe is None:
+        logger.info("connection test for %s (databricks): not configured", connection_id)
+        return {
+            "ok": False,
+            "error": (
+                "no credential available for this connection (vault empty, no allowlisted "
+                "secret-ref env var) — store one via PUT .../secret, or complete "
+                "config.host/warehouse_id"
+            ),
+        }
+
+    if not probe.ok:
+        logger.info("connection test for %s (databricks): failed — %s", connection_id, probe.error)
+        return {"ok": False, "error": probe.error or f"warehouse is {probe.state.lower()}"}
+
+    logger.info("connection test for %s (databricks): ok (state=%s, wait=%s)", connection_id, probe.state, probe.wait)
+    result: dict[str, Any] = {"ok": True, "project_name": probe.warehouse_name or row.get("name") or connection_id}
+    if probe.wait:
+        result["wait"] = True
+        result["detail"] = f"warehouse is {probe.state.lower()} — the first query will wait for it to start"
+    return result
+
+
+def _classify_databricks_error(exc: DatabricksApiError) -> str:
+    """Map a stage-1 (warehouse GET) failure's ``.status`` to the sentence
+    the failure-mode table (TCRD-277 plan) names for it. ``.status`` is
+    exactly what ``DatabricksStatementClient._request_json`` already sets —
+    ``None`` for a transport failure, the HTTP code for anything the
+    workspace answered with.
+    """
+    if exc.status is None:
+        return "workspace host did not answer — check the host for a typo"
+    if exc.status in (401, 403):
+        return "workspace rejected the token — it may be expired or revoked"
+    if exc.status == 404:
+        return "no warehouse with that id in this workspace"
+    return f"connection test failed (HTTP {exc.status}) — see server log for detail"
 
 
 @router.post("/{connection_id}/test")
@@ -2454,6 +2748,8 @@ async def test_connection(
     source_type = (row.get("source_type") or "").strip().lower()
     if source_type == "snowflake":
         return await _test_snowflake_connection(connection_id, row)
+    if source_type == "databricks":
+        return await _test_databricks_connection(connection_id, row)
     if source_type != "keboola":
         named = source_type or "unknown"
         logger.info("connection test for %s: unsupported source_type %s", connection_id, named)
@@ -2527,7 +2823,7 @@ async def test_connection(
                 # (Devin Review on this PR.)
                 try:
                     _record_project_identity(connection_id, row, data)
-                except Exception:  # noqa: BLE001 — the check itself succeeded
+                except Exception:
                     logger.warning(
                         "connection test for %s (%s) passed but its project identity could not be recorded",
                         connection_id,
@@ -2573,9 +2869,7 @@ async def test_connection(
         return {"ok": False, "error": str(exc)[:300]}
 
 
-def _scoped_listing(
-    client: KeboolaStorageClient, connection_id: str
-) -> tuple[Optional[List[dict]], Optional[List[dict]]]:
+def _scoped_listing(client: KeboolaStorageClient, connection_id: str) -> tuple[list[dict] | None, list[dict] | None]:
     """Per-bucket listing driven by the token's own ``bucketPermissions``.
 
     Bucket-scoped (custom access) tokens can be refused the project-wide
@@ -2597,9 +2891,9 @@ def _scoped_listing(
     if not perms:
         return None, None
 
-    buckets: List[dict] = []
-    tables: List[dict] = []
-    last_exc: Optional[Exception] = None
+    buckets: list[dict] = []
+    tables: list[dict] = []
+    last_exc: Exception | None = None
     for bucket_id in sorted(perms):
         try:
             bucket_tables = client.list_tables(bucket_id)
@@ -2698,7 +2992,7 @@ async def list_connection_tables(
 
     client = KeboolaStorageClient(url=stack_url, token=token)
 
-    def _project_listing() -> tuple[List[dict], List[dict]]:
+    def _project_listing() -> tuple[list[dict], list[dict]]:
         return client.list_buckets(), client.list_tables()
 
     scope = "project"
@@ -2791,7 +3085,7 @@ async def list_connection_tables(
         scope,
     )
 
-    tables_by_bucket: Dict[str, List[Dict[str, Any]]] = {}
+    tables_by_bucket: dict[str, list[dict[str, Any]]] = {}
     for t in tables:
         bucket_id = (t.get("bucket") or {}).get("id", "")
         tables_by_bucket.setdefault(bucket_id, []).append(

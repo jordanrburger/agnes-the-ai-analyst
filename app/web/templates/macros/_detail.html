@@ -179,7 +179,27 @@
    to go, not the way back. Mark it with `'back': True`; the FIRST crumb takes
    it when none is marked, which is the common case and the original
    behaviour. A page that passes no crumbs at all is unchanged. #}
-{% if crumbs %}
+{# Arrived here from the chat's citation panel? Then the place the reader
+   actually came from is the conversation, and it outranks both shapes below —
+   the rule this whole block already encodes ("exactly ONE crumb carries the
+   arrow and is the back action — the place the reader actually came from"),
+   applied to the one origin no page can know about itself. Landing in the
+   Library after opening a citation is #2141 item 3's bug in a new place:
+   "back" to somewhere the reader has never been.
+
+   `chat_return` is chrome (`router._chat_return`), built server-side from a
+   session id and nothing else, so no URL from the query string reaches this
+   href. Crumbs stay visible as crumbs — they are places to go; only the
+   ARROW moves. #}
+{% if chat_return %}
+<nav class="detail-back detail-crumbs" aria-label="Breadcrumb">
+  <a class="detail-crumbs__here" href="{{ chat_return.href }}"{% if back_id %} id="{{ back_id }}"{% endif %}>{{ ico('back') }}{{ chat_return.label }}</a>
+  {%- for cr in (crumbs or [{'href': back_href, 'label': back_label}]) %}
+  <span class="detail-crumbs__sep" aria-hidden="true">/</span>
+  <a class="detail-crumbs__up" href="{{ cr.href }}">{{ cr.label }}</a>
+  {%- endfor %}
+</nav>
+{% elif crumbs %}
 {# Which crumb is the back action: the one marked `back`, else the first. #}
 {% set _ns = namespace(back_i=0) %}
 {% for cr in crumbs %}{% if cr.back %}{% set _ns.back_i = loop.index0 %}{% endif %}{% endfor %}
@@ -302,10 +322,16 @@
    `instance_brand_short` off the caller's context (every importer uses
    `with context`) so a rebranded instance never shows the literal "Agnes"
    here. #}
+{# Same `can_chat` gate as `questions()` above, for the same reason: with chat
+   off this was a primary-looking button whose only effect was to bounce the
+   reader to a text page. Nothing renders in its place — unlike the question
+   list, the button carries no content of its own to keep. #}
 {% macro ask_agnes(question, label='Ask ' ~ (instance_brand_short or 'Agnes')) %}
+{%- if can_chat -%}
 <a class="detail-ask" href="/chat?q={{ question | urlencode }}" title="Ask {{ instance_brand_short or 'Agnes' }} about this">
   {{ ico('spark') }}{{ label }}
 </a>
+{%- endif -%}
 {% endmacro %}
 
 {# ── Admin edit icon-button (quiet) ─────────────────────────────────── #}
@@ -906,15 +932,36 @@
 
    `questions` is a list of prompt strings. Every one links into /chat with
    the prompt prefilled, which is the behaviour these rows always had. #}
+{# `can_chat` comes from the page context (every callsite imports this file
+   `with context`), and it is the SAME predicate the rail uses to decide
+   whether to show a way to /chat at all — so a question stops being a button
+   exactly when the destination stops existing.
+
+   Without the gate these rendered as buttons on an instance with chat turned
+   off, and clicking one silently bounced the reader to /how-it-works. A
+   call-to-action that cannot act is worse than no button: the reader assumes
+   they did something wrong.
+
+   The questions themselves stay — they are admin-authored and useful as
+   PROMPTS to copy into the CLI even where there is no web chat — so the
+   no-chat branch renders the same list without the link and without the
+   "Start" affordance, rather than hiding the section. #}
 {% macro questions(items, cta='Start') %}
-<ul class="detail-questions">
+<ul class="detail-questions{% if not can_chat %} detail-questions--static{% endif %}">
   {% for q in items %}
   <li>
+    {% if can_chat %}
     <a class="detail-question" href="/chat?q={{ q | urlencode }}">
       <span class="detail-question__icon" aria-hidden="true">{{ ico('spark') }}</span>
       <span class="detail-question__title">{{ q }}</span>
       <span class="detail-question__cta" aria-hidden="true">{{ cta }}{{ ico('arrow') }}</span>
     </a>
+    {% else %}
+    <span class="detail-question">
+      <span class="detail-question__icon" aria-hidden="true">{{ ico('spark') }}</span>
+      <span class="detail-question__title">{{ q }}</span>
+    </span>
+    {% endif %}
   </li>
   {% endfor %}
 </ul>

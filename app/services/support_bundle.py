@@ -156,6 +156,7 @@ def _collect_sync() -> dict:
     "has it ever landed") and collapsing them would lose one.
     """
     from src.repositories import sync_state_repo, table_registry_repo
+    from src.sync_state_key import sync_state_row_for_registry_row
 
     states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
     now = datetime.now(timezone.utc)
@@ -177,18 +178,23 @@ def _collect_sync() -> dict:
         )
         agg["tables"] += 1
 
-        # Keyed on NAME, never id: `sync_state.table_id` is sourced from
-        # `_meta.table_name`, which equals `table_registry.name` — the same
-        # convention `app/api/sync.py`'s manifest builder and
-        # `app/api/admin.py`'s registry join document, and every writer obeys
-        # (`update_sync`/`set_error`/`set_skipped` are all called with a name).
-        # An id-keyed lookup has no legitimate hit target, and because nothing
-        # keeps the id and name namespaces disjoint — a PUT-rename leaves `id`
-        # fixed while `name` moves — it can return a truthy row belonging to a
-        # DIFFERENT table, reporting one source's failure against another. A
-        # support artifact that misattributes is worse than one that says
-        # nothing.
-        state = states.get(row.get("name", ""))
+        # A support artifact that misattributes is worse than one that says
+        # nothing, so this lookup is the strict one. It used to key on NAME
+        # alone: `sync_state.table_id` was sourced from `_meta.table_name`
+        # (== `table_registry.name`), and because nothing keeps the id and
+        # name namespaces disjoint, an id-keyed probe could return a truthy
+        # row belonging to a DIFFERENT table — reporting one source's failure
+        # against another. `tests/test_admin_doctor_support.py` pins that.
+        #
+        # #2606 gives a row the provenance to settle it, so the id side opens
+        # for a row that PROVES it is id-keyed — which is what a post-B1
+        # writer now stamps, and a table with `id != name` was otherwise
+        # reported "never synced" in every bundle. An unstamped row (legacy,
+        # or any row on the DuckDB app-state backend) is still refused from
+        # the id side: `accept_unknown_by_id=False` keeps exactly the old
+        # behaviour for exactly the rows the old behaviour was protecting
+        # against.
+        state = sync_state_row_for_registry_row(row, states, accept_unknown_by_id=False)
         if not state:
             agg["never_synced"] += 1
             continue

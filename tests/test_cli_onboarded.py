@@ -26,10 +26,11 @@ def fresh_db(monkeypatch):
 
 def _make_test_client():
     from fastapi.testclient import TestClient
-    from app.main import app
+
     from app.auth.jwt import create_access_token
+    from app.main import app
+    from src.db import close_system_db, get_system_db
     from src.repositories.users import UserRepository
-    from src.db import get_system_db, close_system_db
 
     conn = get_system_db()
     try:
@@ -57,6 +58,7 @@ def cli(monkeypatch, fresh_db):
 
     import cli.client
     import cli.commands.onboarded as mod
+
     for name in ("api_get", "api_post"):
         if hasattr(cli.client, name):
             monkeypatch.setattr(cli.client, name, locals()[f"_patched_{name.split('_')[1]}"])
@@ -110,7 +112,8 @@ def test_on_off_idempotent(cli):
 def test_audit_log_records_source(cli, fresh_db):
     """Each toggle writes an audit_log row with the requested source."""
     import json
-    from src.db import get_system_db, close_system_db
+
+    from src.db import close_system_db, get_system_db
 
     runner, app = cli
     runner.invoke(app, ["on", "--source", "agnes_init"])
@@ -137,3 +140,31 @@ def test_audit_log_records_source(cli, fresh_db):
         sources.append(params.get("source"))
     assert "agnes_init" in sources
     assert "self_unmark" in sources
+
+
+def test_status_reads_the_json_endpoint_not_the_home_page(cli, monkeypatch):
+    """`status` must be a pure read of GET /api/me/onboarding-status — never
+    scraping /home for a CSS class, which broke every time the template moved."""
+    runner, app = cli
+    import cli.commands.onboarded as mod
+
+    seen: list[str] = []
+    real_get = mod.api_get
+
+    def _spy(path, **kw):
+        seen.append(path)
+        return real_get(path, **kw)
+
+    monkeypatch.setattr(mod, "api_get", _spy)
+    r = runner.invoke(app, ["status"])
+    assert r.exit_code == 0, r.output
+    assert "onboarded: False" in r.output
+    assert seen == ["/api/me/onboarding-status"]
+
+
+def test_status_after_on_is_true(cli):
+    runner, app = cli
+    assert runner.invoke(app, ["on"]).exit_code == 0
+    r = runner.invoke(app, ["status"])
+    assert r.exit_code == 0, r.output
+    assert "onboarded: True" in r.output

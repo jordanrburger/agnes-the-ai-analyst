@@ -99,6 +99,104 @@ class TestRewrite:
         )
         assert out == "SELECT * FROM `main`.`s`.`b`"
 
+    def test_string_literal_matching_a_registered_name_not_rewritten(self):
+        """`rewrite_to_native` shares `rewrite_bare_names`
+        (`src/remote_engines.py`) with the BigQuery rewriter, so the same
+        literal-masking fix reaches Databricks too."""
+        out = rewrite_to_native(
+            "SELECT 'orders' AS tag FROM orders",
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == "SELECT 'orders' AS tag FROM `main`.`sales`.`orders_raw`"
+
+    def test_backslash_escaped_quotes_do_not_desync_the_scan(self):
+        """Spark SQL reads ``\\'`` inside ``'…'`` as an escaped quote. A
+        DuckDB-rules lexer closes each literal early and leaves the real
+        ``orders`` bare — shipped against the warehouse's default schema."""
+        out = rewrite_to_native(
+            r"SELECT * FROM ue WHERE a = 'it\'s' AND b IN (SELECT id FROM orders WHERE n = 'don\'t')",
+            [("orders", "main", "sales", "orders_raw"), ("ue", "main", "fin", "ue_raw")],
+            "main",
+        )
+        assert out == (
+            r"SELECT * FROM `main`.`fin`.`ue_raw` WHERE a = 'it\'s' AND b IN "
+            r"(SELECT id FROM `main`.`sales`.`orders_raw` WHERE n = 'don\'t')"
+        )
+
+    def test_double_quoted_string_not_rewritten(self):
+        """``"…"`` is a string literal in Spark SQL (ANSI double-quoted
+        identifiers are off by default), not an identifier."""
+        out = rewrite_to_native(
+            'SELECT * FROM orders WHERE source = "orders"',
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == 'SELECT * FROM `main`.`sales`.`orders_raw` WHERE source = "orders"'
+
+    def test_doubled_quote_inside_literal_not_rewritten(self):
+        out = rewrite_to_native(
+            "SELECT 'it''s orders day' AS tag FROM orders",
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == "SELECT 'it''s orders day' AS tag FROM `main`.`sales`.`orders_raw`"
+
+    def test_nested_block_comment_not_rewritten(self):
+        """Spark SQL nests bracketed comments: ``orders`` is still inside the
+        outer comment after the inner ``*/``."""
+        out = rewrite_to_native(
+            "SELECT * FROM orders /* a /* b */ orders */",
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == "SELECT * FROM `main`.`sales`.`orders_raw` /* a /* b */ orders */"
+
+    def test_raw_literal_backslash_does_not_escape_the_quote(self):
+        """A Spark raw literal takes no escapes at all: ``r'C:\\'`` ends at
+        its second quote, so ``'orders'`` after it is a separate literal."""
+        out = rewrite_to_native(
+            r"SELECT r'C:\', 'orders' AS tag FROM orders",
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == r"SELECT r'C:\', 'orders' AS tag FROM `main`.`sales`.`orders_raw`"
+
+    def test_backslash_newline_continues_line_comment(self):
+        """Spark's SIMPLE_COMMENT is ``'--' ('\' '\n' | ~[\r\n])* '\r'? '\n'?`` --
+        a backslash immediately followed by ``\n`` continues the comment onto
+        the next line."""
+        out = rewrite_to_native(
+            "SELECT name -- TODO fix \\ncustomer's filter\nFROM orders WHERE name = 'O\'Brien'",
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == (
+            "SELECT name -- TODO fix \\ncustomer's filter\n"
+            "FROM `main`.`sales`.`orders_raw` WHERE name = 'O\'Brien'"
+        )
+
+    def test_hint_is_not_a_comment_and_table_inside_it_is_rewritten(self):
+        """Spark lexes ``/*+ ... */`` as a hint token (HENT_START), not a
+        comment -- contents are ordinary tokens, so a table name inside one
+        is rewritten like anywhere else."""
+        out = rewrite_to_native(
+            "SELECT /*+ BROADCAST(orders) */ * FROM orders",
+            [("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == "SELECT /*+ BROADCAST(`main`.`sales`.`orders_raw`) */ * FROM `main`.`sales`.`orders_raw`"
+
+    def test_keyword_after_backtick_path_is_not_anchored(self):
+        """The keyword-table anchor reads backticked paths as text, so
+        ``FROM `c`.`s`.`t` LEFT`` is not ``FROM left``."""
+        out = rewrite_to_native(
+            "SELECT * FROM `main`.`s`.`t` LEFT JOIN orders ON TRUE",
+            [("left", "main", "s", "left_raw"), ("orders", "main", "sales", "orders_raw")],
+            "main",
+        )
+        assert out == "SELECT * FROM `main`.`s`.`t` LEFT JOIN `main`.`sales`.`orders_raw` ON TRUE"
+
     def test_unsafe_identifier_is_refused_not_escaped(self):
         """A registry row whose segments could break out of the backtick
         quoting is rejected outright — escaping it would put the decision in

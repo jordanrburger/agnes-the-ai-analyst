@@ -108,6 +108,43 @@ class TestRemoteQueryEngineRegister:
         count_sql = mock_client.query.call_args_list[0].args[0]
         assert ";" not in count_sql
 
+    def test_register_bq_trailing_dash_comment_does_not_swallow_count_wrap(self, analytics_conn):
+        """A trailing `--` line comment survives `_strip_bq_trailing_terminator`
+        (only the `;` itself is blanked) — the COUNT(*) wrap must not embed it
+        on the same line as its own closing paren, or the comment swallows the
+        wrap and BigQuery sees a syntax error instead of running the query."""
+        arrow_table = pa.table({"order_id": pa.array([10, 20, 30], type=pa.int64())})
+        mock_client = _make_bq_mock(arrow_table)
+
+        engine = RemoteQueryEngine(
+            analytics_conn,
+            bq_access=_make_bq_access(mock_client),
+            max_bq_registration_rows=500_000,
+        )
+
+        engine.register_bq("bq_orders", "SELECT order_id FROM bq.orders; -- generated")
+
+        count_sql = mock_client.query.call_args_list[0].args[0]
+        assert count_sql.rstrip().endswith(") AS _cnt")
+        data_sql = mock_client.query.call_args_list[1].args[0]
+        assert data_sql == "SELECT order_id FROM bq.orders  -- generated"
+
+    def test_register_bq_trailing_hash_comment_does_not_swallow_count_wrap(self, analytics_conn):
+        """Same as above for BigQuery's `#` line comment style."""
+        arrow_table = pa.table({"order_id": pa.array([10, 20, 30], type=pa.int64())})
+        mock_client = _make_bq_mock(arrow_table)
+
+        engine = RemoteQueryEngine(
+            analytics_conn,
+            bq_access=_make_bq_access(mock_client),
+            max_bq_registration_rows=500_000,
+        )
+
+        engine.register_bq("bq_orders", "SELECT order_id FROM bq.orders; # generated")
+
+        count_sql = mock_client.query.call_args_list[0].args[0]
+        assert count_sql.rstrip().endswith(") AS _cnt")
+
     def test_register_bq_row_limit_exceeded(self, analytics_conn):
         """COUNT pre-check returns a value exceeding the row limit → RemoteQueryError."""
         arrow_table = pa.table({"x": pa.array([1], type=pa.int64())})
@@ -335,6 +372,22 @@ class TestValidateSql:
         # to reject this too.
         _validate_sql("/*/ header */ SELECT 1")
 
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "# generated\rSELECT 1",
+            "-- generated\rSELECT 1",
+        ],
+    )
+    def test_leading_comment_ending_in_bare_cr_rejected_on_duckdb_path(self, sql):
+        # Unlike the BQ path, DuckDB ends a `--` line comment at `\n` only —
+        # this must stay unchanged: a bare-`\r` header still runs to
+        # end-of-string and the query is refused as not starting with
+        # SELECT/WITH.
+        with pytest.raises(RemoteQueryError) as exc_info:
+            _validate_sql(sql)
+        assert exc_info.value.error_type == "query_error"
+
 
 # ---------------------------------------------------------------------------
 # _validate_bq_sql unit tests
@@ -378,6 +431,20 @@ class TestValidateBqSql:
     def test_allowed_bq_sql(self, sql):
         """Valid read-only BQ queries must pass."""
         # Should not raise
+        _validate_bq_sql(sql)
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "# generated\rSELECT 1",
+            "-- generated\rSELECT 1",
+        ],
+    )
+    def test_leading_comment_ending_in_bare_cr_allowed(self, sql):
+        # BigQuery ends a `--`/`#` line comment at a bare `\r` as well as
+        # `\n` — a leading-comment header using only `\r` must not be read as
+        # running to end-of-string (which strips the query down to nothing
+        # and wrongly refuses it as not starting with SELECT/WITH).
         _validate_bq_sql(sql)
 
     @pytest.mark.parametrize(

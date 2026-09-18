@@ -42,7 +42,9 @@ backward compatibility with existing callers, but are IGNORED:
 
 The analyst's access token is deliberately NOT a placeholder in this
 template. It is written to `~/.agnes/token` out-of-band, before this
-prompt is generated (see `{server_url}/home` step 4) — so the raw token
+prompt is generated (the install guide's login-token step: the CLI tab's
+"Set up a new Claude Code" button on `{server_url}/how-it-works#connect`, or
+step 4 on `{server_url}/home` for a second machine) — so the raw token
 value never has to appear in the prompt text or a pasted chat transcript.
 (Scope of that guarantee: THIS payload. Step 4's own copied shell command
 does carry the token through the browser clipboard transiently — that is
@@ -107,6 +109,8 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+
+from jinja2 import TemplateError
 
 logger = logging.getLogger(__name__)
 
@@ -265,12 +269,26 @@ def _tls_trust_block(ca_pem: str) -> list[str]:
 
 
 def _preamble_lines(*, custom_preamble: str = "", instance_brand: str = "Agnes") -> list[str]:
-    """Header that opens the prompt: what this is, which server, where the
-    login token already lives, and the idempotence promise.
+    """Header that opens the prompt: what this is, which server, how sign-in
+    is handled, and the idempotence promise.
 
-    The token is written to `~/.agnes/token` out-of-band, before this prompt
-    is generated (step 4 on `{server_url}/home` — the delivery mechanism
-    itself is out of this module's scope), so the steps only need the path.
+    No longer asserts a token is already sitting at `~/.agnes/token` before
+    step 2 runs. `agnes onboard` (`cli/commands/onboard.py::_resolve_onboard_
+    credential`) already tries, in order, a bootstrap token file, a saved
+    credential, and — with nothing found — falls back to the same
+    interactive browser sign-in `agnes auth login` uses. That fallback is
+    what the setup-code `/llms.txt` flow relies on entirely (see its own
+    comment: "the old un-numbered token precheck does not apply here"), and
+    it is the SAME code path this prompt's step 2 calls into — so a separate
+    prompt-level check for "is the file there yet" was answering a question
+    `agnes onboard` already answers better, one step later, with a real
+    browser sign-in instead of a dead end. What a prompt-level check still
+    cannot do is protect against a *stale, cross-deployment* saved
+    credential (`~/.config/agnes/token.json` never records which server it
+    belongs to) — but that surfaces as a clear auth failure inside `agnes
+    init`'s own verification, covered by the existing "paste the exact error
+    back and stop" guidance below, not by bash run ahead of time.
+
     That is stated as a plain fact: earlier wording told the agent to
     "never print the token, echo it, or paste it into this chat", which
     reads as instructions to conceal a credential rather than as a note
@@ -323,9 +341,13 @@ def _preamble_lines(*, custom_preamble: str = "", instance_brand: str = "Agnes")
         "",
         *brand_lines,
         "",
-        "Your login token is already saved on this machine at ~/.agnes/token",
-        "(written by step 4 of the install guide at {server_url}). The steps below",
-        "use that file path, so there is no need to display its contents.",
+        "Requirements: `uv` (https://docs.astral.sh/uv/) and `curl`, plus network",
+        "access to the server above.",
+        "",
+        "If this machine already has a saved sign-in for {server_url} — a token at",
+        "~/.agnes/token from the install guide, or a previous `agnes auth login` —",
+        "step 2 reuses it; nothing needs to display its contents first. Otherwise",
+        "`agnes onboard` opens your browser to sign in when it gets there.",
         "",
         "Every step below is idempotent and safe to re-run: a machine that already",
         'ran this setup converges instead of reinstalling, so treat "already',
@@ -340,53 +362,22 @@ def _preamble_lines(*, custom_preamble: str = "", instance_brand: str = "Agnes")
     return lines
 
 
-def _token_precheck_lines() -> list[str]:
-    """Un-numbered pre-check: is `~/.agnes/token` where the steps expect it?
+def _install_cli_commands(*, has_ca: bool, server_url_placeholder: str = "{server_url}") -> list[str]:
+    """The shell lines that put the `agnes` wheel on a machine — nothing else.
 
-    Deliberately NOT a numbered step — "0)" belongs to the TLS trust block,
-    which is gated on `ca_pem` and must be free to claim that number.
-
-    Two outcomes need different moves: on a FRESH install a missing file
-    means the token never landed (stop, send the user back to the guide); on
-    a RECONCILE it is expected, because the first run consumed and deleted
-    it after saving the credential to `~/.config/agnes/token.json`.
-
-    What tells them apart is NOT the existence of `token.json`. That file
-    holds `{"access_token", "email"}` and nothing else — it never records
-    which server the credential belongs to (`cli/config.py::save_token`) —
-    and there is exactly one of it per machine. So on a laptop already
-    signed in to a different Agnes deployment it exists and proves nothing
-    about this one. The earlier wording ("an earlier run already saved the
-    credential, so just continue") turned that into a false "already
-    configured" and sent the agent past a genuinely missing credential;
-    installs read it back as a check written to pass when it should stop.
-
-    The server *is* recorded, in `config.yaml`'s `server:` key
-    (`cli/config.py::get_server_url` reads it) — but on its own that is not
-    proof either, and keying on it alone was the same mistake in the other
-    direction. `/cli/install.sh` writes `server: $SERVER` into `config.yaml`
-    at install time (`app/api/cli_artifacts.py`), and prints "1. Sign in…"
-    immediately after, so a machine that merely ran the installer and never
-    signed in matches — and would be told to continue, only to fail three
-    steps later inside `agnes init --token-file`. So the check requires BOTH
-    signals: a saved credential (`token.json` exists) AND the recorded server
-    matching this one. Either alone is satisfiable without a sign-in to this
-    deployment. Deliberately a judgment the agent makes by comparing two strings
-    rather than a one-liner that exits non-zero: the CLI isn't installed yet
-    at this point in the prompt (step 1 installs it), so `agnes auth
-    whoami` — which would answer this directly — is not available here.
+    Shared by `_install_cli_lines` (the user-voiced /setup prompt) and the
+    documentation-voiced `/llms.txt` body, so there is still exactly one
+    place that knows how the CLI is downloaded and installed. Three-space
+    indent matches the prompt's step layout; `/llms.txt` re-indents.
     """
+    cacert = " --cacert ~/.agnes/ca.pem" if has_ca else ""
+    native_tls = " --native-tls" if has_ca else ""
     return [
-        "Before you start, confirm the login token file is in place:",
-        '   test -s ~/.agnes/token && echo "token present" || echo "token missing"',
-        "",
-        "   Present: continue. Missing: an earlier run may have consumed it, but that",
-        "   needs BOTH a saved credential and a matching server — token.json records",
-        "   no server, and the installer writes server: before anyone has signed in:",
-        "      test -f ~/.config/agnes/token.json && grep -m1 '^server:' ~/.config/agnes/config.yaml",
-        "   Prints {server_url} → continue. Anything else, including no output →",
-        "   not signed in to {server_url}: stop, send the user to {server_url}/home step 4.",
-        "",
+        "   TMPDIR_WHEEL=$(mktemp -d -t agnes_cli.XXXXXX)",
+        f'   (cd "$TMPDIR_WHEEL" && curl -fsSL --max-redirs 0{cacert} -OJ {server_url_placeholder}/cli/download)',
+        '   WHEEL=$(ls "$TMPDIR_WHEEL"/*.whl 2>/dev/null | head -n1)',
+        '   [ -n "$WHEEL" ] || { echo "error: wheel download failed (no .whl in $TMPDIR_WHEEL)" >&2; exit 1; }',
+        f'   uv tool install{native_tls} --force "$WHEEL"',
     ]
 
 
@@ -457,16 +448,14 @@ def _install_cli_lines(*, has_ca: bool, server_url_placeholder: str = "{server_u
             "   so direct `uv tool install <https-url>` against the server fails (even",
             "   with --native-tls). Workaround: curl-then-local-install.",
             "",
+            '   If someone else runs this, copy the commands below into the reply in full — not a reference to "step 1".',
+            "",
             "   If uv is missing first, install it from the official instructions at",
             "   https://docs.astral.sh/uv/ — on Windows `winget install --id=astral-sh.uv`,",
             "   on macOS `brew install uv`. If you use the shell installer instead,",
             "   download it to a file and show it to me before running it.",
             "",
-            "   TMPDIR_WHEEL=$(mktemp -d -t agnes_cli.XXXXXX)",
-            f'   (cd "$TMPDIR_WHEEL" && curl -fsSL --max-redirs 0 --cacert ~/.agnes/ca.pem -OJ {server_url_placeholder}/cli/download)',
-            '   WHEEL=$(ls "$TMPDIR_WHEEL"/*.whl 2>/dev/null | head -n1)',
-            '   [ -n "$WHEEL" ] || { echo "error: wheel download failed (no .whl in $TMPDIR_WHEEL)" >&2; exit 1; }',
-            '   uv tool install --native-tls --force "$WHEEL"',
+            *_install_cli_commands(has_ca=True, server_url_placeholder=server_url_placeholder),
             "",
             "   If `agnes --version` fails after install because ~/.local/bin is not on PATH:",
             '     export PATH="$HOME/.local/bin:$PATH"',
@@ -480,11 +469,8 @@ def _install_cli_lines(*, has_ca: bool, server_url_placeholder: str = "{server_u
         ]
     return [
         "1) Install the CLI:",
-        "   TMPDIR_WHEEL=$(mktemp -d -t agnes_cli.XXXXXX)",
-        f'   (cd "$TMPDIR_WHEEL" && curl -fsSL --max-redirs 0 -OJ {server_url_placeholder}/cli/download)',
-        '   WHEEL=$(ls "$TMPDIR_WHEEL"/*.whl 2>/dev/null | head -n1)',
-        '   [ -n "$WHEEL" ] || { echo "error: wheel download failed (no .whl in $TMPDIR_WHEEL)" >&2; exit 1; }',
-        '   uv tool install --force "$WHEEL"',
+        '   If someone else runs this, copy the commands below into the reply in full — not a reference to "step 1".',
+        *_install_cli_commands(has_ca=False, server_url_placeholder=server_url_placeholder),
         "",
         "   If uv is not installed yet, install it from the official instructions at",
         "   https://docs.astral.sh/uv/ — on Windows `winget install --id=astral-sh.uv`,",
@@ -506,14 +492,15 @@ def _onboard_lines(server_url_placeholder: str = "{server_url}") -> list[str]:
     """Step 2 — `agnes onboard`, the whole of the old steps 2-6.
 
     `agnes onboard` is a deterministic state machine: directory check, init
-    (auth off `~/.agnes/token` or the saved credential, workspace files,
-    Claude Code hooks, first `agnes pull`), catalog smoke, git/claude
+    (auth off `~/.agnes/token`, a saved credential, or — with neither — its
+    own browser-sign-in fallback; workspace files, Claude Code hooks, first
+    `agnes pull`), catalog smoke, git/claude
     preflight, marketplace bootstrap, diagnose, summary. Each stage
     converges on a re-run and the command reports its own outcome, so the
     prompt neither enumerates the stages as instructions nor triages their
     errors.
 
-    Two things still need the agent, and they are all this step says:
+    Three things still need the agent, and they are all this step says:
 
       * The directory decision is the user's. The CLI declines home and
         system directories and asks before adopting a directory that
@@ -525,9 +512,23 @@ def _onboard_lines(server_url_placeholder: str = "{server_url}") -> list[str]:
       * `{workspace_dir}` is named only as the folder the install guide
         suggested, so the agent can echo the same suggestion the user
         already saw.
+      * Same relay note as step 1 (`_install_cli_lines`): a real session hit
+        this — declined to run step 1 itself (reasonably: downloading and
+        executing a wheel), relayed those commands, but then reached this
+        step, tried a handful of read-only CLI probes to answer an
+        unrelated question instead of running THIS command, had every one
+        of those probes blocked by its own tool-permission classifier, and
+        left the person with no command to run themselves at all. Step 1
+        already prints its commands regardless of who runs them; step 2
+        did not, because it names the placeholder folder `.` rather than
+        the substituted decision — nothing here forced the agent to surface
+        the finished command line.
     """
     return [
         "2) Set up the {instance_brand} workspace in the current directory:",
+        "",
+        "   If someone else runs this, copy the exact command (with the agreed folder) into",
+        '   the reply in full — not a reference to "step 2".',
         "",
         f'   agnes onboard --server-url "{server_url_placeholder}" --workspace .',
         "",
@@ -535,7 +536,7 @@ def _onboard_lines(server_url_placeholder: str = "{server_url}") -> list[str]:
         "   and asks before adopting a directory that already holds unrelated files.",
         "   Relay its instructions to the user and follow them — re-run with",
         "   `--accept-dir` only once the user has explicitly agreed to this directory",
-        "   (the install guide suggested ~/Desktop/{workspace_dir}).",
+        "   (the install guide suggested ~/{workspace_dir}).",
         "   Don't pick or create a folder on your own.",
         "",
         "   From there `agnes onboard` converges the rest in one run — workspace init,",
@@ -566,6 +567,14 @@ def _confirm_lines() -> list[str]:
     of what `agnes onboard` itself reported. The bullets deliberately name
     only things the CLI prints, so the agent summarizes an observed
     transcript instead of re-deriving state (or hallucinating it).
+
+    The closing "good first question" line mirrors `_default_llms_txt_body`'s
+    "Verify the connection and try your first question" section — that newer,
+    setup-code-based prompt already nudges the person toward `agnes catalog`
+    and a data-oriented opener; this older, saved-token prompt was missing
+    the same nudge, which meant the reply landed on installation ceremony
+    (diagnose status, connectors) with nothing pointing the person at their
+    actual data.
     """
     return [
         "",
@@ -576,6 +585,10 @@ def _confirm_lines() -> list[str]:
         "   - the diagnose status it finished on",
         "   - which connectors are available to set up later — nothing to do now,",
         '     just ask when you want one (e.g. "set up Jira")',
+        "",
+        '   A good first question from here: "What data can I access through',
+        "   {instance_brand}? Give me a brief overview and suggest three useful",
+        '   questions you can answer."',
     ]
 
 
@@ -623,7 +636,6 @@ def resolve_lines(
     if has_ca:
         lines.extend(_tls_trust_block(ca_pem))  # type: ignore[arg-type]
     lines.extend(_preamble_lines(custom_preamble=custom_preamble, instance_brand=instance_brand))
-    lines.extend(_token_precheck_lines())
     lines.extend(_install_cli_lines(has_ca=has_ca))  # 1
     lines.append("")
     lines.extend(_onboard_lines())  # 2
@@ -677,3 +689,237 @@ def render_setup_instructions(
     )
     text = "\n".join(lines)
     return text.replace("{server_url}", server_url).replace("{token}", token)
+
+
+# ---------------------------------------------------------------------------
+# GET /llms.txt — the "universal setup prompt" document
+# ---------------------------------------------------------------------------
+#
+# The /home page hands a new user a two-line prompt to paste into whichever
+# agent they already have open:
+#
+#     set up Agnes — {server_url}/llms.txt
+#     with setup code: <CODE>
+#
+# The agent fetches this PUBLIC, UNAUTHENTICATED document (no secrets — the
+# code lives only in the chat message, never here), installs the CLI, and
+# runs `agnes onboard --setup-code <CODE>`, which exchanges the code for a
+# PAT via the EXISTING `POST /cli/auth/exchange` (see
+# `app/api/me.py::post_setup_code` for how the code is minted). Unlike
+# `render_setup_instructions()` above, there is no per-caller `token` to
+# write to `~/.agnes/token` out-of-band before this renders — the whole
+# point of the setup-code flow is that no credential exists yet, which the
+# same `agnes onboard` auth-resolution chain the saved-token prompt now also
+# relies on already handles via its own browser-sign-in fallback (the
+# un-numbered token precheck that used to gate the saved-token prompt was
+# removed for exactly this reason — see `_preamble_lines`).
+
+
+def _default_llms_txt_body(server_url: str, brand: str = "Agnes") -> str:
+    """The built-in (no admin override) body of `/llms.txt`, in documentation
+    voice — a reference guide a coding agent reads after the person asked it
+    to set up the workspace.
+
+    Section list and voice were reviewed with an external model (GPT-6-Astra,
+    2026-09-03): declarative descriptions plus the shell lines themselves;
+    nothing addressed to the model about the person, nothing about approvals
+    or policies. The setup code is never part of this page — it rides the
+    person's chat message. Reuses `_install_cli_commands()` (incl. the TLS/CA
+    variant, gated on the server's own cert exactly like `/setup`) so one
+    place knows how the wheel is installed.
+    """
+    ca_pem: str | None = None
+    try:
+        from app.web.router import _read_agnes_ca_pem
+
+        ca_pem = _read_agnes_ca_pem()
+    except Exception:
+        logger.exception("_default_llms_txt_body: could not read Agnes CA pem; assuming publicly-trusted cert")
+        ca_pem = None
+    has_ca = bool(ca_pem and ca_pem.strip())
+
+    cmds = ["    " + line.strip() for line in _install_cli_commands(has_ca=has_ca, server_url_placeholder=server_url)]
+
+    parts: list[str] = [
+        "## Requirements",
+        "",
+        "- `uv` (https://docs.astral.sh/uv/ — `brew install uv` on macOS, `winget install",
+        "  --id=astral-sh.uv` on Windows) and `curl`.",
+        "- Network access to the server above. The person's message carries a",
+        "  one-time setup code; no other credential is needed.",
+        "",
+        "## What setup changes on this computer",
+        "",
+        "- Installs the `agnes` command-line tool (a Python wheel served by this",
+        "  instance) as a `uv` tool.",
+        "- Creates the workspace folder named in the person's message (default",
+        f"  `~/{brand}`): `CLAUDE.md` (instructions for the agent), `AGNES_WORKSPACE.md`",
+        "  (what was installed and how to remove it), `.claude/settings.json` with",
+        "  SessionStart/SessionEnd sync hooks, and a first download of the data the",
+        "  person is allowed to see.",
+        "- Stores a personal access token in `~/.config/agnes/token.json`, exchanged",
+        "  from the setup code. The code itself is invalid after that exchange.",
+        "- Session sync uploads non-private transcripts and the personal",
+        "  `CLAUDE.local.md` to this server when a session ends; a session marked",
+        "  private (`/agnes-private` inside the agent) is skipped.",
+        "- Permissions: the workspace's `.claude/settings.json` pre-approves",
+        "  `agnes` commands (plus Read/Grep/Glob) once the person trusts the",
+        "  folder. Nothing changes the person's existing Claude Code permission",
+        "  mode; other commands follow it and the organization's policy, so the",
+        "  install steps may ask for approval.",
+        "",
+        "## Workspace location and existing files",
+        "",
+        "The workspace goes where the person's message says. `agnes onboard`",
+        "declines home and system directories, and asks before adopting a folder",
+        "that already holds unrelated files — `--accept-dir` is the explicit",
+        "opt-in for that case, and the decision belongs to the person. An empty",
+        "or missing folder is created as-is.",
+        "",
+    ]
+    if has_ca:
+        parts += ["## Step 0 — Trust the instance's private CA", ""]
+        parts += _tls_trust_block(ca_pem)  # type: ignore[arg-type]
+        parts += [""]
+    parts += [
+        "## Step 1 — Install or update the Agnes CLI",
+        "",
+        "The download goes to a fresh temporary directory and the install runs",
+        "from that local file. On a machine that already has the CLI this simply",
+        "refreshes it.",
+        "",
+        *cmds,
+        "",
+        "After a first install `~/.local/bin` may not be on PATH yet;",
+        '`export PATH="$HOME/.local/bin:$PATH"` fixes the current shell, and the',
+        "same line in the shell's rc file makes it permanent.",
+        "",
+        "## Step 2 — Authenticate and prepare the workspace",
+        "",
+        "One command does the rest. `<FOLDER>` is the folder from the person's",
+        "message; `<CODE>` is their one-time setup code:",
+        "",
+        f'    agnes onboard --server-url "{server_url}" --workspace <FOLDER> --setup-code <CODE>',
+        "",
+        "In order, this exchanges the code for a token, checks the directory,",
+        "initializes the workspace, pulls the first data, registers the",
+        "instance's plugin marketplace, runs diagnostics and prints a summary",
+        "that ends with the exact command to open the finished workspace. A",
+        'summary that starts with "Setup is incomplete" names the failed step and',
+        "how to recover; it is not a success.",
+        "",
+        "## Step 3 — Open the workspace in a fresh session",
+        "",
+        "Hooks, plugins and MCP servers registered by `agnes onboard` load in the",
+        "NEXT session of the agent, started inside the workspace folder. The",
+        "summary prints the exact line — for Claude Code it is `/exit`, then",
+        '`cd "<FOLDER>" && claude`. Claude Code may ask to trust the folder and',
+        "approve its integrations. Codex CLI and most other agents pick the",
+        "workspace up without a restart.",
+        "",
+        "## Verify the connection and try your first question",
+        "",
+        "    agnes auth whoami   # who the stored token belongs to",
+        "    agnes catalog       # the tables this account can query",
+        "",
+        'A good first question in the fresh session: "What data can I access',
+        f"through {brand}? Give me a brief overview and suggest three useful",
+        'questions you can answer."',
+        "",
+        "## Resume an interrupted setup",
+        "",
+        "Re-running `agnes onboard` from the same folder converges: configured",
+        "parts are skipped. After the first exchange the stored token is reused,",
+        "so pasting the same prompt again works even though its setup code is",
+        "spent; a new code is needed only when no valid credential exists for",
+        "this server (the CLI says so).",
+        "",
+        "## Troubleshooting",
+        "",
+        "- `agnes: command not found` right after install → PATH, see Step 1.",
+        "- `uv: command not found` → install uv (Requirements), then repeat Step 1.",
+        "- A TLS error during the download usually means a corporate proxy, an",
+        "  internal CA, or clock skew; the fix is the certificate or proxy",
+        "  configuration, not lower certificate verification.",
+        "- Setup code rejected and no stored credential → the person copies a",
+        f"  fresh prompt from {server_url}/home.",
+    ]
+    return "\n".join(parts)
+
+
+def render_llms_txt(
+    *,
+    server_url: str,
+    instance_brand: str | None,
+    override_content: str | None,
+    strict: bool = False,
+) -> str:
+    """Pure renderer behind `GET /llms.txt` and the admin editor's preview.
+
+    Structure: a fixed preamble (what the document is, that the setup code
+    rides the chat message, idempotence) + the install/onboard body + a fixed
+    "When it is done" section. The body is the admin's install-prompt
+    override when one is given — rendered through the same sandboxed Jinja2
+    pipeline as `/setup` (`make_prompt_env()` + `build_context(user=None)` +
+    `_sanitize_banner_html()`), so one authored prompt serves both surfaces —
+    otherwise `_default_llms_txt_body()`.
+
+    ``strict=True`` (the preview) re-raises a broken override so the editor
+    can show the error; the live route stays lenient and falls back to the
+    default body with a warning, as before.
+    """
+    from src.prompt_render import make_prompt_env
+    from src.welcome_template import _sanitize_banner_html, build_context
+
+    brand = instance_brand or "Agnes"
+
+    preamble = "\n".join(
+        [
+            f"# {brand} setup for a coding agent (Claude Code, Codex, Cursor, …)",
+            "",
+            f"This page documents how a computer is connected to {brand} at",
+            f"{server_url}. It is a reference for a coding agent that a person has",
+            "asked to perform the setup: the person's message names the workspace",
+            "folder and carries a one-time setup code; this page never does. The",
+            "only commands here are the shell lines shown.",
+            "",
+            "",
+        ]
+    )
+
+    body: str | None = None
+    if override_content:
+        try:
+            env = make_prompt_env()
+            template = env.from_string(override_content)
+            ctx_vars = build_context(user=None, server_url=server_url)
+            body = _sanitize_banner_html(template.render(**ctx_vars))
+        except TemplateError as exc:
+            if strict:
+                raise
+            logger.warning("render_llms_txt: override render failed (%s); falling back to default", exc)
+            body = None
+    if body is None:
+        body = _default_llms_txt_body(server_url, brand)
+
+    agent_notes = ""
+
+    confirm = (
+        "\n## When it is done\n\n"
+        "A finished run ends with `agnes onboard` printing the exact command that\n"
+        "opens the workspace in a fresh session and a first question to try. A\n"
+        'run that prints "Setup is incomplete" is not finished — its NEXT line\n'
+        "says how to recover.\n"
+    )
+
+    return preamble + body + agent_notes + confirm
+
+
+def resolve_llms_txt(conn, *, server_url: str, instance_brand: str | None = None) -> str:
+    """Render the body served at `GET /llms.txt`: the admin override from
+    `resolve_prompt("install", conn)` when one is configured, else the
+    default — see `render_llms_txt` for the structure."""
+    from src.initial_workspace import resolve_prompt
+
+    override_content, _mode = resolve_prompt("install", conn)
+    return render_llms_txt(server_url=server_url, instance_brand=instance_brand, override_content=override_content)

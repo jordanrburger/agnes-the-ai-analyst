@@ -21,7 +21,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _tf_template import render_template  # noqa: E402
+from _startup_template_vars import BASE_VARS
+from _tf_template import render_template
 
 REPO = Path(__file__).resolve().parents[1]
 MODULE = REPO / "infra/modules/customer-instance"
@@ -45,69 +46,6 @@ DATADOG_FILES = {
     "agnes-datadog-pg-role.sh": _b64("#!/usr/bin/env bash\nexit 0\n"),
     "agnes-datadog-pg-role.service": _b64("[Service]\nType=oneshot\n"),
     "agnes-datadog-pg-role.timer": _b64("[Timer]\nOnBootSec=2min\n"),
-}
-
-# Every non-Datadog input the template needs, at values that exercise the TLS
-# path. Kept complete on purpose: `_tf_template` raises on an undefined
-# variable, so a new template argument fails here loudly instead of rendering
-# something the real boot would never produce.
-BASE_VARS: dict = {
-    "customer_name": "acme",
-    "image_repo": "example.registry/agnes",
-    "image_tag": "stable",
-    "app_mem_limit": "4g",
-    "scheduler_mem_limit": "1g",
-    "app_cpus": "2.0",
-    "scheduler_cpus": "0.5",
-    "upgrade_mode": "auto",
-    "upgrade_schedule": "*/5 * * * *",
-    "tls_mode": "caddy",
-    "domain": "agnes.example.com",
-    "domain_alias": "alias.example.com",
-    "chat_provider": "",
-    "instance_branding_b64": "",
-    "acme_email": "ops@example.com",
-    "data_source": "keboola",
-    "keboola_stack_url": "https://connection.example.com",
-    "seed_admin_email": "admin@example.com",
-    "seed_admin_password": "",
-    "role": "prod",
-    "oauth_client_id_secret_name": "google-oauth-client-id",
-    "oauth_client_secret_secret_name": "google-oauth-client-secret",
-    "runtime_secret_env": {},
-    "runtime_secret_env_multiline": {},
-    "data_apps_enabled": False,
-    "data_apps_subdomain_base": "",
-    "data_apps_runtime_image": "example/runtime:1",
-    "enable_watchdog": True,
-    "cloud_logging_logs_active": True,
-    "alert_webhook_url": "",
-    "watchdog_files_b64": {"agnes-watchdog.sh": _b64("#!/bin/bash\n")},
-    "ops_agent_config_b64": _b64("logging: {}\n"),
-    "dispatcher_enabled": False,
-    "dispatcher_image": "",
-    "dispatcher_key_secret": "",
-    "dispatcher_vertex_sa_secret": "",
-    "dispatcher_policies_b64": "",
-    "kai_agent_enabled": False,
-    "kai_agent_mem_limit": "2g",
-    "kai_agent_cpus": "1.0",
-    "kai_agent_pg_mem_limit": "1g",
-    "kai_agent_broker_mcp_enabled": False,
-    "kai_agent_broker_otlp_enabled": False,
-    "otlp_endpoint": "",
-    "otlp_headers_secret": "",
-    "otlp_capture_content": "0",
-    "deployment_env": "agnes-test",
-    "kai_agent_image": "",
-    "kai_agent_jwt_secret": "",
-    "kai_agent_e2b_key_secret": "",
-    "extraction_worker_enabled": False,
-    "extraction_worker_image": "",
-    "extraction_worker_mem_limit": "1g",
-    "extraction_worker_cpus": "0.5",
-    "extraction_worker_replicas": 1,
-    "kai_agent_env_b64": "",
 }
 
 
@@ -136,7 +74,7 @@ def test_the_fixture_covers_exactly_the_template_arguments_the_module_passes():
     main = (MODULE / "main.tf").read_text()
     start = main.index("metadata_startup_script = templatefile(")
     block = main[start : main.index("\n  })\n", start)]
-    passed = set(re.findall(r"^\s{4}([a-z_0-9]+)\s*=", block, re.M))
+    passed = set(re.findall(r"^\s{4}([a-z_0-9]+)\s*=", block, re.MULTILINE))
     known = set(BASE_VARS) | {
         "enable_datadog",
         "datadog_api_key_secret",

@@ -41,14 +41,17 @@ rules governing a reservation whose owning request crashed.
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -58,14 +61,23 @@ from app.auth.access import can_access, is_user_admin, require_agent_profiles_en
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.agent_run_close import measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import schema_directive, validate
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
+from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer
 from src.audit_helpers import log_safe
-from src.repositories import agents_repo, idempotency_repo, jobs_repo, llm_usage_repo
+from src.repositories import (
+    agent_runs_repo,
+    agents_repo,
+    idempotency_repo,
+    jobs_repo,
+    llm_usage_repo,
+)
+from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +135,7 @@ class AgentResponseRequest(BaseModel):
     input: str
     background: bool = False
     timeout_s: int = _DEFAULT_TIMEOUT_S
-    metadata: Optional[Dict[str, Any]] = None
+    metadata: dict[str, Any] | None = None
     #: Structured-output request — `{"type": "json_schema", "schema": {...}}`.
     #: When present, `schema_directive()`'s text is appended to `input`
     #: before the run (prompt-steering, see `app.chat.structured_output`'s
@@ -131,7 +143,7 @@ class AgentResponseRequest(BaseModel):
     #: schema afterward (`validate()`) before the response is built. See
     #: `create_agent_response` below for the 200-with-`parsed` /
     #: 422-`schema_validation_failed` split.
-    response_format: Optional[Dict[str, Any]] = None
+    response_format: dict[str, Any] | None = None
 
     @field_validator("input")
     @classmethod
@@ -243,15 +255,15 @@ def require_agent_usage_principal(
     return AgentRuntimePrincipal(user=user, agent=agent)
 
 
-def _job_payload_owner_id(job: dict) -> Optional[str]:
+def _job_payload_owner_id(job: dict) -> str | None:
     return (job.get("payload_json") or {}).get("owner_user_id")
 
 
-def _job_payload_agent_id(job: dict) -> Optional[str]:
+def _job_payload_agent_id(job: dict) -> str | None:
     return (job.get("payload_json") or {}).get("agent_id")
 
 
-def _serialize_error(raw_error: Optional[str]) -> Any:
+def _serialize_error(raw_error: str | None) -> Any:
     """`jobs.error` is a plain string for every kind (see
     `src/repositories/jobs.py::fail`) — for `agent_response` specifically, a
     `ConcurrencyCapHit` re-raised from `app/worker/kinds.py::_run_agent_response`
@@ -282,7 +294,7 @@ def _serialize_job(job: dict) -> dict:
     payload = job.get("payload_json") or {}
     result = payload.get("result")
 
-    def _iso(v: Any) -> Optional[str]:
+    def _iso(v: Any) -> str | None:
         return v.isoformat() if v is not None else None
 
     return {
@@ -332,6 +344,177 @@ async def create_agent_response(
             result=f"error:{type(exc).__name__}",
         )
         raise
+
+
+#: Token types that mean "a person is driving this right now". Anything
+#: else presenting a valid credential is a program.
+_INTERACTIVE_TOKEN_TYPES = frozenset({"session", "co_session", "agent_session"})
+
+
+def _trigger_kind_for_request(request: Request) -> str:
+    """`manual` for an interactive session credential, `api` for any PAT."""
+    payload = getattr(request.state, "token_payload", None)
+    typ = (payload or {}).get("typ")
+    return "manual" if typ in _INTERACTIVE_TOKEN_TYPES else "api"
+
+
+def _abandon_run(run_id: str | None, error_code: str, message: str) -> None:
+    """Close a run whose request was refused before any work began.
+
+    The row is opened before dispatch on purpose (a turn that never returns
+    must still leave a trace), but a request refused at the door — chat
+    disabled, the concurrency cap, a failed enqueue — started no work at
+    all. Without this it would sit at `queued` forever with no job and no
+    session, and nothing downstream could ever repair it: a phantom
+    in-flight run on every surface.
+
+    `cancelled` rather than `failed`: the agent did not fail, the request
+    was turned away. `needs_attention` deliberately stays false for it.
+    """
+    if not run_id:
+        return
+    _run_repo_best_effort(
+        "close_run(abandoned)",
+        agent_runs_repo().close_run,
+        run_id,
+        "cancelled",
+        error_code=error_code,
+        error_message=message[:2000] or None,
+    )
+
+
+def _bind_run_to_job(run_id: str, job_id: str) -> None:
+    """Bind a run to its job, or retire the run if the binding fails.
+
+    ``job_id`` is the ONLY link the worker has back to the run — it marks
+    running, closes, and reconciles by job id — so a binding that did not
+    happen leaves a row nothing can ever reach: the worker's close finds
+    nothing, and reconciliation looks up by the same missing link. Swallowing
+    the failure (as a plain best-effort write does) therefore does not
+    degrade gracefully, it manufactures a permanent phantom.
+
+    So: bind, and on failure close the provisional run instead of pretending
+    it is queued behind a job it is not attached to. On success, reconcile —
+    the enqueue woke an idle worker at once, so this job may already be
+    running or finished and the worker's own writes found no row yet.
+    """
+    try:
+        bound = agent_runs_repo().attach_job(run_id, job_id)
+    except Exception:
+        logger.warning("agent_runs attach_job raised for run %s (non-fatal)", run_id, exc_info=True)
+        bound = False
+    if not bound:
+        _abandon_run(run_id, "attach_failed", f"could not bind the run to job {job_id}")
+        return
+    reconcile_run_with_job(job_id)
+
+
+def _open_response_run(
+    agent: dict[str, Any],
+    user: dict[str, Any],
+    prompt: str,
+    trigger_kind: str,
+) -> str | None:
+    """Open an ``agent_runs`` row for a ``POST /responses`` call; return its id.
+
+    ``None`` on any failure, and the caller treats that as "no run to
+    record" rather than an error: ``agent_runs`` is Postgres-only (A3
+    ratchet), so on a DuckDB-backed instance the factory raises
+    ``RequiresPostgresBackend``. A caller paying for a real agent turn must
+    not get a 500 because the bookkeeping table is absent — the answer is
+    the product, the run row is only the record of it.
+    """
+    run_id = f"run_{uuid.uuid4().hex[:16]}"
+    try:
+        agent_runs_repo().open_run(
+            id=run_id,
+            agent_id=agent["id"],
+            owner_user_id=agent["owner_user_id"],
+            trigger_kind=trigger_kind,
+            prompt=prompt,
+            triggered_by_user_id=user.get("id"),
+            started_at=datetime.now(UTC),
+        )
+        return run_id
+    except Exception:
+        logger.warning("agent %s: could not open an agent_runs row (non-fatal)", agent.get("id"), exc_info=True)
+        return None
+
+
+@contextlib.contextmanager
+def _abandon_run_on_dispatch_failure(run_id: str | None) -> Iterator[None]:
+    """Never let a run survive its own dispatch as a phantom.
+
+    The run row is opened BEFORE dispatch so queued work is visible at once,
+    which means every raising path between that open and a terminal write
+    owns a row nothing else can reach: it has no job id, so no worker will
+    find it, and no later request knows it exists. The enumerated refusals
+    (chat disabled, the concurrency cap) call :func:`_abandon_run` with
+    their own error code; this covers the rest — a failing ``enqueue``, or
+    anything raising out of the synchronous leg.
+
+    Re-entrant with those explicit calls by construction: ``close_run`` only
+    writes a row that is still non-terminal, so a run already abandoned or
+    already closed keeps the precise status it was given.
+    """
+    try:
+        yield
+    except BaseException as exc:
+        _abandon_run(run_id, "dispatch_failed", f"{type(exc).__name__}: {exc}")
+        raise
+
+
+def _run_repo_best_effort(what: str, fn: Any, *args: Any, **kwargs: Any) -> None:
+    """Call one ``agent_runs`` write, swallowing whatever it raises.
+
+    Same rationale as :func:`_open_response_run`, factored out because the
+    close/attach paths sit on the request's SUCCESS path, where a raise would
+    turn a completed, already-charged turn into a 500.
+    """
+    try:
+        fn(*args, **kwargs)
+    except Exception:
+        logger.warning("agent_runs %s failed (non-fatal)", what, exc_info=True)
+
+
+def _close_sync_run(
+    run_id: str,
+    agent: dict[str, Any],
+    run_result: dict[str, Any],
+    usage: dict[str, int],
+    status_code: int,
+    result_body: dict[str, Any],
+) -> None:
+    """Close the run for a synchronous turn that completed in-request.
+
+    Cost comes from ``src.llm_pricing.cost_usd`` — the one model- and
+    cache-aware price table in the codebase — never a second multiplication
+    here.
+    """
+    ok = status_code == 200
+    cost = measured_cost_usd(agent["id"], run_result.get("chat_id"))
+    _run_repo_best_effort(
+        "close_run",
+        agent_runs_repo().close_run,
+        run_id,
+        "succeeded" if ok else "failed",
+        summary=summarize_answer(run_result.get("answer")) if ok else None,
+        session_id=run_result.get("chat_id"),
+        error_code=None if ok else str(result_body.get("code") or "response_not_returned"),
+        error_message=None if ok else (str(result_body.get("message") or "")[:2000] or None),
+        tokens_input=usage.get("input"),
+        tokens_output=usage.get("output"),
+        tokens_cache_read=usage.get("cache_read"),
+        tokens_cache_creation=usage.get("cache_creation"),
+        # Priced per `llm_usage` row at the model each call actually used —
+        # see `measured_cost_usd`. Summing the turn's tokens and pricing
+        # them at `agent["model"]` would reprice the whole run whenever an
+        # owner edits the agent mid-flight. Measured BEFORE the call, and
+        # self-guarding, because a keyword argument is built before the
+        # `_run_repo_best_effort` frame that would otherwise swallow it —
+        # this sits on the request's success path.
+        cost_usd=cost,
+    )
 
 
 async def _create_agent_response_impl(
@@ -402,100 +585,157 @@ async def _create_agent_response_impl(
     # `IdempotencyRepository.reserve`'s docstring), so a genuine retry under
     # the same key is never permanently blocked, just possibly rate-limited
     # to that window.
-    if body.background:
-        job = jobs_repo().enqueue(
-            JOB_KIND,
-            {
-                "mode": "fresh",
-                "owner_user_id": user["id"],
-                "owner_email": user["email"],
-                "agent_id": agent["id"],
-                "prompt": effective_input,
-                "metadata": metadata,
-                "response_format": response_format,
-            },
-        )
-        status_code = 202
-        result_body: dict = {"job_id": job["id"]}
-    else:
-        manager = get_current_chat_manager()
-        if manager is None:
-            raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
+    # `manual` means a person pressed Run in an interactive session; every
+    # PAT-authenticated call is `api`. Read from the VERIFIED token type, not
+    # from `agent_id_from_request`: that helper only recognizes an agent PAT
+    # (`typ == "agent_pat"`), so an ordinary user PAT — which this runtime
+    # also accepts — would have been filed as if a human had been sitting
+    # there, quietly wrong in exactly the trigger filter this column exists
+    # to serve.
+    trigger_kind = _trigger_kind_for_request(request)
+    # The CALLER-authored input, not `effective_input`. The run row is the
+    # record an owner reads to see what their agent was asked, and the
+    # schema directive appended above is ours, not theirs — storing it would
+    # end every structured-output run's prompt with the same boilerplate and
+    # make the record stop matching the request that produced it. Nothing is
+    # lost: the directive is derived from `response_format`.
+    run_id = _open_response_run(agent, user, body.input, trigger_kind)
 
-        try:
-            run_result = await run_one_shot(
-                manager,
-                user_email=user["email"],
-                agent_id=agent["id"],
-                prompt=effective_input,
-                timeout_s=timeout_s,
-                owner_user_id=user["id"],
-            )
-        except ConcurrencyCapHit as exc:
-            # Mirrors `app/api/chat.py::create_session`'s 429 for the same
-            # underlying condition — this router's own `detail.code`
-            # envelope shape (every other error here uses `code`, not
-            # `chat.py`'s `kind`).
-            raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
-
-        if run_result["timed_out"] and not run_result["answer"]:
-            # Genuine timeout with nothing usable collected yet. The turn
-            # keeps running server-side — this only bounds the WAIT.
-            # Degrade to a background job that resumes waiting on the SAME
-            # chat_id (no re-send of the prompt).
+    # Every exit from the dispatch below must leave the run row in a
+    # state something can still act on. The explicit `_abandon_run`
+    # calls inside carry precise error codes for the conditions they
+    # know about; this catches the ones nobody enumerated — an enqueue
+    # that fails, or anything raising out of the synchronous leg — which
+    # would otherwise strand a `queued` run with no job id and no worker
+    # able to ever close it. Re-abandoning an already-closed run is a
+    # no-op: `close_run` is guarded on the row being non-terminal.
+    with _abandon_run_on_dispatch_failure(run_id):
+        if body.background:
             job = jobs_repo().enqueue(
                 JOB_KIND,
                 {
-                    "mode": "continue",
+                    "mode": "fresh",
                     "owner_user_id": user["id"],
                     "owner_email": user["email"],
                     "agent_id": agent["id"],
-                    "chat_id": run_result["chat_id"],
+                    "prompt": effective_input,
                     "metadata": metadata,
                     "response_format": response_format,
                 },
             )
             status_code = 202
-            result_body = {"job_id": job["id"]}
+            result_body: dict = {"job_id": job["id"]}
+            # `run_id` rides along whenever the row could be opened (Postgres
+            # app-state only, see `_open_response_run`) — it hands a NON-admin
+            # caller a handle on the RUN: `agent_run_get` /
+            # `GET /api/v1/agents/{slug}/runs/{run_id}` are owner-or-runnable-
+            # grantee scoped, unlike the admin-only generic `GET
+            # /api/jobs/{job_id}` (#2493). It is not the answer path — this
+            # run kind closes with a capped `summary` and leaves
+            # `outcome_json` null (`app/chat/agent_run_close.py`), so the
+            # result itself comes from the owner-scoped
+            # `GET /api/v1/jobs/{job_id}` (MCP `agent_job_get`). Included even
+            # if the bind below fails and abandons the run — the row still
+            # exists, and its `error_code` then explains why it went no
+            # further.
+            if run_id:
+                result_body["run_id"] = run_id
+                _bind_run_to_job(run_id, job["id"])
         else:
-            # Either the turn genuinely completed, OR the wait timed out but
-            # the sink had already collected an answer beforehand (e.g. the
-            # "done" frame landed in the small window right after the last
-            # assistant_message frame but before asyncio.wait_for's timeout
-            # fired) — serve it now rather than degrading to a background
-            # job for an answer already in hand.
-            usage_accumulator_flush()
-            usage = usage_for_session(agent["id"], run_result["chat_id"])
+            manager = get_current_chat_manager()
+            if manager is None:
+                _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
+                raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
-            # C13: a schema_validation_failed 422 must not orphan a paid run
-            # — the run already spent tokens and has a session_id/usage/raw
-            # answer in hand. Build a structured 422 body (not an
-            # HTTPException) so it flows through the SAME idempotency-store
-            # path below as every other terminal response: a retry under the
-            # same Idempotency-Key replays this 422 verbatim instead of
-            # re-running `run_one_shot`.
-            ok, parsed, validation_error = validate(run_result["answer"], response_format)
-            if response_format is not None and not ok:
-                status_code = 422
-                result_body = {
-                    "code": "schema_validation_failed",
-                    "message": validation_error,
-                    "session_id": run_result["chat_id"],
-                    "usage": usage,
-                    "raw_answer": run_result["answer"],
-                }
+            try:
+                run_result = await run_one_shot(
+                    manager,
+                    user_email=user["email"],
+                    agent_id=agent["id"],
+                    prompt=effective_input,
+                    timeout_s=timeout_s,
+                    owner_user_id=user["id"],
+                )
+            except ConcurrencyCapHit as exc:
+                _abandon_run(run_id, "concurrency_cap", str(exc))
+                # Mirrors `app/api/chat.py::create_session`'s 429 for the same
+                # underlying condition — this router's own `detail.code`
+                # envelope shape (every other error here uses `code`, not
+                # `chat.py`'s `kind`).
+                raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+
+            if run_result["timed_out"] and not run_result["answer"]:
+                # Genuine timeout with nothing usable collected yet. The turn
+                # keeps running server-side — this only bounds the WAIT.
+                # Degrade to a background job that resumes waiting on the SAME
+                # chat_id (no re-send of the prompt).
+                job = jobs_repo().enqueue(
+                    JOB_KIND,
+                    {
+                        "mode": "continue",
+                        "owner_user_id": user["id"],
+                        "owner_email": user["email"],
+                        "agent_id": agent["id"],
+                        "chat_id": run_result["chat_id"],
+                        "metadata": metadata,
+                        "response_format": response_format,
+                    },
+                )
+                status_code = 202
+                result_body = {"job_id": job["id"]}
+                # See the `body.background` branch above for why `run_id`
+                # rides along here too (#2493) — same non-admin run handle,
+                # this time for the sync-timeout degrade.
+                if run_id:
+                    result_body["run_id"] = run_id
+                    _bind_run_to_job(run_id, job["id"])
             else:
-                result_body = {
-                    "answer": run_result["answer"],
-                    "session_id": run_result["chat_id"],
-                    "response_id": uuid.uuid4().hex,
-                    "usage": usage,
-                    "agent_config_hash": agent_config_hash(agent),
-                    "request_id": request_id,
-                }
-                if response_format is not None:
-                    result_body["parsed"] = parsed
-                status_code = 200
+                # Either the turn genuinely completed, OR the wait timed out but
+                # the sink had already collected an answer beforehand (e.g. the
+                # "done" frame landed in the small window right after the last
+                # assistant_message frame but before asyncio.wait_for's timeout
+                # fired) — serve it now rather than degrading to a background
+                # job for an answer already in hand.
+                usage_accumulator_flush()
+                usage = usage_for_session(agent["id"], run_result["chat_id"])
+
+                # C13: a schema_validation_failed 422 must not orphan a paid run
+                # — the run already spent tokens and has a session_id/usage/raw
+                # answer in hand. Build a structured 422 body (not an
+                # HTTPException) so it flows through the SAME idempotency-store
+                # path below as every other terminal response: a retry under the
+                # same Idempotency-Key replays this 422 verbatim instead of
+                # re-running `run_one_shot`.
+                ok, parsed, validation_error = validate(run_result["answer"], response_format)
+                if response_format is not None and not ok:
+                    status_code = 422
+                    result_body = {
+                        "code": "schema_validation_failed",
+                        "message": validation_error,
+                        "session_id": run_result["chat_id"],
+                        "usage": usage,
+                        "raw_answer": run_result["answer"],
+                    }
+                else:
+                    result_body = {
+                        "answer": run_result["answer"],
+                        "session_id": run_result["chat_id"],
+                        "response_id": uuid.uuid4().hex,
+                        "usage": usage,
+                        "agent_config_hash": agent_config_hash(agent),
+                        "request_id": request_id,
+                    }
+                    if response_format is not None:
+                        result_body["parsed"] = parsed
+                    status_code = 200
+
+                # A SYNC turn that finished here is never seen by the worker, so
+                # this is the only place its run can be closed. A 422 closes the
+                # run too rather than abandoning it: it spent tokens and holds a
+                # session id (the C13 note above), and leaving it `queued`
+                # forever would show a phantom in-flight run on every surface.
+                if run_id:
+                    _close_sync_run(run_id, agent, run_result, usage, status_code, result_body)
 
     response.status_code = status_code
 
@@ -549,13 +789,13 @@ _PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 
 
 def _current_year_month() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m")
+    return datetime.now(UTC).strftime("%Y-%m")
 
 
 @router.get("/agents/{slug}/usage")
 async def get_agent_usage(
     slug: str,
-    period: Optional[str] = None,
+    period: str | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_usage_principal),
 ) -> dict:
     """Per-agent monthly token usage against its budget (Task 8, `agnes
@@ -630,6 +870,194 @@ async def get_agent_usage(
     }
 
 
+# ── agent runs ─────────────────────────────────────────────────────────
+#
+# Reads over `agent_runs` (wave 1 of the agent-operations-surface design).
+# Owner-scoped through the SAME `require_agent_runtime_principal` chain every
+# other `/api/v1/agents/{slug}/...` route uses, so a run is visible exactly
+# to whoever may run the agent.
+#
+# NOTE ON THE PATH for the cross-agent attention query: the design note
+# proposed `GET /api/v1/agents/attention`, which cannot work — `agents_admin`
+# owns the `/api/v1/agents` prefix, declares `GET /{agent_id}`, and is
+# registered BEFORE this router in `app/main.py`, so `/agents/attention`
+# resolves as `agent_id="attention"` and 404s. It lives at
+# `/api/v1/agent-runs/attention` instead, which also reads better: "what
+# needs me" spans an owner's agents rather than belonging to any one of them.
+
+
+def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
+    """Public shape of one run.
+
+    `needs_attention` is computed here rather than stored — see
+    `src.agent_runs.needs_attention` for why a boolean column would be a
+    second source of truth.
+    """
+    return {
+        "id": row["id"],
+        "agent_id": row["agent_id"],
+        "trigger_kind": row["trigger_kind"],
+        "trigger_ref": row.get("trigger_ref"),
+        "triggered_by_user_id": row.get("triggered_by_user_id"),
+        "status": row["status"],
+        "needs_attention": needs_attention(row),
+        "attention_reason": row.get("attention_reason"),
+        "summary": row.get("summary"),
+        "session_id": row.get("session_id"),
+        "job_id": row.get("job_id"),
+        "error_code": row.get("error_code"),
+        "error_message": row.get("error_message"),
+        "usage": {
+            "input": row.get("tokens_input"),
+            "output": row.get("tokens_output"),
+            "cache_read": row.get("tokens_cache_read"),
+            "cache_creation": row.get("tokens_cache_creation"),
+        },
+        "cost_usd": row.get("cost_usd"),
+        "started_at": row["started_at"].isoformat() if row.get("started_at") else None,
+        "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
+        "duration_ms": row.get("duration_ms"),
+        "acknowledged_at": row["acknowledged_at"].isoformat() if row.get("acknowledged_at") else None,
+    }
+
+
+def _encode_cursor(row: dict[str, Any]) -> str:
+    """Opaque keyset cursor. The endpoint owns the encoding so the repo's
+    pagination stays explicit `(before_started_at, before_id)` params."""
+    raw = f"{row['started_at'].isoformat()}|{row['id']}"
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+    try:
+        raw = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8")
+        stamp, _, run_id = raw.partition("|")
+        if not run_id:
+            raise ValueError("missing run id")
+        return datetime.fromisoformat(stamp), run_id
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail={"code": "invalid_cursor"}) from exc
+
+
+def _load_own_run(agent: dict[str, Any], run_id: str) -> dict[str, Any]:
+    """Fetch a run, 404ing when it belongs to a different agent.
+
+    404 rather than 403 for a run that exists under someone else's agent —
+    the same not-leaking-existence posture `GET /api/v1/jobs/{job_id}`
+    documents, and the reason the agent check is not left to the caller.
+    """
+    row = agent_runs_repo().get(run_id)
+    if row is None or row["agent_id"] != agent["id"]:
+        raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+    return row
+
+
+@router.get("/agents/{slug}/runs")
+async def list_agent_runs(
+    slug: str,
+    status: str | None = None,
+    trigger_kind: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+) -> dict:
+    """This agent's runs, newest first — every trigger in one list.
+
+    One list rather than a page per trigger kind, because "how did it go" is
+    the same question whatever started the run; `trigger_kind` is a filter,
+    not a separate surface.
+
+    Keyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a
+    run opened mid-scroll cannot shift the page boundary and hide a row.
+    An unknown `status`/`trigger_kind` is a `400` rather than a silently
+    empty page — a typo that returns "no runs" reads as "nothing happened".
+    """
+    if status is not None and status not in RUN_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_status", "hint": f"one of: {', '.join(sorted(RUN_STATUSES))}"},
+        )
+    if trigger_kind is not None and trigger_kind not in TRIGGER_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_trigger_kind", "hint": f"one of: {', '.join(sorted(TRIGGER_KINDS))}"},
+        )
+    before_started_at, before_id = _decode_cursor(cursor) if cursor else (None, None)
+    page_size = max(1, min(int(limit), MAX_RUN_LIMIT))
+    # Ask for ONE more than we will return, so `has_more` is a fact rather
+    # than an inference from a full page. Inferring it means the last page
+    # always claims there is another one, and the caller (the CLI prints
+    # "more — raise --limit") passes that lie straight to a person.
+    rows = agent_runs_repo().list_for_agent(
+        principal.agent["id"],
+        status=status,
+        trigger_kind=trigger_kind,
+        limit=page_size + 1,
+        before_started_at=before_started_at,
+        before_id=before_id,
+    )
+    has_more = len(rows) > page_size
+    rows = rows[:page_size]
+    return {
+        "data": [_serialize_run(r) for r in rows],
+        "has_more": has_more,
+        # Only meaningful when `has_more`; None once the list is exhausted so
+        # a caller paging on a non-null cursor terminates.
+        "next_cursor": _encode_cursor(rows[-1]) if (rows and has_more) else None,
+    }
+
+
+@router.get("/agents/{slug}/runs/{run_id}")
+async def get_agent_run(
+    slug: str,
+    run_id: str,
+    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+) -> dict:
+    """One run, including the prompt it was given.
+
+    The prompt is on the detail read only, never in the list: a runs table
+    shows what happened, and repeating every prompt inline would make the
+    list both wide and expensive.
+    """
+    row = _load_own_run(principal.agent, run_id)
+    return {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+
+
+@router.post("/agents/{slug}/runs/{run_id}/acknowledge")
+async def acknowledge_agent_run(
+    slug: str,
+    run_id: str,
+    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+) -> dict:
+    """Mark that a human has seen this run's question or failure.
+
+    Does NOT change `status`: acknowledging is about the reader, not about
+    rewriting what the run did, so a failed run stays failed and simply
+    stops asking. Idempotent — a second call is not a second event.
+    """
+    row = _load_own_run(principal.agent, run_id)
+    agent_runs_repo().acknowledge(row["id"], principal.user["id"])
+    return _serialize_run(_load_own_run(principal.agent, run_id))
+
+
+@router.get("/agent-runs/attention")
+async def list_agent_run_attention(
+    limit: int = 50,
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Unacknowledged questions and failures across every agent you own.
+
+    The one query behind the rail's attention badge. Scoped to
+    `owner_user_id` — an agent shared TO you surfaces its runs on the
+    agent's own page (above), but it is its owner who gets asked about them.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "session_required"})
+    repo = agent_runs_repo()
+    rows = repo.list_attention_for_owner(user["id"], limit=limit)
+    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r) for r in rows]}
+
+
 @router.get("/jobs/{job_id}")
 async def get_agent_job(
     job_id: str,
@@ -658,4 +1086,18 @@ async def get_agent_job(
     if pat_agent_id is not None and pat_agent_id != _job_payload_agent_id(job):
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
+    # Self-audited rather than left to AuditFallbackMiddleware: PAT
+    # resolution can independently write its own `token.first_use_new_ip`
+    # row earlier in this same request
+    # (MCP transport auth records no client IP, so the localhost self-call
+    # `agent_job_get` makes looks like a new IP to the token) -- relying on
+    # AuditFallbackMiddleware alone would then see a nonzero counter and
+    # silently skip this route's declared `agent.job_read` action exactly for
+    # the PAT-over-MCP path this tool exists for. Writing it here makes the
+    # disclosure audit unconditional on what else fired first.
+    log_safe(
+        user_id=user.get("id"),
+        action="agent.job_read",
+        resource=f"/api/v1/jobs/{{job_id}} job_id={job_id}",
+    )
     return _serialize_job(job)

@@ -85,9 +85,11 @@ services:
     #     Without it, `try_files /bigquery/data/<id>.parquet …` finds no
     #     file and every parquet download falls through to the app's
     #     uvicorn worker — defeating the perf bypass landed in v0.36.0.
-    #   - `caddy_config:/config` — Caddy's autosave/ACME state. Missing
-    #     it doesn't break HTTPS (we feed certs in via `/certs`) but
-    #     loses the autosaved adapter config across recreates.
+    #   - `caddy_config:/config` — Caddy's autosaved adapter config, and
+    #     nothing else: the ACME account key and the issued certificates
+    #     live under `$XDG_DATA_HOME/caddy`, inside the `caddy_data:/data`
+    #     mount below. Missing it doesn't break HTTPS (we feed certs in
+    #     via `/certs`) but loses the autosaved config across recreates.
     # Same caveat applies to any future `volumes: !override` block —
     # diff against the base service before merging.
     volumes: !override

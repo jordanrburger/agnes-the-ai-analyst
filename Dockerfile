@@ -28,10 +28,25 @@ ARG AGNES_VERSION=dev
 ARG RELEASE_CHANNEL=dev
 ARG AGNES_COMMIT_SHA=unknown
 ARG AGNES_TAG=unknown
+# The immutable tag of THIS build (CalVer, or sha-<commit>-<suffix> for a
+# variant image). AGNES_TAG above carries the same value at build
+# time, but a deployment's .env sets AGNES_TAG to the tag the instance follows
+# (a channel like `rapid`), and env_file wins over a Dockerfile ENV — so this
+# is the only build identity that survives into a running container.
+ARG AGNES_BUILD_TAG=unknown
+# The bare CalVer build id (`YYYY.MM.N`) of this build, used to stamp the
+# package version so `agnes self-upgrade` sees every push to `main` as newer.
+# Every workflow that PUBLISHES an image passes one (release.yml, and the
+# variants image-rich.yml / keboola-deploy.yml, which would otherwise freeze
+# their instances' analysts on an old CLI). Empty = do not stamp, which is
+# what a plain local `docker build` wants: it must not advertise a CLI
+# version it did not earn. See scripts/ci/stamp_build_version.py.
+ARG AGNES_BUILD_ID=""
 ENV AGNES_VERSION=${AGNES_VERSION}
 ENV RELEASE_CHANNEL=${RELEASE_CHANNEL}
 ENV AGNES_COMMIT_SHA=${AGNES_COMMIT_SHA}
 ENV AGNES_TAG=${AGNES_TAG}
+ENV AGNES_BUILD_TAG=${AGNES_BUILD_TAG}
 
 # Memory-allocator tuning. BigQuery/DuckDB query churn produces large transient
 # native allocations; glibc's default per-CPU arenas (≈8×cores) retain freed
@@ -89,6 +104,7 @@ COPY . .
 RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
     cp /app/scripts/ops/agnes-compose-file.sh \
        /app/scripts/ops/agnes-chat-sandbox-image.sh \
+       /app/scripts/ops/agnes-metadata-harden.sh \
        /opt/agnes-host/scripts/ops/ && \
     cp /app/scripts/ops/agnes-auto-upgrade.sh \
        /app/scripts/ops/agnes-tls-rotate.sh \
@@ -126,6 +142,18 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
               /opt/agnes-host/scripts/ops/agnes-compose-file.sh \
               /opt/agnes-host/static/maintenance.html
 
+# Stamp the build id onto the package version BEFORE building the wheel, so
+# the wheel `/cli/latest` advertises is strictly newer on every push to `main`.
+# Without this the version moves only when a human approves the daily
+# release-cut PR, and one that sat unapproved for nine days (#2330) silently
+# froze every analyst's `agnes update` — a no-op whenever installed == latest.
+# Left in place for the rest of the image on purpose: `uv export --frozen`
+# below is unaffected by the project's own version, so the server's installed
+# metadata ends up agreeing with the wheel it serves.
+RUN if [ -n "$AGNES_BUILD_ID" ]; then \
+      python3 scripts/ci/stamp_build_version.py --build-id "$AGNES_BUILD_ID"; \
+    fi
+
 # Build wheel artifact (served at /cli/download)
 RUN uv build --wheel --out-dir /app/dist
 
@@ -162,7 +190,10 @@ ARG EXTRA_EXTRAS=""
 # release used to reach the image untested. The lock is kept in step with
 # pyproject.toml by CI's blocking `lock-check` job. The comma-list ARG is
 # spliced in as extra positional extras; the script skips empty tokens.
-RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
+# `session-analysis` carries only langdetect — pure Python, no torch — so the
+# conversation_language facet works on the shipped image instead of being
+# permanently "und".
+RUN scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction session-analysis $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
 
 # Run as non-root user for container hardening (C13).
 # uid/gid pinned to 999 so host-side chown in startup-script.sh.tpl can match
