@@ -230,14 +230,29 @@ class TestPricingIsTheSharedOne:
     """The route must not grow its own arithmetic — that is how the two
     constants this work replaced drifted from reality in the first place."""
 
-    def test_route_prices_through_llm_pricing(self):
+    def test_route_delegates_pricing_to_the_shared_builder(self):
+        """The route itself does no per-row arithmetic at all — it fetches
+        rows and hands them to ``src/chat_cost.py::build_payload``, the same
+        builder ``GET /api/chat/sessions/{chat_id}/cost`` uses, so the two
+        routes can never compute a session's cost by different rules."""
         import inspect
 
         import app.api.admin_usage as mod
 
         src = inspect.getsource(mod.chat_cost)
-        assert "cost_usd(" in src
+        assert "build_payload(" in src
         # No hand-rolled per-million arithmetic in the route body.
+        assert "cost_usd(" not in src
+        assert "1_000_000" not in src
+        assert "/ 1000000" not in src
+
+    def test_shared_builder_prices_through_llm_pricing(self):
+        import inspect
+
+        import src.chat_cost as mod
+
+        src = inspect.getsource(mod.price_session_row)
+        assert "cost_usd(" in src
         assert "1_000_000" not in src
         assert "/ 1000000" not in src
 
@@ -248,3 +263,147 @@ class TestPricingIsTheSharedOne:
         as_cached = cost_usd(model="claude-sonnet-5", cache_read_tokens=10_000_000)
         as_uncached = cost_usd(model="claude-sonnet-5", input_tokens=10_000_000)
         assert as_cached < as_uncached / 5
+
+
+class TestCompletionTiming:
+    """Measured LLM latency rides the same rows as the measured cost: how many
+    completions a session's turns made, their summed wall time and summed
+    time-to-first-byte, with the same never-a-fake-zero discipline."""
+
+    @staticmethod
+    def _row(**overrides):
+        base = {
+            "session_id": "s1",
+            "user_email": "a@test.com",
+            "model": "claude-sonnet-5",
+            "messages": 4,
+            "cache_recorded_messages": 4,
+            "tokens_in": 10,
+            "tokens_out": 10,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+            "last_message_at": None,
+            "llm_calls": 8,
+            "llm_duration_ms": 24_000,
+            "llm_ttfb_ms": 4_000,
+            "timing_recorded_messages": 4,
+        }
+        base.update(overrides)
+        return base
+
+    def test_row_exposes_calls_duration_ttfb_and_per_call_averages(self, seeded_app):
+        body, _ = TestPayload._get(seeded_app, [self._row()])
+        row = body["sessions"][0]
+        assert row["llm_calls"] == 8
+        assert row["llm_duration_ms"] == 24_000
+        assert row["llm_ttfb_ms"] == 4_000
+        assert row["avg_completion_ms"] == 3_000
+        assert row["avg_ttfb_ms"] == 500
+        assert row["timing_accounting"] == "recorded"
+        assert body["totals"]["llm_calls"] == 8
+        assert body["totals"]["llm_duration_ms"] == 24_000
+        assert body["totals"]["llm_ttfb_ms"] == 4_000
+        assert body["totals"]["avg_completion_ms"] == 3_000
+
+    def test_unrecorded_timing_is_unavailable_not_zero(self, seeded_app):
+        rows = [self._row(llm_calls=0, llm_duration_ms=0, llm_ttfb_ms=0, timing_recorded_messages=0)]
+        body, _ = TestPayload._get(seeded_app, rows)
+        row = body["sessions"][0]
+        assert row["timing_accounting"] == "unavailable"
+        assert row["avg_completion_ms"] is None
+        assert body["totals"]["avg_completion_ms"] is None
+        assert any("timing" in note.lower() for note in body["notes"])
+
+    def test_partial_timing_is_labelled_partial(self, seeded_app):
+        body, _ = TestPayload._get(seeded_app, [self._row(timing_recorded_messages=2)])
+        assert body["sessions"][0]["timing_accounting"] == "partial"
+
+    def test_repository_rows_without_timing_keys_still_serve(self, seeded_app):
+        """A stub or an older repository shape that carries no timing keys
+        must not break the readout — it is reported as unavailable."""
+        row = self._row()
+        for key in ("llm_calls", "llm_duration_ms", "llm_ttfb_ms", "timing_recorded_messages"):
+            row.pop(key)
+        body, _ = TestPayload._get(seeded_app, [row])
+        assert body["sessions"][0]["timing_accounting"] == "unavailable"
+
+
+class TestTotalsAreSummedBeforeRounding:
+    """A total is the sum of the costs, never the sum of the displayed costs.
+
+    The extraction into ``src/chat_cost.py`` briefly rounded each row to six
+    decimals and then summed those, which is not the same number: rounding is
+    not additive, and every sub-microdollar row simply vanished from the
+    total. The admin route this logic came from summed the raw value and
+    rounded once at the end, and an extraction that changes an existing
+    endpoint's arithmetic is a regression however small the delta (Devin
+    review on PR #2562).
+    """
+
+    @staticmethod
+    def _tiny_row(model: str = "claude-haiku-4-5", **overrides):
+        row = {
+            "session_id": "s1",
+            "user_email": "a@b.com",
+            "model": model,
+            "messages": 1,
+            "cache_recorded_messages": 1,
+            "tokens_in": 1,
+            "tokens_out": 0,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+            "timing_recorded_messages": 1,
+            "llm_calls": 1,
+            "llm_duration_ms": 10,
+            "llm_ttfb_ms": 5,
+            "last_message_at": None,
+        }
+        row.update(overrides)
+        return row
+
+    def test_rows_too_small_to_display_still_reach_the_total(self):
+        from src.chat_cost import build_payload
+        from src.llm_pricing import cost_usd
+
+        # One CACHE-READ token on the cheapest model — cache reads are priced
+        # at a tenth of input, so this is the smallest charge the price table
+        # can express, and it rounds to zero at six decimals on its own.
+        one = cost_usd(model="claude-haiku-4-5", cache_read_tokens=1)
+        assert round(one, 6) == 0.0, "pick a smaller unit — this row is not sub-microdollar"
+
+        n = 5000
+        payload = build_payload(
+            [self._tiny_row(session_id=f"s{i}", tokens_in=0, cache_read_tokens=1) for i in range(n)],
+            window="all",
+            since=None,
+        )
+        assert payload["totals"]["cost_usd"] == round(one * n, 6)
+        assert payload["totals"]["cost_usd"] > 0.0, (
+            "the total of 5000 real charges came out as zero, which is the sum-of-rounded-rows bug"
+        )
+
+    def test_each_row_is_still_rounded_on_the_wire(self):
+        """The fix moves the rounding, it does not drop it: a row must not
+        serialize a raw float's full binary expansion."""
+        from src.chat_cost import build_payload
+
+        payload = build_payload(
+            [self._tiny_row(tokens_in=1_234_567, tokens_out=7_654_321)],
+            window="all",
+            since=None,
+        )
+        cost = payload["sessions"][0]["cost_usd"]
+        assert cost == round(cost, 6)
+
+    def test_a_single_row_totals_to_itself(self):
+        """The rounded row and the rounded total agree where there is nothing
+        to accumulate — the case that made the bug invisible in every test
+        written before this one."""
+        from src.chat_cost import build_payload
+
+        payload = build_payload(
+            [self._tiny_row(tokens_in=1_000_000)],
+            window="all",
+            since=None,
+        )
+        assert payload["totals"]["cost_usd"] == payload["sessions"][0]["cost_usd"]

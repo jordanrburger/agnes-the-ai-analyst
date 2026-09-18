@@ -92,6 +92,8 @@ _SIGNATURES = (
     "function _extRenderHeadTiles(connId, status) {",
     "function _extRenderNotIndexedPanel(connId, status) {",
     "function _extRenderFactsPanel(connId, status) {",
+    "function _relAge(minutes) {",
+    "function _spLastRunTile(lastCrawl) {",
     "function _spStateChip(fs, status) {",
     "function _extStateChip(connId, status) {",
     "function _extRender(connId) {",
@@ -119,6 +121,7 @@ const _elements = {{
   "ext-block-sp1": {{ hidden: true, innerHTML: "" }},
   "sp-liveline-sp1": {{ hidden: true, innerHTML: "" }},
   "sp-chip-sp1": {{ className: "", textContent: "" }},
+  "sp-tile-lastrun-sp1": {{ className: "", title: "", textContent: "" }},
   "sp-tile-notindexed-sp1": {{ textContent: "" }},
   "sp-tile-spent-sp1": {{ textContent: "" }},
   "sp-notindexed-body-sp1": {{ innerHTML: "" }},
@@ -2172,3 +2175,95 @@ async function fetch(url, opts) {{
         assert "transport" not in facts
         assert "provider" not in facts
         assert "vertex_region" not in facts
+
+
+class TestHeadLastRunTileFollowsThePoll:
+    """The head's `Last run` tile (issue #2595) is server-rendered at first
+    paint and then refreshed by every status poll — `_extRenderHeadTiles`
+    delegating to `_spLastRunTile` (data_sources_page.js), so the two callers
+    can never word the same run differently.
+
+    Reported symptom: a connection with 292 279 files indexed read "Never
+    run", with no last run and no next run, on a card that had nowhere to
+    print a checkpoint even once the poll landed."""
+
+    def _tile(self, status: dict) -> dict:
+        import json
+
+        return _run_js(
+            f"""
+const _FIXED_NOW = new Date("2026-08-31T14:10:00Z").getTime();
+Date.now = () => _FIXED_NOW;
+_extRenderHeadTiles("sp1", {json.dumps(status)});
+const el = _elements["sp-tile-lastrun-sp1"];
+console.log(JSON.stringify({{ text: el.textContent, cls: el.className, title: el.title }}));
+"""
+        )
+
+    def test_a_live_run_reads_running_now(self):
+        tile = self._tile(_RUNNING)
+        assert tile["text"] == "running now"
+
+    def test_a_finished_run_reads_its_checkpoint(self):
+        status = {
+            "connection_id": "sp1",
+            "running": None,
+            "last_failed": None,
+            "last_completed": {
+                "id": "er_9",
+                "outcome": "done",
+                "stored_status": "done",
+                "started_at": "2026-08-31T12:00:00+00:00",
+                "finished_at": "2026-08-31T14:04:00+00:00",
+                "checkpoint_at": "2026-08-31T14:04:00+00:00",
+                "files_done": 292279,
+            },
+            "next_run_at": None,
+            "as_of": "2026-08-31T14:10:00+00:00",
+        }
+        tile = self._tile(status)
+        assert tile["text"] == "✓ 6 min ago"
+        assert "is-ok" in tile["cls"]
+        assert tile["title"]
+
+    def test_a_failure_wins_over_an_older_completion(self):
+        """Same precedence `_extRunRowHtml` already uses: the server only
+        carries `last_failed` when it postdates `last_completed`, so a
+        failure showing here is genuinely the newest thing that happened."""
+        status = {
+            "connection_id": "sp1",
+            "running": None,
+            "last_completed": {"id": "er_8", "outcome": "done", "finished_at": "2026-08-30T10:00:00+00:00"},
+            "last_failed": {
+                "id": "er_9",
+                "outcome": "failed",
+                "stored_status": "failed",
+                "finished_at": "2026-08-31T13:10:00+00:00",
+            },
+            "next_run_at": None,
+        }
+        tile = self._tile(status)
+        assert tile["text"] == "1 h ago"
+        assert "is-err" in tile["cls"]
+
+    def test_a_connection_with_no_run_at_all_reads_never(self):
+        status = {"connection_id": "sp1", "running": None, "last_completed": None, "last_failed": None}
+        tile = self._tile(status)
+        assert tile["text"] == "never"
+        assert "is-warn" in tile["cls"]
+
+    def test_a_stalled_run_reads_its_last_checkpoint_not_running_now(self):
+        status = {
+            "connection_id": "sp1",
+            "running": {
+                "id": "er_1",
+                "outcome": "stalled",
+                "stored_status": "running",
+                "started_at": "2026-08-31T12:00:00+00:00",
+                "checkpoint_at": "2026-08-31T13:10:00+00:00",
+            },
+            "last_completed": None,
+        }
+        tile = self._tile(status)
+        assert tile["text"] == "1 h ago"
+        assert "is-warn" in tile["cls"]

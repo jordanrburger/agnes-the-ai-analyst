@@ -54,6 +54,24 @@ def test_a_repeated_claim_is_shown_once():
     assert len(claims) == 1
 
 
+@pytest.mark.parametrize(
+    "prefix",
+    # `+` is one of CommonMark's three bullet markers and was the one missing
+    # here, so the regex kept dropping it (Devin Review on #2507).
+    ["- ", "* ", "+ ", "• ", "1. ", "2) "],
+)
+def test_a_markdown_list_marker_does_not_cost_the_reader_the_line(prefix):
+    """A model asked for "one claim per line" routinely reaches for a markdown
+    list instead of the bare `kind: ref` the prompt shows — more so the more
+    lines there are, which is exactly a multi-document run. Before this, every
+    line in such a block silently failed `_CLAIM_RE` (the bullet sits before
+    the kind word), so a real block with real claims parsed as `declared=True,
+    claims=[]` — indistinguishable, on the wire and in the UI, from an answer
+    that named nothing at all (#2495)."""
+    claims = parse_claims(f"{prefix}document: Q3_Board_Review.pdf\n{prefix}table: hr_headcount\n")
+    assert [(c.kind, c.ref) for c in claims] == [("document", "Q3_Board_Review.pdf"), ("table", "hr_headcount")]
+
+
 def test_no_block_is_not_an_empty_block():
     """The distinction the whole feature rests on: an answer that declared
     nothing must not look like one that declared and had nothing to say."""
@@ -795,6 +813,8 @@ class TestTheVerdictReadsTheSameTurnTheReaderSees:
                 i -= 1
             call = text[i : i + 400]
             assert "parts_to_tool_results" in call, f"{rel} computes the verdict without the results:\n{call}"
+
+
 class TestAGlossaryTermIsEvidenceNotAnAssumption:
     """A `glossary:` claim, and the misfiling it exists to stop (#2258).
 

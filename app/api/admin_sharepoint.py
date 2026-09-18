@@ -185,6 +185,7 @@ from pydantic import BaseModel, Field
 from app.auth.access import require_admin, require_facts_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
+from src.collection_sources import SPLIT_PART_NAME_RE
 from src.audit_helpers import log_safe
 from connectors.sharepoint.acl_sync import ACL_SYNC_SENTINEL, acl_snapshot_kind, aggregate_acl_snapshot, zone_rows
 from connectors.sharepoint.graph_client import (
@@ -1129,23 +1130,35 @@ def _create_scope_collection(*, connection_name: str, display_path: str, source_
         return repo.create(name=name, slug=f"{slug}-{suffix}", description=description, created_by=created_by)
 
 
-def _create_named_collection(*, name: str, created_by: str) -> str:
+def _create_named_collection(*, name: str, created_by: str, connection_name: str | None = None) -> str:
     """Mint the ONE shared collection ``bulk_add_scopes`` routes every scope
     it creates THIS call into (``BulkScopeBody.collection``) — same repo
     call :func:`_create_scope_collection` makes, just keyed on an
     admin-typed name instead of a folder path. A slug collision falls back
     to a RANDOM (not deterministic) suffix: unlike a per-path scope
     collection, there is no stable per-call id to derive one from, and this
-    is a one-shot mint, never retried against the same slug."""
+    is a one-shot mint, never retried against the same slug.
+
+    The description names the source the same way a per-scope collection's
+    does ("SharePoint · <connection>") — an admin-typed name like
+    ``00_Customers`` says nothing about where its files come from, and a
+    collection whose description is blank left the agent reading it with no
+    hint that it IS the SharePoint mirror (TEAG-21). The structured
+    ``source`` every read surface derives from the scope pointer
+    (``src/collection_sources.py``) is the authority; this is the
+    human-readable echo of it."""
     repo = file_corpora_repo()
     slug = _slugify(name)
+    description = f"SharePoint · {connection_name.strip()}" if (connection_name or "").strip() else None
     try:
-        return repo.create(name=name, slug=slug, description=None, created_by=created_by)
+        return repo.create(name=name, slug=slug, description=description, created_by=created_by)
     except Exception as exc:  # noqa: BLE001 — DuckDB ConstraintException / PG IntegrityError, message-sniffed elsewhere too
         err = str(exc).lower()
         if "unique" not in err and "duplicate" not in err and "constraint" not in err:
             raise
-        return repo.create(name=name, slug=f"{slug}-{secrets.token_hex(4)}", description=None, created_by=created_by)
+        return repo.create(
+            name=name, slug=f"{slug}-{secrets.token_hex(4)}", description=description, created_by=created_by
+        )
 
 
 def _readopted_scope_collection_id(tombstone: Any) -> Optional[str]:
@@ -2230,7 +2243,9 @@ async def bulk_add_scopes(
             raise HTTPException(status_code=404, detail={"error": "collection_not_found"})
         target_collection_id = body.collection_id
     elif body.collection:
-        target_collection_id = _create_named_collection(name=body.collection.name, created_by=user.get("id"))
+        target_collection_id = _create_named_collection(
+            name=body.collection.name, created_by=user.get("id"), connection_name=row.get("name")
+        )
 
     if body.drive_id:
         _validate_graph_id(body.drive_id, "drive_id")
@@ -2877,7 +2892,9 @@ async def consolidate_collections(
         target_id = body.target_collection_id
     else:
         assert body.target is not None
-        target_id = _create_named_collection(name=body.target.name, created_by=user.get("id"))
+        target_id = _create_named_collection(
+            name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
+        )
     target = corpora.get(target_id)
     source_ids = prospective_sources
 
@@ -3397,7 +3414,7 @@ async def apply_split(
         shared_collection_id = shared_collection_ref["id"]
         if shared_collection_id is None:
             shared_collection_id = _create_named_collection(
-                name=shared_collection_ref["name"], created_by=user.get("id")
+                name=shared_collection_ref["name"], created_by=user.get("id"), connection_name=row.get("name")
             )
             minted = file_corpora_repo().get(shared_collection_id)
             if minted is not None:
@@ -3520,7 +3537,7 @@ async def apply_split(
 #: `all_split_siblings` uses to find a target's siblings. A manually split
 #: site whose connections were never named this way needs the explicit
 #: `sibling_ids` form instead (see `SplitMergeBody`'s own docstring).
-_PART_NAME_RE = re.compile(r"^(?P<base>.+) — part \d+/\d+$")
+_PART_NAME_RE = SPLIT_PART_NAME_RE
 
 
 def _split_base_name(name: str) -> str:
@@ -3850,7 +3867,9 @@ async def merge_split_connections(
     if body.target.collection_id:
         target_collection_id = body.target.collection_id
     else:
-        target_collection_id = _create_named_collection(name=body.target.name, created_by=user.get("id"))
+        target_collection_id = _create_named_collection(
+            name=body.target.name, created_by=user.get("id"), connection_name=row.get("name")
+        )
 
     consolidation_summary: Dict[str, Any] = {}
     if prospective_source_collection_ids:
@@ -4134,7 +4153,9 @@ class ExtractionRunOptions(BaseModel):
             "field above (except `resync`/`force_reprocess`/`retry_failed`/`retry_empty`, "
             "which still fan out to the re-run shards) is ignored when this is set. 404 "
             "`no_shard_plan` when the connection has never sharded; 400 "
-            "`unknown_shard_index` for an index the last plan doesn't have."
+            "`unknown_shard_index` for an index the last plan doesn't have; 409 "
+            "`stale_shard_plan` when the last plan predates the remainder-scope fix "
+            "and cannot be executed safely - trigger an ordinary run to re-plan."
         ),
     )
 
@@ -4355,6 +4376,13 @@ def _trigger_shard_rerun(
     run scoped to only these shards; never re-plans (a genuine re-plan is
     what an ordinary trigger, or ``resync``, already does).
 
+    Refuses ``409 stale_shard_plan`` when the persisted plan predates the
+    remainder-scope fix — see the guard below for why the whole plan goes,
+    not the named shards. Like the index validation described further down,
+    it is decided BEFORE the clear-or-refuse call, for the same reason: a
+    request that ends in a refusal must not have moved the stop flag on its
+    way there.
+
     This entry point never runs through ``run_builtin_crawl`` — it calls
     ``_enqueue_shard_plan`` directly from the request handler — so it must
     clear a stale cooperative-stop flag itself; otherwise a rerun right
@@ -4382,11 +4410,19 @@ def _trigger_shard_rerun(
     (or 409-refuse) first, so a request that goes on to 404/400 on bad
     input still mutated the connection's stop flag as a side effect of a
     call that does no actual work.
+
+    Being a trigger, this also CLAIMS the connection's run generation
+    (issue #2333) itself — once, here, and never inside
+    ``_enqueue_shard_plan``, which a 2026-09-08 review finding showed would
+    let a run whose own claim had failed re-claim after its work had
+    already begun (see that function's own docstring).
     """
     from connectors.sharepoint.crawler import (
         _clear_stale_stop_for_trigger,
         _enqueue_shard_plan,
+        _predates_remainder_scope_fix,
         _PreviousRunStillDraining,
+        claim_run_generation,
         load_state,
     )
 
@@ -4394,6 +4430,24 @@ def _trigger_shard_rerun(
     persisted_shards = ((state.get("shard_plan") or {}).get("shards")) or []
     if not persisted_shards:
         raise HTTPException(status_code=404, detail={"error": "no_shard_plan", "connection_id": connection_id})
+
+    # The SAME staleness rule an ordinary trigger applies through
+    # `_reusable_shard_plan`. That one is reached only from
+    # `_plan_or_run_inline`, so without this the named-shard path was the one
+    # way a pre-remainder-scope-fix plan could still be executed verbatim:
+    # picking its folder scope's remainder by index would crawl the entire
+    # drive, which is precisely the bug this branch exists to stop.
+    #
+    # Rejected as a WHOLE plan rather than per named index. Indices are
+    # positional into this exact list, so serving some of it while refusing
+    # the rest would hand back shard numbers that mean something different
+    # from the ones the operator is reading off the run they are retrying.
+    # An ordinary trigger re-plans and clears this.
+    if any(_predates_remainder_scope_fix(shard) for shard in persisted_shards):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "stale_shard_plan", "connection_id": connection_id},
+        )
 
     total = len(persisted_shards)
     wanted = set(indices)
@@ -4420,6 +4474,14 @@ def _trigger_shard_rerun(
             detail={"error": "extraction_already_running", "message": str(exc)},
         ) from exc
 
+    # ... and only THEN claim, for the same reason `run_builtin_crawl`
+    # claims after its own clear-or-refuse: a trigger that never runs must
+    # not bump the counter and supersede the children it is waiting on.
+    # `None` (the connection row vanished, or a storage hiccup) degrades
+    # this rerun to the cooperative stop flag alone rather than guessing a
+    # generation — it never re-claims later.
+    run_generation = claim_run_generation(connection_id)
+
     rerun_payload: Dict[str, Any] = {"connection_id": connection_id}
     if options.force_reprocess:
         rerun_payload["force_reprocess"] = True
@@ -4432,7 +4494,7 @@ def _trigger_shard_rerun(
     if options.timeout_s is not None:
         rerun_payload["timeout_s"] = options.timeout_s
 
-    result = _enqueue_shard_plan(connection_id, named, rerun_payload)
+    result = _enqueue_shard_plan(connection_id, named, rerun_payload, run_generation=run_generation)
     _record_extraction_dispatch(row, result["parent_run_id"])
     logger.info(
         "sharepoint connection %s: re-running %d shard(s) %s (parent run %s)",

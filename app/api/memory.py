@@ -4,20 +4,22 @@ import asyncio
 import json
 import logging
 import uuid
-from typing import Optional, List
+from datetime import UTC
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
 import duckdb
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.auth.dependencies import get_current_user, _get_db
-from app.auth.access import require_admin, is_user_admin, can_access, can_access_session
+from app.auth.access import can_access, can_access_session, is_user_admin, require_admin
+from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
-
 from src.audit_helpers import identity_for_audit, log_safe
 from src.knowledge_directive_scan import DELIVERY_NOTICE, scan_item
+from src.next_actions import validate_follow_ups
 from src.repositories import (
+    RequiresPostgresBackend,
     audit_repo,
+    knowledge_follow_ups_repo,
     knowledge_repo,
     memory_domains_repo,
     resource_grants_repo,
@@ -43,7 +45,7 @@ _CHARS_PER_TOKEN = 4
 # Validation uses ``MemoryDomainsRepository.exists_by_slug``.
 
 
-def _validate_domain_slug(slug: Optional[str], conn: duckdb.DuckDBPyConnection) -> None:
+def _validate_domain_slug(slug: str | None, conn: duckdb.DuckDBPyConnection) -> None:
     """Raise 400 if ``slug`` is truthy but doesn't resolve to a memory_domains row."""
     if not slug:
         return
@@ -97,7 +99,7 @@ def _is_privileged_viewer(user, conn: duckdb.DuckDBPyConnection) -> bool:
     return is_user_admin(user_id, conn)
 
 
-def _effective_groups(user, conn: duckdb.DuckDBPyConnection) -> Optional[List[str]]:
+def _effective_groups(user, conn: duckdb.DuckDBPyConnection) -> list[str] | None:
     """Audience-filter group list for the caller, or ``None`` for admins
     (no filter — see all items regardless of audience).
 
@@ -127,7 +129,7 @@ def _effective_groups(user, conn: duckdb.DuckDBPyConnection) -> Optional[List[st
 def _caller_granted_memory_domains(
     user,
     conn: duckdb.DuckDBPyConnection,
-) -> Optional[List[str]]:
+) -> list[str] | None:
     """Domains the caller has been granted access to via resource_grants.
 
     The grant model is generic — admins assign ``MEMORY_DOMAIN`` resources
@@ -179,10 +181,10 @@ class CreateKnowledgeRequest(BaseModel):
     # accepts the alias on input, Python code reads `request.domain_slug`).
     model_config = ConfigDict(populate_by_name=True)
     category: str
-    tags: Optional[List[str]] = None
-    domain_slug: Optional[str] = Field(default=None, alias="domain")
-    entities: Optional[List[str]] = None
-    source_type: Optional[str] = None
+    tags: list[str] | None = None
+    domain_slug: str | None = Field(default=None, alias="domain")
+    entities: list[str] | None = None
+    source_type: str | None = None
 
 
 class VoteRequest(BaseModel):
@@ -194,20 +196,20 @@ class PersonalFlagRequest(BaseModel):
 
 
 class AdminActionRequest(BaseModel):
-    reason: Optional[str] = None
-    audience: Optional[str] = None
+    reason: str | None = None
+    audience: str | None = None
 
 
 class EditRequest(BaseModel):
-    title: Optional[str] = None
-    content: Optional[str] = None
+    title: str | None = None
+    content: str | None = None
 
 
 class BatchActionRequest(BaseModel):
-    item_ids: List[str]
+    item_ids: list[str]
     action: str  # approve, reject, mandate, revoke
-    reason: Optional[str] = None
-    audience: Optional[str] = None
+    reason: str | None = None
+    audience: str | None = None
 
 
 class ResolveContradictionRequest(BaseModel):
@@ -218,8 +220,16 @@ class CreateContradictionRequest(BaseModel):
     item_a_id: str
     item_b_id: str
     explanation: str
-    severity: Optional[str] = None
-    suggested_resolution: Optional[str] = None
+    severity: str | None = None
+    suggested_resolution: str | None = None
+
+
+class FollowUpIn(BaseModel):
+    """One follow-up: the prompt and the typed catalog refs it applies to
+    (``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``)."""
+
+    text: str
+    applies_to: list[str] = Field(default_factory=list)
 
 
 class PatchItemRequest(BaseModel):
@@ -238,19 +248,33 @@ class PatchItemRequest(BaseModel):
     replace overrides it).
     """
 
-    title: Optional[str] = None
-    content: Optional[str] = None
-    category: Optional[str] = None
-    domain: Optional[str] = None
-    domain_ids: Optional[List[str]] = None
-    tags: Optional[List[str]] = None
-    audience: Optional[str] = None
+    title: str | None = None
+    content: str | None = None
+    category: str | None = None
+    domain: str | None = None
+    domain_ids: list[str] | None = None
+    tags: list[str] | None = None
+    audience: str | None = None
+    #: Replace-all list of follow-up prompts (spec 2026-09-16 §2.2): ``[]``
+    #: clears, ``None`` leaves them untouched. Postgres-only — supplying it
+    #: on a DuckDB-backed instance is the typed 501, before any other write.
+    follow_ups: list[FollowUpIn] | None = None
+
+    @field_validator("follow_ups")
+    @classmethod
+    def _validate_follow_ups(cls, v):
+        if v is None:
+            return v
+        try:
+            return [FollowUpIn(**fu) for fu in validate_follow_ups([f.model_dump() for f in v])]
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class BulkUpdateRequest(BaseModel):
     """Apply ``updates`` to every id in ``item_ids``. Issue #62."""
 
-    item_ids: List[str]
+    item_ids: list[str]
     updates: dict
 
 
@@ -263,8 +287,8 @@ class BulkRejectRequest(BaseModel):
     counterpart.
     """
 
-    item_ids: List[str]
-    reason: Optional[str] = None
+    item_ids: list[str]
+    reason: str | None = None
 
 
 class ResolveDuplicateRequest(BaseModel):
@@ -315,15 +339,15 @@ async def list_memory_domains(
 
 @router.get("")
 async def list_knowledge(
-    status_filter: Optional[str] = None,
-    category: Optional[str] = None,
-    domain: Optional[str] = None,
-    source_type: Optional[str] = None,
-    search: Optional[str] = None,
+    status_filter: str | None = None,
+    category: str | None = None,
+    domain: str | None = None,
+    source_type: str | None = None,
+    search: str | None = None,
     exclude_personal: bool = True,
     upvoted_by_me: bool = False,
     hide_dismissed: bool = False,
-    is_required: Optional[bool] = None,
+    is_required: bool | None = None,
     page: int = 1,
     per_page: int = 50,
     sort: str = "updated_at",
@@ -440,6 +464,7 @@ async def list_knowledge(
         # does. That is the whole point of a standing explainer.
         # (Devin Review on #1258.)
         payload["delivery_notice"] = DELIVERY_NOTICE if payload["items"] else None
+    _attach_follow_ups(payload["items"], include_evidence=_is_privileged_viewer(user, conn))
     return payload
 
 
@@ -524,6 +549,39 @@ async def create_knowledge(
     # See PR #126 review.
     _validate_domain_slug(request.domain_slug, conn)
     repo = knowledge_repo()
+
+    # De-duplicate on write (reported from a live instance): this
+    # endpoint used to insert a brand-new row on every call, with no check
+    # against what's already in the catalog — unlike the other two
+    # corporate-memory ingestion paths, which both reject an
+    # exact-or-near-duplicate before creating a new item:
+    # services/corporate_memory/collector.py's CLAUDE.local.md refresh
+    # (TCRD-233's ``_find_duplicate_in_category``) and
+    # services/session_processors/verification.py's transcript detector
+    # (``find_duplicate_target``). A human re-submitting the same note (or a
+    # paraphrase of one already on file through this admin-seed / manual
+    # entrypoint) silently grew the catalog instead of landing on the
+    # existing item — reported as "corporate memory is full of duplicates".
+    #
+    # Reuses TCRD-233's collector-side check rather than inventing a second
+    # dedup mechanism: it's exact-or-near-duplicate (normalized text match,
+    # or token-Jaccard / SequenceMatcher ratio >= 0.9) scoped by `category`
+    # — always present on this request, unlike `domain` (optional here, and
+    # required by the verification detector's own fuzzy-dedup gate, which
+    # is why that one isn't reused instead).
+    from services.corporate_memory.collector import _find_duplicate_in_category
+
+    existing_in_category = repo.list_items(
+        category=request.category,
+        statuses=["pending", "approved"],
+        limit=200,
+    )
+    catalog_by_id = {it["id"]: it for it in existing_in_category if it.get("id")}
+    duplicate_id = _find_duplicate_in_category(request.content, request.category, catalog_by_id)
+    if duplicate_id is not None:
+        duplicate_item = catalog_by_id[duplicate_id]
+        return {"id": duplicate_id, "status": duplicate_item.get("status"), "duplicate": True}
+
     item_id = str(uuid.uuid4())
 
     # Best-effort auto-tagging — runs only when an LLM extractor is configured.
@@ -742,6 +800,38 @@ async def get_provenance(
 
 
 # ---- Admin governance endpoints ----
+
+
+def _attach_follow_ups(items: list[dict], *, include_evidence: bool = False) -> list[dict]:
+    """Bulk-attach ``follow_ups`` to item rows; ``[]`` everywhere on a
+    DuckDB-backed instance (the table is Postgres-only) or on a failed read
+    — a list view must not 500 because a side table blinked.
+
+    ``evidence`` (a mined row's reader/accept counts) rides only for the
+    review surfaces (``include_evidence=True``); the public listing gets the
+    prompts and their refs, which is all a reader needs.
+    """
+    ids = [it["id"] for it in items if it.get("id")]
+    by_item: dict = {}
+    if ids:
+        try:
+            by_item = knowledge_follow_ups_repo().list_for_items(ids)
+        except RequiresPostgresBackend:
+            by_item = {}
+        except Exception:
+            logger.exception("knowledge follow-ups read failed; serving items without them")
+            by_item = {}
+    for it in items:
+        it["follow_ups"] = [
+            {
+                "text": f["text"],
+                "applies_to": f["applies_to"],
+                "source": f["source"],
+                "evidence": f.get("evidence") if include_evidence else None,
+            }
+            for f in by_item.get(it.get("id"), [])
+        ]
+    return items
 
 
 def _get_item_or_404(repo, item_id: str) -> dict:
@@ -1057,8 +1147,8 @@ async def admin_batch(
 
 @router.get("/admin/pending")
 async def admin_pending(
-    category: Optional[str] = None,
-    search: Optional[str] = None,
+    category: str | None = None,
+    search: str | None = None,
     page: int = 1,
     per_page: int = 50,
     user: dict = Depends(require_admin),
@@ -1090,6 +1180,7 @@ async def admin_pending(
     else:
         items = repo.list_items(statuses=["pending"], category=category, limit=per_page, offset=offset)
     items = [_with_delivery_warnings(it) for it in items]
+    _attach_follow_ups(items, include_evidence=True)
     return {"items": items, "count": len(items), "delivery_notice": DELIVERY_NOTICE}
 
 
@@ -1097,7 +1188,7 @@ async def admin_pending(
 async def admin_audit(
     page: int = 1,
     per_page: int = 50,
-    action: Optional[str] = None,
+    action: str | None = None,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -1122,7 +1213,7 @@ async def admin_audit(
 
 @router.get("/admin/contradictions")
 async def admin_contradictions(
-    resolved: Optional[bool] = None,
+    resolved: bool | None = None,
     exclude_personal: bool = True,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -1217,7 +1308,7 @@ VALID_DUPLICATE_RESOLUTIONS = ["duplicate", "different", "dismissed"]
 DUPLICATE_RELATION_TYPE = "likely_duplicate"
 
 
-def _strip_personal(item: Optional[dict], hide: bool) -> Optional[dict]:
+def _strip_personal(item: dict | None, hide: bool) -> dict | None:
     """Return a placeholder dict when ``item`` is personal and ``hide`` is set."""
     if item is None:
         return None
@@ -1228,7 +1319,7 @@ def _strip_personal(item: Optional[dict], hide: bool) -> Optional[dict]:
 
 @router.get("/admin/duplicate-candidates")
 async def admin_duplicate_candidates(
-    resolved: Optional[bool] = None,
+    resolved: bool | None = None,
     exclude_personal: bool = True,
     limit: int = 100,
     user: dict = Depends(require_admin),
@@ -1321,7 +1412,7 @@ class DetectionDryRunRequest(BaseModel):
     #: Sessions to preview, capped server-side (see
     #: dry_run_verification_detection's own clamp) — never unbounded, since
     #: each session spends one real LLM call.
-    limit: Optional[int] = None
+    limit: int | None = None
 
 
 @router.get("/admin/detection-runs")
@@ -1358,7 +1449,7 @@ async def admin_detection_runs(
 
 @router.post("/admin/detection-dry-run")
 async def admin_detection_dry_run(
-    payload: Optional[DetectionDryRunRequest] = None,
+    payload: DetectionDryRunRequest | None = None,
     user: dict = Depends(require_admin),
 ):
     """Preview the transcript detector with the CURRENT saved policy (issue
@@ -1419,7 +1510,9 @@ async def admin_get_item(
     item = repo.get_by_id(item_id)
     if not item:
         raise HTTPException(status_code=404, detail="item_not_found")
-    return _with_delivery_warnings(item)
+    # The edit modal reads this row: without the follow-ups it would show an
+    # empty field and a save would replace the stored list with nothing.
+    return _attach_follow_ups([_with_delivery_warnings(item)], include_evidence=True)[0]
 
 
 @router.patch("/admin/{item_id}")
@@ -1445,7 +1538,12 @@ async def admin_patch_item(
     # empty-string short-circuit on ``domain``, and ``audience`` had no clearing
     # path at all. See PR #126 round-4 review.
     updates = request.model_dump(exclude_unset=True)
-    if "domain" in updates and updates["domain"]:
+    # Follow-ups live in their own Postgres-only table. Resolve the repo FIRST
+    # when they were supplied, so a DuckDB-backed instance answers the typed
+    # 501 before any other field of this PATCH is written.
+    follow_ups = updates.pop("follow_ups", None)
+    follow_ups_repo = knowledge_follow_ups_repo() if follow_ups is not None else None
+    if updates.get("domain"):
         _validate_domain_slug(updates["domain"], conn)
     # ``title`` is NOT NULL in the schema. ``exclude_unset=True`` lets explicit
     # ``null`` through, which would 500 on a DuckDB constraint violation. Reject
@@ -1459,7 +1557,7 @@ async def admin_patch_item(
     # ``domain_ids`` column.
     domain_ids = updates.pop("domain_ids", None)
 
-    if not updates and domain_ids is None:
+    if not updates and domain_ids is None and follow_ups is None:
         return {"id": item_id, "updated": []}
 
     # tags is a list — JSON-encode to match the column type, mirroring create().
@@ -1492,6 +1590,9 @@ async def admin_patch_item(
     audit_keys = sorted(updates.keys())
     if domain_ids is not None:
         audit_keys.append("domain_ids")
+    if follow_ups_repo is not None:
+        follow_ups_repo.replace_for_item(item_id, follow_ups, created_by=user["email"], source="authored")
+        audit_keys.append("follow_ups")
     _audit_action(
         conn,
         user,
@@ -1519,13 +1620,13 @@ async def admin_bulk_update(
     # in the repo is broad on purpose; this endpoint is the narrow path. Callers
     # that need to flip status/sensitivity/is_personal must use the dedicated
     # governance endpoints so the right audit row is written. See PR #126 review.
-    disallowed = sorted(k for k in updates.keys() if k not in _BULK_UPDATE_ALLOWED)
+    disallowed = sorted(k for k in updates if k not in _BULK_UPDATE_ALLOWED)
     if disallowed:
         raise HTTPException(
             status_code=400,
             detail=(f"updates contains disallowed field(s): {disallowed}. Allowed: {sorted(_BULK_UPDATE_ALLOWED)}"),
         )
-    if "domain" in updates and updates["domain"]:
+    if updates.get("domain"):
         _validate_domain_slug(updates["domain"], conn)
     # Mirror the PATCH boundary check — title is NOT NULL in the schema, so
     # an explicit null here would fall through to a per-item Constraint Error
@@ -1539,8 +1640,8 @@ async def admin_bulk_update(
 
     # Allowlist already enforced above, so every key in updates is auditable.
     audited_fields = sorted(updates.keys())
-    updated: List[str] = []
-    not_found: List[str] = []
+    updated: list[str] = []
+    not_found: list[str] = []
     errors: dict = {}
     for item_id, status in statuses.items():
         if status == "updated":
@@ -1594,9 +1695,9 @@ async def admin_bulk_reject(
     if not request.item_ids:
         return {"rejected": [], "not_found": [], "skipped_not_pending": [], "errors": {}}
 
-    rejected: List[str] = []
-    not_found: List[str] = []
-    skipped_not_pending: List[str] = []
+    rejected: list[str] = []
+    not_found: list[str] = []
+    skipped_not_pending: list[str] = []
     errors: dict = {}
     for item_id in request.item_ids:
         try:
@@ -1625,7 +1726,7 @@ async def admin_bulk_reject(
 _TREE_AXES = ("domain", "category", "tag", "audience")
 
 
-def _label_for_axis(axis: str, key: Optional[str]) -> str:
+def _label_for_axis(axis: str, key: str | None) -> str:
     """Pretty bucket label for the tree UI. Falls back to the raw key."""
     if key is None or key == "":
         return {
@@ -1644,11 +1745,11 @@ def _label_for_axis(axis: str, key: Optional[str]) -> str:
 def _matches_chip_filters(
     item: dict,
     *,
-    status_filter: Optional[str],
-    source_type: Optional[str],
-    audience: Optional[str],
-    has_duplicate_ids: Optional[set],
-    q: Optional[str],
+    status_filter: str | None,
+    source_type: str | None,
+    audience: str | None,
+    has_duplicate_ids: set | None,
+    q: str | None,
 ) -> bool:
     """Apply chip filters to an already-RBAC-filtered item."""
     if status_filter and item.get("status") != status_filter:
@@ -1678,13 +1779,13 @@ def _matches_chip_filters(
 @router.get("/tree")
 async def get_tree(
     axis: str = "domain",
-    status_filter: Optional[str] = None,
-    source_type: Optional[str] = None,
-    audience: Optional[str] = None,
-    q: Optional[str] = None,
+    status_filter: str | None = None,
+    source_type: str | None = None,
+    audience: str | None = None,
+    q: str | None = None,
     has_duplicate: bool = False,
     exclude_personal: bool = True,
-    is_required: Optional[bool] = None,
+    is_required: bool | None = None,
     page: int = 1,
     per_page: int = 50,
     user: dict = Depends(get_current_user),
@@ -1720,7 +1821,7 @@ async def get_tree(
     # has_duplicate=true narrows the candidate set to items present in any
     # unresolved likely_duplicate relation. Computed once; intersected per
     # item below.
-    has_duplicate_ids: Optional[set] = None
+    has_duplicate_ids: set | None = None
     if has_duplicate:
         rels = repo.list_relations(
             relation_type=DUPLICATE_RELATION_TYPE,
@@ -1746,7 +1847,7 @@ async def get_tree(
     )
 
     # Apply remaining chip filters that don't have a SQL layer yet.
-    visible: List[dict] = []
+    visible: list[dict] = []
     for item in items:
         if not _can_view_item(user, item, is_priv):
             continue
@@ -1764,7 +1865,7 @@ async def get_tree(
     # Group items by axis. tag is multi-bucket; everything else is single.
     groups: dict = {}
 
-    def _bucket_key(item: dict, axis: str) -> List[str]:
+    def _bucket_key(item: dict, axis: str) -> list[str]:
         if axis == "tag":
             tags = item.get("tags")
             if isinstance(tags, str):
@@ -1850,6 +1951,42 @@ async def get_tree(
 
 _VALID_DISTRIBUTION_MODES = ("mandatory_only", "admin_curated", "hybrid")
 
+#: Lifecycle statuses that take an item OUT of circulation — an ADMIN DECIDED
+#: to retire it. ``is_required`` is an independent flag (v49 split the
+#: "mandatory" status into status + boolean), and ``POST /admin/revoke`` moves
+#: only the STATUS — so a required item an admin revoked kept satisfying every
+#: ``is_required=TRUE`` selection below, and `agnes pull` wrote it back into
+#: every analyst's `.claude/rules/` on the next sync. The governance docs
+#: promise the opposite ("Revoked items → automatically removed on next
+#: sync"), and once the chat sandbox materializes the same bundle (#2293) a
+#: revoked rule would be re-delivered on every session spawn.
+#:
+#: Two statuses are deliberately NOT here, and for the same reason: neither is
+#: a decision to retire the item.
+#:
+#: - ``pending`` — an item marked required before review still ships, which is
+#:   what "a required item ships whatever its status" has always meant.
+#: - ``expired`` — passing a ``review_by`` date queues the item for
+#:   re-review, it does not retire it. The governance docs are explicit that a
+#:   mandatory item then "stay[s] distributed until admin acts (no surprise
+#:   removals)", and the admin's move from there is re-confirm or reject. A
+#:   rule vanishing from every analyst's workspace because a date passed is
+#:   exactly the surprise removal that rule exists to prevent.
+#:   (Both Devin Review, on #2552.)
+WITHDRAWN_STATUSES = frozenset({"revoked", "rejected"})
+
+
+def item_is_withdrawn(item) -> bool:
+    """Has an admin taken this item out of circulation?
+
+    The ONE predicate every distribution surface consults — the JSON bundle
+    (and through it the chat sandbox), the per-domain markdown `agnes pull`
+    downloads, and the manifest md5 those two must byte-for-byte agree with.
+    A missing/NULL status is not withdrawn: it reads as a row predating the
+    lifecycle column rather than as a deletion.
+    """
+    return (item.get("status") or "") in WITHDRAWN_STATUSES
+
 
 def resolve_distribution_mode() -> str:
     """Read + validate ``corporate_memory.distribution_mode``.
@@ -1891,7 +2028,10 @@ def select_distributable_items(items: list, mode: str, upvoted_item_ids: set) ->
     """Filter RBAC-scoped items to the ones a caller should receive under
     ``mode``. Preserves input order.
 
-    - Required (mandatory) items always pass, in every mode.
+    - Required (mandatory) items always pass, in every mode — unless the item
+      has been WITHDRAWN (:func:`item_is_withdrawn`). Revocation moves only
+      the status, so without that check a revoked rule kept being
+      redistributed forever.
     - ``"mandatory_only"`` / ``"admin_curated"``: no optional channel at
       all — approved-but-not-required items stay catalog-only ("Distribution
       is always admin-driven" per the docs); voting in ``admin_curated`` is
@@ -1902,9 +2042,9 @@ def select_distributable_items(items: list, mode: str, upvoted_item_ids: set) ->
     """
     out = []
     for item in items:
-        if item.get("is_required"):
-            out.append(item)
-        elif mode == "hybrid" and item.get("status") == "approved" and item["id"] in upvoted_item_ids:
+        if (item.get("is_required") and not item_is_withdrawn(item)) or (
+            mode == "hybrid" and item.get("status") == "approved" and item["id"] in upvoted_item_ids
+        ):
             out.append(item)
     return out
 
@@ -1998,37 +2138,34 @@ def _build_per_domain_markdown(slug: str, user: dict, conn: duckdb.DuckDBPyConne
     return Response(content=body, media_type="text/markdown; charset=utf-8")
 
 
-@router.get("/bundle")
-async def get_bundle(
-    domain: Optional[str] = None,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Token-budgeted bundle of knowledge items for AI agent injection.
+def build_agent_bundle(user, conn=None, *, now=None) -> dict:
+    """The token-budgeted bundle of knowledge items this caller receives.
 
-    Mandatory items are always included regardless of the token budget.
-    Approved items are first narrowed to whichever ones
-    ``corporate_memory.distribution_mode`` grants this caller
-    (``select_distributable_items``, #1573 — the same predicate the
-    per-domain markdown and manifest md5 use), then confidence×recency-ranked
-    and included until the budget is exhausted. Audience-filtered by the
-    caller's group memberships (admins see everything RBAC-wise; distribution
-    mode narrows on top of that for everyone, admins included).
+    The whole of ``GET /api/memory/bundle``'s selection, lifted out of the
+    route so a SERVER-side caller can compute the same answer without an HTTP
+    round trip: ``app/chat/memory_rules.py`` materializes a chat sandbox's
+    ``.claude/rules/km_*.md`` from exactly this, which is what makes "required"
+    mean the same thing on a laptop and in the web chat (#2293). Every
+    narrowing stays in one place — RBAC audience + domain grants, the personal
+    opt-out, ``distribution_mode``, the ranking and the token budget — because
+    a second implementation is how the two surfaces would start disagreeing
+    about what a caller is entitled to.
 
-    v49: when ``?domain=<slug>`` is supplied the response shape switches
-    to ``text/markdown`` containing a deterministic per-domain bundle —
-    that's what ``agnes pull`` writes to ``~/.claude/memory/<slug>/bundle.md``.
-    RBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the domain
-    (admins bypass per ``can_access``). The markdown body sorts items
-    alphabetically by title and includes both required and approved
-    items (required first, with a marker) so the bundle md5 in the
-    manifest matches what the CLI re-renders.
+    ``user`` is the caller's user row or a restricted principal, exactly as the
+    route's dependency resolves it; ``conn`` is optional (the helpers below
+    fall back to the repository factory, which is what a Postgres instance
+    needs).
+
+    ``now`` pins the recency clock the approved tier is ranked by. Leave it
+    unset for a request; pin it when the same inputs must produce the same
+    bytes — the sandbox tarball is re-fetched on every engine respawn, so an
+    unpinned rank could reorder the rollup at a UTC date rollover.
+
+    Returns the route's response body: ``mandatory``, ``approved``,
+    ``token_estimate``, ``token_budget``. Audit logging stays with the route —
+    this function only reads.
     """
-    from datetime import datetime, timezone
-
-    # ----- Per-domain markdown variant (v49) -----
-    if domain:
-        return _build_per_domain_markdown(domain, user, conn)
+    from datetime import datetime
 
     repo = knowledge_repo()
     effective_groups = _effective_groups(user, conn)
@@ -2044,16 +2181,32 @@ async def get_bundle(
     # per-user dismissals).
     dismissed_by_user_id = None if isinstance(user, PRINCIPAL_TYPES) else user["id"]
     # v49: Required tier rides on is_required boolean. Was statuses=['mandatory'].
-    mandatory = repo.list_items(
-        is_required=True,
-        exclude_personal=True,
-        user_groups=effective_groups,
-        granted_domains=granted_domains,
-        dismissed_by_user=dismissed_by_user_id,
-        hide_dismissed=True,
-        limit=1000,
-        offset=0,
-    )
+    #
+    # Withdrawn rows are excluded in SQL *and* re-checked in Python, and both
+    # halves earn their place. The SQL exclusion runs before ``ORDER BY …
+    # LIMIT``, so a newer revoked row cannot consume the 1000-row window and
+    # push a live required note out of every bundle (a repo-level
+    # ``exclude_statuses``, mirrored on both backends, rather than a
+    # ``statuses=[...]`` whitelist — an ``IN`` list would also drop a
+    # NULL-status row, which ``item_is_withdrawn`` deliberately keeps). The
+    # Python pass then remains the single definition of "withdrawn" that all
+    # three distribution surfaces share, so a backend that forgets the clause
+    # narrows rather than leaks.
+    mandatory = [
+        item
+        for item in repo.list_items(
+            is_required=True,
+            exclude_statuses=sorted(WITHDRAWN_STATUSES),
+            exclude_personal=True,
+            user_groups=effective_groups,
+            granted_domains=granted_domains,
+            dismissed_by_user=dismissed_by_user_id,
+            hide_dismissed=True,
+            limit=1000,
+            offset=0,
+        )
+        if not item_is_withdrawn(item)
+    ]
 
     approved = repo.list_items(
         statuses=["approved"],
@@ -2080,7 +2233,9 @@ async def get_bundle(
     # who just reviewed and corrected it, making it more trustworthy than an
     # older untouched item. This differs from confidence.py which decays from
     # created_at — the two scores serve different purposes (credibility vs freshness).
-    now = datetime.now(timezone.utc)
+    ranked_at = now or datetime.now(UTC)
+    if ranked_at.tzinfo is None:
+        ranked_at = ranked_at.replace(tzinfo=UTC)
 
     def _rank(item: dict) -> float:
         confidence = float(item["confidence"]) if item.get("confidence") is not None else 0.5
@@ -2094,10 +2249,8 @@ async def get_bundle(
                 else:
                     updated = updated_raw
                 if updated.tzinfo is None:
-                    from datetime import timezone as tz
-
-                    updated = updated.replace(tzinfo=tz.utc)
-                age_days = max((now - updated).days, 0)
+                    updated = updated.replace(tzinfo=UTC)
+                age_days = max((ranked_at - updated).days, 0)
             except Exception:
                 age_days = 365
         else:
@@ -2108,7 +2261,13 @@ async def get_bundle(
     approved_ranked = sorted(approved, key=_rank, reverse=True)
 
     def _token_est(item: dict) -> int:
-        return len((item.get("title", "") + " " + item.get("content", ""))) // _CHARS_PER_TOKEN
+        # `or ""` on both, not `.get(k, "")`: the default applies to a MISSING
+        # key, and `knowledge_items.content` is nullable, so a single
+        # contentless row raised here — BEFORE the renderer's own coercion —
+        # and every caller answers a raise by dropping the whole bundle. One
+        # note with no text then cost a chat session all of its corporate
+        # memory and failed this route outright.
+        return len((item.get("title") or "") + " " + (item.get("content") or "")) // _CHARS_PER_TOKEN
 
     budget_remaining = BUNDLE_TOKEN_BUDGET - sum(_token_est(i) for i in mandatory)
     approved_included = []
@@ -2119,16 +2278,55 @@ async def get_bundle(
         approved_included.append(item)
         budget_remaining -= cost
 
-    user_id, _email = identity_for_audit(user)
-    log_safe(
-        user_id=user_id,
-        action="memory.bundle_download",
-        resource="memory:bundle",
-        params={"mandatory_count": len(mandatory), "approved_count": len(approved_included)},
-    )
     return {
         "mandatory": mandatory,
         "approved": approved_included,
         "token_estimate": BUNDLE_TOKEN_BUDGET - budget_remaining,
         "token_budget": BUNDLE_TOKEN_BUDGET,
     }
+
+
+@router.get("/bundle")
+async def get_bundle(
+    domain: str | None = None,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Token-budgeted bundle of knowledge items for AI agent injection.
+
+    Mandatory items are always included regardless of the token budget.
+    Approved items are first narrowed to whichever ones
+    ``corporate_memory.distribution_mode`` grants this caller
+    (``select_distributable_items``, #1573 — the same predicate the
+    per-domain markdown and manifest md5 use), then confidence×recency-ranked
+    and included until the budget is exhausted. Audience-filtered by the
+    caller's group memberships (admins see everything RBAC-wise; distribution
+    mode narrows on top of that for everyone, admins included).
+
+    The selection itself lives in :func:`build_agent_bundle` — a chat sandbox
+    materializes the same bundle server-side without coming through this route
+    (#2293).
+
+    v49: when ``?domain=<slug>`` is supplied the response shape switches
+    to ``text/markdown`` containing a deterministic per-domain bundle —
+    that's what ``agnes pull`` writes to ``~/.claude/memory/<slug>/bundle.md``.
+    RBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the domain
+    (admins bypass per ``can_access``). The markdown body sorts items
+    alphabetically by title and includes both required and approved
+    items (required first, with a marker) so the bundle md5 in the
+    manifest matches what the CLI re-renders.
+    """
+    # ----- Per-domain markdown variant (v49) -----
+    if domain:
+        return _build_per_domain_markdown(domain, user, conn)
+
+    bundle = build_agent_bundle(user, conn)
+
+    user_id, _email = identity_for_audit(user)
+    log_safe(
+        user_id=user_id,
+        action="memory.bundle_download",
+        resource="memory:bundle",
+        params={"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])},
+    )
+    return bundle

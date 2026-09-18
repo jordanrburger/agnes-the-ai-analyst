@@ -318,6 +318,20 @@ def test_chat_session_ticket_is_audited(chat_lifecycle_api):
     assert any(row["resource"] == f"session:{sid}" for row in rows), rows
 
 
+def test_chat_status_ticket_is_audited(chat_lifecycle_api):
+    """The per-user status stream's ticket issuance leaves a row too — the
+    socket itself is `exempt:self` (the caller's own conversations), so this
+    is the only record that the stream was opened at all."""
+    client, hdr = chat_lifecycle_api
+    r = client.post("/api/chat/status/ticket", headers=hdr)
+    assert r.status_code == 201, r.text
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="chat.status.ticket", limit=5)
+    assert any(row["resource"] == "user:lifecycle@example.com" for row in rows), rows
+
+
 def test_chat_session_archive_via_put_is_audited(chat_lifecycle_api):
     client, hdr = chat_lifecycle_api
     sid = client.post("/api/chat/sessions", json={"surface": "web"}, headers=hdr).json()["id"]

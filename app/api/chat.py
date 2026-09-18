@@ -3,24 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import secrets
+from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
+from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.manager import SENDER_LIMIT_REASONS, ChatManager, ConcurrencyCapHit, SessionNotFound
 from app.chat.message_parts import parts_to_tool_results
+from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
 from app.chat.profiles import get_profile
 from app.chat.replay import GapReplayGate, replay_since
+from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
     BUNDLED_TEMPLATE_DIR,
     marketplace_delivery,
@@ -28,12 +33,24 @@ from app.chat.skills_catalog import (
     merged_skills,
 )
 from app.chat.sources import verdict as sources_verdict
+from app.chat.turn_context import read_turn
 from app.chat.types import Surface
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
-from src.repositories import agents_repo, user_journey_repo
+from src.chat_cost import build_payload as build_chat_cost_payload
+from src.chat_cost import window_since
+from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
+from src.observability import otel as _otel
+from src.repositories import (
+    RequiresPostgresBackend,
+    agents_repo,
+    knowledge_follow_ups_repo,
+    usage_repo,
+    use_pg,
+    user_journey_repo,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -93,6 +110,31 @@ def _consume_ticket(ticket: str) -> tuple[str, str] | None:
     try:
         rec = json.loads(raw)
         return rec["chat_id"], rec["user_email"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+# The per-USER status stream's tickets. Same TTL and same one-shot consume
+# as the per-session ones above, under a DIFFERENT key prefix on purpose: a
+# ticket minted for one socket must never open the other, and the two
+# payloads are not interchangeable (a session ticket names a conversation,
+# this one names the owner whose channel is about to be subscribed to).
+_STATUS_TICKET_KEY_PREFIX = "ws-status-ticket:"
+
+
+def _issue_status_ticket(user_email: str) -> str:
+    ticket = secrets.token_urlsafe(32)
+    payload = json.dumps({"user_email": user_email})
+    coordination().kv_set(f"{_STATUS_TICKET_KEY_PREFIX}{ticket}", payload, ttl_s=_TICKET_TTL_SEC)
+    return ticket
+
+
+def _consume_status_ticket(ticket: str) -> str | None:
+    raw = coordination().kv_delete(f"{_STATUS_TICKET_KEY_PREFIX}{ticket}")
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)["user_email"]
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -223,7 +265,27 @@ async def create_session(
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
         )
     except ConcurrencyCapHit as exc:
-        raise HTTPException(status_code=429, detail={"kind": "concurrency_cap", "hint": str(exc)})
+        # STRUCTURED, not just the sentence. `hint` reads "user <email> has 3
+        # active sessions; cap = 3" — a line with somebody's address in it,
+        # written for a log — so the client could not show it and showed
+        # nothing instead: the refusal reached the browser console and never
+        # the screen (#2593). The numbers and the ids ride separately so the
+        # landing can say "3 of 3" and name the conversations holding the
+        # slots, which is the whole of what the reader has to act on.
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "kind": "concurrency_cap",
+                "hint": str(exc),
+                "open": exc.active,
+                "cap": exc.cap,
+                # The caller's OWN live sessions — the same rows their rail is
+                # already showing. Names, not ids, would be the server writing
+                # copy; the client has the titles and renders them with
+                # textContent.
+                "sessions": list(exc.session_ids),
+            },
+        )
     ticket = _issue_ticket(s.id, user["email"])
     log_safe(
         user_id=user["id"],
@@ -285,6 +347,15 @@ async def list_sessions(
             # returns pinned-first, so the flag alone is enough for the rail.
             "pinned": s.pinned_at is not None,
             "pinned_at": s.pinned_at,
+            # The last status the manager published for this conversation
+            # (see app/chat/session_status.py), or None when it has never
+            # run a turn / the snapshot aged out. This is the FIRST-PAINT
+            # source for the rail's status icons — the live updates arrive
+            # on the status WebSocket below, which the client opens after
+            # this list has already been drawn. One KV read per row: the
+            # coordination ABC has no multi-get, and the row count here is
+            # the rail's own page of conversations, not the whole history.
+            "status": read_session_status(s.id),
         }
         for s in rows
     ]
@@ -389,6 +460,382 @@ async def rename_session(
         except Exception:
             logger.debug("rename: session_renamed broadcast failed for %s (non-fatal)", chat_id, exc_info=True)
     return {"id": chat_id, "title": title}
+
+
+class FeedbackBody(BaseModel):
+    turn_id: str = Field(min_length=1, max_length=64)
+    verdict: Literal["up", "down"]
+    comment: str | None = Field(default=None, max_length=2000)
+
+
+def _feedback_repo() -> Any:
+    """Resolved as a dependency: a DuckDB-backed instance answers the typed
+    501 before the request body is even validated — the same pattern
+    ``app/api/semantic_feedback.py::_feedback_repo`` uses for the same
+    reason (A3 PG-first ratchet)."""
+    from src.repositories import chat_message_feedback_repo
+
+    return chat_message_feedback_repo()
+
+
+def _is_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
+    """A live (non-left) co-drive participant of `session` — the same
+    authority `chat_copresence` reads for a shared session. Deliberately
+    does NOT also check ownership: callers that need to keep an explicit
+    `user["email"]` owner comparison in their own body (see
+    `TestEveryChatRouteRefusesARestrictedPrincipal` in
+    tests/test_chat_session_as_agent.py — a route that subscripts `user`
+    without first refusing a restricted principal is a tracked, not-yet-
+    resolved gap, and hiding the subscript inside a helper would make the
+    static ratchet think it had been fixed when it hasn't) call this
+    alongside their own owner check rather than through the combined
+    wrapper below. A repo that cannot answer the participants question
+    (e.g. no `_participants_pg` wired) fails toward "not a participant"
+    rather than a 500."""
+    try:
+        return any(
+            p.user_email == user["email"] and p.left_at is None for p in repo.get_session_participants(session.id)
+        )
+    except Exception:  # noqa: BLE001 - a repo that cannot answer degrades to "not a participant", not a 500
+        return False
+
+
+def _is_owner_or_live_participant(repo: ChatRepository, session: Any, user: dict) -> bool:
+    """Owner, or a live participant. Used where a route needs a single
+    combined check and already refuses a restricted principal earlier in
+    its body (e.g. `submit_feedback`) — see `_is_live_participant` above
+    for routes that must keep their own literal owner comparison."""
+    return session.user_email == user["email"] or _is_live_participant(repo, session, user)
+
+
+@router.post("/sessions/{chat_id}/feedback")
+async def submit_feedback(
+    chat_id: str,
+    body: FeedbackBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    feedback_repo: Any = Depends(_feedback_repo),
+):
+    """Thumbs up/down on one completed chat turn (LLM observability design §3.5).
+
+    Keyed on the TURN, not the message: the client learns ``turn_id`` from the
+    frames it already receives (§3.2), while the assistant row is written only
+    after the frame is broadcast. One row per ``(turn_id, user_id)`` — a second
+    submit for the same turn UPDATEs it rather than piling up a second opinion.
+    Gated like the session's other routes (owner or a live participant, 404
+    for a stranger — never 403, matching the sibling routes above), and the
+    turn itself must be one of THIS session's turns (a message of the
+    session carries it) — a caller-supplied ``turn_id`` from some other
+    session is a 404 too, so being allowed to rate one conversation never
+    lets anyone attach feedback to another's turns. The feedback repo is
+    resolved as a FastAPI dependency so a DuckDB-backed instance answers
+    the typed 501 before the body is even validated. Audited as
+    ``chat.feedback`` with the verdict, never the comment.
+    """
+    _reject_restricted_principal(user, "rate an answer")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or not _is_owner_or_live_participant(repo, s, user):
+        raise HTTPException(404)
+    if not repo.has_turn(chat_id, body.turn_id):
+        raise HTTPException(404, detail="turn not found in this session")
+    comment = (body.comment or "").strip() or None
+    row = feedback_repo.upsert(
+        session_id=chat_id,
+        turn_id=body.turn_id,
+        user_id=user["id"],
+        verdict=body.verdict,
+        comment=comment,
+        message_id=None,
+    )
+    write_audit(
+        user_email=user["email"],
+        action="chat.feedback",
+        details={"session_id": chat_id, "turn_id": body.turn_id, "verdict": body.verdict},
+    )
+    logger.info(
+        "chat feedback",
+        extra={
+            "event": "chat_feedback",
+            "session_id": chat_id,
+            "turn_id": body.turn_id,
+            "verdict": body.verdict,
+            "has_comment": comment is not None,
+        },
+    )
+    # Parent the feedback span under the turn's own span context when the
+    # turn record is still the one this feedback is about — a stale/rotated
+    # record (the next turn already overwrote it) degrades to a root span
+    # rather than mislinking to the wrong turn.
+    turn = read_turn(chat_id)
+    parent = _otel.remote_parent_context(turn.trace_id, turn.span_id) if turn and turn.turn_id == body.turn_id else None
+    _otel.emit_feedback_span(
+        session_id=chat_id,
+        turn_id=body.turn_id,
+        user_id=user["id"],
+        verdict=body.verdict,
+        has_comment=comment is not None,
+        parent_context=parent,
+    )
+    return {
+        "id": row["id"],
+        "turn_id": body.turn_id,
+        "verdict": body.verdict,
+        "comment": comment,
+        "updated_at": row.get("updated_at"),
+    }
+
+
+@router.get("/sessions/{chat_id}/cost")
+async def session_cost(
+    chat_id: str,
+    request: Request,
+    window: str = "all",
+    user: dict = Depends(require_chat_access),
+):
+    """A conversation's own owner can see roughly what it has cost so far —
+    self-service TEAG-28: the measured chat-cost readout used to be
+    admin-only (``GET /api/admin/telemetry/chat-cost``), leaving a user with
+    no way to gauge whether their own ongoing/long-term use is worth its
+    cost.
+
+    Reuses the SAME pricing/aggregation builder that route uses
+    (``src/chat_cost.py::build_payload``) narrowed with the new
+    ``session_id`` filter on ``ChatRepository.cost_breakdown`` — never a
+    second, independently-computed cost figure for the same tokens.
+
+    Ownership-gated like the sibling per-session routes (pin/rename/archive):
+    404, never 403, when the session doesn't exist or belongs to someone
+    else, so this can't be used to probe for other users' session ids or
+    spend. Unlike ``feedback``, a live co-drive participant is NOT granted
+    access here — a conversation's spend is the owner's business, not
+    something rating an answer implies visibility into.
+
+    ``window`` defaults to ``all`` (the whole session's lifetime, the
+    question this route exists to answer) rather than the admin route's
+    ``7d`` default, but accepts the same ``1d``/``7d``/``30d``/``all``
+    vocabulary to narrow a long-running session to its recent activity.
+
+    Postgres-only, like the admin route: a DuckDB-backed instance's
+    ``cost_breakdown`` raises ``RequiresPostgresBackend``, which the
+    app-wide handler turns into a typed ``501`` — never cache-blind zeros.
+    """
+    _reject_restricted_principal(user, "view a conversation's cost")
+    try:
+        since = window_since(window)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    # Uncapped, deliberately: this is ONE conversation's total, and the cap
+    # is applied after `GROUP BY (session, model)`, so a session that has run
+    # on more models than the cap would report a total missing its oldest ones
+    # with nothing saying so (Devin review). `session_id` is what bounds the
+    # result — a conversation's models, not its messages.
+    rows = repo.cost_breakdown(session_id=chat_id, since=since, limit=None)
+    return build_chat_cost_payload(rows, window=window, since=since)
+
+
+class NextActionAcceptBody(BaseModel):
+    turn_id: str = Field(min_length=1, max_length=64)
+    text: str = Field(min_length=1, max_length=TEXT_MAX_CHARS)
+    source: Literal["model", "memory"]
+    item_id: str | None = Field(default=None, max_length=64)
+    edited: bool
+
+
+def _next_actions_pg_gate() -> None:
+    """Resolved as a dependency so a DuckDB-backed instance answers the typed
+    501 before the body is validated (the feedback route's pattern). The
+    signal keys on ``turn_id``, a Postgres-only column — on the frozen
+    backend no turn can be named, so nothing could be recorded honestly."""
+    if not use_pg():
+        raise RequiresPostgresBackend("next-action telemetry")
+
+
+def _assistant_message_for_turn_or_404(repo: ChatRepository, chat_id: str, turn_id: str):
+    if not repo.has_turn(chat_id, turn_id):
+        raise HTTPException(404, detail="turn not found in this session")
+    m = repo.assistant_message_for_turn(chat_id, turn_id)
+    if m is None:
+        raise HTTPException(404, detail="turn has no assistant message")
+    return m
+
+
+def _offer_event_id(user_id: str | None, chat_id: str, turn_id: str, item_id: str) -> str:
+    """The deterministic id of the ``chat.next_action.offer`` event for one
+    reader, session, turn and item — what makes the offer idempotent on
+    reload, and what the accept endpoint looks up to verify a memory chip
+    against what THIS reader was actually shown."""
+    identity = f"{user_id}|{chat_id}|{turn_id}|{item_id}"
+    return "nao_" + hashlib.sha1(identity.encode()).hexdigest()[:32]
+
+
+def _recorded_memory_offer(user: dict, chat_id: str, turn_id: str, item_id: str | None) -> str | None:
+    """The text of the memory follow-up recorded as offered to this reader
+    under this turn, or None. A memory item may be edited, withdrawn or
+    re-ranked between the chip being drawn and the reader pressing Enter;
+    the offer event is the record of what was on screen, so it is checked
+    first and the live recomputation is only the fallback."""
+    if not item_id:
+        return None
+    try:
+        evt = usage_repo().get_server_event(_offer_event_id(user.get("id"), chat_id, turn_id, item_id))
+    except Exception:  # noqa: BLE001 - a telemetry read must not decide a 500
+        logger.warning("offer event lookup failed (session %s turn %s)", chat_id, turn_id)
+        return None
+    if not evt:
+        return None
+    props = evt.get("props") or {}
+    if props.get("item_id") != item_id or props.get("session_id") != chat_id or props.get("turn_id") != turn_id:
+        return None
+    text = str(props.get("text") or "").strip()
+    return text or None
+
+
+def _memory_offers_for_turn(
+    request: Request, chat_id: str, message, session, user: dict
+) -> list[tuple[str | None, str]]:
+    """``(item_id, text)`` pairs memory would serve under this turn — what a
+    memory-sourced accept is verified against. Recomputed rather than stored:
+    memory may have moved since the chip was drawn, so a few candidates are
+    accepted, not only the single one served. The reach gate runs with no
+    connection: ``get_accessible_tables`` opens its own on DuckDB and needs
+    none on Postgres, the only backend that can serve a follow-up."""
+    try:
+        repo = knowledge_follow_ups_repo()
+    except RequiresPostgresBackend:
+        return []
+    conn = getattr(request.state, "db", None)
+    rows = follow_ups_for_turn(message=message, session=session, user=user, conn=conn, repo=repo, limit=5)
+    return [(r["item_id"], r["text"]) for r in rows]
+
+
+@router.post("/sessions/{chat_id}/next-actions/accept")
+async def accept_next_action(
+    chat_id: str,
+    body: NextActionAcceptBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    _pg: None = Depends(_next_actions_pg_gate),
+):
+    """A reader sent a suggested follow-up (spec 2026-09-16 §1.2).
+
+    Gated like feedback: owner or live participant, 404 for a stranger, and the
+    turn must be one of THIS session's. The text is verified against what the
+    turn actually offered — the assistant message's own ``next_actions`` lines,
+    or the memory follow-up served under it — and refused otherwise, so a
+    client cannot feed an arbitrary sentence into the mining job. Records one
+    ``chat.next_action.accept`` usage event; never audited (telemetry), never
+    the reader's own words (only ``edited``).
+    """
+    _reject_restricted_principal(user, "record a suggestion")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or not _is_owner_or_live_participant(repo, s, user):
+        raise HTTPException(404)
+    message = _assistant_message_for_turn_or_404(repo, chat_id, body.turn_id)
+    # Matched up to normalisation (case, punctuation, width), but what gets
+    # RECORDED is the offered chip's own text, never the client's spelling —
+    # the mining job serves the most frequent spelling verbatim later, so a
+    # client must not be able to pick it.
+    key = normalize_suggestion(body.text)
+    canonical: str | None = None
+    if body.source == "model":
+        offered: list[tuple[str | None, str]] = [(None, t) for t in extract_next_actions(message.content or "")]
+    else:
+        # Both what this reader was SHOWN (the recorded offer — the first
+        # impression, kept as-is on reload) and what memory serves NOW: a
+        # follow-up edited between two reloads is accepted under either text.
+        recorded = _recorded_memory_offer(user, chat_id, body.turn_id, body.item_id)
+        offered = [(body.item_id, recorded)] if recorded else []
+        offered += _memory_offers_for_turn(request, chat_id, message, s, user)
+    for item_id, text in offered:
+        if (body.source == "model" or item_id == body.item_id) and normalize_suggestion(text) == key:
+            canonical = text
+            break
+    if canonical is None:
+        raise HTTPException(
+            400,
+            detail={"code": "next_action_unknown", "message": "that suggestion was not offered under this turn"},
+        )
+    props = {
+        "session_id": chat_id,
+        "turn_id": body.turn_id,
+        "text": canonical,
+        "source": body.source,
+        "item_id": body.item_id if body.source == "memory" else None,
+        "edited": body.edited,
+        "surface": "web",
+    }
+    try:
+        usage_repo().emit_server_event(
+            event_type="chat.next_action.accept", user_id=user.get("id"), username=user.get("email") or "", props=props
+        )
+    except Exception:  # noqa: BLE001 - telemetry must never fail a send
+        logger.warning("usage_events emit failed for chat.next_action.accept (session %s)", chat_id)
+        return {"recorded": False}
+    return {"recorded": True}
+
+
+def _follow_ups_repo() -> Any:
+    """Resolved as a dependency: a DuckDB-backed instance answers the typed
+    501 before the turn is even looked up (A3 PG-first ratchet)."""
+    return knowledge_follow_ups_repo()
+
+
+@router.get("/sessions/{chat_id}/next-actions/memory")
+async def memory_next_actions(
+    chat_id: str,
+    request: Request,
+    turn_id: str = Query(min_length=1, max_length=64),
+    user: dict = Depends(require_chat_access),
+    follow_ups_repo: Any = Depends(_follow_ups_repo),
+):
+    """At most one follow-up corporate memory offers under this turn (spec
+    2026-09-16 §2.4): keyed on the answer's ``sources`` refs, filtered by the
+    bundle's visibility predicate, the agent's memory scope, the caller's
+    query reach, and deduplicated against the model's own chips. Empty when
+    nothing qualifies — never an error the reader can see.
+
+    No DuckDB connection is taken: the reach gate's ``get_accessible_tables``
+    needs none on Postgres (the only backend past the repo dependency above).
+    """
+    _reject_restricted_principal(user, "read memory suggestions")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or not _is_owner_or_live_participant(repo, s, user):
+        raise HTTPException(404)
+    message = _assistant_message_for_turn_or_404(repo, chat_id, turn_id)
+    conn = getattr(request.state, "db", None)
+    rows = follow_ups_for_turn(message=message, session=s, user=user, conn=conn, repo=follow_ups_repo, limit=1)
+    for r in rows:
+        try:
+            # One offer per reader, turn and item: the client re-fetches on
+            # every history reload, and a reload is not a new impression.
+            usage_repo().emit_server_event(
+                event_type="chat.next_action.offer",
+                user_id=user.get("id"),
+                username=user.get("email") or "",
+                props={
+                    "session_id": chat_id,
+                    "turn_id": turn_id,
+                    "text": r["text"],
+                    "source": "memory",
+                    "item_id": r["item_id"],
+                },
+                event_id=_offer_event_id(user.get("id"), chat_id, turn_id, r["item_id"]),
+            )
+        except Exception:  # noqa: BLE001 - telemetry never breaks the read
+            logger.warning("usage_events emit failed for chat.next_action.offer (session %s)", chat_id)
+    return {
+        "follow_ups": [
+            {"text": r["text"], "item_id": r["item_id"], "item_title": r["item_title"], "domains": r["domains"]}
+            for r in rows
+        ]
+    }
 
 
 async def _kill_quietly(request: Request, chat_id: str, *, reason: str) -> None:
@@ -603,12 +1050,27 @@ async def reissue_ticket(
     frontend needs a way to re-attach to the SAME chat_id (so history
     context continues, message threading is preserved) rather than start
     a new one. This endpoint is that path: 404 if the session doesn't
-    exist or belongs to someone else, otherwise the same ticket+url shape
-    that ``create_session`` returns.
+    exist or the caller is neither its owner nor a live co-drive
+    participant, otherwise the same ticket+url shape that ``create_session``
+    returns.
+
+    A live PARTICIPANT (invited via ``POST /api/chat/{id}/invite``, never the
+    owner) gets a ``ws_url`` pointing at the participant join route
+    (``/sessions/{id}/join``) rather than the owner's primary stream
+    (``/sessions/{id}/stream``) — ``ws_join`` is the one path that calls
+    ``add_sink`` and fans a joiner's frames in alongside the owner's, while
+    ``ws_stream`` calls ``attach`` and assumes the single primary driver.
+    This is the ONLY session-open path the web client actually calls (see
+    ``openSession()`` in chat.js) — before this, a collaborator who followed
+    the working-looking "Shared with me" link on ``/chats`` (built from the
+    exact same ``chat_id``, see ``_chats_rows``) 404'd here on every open,
+    even though the co-drive backend (invite/join-ticket/leave/fork) already
+    supported them end to end.
     """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    is_participant = s is not None and s.user_email != user["email"] and _is_live_participant(repo, s, user)
+    if s is None or (s.user_email != user["email"] and not is_participant):
         raise HTTPException(404)
     ticket = _issue_ticket(chat_id, user["email"])
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
@@ -622,19 +1084,150 @@ async def reissue_ticket(
     # mints tickets, it just reports False and the client behaves as before.
     mgr = getattr(request.app.state, "chat_manager", None)
     turn_in_flight = bool(mgr is not None and mgr.is_turn_in_flight(chat_id))
+    ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,
         "ws_ticket": ticket,
-        "ws_url": f"/api/chat/sessions/{chat_id}/stream?ticket={ticket}",
+        "ws_url": f"/api/chat/sessions/{chat_id}/{ws_path}?ticket={ticket}",
         "turn_in_flight": turn_in_flight,
     }
+
+
+@router.post("/status/ticket", status_code=201)
+async def issue_status_ticket(
+    user: dict = Depends(require_chat_access),
+):
+    """Mint a WS ticket for the caller's PER-USER session status stream.
+
+    Separate from the per-session ticket above because the socket it opens
+    is a different thing: the chat stream carries ONE conversation's frames
+    and dies when the user switches rows, while this one carries a state
+    change for ANY of the caller's conversations and stays open for the
+    life of the page. Same one-shot, TTL'd, coordination-backed ticket
+    mechanism, under its own key prefix so a ticket for one can never open
+    the other.
+    """
+    _reject_restricted_principal(user, "open the status stream")
+    ticket = _issue_status_ticket(user["email"])
+    log_safe(user_id=user["id"], action="chat.status.ticket", resource=f"user:{user['email']}")
+    return {
+        "ws_ticket": ticket,
+        "ws_url": f"/api/chat/status/stream?ticket={ticket}",
+    }
+
+
+@router.websocket("/status/stream")
+async def ws_status_stream(ws: WebSocket, ticket: str) -> None:
+    """Forward every ``session_status`` frame published for one user.
+
+    Built exactly like ``ws_stream`` above (consume a one-shot ticket, then
+    accept) and like ``app/api/notifications_ws.py`` on the delivery side:
+    the coordination handler may run on the Redis listener THREAD rather
+    than this socket's event loop, so delivery is bounced onto the loop
+    captured here. Messages are forwarded verbatim — the publisher already
+    wrote the envelope, and re-encoding it here is one more place for the
+    two sides to drift.
+    """
+    try:
+        user_email = _consume_status_ticket(ticket)
+    except CoordinationUnavailable:
+        await ws.close(code=4503, reason="coordination_unavailable")
+        return
+    if user_email is None:
+        await ws.close(code=4401, reason="invalid_or_expired_ticket")
+        return
+
+    await ws.accept()
+    loop = asyncio.get_running_loop()
+
+    async def _deliver(raw: str) -> None:
+        try:
+            await ws.send_text(raw)
+        except Exception:
+            logger.warning("session status delivery failed")
+
+    def _handler(raw: str) -> None:
+        asyncio.run_coroutine_threadsafe(_deliver(raw), loop)
+
+    # Subscribe BEFORE announcing readiness: the client's reaction to
+    # ``ready`` is to fetch `GET /api/chat/sessions` for the snapshot, and a
+    # change published in the gap between the two would otherwise be lost
+    # with nothing to heal it. ``ready`` still arrives first in practice —
+    # nothing can be delivered until this coroutine yields, which the send
+    # below is.
+    unsubscribe = None
+    try:
+        unsubscribe = coordination().subscribe(status_channel(user_email), _handler)
+    except CoordinationUnavailable:
+        await ws.close(code=4503, reason="coordination_unavailable")
+        return
+
+    try:
+        await ws.send_json({"type": "ready"})
+        while True:
+            frame = await ws.receive_json()
+            # The only thing a client says on this socket: a keepalive, so a
+            # proxy between it and here never reaps an idle connection on a
+            # conversation that is quietly waiting for an approval.
+            if isinstance(frame, dict) and frame.get("type") == "ping":
+                await ws.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("error in chat status WS handler")
+    finally:
+        unsubscribe()
+
+
+@router.post("/sessions/{chat_id}/prepare", status_code=202)
+async def prepare_session(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """Pre-warm this session's sandbox, on the bet that a message is coming.
+
+    The browser calls this when the composer takes focus. On the kai-agent
+    provider the engine's pre-model envelope — the container, the workspace
+    materialization, the agent process and the MCP connects it blocks on — is
+    most of the wait before a first answer, and none of it depends on what the
+    user is about to type. Doing it while they type is the whole feature.
+
+    Always 202, never a failure the composer has to handle: a provider that
+    cannot pre-warm, an engine build without the route and a pre-warm that
+    simply errors all answer ``{"started": false}`` and leave the next message
+    to pay what it would have paid anyway. The only refusals are the ones that
+    are really about access — an unknown session, or someone else's.
+    """
+    # Before anything subscripts `user`: a restricted principal arrives as a
+    # frozen dataclass, so the ownership check below would raise TypeError and
+    # answer 500 where 403 is the answer. Same guard, same reason, as
+    # `create_session` — and an agent-API caller has no composer to focus.
+    _reject_restricted_principal(user, "pre-warm a conversation")
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"]:
+        raise HTTPException(404)
+    mgr = getattr(request.app.state, "chat_manager", None)
+    if mgr is None:
+        # An api-role replica hosts no sessions, so it has nothing to warm.
+        return {"started": False}
+    started = await mgr.prepare_session(chat_id, user["email"])
+    if started:
+        # Only the branch that actually spends something is audited: the
+        # deduped calls are the common case (one per focus) and would bury the
+        # log in rows describing work nobody did.
+        log_safe(user_id=user["id"], action="chat.session.prepare", resource=f"session:{chat_id}")
+    return {"started": started}
 
 
 def _message_sources(m, user: dict) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
-    route is owner-only (a non-owner 404s above), so resolution is always
-    scoped to the same account the row belongs to."""
+    route admits only the owner or a live co-drive participant (a stranger
+    404s above), so resolution is always scoped to the CALLER's own access,
+    never the row owner's — a participant sees exactly the sources their own
+    grants would show them, same as the owner would for themselves."""
     sources = sources_verdict(m.content or "", m.tool_calls, parts_to_tool_results(m.parts)).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user)
@@ -648,9 +1241,22 @@ async def list_messages(
     after_id: str | None = None,
     user: dict = Depends(require_chat_access),
 ):
+    """Load one session's transcript — the route the web client's
+    ``loadAndRenderHistory()`` calls on every ``/chat?session=<id>`` open,
+    including the owner's own reload.
+
+    Also admits a live co-drive participant, not just the owner (mirrors
+    ``reissue_ticket`` right above and ``GET /api/chat/{id}/messages`` in
+    ``app/api/chat_copresence.py``, which already did): a collaborator
+    invited into a co-session reaches this exact ``chat_id`` from the
+    "Shared with me" rows on ``/chats`` (``_chats_rows`` in
+    ``app/web/router.py``), and that link 404ing here — even though the
+    co-drive backend already supports them — is the reported symptom
+    ("your chat links still aren't working for me").
+    """
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
         raise HTTPException(404)
     msgs = repo.list_messages(chat_id, after_id=after_id)
     return [
@@ -670,8 +1276,9 @@ async def list_messages(
             # prompt must not surface under the owner's history) and
             # `renderMessage`'s peer-attribution badge, which otherwise
             # disappears on every reload. `/api/chat/copresence` already
-            # exposes the field to participants and this route is owner-only
-            # (a non-owner 404s above), so it discloses nothing new.
+            # exposed the field to participants, and this route now admits
+            # them too (a stranger still 404s above), so it discloses
+            # nothing new.
             "sender_email": m.sender_email,
             # Raw datetime, not .isoformat() — the app's datetime encoder
             # (app/serialization.py) labels the naive-UTC value `+00:00`;
@@ -679,6 +1286,13 @@ async def list_messages(
             # parsed it as local time, shifting every reloaded bubble's
             # timestamp by the viewer's UTC offset.
             "created_at": m.created_at,
+            # NULL on a row written before migration 0117, and always NULL on
+            # the frozen DuckDB backend (PG-only column, dropped on write —
+            # the `chat_messages` cache-token precedent). What the web client
+            # stamps onto the reloaded article so the feedback thumbs
+            # (POST .../feedback) know which turn a reload's answer belongs
+            # to, same as the live frame already carries (§3.2).
+            "turn_id": getattr(m, "turn_id", None),
             # Recomputed on read rather than stored (see app/chat/sources.py):
             # the pair it needs is already here, so this costs no column, no
             # migration step and no DuckDB/Postgres parity surface — and a
@@ -890,16 +1504,23 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     """WebSocket join route for co-drive participants.
 
     A participant who obtained a ticket via POST /api/chat/{id}/join-ticket
-    connects here to join a live co-session.  The route:
+    OR via the web client's own POST /api/chat/sessions/{id}/ticket (see
+    ``reissue_ticket``) connects here to join a co-session.  The route:
 
       1. Consumes the short-lived opaque ticket (same coordination-backed
          ticket mechanism as ws_stream) to recover (session_id, participant_email).
       2. Re-verifies that the email is a live (left_at IS NULL) participant
          of the session (SR-9: membership re-verified at WS connect time,
          not just at ticket issuance).
-      3. Calls mgr.add_sink(session_id, gate, participant_email), which
-         replays persisted history to the joiner and then fans out new
-         frames to them alongside the primary sink.
+      3. Calls ``mgr.add_sink(session_id, gate, participant_email,
+         replay_history=False, ensure_live=True)``, which spawns/resumes/
+         takes over the session if it isn't already live (the participant
+         may open before the owner ever has) and fans new frames out to the
+         joiner alongside the primary sink — WITHOUT replaying persisted
+         history, since the web client already loaded it via
+         ``GET /sessions/{id}/messages`` before opening this socket
+         (review on #2466: the old unconditional replay duplicated
+         every existing message).
 
     This is the ONLY path that calls add_sink for web co-drive joiners.
     The primary owner always connects via ws_stream (which calls attach).
@@ -1006,10 +1627,24 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
             return
 
     try:
-        # add_sink replays history and appends the gate to live.sinks.
-        # SR-9: raises PermissionError if participant left between accept()
-        # and add_sink(); close with 4403 in that case.
-        await mgr.add_sink(session_id, gate, participant_email)
+        # add_sink appends the gate to live.sinks. SR-9: raises PermissionError
+        # if participant left between accept() and add_sink(); close with 4403
+        # in that case.
+        #
+        # replay_history=False: this route's web client already loaded history
+        # via GET /sessions/{id}/messages before opening this socket (the same
+        # reason attach()'s _seat_sink never replays it either) — add_sink's
+        # legacy persisted-history replay is for callers with no such REST
+        # step (Slack cross-surface); leaving it on here duplicated every
+        # existing message (review on #2466).
+        #
+        # ensure_live=True: a participant may open a shared session before its
+        # owner ever has, in which case add_sink's ordinary "already live or
+        # 404" contract closed the socket 4404 even though the co-drive
+        # backend fully supports a cold start here — this runs the same
+        # spawn/resume/take-over decision tree attach() uses (review on
+        # #2466).
+        await mgr.add_sink(session_id, gate, participant_email, replay_history=False, ensure_live=True)
         await _flush_gap_replay(ws, gate, mgr, session_id, last_seq)
         await joiner_reader_loop()
     except PermissionError:

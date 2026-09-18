@@ -117,6 +117,72 @@ The orchestrator installs/loads the extension, reads the token from the environm
 ATTACHes the external source so remote views resolve correctly. This mechanism is generic —
 any connector can use it. Auth credentials are never stored in `extract.duckdb`.
 
+**`table_registry` gates the replay, not the file** (`src/remote_attach_gate.py`).
+A `_remote_attach` row is only obeyed for a `source_type` that still has at least
+one registered `query_mode='remote'` table. The extract directory is derived state
+and outlives the registration: unregistering every table of a source (and clearing
+its `data_source.<source>` connection) used to leave the row behind, and every
+`rebuild()`, every read-only connection open on the legacy analytics backend, and
+every app start kept logging into the external warehouse with the stored credential
+and running catalog discovery (#2587). An orphan is now skipped with one warning
+naming the directory; the gate fails **closed** when the registry cannot be read —
+except in the startup extension prewarm, which only `INSTALL`s and sends no
+credential anywhere.
+
+**Revocation reaches an ATTACH that already exists.** The DuckLake reader holds
+its attaches for the life of the process, so a check that only guarded a *new*
+attach would leave a disconnected source queryable — with its credential —
+until a restart (CWE-613). Every row is checked on every pass, and a refused
+alias that is still attached is `DETACH`ed. To keep that off the per-request
+budget the registry view is cached process-wide for
+`AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30; `0` revalidates every
+query) rather than the check being skipped — the rebuild, the ownership
+pre-scan and the prewarm always read fresh, so registering a table still takes
+effect on the very next rebuild. `TableRegistryRepository.register` / `unregister` (both backends) invalidate
+that cache, so any registry write — a registration and a `query_mode` flip as much
+as a delete, `register` being an upsert — takes effect immediately in its own
+process and within the TTL elsewhere; there is no cross-process invalidation
+bus yet. It lives on the repository rather than on each handler because the
+writers are spread across four modules and one that forgets is the coupling
+failure this whole issue was about.
+
+A remote `_meta` row no registry row backs is dropped from three more surfaces
+in the same pass, because each would otherwise keep treating it as live: the
+master view, the `sync_state` row (`_build_manifest_for_user` defaults a
+registry-less sync_state row to `query_mode='local'`, so it would advertise a
+parquet to `agnes pull` that does not exist) and the `view_ownership` claim
+(which would park the view name so no live source could ever take it). A
+`sync_state` row an earlier rebuild already wrote is left alone: this stops the
+orphan being *republished*, it does not delete bookkeeping. Deleting it needs
+provenance on the row to be safe, and that provenance now exists:
+`sync_state.key_kind` (#2606) records whether `table_id` is a registry id or a
+bare name, so an orphan can be told from a live table's row instead of guessed
+at — see "Sync state key provenance" below. This
+applies on both analytics backends — the legacy `_attach_and_create_views` and
+the DuckLake `_ingest_source_ducklake`, which would otherwise re-claim the
+names its own pre-scan had just released. Local and materialized rows in the
+same extract are untouched. An unreadable registry releases **no** ownership —
+that refusal means "unknown", not "gone", so it goes through
+`_scan_meta_pairs`'s existing `clean=False` valve and skips reconcile entirely.
+
+Note the two grains. The ATTACH decision (`RemoteAttachGate.allows`) is
+per-**source**, because an ATTACH is; one live remote table is reason enough to
+log in, and refusing it would take the survivors down too. Everything above is
+per-**table** (`allows_table`), because `_meta` rows are. They come apart on a
+*partial* unregistration: drop one of a source's two remote tables and the
+source stays registered, while nothing rebuilds a Snowflake or Databricks
+extract on unregistration the way `unregister_table` does a BigQuery one — so
+the dropped table's row would sit there being republished. Gating per row makes
+the rebuild correct on its own instead of depending on a connector having re-run.
+
+What stops the orphan existing is the connector side: each
+`rebuild_from_registry` strips the row
+(`src/remote_attach_cleanup.py::disarm_remote_attach`) on the nothing-to-build
+branches instead of returning `skipped` with the file untouched. The extract
+*directory* is deliberately never removed by the unregister handler — that
+races a concurrent registration of another table under the same source, and a
+wrong delete costs an operator their parquets while a wrong keep costs disk.
+
 ---
 
 ## SyncOrchestrator
@@ -134,6 +200,7 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 3. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
 4. For each source: `ATTACH '{db_file}' AS {source_name} (READ_ONLY)`.
 5. Handle `_remote_attach` — install extension, read token from env, ATTACH external source.
+   Skipped for a source with no registered `query_mode='remote'` row (see above).
 6. Read `_meta`, validate each `table_name` identifier, create `CREATE OR REPLACE VIEW`.
 7. Update `sync_state` in `system.duckdb` (mtime-based hash, no full file read).
 8. `CHECKPOINT` and close the temp connection.
@@ -151,6 +218,114 @@ see below.
 
 Both `source_name` and `table_name` are checked against `^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`
 before being interpolated into SQL. Invalid names are skipped with a warning.
+
+### Sync state key provenance
+
+`sync_state.table_id` (and `sync_history.table_id`) holds **either** a
+`table_registry.id` **or** a bare table name. `src/sync_state_key.py` is the
+one place a writer decides which: the registry id when the table's name
+resolves to a registered row, otherwise the name unchanged, so an unregistered
+or since-renamed table keeps its bookkeeping instead of losing it.
+
+The two meanings collide whenever one table's **name** equals another table's
+**id**, and for a long time the row recorded nothing about which of them it
+carried. A leftover row named `sales`, from a source that is no longer
+connected, was resolved id-first onto a live table registered as `Sales`
+(id `sales`) — so the manifest advertised that table with the stale row's hash
+and a parquet stem that does not exist, and `/api/admin/registry`,
+`agnes catalog`, the package pages, the access-policy mapping probe and the
+distribution mirror all reported the same row as its status (#2606). Nothing
+at the reader or in a cleanup could fix it: from the row alone, deleting it
+costs a live table its manifest entry and keeping it mis-advertises.
+
+`sync_state.key_kind` is that provenance — `'id'`, `'name'`, or `'unknown'`:
+
+- **Writers** get it from `resolve_sync_state_key_and_kind(name, registry_row)`,
+  which returns the key and the branch it took together. It cannot be
+  recomputed later from the stored value, which is the whole point: both
+  branches can produce the same string.
+- **Readers** never index `table_registry` themselves. Row -> table goes
+  through `registry_row_for_sync_state_row`, table -> row through
+  `sync_state_row_for_registry_row`; both keep the historical
+  id-first/name-second lookup and simply refuse a hit the row's own `key_kind`
+  contradicts.
+- **`'unknown'`** is a row written before the column existed, and every row on
+  the frozen DuckDB app-state backend — the column is Postgres-only under the
+  A3 ratchet (`docs/migrations.md` -> "Extending an EXISTING (frozen pre-A3)
+  pair"). Such a row keeps the exact pre-#2606 resolution, so this is not a
+  flag day; its next sync stamps it authoritatively.
+- **Orphan policy.** A row that DECLARES a kind and that no registry row
+  answers to is an orphan: its table is absent from the catalog, so it has no
+  `query_mode`, no `source_type` and no RBAC gate of its own.
+  `_build_manifest_for_user` omits it (one warning per build naming the keys)
+  and the distribution mirror skips it, rather than serving a download the
+  registry never authorised. Both kinds count — an id-keyed row whose id is
+  gone is what a failed unregister cleanup leaves behind — and an `'unknown'`
+  row is never called an orphan, having made no claim to contradict
+  (`is_orphan_sync_state_row`).
+- **The one shape it cannot decide.** An unstamped row keyed by the `id` of a
+  differently-named table is either that table's own row or an orphan named
+  after its id, and nothing on the row tells them apart. It keeps being served
+  (the recoverable direction the issue chose: withholding costs a live table
+  its manifest entry until a sync that a rebuild will not trigger), but the
+  manifest build now names the collision in a warning so an operator can end
+  it deliberately — syncing that table rewrites its row with real provenance.
+  `id == name` rows are not ambiguous and are not reported.
+- **Writes, not just reads.** `key_kind` moves only *upwards* on an upsert
+  (`key_kind_upsert_sql`): `'id'` always wins because it is a proof (a
+  resolver found the registry row), `'name'` is taken only over `'unknown'`
+  because it is the absence of that proof. Both directions of one collision
+  force the asymmetry — a live table's first failure can land on a key an
+  orphan holds, and leaving it `'name'` makes every reader refuse it so the
+  failure is invisible; letting `'name'` win the other way lets a writer whose
+  lookup missed downgrade a healthy resolved row. Unregistering a table
+  likewise clears a key only when no still-registered table resolves to the
+  row under it — `clear_for_table` drops the whole `sync_history` trail, and
+  the id and name namespaces overlap. That verdict and its DELETE run under
+  the per-table registry write lock **for the key being cleared**, not the one
+  the registry drop took, so a replacement registration cannot sync between
+  them and lose its fresh row. A `'name'` -> `'id'` upgrade is treated as an
+  identity replacement, not a status update: the row's whole snapshot
+  (`last_sync`, `rows`, sizes, `columns`, `hash`, `parts`) is cleared, because
+  preserving it — which is right while a row stays one table's — would hand
+  the new owner the previous one's hash and timestamp. Its `sync_history`
+  goes with it, since that trail carries no provenance of its own and would
+  otherwise show the previous table's runs as the new owner's. The mirror
+  case is refused outright: a write from the NAME branch (which is what the
+  branch means — no registry row carried that name) never lands on a row
+  already claimed as some table's `'id'`, because `key_kind_upsert_sql` would
+  keep the `'id'` while the rest of the write replaced that table's hash,
+  timestamp and status, and no reader could tell. Both decisions are taken
+  under a transaction-scoped advisory lock on the key rather than a row lock:
+  `FOR UPDATE` protects only a row that exists, so on a key neither writer had
+  created yet both passed the verdict and Postgres serialized them at the
+  primary key with no second check.
+- **Every surface, not just the loud ones.** A keyed `get_table_state(id)` is
+  the same collision on a quieter surface — the registry list refuses the
+  orphan and then the table page renders it. So the detail views (catalog page,
+  chat citation panel), the diagnostics (support bundle, `/api/v2` sample 404
+  detail), the Tables lens delivery map, the incremental-sync **watermark**
+  read and both **cadence gates** (`filter_due_tables` for the connector path,
+  the materialized pass's own) all go through the same two helpers. The last
+  three matter most: those are not display surfaces. A foreign `last_sync`
+  moves `changedSince` forward and silently skips rows, or suppresses the sync
+  outright so the table is never synced at all.
+
+The migration's backfill (`0129_sync_state_key_kind`) stamps `'name'` only
+where the label cannot attach the row to anything: a key matching **neither** a
+`table_registry.id` **nor** a `table_registry.name`. Such a row is an orphan
+under either reading, which is what the omit-an-orphan policy keys on.
+Everything else stays `'unknown'` and keeps the resolution it has today,
+because neither branch is provable: a key matching an id is the ambiguous case
+itself, and a key matching a *name* is not provably name-keyed either — a table
+registered with `id != name` writes an id-keyed row, and `unregister_table` used
+to clear `sync_state` by name alone, so that row could outlive its registration.
+(It no longer can: unregister clears by both keys.)
+
+The parquet **filename** is a separate, unrelated convention: the extractor and
+the materialize pass name files after `table_registry.name`, never the id, so a
+reader that needs the actual bytes resolves the registry row and uses its
+`name`. `key_kind` does not touch that.
 
 ---
 
@@ -541,6 +716,50 @@ condition, and why N single-worker replicas beat `UVICORN_WORKERS > 1` on
 a gateway — lives in [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Multi-process →
 Multi-replica chat HA*.
 
+**Suggested actions ↔ corporate memory.** The `next_actions` chips the web
+chat draws under an answer are measured — sending one records a
+`chat.next_action.accept` usage event, read back at `GET
+/api/admin/telemetry/next-actions` — and can be fed by corporate memory: a
+knowledge item's *follow-ups* (typed catalog refs, `app/chat/
+next_actions_memory.py`) become a third, badged chip under an answer whose
+`sources` block cites one of them, and the daily `next-action-mining` worker
+job proposes new follow-ups into the review queue from what readers actually
+sent. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
+
+### Per-user session status stream
+
+The chat WebSocket above is per-CONVERSATION: the browser holds exactly
+one, to the session it has open, and closes it on every switch. A session
+left behind keeps running, and an approval or question card raised on it
+stays pending for the gate's whole timeout — so a second, per-USER channel
+carries the one thing a browser needs to know about conversations it is
+not watching: what state each of them is in.
+
+- **Derivation** (`app/chat/session_status.py`): a live session is
+  `awaiting_approval` (a pending approval card), else `awaiting_answer` (a
+  pending question card), else `running` (a turn in flight), else `idle`.
+  An `idle` status also names what ended the last turn — `completed`,
+  `error`, `cancelled` or `budget` (a tool-call-budget stall) — and that
+  `outcome` is `null` for every other state.
+- **Publication**: `ChatManager._publish_status` runs at every site where
+  a turn starts or ends and wherever a pending card appears or clears. It
+  publishes only on a CHANGE of `(state, outcome)`, so the
+  `assistant_message` and the `done` behind it — which both end the same
+  turn — produce one frame, not two. Publishing is best-effort: a
+  coordination outage is logged and the turn continues.
+- **Transport**: pub/sub channel `chat-status:{user_email}` carries
+  `{"type": "session_status", "chat_id", "state", "outcome", "turn_id",
+  "at"}`; the same payload (minus the envelope type) is written to the
+  coordination KV under `chat-status:{chat_id}` with a 7-day TTL as a
+  snapshot. `GET /api/chat/sessions` returns that snapshot per row as
+  `status` (first paint), and `POST /api/chat/status/ticket` →
+  `WS /api/chat/status/stream?ticket=…` streams the live changes (the
+  same one-shot, 60 s, coordination-backed ticket the chat socket uses,
+  under its own key prefix; `{"type": "ping"}` → `{"type": "pong"}` keeps
+  proxies from reaping an idle socket). Delivery is bounced onto the
+  socket's own event loop, because the redis backend's listener runs on
+  its own thread.
+
 ### Corporate-memory privacy boundary
 
 `is_personal` on `knowledge_items` is enforced as an authorization rule at every read site, not a UI hint:
@@ -745,6 +964,143 @@ network recreation. For a non-Terraform host
 the VM service account regardless — the firewall rule is defense-in-depth, not a
 substitute for a narrowly-scoped SA.
 
+### App-owned tables
+
+A hosted app can declare tables and append rows to them, giving a
+survey/form app somewhere Agnes-governed to write its collected data —
+`PUT /api/data-apps/{slug}/tables/{table}` (declare/evolve) and
+`POST /api/data-apps/{slug}/tables/{table}/rows` (append); CLI `agnes app
+tables …`, MCP `data_app_table*`. Rows are **append-only**: the server stamps
+`_submission_id` (UUID), `_submitted_at` (timestamp) and `_submitted_by`
+(identity, see below) on every row — an app never updates or deletes a row
+it already wrote.
+
+Storage reuses the existing `extract.duckdb` contract, one source directory
+per app:
+
+```
+${DATA_DIR}/extracts/data_app_<app_id>/
+├── extract.duckdb                        # _meta row + inner view per table
+├── .locks/<view>.lock                    # fcntl advisory lock, one per table
+└── data/<view>/
+    ├── _schema.parquet                   # 0-row typed part, rewritten on column add
+    ├── 20260909T101500123456Z-3f9c2a1b.parquet   # one part per append request
+    └── compact-20260910T061500Z-7e4d1a2b.parquet # nightly merge output
+```
+
+`<view>` is `app_<slug.replace("-","_")>_<table>` (slugs never contain `_`,
+so the mapping is injective) and is, by construction, the SAME string as the
+`table_registry` id/name, the inner view, and the master view an analyst
+queries — `SELECT * FROM app_<slug>_<table>` works from `agnes query`, chat,
+or MCP exactly like any other table. The registry row is
+`source_type="data_app"`, `query_mode="local"`, `server_only=true` — it never
+reaches `agnes pull`'s manifest, since a respondent's raw answers are not
+something to hand out as a laptop parquet by default (see RBAC below). The
+view name budget is 64 characters (`src/identifier_validation.py`); a
+declaration that would exceed it is refused (`422 table_id_too_long`,
+reporting the remaining budget) rather than silently truncated.
+
+A declare writes the schema part and the `extract.duckdb` `_meta` row/inner
+view synchronously, then triggers one `SyncOrchestrator().rebuild_source()`
+so the new master view exists immediately. An append publishes its parquet
+part and then bumps the declaration's counters in Postgres; if that second
+step fails the part is withdrawn again (under the table lock) so the failed
+request leaves nothing behind, and a client-chosen `idempotency_key` makes a
+retry replay the earlier part — the part's filename carries a tag derived from
+the key, so the guarantee survives a crash between the two steps and lasts
+until compaction merges the part away. An append does **not** rebuild:
+it writes one new parquet part under `data/<view>/` and the inner view (a
+glob over `data/<view>/*.parquet` with `union_by_name=true`) picks it up at
+query time on the legacy DuckDB backend — the `_meta` row's `rows`/`size_bytes`
+refresh is best-effort (a same-process RW open of `extract.duckdb` can
+transiently collide with the read path's own attach; the nightly compaction
+sweep is the authoritative refresh). On the **DuckLake** analytics backend,
+which is copy-ingest rather than ATTACH, an append instead schedules a
+debounced per-source `rebuild_source()` (at most once per 60 s per source) —
+so a just-appended row can lag briefly before it is queryable there. Every
+rebuild the platform still *owes* (a declare/append/delete whose refresh
+failed, or a debounce timer a worker restart discarded) is also recorded as a
+marker file under `extracts/.data_app_rebuild_pending/<source>`: the next
+append or declaration on that source and the nightly compaction sweep pick the
+marker up and clear it once a rebuild succeeds, and the declare/delete
+responses and audit rows report `"rebuild": "pending"` rather than a silent
+success.
+Declaring too many tables, too many columns, too large a request, or too
+much total data all fail with a typed error (`tables_quota_exceeded`,
+`too_many_columns`, `request_too_large`, …) rather than silently degrading.
+
+**Compaction** runs once daily (06:15, `POST /api/data-apps/compact-tables`,
+scheduler job `data-app-tables-compact`): parts older than
+`data_apps.tables_compact_after_hours` are merged into one `compact-*.parquet`
+part per table (a table already larger than `data_apps.tables_compact_max_bytes`
+is skipped for that sweep), which also corrects any drift in the
+`_meta` row counts and the declaration's `row_count`/`size_bytes`/`part_count`
+(a compaction interrupted between publishing its merged part and unlinking
+the inputs is finished by the next locked operation on the table — append or
+sweep — which recounts the stats right away, since the running counters still
+describe the pre-merge part set; the commit manifest is fsync'd before the
+merged part is published and the same candidate list is stored in the merged
+parquet's key-value metadata, so an unreadable manifest is repaired from the
+committed artifact — and if even that is missing, the manifest is kept and
+compaction of that table refuses with `CompactionRecoveryError` until an
+operator resolves it, rather than merging the duplicates for good). Declarations, appends, deletes and
+compaction serialize on per-app/per-table `fcntl` advisory locks under
+`<source>/.locks/`, which are **host-local**: the assumption is one shared
+`DATA_DIR` per host (the compose topology, the same assumption the Jira
+connector's month-file locks make). A role-split deployment whose API
+replicas write the same `DATA_DIR` from different hosts must not enable
+app-owned tables until that lock is moved onto the coordination lease
+(`try_acquire_op_lease`); the Postgres `UNIQUE(app_id, table_name)` on
+declarations is the only cross-host guard today. An append additionally runs the same merge *inline*, on the
+oldest half of a table's parts, once it crosses
+`data_apps.tables_inline_compact_threshold` parts — a table that still can't
+be brought under `tables_max_parts_per_table` even after that fails the
+append with `429 too_fragmented` rather than growing without bound between
+nightly sweeps.
+
+**Access:** only the app's owner and an Admin can read a table's declaration,
+stats, or rows (`GET`/`PUT`/`POST rows`) — a `resource_grants` DATA_APP grant
+that lets someone open the app does **not** also let them read what other
+people submitted to it. Wider sharing goes through the normal path: an admin
+adds the (`server_only`) table to a data package and grants that package to
+a group, the same as any other table. Because the row is `server_only`, a
+[table access policy](table-access-policies.md) can still be attached on top
+for row/column filtering.
+
+**Identity.** In *owner* data-identity mode the only credential in the
+container is the owner-scoped `AGNES_TOKEN`, so `_submitted_by` is populated
+only when the app forwards the `X-Agnes-Viewer` request header it received
+back as the append's `viewer_assertion` body field — an HS256 JWT the proxy
+already attaches to every inbound request, verified server-side but naming
+an identity the APP OWNER could forge for their own app (never absent
+without the app cooperating). In *viewer* data-identity mode the app instead
+forwards a server-signed, short-lived viewer token as its own bearer
+credential, which resolves to a verified `_submitted_by` with no
+forgery surface. Either way a caller who supplies a `viewer_assertion` that
+fails verification gets `422 invalid_viewer_assertion` — never a silent
+anonymous row.
+
+**Postgres-only.** Declarations, stats and column lists live in the
+`data_app_tables` table (migration `0116`,
+`src/repositories/data_app_tables_pg.py`) — there is no DuckDB app-state
+sibling (A3 ratchet). On an instance still running the DuckDB app-state
+backend every route under `/api/data-apps/{slug}/tables*` answers the typed
+`501 requires_postgres_backend` rather than a raw crash.
+
+**Deploy-time declaration.** `agnes-config/tables.json` in an internal app
+repo is applied on every `POST /api/data-apps/{slug}/deploy` (soft-fail: a
+malformed or conflicting entry is reported in the deploy response, never
+blocks the deploy) — the REST API and this file are both first-class ways to
+declare a schema, so an app can ship its schema as code instead of (or in
+addition to) declaring it at startup.
+
+**Lifecycle.** Deleting a draft purges its tables with it (drafts have their
+own namespace, so nothing else is affected). Deleting the app itself does
+**not** delete its tables — an admin/owner deletes them explicitly
+(`DELETE /api/data-apps/{slug}/tables/{table}`), and an admin can also purge
+an orphaned declaration (the app row already gone) once there is no owner
+left to authorize against.
+
 ---
 
 ## Background Jobs
@@ -822,7 +1178,15 @@ both app-state backends, and polled by the crawl at the SAME two points the
 timeout already checks (unconditionally between delta pages, every 10
 completed items between files), recording `interrupted_reason: "stopped"`.
 A stale flag left over from a previous run is cleared at the START of the
-next one, so a stop can never reach forward past the run it was meant for.
+next one — by comparing the job the flag names (`stop_job_id`) against the
+job that is triggering, so a stop can never reach forward past the run it was
+meant for, and one aimed at a trigger that was merely still queued is never
+mistaken for stale. A separate, monotonic per-connection **run generation**
+(claimed atomically by every trigger, re-checked by the inline crawl, the
+shard planner and every shard child before their own side effects) is what
+stops a handler that outlived its own force-cancelled job: unlike the stop
+flag, which a legitimate retrigger deliberately clears, a generation cannot
+be cleared out from under a zombie.
 Those three reasons, and only those three, mean the persisted state
 describes exactly what was ingested, so a reader may promise that the next
 run resumes. The live checkpoint also carries an `activity` block (current
@@ -1015,7 +1379,8 @@ load-bearing.
 | Ingest | `POST /api/collections/{id}/files` internals, `corpus_files` repos | collection + stable_id + markdown; source-neutral idempotence |
 | Facts extraction | `connectors/sharepoint/facts_extraction.py`, `facts_prompt.py` | reads ingested markdown from collections; no source types anywhere |
 | Run observability | `extraction_runs` (PG), `app/api/admin_extraction.py` | keyed by `connection_id` only — any connector's runs land here |
-| Cooperative stop | `config.extraction.stop_requested_at` on `source_connections` | generic column, generic endpoint mechanics |
+| Cooperative stop | `config.extraction.stop_requested_at`/`stop_job_id` on `source_connections` | generic column, generic endpoint mechanics |
+| Run ownership | `config.extraction.run_generation` on `source_connections` | generic **storage** (any connector's row already has the column, no schema work), but only the SharePoint crawl claims and checks it today — another connector inherits the counter, not the protection, until its own trigger claims a generation and its own checkpoints re-check it |
 | Configuration | instance-wide `extraction.*` (timeouts, concurrency, LLM stages) | not namespaced per source |
 | Cost accounting | stage-keyed `usage` (`ner`/`ocr`/`facts`), `src/llm_pricing.py` | per run, source-blind |
 | UI | the data-sources card's Run / Run history / activity / preview panels | render the generic endpoints above |

@@ -202,6 +202,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="onboarding",
+        config_keys=("features", "onboarding_enabled"),
+        env_var="AGNES_ONBOARDING_ENABLED",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The unattended ANALYST onboarding layer: all four guided coach-mark "
+            "tours (the welcome walkthrough on /chat, the /agents and Connect cards, "
+            "the skill-builder mark) and the analyst checklist card in the rail foot, "
+            "with its popover, its replay control and the profile menu's 'Start over "
+            "onboarding' entry. The ADMIN setup chain is a different card and is not "
+            "affected — an operator silencing the walkthrough keeps their own "
+            "instance-setup progress. ON by default — this is a kill switch for an "
+            "instance whose users already know the product, or one whose operator "
+            "would rather introduce it their own way, not a new feature. Off gates "
+            "UI only: /api/chat/journey keeps serving and keeps recording steps, so "
+            "progress is intact and flipping it back on resumes each user exactly "
+            "where they were. Deliberately NOT covered: the chat's own greeting and "
+            "the empty-Stack question that recommends data packages, which answer a "
+            "user's question rather than narrating over it."
+        ),
+    ),
+    Switch(
         name="guardrails",
         config_keys=("guardrails", "enabled"),
         env_var="AGNES_GUARDRAILS_ENABLED",
@@ -304,6 +330,20 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis",
+        config_keys=("session_analysis", "enabled"),
+        env_var="AGNES_SESSION_ANALYSIS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "On-instance conversation facet extraction (/admin/session-analysis). "
+            "Costs one LLM call per conversation — off by default."
+        ),
+    ),
+    Switch(
         name="data_apps",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",
@@ -381,25 +421,41 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="experience",
-        config_keys=("instance", "experience"),
-        env_var="AGNES_INSTANCE_EXPERIENCE",
+        name="rail_library_bands",
+        config_keys=("library", "rail_bands"),
+        env_var="AGNES_RAIL_LIBRARY_BANDS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Show the Marketplace, Data Packages and Memory rows as siblings of Library in "
+            "the rail. Off by default: the three sections stay reachable at "
+            "/library?scope=available, ?section=data_package and ?section=memory_domain, and "
+            "the Library row itself highlights for all three while their own rows are hidden. "
+            "Turn on for an instance whose analysts don't already know those query strings."
+        ),
+    ),
+    Switch(
+        name="nav_style",
+        config_keys=("instance", "nav_style"),
+        env_var="AGNES_NAV_STYLE",
         kind="select",
-        options=("redesign",),
-        default="redesign",
+        options=("rail", "topbar"),
+        default="rail",
         effect="live",
         category="product",
         editable=True,
         on_invalid="default",
         description=(
-            "Experience preset — retired as a choice; `redesign` is now the only option and "
-            "the default. The entry is kept (rather than removed outright) only so existing "
-            "yaml/env values of `instance.experience` don't error — any value other than "
-            "`redesign` (including the old `classic`) falls back to the default via "
-            '`on_invalid="default"`. Still changes only the DEFAULTS of the coupled knobs '
-            "(instance.theme → paper, features.stack_auto_membership → true); any per-knob "
-            "env/yaml setting still wins. Chrome layout is NOT among them — the rail is "
-            "unconditional, independent of this preset."
+            "Where the navigation sits. `rail` (default) is the left column; `topbar` lays "
+            "the SAME destinations across the top as a 56px bar — one presentation of one "
+            "navigation, not a second chrome: template, markup and scripts are shared, and a "
+            "guard test fails if a rail zone has no declared placement in the bar. In the bar, "
+            "Chats, Agents and the connect link fold behind a \u2026 menu and the setup progress "
+            "collapses to its ring; below 1024px the rail's mobile behaviour applies either "
+            "way. A separate axis from the retired `ui_layout`, which stays inert."
         ),
     ),
     Switch(
@@ -666,6 +722,29 @@ SWITCHES: tuple[Switch, ...] = (
             "columns. Gates ATTACHING a policy (PUT /api/admin/registry/{id}'s setter) "
             "only — a table that already carries one stays protected regardless of this "
             "flag. New feature — off by default."
+        ),
+    ),
+    Switch(
+        name="access_policy_auto_snapshot_max_bytes",
+        config_keys=("access_policies", "max_bytes_per_auto_snapshot"),
+        env_var="AGNES_ACCESS_POLICY_AUTO_SNAPSHOT_MAX_BYTES",
+        kind="int",
+        default=10 * 2**30,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Cost guardrail (bytes) for `agnes pull`'s auto-snapshot of an "
+            "access-policied `server_only` table (#2536, follow-up to #1979): the "
+            "first time an analyst has no local copy, `pull` fetches their own "
+            "filtered slice via the same mechanism `agnes snapshot create` uses, "
+            "gated by this estimate check (mirrors "
+            "`data_source.bigquery.max_bytes_per_materialize`'s own pattern). "
+            "Exceeding the cap -- or the table's engine being unable to price the "
+            "scan at all -- never silently skips: `agnes pull` names the table and "
+            "points at `agnes snapshot create <table> --select ... --where ...` "
+            "instead. Set 0 to disable auto-snapshot entirely (falls back to the "
+            "plain skip)."
         ),
     ),
     Switch(

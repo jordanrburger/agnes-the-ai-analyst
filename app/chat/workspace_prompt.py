@@ -21,11 +21,78 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
+def resolve_prompt_user(user_email: str, conn: Optional[Any] = None) -> Optional[dict[str, Any]]:
+    """The user record the prompt renderer needs, with authority RESOLVED.
+
+    ``users_repo().get_by_email()`` returns a ``users`` row, and that table has
+    no ``is_admin`` column — admin is membership of the ``Admin`` system group
+    (``docs/RBAC.md``). Handing the bare row to ``src/claude_md.py``, which
+    builds the template's ``user.is_admin`` as ``bool(user.get("is_admin"))``,
+    therefore yielded **False for everyone**: the shipped template's admin
+    branch was unreachable in production and every admin was told "This account
+    is not in the Admin group" while ``admin_*`` tools worked in the same
+    session. Same for ``user.groups``, which the template documents and which
+    was always empty.
+
+    Resolution goes through ``is_user_admin`` rather than a group-name test of
+    our own: it is the choke point every admin gate is built out of, and it is
+    what suppresses god-mode under an active view-as, so a prompt rendered
+    while viewing as someone else describes *that* authority.
+
+    **Fails closed.** A lookup that raises resolves to non-admin with no
+    groups. A prompt that under-claims costs the agent a refusal it could have
+    avoided; one that over-claims invites it to attempt privileged work and
+    narrate authority it does not have.
+
+    Returns ``None`` for an unknown address, matching the caller's contract of
+    falling back to the bundled static prompt rather than rendering a
+    half-known user.
+
+    **Who consumes these two fields.** The SHIPPED template deliberately does
+    not: its admin section is identical for every account, because prose that
+    states as fact which group the reader is in is wrong the moment its input
+    is, and an agent asking about its own authority should call
+    ``effective_access`` instead of reading a snapshot taken at spawn. They
+    stay resolved because ``build_claude_md_context``'s ``user`` mapping is a
+    documented contract for OPERATOR-AUTHORED templates
+    (``/admin/workspace-prompt``), and an operator who branches on
+    ``user.is_admin`` must get the real answer rather than the ``users``-row
+    ``False`` that made the shipped branch unreachable.
+
+    A template author needs one ordering rule: **``is_admin`` is
+    authoritative, ``groups`` is advisory.** The two are independent reads and
+    each fails closed on its own, so a group-name lookup that raises pairs a
+    true ``is_admin`` with an empty ``groups`` — correct, since Admin is
+    god-mode on every authorization check regardless of what the group listing
+    could be read back as. Never infer non-admin from an empty ``groups``.
+    """
+    from src.repositories import user_group_members_repo, users_repo
+
+    u = users_repo().get_by_email(user_email)
+    if not u:
+        return None
+    resolved = dict(u)
+    try:
+        from app.auth.access import is_user_admin
+
+        resolved["is_admin"] = bool(is_user_admin(str(u.get("id") or ""), conn))
+    except Exception:
+        logger.exception("resolving admin authority failed for %s; rendering as non-admin", user_email)
+        resolved["is_admin"] = False
+    try:
+        resolved["groups"] = list(user_group_members_repo().list_group_names_for_user(str(u.get("id") or "")))
+    except Exception:
+        logger.exception("resolving group names failed for %s; rendering with none", user_email)
+        resolved["groups"] = []
+    return resolved
+
+
 def render_sandbox_workspace_prompt(
     user_email: str,
     *,
     server_url: Optional[str] = None,
     conn: Optional[Any] = None,
+    has_cli: bool = True,
     now: Optional[datetime] = None,
 ) -> Optional[str]:
     """Render the analyst CLAUDE.md (admin Workspace Prompt override or shipped
@@ -35,8 +102,11 @@ def render_sandbox_workspace_prompt(
     Returns ``None`` on any failure so a caller falls back to the bundled
     static CLAUDE.md rather than failing to prepare a workspace at all.
 
-    ``server_url`` defaults to ``agnes_server_url()``, the same fallback chain
-    the sandbox env uses (``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback).
+    ``server_url`` defaults to ``agnes_server_url()`` with no provider — the
+    public-first chain (``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback),
+    which is right for this default's only caller, the embedded ``kai-agent``
+    engine's remote sandbox. The native/docker seed passes its own value,
+    resolved with ``provider="docker"`` in app/main.py (#2418).
 
     ``conn`` is optional and stays optional on purpose: this module opens no
     connection of its own. ``resolve_prompt`` binds a supplied DuckDB
@@ -47,6 +117,14 @@ def render_sandbox_workspace_prompt(
     ``tests/test_backend_split_guard.py``. A caller that already holds a
     request-scoped connection may pass it; on Postgres it must not.
 
+    ``has_cli`` says whether the sandbox this prompt is for actually ships the
+    ``agnes`` binary. The native/docker sandbox image does (it stages the wheel
+    at build time); the embedded engine's sandbox image does NOT, and telling
+    that agent to "run ``agnes catalog``" costs it a Bash call that exits 127
+    and a round trip to recover — measured on a dev instance before this flag
+    existed. The same tools are reachable there as MCP tools of the same name,
+    which is what the template says instead when this is ``False``.
+
     ``now`` pins the rendered clock. Leave it unset for a document written once
     at workspace init. Pin it when the SAME bytes must come out for the same
     inputs: the shipped template ends with "generated {{ today }}", so an
@@ -55,19 +133,19 @@ def render_sandbox_workspace_prompt(
     try:
         from app.chat.manager import agnes_server_url
         from src.claude_md import render_claude_md
-        from src.repositories import users_repo
 
         # User read via the factory so it honors use_pg() — a direct
         # UserRepository(conn) read the frozen DuckDB system file on Postgres
-        # instances (#518).
-        u = users_repo().get_by_email(user_email)
+        # instances (#518) — and authority RESOLVED rather than read off a
+        # column that does not exist; see `resolve_prompt_user`.
+        u = resolve_prompt_user(user_email, conn)
         if not u:
             return None
         effective_url = agnes_server_url() if server_url is None else server_url
         # This is a chat sandbox — its filesystem is ephemeral and not the
         # analyst's own machine, so the rendered prompt must use the sandbox
         # wording (e.g. the Charts section's inline-SVG-only rule).
-        return render_claude_md(conn, user=u, server_url=effective_url, is_sandbox=True, now=now)
+        return render_claude_md(conn, user=u, server_url=effective_url, is_sandbox=True, has_cli=has_cli, now=now)
     except Exception:
         logger.exception("render workspace prompt failed for %s", user_email)
         return None

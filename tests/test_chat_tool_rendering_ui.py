@@ -100,12 +100,14 @@ def test_next_action_buttons_render_and_are_singular():
     assert js.count("_clearNextActions()") >= 2, "cleared on new turn AND before re-render"
 
 
-def test_next_action_click_reuses_the_suggestion_flow():
+def test_next_action_click_pre_fills_the_composer_and_stops():
+    """A chip hands the suggestion to the reader; it does not speak for them.
+    Full reasoning and the two live incidents behind the rule:
+    `tests/test_chat_next_actions_never_autosend.py`."""
     js = _read(CHAT_JS)
     body = js[js.index("function renderNextActions") : js.index("function _clearNextActions")]
-    assert 'dispatchEvent(new SubmitEvent("submit"' in body, (
-        "clicking a chip submits like the existing suggested-prompt buttons"
-    )
+    assert "ta.value = action" in body, "one click still fills the composer"
+    assert "SubmitEvent" not in body, "...and never sends it"
 
 
 def test_history_reload_restores_chips_only_when_the_answer_is_the_tail():
@@ -216,6 +218,9 @@ def test_tool_label_executable():
         # Track C7 (@delegation MVP) — the in-sandbox SDK tool
         # (app/chat/runner.py::_delegation_mcp_server) names itself this way.
         ["mcp__agnes-delegation__delegate_to_agent", {"agent_slug": "b-agent", "message": "hi"}],
+        # The engine's subagent dispatch arrives under either spelling.
+        ["Task", {"subagent_type": "kbc-sql-reviewer"}],
+        ["Agent", {"subagent_type": "kbc-sql-reviewer"}],
         ["totally_unknown_tool", {}],
         [None, None],
     ]
@@ -227,8 +232,10 @@ def test_tool_label_executable():
     assert res[3] == "Reading a file"
     assert res[4] == "Crm search accounts", "mcp prefix stripped, words humanized"
     assert res[5] == "Delegating to another agent"
-    assert res[6] == "Totally unknown tool"
-    assert res[7] == "tool"
+    assert res[6] == "Delegating to a subagent"
+    assert res[7] == "Delegating to a subagent", "the `Agent` spelling must not fall through to the humanizer"
+    assert res[8] == "Totally unknown tool"
+    assert res[9] == "tool"
     assert not any("mcp__" in r for r in res)
 
 
@@ -902,7 +909,11 @@ def test_errors_and_cancels_reach_the_transcript():
     js = _read(CHAT_JS)
     sw = js[js.index("switch (frame.type)") : js.index("function applySessionRename")]
     assert sw.count("renderSystemNote(") >= 3, "confirmation_required, error, cancelled"
-    body = js[js.index("function renderSystemNote") : js.index("function renderSystemNote") + 800]
+    # The WHOLE function, not a fixed byte window: the claim is about how the
+    # note gets its text, and a slice long enough to reach `textContent` today
+    # stops reaching it the moment a comment above it grows.
+    start = js.index("function renderSystemNote")
+    body = js[start : js.index("\n}", start)]
     assert "textContent" in body and ".innerHTML" not in body
 
 
@@ -995,6 +1006,26 @@ def test_collapse_cap_clears_an_ordinary_long_answer():
     stay far above an ordinary answer's height."""
     threshold = int(re.search(r"COLLAPSE_THRESHOLD_PX = (\d+)", _read(CHAT_JS)).group(1))
     assert threshold >= 2000, f"COLLAPSE_THRESHOLD_PX={threshold}px collapses ordinary answers; the cap is for extremes"
+
+
+def test_collapse_toggle_sits_directly_under_the_clipped_body():
+    """The "Show more" button undoes the clamp on .msg-body, so it must sit
+    right under that body — at the fade it undoes. It used to be inserted
+    before the actions row, which on a real answer put it under the sources
+    and assumptions rows, ~150px below the cut, where it read as a control of
+    the assumptions list; an early-adopter reported the clipped answer as
+    having "no way to expand" while the button was on screen. Pin the
+    placement to the body, and pin that it is NOT placed relative to the
+    tail rows."""
+    js = _read(CHAT_JS)
+    body = js[js.index("function maybeMakeCollapsible") : js.index("function enhanceCodeBlocks")]
+    assert 'body.insertAdjacentElement("afterend", toggle)' in body, (
+        "the collapse toggle must be inserted immediately after .msg-body"
+    )
+    assert ".msg-actions" not in body, "the toggle is not a tail row and must not be placed relative to one"
+    assert "bubble.appendChild(toggle)" not in body, "appending the toggle lands it under the whole tail"
+    # A disclosure control announces its state.
+    assert 'toggle.setAttribute("aria-expanded"' in body
 
 
 # ── tool cards: header line by default, one click to the JSON ───────────────

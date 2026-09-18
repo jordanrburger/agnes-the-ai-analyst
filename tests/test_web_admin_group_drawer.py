@@ -23,6 +23,7 @@ What these tests pin:
 from __future__ import annotations
 
 from pathlib import Path
+
 from tests.helpers.access_page import access_page_source, with_module
 
 STATIC = Path("app/web/static")
@@ -60,7 +61,12 @@ class TestOneSharedComponent:
         # Deleting a group is a genuine one-decision dialog and stays — as the
         # app's SHARED confirm, not a fourth page-local modal-backdrop.
         assert "confirmModal(" in body
-        assert 'class="modal-backdrop"' not in body
+        # The privacy popup (#2408) rides the same `.modal-backdrop` scaffold,
+        # but it's the shared footer's, not a page-local dialog for THIS page
+        # — every chrome carries it now, so it's the one exception here. A
+        # SECOND one showing up would mean a page-local dialog crept back.
+        assert body.count('class="modal-backdrop"') == 1
+        assert 'class="modal-backdrop" id="privacy-modal"' in body
 
 
 class TestAccessCanCreateInPlace:
@@ -256,7 +262,6 @@ class TestPeopleSearchIsOneImplementation:
         # its own `/api/users?search=` URL — the shared helper is the only
         # thing allowed to.
         assert "USERS_LIST_API}?search=" not in src
-
 
 
 class TestThePeopleFieldOffersARosterBeforeAnyoneTypes:

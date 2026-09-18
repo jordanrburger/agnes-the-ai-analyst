@@ -25,10 +25,11 @@ aggregate query, not an inconsistency anyone can observe.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from app.web.admin_signals import (
     ADMIN_SIGNALS,
@@ -281,6 +282,159 @@ def _plural(n: int, one: str, many: str) -> str:
 # --- Areas: the three reads the six steps are composed from ----------------
 
 
+#: Substrings that mark a ``*_env`` config key as naming a CREDENTIAL rather
+#: than an ordinary setting. The convention here is that a key ending in
+#: ``_env`` holds the NAME of an environment variable; most are secrets
+#: (``private_key_env``, ``auth_secret_env``, ``client_secret_env``,
+#: ``cert_private_key_env``, ``hmac_key_env``…) but not all — ``deployment_env``
+#: names a deployment. Matching every ``*_env`` would let a non-secret vouch for
+#: a connection, which is the one direction this check must not fail in.
+_CREDENTIAL_KEY_HINTS = ("token", "secret", "key", "cert", "password", "credential")
+
+#: Keys that LOOK like a credential by the hints above but are auxiliary to
+#: one: a key-pair passphrase unlocks a private key and authenticates nothing
+#: on its own, so `private_key_passphrase_env` being set must not vouch for a
+#: Snowflake connection whose `private_key_env` is not.
+_AUXILIARY_KEY_HINTS = ("passphrase",)
+
+
+def _config_credential_present(config: Any) -> bool:
+    """Whether this connection's ``config`` names a credential env var that is set.
+
+    ``token_env`` is a column, but it is not the only place a credential
+    reference lives: SharePoint keeps a certificate and Snowflake a key pair,
+    both as ``*_env`` keys inside ``config``. Ignoring those reported a working
+    source as unreadable and withheld its packages' questions (review on
+    #2389). That direction is the safe one — a withheld suggestion, not a broken
+    promise — but it is still wrong, and on an instance whose sources all
+    authenticate this way it withholds everything.
+
+    Presence, like the rest of this module: that the variable holds something,
+    never that it authenticates.
+
+    WHAT IT STILL MISSES, deliberately. A connector may apply a DEFAULT env
+    name when its config omits the key — SharePoint's wizard saves no
+    `cert_private_key_env` when the admin accepts the displayed default, and
+    `resolve_sharepoint_settings` then reads `SHAREPOINT_CERT_PRIVATE_KEY`
+    anyway. Only keys physically present in `config` are seen here, so such a
+    connection reads as unreadable and its packages' questions are withheld
+    (review on #2389).
+
+    Consulting those defaults unconditionally would be worse, not better. The
+    default is used only on the env credential path; a vault-auth connection
+    whose vault secret is missing is genuinely unreadable, and it would start
+    reporting readable the moment that variable happened to be set in the
+    environment for some other connection. That turns a withheld suggestion
+    into an offered question the turn cannot answer — the one direction this
+    page must never fail in. Closing it honestly means resolving per source
+    type through the connector's own settings resolver, or persisting the
+    resolved name at connection-creation time; both are real work with a
+    write-path or a backfill, and neither belongs bolted onto this helper.
+    """
+    if not isinstance(config, dict):
+        return False
+    for key, value in config.items():
+        k = str(key).lower()
+        if not k.endswith("_env") or not any(h in k for h in _CREDENTIAL_KEY_HINTS):
+            continue
+        if any(h in k for h in _AUXILIARY_KEY_HINTS):
+            continue
+        name = str(value or "").strip()
+        if name and (os.environ.get(name) or "").strip():
+            return True
+    return False
+
+
+def connection_is_readable(row: dict, secrets=None) -> bool:
+    """Can this source connection actually be read?
+
+    A connection with neither a vault secret nor a ``token_env`` naming one
+    cannot read a single table. Failing to reach the vault counts as "cannot
+    prove it works" rather than as healthy — every caller uses this only to
+    suppress something (a green tick, a suggestion), so erring toward the
+    warning is the safe direction.
+
+    Module-level, and shared, on purpose. The chat landing gates suggestions
+    on whether the sources behind a data package are readable; if it carried
+    its own copy of this rule the landing and /admin could disagree about
+    whether the same connection works.
+
+    Which is exactly what happened: this accepted a ``token_env`` NAME while
+    `readable_connection_ids` below required that variable to hold a VALUE, so
+    an unset variable had setup reporting the source healthy while the landing
+    withheld its questions. The name is not the credential — one rule, one
+    answer, in the one place that says so.
+    """
+    token_env = (row.get("token_env") or "").strip()
+    if token_env and (os.environ.get(token_env) or "").strip():
+        return True
+    if _config_credential_present(row.get("config")):
+        return True
+    if secrets is None:
+        from src.repositories import connection_secrets_repo
+
+        secrets = connection_secrets_repo()
+    try:
+        return bool(secrets.has(row["id"]))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def readable_connection_ids() -> set[str]:
+    """Ids of every source connection that can actually be read.
+
+    RAISES rather than degrading. The caller — the chat landing's suggestion
+    gate — distinguishes "these connections are broken" from "I could not
+    find out", and only the first may withhold a reader's suggestions. An
+    earlier version swallowed both failures into an empty set, which made
+    them indistinguishable: a vault that was briefly unreachable returned
+    "nothing is readable", the gate dropped every package, and an instance
+    where nothing was wrong told its admins that named sources "can't be read
+    right now". The exception is the signal that keeps the gate's fail-open
+    reachable.
+
+    One bulk vault query, not one per connection. Instances that provision a
+    source connection per project at login (see
+    ``app/auth/keboola_provisioning.py``) can carry a lot of rows, and this
+    runs on the landing page.
+
+    WHAT IT DOES NOT PROVE: that authentication succeeds. This is credential
+    PRESENCE — a vault secret exists, or the named environment variable has a
+    value — so a present-but-expired token still reads as readable, and a
+    connector that keeps its credential reference elsewhere in `config`
+    (Snowflake's `private_key_env`, for instance) is not inspected at all.
+    Proving connectivity would mean a round-trip per source on a page render,
+    which is the wrong trade for this gate; it fails in the honest direction
+    (a question whose source is up but whose token expired) and the answer
+    then says so.
+    """
+    from src.repositories import connection_secrets_repo, source_connections_repo
+
+    rows = source_connections_repo().list() or []
+    if not rows:
+        return set()
+    # A `token_env` names an environment variable holding the token, so those
+    # rows need no vault lookup — but the NAME IS NOT THE CREDENTIAL. A
+    # connection naming `KEBOOLA_TOKEN` on a process that never had it set has
+    # nothing to authenticate with, and counting it readable put its packages'
+    # questions back on the landing under a rule that says a suggestion may
+    # only be shown if it can be completed (review on #2389). An empty
+    # name resolves to `None` here and falls through to the vault lookup
+    # below, which is the answer it got before.
+    by_env = {
+        r["id"]
+        for r in rows
+        if (os.environ.get((r.get("token_env") or "").strip()) or "").strip()
+        # …or a credential named inside `config`, which is where a SharePoint
+        # certificate and a Snowflake key pair live. Same rule as the singular
+        # reader above and from the same helper, because those two disagreeing
+        # is its own bug class (see `connection_is_readable`).
+        or _config_credential_present(r.get("config"))
+    }
+    rest = [r["id"] for r in rows if r["id"] not in by_env]
+    return by_env | connection_secrets_repo().has_many(rest)
+
+
 def _area_data() -> dict:
     """Sources, registered tables, packages, and the tables that reach nobody."""
     from src.repositories import (
@@ -315,17 +469,9 @@ def _area_data() -> dict:
     connections = source_connections_repo().list()
     secrets = connection_secrets_repo()
 
-    def _can_read(row: dict) -> bool:
-        if (row.get("token_env") or "").strip():
-            return True
-        try:
-            return bool(secrets.has(row["id"]))
-        except Exception:  # noqa: BLE001
-            return False
-
     return {
         "sources": len(connections),
-        "sources_unhealthy": sum(1 for c in connections if not _can_read(c)),
+        "sources_unhealthy": sum(1 for c in connections if not connection_is_readable(c, secrets)),
         "tables": len(tables),
         "packages": len(packages_repo.list()),
         "packages_with_tables": sum(1 for ids in member_ids.values() if ids),

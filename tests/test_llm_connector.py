@@ -75,8 +75,12 @@ class TestCreateExtractor:
         assert isinstance(ext, AnthropicExtractor)
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
-    def test_openai_compat_config(self, mock_client_cls):
+    def test_openai_compat_config(self, mock_client_cls, monkeypatch):
         """openai_compat provider config returns OpenAICompatExtractor."""
+        # The api_key is sent to base_url as a bearer token, so the host must
+        # be allowlisted for the client to be built at all (#2515) — see
+        # tests/test_credential_endpoint_egress.py for that gate's own tests.
+        monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "api.example.com")
         config = {
             "provider": "openai_compat",
             "api_key": "sk-test",
@@ -151,8 +155,11 @@ class TestCreateExtractor:
         ext = create_extractor(config)
         assert ext._model == "claude-sonnet-4-20250514"
 
-    def test_invalid_structured_output_raises(self):
+    def test_invalid_structured_output_raises(self, monkeypatch):
         """Invalid structured_output value raises ValueError."""
+        # Allowlisted so the call reaches the structured_output check — the
+        # credential-egress gate (#2515) refuses earlier, by design.
+        monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "api.example.com")
         with pytest.raises(ValueError, match="strict.*json.*auto"):
             create_extractor(
                 {
@@ -1508,7 +1515,7 @@ class TestVertexProvider:
         )
         assert isinstance(ext, VertexExtractor)
         assert ext._model == "claude-haiku-4-5@20251001"
-        assert ext._TRACE_PROVIDER == "vertex"
+        assert ext._TRACE_PROVIDER == "gcp.vertex_ai"  # bills through Google Cloud, not a direct Anthropic call
         ctor = mock_vertex_cls.call_args.kwargs
         assert ctor == {"project_id": "proj-1", "region": "europe-west1"}
 

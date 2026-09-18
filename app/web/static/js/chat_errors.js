@@ -62,6 +62,30 @@ export const SAY = {
   serverFault: "Agnes couldn't process that. Try again in a moment.",
 };
 
+/** The cap sentence WITH the numbers, when the refusal carried them.
+ *
+ *  `SAY.conversationCap` has to be true on every surface that shows it, so it
+ *  can only say "the maximum" — and "the maximum" is the one thing a reader
+ *  at the cap already knows. The server counts both numbers at the moment it
+ *  refuses (`ConcurrencyCapHit.active` / `.cap`) and now sends them, so the
+ *  surfaces that get them say which maximum: three open, three allowed, and
+ *  the way out is the same either way.
+ *
+ *  Falls back to the plain sentence whenever the numbers are absent or not
+ *  finite — an older server, a body that did not parse, an upload dialog
+ *  that never had them. A count of zero is not a cap anyone can be at, so it
+ *  falls back too rather than printing "0 of 0".
+ */
+export function conversationCapCopy(open, cap) {
+  const n = Number(open);
+  const c = Number(cap);
+  if (!Number.isFinite(n) || !Number.isFinite(c) || n < 1 || c < 1) return SAY.conversationCap;
+  return (
+    `You have ${n} conversation${n === 1 ? "" : "s"} running and this workspace allows ${c} at a time. ` +
+    "Delete one you're finished with from the sidebar, then try again."
+  );
+}
+
 // Plain-language copy for a failed turn. Chat pasted `frame.kind` +
 // `frame.message` straight into the stream, so the product's core action
 // failed with "Something went wrong: engine_error — engine turn failed:
@@ -86,28 +110,45 @@ export const SAY = {
  *  surfaced only when it looks like prose (it contains a space) — a bare
  *  `access_denied` is not an explanation. */
 export async function requestErrorCopy(res, fallback) {
-  let code = "";
-  let detailText = "";
+  let refusal = { status: res.status };
   try {
     const body = await res.json();
     const d = body && body.detail;
-    if (d && typeof d === "object") {
-      code = String(d.kind || d.code || "");
-      detailText = String(d.hint || d.message || "");
-    } else if (typeof d === "string") {
-      detailText = d;
-    }
+    if (d && typeof d === "object") refusal = { ...d, status: res.status };
+    else if (typeof d === "string") refusal = { status: res.status, hint: d };
   } catch (_) { /* empty or non-JSON error body */ }
-  if (res.status === 429) {
-    if (code === "concurrency_cap") return SAY.conversationCap;
+  return refusalCopy(refusal, fallback);
+}
+
+/** The same mapping, for a caller that already HAS the parsed refusal rather
+ *  than a `Response` to read it off.
+ *
+ *  `chat.js`'s `api()` parses every error body once and throws an `Error`
+ *  carrying `status`, `code` and `detail` — the body is gone by the time a
+ *  catch runs, so `requestErrorCopy` is unreachable there and the landing's
+ *  send path grew its own single sentence instead ("Agnes couldn't be reached
+ *  just now", for every failure including ones the server had explained in
+ *  full — #2593). Splitting the parse from the mapping is what lets both
+ *  callers share one set of sentences, which is this module's entire reason
+ *  for existing.
+ *
+ *  `refusal` is `{status, kind|code, hint|message, open, cap}` — whatever the
+ *  body carried, all optional. */
+export function refusalCopy(refusal, fallback) {
+  const r = refusal || {};
+  const status = typeof r.status === "number" ? r.status : 0;
+  const code = String(r.kind || r.code || "");
+  const detailText = String(r.hint || r.message || "");
+  if (status === 429) {
+    if (code === "concurrency_cap") return conversationCapCopy(r.open, r.cap);
     if (/budget/i.test(code)) return SAY.monthlyBudget;
     // Agnes's own sender throttle answers 429 too, and it is the one 429 that
     // really is about how fast the reader is going.
     if (code === "rate_limit") return SAY.senderThrottle;
     return SAY.upstreamRateLimit;
   }
-  if (res.status === 403) return SAY.noAccess;
-  if (res.status >= 500) return SAY.serverFault;
+  if (status === 403) return SAY.noAccess;
+  if (status >= 500) return SAY.serverFault;
   if (detailText && detailText.includes(" ")) return detailText;
   return fallback;
 }
@@ -147,7 +188,7 @@ const _TRANSIENT_RE =
 // know their own cause should still pass the tone explicitly rather than
 // leave it to a regex reading our own prose back to us.
 const _ACTIONABLE_RE =
-  /(^|\D)(40[0-9]|41[0-9]|42[0-9])(\D|$)|too large|too big|not allowed|unsupported|access_denied|forbidden|csrf|validation_failed|invalid|no header|\blimit\b|\bmaximum\b|\bup to\b|\baccepted\b|not_configured|no_provider|provider_unavailable|not configured/i;
+  /(^|\D)(40[0-9]|41[0-9]|42[0-9])(\D|$)|too large|too big|not allowed|unsupported|access_denied|forbidden|csrf|validation_failed|invalid|no header|\blimit\b|\bmaximum\b|\bup to\b|\baccepted\b|not_configured|no_provider|provider_unavailable|not configured|unknown command/i;
 // Genuinely broken, and not the reader's to fix.
 const _FAULT_RE = /(^|\D)5\d\d(\D|$)|subprocess_crashed|signal \d|crashed|internal/i;
 
@@ -180,10 +221,51 @@ export function requestErrorTone(status, code) {
   return _tone(String(code == null ? "" : code), typeof status === "number" ? status : undefined);
 }
 
-export function chatErrorCopy(raw, kind) {
+/** The no-answer stop, said for a surface that has a Continue control.
+ *
+ *  The server's own sentence (runner.TURN_STOPPED_NO_ANSWER) tells the reader
+ *  to type the word "continue", which is the right instruction everywhere it
+ *  is the ONLY way back — Slack, Telegram, a client too old to draw a button.
+ *  Next to a button that does the same thing it is busywork, which is exactly
+ *  what was reported on it. So the words that describe a control live with
+ *  the control, and the server keeps authoring the text-only version. */
+export const NO_ANSWER_STOP_WITH_ACTION =
+  "No answer provided, so Agnes stopped here. Reply with your answer, or pick up from this point.";
+
+/** `opts.canResume` says a Continue control is being rendered beside this
+ *  sentence — see NO_ANSWER_STOP_WITH_ACTION. Every other caller passes
+ *  nothing and gets the copy it always got. */
+export function chatErrorCopy(raw, kind, opts) {
   const msg = String(raw == null ? "" : raw).trim();
   const k = String(kind == null ? "" : kind).trim();
   const both = `${k} ${msg}`;
+  /* Mistyping a command, or reaching for a skill this session was never
+     given, is the most ordinary way to get an error frame — and entirely the
+     reader's to fix. The generic copy below framed it as Agnes breaking and
+     then quoted the engine at them, which names no next step. A skill has to
+     be in the Library AND added, before the sandbox has heard of it; a
+     session already open predates anything saved since it started. */
+  const unknownCmd = both.match(/unknown command:\s*(\/?[\w:.-]+)/i);
+  if (unknownCmd) {
+    return "There is no " + unknownCmd[1] + " command in this chat. Check the " +
+      "spelling, and that the skill is in your Library and added to your stack — " +
+      "a chat already open will not see one saved since it started, so start a " +
+      "new chat after adding it.";
+  }
+  /* Nobody answered a question card, so the turn was stopped on purpose
+     (app/chat/runner.py: TURN_STOPPED_NO_ANSWER). Keyed on the KIND and
+     placed ahead of every other branch that reads the word "timeout",
+     because the generic one below blames the reader's question for being
+     too broad — here the question was fine and the person was simply away,
+     which is the whole point of not guessing. The server's own sentence is
+     authored copy, not engine output or user text, so it is shown verbatim —
+     unless a Continue control is on screen, which is the one case whose
+     wording belongs with the control (NO_ANSWER_STOP_WITH_ACTION). */
+  if (/human_input_timeout/i.test(k)) {
+    if (opts && opts.canResume) return NO_ANSWER_STOP_WITH_ACTION;
+    return msg || "No answer provided, so Agnes stopped here. " +
+      "Reply and it will pick up from this point.";
+  }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return "Agnes needs a chat engine to answer, and none is configured on this " +
       "instance yet. An admin sets that up — your message was not lost.";

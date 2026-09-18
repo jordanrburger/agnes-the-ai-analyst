@@ -4,12 +4,34 @@ Used by `agnes query` (CLI) and the stdio MCP `query_local` tool so both
 surfaces explain query_mode='remote' / server_only tables the same way, and
 by `agnes facts neighbors|claims` for the fact-graph query surface (spec
 `docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md`).
+
+``column_not_found_hint``/``unregistered_table_hint`` are re-exported here
+from ``src.query_error_hints`` — that module is the actual definition (it
+must also be importable from `app/api/query.py`'s server-side error
+handler, which never imports from `cli/`), but this file stays the one
+place CLI/stdio-MCP code reaches for a query "not found" hint, same as
+every other function below.
 """
 
 from __future__ import annotations
 
 import json
 import re
+
+from src.query_error_hints import column_not_found_hint, unregistered_table_hint
+
+__all__ = [
+    "column_not_found_hint",
+    "facts_not_found_hint",
+    "missing_table",
+    "policied_auto_snapshot_skip_hint",
+    "remote_table_hint",
+    "row_scope_note",
+    "row_scope_note_from_header",
+    "scan_truncated_error",
+    "sharepoint_connection_not_found_hint",
+    "unregistered_table_hint",
+]
 
 _TABLE_MISS_RE = re.compile(r"Table with name ([A-Za-z_][A-Za-z0-9_]*) does not exist")
 
@@ -48,6 +70,16 @@ def remote_table_hint(table: str, *, surface: str = "cli") -> str:
     )
 
 
+def issue_not_found_hint() -> str:
+    """Hint for a `404 issue_not_found` from `agnes issue show|comment` (or the
+    `get_issue`/`issue_comment` MCP tools). Deliberately one wording for both
+    causes — the id is wrong, or it names someone else's report (the API
+    returns 404, not 403, for the second case; see `app/api/issues.py`'s
+    `_owned_or_admin`) — so a hint can never be used to probe for an id's
+    existence."""
+    return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
+
+
 def sharepoint_connection_not_found_hint(connection_id: str) -> str:
     """Hint for a `404 connection_not_found` from an `agnes admin sharepoint
     <connection_id> ...` subcommand — the id is wrong, or it names a
@@ -81,7 +113,46 @@ def facts_not_found_hint(subject_id: str, *, surface: str = "cli") -> str:
     return base + " Check the id with `agnes facts search <type>`, or ask an admin whether `facts` is enabled here."
 
 
-def row_scope_note(row_scope: "dict | None") -> "str | None":
+def policied_auto_snapshot_skip_hint(table_id: str, *, estimated_scan_bytes: int | None = None) -> str:
+    """Hint printed by `agnes pull` (#2536, follow-up to #1979) when it
+    declines to auto-snapshot an access-policied `server_only` table
+    because the estimated scan either exceeds `access_policies.
+    max_bytes_per_auto_snapshot` or could not be priced at all.
+
+    `pull` never silently skips a policied table the way it silently skips
+    an ordinary `server_only` one -- it names the table and points at the
+    manual escape hatch with a narrower shape.
+    """
+    if estimated_scan_bytes is not None:
+        reason = f"the estimated scan ({estimated_scan_bytes:,} bytes) exceeds the configured cost cap"
+    else:
+        reason = "its scan cost could not be estimated"
+    return (
+        f"`{table_id}` carries an access policy and has no local copy, but {reason}, "
+        "so `agnes pull` did not auto-fetch it. Fetch a narrower slice yourself: "
+        f'agnes snapshot create {table_id} --select ... --where "..."'
+    )
+
+
+def scan_truncated_error(table_id: str) -> str:
+    """Shared error text for a `/api/v2/scan` response that carried
+    `X-Agnes-Scan-Truncated: 1` (Devin review, PR #2618, rounds 6-7):
+    `/api/v2/scan` silently truncates near `api.scan.max_result_bytes`
+    (default 2 GiB), independent of any narrower cost cap a caller applied
+    up front -- passing a cost check is never the same guarantee as
+    getting the whole result back. Every caller that can end up writing
+    this result to disk as if it were complete (`agnes pull`'s
+    auto-snapshot, `agnes snapshot create`/`refresh`) shares this one
+    message rather than three near-identical ones.
+    """
+    return (
+        f"the server truncated `{table_id}`'s scan result before the whole table could be "
+        f"fetched -- refusing to store an incomplete slice. Narrow the shape yourself with "
+        f"--select/--where, or ask an admin to raise api.scan.max_result_bytes."
+    )
+
+
+def row_scope_note(row_scope: dict | None) -> str | None:
     """Render the `[scope]` disclosure line (table access policies §10) for
     an already-parsed ``row_scope`` envelope
     (``src/access_policy.py::row_scope_payload``), or ``None`` if absent.
@@ -103,7 +174,7 @@ def row_scope_note(row_scope: "dict | None") -> "str | None":
     return f"[scope] {note}"
 
 
-def row_scope_note_from_header(header_value: "str | None") -> "str | None":
+def row_scope_note_from_header(header_value: str | None) -> str | None:
     """Same disclosure line as :func:`row_scope_note`, for a caller that only
     has the raw ``X-Agnes-Row-Scope`` response header.
 

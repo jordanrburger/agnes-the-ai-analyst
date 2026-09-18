@@ -823,8 +823,10 @@ class TestRailWorkingSet:
         assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in rail_js
         assert "for (const s of pinned) pinnedList.appendChild" in rail_js
         chat_js = CHAT_JS.read_text(encoding="utf-8")
-        assert "list.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT)" in chat_js
-        assert "for (const s of list.filter(s => s.pinned)) pinnedUl.appendChild" in chat_js
+        # `shown` is the list minus empty sessions (`_showsInRail`) — the cap
+        # still lands on the unpinned feed of it and on nothing else.
+        assert "shown.filter(s => !s.pinned).slice(0, RAIL_RECENT_LIMIT)" in chat_js
+        assert "for (const s of shown.filter(s => s.pinned)) pinnedUl.appendChild" in chat_js
 
     def test_rail_renders_no_date_group_headers(self):
         """At five rows a date header labels a boundary the list is too short to

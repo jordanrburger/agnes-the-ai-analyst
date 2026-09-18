@@ -79,6 +79,8 @@ from app.instance_config import feature_enabled, get_data_apps_config, get_publi
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
+from src.data_apps.description import effective_description
+from src.data_apps.external_url import is_safe_external_url
 from src.data_apps.git_repos import fast_forward_live, init_app_repo, resolve_ref
 from src.data_apps.identity import data_identity_of
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, up_timeout
@@ -181,6 +183,19 @@ _CONFIG_DEFAULTS = {
     # entirely. A plain config key, not a switches.py entry — it's a
     # three-way mode, not a feature flag (see `_deploy_check_mode`).
     "deploy_checks": "warn",
+    # App-owned tables (data-apps write-back path, task C) — flat integer
+    # caps read by `src.data_apps.tables_service.TableLimits.from_config`.
+    # Plain ints, not switches — see `config/instance.yaml.example`'s
+    # `data_apps:` block for the documented meaning of each.
+    "tables_max_tables_per_app": 20,
+    "tables_max_columns_per_table": 200,
+    "tables_max_rows_per_request": 1000,
+    "tables_max_request_bytes": 5242880,
+    "tables_max_bytes_per_app": 2147483648,
+    "tables_inline_compact_threshold": 256,
+    "tables_max_parts_per_table": 4096,
+    "tables_compact_after_hours": 6,
+    "tables_compact_max_bytes": 4294967296,
 }
 
 # `POST /api/data-apps` quota-check-then-create serialization. Short TTL —
@@ -442,6 +457,27 @@ def _audit(
         logger.warning("audit log failed for %s/%s", action, resource)
 
 
+def _tables_left_in_catalog(app_id: str) -> list[str]:
+    """View names of any `data_app_tables` rows still declared for `app_id`
+    at delete time — informational only for the `data_app.delete` audit row
+    (`delete_data_app` never touches app-owned tables; they stay in the
+    catalog for an admin to purge later via `DELETE .../tables/{table}`).
+
+    `[]` on a DuckDB app-state instance, where the PG-only `data_app_tables`
+    repo raises `RequiresPostgresBackend` (A3 PG-first ratchet) — audit
+    enrichment must never turn a working delete into a 500.
+    """
+    from src.repositories import RequiresPostgresBackend, data_app_tables_repo
+
+    try:
+        return [row["view_name"] for row in data_app_tables_repo().list_for_app(app_id)]
+    except RequiresPostgresBackend:
+        return []
+    except Exception as exc:  # noqa: BLE001 — audit enrichment must not break delete
+        logger.warning("_tables_left_in_catalog: lookup failed for app %s: %s", app_id, exc)
+        return []
+
+
 def _feature_gate() -> None:
     if not feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
         raise HTTPException(status_code=404, detail="data_apps_disabled")
@@ -529,7 +565,10 @@ def _serialize(row: dict, cfg: Optional[dict] = None) -> dict:
     # app opens at the reverse-proxy path. `effective_description` lets the admin
     # override the synced description without the next sync clobbering it.
     out["url"] = (row.get("external_url") or "") if kind == "linked" else _app_url(row["slug"], cfg)
-    out["effective_description"] = row.get("description_override") or row.get("description") or ""
+    # One definition of "the description a reader sees" — an empty override is
+    # a deliberate clear, and the inline `or` chain that used to sit here
+    # silently disagreed with it (Devin Review on #2549).
+    out["effective_description"] = effective_description(row)
     # Whether offering this app's URL as a link is honest. A linked app opens at
     # its external URL and is never proxied by us, so its reachability is not
     # ours to judge. A hosted app has to clear BOTH of the proxy's gates: the
@@ -545,6 +584,55 @@ def _serialize(row: dict, cfg: Optional[dict] = None) -> dict:
     # 'owner' so the API never shows an absent field.
     out["data_identity"] = data_identity_of(row)
     return out
+
+
+#: Fields on ``CreateDataAppRequest`` that only mean something for an app
+#: Agnes HOSTS. A ``repo_mode='linked'`` create that SUPPLIES any of them is
+#: refused rather than silently dropped: a caller who passed ``repo_url``
+#: believes Agnes will clone and serve that repo, and the row it would get
+#: back does none of that.
+_HOSTED_ONLY_CREATE_FIELDS: tuple[str, ...] = (
+    "repo_url",
+    "repo_branch",
+    "idle_timeout_s",
+    "sleep_mode",
+)
+
+
+def _validate_linked_create(payload: "CreateDataAppRequest") -> str:
+    """Check a ``repo_mode='linked'`` create body; return the URL to store.
+
+    A linked row is a catalogue entry: an external URL, grants, and nothing
+    else. So the URL is mandatory (there is no other way to reach the app),
+    it must be an ``http(s)`` URL with a host — it is rendered as a raw href,
+    see ``src/data_apps/external_url.py`` — and every hosted-runtime field is
+    refused by name.
+
+    Refusal keys on ``model_fields_set`` — what the request actually carried —
+    not on comparing the parsed value against the field's default. Comparing
+    values cannot tell an omitted field from one supplied with its default, so
+    ``{"repo_mode": "linked", "repo_branch": "main"}`` slipped through: the
+    caller stated a branch, which is precisely the wrong belief this refusal
+    exists to correct, and the value check silently agreed with them (Devin
+    Review on #2549). It is also the fragile spelling — changing a default
+    would quietly stop rejecting the old one.
+    """
+    supplied = payload.model_fields_set
+    for field in _HOSTED_ONLY_CREATE_FIELDS:
+        if field in supplied:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"linked_app_has_no_runtime: '{field}' does not apply to a linked app"
+                    " — it runs outside Agnes, which hosts nothing for it"
+                ),
+            )
+    url = (payload.external_url or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="external_url_required")
+    if not is_safe_external_url(url):
+        raise HTTPException(status_code=400, detail="invalid_external_url")
+    return url
 
 
 def _clamp_idle_timeout(value: Optional[int]) -> Optional[int]:
@@ -1261,12 +1349,24 @@ def redeploy_current(row: dict) -> None:
 
 
 class CreateDataAppRequest(BaseModel):
+    """Body of ``POST /api/data-apps``. Two shapes, selected by ``repo_mode``:
+
+    - hosted (``internal``/``external``) — Agnes hosts the app: a git repo it
+      serves, or one it clones. ``external_url`` does not apply.
+    - ``linked`` — the app runs somewhere else and Agnes only catalogues and
+      governs it (#2345). ``external_url`` is REQUIRED and every hosted-runtime
+      field is refused: there is no repo, no container, no idle timeout.
+    """
+
     slug: str
     name: str
     description: str = ""
     repo_mode: str = "internal"
     repo_url: str = ""
     repo_branch: str = "main"
+    # repo_mode='linked' only: where the app actually runs. http(s) only —
+    # it is rendered as a raw href (src/data_apps/external_url.py).
+    external_url: str = ""
     idle_timeout_s: Optional[int] = None
     sleep_mode: Optional[str] = None
 
@@ -1493,13 +1593,42 @@ async def create_data_app(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    """Create a data app — one Agnes HOSTS, or one it only links to.
+
+    ``repo_mode='internal'`` (default) serves the app's git repo itself;
+    ``'external'`` clones the repo at ``repo_url``. Both end in a container
+    Agnes runs.
+
+    ``repo_mode='linked'`` (#2345) is the third shape: the app already runs
+    somewhere else and Agnes catalogues and governs it — an ``external_url``,
+    RBAC grants, a description, and nothing else. The row is ``managed=false``
+    with no ``source_ref``, which is what separates it from a linked row the
+    MCP-source ingest reconciler created: an operator's link has no upstream to
+    disappear, so ``soft_delete_missing_linked`` must never retire it. There is
+    no repo, container, service token, git credential or idle reaping — the
+    hosted-only routes answer 400 ``linked_app_not_hosted`` (``_reject_linked``)
+    and the hosted-only create fields are refused here by name.
+    """
     _feature_gate()
     if not SLUG_RE.match(payload.slug):
         raise HTTPException(status_code=400, detail="invalid_slug")
     if payload.slug in RESERVED_SLUGS:
         raise HTTPException(status_code=400, detail="reserved_slug")
-    if payload.repo_mode not in ("internal", "external"):
+    if payload.repo_mode not in ("internal", "external", "linked"):
         raise HTTPException(status_code=400, detail="invalid_repo_mode")
+    linked = payload.repo_mode == "linked"
+    if linked:
+        external_url = _validate_linked_create(payload)
+    elif (payload.external_url or "").strip():
+        # Not a silent drop: a hosted app's URL is the one Agnes serves it at,
+        # so a caller who passed external_url meant a linked app and would
+        # otherwise get a hosted row whose URL is not the one they gave.
+        #
+        # Value-based on purpose, unlike the linked side's `model_fields_set`
+        # check above: `""` is this field's spelling of "absent", so a client
+        # that posts a full body with empty strings states no intent to link —
+        # whereas `repo_branch: "main"` on a linked create states a branch.
+        raise HTTPException(status_code=400, detail="external_url_requires_linked")
     idle_timeout_s = _clamp_idle_timeout(payload.idle_timeout_s)
 
     cfg = _effective_config()
@@ -1520,6 +1649,33 @@ async def create_data_app(
                 raise HTTPException(status_code=403, detail="app_quota_exceeded")
 
         repo = data_apps_repo()
+        if linked:
+            try:
+                app_id = repo.create_linked(
+                    slug=payload.slug,
+                    name=payload.name,
+                    description=payload.description,
+                    external_url=external_url,
+                    # No ingest provenance: nothing syncs this row. NULL rather
+                    # than '' so two hand-linked rows never collide in
+                    # get_by_source_ref.
+                    source_ref=None,
+                    owner_user_id=user["id"],
+                    managed=False,
+                )
+            except (duckdb.ConstraintException, sa_exc.IntegrityError):
+                raise HTTPException(status_code=409, detail="slug_exists")
+            _audit(
+                conn,
+                user["id"],
+                "data_app.link_create",
+                f"data_app:{payload.slug}",
+                {"name": payload.name, "external_url": external_url},
+            )
+            # No git_url: there is no repo to push to. `url` is where the app
+            # actually lives, matching `_serialize`'s `url` for a linked row.
+            return {"id": app_id, "slug": payload.slug, "kind": "linked", "url": external_url}
+
         kwargs: dict[str, Any] = dict(
             slug=payload.slug,
             name=payload.name,
@@ -1544,7 +1700,7 @@ async def create_data_app(
 
         public = get_public_url()
         git_url = f"{public}/data-apps.git/{payload.slug}" if public else f"/data-apps.git/{payload.slug}"
-        return {"id": app_id, "slug": payload.slug, "git_url": git_url}
+        return {"id": app_id, "slug": payload.slug, "kind": "hosted", "git_url": git_url}
     finally:
         if lease_held:
             _release_create_lease(lease_name, holder)
@@ -1666,6 +1822,43 @@ async def deploy_data_app(
                     raise HTTPException(status_code=409, detail="deploy_empty_repo")
                 raise HTTPException(status_code=400, detail=str(exc))
 
+        # Deploy-time `agnes-config/tables.json` (soft-fail, never blocks the
+        # deploy below): applied BEFORE `redeploy_current` so any table it
+        # declares already exists by the time the container boots. External
+        # repos never reach Agnes at all, so there is nothing to read.
+        # Lazily imported — avoids a module-level import cycle risk between
+        # this control-plane router and the service layer it now reaches into.
+        from src.data_apps import tables_service
+
+        if row["repo_mode"] == "external":
+            tables_result: dict = {"status": "skipped", "reason": "external_repo"}
+        else:
+            if payload.mode == "dev":
+                # Mirrors `redeploy_current`'s own clone-slug resolution: a
+                # draft shares its parent's repo and is pinned to its own
+                # iteration branch, never `agnes-live`.
+                tables_repo_slug = slug
+                if row.get("is_draft") and row.get("parent_app_id"):
+                    parent = repo.get(row["parent_app_id"])
+                    if parent:
+                        tables_repo_slug = parent["slug"]
+                tables_ref = row.get("draft_branch") or ""
+            else:
+                tables_repo_slug = slug
+                tables_ref = sha
+            try:
+                tables_result = await run_in_threadpool(
+                    tables_service.apply_tables_file,
+                    row,
+                    tables_repo_slug,
+                    tables_ref,
+                    user["id"],
+                    limits=tables_service.TableLimits.from_config(_effective_config()),
+                )
+            except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
+                logger.warning("deploy_data_app: apply_tables_file failed for %s: %s", slug, exc)
+                tables_result = {"status": "error", "error": "internal_error"}
+
         try:
             # OFF the event loop. `redeploy_current` ends in a synchronous
             # httpx call to the runner sidecar budgeted at `up_timeout()`
@@ -1692,7 +1885,7 @@ async def deploy_data_app(
         repo.set_state(row["id"], "running")
         _audit(conn, user["id"], "data_app.deploy", f"data_app:{slug}", {"sha": sha})
 
-        result: dict = {"state": "running", "deployed_sha": sha}
+        result: dict = {"state": "running", "deployed_sha": sha, "tables": tables_result}
         if deploy_check_result is not None:
             result["deploy_check"] = deploy_check_result
         return result
@@ -1911,12 +2104,25 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
 
     _revoke_service_token(draft)
 
+    from src.data_apps import tables_service
     from src.data_apps.git_repos import delete_branch
 
     try:
         delete_branch(parent_slug, draft["draft_branch"])
     except ValueError:
         pass
+
+    # Best-effort: a draft's own app-owned tables (declared while iterating
+    # in dev mode) never outlive the draft — unlike a promoted prod app's
+    # tables, which `delete_data_app` deliberately leaves in the catalog.
+    # Never blocks the teardown below (a DuckDB app-state instance raises
+    # `RequiresPostgresBackend`; any other failure is logged and skipped).
+    try:
+        tables_service.purge_all_for_app(
+            draft, actor_id, limits=tables_service.TableLimits.from_config(_effective_config())
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("_teardown_draft: purge_all_for_app failed for %s (continuing): %s", draft_slug, exc)
 
     repo.delete(draft["id"])
     _rmtree_config_dir(draft_slug)
@@ -2080,7 +2286,14 @@ async def delete_data_app(
             user["id"],
             "data_app.delete",
             f"data_app:{slug}",
-            {"repo_dir_left_on_disk": True},
+            {
+                "repo_dir_left_on_disk": True,
+                # Tables stay in the catalog on purpose (see the docstring
+                # above) — recorded here so it's visible who deleted the app
+                # without also purging its declared tables, in case an
+                # admin later needs to trace an orphan back to its owner.
+                "tables_left_in_catalog": _tables_left_in_catalog(row["id"]),
+            },
         )
     finally:
         release_op_lease(slug, holder)

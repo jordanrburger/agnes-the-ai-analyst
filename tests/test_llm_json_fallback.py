@@ -24,6 +24,7 @@ from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
     LLMModelNotFoundError,
+    LLMQuotaExhaustedError,
     LLMRateLimitError,
     LLMTimeoutError,
     LLMUnsupportedError,
@@ -128,6 +129,9 @@ class TestBuilderTurnFailureNamesTheCause:
         assert self._kind(LLMRateLimitError("slow down")) == "builder_llm_rate_limited"
         assert self._kind(LLMTimeoutError("no answer")) == "builder_llm_unreachable"
         assert self._kind(LLMUnsupportedError("refused")) == "builder_llm_request_refused"
+        assert self._kind(LLMQuotaExhaustedError("budget spent")) == "builder_llm_quota_exhausted", (
+            "a spend cap is permanent until a billing boundary; it must not fall to the generic kind"
+        )
         assert self._kind(RuntimeError("who knows")) == "builder_turn_failed", (
             "an unrecognised failure keeps the old, honest wording"
         )
@@ -135,7 +139,11 @@ class TestBuilderTurnFailureNamesTheCause:
     def test_a_permanent_failure_does_not_tell_the_author_to_try_again(self):
         from app.api.builder_core import turn_failure
 
-        for exc in (LLMAuthError("bad key"), LLMModelNotFoundError("gone")):
+        for exc in (
+            LLMAuthError("bad key"),
+            LLMModelNotFoundError("gone"),
+            LLMQuotaExhaustedError("budget spent"),
+        ):
             hint = turn_failure(exc, label="entity builder").detail["hint"]
             assert "retrying will not help" in hint.lower(), f"{type(exc).__name__} still says to retry"
 

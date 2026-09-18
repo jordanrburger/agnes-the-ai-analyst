@@ -67,7 +67,6 @@ from app.api.builder_core import (
     ENGINE_STUB,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
-    SUGGESTIONS_DESCRIPTION,
     BuilderMessage,
     Slot,
     history_prompt_section,
@@ -270,11 +269,11 @@ RESPONSE_SCHEMA: Dict[str, Any] = {
             },
             "additionalProperties": False,
         },
-        "suggestions": {
-            "type": "array",
-            "description": SUGGESTIONS_DESCRIPTION,
-            "items": {"type": "string"},
-        },
+        # No `suggestions`. Every builder page stopped rendering the model's
+        # follow-up chips — a chip is a command whose effect cannot be known
+        # before the click — so asking for them spent tokens on three sentences
+        # nothing displays. The response envelope still carries the key (empty),
+        # so no caller breaks.
     },
     "required": ["reply"],
     "additionalProperties": False,
@@ -446,45 +445,52 @@ def _stub_turn_body(message: str, config: Dict[str, Any], knowledge: List[Dict[s
             + (f"Grounded it in {knowledge[0]['name']}. " if knowledge else "It has no data yet. ")
             + "Anything it should refuse to answer?"
         )
-        suggestions = ["It should never guess a number", "Add a second data source", "Make the tone friendlier"]
     else:
         reply = "Updated the instructions with that. Try it in Preview when you are ready."
         instructions = (config.get("instructions") or "").rstrip()
         patch["instructions"] = (instructions + "\n\n" + message.strip()).strip()
-        suggestions = ["Show me a preview", "Change the greeting"]
-    return {"reply": reply, "patch": patch, "suggestions": suggestions}
+    return {"reply": reply, "patch": patch, "suggestions": []}
 
 
-def _llm_turn(prompt: str) -> Dict[str, Any]:
+def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None = None) -> Dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from app.instance_config import load_instance_config
     from connectors.llm import create_extractor_from_env_or_config
+    from src.observability.llm_context import llm_context
 
     try:
         instance_config = load_instance_config()
     except (ValueError, FileNotFoundError):
         instance_config = {}
     extractor = create_extractor_from_env_or_config((instance_config or {}).get("ai"))
-    return extractor.extract_json(
-        prompt=prompt,
-        max_tokens=2000,
-        json_schema=RESPONSE_SCHEMA,
-        schema_name="agent_builder_turn",
-        system=SYSTEM,
-    )
+    with llm_context(workload="builder", purpose="agent_builder_turn", user_id=user_id, subject_id=subject_id):
+        return extractor.extract_json(
+            prompt=prompt,
+            max_tokens=2000,
+            json_schema=RESPONSE_SCHEMA,
+            schema_name="agent_builder_turn",
+            system=SYSTEM,
+        )
 
 
 def _current_config(row: dict) -> Dict[str, Any]:
-    from app.api.agents_builder_shared import _decode
+    from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
 
+    # Hydrated the way the agents API reads them: `/api/v1/agents` and
+    # `agnes agent scope set` write `agent_scope` rows and leave these two
+    # columns empty, so a builder conversation over a governance-scoped agent
+    # otherwise opened believing the agent had no knowledge and no plugins.
+    knowledge, plugins = _hydrate_builder_axes(
+        row.get("id"), _decode(row.get("knowledge"), []), _decode(row.get("plugins"), [])
+    )
     return {
         "name": row.get("name") or "",
         "role": row.get("role") or "",
         "instructions": row.get("system_prompt") or "",
         "tone": row.get("tone") or "concise",
         "greeting": row.get("greeting") or "",
-        "knowledge": _decode(row.get("knowledge"), []),
-        "plugins": _decode(row.get("plugins"), []),
+        "knowledge": knowledge,
+        "plugins": plugins,
         "surfaces": _decode(row.get("surfaces"), {}),
     }
 
@@ -526,7 +532,7 @@ async def builder_turn(
             plugins=payload.plugin_candidates,
         )
         try:
-            result = await asyncio.to_thread(_llm_turn, prompt)
+            result = await asyncio.to_thread(_llm_turn, prompt, user_id=user["id"], subject_id=agent_id)
         except ValueError as e:
             # Nothing configured — say so in a way the page can act on, and
             # keep the hand-editable panel as the working path.

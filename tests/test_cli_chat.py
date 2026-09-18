@@ -14,6 +14,7 @@ vocabulary) — no real HTTP/SSE parsing is exercised here, that's
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -346,6 +347,69 @@ class TestCtrlC:
         # One session-create call, then the two turns (cancel POST is a
         # separate call to the same mocked api_post, so >= 3 calls total).
         assert mock_post.call_args_list[0].args[0] == "/api/v1/agents/myagent/sessions"
+
+
+class TestChatCost:
+    """`agnes chat cost <chat_id>` — the self-service CLI counterpart of
+    `GET /api/chat/sessions/{chat_id}/cost` (TEAG-28)."""
+
+    def test_cost_prints_the_summary_table(self):
+        payload = {
+            "window": "all",
+            "totals": {
+                "cost_usd": 3.0,
+                "input_tokens": 1_000_000,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_creation_tokens": 0,
+                "cached_input_share": 0.0,
+            },
+            "sessions": [
+                {
+                    "session_id": "chat_1",
+                    "model": "claude-sonnet-5",
+                    "messages": 2,
+                    "cost_usd": 3.0,
+                    "cache_accounting": "recorded",
+                }
+            ],
+            "notes": [],
+        }
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, payload)) as mock_get:
+            result = runner.invoke(app, ["chat", "cost", "chat_1"])
+
+        assert result.exit_code == 0, result.output
+        assert mock_get.call_args.args[0] == "/api/chat/sessions/chat_1/cost"
+        assert mock_get.call_args.kwargs["params"] == {"window": "all"}
+        assert "chat_1" in result.output
+        assert "$3.0000" in result.output
+
+    def test_cost_json_dumps_raw_payload(self):
+        payload = {"window": "all", "totals": {}, "sessions": [], "notes": []}
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, payload)):
+            result = runner.invoke(app, ["chat", "cost", "chat_1", "--json"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output) == payload
+
+    def test_cost_rejects_a_bad_window(self):
+        result = runner.invoke(app, ["chat", "cost", "chat_1", "--window", "forever"])
+        assert result.exit_code != 0
+        assert "window must be" in result.output
+
+    def test_cost_404_is_a_clean_error(self):
+        with patch("cli.commands.chat.api_get", return_value=_resp(404, {"detail": "not found"})):
+            result = runner.invoke(app, ["chat", "cost", "chat_nonexistent"])
+        assert result.exit_code != 0
+        assert "chat_nonexistent" in result.output
+
+    def test_cost_501_hints_at_postgres(self):
+        with patch(
+            "cli.commands.chat.api_get",
+            return_value=_resp(501, {"error": "requires_postgres_backend"}),
+        ):
+            result = runner.invoke(app, ["chat", "cost", "chat_1"])
+        assert result.exit_code != 0
+        assert "Postgres" in result.output
 
 
 class TestSkillsRegression:
@@ -922,3 +986,33 @@ class TestSessionsCommand:
             result = runner.invoke(app, ["chat", "--agent", "sessions"], input="/exit\n")
         assert result.exit_code == 0
         assert p.call_args.args[0] == "/api/v1/agents/sessions/sessions"
+# ---------------------------------------------------------------------------
+# `agnes chat upload` reaches everything the product says it accepts (#2592)
+# ---------------------------------------------------------------------------
+
+
+class TestUploadContentTypeParity:
+    """Every accepted extension must survive the CLI's own type guess.
+
+    ``_guess_content_type`` maps a handful of suffixes and falls back to
+    ``application/octet-stream`` — so ``.rtf`` and ``.pptx``, which the
+    endpoint has accepted since #2492/#2505, were being refused from the CLI
+    and the MCP tool for the same reason the browser was: a content type
+    nobody could identify was taken as evidence against the file. The server
+    now reads the extension when the type says nothing, which is what makes
+    this a parity guard rather than a second allowlist to maintain.
+    """
+
+    def test_every_accepted_extension_uploads_from_the_cli(self) -> None:
+        from src.chat_upload_types import accepted_extensions, is_accepted
+
+        for kind in ("data", "image", "document"):
+            for ext in accepted_extensions(kind):
+                if "/" in ext:  # an unlabelled type, not an extension
+                    continue
+                name = f"sample.{ext}"
+                guessed = chat_mod._guess_content_type(Path(name))
+                assert is_accepted(kind, guessed, name), (
+                    f"`agnes chat upload {name} --kind {kind}` would be refused: "
+                    f"the CLI guesses {guessed!r}"
+                )

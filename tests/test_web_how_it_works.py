@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import pytest
 
+from app.web.agent_registry import connect_agents
+
 # One per TOC entry, in page order. Renaming any of these breaks an inbound
 # link, so they are asserted individually rather than as a loose count.
 SECTION_IDS = [
@@ -96,16 +98,15 @@ def test_connector_url_box_migrated(page):
     assert "Connector URL" in page
 
 
-@pytest.mark.parametrize(
-    "tool",
-    ["claude-code", "claude-desktop", "claude-web", "cursor", "vscode", "chatgpt"],
-)
+@pytest.mark.parametrize("tool", [a.id for a in connect_agents()])
 def test_all_six_tool_tabs_migrated(page, tool):
-    """All six per-tool panels survive the move.
+    """Every registered connector guide survives as a tab + panel (six today).
 
     Six was a deliberate call over "top two + More tools": measured against
     the real `.aic-tab` metrics the strip needs ~640px inside an 860px column,
-    so every tool stays one click away with no overflow.
+    so every tool stays one click away with no overflow. The ids are the
+    registry's — `claude-ai` and `vscode-copilot`, not the retired
+    `claude-web` / `vscode`.
     """
     assert f'data-panel="{tool}"' in page
     assert f'data-tab="{tool}"' in page
@@ -274,9 +275,31 @@ def test_the_two_actions_survive_below_the_hero(page):
     TOC's foot links — so this stays a deletion of duplication, not of a route.
     """
     nxt = page.split('id="next"', 1)[1].split("</section>", 1)[0]
+    assert 'href="#connect"' in nxt
+    # The chat half of this promise is now conditional on chat being
+    # REACHABLE (`can_chat` — the same predicate the rail uses). The seeded
+    # app has no chat_config, so it is off here and the link is correctly
+    # absent; `test_chat_actions_return_when_chat_is_reachable` below holds
+    # the other half, which is what this test was actually protecting.
+    assert 'href="/chat"' not in nxt
+    toc = page.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
+    assert 'href="/chat"' not in toc
+    assert 'href="/library"' in toc
+
+
+def test_chat_actions_return_when_chat_is_reachable(seeded_app, monkeypatch):
+    """The original promise, on an instance where chat actually exists.
+
+    Removing the hero CTAs must not strand the actions it offered — so
+    wherever chat IS reachable, both foot rows still carry it.
+    """
+    monkeypatch.setattr("app.web.router._compute_can_chat", lambda request, user: True)
+    resp = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+    nxt = resp.text.split('id="next"', 1)[1].split("</section>", 1)[0]
     assert 'href="/chat"' in nxt
     assert 'href="#connect"' in nxt
-    toc = page.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
+    toc = resp.text.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
     assert 'href="/chat"' in toc
 
 
@@ -370,7 +393,15 @@ def test_the_setup_offer_is_not_restated_a_third_time(page):
     """
     assert "Two ways in, one knowledge layer behind both" not in page
     # The lede now carries only what is new: that setup is optional…
-    assert "Optional &mdash; chat above already works" in page or "Optional — chat above already works" in page
+    #
+    # The "chat above already works" half is CONDITIONAL on chat being
+    # reachable — on an instance with it off that clause told the reader a
+    # route was live that the page itself cannot open (see
+    # test_web_chat_cta_gating.py). What this test is about is the lede not
+    # restating the connector-or-CLI offer a third time, and the part that
+    # carries that meaning unconditionally is the word "Optional" plus the
+    # end-to-end check; the chat clause is asserted on its own below.
+    assert "Optional" in page
 
 
 def test_setup_pre_resolves_the_choices_it_can(page):
@@ -483,3 +514,14 @@ def test_page_uses_brand_short_not_a_hardcoded_name(page):
     name may be baked into the template. `instance_brand[_short]` is
     operator-configured, and the seeded default is "Agnes"."""
     assert "{{ instance_brand" not in page  # rendered, not leaked as source
+
+
+def test_the_optional_lede_credits_chat_only_where_chat_exists(seeded_app):
+    """The other half of the lede assertion above, on an instance with chat."""
+    monkey = "app.web.router._compute_can_chat"
+    import unittest.mock as m
+
+    with m.patch(monkey, lambda request, user: True):
+        r = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 200
+    assert "chat above already works" in r.text

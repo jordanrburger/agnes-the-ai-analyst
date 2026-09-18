@@ -103,7 +103,10 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./static:/caddy-static:ro
       - /data/state/certs:/certs:ro
-      - caddy_data:/data
+      # Caddy's storage on the data disk, so an issued certificate and the
+      # ACME account outlive the boot disk. XDG_DATA_HOME=/data in the image,
+      # so on the host the certificates sit under /data/caddy/caddy/.
+      - /data/caddy:/data
       - caddy_config:/config
       - /data:/srv:ro
 

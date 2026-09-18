@@ -36,6 +36,8 @@
 <link rel="stylesheet" href="{{ static_url('css/catalog_card.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
+{# The per-table read-out under Effective access (js/components/table_policy.js). #}
+<link rel="stylesheet" href="{{ static_url('css/table_policy.css') }}">
 <style>
   /* Page chrome only — every colour rides a --ds-* token. The person's own
      identity (avatar, aside head) uses the --ds-agnes platform accent, the
@@ -159,7 +161,7 @@
   .pf-notif-note { margin: 14px 0 0; padding-top: 12px; font-size: 12.5px; border-top: 1px solid var(--ds-border); color: var(--ds-text-muted); }
 
   /* ── Aside (port of .sk-preview / .ag-preview) ── */
-  .pf-aside { position: sticky; top: 18px; display: flex; flex-direction: column; gap: 14px; }
+  .pf-aside { position: sticky; top: calc(var(--app-header-height, 0px) + 18px); display: flex; flex-direction: column; gap: 14px; }
   .pf-aside h3 { font-size: 14px; margin: 0 0 10px; }
   .pf-pv-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; box-shadow: var(--ds-shadow-md); overflow: hidden; }
   .pf-pv-meta { margin: 0; }
@@ -398,6 +400,24 @@
           </li>
           {% endif %}
           {% endif %}
+          {# "This browser" — the one channel with no linking and no server
+             state behind it: the browser's own Notification permission plus a
+             local preference, both owned by js/chat_session_status.js (loaded
+             on every rail page, this one included). Rendered HIDDEN and
+             revealed by the script at the foot of the page, because a browser
+             with no Notification API — or a caller with no chat grant, where
+             the module never loads — has nothing here to offer and should see
+             no row rather than a dead button. #}
+          <li class="pf-notif-row" id="pf-browser-notif" hidden>
+            <span class="pf-notif-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            </span>
+            <span class="pf-notif-meta">
+              <span class="pf-notif-name">This browser</span>
+              <span class="pf-notif-state is-off" id="pf-browser-notif-state">Off</span>
+            </span>
+            <button type="button" class="cc-btn cc-btn--primary" id="pf-browser-notif-btn">Enable</button>
+          </li>
           <li class="pf-notif-row">
             <span class="pf-notif-icon" aria-hidden="true">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
@@ -415,9 +435,12 @@
             {% endif %}
           </li>
         </ul>
-        {# With Telegram unconfigured and the macOS app still invite-only,
-           this panel has no actionable row at all — say why rather than
-           leaving a heading over two inert lines. #}
+        {# Why the TELEGRAM row is missing, not a verdict on the panel: the
+           "This browser" row above needs no operator setup and may well be
+           actionable here. The sentence names Telegram and only Telegram, so
+           it stays true either way — an unconfigured instance would otherwise
+           leave a heading over rows that say nothing about the channel the
+           reader came looking for. #}
         {% if not config.TELEGRAM_BOT_USERNAME and not telegram_status.linked %}
         <p class="pf-notif-note">Telegram isn't configured on this instance yet — ask your admin to enable it if you'd like {{ instance_brand or 'Agnes' }} to reach you there.</p>
         {% endif %}
@@ -647,13 +670,22 @@ async function pfSaveName() {
       // grants exist, which sibling groups carry them) instead of a flat
       // "Full access" pill that hid the wiring.
       const items = data.items || [];
+      // What Agnes shows YOU in each table you can reach. `items` is the
+      // grant graph; this is the row-level truth on top of it, and it is the
+      // half that answers "why does this table come back empty for me?".
+      // Positive-only by design on this endpoint — a self-audit never names
+      // the tables you cannot reach (see `_table_access_diagnoses`).
+      const tablesBand = (window.AgnesTablePolicy
+        ? window.AgnesTablePolicy.render(data, { audience: "self" })
+        : "");
       if (sum) {
         sum.textContent = items.length === 1 ? "1 resource" : `${items.length} resources`;
       }
       if (asideCount) { asideCount.textContent = String(items.length); }
       if (items.length === 0) {
         host.innerHTML = `<div class="dsec-empty"><strong>No resource access yet</strong>
-          Resources are granted to groups; ask an admin to add you to one with the access you need.</div>`;
+          Resources are granted to groups; ask an admin to add you to one with the access you need.</div>`
+          + tablesBand;
         return;
       }
       // Map ResourceType -> the categorical accent that type already wears in
@@ -687,7 +719,7 @@ async function pfSaveName() {
         </li>`;
       }
       html += `</ul>`;
-      host.innerHTML = html;
+      host.innerHTML = html + tablesBand;
     })
     .catch(() => {
       host.innerHTML = `<div class="dsec-empty"><strong>Failed to load</strong>
@@ -737,6 +769,40 @@ async function verifyTelegram() {
   btn.textContent = "Verify";
 }
 
+// ── "This browser" row ─────────────────────────────────────────────────────
+// The only notification channel with no server side: a browser permission plus
+// a local preference, both owned by js/chat_session_status.js. That module is
+// `defer`red (it comes from the rail partial), so it is NOT defined yet while
+// this inline script parses — DOMContentLoaded is the first moment it can be,
+// because deferred scripts all run before it fires. No module, or no
+// Notification API, and the row simply stays hidden.
+document.addEventListener("DOMContentLoaded", function () {
+  const row = document.getElementById("pf-browser-notif");
+  const mod = window.agnesSessionStatus;
+  if (!row || !mod || !("Notification" in window)) return;
+  const stateEl = document.getElementById("pf-browser-notif-state");
+  const btn = document.getElementById("pf-browser-notif-btn");
+  function render() {
+    // "denied" is the one state with no button: the browser will never show
+    // the permission prompt again, so anything we offered here would do
+    // nothing. Say where it can be undone instead.
+    const denied = Notification.permission === "denied";
+    const on = mod.isBrowserNotifyEnabled();
+    stateEl.textContent = denied ? "Blocked in browser settings" : on ? "Enabled" : "Off";
+    stateEl.className = "pf-notif-state " + (on ? "is-linked" : "is-off");
+    btn.hidden = denied;
+    btn.textContent = on ? "Disable" : "Enable";
+    btn.className = on ? "cc-btn" : "cc-btn cc-btn--primary";
+  }
+  btn.addEventListener("click", async function () {
+    if (mod.isBrowserNotifyEnabled()) mod.disableBrowserNotifications();
+    else await mod.enableBrowserNotifications();
+    render();
+  });
+  render();
+  row.hidden = false;
+});
+
 async function unlinkChannel(channel) {
   const label = channel === "telegram" ? "Telegram" : "macOS app";
   if (!(await confirmModal(`Unlink ${label}? You will stop receiving notifications.`))) return;
@@ -757,4 +823,7 @@ async function unlinkChannel(channel) {
 }
 </script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+{# NOT deferred: the effective-access fetch below can resolve first, and the
+   band would then be dropped silently. #}
+<script src="{{ static_url('js/components/table_policy.js') }}"></script>
 {% endblock %}

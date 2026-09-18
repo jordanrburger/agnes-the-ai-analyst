@@ -1,0 +1,147 @@
+"""Vocabulary and helpers for ``agent_runs`` — the record of an agent run.
+
+One row per agent execution, whatever triggered it. Wave 1 wrote the rows
+for the two paths that dispatch through the ``agent_response`` job queue —
+``POST /responses`` (manual or API) and a due ``agent_schedules`` row —
+and #2594 added the third: a turn taken in CHAT against an agent-bound
+session (``app/chat/agent_run_chat.py``). That one was the surface most
+people actually use, and it left no row at all while ``GET
+/api/v1/agents/{slug}/usage`` happily counted its tokens, so the two
+metering surfaces disagreed and an agent used daily read as an agent that
+had never run. A ``delegation`` still gets NO row and is not claimed to:
+``ChatManager.handle_delegation`` spawns its child session directly rather
+than through that queue, so it has neither a dispatch nor a close seam to
+hook. The trigger kind is reserved below and every read surface already
+accepts it, so wiring it later adds rows without changing any contract. Wave
+1 of
+``docs/superpowers/specs/2026-09-09-agent-operations-surface-design.md``:
+the row is the thing every later surface (the rail's attention badge, the
+per-agent runs table, the CLI/MCP run tools) is a projection of.
+
+This module holds the two closed vocabularies and the derived predicates so
+the repository, the write path (``app/api/agent_schedules.py``,
+``app/api/agent_runtime.py``, ``app/worker/runtime.py``) and the read
+endpoints share ONE definition rather than three copies of a status string.
+
+Storage is Postgres-only (A3 PG-first ratchet, ``CLAUDE.md`` -> "Dual-backend
+discipline"): ``src/repositories/agent_runs_pg.py`` with no DuckDB sibling.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+#: What started the run. Closed set — the read surfaces label rows from it,
+#: so a new kind is a deliberate addition, never an ad-hoc string.
+TRIGGER_KINDS = frozenset(
+    {
+        "manual",  # the owner (or a user the agent is shared with) asked
+        # A turn typed at the agent in a conversation — web chat, Slack,
+        # Telegram. Deliberately its OWN kind rather than folded into
+        # `manual`: both are "a person asked", but only one of them had a
+        # person watching the answer arrive, and that difference decides
+        # whether a bad outcome is worth interrupting someone over (see
+        # `app/chat/agent_run_chat.py`). Keeping them apart also keeps
+        # `?trigger_kind=` a useful filter — "what did the API do last
+        # night" stops being drowned by every chat message.
+        "chat",
+        "schedule",  # an `agent_schedules` row came due
+        "webhook",  # an inbound trigger fired (reserved, wave 4)
+        # Reserved: delegation does not go through the `agent_response` job
+        # queue, so wave 1 writes no row for it (module docstring above).
+        "delegation",  # another agent delegated one sub-request to this one
+        "api",  # a PAT-authenticated `POST /responses` from outside
+    }
+)
+
+#: Lifecycle of one run.
+#:
+#: ``queued``      opened at dispatch, no worker has claimed it yet
+#: ``running``     a worker claimed it
+#: ``succeeded``   finished and produced an answer
+#: ``failed``      finished with an error
+#: ``needs_input`` the agent asked its owner something (wave 3)
+#: ``cancelled``   stopped on request
+#: ``expired``     parked on a question nobody answered in time (wave 3)
+RUN_STATUSES = frozenset(
+    {
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "needs_input",
+        "cancelled",
+        "expired",
+    }
+)
+
+#: Statuses that no longer move on their own.
+TERMINAL_STATUSES = frozenset({"succeeded", "failed", "cancelled", "expired"})
+
+#: Statuses that put a run in front of its owner. ``needs_input`` is a
+#: question waiting for an answer; ``failed`` is a problem waiting to be
+#: looked at. They are deliberately DIFFERENT states rather than one flag —
+#: the two carry different glyphs and different copy on every surface
+#: (design note §4.2), and collapsing them loses the distinction that makes
+#: the signal worth acting on.
+ATTENTION_STATUSES = frozenset({"needs_input", "failed"})
+
+
+def needs_attention(row: Mapping[str, Any]) -> bool:
+    """Whether this run is asking for its owner.
+
+    DERIVED on every read, never stored. A boolean column would be a second
+    source of truth for something ``status`` plus ``acknowledged_at`` already
+    determine exactly, and the two would eventually disagree.
+    """
+    if row.get("status") not in ATTENTION_STATUSES:
+        return False
+    return row.get("acknowledged_at") is None
+
+
+#: Cap on the stored one-line summary. Long enough for a real sentence,
+#: short enough that a runs table row stays a row.
+SUMMARY_MAX_CHARS = 280
+
+_SENTENCE_ENDS = (". ", "! ", "? ")
+
+
+def summarize_answer(answer: str | None) -> str | None:
+    """A one-line "what it did" derived from the agent's own answer.
+
+    Wave 1 takes the answer's first sentence (design note §11, decision 1:
+    the leaning is an in-turn summary the agent writes itself, "falling back
+    to the answer's first sentence" — this is that fallback, and it is what
+    ships until the prompt scaffold asks for the better version). Deliberately
+    NOT a second model call: a per-run summarization charge on every nightly
+    run is a real cost, and a truncated first sentence is honest about being
+    an excerpt.
+
+    Plain string scanning, no regex: this runs over model output on every
+    run close, and a linear-time scan cannot be made to backtrack
+    (``.claude/skills/agnes-conventions/references/security.md``).
+    """
+    if not answer:
+        return None
+    # The first LINE, before any whitespace normalization. Order matters:
+    # collapsing whitespace first would erase the newline and run a summary
+    # line into the detail beneath it — which is the shape an agent's answer
+    # most often has.
+    line = ""
+    for candidate in answer.splitlines():
+        if candidate.strip():
+            line = candidate
+            break
+    text = " ".join(line.split())
+    if not text:
+        return None
+    cut = len(text)
+    for end in _SENTENCE_ENDS:
+        idx = text.find(end)
+        if idx != -1:
+            cut = min(cut, idx + 1)
+    first = text[:cut].strip()
+    if len(first) > SUMMARY_MAX_CHARS:
+        return first[: SUMMARY_MAX_CHARS - 1].rstrip() + "…"
+    return first or None

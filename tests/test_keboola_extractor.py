@@ -422,7 +422,7 @@ class TestKeboolaExtractorFailureModes:
         # means the old file is untouched if the new one didn't complete)
         assert db_path.exists()
 
-    def test_partial_data_write_incomplete_parquet(self, output_dir):
+    def test_partial_data_write_incomplete_parquet(self, output_dir, monkeypatch):
         """When a parquet file write fails mid-stream, the extractor records
         the table as failed in stats but continues with other tables."""
         from connectors.keboola.extractor import run
@@ -441,9 +441,22 @@ class TestKeboolaExtractorFailureModes:
                 raise IOError("Disk full — partial write")
             _write_parquet(pq_path, "SELECT 1 AS id")
 
+        # The failed extension scan queues bad_table for the legacy
+        # Storage-API fallback. Mock that path too — without it the real
+        # client makes an HTTPS round-trip to the test URL, and on a runner
+        # whose TCP connect stalls the test sits until pytest-timeout
+        # (dequeued #2347 from the merge queue). Force PARALLELISM=1 so the
+        # mock survives — the parallel path spawns subprocesses that don't
+        # see the patch.
+        monkeypatch.setenv("AGNES_KEBOOLA_PARALLELISM", "1")
+
+        def legacy_reraise(tc, pq_path, url, token):
+            raise OSError("Disk full — partial write")
+
         with (
             patch("connectors.keboola.extractor._try_attach_extension", side_effect=_mock_attach),
             patch("connectors.keboola.extractor._extract_via_extension", side_effect=side_effect),
+            patch("connectors.keboola.extractor._extract_via_legacy", side_effect=legacy_reraise),
         ):
             result = run(output_dir, configs, "https://example.com", "test-token")
 

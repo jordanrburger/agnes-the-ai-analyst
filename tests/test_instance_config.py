@@ -178,7 +178,7 @@ class TestInstanceBrand:
         # copy (the directory decision itself lives in `agnes onboard`).
         # The default-path mention renders as `~/Desktop/...` (tilde), not
         # `$HOME/Desktop/...`.
-        assert "~/Desktop/FoundryAI" in joined
+        assert "~/FoundryAI" in joined
         assert "2) Set up the Foundry AI workspace in the current directory:" in joined
         assert "Foundry AI workspace is ready" in joined
         # No raw placeholders survive substitution.
@@ -196,7 +196,7 @@ class TestInstanceBrand:
         assert "Set up the Agnes CLI on this machine." in joined
         # Default path renders as `~/Desktop/Agnes` (tilde) inside step 2's
         # suggested-folder copy.
-        assert "~/Desktop/Agnes" in joined
+        assert "~/Agnes" in joined
         assert "2) Set up the Agnes workspace in the current directory:" in joined
         assert "Agnes workspace is ready" in joined
         mod._instance_config = None

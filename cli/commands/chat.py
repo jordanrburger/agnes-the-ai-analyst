@@ -167,6 +167,96 @@ def chat_skills(
             typer.echo(f"  {c.get('name', ''):<20}  {desc}")
 
 
+def _ms(value: object) -> str:
+    """``1234`` -> ``1.2s``; ``None`` (no timed completion) -> ``n/a``."""
+    if not isinstance(value, (int, float)):
+        return "n/a"
+    return f"{value / 1000:.1f}s"
+
+
+@chat_app.command("cost")
+def chat_cost(
+    chat_id: str = typer.Argument(..., help="Conversation id, e.g. from the /chats page URL."),
+    window: str = typer.Option("all", "--window", help="1d|7d|30d|all — default is the whole conversation."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
+) -> None:
+    """What one of YOUR OWN conversations has cost so far (TEAG-28).
+
+    Mirrors ``GET /api/chat/sessions/<chat_id>/cost`` — the self-service
+    counterpart of the admin-only ``agnes admin usage chat-cost``, scoped to
+    one conversation you own. 404 if the conversation isn't yours (or
+    doesn't exist); 501 if this instance's app-state backend is still
+    DuckDB, since the prompt-cache figures behind this measurement are
+    Postgres-only.
+
+    Priced by the model each turn actually ran on, cached vs uncached reads
+    reported separately (a cached prefix re-read costs a fraction of the
+    same volume of fresh input) — see `agnes admin usage chat-cost --help`
+    for the full explanation of why that split matters.
+    """
+    if window not in ("1d", "7d", "30d", "all"):
+        typer.echo(f"Error: window must be 1d|7d|30d|all, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    resp = api_get(f"/api/chat/sessions/{chat_id}/cost", params={"window": window})
+    if resp.status_code == 404:
+        typer.echo(
+            f"Error (404): no such conversation, or it isn't yours: {chat_id}",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if resp.status_code == 501:
+        typer.echo(
+            "Error (501): this instance's app-state backend is still DuckDB — "
+            "per-session cost needs the Postgres backend (see docs/migrations.md).",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+
+    t = data.get("totals") or {}
+    share = t.get("cached_input_share")
+    share_str = f"{share:.1%}" if isinstance(share, (int, float)) else "n/a"
+    typer.echo(f"Conversation {chat_id} — window {data.get('window', window)}")
+    typer.echo(
+        f"  total: ${t.get('cost_usd', 0):.4f}   "
+        f"in {t.get('input_tokens', 0):,}   out {t.get('output_tokens', 0):,}   "
+        f"cache read {t.get('cache_read_tokens', 0):,}   cache write {t.get('cache_creation_tokens', 0):,}"
+    )
+    typer.echo(f"  share of read input served from cache: {share_str}")
+    if t.get("llm_calls"):
+        typer.echo(
+            f"  llm: {t.get('llm_calls', 0):,} completions   "
+            f"avg {_ms(t.get('avg_completion_ms'))} per completion   "
+            f"avg first byte {_ms(t.get('avg_ttfb_ms'))}"
+        )
+
+    sessions = data.get("sessions") or []
+    if not sessions:
+        typer.echo("  (no assistant messages in this window)")
+    elif len(sessions) > 1:
+        # More than one row only happens when the conversation switched
+        # models mid-way — break the total down per model actually used.
+        typer.echo("")
+        typer.echo(f"  {'model':<20} {'msgs':>5} {'cost':>10}  cache")
+        for row in sessions:
+            typer.echo(
+                f"  {str(row.get('model') or '-')[:19]:<20} "
+                f"{row.get('messages', 0):>5} "
+                f"${row.get('cost_usd', 0):>9.4f}  {row.get('cache_accounting', '?')}"
+            )
+
+    for note in data.get("notes") or []:
+        typer.echo("")
+        typer.echo(f"  note: {note}")
+
+
 @chat_app.command("upload")
 def chat_upload(
     file: Path = typer.Argument(..., help="Local file to upload into your chat workspace."),

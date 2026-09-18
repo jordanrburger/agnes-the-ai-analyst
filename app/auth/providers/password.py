@@ -3,32 +3,29 @@
 import logging
 import os
 import secrets
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
-from pydantic import BaseModel
 import duckdb
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel
 
-from app.auth.jwt import create_access_token, SESSION_COOKIE_MAX_AGE_SECONDS
 from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, is_local_dev_mode, require_session_token
+from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.login_audit import ACCOUNT_ACTIVATED, SETUP_LINK_REQUESTED, audit_auth_event, audit_login_success
 from app.auth.provider_registry import require_provider
 from app.auth.providers.sso import sso_forced_for_email
-from app.auth.token_hash import hash_token
 from app.auth.rate_limit import limiter as _rate_limiter
-from src.service_accounts import is_service_account
-
-
+from app.auth.token_hash import hash_token
 from src.repositories import (
     audit_repo,
     users_repo,
 )
+from src.service_accounts import is_service_account
 
 
 def _role_label(user: dict, conn: duckdb.DuckDBPyConnection) -> str:
@@ -131,7 +128,7 @@ def build_setup_url(request: Request, email: str, token: str) -> str:
     return f"{_base_url(request)}/auth/password/setup?email={quote(email, safe='')}&token={token}"
 
 
-def _row_verifying_password(repo, email: str, password: str) -> tuple[Optional[dict], bool]:
+def _row_verifying_password(repo, email: str, password: str) -> tuple[dict | None, bool]:
     """Resolve a sign-in by the CREDENTIAL, not by the address tie-break.
 
     ``get_by_email_ci`` answers "which account is this address" — deterministic
@@ -207,7 +204,7 @@ def _shadowed_by_deactivated_identity(rows: list[dict], verified: dict) -> dict:
     return verified
 
 
-def _row_holding_setup_token(repo, email: str, token: str) -> tuple[Optional[dict], bool]:
+def _row_holding_setup_token(repo, email: str, token: str) -> tuple[dict | None, bool]:
     """The row whose ``setup_token`` matches — again the credential, not the
     tie-break. An invitation is minted by user id, so it can sit on a case
     variant ``get_by_email_ci`` does not return, and a valid link would then
@@ -243,26 +240,26 @@ def _token_is_fresh(created, ttl: timedelta) -> bool:
             return False
     # DuckDB returns TIMESTAMP as offset-naive; we stored it as UTC, so assume UTC.
     if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - created) <= ttl
+        created = created.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - created) <= ttl
 
 
 def _render_message(request: Request, title: str, message: str, status_code: int = 200):
-    from app.web.router import templates, _build_context
+    from app.web.router import _build_context, templates
 
     ctx = _build_context(request, page_title=title, page_message=message)
     return templates.TemplateResponse(request, "_message.html", ctx, status_code=status_code)
 
 
 def _render_reset_request_form(request: Request, email: str = "", error: str = ""):
-    from app.web.router import templates, _build_context
+    from app.web.router import _build_context, templates
 
     ctx = _build_context(request, email=email, error=error)
     return templates.TemplateResponse(request, "password_reset_request.html", ctx)
 
 
 def _render_reset_form(request: Request, email: str, token: str, error: str = "", reason: str = ""):
-    from app.web.router import templates, _build_context
+    from app.web.router import _build_context, templates
 
     ctx = _build_context(
         request,
@@ -275,7 +272,7 @@ def _render_reset_form(request: Request, email: str, token: str, error: str = ""
 
 
 def _render_setup_form(request: Request, email: str, token: str, name: str = "", error: str = ""):
-    from app.web.router import templates, _build_context
+    from app.web.router import _build_context, templates
 
     ctx = _build_context(request, email=email, token=token, name=name, error=error)
     return templates.TemplateResponse(request, "password_setup.html", ctx)
@@ -430,7 +427,7 @@ async def password_login_web(
         users_repo().update(
             id=user["id"],
             reset_token=hash_token(reset_tok),
-            reset_token_created=datetime.now(timezone.utc),
+            reset_token_created=datetime.now(UTC),
         )
         return RedirectResponse(
             url=(f"/auth/password/reset?email={quote(user['email'], safe='')}&token={reset_tok}&reason=must_change"),
@@ -440,10 +437,12 @@ async def password_login_web(
     # The shared rule, not a fourth copy of it: `safe_next_path` carries the
     # same open-redirect guard PLUS the `_is_own_data_app_origin` exception,
     # without which signing in with a password lands on the home route while
-    # OAuth and magic-link return you to the app you came from.
+    # OAuth and magic-link return you to the app you came from. `user_id`
+    # lets it send a not-yet-onboarded person to /how-it-works#connect instead
+    # of the home route.
     from app.auth._common import safe_next_path
 
-    target = safe_next_path(next)
+    target = safe_next_path(next, user_id=user["id"])
     response = RedirectResponse(url=target, status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     audit_login_success(user["id"], provider="password", request=request)
@@ -596,7 +595,7 @@ async def reset_request(
         repo.update(
             id=user["id"],
             reset_token=hash_token(token),
-            reset_token_created=datetime.now(timezone.utc),
+            reset_token_created=datetime.now(UTC),
         )
         sent = send_reset_email(request, user["email"], token)
         if _has_email_transport() and not sent:
@@ -740,7 +739,7 @@ async def reset_confirm(
     # could both succeed in setting different new passwords. Lower
     # severity than the magic-link race (attacker would need the reset
     # token AND to race the legitimate user) but closes the asymmetry.
-    cutoff = datetime.now(timezone.utc) - RESET_TOKEN_TTL
+    cutoff = datetime.now(UTC) - RESET_TOKEN_TTL
     consume_id = f"CONSUMED:{secrets.token_hex(16)}"
     # Atomic compare-and-swap to consume the reset token, via the repo factory so
     # it hits the ACTIVE backend. (A raw DuckDB `conn.execute` here silently
@@ -856,7 +855,7 @@ async def setup_request(
             repo.update(
                 id=user["id"],
                 setup_token=hash_token(token),
-                setup_token_created=datetime.now(timezone.utc),
+                setup_token_created=datetime.now(UTC),
             )
             sent = send_setup_email(request, user["email"], token)
             # The response below is identical whether or not the address
@@ -948,9 +947,9 @@ async def setup_confirm(
         updates["name"] = name.strip()
     repo.update(id=user["id"], **updates)
 
-    from app.instance_config import get_home_route
+    from app.auth._common import resolve_post_login_redirect
 
-    response = RedirectResponse(url=get_home_route(), status_code=302)
+    response = RedirectResponse(url=resolve_post_login_redirect(user["id"]), status_code=302)
     _set_login_cookie(response, user["id"], user["email"], request)
     # Two events, not one: the invite was consumed, and the person is now
     # signed in. Collapsing them would lose the fact that this particular
@@ -978,7 +977,7 @@ def _render_password_change_form(
     error: str = "",
     success: str = "",
 ):
-    from app.web.router import _get_or_mint_web_csrf, _set_web_csrf_cookie, _build_context, templates
+    from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
 
     csrf_token = _get_or_mint_web_csrf(request)
     ctx = _build_context(

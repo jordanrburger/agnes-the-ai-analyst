@@ -13,17 +13,19 @@ import math
 import os
 import re
 import threading
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Literal, NamedTuple, Optional
+from typing import Any, Literal, NamedTuple
 
 import duckdb
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
+from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.switches import SWITCHES
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
@@ -38,6 +40,12 @@ from src.identifier_validation import (
 )
 from src.identifier_validation import (
     is_safe_quoted_identifier as _is_safe_quoted_identifier,
+)
+from src.orchestrator_security import (
+    get_allowed_config_overlay_env_refs,
+    is_anonymization_llm_key_env_allowed,
+    is_config_secret_env_allowed,
+    is_producer_key_env_allowed,
 )
 from src.repositories import (
     RequiresPostgresBackend,
@@ -56,6 +64,7 @@ from src.repositories import (
 )
 from src.scheduler import is_valid_schedule
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
+from src.store_versions import safe_to_remove_whole_item
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -92,7 +101,7 @@ def _get_processor_run_lock(name: str) -> threading.Lock:
         return _processor_run_locks[name]
 
 
-def _session_processor_max_per_run() -> Optional[int]:
+def _session_processor_max_per_run() -> int | None:
     """Cap on sessions processed per `/run-session-processor` invocation.
 
     A burst of session closures landing in the same scheduler tick would
@@ -120,9 +129,9 @@ def _session_processor_max_per_run() -> Optional[int]:
 
 
 # SSRF protection: reject private/internal URLs for keboola_url
-import ipaddress as _ipaddress  # noqa: E402
-import socket as _socket  # noqa: E402
-from urllib.parse import urlparse as _urlparse  # noqa: E402
+import ipaddress as _ipaddress
+import socket as _socket
+from urllib.parse import urlparse as _urlparse
 
 
 def _validate_url_not_private(url: str, field_name: str = "url") -> None:
@@ -233,9 +242,16 @@ def _normalize_primary_key(v):
 # provider legitimately points at internal services (LiteLLM proxy on a
 # private network, on-cluster vLLM endpoint, etc.) — see
 # config/instance.yaml.example "LiteLLM proxy" example. SSRF blocking
-# would break those valid setups. Operators with stricter posture should
-# enforce the constraint upstream (firewall / egress proxy allowlist).
-# Devin ANALYSIS_0001 on PR #141 5f649a4 review.
+# would break those valid setups. Devin ANALYSIS_0001 on PR #141 5f649a4
+# review.
+#
+# That leaf is not unguarded, though — it is guarded by the control that fits
+# it. ``ai.base_url`` receives the resolved ``ai.api_key`` as a bearer token,
+# and "is this address private?" is the wrong question for a credential
+# destination (a private LiteLLM host is the legitimate case; a public
+# attacker host passes the SSRF check). ``_validate_ai_section`` below holds
+# it to ``AGNES_LLM_BASE_URL_HOST_ALLOWLIST`` instead — WHERE the credential
+# may go rather than whether the address is routable (#2515).
 _URL_BEARING_FIELDS: tuple[tuple[str, ...], ...] = (
     ("data_source", "keboola", "stack_url"),
     ("data_source", "databricks", "host"),
@@ -245,7 +261,7 @@ _URL_BEARING_FIELDS: tuple[tuple[str, ...], ...] = (
 )
 
 
-def _validate_urls_in_patch(sections: Dict[str, Dict[str, Any]]) -> None:
+def _validate_urls_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     """Apply SSRF protection to every URL-bearing field present in the patch.
 
     Walks each registered ``(section, *path, leaf)`` against the incoming
@@ -284,6 +300,275 @@ def _validate_urls_in_patch(sections: Dict[str, Dict[str, Any]]) -> None:
                 _validate_url_not_private(value, field_name=field_name)
 
 
+def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse an ``ai.base_url`` whose host is outside the operator's
+    credential-egress allowlist (#2515).
+
+    ``ai.api_key`` — in the shipped configuration a ``${ANTHROPIC_API_KEY}``
+    reference this endpoint never renders in clear — is sent to this host as a
+    bearer token when ``ai.provider`` is ``openai_compat``. The allowlist is
+    DEFAULT-CLOSED, which costs a default-configured instance nothing: the
+    shipped provider is ``anthropic``, where ``base_url`` is ignored.
+
+    Refused even when the patch does not also set ``provider``: the value is
+    persisted either way, and an instance that is already (or later becomes)
+    ``openai_compat`` would then be pointed at the host by a config edit this
+    endpoint accepted. The 422 names the env var so the operator can act
+    without reading the source.
+
+    Clearing the field is always allowed — an empty ``base_url`` sends
+    nothing, and refusing it would trap an instance on a host the operator has
+    just removed from the allowlist.
+    """
+    patch = sections.get("ai")
+    if not isinstance(patch, dict) or "base_url" not in patch:
+        return
+    base_url = patch.get("base_url")
+    if not isinstance(base_url, str) or not base_url.strip():
+        return
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    if is_llm_base_url_host_allowed(base_url):
+        return
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "error": "llm_base_url_host_not_allowed",
+            "field": "ai.base_url",
+            "env_var": "AGNES_LLM_BASE_URL_HOST_ALLOWLIST",
+            "message": (
+                "ai.base_url names a host that is not allowlisted. The resolved ai.api_key is sent "
+                "there as a bearer token, so the host must be listed in "
+                "AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the deployment. "
+                "This allowlist is default-closed: unset allows nothing."
+            ),
+        },
+    )
+
+
+def _pinned_endpoint(path: tuple[str, ...]) -> str | None:
+    """The value the deployment pins ``path`` to, or ``None`` when it is not
+    pinned (#2515).
+
+    The single-leaf form, for a write path that knows which leaf it is about
+    to set (the ``/configure`` wizard's ``keboola_url``). The server-config
+    editor asks :func:`get_config_endpoint_locks` for the whole map instead,
+    because it has to check every pinned leaf against an arbitrary patch.
+    """
+    from src.orchestrator_security import get_config_endpoint_locks
+
+    return get_config_endpoint_locks().get(path)
+
+
+def _validate_endpoint_locks_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse (409 ``field_locked_by_deployment``) a patch touching a
+    credential endpoint the deployment pins (#2515).
+
+    Same refusal shape and error code as ``_validate_extraction_section``'s
+    env-lock check, generalized across sections: these leaves live in ``auth``
+    and ``data_source``, not in ``extraction``. The pinned value is what every
+    reader sees (``app.instance_config._apply_config_endpoint_locks``), so
+    accepting the write would store a value that does nothing and leave the
+    panel disagreeing with the runtime.
+
+    A patch that sets the leaf to exactly the pinned value is refused too, and
+    deliberately: ``collectSection`` posts every rendered leaf, so silently
+    accepting the matching value would make "was this field writable?"
+    depend on what the admin happened to type, and the panel already renders
+    a pinned leaf read-only.
+    """
+    from src.orchestrator_security import get_config_endpoint_locks
+
+    for path, value in get_config_endpoint_locks().items():
+        section = path[0]
+        patch = sections.get(section)
+        if not isinstance(patch, dict):
+            continue
+        if not _leaf_touched(patch, path[1:]):
+            continue
+        field = ".".join(path)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "field_locked_by_deployment",
+                "section": section,
+                "field": field,
+                "env_var": "AGNES_CONFIG_ENDPOINT_LOCKS",
+                "value": value,
+                "message": (
+                    f"{field} is pinned to {value} by the deployment (Terraform) via "
+                    "AGNES_CONFIG_ENDPOINT_LOCKS and cannot be changed here — it is where a "
+                    "server-held credential is sent. Remove the lock on the deployment side first."
+                ),
+            },
+        )
+
+
+def _validate_env_refs_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse (422) every ``${VAR}`` in the patch that the overlay loader would
+    keep verbatim — see ``app.config_env_refs``."""
+    refused = refused_env_refs(sections)
+    if not refused:
+        return
+    listed = "; ".join(f"{path} (${{{name}}}): {reason}" for path, name, reason in refused)
+    bindings = get_allowed_config_overlay_env_refs()
+    allowed = ", ".join(sorted(f"{'.'.join(path)}={name}" for path, names in bindings.items() for name in names))
+    raise HTTPException(
+        status_code=422,
+        detail=(
+            f"env reference not allowed — {listed}. A ${{VAR}} reference in this editor is resolved only in a "
+            f"credential field outside `connectors`, for an env var bound to that field ({allowed or 'none'}; "
+            "the operator sets AGNES_CONFIG_OVERLAY_ENV_REFS). Enter any other value literally."
+        ),
+    )
+
+
+#: Sections whose ``*_env`` leaves are NOT secret-ref names Agnes resolves.
+#: ``connectors`` is the free-form, admin-typed block `/api/connectors/params`
+#: serves verbatim to every authenticated principal — no field name in it is
+#: enumerated by any registry and nothing in it is read as an env-var
+#: reference by the server, so an admin key that happens to end in ``_env``
+#: must not be held to a server-side secret allowlist. The same carve-out
+#: ``app.config_env_refs.DISTRIBUTED_SECTIONS`` makes for `${VAR}` and
+#: ``_FREE_FORM_EXPORT_SECTIONS`` below makes for the overlay export — kept as
+#: three names because they answer three questions about this section, not one.
+_FREE_FORM_ENV_NAME_SECTIONS: frozenset[str] = frozenset({"connectors"})
+
+
+def _verbatim(value: str) -> str:
+    """Identity — for a field whose reader resolves the stored string as-is."""
+    return value
+
+
+def _stripped(value: str) -> str:
+    """For a field whose reader trims before it checks the allowlist."""
+    return value.strip()
+
+
+class _SecretEnvNameRule(NamedTuple):
+    """How to judge one ``*_env`` leaf, mirroring its own use-time reader.
+
+    ``normalize`` is not cosmetic: the validator must apply the SAME transform
+    the reader applies, or it answers a different question. Verbatim where the
+    reader resolves the stored string as-is (a padded name saved there would
+    resolve nowhere — a silently dead config); ``_stripped`` where the reader
+    trims first (refusing a padded name there would reject a config that
+    works).
+    """
+
+    is_allowed: Callable[[str], bool]
+    remedy: str
+    normalize: Callable[[str], str]
+
+
+#: Per-path override for a ``*_env`` leaf whose value is gated by a NARROWER
+#: allowlist than the config-secret one — the whole point of the per-consumer
+#: split in ``src/orchestrator_security.py`` is that a name legal for one
+#: consumer must not become legal for another, so this validator asks the same
+#: question the field's own use-time reader asks, never a single merged one.
+_SECRET_ENV_NAME_RULES: dict[tuple[str, ...], _SecretEnvNameRule] = {
+    # src/anonymization_key.py::_hmac_key_env_name — _PRODUCER_KEY_ENVS, and it
+    # `.strip()`s the configured value before the allowlist check.
+    ("extraction", "anonymization", "hmac_key_env"): _SecretEnvNameRule(
+        is_producer_key_env_allowed,
+        "use AGNES_ANONYMIZATION_HMAC_KEY, or leave the field empty for that default",
+        _stripped,
+    ),
+    # src/anonymization_ner.py::self_hosted_endpoint — the AGNES_ANONYMIZATION_LLM_
+    # prefix; its `_cfg` helper `.strip()`s every leaf it reads.
+    ("extraction", "anonymization", "llm", "api_key_env"): _SecretEnvNameRule(
+        is_anonymization_llm_key_env_allowed,
+        (
+            "use a name under the AGNES_ANONYMIZATION_LLM_ prefix, or leave the field empty for "
+            "AGNES_ANONYMIZATION_LLM_API_KEY"
+        ),
+        _stripped,
+    ),
+}
+
+#: Every other ``*_env`` leaf: the settings-resolver class (a data-source
+#: credential handed to that source's own client). Verbatim — those readers
+#: hand the stored string straight to `os.environ.get`
+#: (``app.datasource_secrets.keboola_instance_token``,
+#: ``connectors.databricks.semantic_layer``, ``connectors.snowflake.settings``).
+_DEFAULT_SECRET_ENV_NAME_RULE = _SecretEnvNameRule(
+    is_config_secret_env_allowed,
+    (
+        "use a data-source credential env var, add the name to AGNES_CONFIG_SECRET_ENVS "
+        "(or AGNES_REMOTE_ATTACH_TOKEN_ENVS if it must also serve as a remote-attach token_env), "
+        "or store the credential in the vault instead"
+    ),
+    _verbatim,
+)
+
+
+def _collect_secret_env_name_refusals(
+    sections: dict[str, dict[str, Any]],
+) -> list[tuple[str, str, str]]:
+    """``(dotted path, name, remedy)`` for every ``*_env`` leaf in the patch
+    whose value names a variable the reader of that field would refuse.
+
+    A ``*_env`` field holds the NAME of a server environment variable whose
+    VALUE is then sent somewhere the same admin also chooses (``token_env`` +
+    ``stack_url``, ``api_key_env`` + ``base_url``). Left ungated, two
+    admin-editable strings decide which server secret leaves the process and
+    to which host — the credential-egress shape in the security playbook, and
+    the reason the per-connection ``token_env`` is refused at create/update by
+    ``app/api/admin_source_connections.py::_reject_disallowed_token_env``.
+    This is the same refusal for the instance-level fields on this save path
+    (#2514). Every reader ALSO re-checks at use time; refusing here is what
+    turns a silently-dead config into a save-time error.
+    """
+    refusals: list[tuple[str, str, str]] = []
+
+    def walk(value: Any, path: tuple[str, ...]) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                walk(child, (*path, str(key)))
+            return
+        if isinstance(value, list):
+            for item in value:
+                walk(item, path)
+            return
+        if not path or not _is_env_name_key(path[-1]):
+            return
+        # Not a string, or blank: "unset / use the default" — every reader
+        # treats a blank name that way. Malformed types are the shape
+        # validators' problem, not a credential-egress one.
+        if not isinstance(value, str) or not value.strip():
+            return
+        # Judge the value the way this field's own reader will — see
+        # `_SecretEnvNameRule.normalize`. The refusal quotes what was TYPED, so
+        # padding the reader would not tolerate is visible in the message.
+        rule = _SECRET_ENV_NAME_RULES.get(path, _DEFAULT_SECRET_ENV_NAME_RULE)
+        if rule.is_allowed(rule.normalize(value)):
+            return
+        refusals.append((".".join(path), value, rule.remedy))
+
+    for section, patch in sections.items():
+        if section in _FREE_FORM_ENV_NAME_SECTIONS:
+            continue
+        walk(patch, (section,))
+    return refusals
+
+
+def _validate_secret_env_names_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse (422) a ``*_env`` leaf naming a variable outside its reader's
+    allowlist — see :func:`_collect_secret_env_name_refusals`."""
+    refusals = _collect_secret_env_name_refusals(sections)
+    if not refusals:
+        return
+    listed = "; ".join(f"{path} = {name!r}: {remedy}" for path, name, remedy in refusals)
+    raise HTTPException(
+        status_code=422,
+        detail=(
+            f"environment variable name not allowed — {listed}. A `*_env` field holds the NAME of a "
+            "server environment variable whose value Agnes sends to the host configured beside it, so "
+            "only allowlisted names are read."
+        ),
+    )
+
+
 def _normalize_provider_names(value: Any) -> "list[str] | None":
     """Provider names from the list or the comma-separated string form (matching
     the runtime resolver `configured_allowlist`). ``None`` when the value is
@@ -300,7 +585,7 @@ def _normalize_provider_names(value: Any) -> "list[str] | None":
     )
 
 
-def _validate_auth_providers_in_patch(sections: Dict[str, Dict[str, Any]]) -> None:
+def _validate_auth_providers_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse an auth-section overlay write that would name no usable sign-in
     method (Devin review on #1288): an empty or all-unknown ``auth.providers``,
     and — whenever the auth section is patched at all — an effective allowlist
@@ -423,7 +708,7 @@ def _validate_auth_providers_in_patch(sections: Dict[str, Dict[str, Any]]) -> No
         raise HTTPException(status_code=422, detail=detail)
 
 
-def _provider_available_after_save(name: str, auth_patch: Dict[str, Any], sections: Dict[str, Dict[str, Any]]) -> bool:
+def _provider_available_after_save(name: str, auth_patch: dict[str, Any], sections: dict[str, dict[str, Any]]) -> bool:
     """Whether ``name`` would be an offerable login method once this
     server-config save lands. ``password`` is always available; ``google`` /
     ``email`` are env-configured (untouched by an auth.providers patch), so
@@ -484,7 +769,7 @@ _LOCK_TTL_MIN = 60
 _LOCK_TTL_MAX = 7 * 24 * 3600  # 604800 — one week
 
 
-def _validate_materialize_section(sections: Dict[str, Dict[str, Any]]) -> None:
+def _validate_materialize_section(sections: dict[str, dict[str, Any]]) -> None:
     """Validate the materialize section patch when present.
 
     Checks field-level constraints that the Pydantic envelope can't enforce
@@ -505,6 +790,43 @@ def _validate_materialize_section(sections: Dict[str, Dict[str, Any]]) -> None:
         raise HTTPException(
             status_code=422,
             detail=(f"materialize.lock_ttl_seconds must be between {_LOCK_TTL_MIN} and {_LOCK_TTL_MAX} (got {ttl})"),
+        )
+
+
+#: ``chat.concurrency_per_user`` is a live-resolved cap
+#: (``app/chat/config.py::concurrency_cap``) that IGNORES a value below 1 —
+#: refusing every conversation on the instance is what ``chat.enabled: false``
+#: is for. A save the runtime would then ignore is worse than a refusal: the
+#: panel would show the stored 0 while the enforcement kept the old number and
+#: nothing on screen would explain the difference, so the write is rejected
+#: here instead of being silently dropped at read time.
+_CHAT_CONCURRENCY_MIN = 1
+
+
+def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Validate the chat section patch when present.
+
+    Only the leaf whose out-of-range value the runtime silently discards; the
+    other ``chat.*`` limits document ``0`` as "disabled" and need no floor.
+    """
+    chat = sections.get("chat")
+    if not isinstance(chat, dict):
+        return
+    cap = chat.get("concurrency_per_user")
+    if cap is None:
+        return
+    if not isinstance(cap, int) or isinstance(cap, bool):
+        raise HTTPException(
+            status_code=422,
+            detail="chat.concurrency_per_user must be an integer",
+        )
+    if cap < _CHAT_CONCURRENCY_MIN:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"chat.concurrency_per_user must be at least {_CHAT_CONCURRENCY_MIN} (got {cap}) — "
+                "set chat.enabled to false to turn chat off instead"
+            ),
         )
 
 
@@ -642,9 +964,8 @@ def _validate_vertex_region_model_matrix(region: str, model_in_patch: Any) -> No
     )
 
 
-def _validate_extraction_section(sections: Dict[str, Dict[str, Any]]) -> None:
-    """Field-level constraints + the env-lock refusal for `extraction.*`
-    (T3: admin-editable producer config).
+def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Field-level constraints + the env-lock refusal for `extraction.*`.
 
     Two independent checks, both BEFORE the deep-merge, mirroring
     `_validate_materialize_section`'s shape:
@@ -844,7 +1165,7 @@ def _validate_extraction_section(sections: Dict[str, Dict[str, Any]]) -> None:
                 )
 
 
-def _apply_extraction_env_overrides(sections: Dict[str, Any]) -> None:
+def _apply_extraction_env_overrides(sections: dict[str, Any]) -> None:
     """Show the ACTUALLY-resolved value for a leaf a deploy-time env var
     pins (env-lock honesty) rather than whatever `instance.yaml` happens to
     hold underneath it.
@@ -860,7 +1181,42 @@ def _apply_extraction_env_overrides(sections: Dict[str, Any]) -> None:
         return
 
 
-def _apply_extraction_env_locks(fields: Dict[str, Any]) -> None:
+def _apply_endpoint_env_locks(fields: dict[str, Any]) -> None:
+    """Mark every credential endpoint the deployment pins so the panel renders
+    it read-only with "set by deployment (Terraform)" (#2515).
+
+    Cross-section sibling of :func:`_apply_extraction_env_locks` — the same
+    ``env_var``/``env_locked`` contract the panel already understands, walked
+    from the registry root because these leaves live in ``auth`` and
+    ``data_source``. Also rewrites the leaf's rendered ``default`` to the
+    pinned value: ``collectSection`` posts every rendered leaf, and showing
+    the stale ``instance.yaml`` value under a read-only label would tell the
+    admin the instance talks to a host it does not.
+
+    Computed per REQUEST rather than baked into the registry, because
+    ``env_locked`` reflects whether the pin is in force right now — exactly
+    what :func:`_validate_endpoint_locks_in_patch` checks on write.
+    """
+    from src.orchestrator_security import get_config_endpoint_locks
+
+    for path, value in get_config_endpoint_locks().items():
+        node: Any = fields.get(path[0])
+        for key in path[1:-1]:
+            if not isinstance(node, dict):
+                node = None
+                break
+            node = (node.get(key) or {}).get("fields")
+        if not isinstance(node, dict):
+            continue
+        spec = node.get(path[-1])
+        if not isinstance(spec, dict):
+            continue
+        spec["env_var"] = "AGNES_CONFIG_ENDPOINT_LOCKS"
+        spec["env_locked"] = True
+        spec["default"] = value
+
+
+def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
     """Patch `_KNOWN_FIELDS['extraction']`'s leaf specs (already deep-copied
     by `_known_fields_resolved`) with `env_var`/`env_locked` so the panel
     knows to render a pinned field read-only with "set by deployment
@@ -983,6 +1339,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
+    "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
     "chat": "restart",  # app.state.chat_config is built once in create_app() (matches both switches under it)
     "auth": "restart",  # OAuth provider client objects (app/auth/providers/*) are constructed once at startup and never rebuilt — a minority of this section's keys (the two Keboola switches) ARE read live, but most (client_id/client_secret/allowed_domain/...) are not
     "server": "restart",  # partial and conservative: get_public_url() is read fresh at most call sites, but app.state.public_url is snapshotted ONCE at startup for the Slack Socket-Mode dispatcher (app/main.py — it has no inbound request to derive a host from); no live per-request reader was found for server.host/server.hostname
@@ -999,7 +1356,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _EFFECT_RANK: dict[str, int] = {"live": 0, "restart": 1, "deploy": 2}
 
 
-def _switch_touched_by_patch(switch, patch: Dict[str, Any]) -> bool:
+def _switch_touched_by_patch(switch, patch: dict[str, Any]) -> bool:
     """True if `patch` (a single section's patch dict) sets the leaf this
     switch's `config_keys[1:]` path points at.
 
@@ -1015,7 +1372,7 @@ def _switch_touched_by_patch(switch, patch: Dict[str, Any]) -> bool:
     return True
 
 
-def _effect_for_section(section: str, patch: Dict[str, Any]) -> str:
+def _effect_for_section(section: str, patch: dict[str, Any]) -> str:
     """The strongest effect among `section`'s non-switch baseline and every
     switch under it that THIS patch actually touches.
 
@@ -1085,6 +1442,18 @@ def _flag_default_path(config_keys: tuple[str, ...], fallback: bool) -> bool:
         if s.config_keys == config_keys:
             return bool(s.default)
     return fallback
+
+
+def _session_analysis_default(key: str) -> int:
+    """The default `get_session_analysis_config()` actually applies.
+
+    Same no-second-copy rationale as `_flag_default` above: read from the one
+    table the resolver clamps against, so the panel cannot advertise a default
+    the runtime does not use.
+    """
+    from app.instance_config import SESSION_ANALYSIS_BOUNDS
+
+    return SESSION_ANALYSIS_BOUNDS[key][0]
 
 
 def _switch_default_path(config_keys: tuple[str, ...], fallback: Any) -> Any:
@@ -1211,6 +1580,32 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— restart the app process after saving."
             ),
         },
+        # The one chat limit that is NOT boot-only: it is resolved per
+        # session-create from the merged config (app/chat/config.py::
+        # concurrency_cap), because the operator who needs to raise it has
+        # somebody being refused a conversation right now and a restart to
+        # apply it would kill every conversation already running. The
+        # section's `restart` verdict in _SECTION_BASELINE_EFFECT is a
+        # per-SECTION statement and stays as it is — conservative, never
+        # under-claiming — so the honest per-KEY answer lives in the hint the
+        # operator reads next to the input.
+        "concurrency_per_user": {
+            "kind": "int",
+            "default": _chat_config_default("concurrency_per_user"),
+            "hint": (
+                "How many chat conversations ONE person may have live at the "
+                "same time, across every surface (web, Slack, agent API). "
+                "Reaching it refuses the NEXT new conversation with a 429 "
+                "until one is closed or goes idle (chat.idle_ttl_seconds); "
+                "conversations already running are never cut short. Live "
+                "sessions of one person share one workspace directory, so "
+                "raising this also raises the chance two agents write the same "
+                "files. Takes effect on the next new conversation — no restart "
+                "— and a value below 1 is refused here (turning chat off is "
+                "chat.enabled). On the docker provider the host-wide "
+                "chat.docker_max_total_sandboxes ceiling still applies on top."
+            ),
+        },
     },
     "studio": {
         "enabled": {
@@ -1252,6 +1647,86 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a table that already carries one stays protected — and the "
                 "distribution interlock stays enforced — regardless of this "
                 "flag's later state. New feature — off by default."
+            ),
+        },
+    },
+    "session_analysis": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("session_analysis", "enabled", False),
+            "hint": (
+                "Conversation facet extraction — distills every conversation, chat "
+                "and uploaded analyst session alike, into PII-free facets (task "
+                "category, outcome, success verdict) aggregated at "
+                "/admin/session-analysis. OFF by default because it COSTS ONE LLM "
+                "CALL PER CONVERSATION: turning it on starts a pass over existing "
+                "history, so price it first at POST "
+                "/api/admin/session-analysis/backfill/estimate. Postgres-only. "
+                "Requires a process restart to (de)register the scheduler rows; "
+                'the page\'s "Run now" button processes a batch immediately '
+                "without one."
+            ),
+        },
+        # The four knobs below are declared for a reason beyond completeness:
+        # registering ANY known field for a section suppresses the generic
+        # JSON-bootstrap textarea the panel offers an all-unset section. With
+        # `enabled` alone declared, the toggle would have been the only thing
+        # an admin could reach — so the one field the help text calls the cost
+        # control would have had no UI at all, on exactly the fresh instance
+        # where pinning it before the first (charged) pass matters most.
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model for facet extraction. BLANK INHERITS `ai.model` above, "
+                "which may be a frontier model — it is not a cheap default. "
+                "This feature makes one call per conversation, so pinning a "
+                "small structured-extraction model here is the cost control. "
+                "Only applies when an `ai:` block exists; built from env "
+                "credentials alone the extractor keeps its own default and "
+                "logs that the pin could not be applied. "
+                "/admin/session-analysis shows the model that actually "
+                "resolved."
+            ),
+        },
+        "corpora": {
+            "kind": "array",
+            "item_kind": "string",
+            "hint": (
+                "Which conversation corpora to analyse: `chat` (web chat, "
+                "Slack, Telegram, the agent API) and/or `analyst` (uploaded "
+                "Claude Code session JSONL). Empty or absent means BOTH. Each "
+                "enabled corpus registers its own scheduler row."
+            ),
+        },
+        "interval_minutes": {
+            "kind": "int",
+            "default": _session_analysis_default("interval_minutes"),
+            "hint": (
+                "How often each enabled corpus is swept, in minutes. "
+                "Clamped 5-1440; the default is hourly. Read at scheduler "
+                "start, so a change needs a scheduler restart to take effect."
+            ),
+        },
+        "max_conversations_per_run": {
+            "kind": "int",
+            "default": _session_analysis_default("max_conversations_per_run"),
+            "hint": (
+                "Ceiling on conversations processed in ONE pass, per corpus — "
+                "the spend limit on a single tick, since each conversation is "
+                "one LLM call. Clamped 1-10000. The platform-wide "
+                "SESSION_PROCESSOR_MAX_PER_RUN still applies to the analyst "
+                "corpus; the tighter of the two wins."
+            ),
+        },
+        "max_concurrent": {
+            "kind": "int",
+            "default": _session_analysis_default("max_concurrent"),
+            "hint": (
+                "Extractions in flight at once within a pass. Clamped 1-32. "
+                "Raising it shortens a tick but concentrates load on the LLM "
+                "provider, where the rate limit is shared with every other "
+                "workload on this instance."
             ),
         },
     },
@@ -1348,7 +1823,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 1,
             "hint": (
                 "Extraction LANE slots on the worker — how many extraction jobs (crawls and "
-                "fact passes, across all connections) run at the same time. 1 serialises "
+                "fact passes, across all connections) run at the same time. 1 serializes "
                 "everything; raise it so a streamed facts pass can overlap a crawl still "
                 "running, or so several connections crawl in parallel. Clamped to [1, 8] — "
                 "same ceiling the worker runtime itself clamps to, so a value accepted here "
@@ -1588,8 +2063,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "downloaded by agnes pull. ON: auto-membership — every granted "
                 "resource is in the stack immediately; subscribe/unsubscribe "
                 "only control the local copy. Read per request; flips instantly, "
-                "subscriptions are interpreted, never rewritten. The "
-                "instance.experience: redesign preset defaults this ON."
+                "subscriptions are interpreted, never rewritten."
             ),
         },
         # The three surfaces the admin cleanup retired. Declared here so the
@@ -1630,6 +2104,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "builder is the supported path. Both POST handlers carry the gate "
                 "too, so a stale external button gets a redirect home rather than "
                 "a silent publish."
+            ),
+        },
+        "onboarding_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "onboarding_enabled", True),
+            "hint": (
+                "The unattended ANALYST onboarding layer: the four guided "
+                "coach-mark tours (the welcome walkthrough on /chat, the /agents "
+                "and Connect cards, the skill-builder mark) and the analyst "
+                "checklist card in the rail foot, with its popover, its replay "
+                'control and the profile menu\'s "Start over onboarding" entry. '
+                "ON by default — a kill switch for an instance whose users already "
+                "know the product, not a new feature. The ADMIN setup chain is a "
+                "different card and is not affected. Hides UI only: "
+                "/api/chat/journey keeps serving and keeps recording steps, so "
+                "turning this back on resumes every user exactly where they were."
             ),
         },
         "store_moderation_enabled": {
@@ -1713,28 +2203,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "instance": {
-        # Experience preset — registry-backed (app/switches.py `experience`,
-        # kind select); declared here so the panel renders a select rather
-        # than a free-text field. Resolved by
-        # `app/instance_config.py::get_experience()` via `switch_value`.
-        "experience": {
-            "kind": "select",
-            "options": ["redesign"],
-            "default": "redesign",
-            "hint": (
-                "One-line redesign adoption preset — retired as a choice; "
-                "`redesign` is the only option and the default. Changes the "
-                "DEFAULTS of theme → paper and features.stack_auto_membership "
-                "→ on; either can still be overridden per-knob. ui_layout is "
-                "NOT one of those overridable knobs any more — the rail "
-                "chrome is hard-wired (Wave 0, 2026-08); a configured "
-                "instance.ui_layout is ignored (logged as a startup warning), "
-                "not honored. Kept only so an existing "
-                "`instance.experience` yaml/env value doesn't error; any "
-                "other value (including the old `classic`) falls back to "
-                "this default."
-            ),
-        },
         # UI theme — flips `<html data-theme="...">` so the
         # design-system tokens (`--ds-*`) switch palettes via CSS
         # without any markup change. Resolved by
@@ -1751,13 +2219,79 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             # doesn't use (Devin Review on #1199).
             "default": "blue",
             "hint": (
-                "UI palette. `blue` (default) uses the brand-blue hero + "
-                "blue CTAs; `navy` the darker palette with mint-green CTAs; "
-                "`dark` the dark scheme; `auto` follows the OS; `paper` the "
-                "prototype-derived light look (redesign). The "
-                "`instance.experience: redesign` preset defaults this to "
-                "`paper`."
+                "UI palette. `paper` (default) is the warm light look; "
+                "`blue` the brand-blue hero + blue CTAs; `navy` the darker "
+                "palette with mint-green CTAs; `dark` the dark scheme; "
+                "`auto` follows the OS. An explicit choice always wins."
             ),
+        },
+        # Navigation chrome — one presentation mode over one template, not a
+        # second chrome: `rail` is the left column, `topbar` lays the same
+        # navigation across the top. Resolved by
+        # `app/instance_config.py::get_nav_style()`. Deliberately NOT the
+        # retired `ui_layout`, which stays inert and warns.
+        "nav_style": {
+            "kind": "select",
+            # Full valid set per get_nav_style() — same rule as `theme`: a
+            # select whose options lag the resolver can only write a value
+            # that erases an operator's working choice.
+            "options": ["rail", "topbar"],
+            "default": "rail",
+            "hint": (
+                "Where the navigation sits. `rail` (default) is the left "
+                "column; `topbar` lays the same destinations across the top "
+                "as a horizontal bar, folding what does not fit: Chats, "
+                "Agents and the connect link move behind a \u2026 menu, the setup "
+                "progress collapses to its ring. Below 1024px the rail's "
+                "mobile behaviour applies either way."
+            ),
+        },
+        # Deployment display name — page titles, email subjects, and the
+        # /login <h1> + <title> an install agent reads to verify operator
+        # identity before trusting the instance (#2329). Left unset, the app
+        # falls back to the generic "AI Harness" default, which the
+        # new-instance doctor's `branding` check now flags as an error
+        # rather than silently skipping. Resolved by
+        # `app/instance_config.py::get_instance_name()`.
+        "name": {
+            "kind": "string",
+            "hint": (
+                "Deployment display name (e.g. 'Acme Data Analyst'). Shown in page "
+                "titles, email subjects, and the /login heading — an install agent "
+                "verifying the login page before trusting it treats an unset name "
+                "as unattributed and may refuse to proceed. Distinct from `brand` "
+                "below (the product name) — this is the deploying organization."
+            ),
+        },
+        # Product-name brand string (distinct from `name` above — the
+        # deploying organization). Resolved by
+        # `app/instance_config.py::get_instance_brand()`.
+        "brand": {
+            "kind": "string",
+            "hint": "Product-name brand shown in analyst-facing copy (/home, /setup, /login). Defaults to 'Agnes'.",
+        },
+        "brand_short": {
+            "kind": "string",
+            "hint": "Short form of `brand` for mid-sentence use (e.g. brand 'Acme Data Analyst' -> short 'Acme'). Defaults to `brand`.",
+        },
+        "subtitle": {
+            "kind": "string",
+            "hint": "Tagline shown under the instance name.",
+        },
+        # Operator credit — distinct from the "Made by Keboola" OSS-authorship
+        # credit, which is fixed template copy. Feeds the shared footer
+        # ("Deployed by <this>") and the /login "Operated by <this>" line.
+        "copyright": {
+            "kind": "string",
+            "hint": "Operator/organization credit, e.g. 'Acme Corp'. Renders as 'Deployed by <this>' in the footer and 'Operated by <this>' on /login. Empty omits both lines (vendor-neutral default).",
+        },
+        "logo_svg": {
+            "kind": "string",
+            "hint": "Raw inline <svg> markup for the header + /login brand slot. Empty renders no logo.",
+        },
+        "favicon": {
+            "kind": "string",
+            "hint": "Favicon href — static path, data: URI, or absolute URL.",
         },
         # Operator-injected HTML/JS blocks rendered into base.html.
         # `kind: array` renders as a JSON textarea in the admin UI
@@ -1903,10 +2437,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "e.g. https://connection.keboola.com (instance-specific stack URL). "
                         "Validated against private-IP allowlist on save (SSRF guard)."
                     ),
-                },
-                "project_id": {
-                    "kind": "string",
-                    "hint": "Keboola project ID (numeric, but kept as string in YAML).",
                 },
             },
         },
@@ -2337,7 +2867,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Notify km_admins when new pending items arrive.",
+            "hint": "Desktop-notify every Admin-group member when a collection run leaves new items pending review.",
         },
         "sources": {
             "kind": "object",
@@ -2718,6 +3248,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "file drops stay private."
             ),
         },
+        "rail_bands": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Show Marketplace, Data Packages and Memory as their own rows "
+                "beside Library in the rail. Off by default: the three "
+                "sections stay reachable at /library?scope=available, "
+                "?section=data_package and ?section=memory_domain, and the "
+                "Library row highlights for all three while their own rows "
+                "are hidden."
+            ),
+        },
     },
     "marketplace": {
         "curators_url": {
@@ -2752,24 +3294,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     },
 }
 
-# Keys whose values must be redacted from the audit diff. We match
-# substring (case-insensitive) so `client_secret`, `api_token`,
-# `webapp_secret_key`, `bot_token`, `password`, `smtp_password`, etc. all
-# get masked even when nested.
-_SECRET_KEY_PATTERNS: tuple[str, ...] = (
-    "secret",
-    "token",
-    "password",
-    "passwd",
-    "api_key",
-    # #19 hardening: mask credentials stored under keys that the original
-    # four-pattern list missed — private keys, generic credential fields, and
-    # DB DSNs with embedded userinfo. ("pat" is intentionally omitted: it would
-    # substring-match innocuous keys like "path"/"data_path" and over-redact.)
-    "private",
-    "credential",
-    "dsn",
-)
+# Keys whose values must be redacted from the audit diff, GET /server-config
+# and the overlay export. Shared with the overlay loader, which resolves a
+# `${VAR}` only into a key this list marks as a credential.
+_SECRET_KEY_PATTERNS: tuple[str, ...] = SECRET_KEY_PATTERNS
 
 
 def _declared_boolean_fields() -> frozenset[str]:
@@ -2869,7 +3397,7 @@ def _strip_redacted_sentinels(value: Any, key_hint: str = "") -> Any:
     to scrub still can't corrupt secrets via this endpoint.
     """
     if isinstance(value, dict):
-        out: Dict[str, Any] = {}
+        out: dict[str, Any] = {}
         for k, v in value.items():
             if _is_secret_key(k) and isinstance(v, str) and v in _REDACTED_SENTINELS:
                 continue
@@ -2897,7 +3425,7 @@ def _redact(value: Any, key_hint: str = "") -> Any:
     return value
 
 
-def _diff_dicts(before: dict, after: dict, path: str = "") -> List[Dict[str, Any]]:
+def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any]]:
     """Flat list of changed fields between two dicts.
 
     Output: [{"path": "email.smtp_host", "before": "...", "after": "..."}].
@@ -2914,7 +3442,7 @@ def _diff_dicts(before: dict, after: dict, path: str = "") -> List[Dict[str, Any
     keeps the audit row useful when an admin populates a section for the
     first time.
     """
-    changes: List[Dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
     keys = set(before.keys()) | set(after.keys())
     for key in sorted(keys):
         new_path = f"{path}.{key}" if path else key
@@ -3124,7 +3652,7 @@ def _export_scrub(
     *,
     free_form: bool = False,
     path: str = "",
-    omitted: Optional[List[str]] = None,
+    omitted: list[str] | None = None,
 ) -> Any:
     """Recursively drop secret-shaped values from an overlay subtree —
     dict VALUES keyed on their key name, list ITEMS on their shape alone
@@ -3156,7 +3684,7 @@ def _export_scrub(
     if omitted is None:
         omitted = []
     if isinstance(value, dict):
-        out: Dict[str, Any] = {}
+        out: dict[str, Any] = {}
         for k, v in value.items():
             child_path = f"{path}.{k}" if path else k
             if _looks_like_env_ref(v):
@@ -3174,7 +3702,7 @@ def _export_scrub(
             out[k] = _export_scrub(v, free_form=free_form, path=child_path, omitted=omitted)
         return out
     if isinstance(value, list):
-        out_list: List[Any] = []
+        out_list: list[Any] = []
         for i, item in enumerate(value):
             item_path = f"{path}[{i}]"
             if isinstance(item, (dict, list)):
@@ -3222,7 +3750,7 @@ _REPOINT_SAMPLE_SIZE = 5
 
 def _guard_connection_repoint(
     before: dict,
-    sections: Dict[str, Dict[str, Any]],
+    sections: dict[str, dict[str, Any]],
     confirmed: bool,
 ) -> None:
     """Refuse an unconfirmed change to *which upstream* a data source points at.
@@ -3307,7 +3835,7 @@ class ServerConfigUpdateRequest(BaseModel):
     already has registrations.
     """
 
-    sections: Dict[str, Dict[str, Any]] = Field(
+    sections: dict[str, dict[str, Any]] = Field(
         default_factory=dict,
         description="Per-section patch dict (e.g. {'instance': {'name': 'X'}})",
     )
@@ -3336,7 +3864,7 @@ class ServerConfigUpdateRequest(BaseModel):
 #     the SA can read the data project but not bill against it.
 #   - max_bytes_per_materialize: cost guardrail for `query_mode='materialized'`
 #     (default 10 GiB; 0 disables; null falls through to the default).
-_BQ_OPTIONAL_FIELD_DEFAULTS: Dict[str, Any] = {
+_BQ_OPTIONAL_FIELD_DEFAULTS: dict[str, Any] = {
     # `billing_project` intentionally NOT seeded here. The empty-string
     # default would inject `billing_project: ""` into every GET payload,
     # which makes the JS `isUnset = (value === undefined)` check evaluate
@@ -3349,7 +3877,7 @@ _BQ_OPTIONAL_FIELD_DEFAULTS: Dict[str, Any] = {
 }
 
 
-def _ensure_bq_optional_fields(sections: Dict[str, Any]) -> None:
+def _ensure_bq_optional_fields(sections: dict[str, Any]) -> None:
     """In-place: add missing BQ optional fields to data_source.bigquery so the
     UI's JSON-textarea renders them as editable keys. Existing values are
     preserved — only absent keys are populated with their documented default.
@@ -3375,8 +3903,8 @@ def _known_fields_resolved() -> dict:
     The registry's ``default`` literals are what the panel renders for an
     UNSET field — and what "Save section" then persists verbatim
     (``collectSection`` posts every rendered leaf). For the preset-coupled
-    knobs a static literal is therefore a footgun: on an
-    ``instance.experience: redesign`` instance the switch would render OFF
+    knobs a static literal is therefore a footgun: under the redesign
+    preset (the only one) the switch would render OFF
     (runtime: ON) and a routine section save would silently flip the whole
     instance back to the classic model / blue theme (Devin Review on
     #1199 — the same failure mode the #1190 unset-boolean fix addressed).
@@ -3385,19 +3913,11 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
-    from app.instance_config import get_experience, preset_flag_default, preset_knob_default
+    from app.instance_config import preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
-    # The preset ITSELF, not just the leaves it couples. On an instance that
-    # sets it by env (`AGNES_INSTANCE_EXPERIENCE=redesign`) the panel rendered
-    # the static `classic` for the unset key, so a routine section save wrote
-    # `instance.experience: classic` into the overlay — invisible while the
-    # env var is present, and a silent revert of the whole preset the day the
-    # operator drops it. Same failure mode as the coupled leaves above, one
-    # tier up (Devin on #1199).
-    fields["instance"]["experience"]["default"] = get_experience()
     # Same one-tier-up failure for the Keboola multi-project mode: the
     # recommended deployment sets it ONLY via env
     # (AGNES_KEBOOLA_MULTI_PROJECT_MODE=auto), so the unset key rendered the
@@ -3418,14 +3938,48 @@ def _known_fields_resolved() -> dict:
     fields["auth"]["keboola"]["fields"]["project_id"]["required"] = (
         switch_value("keboola_multi_project_mode") == "disabled"
     )
+    # `chat.concurrency_per_user` resolves LIVE from the MERGED config
+    # (app/chat/config.py::concurrency_cap), so the runtime honours a value
+    # that sits in the static `config/instance.yaml` base — a file this panel
+    # never renders, since it only lists the writable overlay's keys. Rendering
+    # the dataclass default there would offer 3 for an instance actually
+    # enforcing 5, and `collectSection` posts every rendered leaf: one routine
+    # chat-section save would silently lower the cap. Same failure mode as the
+    # preset-coupled leaves above, so the same fix — render what is in force.
+    fields["chat"]["concurrency_per_user"]["default"] = _chat_concurrency_in_force()
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
     _apply_extraction_env_locks(fields)
+    # Same honesty for the credential endpoints a deployment pins (#2515) —
+    # these live in `auth`/`data_source`, so they get their own cross-section
+    # pass rather than riding the `extraction`-scoped one above.
+    _apply_endpoint_env_locks(fields)
     return fields
 
 
-def _feature_flags_inventory() -> List[Dict[str, Any]]:
+def _chat_concurrency_in_force() -> int:
+    """The per-user session cap the chat runtime would enforce right now.
+
+    Same overlay-only ChatConfig source `_chat_flag_runtime_view` uses for the
+    chat flags, handed to the runtime's own resolver so the panel and the
+    enforcement can never disagree. Never raises: an unreadable overlay falls
+    back to the dataclass default, which is what `load_chat_config` applies to
+    an absent file anyway.
+    """
+    try:
+        from app.chat.config import concurrency_cap, load_chat_config
+        from app.secrets import _state_dir
+
+        return concurrency_cap(load_chat_config(_state_dir() / "instance.yaml"))
+    except Exception:
+        logger.exception("could not resolve the chat concurrency cap in force; rendering the built-in default")
+        from app.chat.config import ChatConfig
+
+        return ChatConfig().concurrency_per_user
+
+
+def _feature_flags_inventory() -> list[dict[str, Any]]:
     """Read-only snapshot of every registered feature flag (#1022).
 
     ``source`` tells the operator where the effective value came from:
@@ -3450,53 +4004,12 @@ def _feature_flags_inventory() -> List[Dict[str, Any]]:
         FEATURE_FLAGS,
         PRESET_COUPLED_FLAGS,
         feature_enabled,
-        get_experience,
         get_value,
         preset_flag_default,
     )
 
-    # The experience preset leads the inventory as its own (string-valued)
-    # row — it is the one-line adoption switch whose value explains why the
-    # preset-coupled rows below may resolve away from their static defaults
-    # (spec 2026-08-07-default-chrome-ux-parity).
-    if os.environ.get("AGNES_INSTANCE_EXPERIENCE") is not None:
-        exp_source = "env"
-    else:
-        exp_probe = get_value("instance", "experience", default=_UNSET)
-        exp_source = "default" if exp_probe is _UNSET else "config"
-    out: List[Dict[str, Any]] = [
-        {
-            "name": "instance.experience",
-            # String-valued row: value_label carries the resolved preset for
-            # display; effective mirrors it as "is the redesign preset on"
-            # so the row satisfies the same schema every switch row carries
-            # (tests/test_feature_flags.py::TestInventoryExposesSwitchMetadata).
-            "value_label": get_experience(),
-            "effective": get_experience() == "redesign",
-            "source": exp_source,
-            "default": "redesign",
-            "env_var": "AGNES_INSTANCE_EXPERIENCE",
-            "description": (
-                "Experience preset — retired as a choice; `redesign` is the only "
-                "option and the default. Changes the DEFAULTS of "
-                "instance.theme and features.stack_auto_membership — either can "
-                "still be overridden per-knob. instance.ui_layout is NOT one of "
-                "those overridable knobs any more: the rail chrome is "
-                "hard-wired (Wave 0, 2026-08), so a configured value is ignored "
-                "with a startup warning instead of being honored."
-            ),
-            "effect": "live",
-            "editable": True,
-            "lock_reason": "",
-        }
-    ]
+    out: list[dict[str, Any]] = []
     for flag in FEATURE_FLAGS:
-        if flag.name == "experience":
-            # The preset's registry entry is kind="select" — the leading
-            # string-valued row above already renders it (value_label +
-            # effective-as-redesign); running it through the boolean
-            # ``feature_enabled`` below would coerce "classic" to True.
-            continue
         if flag.kind != "bool":
             # Every OTHER select switch resolves its STRING through the
             # switch registry. The boolean path below coerces any option to
@@ -3727,7 +4240,7 @@ async def get_server_config_overlay(
     prompt-injected chat session, not an agent affordance.
     """
     raw = _load_raw_overlay()
-    omitted: List[str] = []
+    omitted: list[str] = []
     sections = {
         section: _export_scrub(
             raw[section],
@@ -3794,6 +4307,20 @@ async def update_server_config(
             detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
         )
 
+    # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
+    # editor never stores a reference that silently does nothing.
+    _validate_env_refs_in_patch(request.sections)
+
+    # Credential-endpoint egress (#2515) — where an admin-editable URL may
+    # send a server-held credential, which is a different question from
+    # whether the address is private (below). BEFORE the SSRF gate on
+    # purpose: on a pinned leaf the honest answer is "the deployment owns
+    # this field", not a complaint about the value the admin typed into it —
+    # and `_validate_url_not_private` resolves the hostname, work worth
+    # skipping for a field this request cannot write anyway.
+    _validate_endpoint_locks_in_patch(request.sections)
+    _validate_ai_section(request.sections)
+
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
     # the per-section patch (e.g. data_source.keboola.stack_url).
@@ -3806,12 +4333,17 @@ async def update_server_config(
     # field_locked_by_deployment) for a leaf a deploy-time env var pins.
     _validate_extraction_section(request.sections)
 
+    # chat.concurrency_per_user: floor of 1 — the runtime ignores anything
+    # lower, so storing it would leave the panel and the enforcement
+    # disagreeing with nothing on screen to explain it.
+    _validate_chat_section(request.sections)
+
     # Defense-in-depth: scrub redaction sentinels (`***` / `<empty>`) out of
     # secret-keyed leaves in the patch before they reach the deep-merge.
     # The client form does the same scrub, but an API caller round-tripping
     # the GET payload could otherwise overwrite real overlay secrets with
     # the placeholder shown in the form.
-    scrubbed_sections: Dict[str, Dict[str, Any]] = {
+    scrubbed_sections: dict[str, dict[str, Any]] = {
         section: _strip_redacted_sentinels(patch, section) for section, patch in request.sections.items()
     }
 
@@ -3822,6 +4354,15 @@ async def update_server_config(
     # through. After the scrub the sentinel key is gone, so the merge with the
     # current overlay sees the real stored value (Devin review on #1288).
     _validate_auth_providers_in_patch(scrubbed_sections)
+
+    # A `*_env` field names a server environment variable; refuse one whose
+    # reader would not resolve it, so the pair (name, destination host) this
+    # editor writes can never point a server secret at an admin-chosen host.
+    # Also on the SCRUBBED sections: `token_env` matches `_is_secret_key`, so
+    # GET masks it to `***` and a client round-tripping that payload would
+    # otherwise be refused for a value it never typed (the scrub drops the
+    # sentinel, leaving the stored name untouched).
+    _validate_secret_env_names_in_patch(scrubbed_sections)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their
@@ -3877,7 +4418,7 @@ async def update_server_config(
         #      ${SMTP_PASSWORD}` into `smtp_password: hunter2` in the overlay.
         # By writing only the sections in `request.sections` we keep both the
         # static-evolution and the env-var-placeholder properties intact.
-        overlay_payload: Dict[str, Any] = {}
+        overlay_payload: dict[str, Any] = {}
         if config_path.exists():
             try:
                 overlay_payload = yaml.safe_load(config_path.read_text()) or {}
@@ -4038,7 +4579,7 @@ _SECRET_FIELDS: frozenset = frozenset(
 )
 
 
-def _sanitize_for_audit(payload: Dict[str, Any]) -> Dict[str, Any]:
+def _sanitize_for_audit(payload: dict[str, Any]) -> dict[str, Any]:
     """Mask credential-bearing fields in a request payload before audit_log.
 
     Uses an explicit `_SECRET_FIELDS` allowlist (case-insensitive) instead
@@ -4048,7 +4589,7 @@ def _sanitize_for_audit(payload: Dict[str, Any]) -> Dict[str, Any]:
     based regression would surface immediately, and a missing entry for a
     real new credential gets caught at code review of the audit path.
     """
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     for k, v in payload.items():
         if k.lower() in _SECRET_FIELDS:
             out[k] = "***" if v not in (None, "") else "<empty>"
@@ -4117,7 +4658,7 @@ def _validate_keboola_filter_spec(sq: str) -> None:
 
 class RegisterTableRequest(BaseModel):
     name: str
-    folder: Optional[str] = None
+    folder: str | None = None
     sync_strategy: str = Field(
         default="full_refresh",
         description=(
@@ -4137,16 +4678,16 @@ class RegisterTableRequest(BaseModel):
     # `(session_id, event_date)`, browse rows on more). The frontend sends +
     # reads this as a list; backend stores it JSON-serialized in VARCHAR.
     # A bare string is accepted for backward compat — see _normalize_primary_key.
-    primary_key: Optional[List[str]] = None
-    description: Optional[str] = None
-    source_type: Optional[str] = None
-    bucket: Optional[str] = None
-    source_table: Optional[str] = None
+    primary_key: list[str] | None = None
+    description: str | None = None
+    source_type: str | None = None
+    bucket: str | None = None
+    source_table: str | None = None
     # Backs query_mode='materialized'. Stored verbatim in
     # table_registry.source_query (schema v20); the trigger pass runs it
     # through the DuckDB BQ extension via BqAccess and writes the result
     # to /data/extracts/bigquery/data/<id>.parquet.
-    source_query: Optional[str] = None
+    source_query: str | None = None
     query_mode: str = "local"
     defer_rebuild: bool = Field(
         default=False,
@@ -4160,7 +4701,7 @@ class RegisterTableRequest(BaseModel):
             "a single rebuild. No effect for non-BigQuery or materialized rows."
         ),
     )
-    sync_schedule: Optional[str] = None
+    sync_schedule: str | None = None
     profile_after_sync: bool = Field(
         default=True,
         deprecated=True,
@@ -4174,20 +4715,20 @@ class RegisterTableRequest(BaseModel):
     # only when paired with the matching sync_strategy. Per-strategy
     # required-field rules + conflict policy enforced in the model_validator
     # below.
-    incremental_window_days: Optional[int] = None
-    max_history_days: Optional[int] = None
-    incremental_column: Optional[str] = None
-    where_filters: Optional[List[Dict[str, Any]]] = None
-    partition_by: Optional[str] = None
-    partition_granularity: Optional[str] = None
-    initial_load_chunk_days: Optional[int] = None
+    incremental_window_days: int | None = None
+    max_history_days: int | None = None
+    incremental_column: str | None = None
+    where_filters: list[dict[str, Any]] | None = None
+    partition_by: str | None = None
+    partition_granularity: str | None = None
+    initial_load_chunk_days: int | None = None
     # v51 — fully-qualified BigQuery path. When set on a BigQuery row,
     # the extractor uses ``project.dataset.table`` from this field instead
     # of constructing the path from ``bucket`` + ``source_table`` against
     # the globally-attached project. Decouples UX/RBAC ``bucket`` label
     # from physical BQ dataset (issue #343). Format ``project.dataset.table``;
     # validated by ``connectors.bigquery.extractor.parse_bq_fqn``.
-    bq_fqn: Optional[str] = Field(
+    bq_fqn: str | None = Field(
         default=None,
         description=(
             "Fully-qualified BigQuery path (``project.dataset.table``). "
@@ -4215,7 +4756,7 @@ class RegisterTableRequest(BaseModel):
     # v79 — nullable FK to source_connections.id. NULL = use the instance-default
     # connection for the row's source_type (spec 2026-06-12). When provided,
     # the register-table handler validates the id exists before persisting.
-    connection_id: Optional[str] = Field(
+    connection_id: str | None = Field(
         default=None,
         description=(
             "Pin this table to a named source connection (source_connections.id). "
@@ -4506,6 +5047,104 @@ def _rebuild_databricks_remote_extract() -> str | None:
     return None
 
 
+def _databricks_default_catalog(connection_id: str | None) -> str:
+    """Resolve the default catalog a schema-only ``bucket`` (no dotted
+    ``catalog.schema``) falls back on.
+
+    Connection-scoped when the row is pinned (``connection_id`` set): reads
+    the pinned ``source_connections`` row's own ``config.catalog`` — never
+    the legacy ``data_source.databricks.catalog`` instance config, which is
+    an entirely different workspace's setting on an instance whose Databricks
+    source is configured only through ``source_connections`` (no legacy
+    ``data_source.databricks.*`` block at all). An unknown or wrong-source-
+    type ``connection_id`` never reaches this function at all —
+    ``_validate_connection_id_coherence`` runs earlier in the register/
+    update flow and reports that as its own 400; this function only
+    decides what catalog to fall back on for a row that turns out to be
+    validly pinned.
+
+    When ``connection_id`` is ``None`` the row uses the type's DEFAULT
+    connection, so that row's ``config.catalog`` is what the table contract
+    (and ``resolve_databricks_settings``, which materialization goes
+    through) will actually use — read it from ``get_default("databricks")``
+    first, so registration and materialization agree. The legacy
+    ``data_source.databricks.catalog`` instance config is the last resort,
+    for an instance that predates the connection registry and has no
+    Databricks connection row at all.
+    """
+    from src.repositories import source_connections_repo
+
+    repo = source_connections_repo()
+    conn = repo.get(connection_id) if connection_id else repo.get_default("databricks")
+    if conn is not None:
+        return str((conn.get("config") or {}).get("catalog") or "").strip()
+    if connection_id:
+        return ""
+    from app.instance_config import get_value
+
+    return get_value("data_source", "databricks", "catalog", default="") or ""
+
+
+def _unpinned_catalog_remedy() -> str:
+    """The remedy to offer an UNPINNED row whose catalog resolved to nothing.
+
+    An unpinned row takes its catalog from the type's DEFAULT connection —
+    both here and in materialization (`resolve_source_connection` is
+    `get_default` too), so the two agree. But `registered` counts any
+    connection of the type, so an instance holding Databricks connections
+    where none is marked default answers `registered` and then lands here.
+    Telling that operator to edit instance.yaml points at the wrong lever:
+    the catalog they want is already on a connection row, it is just not the
+    default one. Name that when it is the case, and keep the legacy config
+    advice for an instance with no Databricks connection at all.
+    """
+
+    def _names(rows: list) -> str:
+        return ", ".join(sorted(f"'{r.get('name') or r['id']}'" for r in rows)[:3])
+
+    try:
+        from src.repositories import source_connections_repo
+
+        repo = source_connections_repo()
+        rows = repo.list(source_type="databricks") or []
+        if rows and repo.get_default("databricks") is None:
+            # Marking a connection default only helps if that connection HAS a
+            # catalog — a Databricks connection is valid without one, so
+            # "pick a default" on its own can send the admin round the same
+            # 422. Name the ones that would actually resolve; when none would,
+            # say the catalog has to be set first.
+            # A connection config takes arbitrary JSON, so `catalog` can be a
+            # number, a list, an object — anything. This list answers one
+            # question: which connections would actually resolve a usable
+            # catalog if promoted. So the test is a non-empty STRING, which
+            # settles both ways of getting it wrong: calling `.strip()` on a
+            # non-string raises and the catch-all below would then discard a
+            # remedy that was available (the usable connection beside the
+            # malformed one), while coercing with `str()` would offer a
+            # dict-valued catalog as a promotion candidate whose generated SQL
+            # cannot survive identifier validation. Neither is a candidate,
+            # and neither hides the ones that are.
+            with_catalog = [
+                r
+                for r in rows
+                if isinstance((r.get("config") or {}).get("catalog"), str)
+                and ((r.get("config") or {}).get("catalog") or "").strip()
+            ]
+            if with_catalog:
+                return (
+                    f"one of the Databricks connections that carries a catalog as the default "
+                    f"({_names(with_catalog)}) — an unpinned table resolves its catalog from the "
+                    "default one, or "
+                )
+            return (
+                f"a catalog on a registered Databricks connection ({_names(rows)}) and mark that one "
+                "the default — an unpinned table resolves its catalog from the default one, or "
+            )
+    except Exception:
+        logger.exception("databricks: could not inspect connections for the catalog remedy hint")
+    return "data_source.databricks.catalog in instance.yaml / /admin/server-config, or "
+
+
 def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
     """Enforce Databricks-specific shape on a register/update request.
 
@@ -4546,18 +5185,21 @@ def _validate_databricks_register_payload(req: "RegisterTableRequest") -> None:
                 "bucket is the schema, or 'catalog.schema' to override the default catalog)"
             ),
         )
-    from app.instance_config import get_value
     from connectors.databricks.extractor import full_table_sql, split_bucket
 
-    default_catalog = get_value("data_source", "databricks", "catalog", default="") or ""
+    default_catalog = _databricks_default_catalog(req.connection_id)
     catalog, schema = split_bucket(req.bucket.strip(), default_catalog)
     if not catalog:
         raise HTTPException(
             status_code=422,
             detail=(
                 "databricks: no catalog to resolve against — set "
-                "data_source.databricks.catalog in instance.yaml / "
-                "/admin/server-config, or use a dotted bucket 'catalog.schema'"
+                + (
+                    f"catalog on connection '{req.connection_id}', or "
+                    if req.connection_id
+                    else _unpinned_catalog_remedy()
+                )
+                + "use a dotted bucket 'catalog.schema'"
             ),
         )
     try:
@@ -5027,7 +5669,7 @@ def _rebuild_snowflake_remote_extract() -> _SnowflakeRebuild:
     )
 
 
-def _rebuild_snowflake_remote_extract_bg(table_name: Optional[str] = None) -> None:
+def _rebuild_snowflake_remote_extract_bg(table_name: str | None = None) -> None:
     """Fire-and-forget wrapper used by ``update_table`` BackgroundTasks.
 
     ``table_name`` is the edited row's registry ``name``. Correcting a
@@ -5082,7 +5724,63 @@ _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE: frozenset[str] = frozenset(
 )
 
 
-def _validate_source_type_configured(source_type: Optional[str]) -> None:
+def _source_type_has_real_configuration(source_type: str | None) -> bool:
+    """True when ``source_type`` is backed by something real on this
+    instance — a named ``source_connections`` row of that type, a match
+    with the instance's primary ``data_source.type``, a non-empty legacy
+    ``data_source.<source_type>`` yaml block, or membership in
+    ``_SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE`` (Jira/local — no
+    connection concept to check at all).
+
+    False only for the one case ``_validate_source_type_configured`` still
+    lets THROUGH (its bootstrap-permissive branch): a fresh/local-only
+    instance registering some other source_type with nothing behind it —
+    no connection, no credential, nothing. Shared by that validator (which
+    raises when this is False AND the primary isn't local/csv) and
+    ``register_table``'s ``registered``/``registered_unverified`` status
+    (TCRD-277 item 2) — a row that only got through because of the
+    bootstrap-permissive branch is exactly the "claiming work it did not
+    do" defect the Databricks warehouse probe (item 1) closes one layer up.
+
+    A bare/None ``source_type`` reads as configured (True) — legacy CLI
+    scripts that omit it are a pre-existing tolerance, not this predicate's
+    concern.
+
+    Deliberately EXISTENCE, not readiness: a ``source_connections`` row of
+    the type counts even if its credentials are wrong or its coordinates
+    incomplete. Proving readiness costs a round-trip to the warehouse, which
+    this predicate — called on every register — must not pay. That is the
+    probe's job (TCRD-277 item 1), and it is why the status it feeds reads
+    ``registered`` / ``registered_unverified`` rather than anything claiming
+    the source was reached.
+    """
+    if not source_type:
+        return True
+    if source_type in _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE:
+        return True
+
+    from app.instance_config import get_data_source_type, get_value
+
+    if source_type == get_data_source_type():
+        return True
+
+    # Registry is the source of truth (spec 2026-06-12): a configured
+    # `source_connections` row of this type means the row can sync, regardless
+    # of the legacy `data_source.type`. Checked before the instance.yaml
+    # fallback below — a keboola connection added via /admin/data-sources must
+    # count as configured even on a bigquery-primary instance.
+    from src.repositories import source_connections_repo
+
+    if source_connections_repo().list(source_type=source_type):
+        return True
+
+    # Legacy fallback (instance.yaml is a first-boot seed, not the authority):
+    # a non-empty `data_source.<source_type>` block counts too. Empty
+    # dict / None / "" all count as "not configured".
+    return bool(get_value("data_source", source_type, default=None))
+
+
+def _validate_source_type_configured(source_type: str | None) -> None:
     """Refuse register-table requests whose ``source_type`` isn't actually
     configured on this instance.
 
@@ -5092,18 +5790,8 @@ def _validate_source_type_configured(source_type: Optional[str]) -> None:
     No upfront error, no operator-visible signal until they noticed the
     table was missing from `agnes catalog`.
 
-    A source_type is considered configured when:
-
-    - a named ``source_connections`` row of that type exists — the registry
-      is the source of truth (spec 2026-06-12); a connection added via
-      /admin/data-sources lets that type register regardless of the legacy
-      ``data_source.type``, OR
-    - it matches the instance's primary ``data_source.type``, OR
-    - a non-empty ``data_source.<source_type>`` block exists in the
-      effective `instance.yaml` (legacy first-boot seed), OR
-    - it's in the small allowlist of types that don't sit under
-      `data_source.*` at all (Jira, local — see
-      ``_SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE``).
+    See :func:`_source_type_has_real_configuration` for what counts as
+    configured.
 
     Special case: when the configured primary is ``'local'`` (or its
     documented alias ``'csv'`` — the default when an instance is freshly
@@ -5113,40 +5801,17 @@ def _validate_source_type_configured(source_type: Optional[str]) -> None:
     against a not-yet-fully-configured instance. The misconfiguration that
     this validator targets is the *explicit mismatch*: `type=bigquery`
     instance + `source_type=keboola` payload with no keboola connection and
-    no `data_source.keboola.*` block. That case still 422s.
-
-    A bare/None source_type is tolerated for backward compat with legacy
-    CLI scripts; the route resolves it later against
-    ``get_data_source_type()``.
+    no `data_source.keboola.*` block. That case still 422s. (This
+    permissive branch is also the one gap ``register_table`` reports back
+    as ``registered_unverified`` rather than a bare ``registered`` — see
+    the shared predicate's docstring.)
     """
-    if not source_type:
-        return
-    if source_type in _SOURCE_TYPES_INDEPENDENT_OF_DATA_SOURCE:
+    if _source_type_has_real_configuration(source_type):
         return
 
-    from app.instance_config import get_data_source_type, get_value
+    from app.instance_config import get_data_source_type
 
     configured_primary = get_data_source_type()
-    if source_type == configured_primary:
-        return
-
-    # Registry is the source of truth (spec 2026-06-12): a configured
-    # `source_connections` row of this type means the row can sync, regardless
-    # of the legacy `data_source.type`. Checked before the instance.yaml
-    # fallbacks below — a keboola connection added via /admin/data-sources must
-    # let keboola tables register even on a bigquery-primary instance.
-    from src.repositories import source_connections_repo
-
-    if source_connections_repo().list(source_type=source_type):
-        return
-
-    # Legacy fallback (instance.yaml is a first-boot seed, not the authority):
-    # accept if a non-empty `data_source.<source_type>` block exists. Empty
-    # dict / None / "" all count as "not configured".
-    secondary_block = get_value("data_source", source_type, default=None)
-    if secondary_block:
-        # Truthy non-empty dict / mapping / scalar — treat as configured.
-        return
 
     # Bootstrap-friendliness: a primary of 'local' (or its documented alias
     # 'csv') means the instance hasn't been pointed at a real source yet (or
@@ -5169,24 +5834,68 @@ def _validate_source_type_configured(source_type: Optional[str]) -> None:
     )
 
 
+def _validate_connection_id_coherence(connection_id: str | None, source_type: str | None) -> None:
+    """v79 FK check, extended: the pinned connection must both exist AND
+    belong to the same ``source_type`` as this row.
+
+    Pre-fix, only existence was checked — a keboola ``connection_id`` on a
+    databricks payload passed straight through, and connection-scoped
+    readers downstream (e.g. ``_databricks_default_catalog``, which reads
+    the pinned row's own ``config.catalog``) silently resolved against an
+    unrelated connection's config instead of failing loudly.
+
+    Both call sites (register_table, update_table) run this BEFORE the
+    per-source-type payload validators (``_validate_databricks_register_
+    payload`` and friends) — a bad ``connection_id`` must always surface as
+    this 400, never get masked by one of those validators' own error (e.g.
+    a databricks schema-only bucket 422ing on "no catalog to resolve
+    against" when the real problem is the connection itself).
+    """
+    if connection_id is None:
+        return
+    from src.repositories import source_connections_repo
+
+    conn = source_connections_repo().get(connection_id)
+    if conn is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"connection_id '{connection_id}' not found in source_connections",
+        )
+    if source_type is None:
+        # No source_type was declared for this row, so there is no type for
+        # the connection to disagree with. `RegisterTableRequest.source_type`
+        # is nullable for legacy clients, and comparing a concrete connection
+        # type against `None` rejected every one of them — a legacy
+        # `{"name": ..., "connection_id": "conn-kbc"}` started returning
+        # "is a 'keboola' connection, not None". Existence (checked above) is
+        # what that path always enforced; keep it at that.
+        return
+    conn_source_type = conn.get("source_type")
+    if conn_source_type != source_type:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"connection_id '{connection_id}' is a {conn_source_type!r} connection, not {source_type!r}"),
+        )
+
+
 class UpdateTableRequest(BaseModel):
-    name: Optional[str] = None
-    sync_strategy: Optional[str] = Field(
+    name: str | None = None
+    sync_strategy: str | None = Field(
         default=None,
         description=(
             "v26+: drives the Keboola extractor dispatcher. PUT-shape "
             "requires a value if sent. See RegisterTableRequest.sync_strategy."
         ),
     )
-    primary_key: Optional[List[str]] = None
-    description: Optional[str] = None
-    source_type: Optional[str] = None
-    bucket: Optional[str] = None
-    source_table: Optional[str] = None
-    source_query: Optional[str] = None
-    query_mode: Optional[str] = None
-    sync_schedule: Optional[str] = None
-    profile_after_sync: Optional[bool] = Field(
+    primary_key: list[str] | None = None
+    description: str | None = None
+    source_type: str | None = None
+    bucket: str | None = None
+    source_table: str | None = None
+    source_query: str | None = None
+    query_mode: str | None = None
+    sync_schedule: str | None = None
+    profile_after_sync: bool | None = Field(
         default=None,
         deprecated=True,
         description=("DEPRECATED: not consumed by the runtime. See RegisterTableRequest.profile_after_sync."),
@@ -5195,22 +5904,22 @@ class UpdateTableRequest(BaseModel):
     # handler overlays the body on the existing row and re-runs the
     # synthetic RegisterTableRequest validator on the merged record, so
     # cross-field invariants are checked against the post-update state.
-    incremental_window_days: Optional[int] = None
-    max_history_days: Optional[int] = None
-    incremental_column: Optional[str] = None
-    where_filters: Optional[List[Dict[str, Any]]] = None
-    partition_by: Optional[str] = None
-    partition_granularity: Optional[str] = None
-    initial_load_chunk_days: Optional[int] = None
+    incremental_window_days: int | None = None
+    max_history_days: int | None = None
+    incremental_column: str | None = None
+    where_filters: list[dict[str, Any]] | None = None
+    partition_by: str | None = None
+    partition_granularity: str | None = None
+    initial_load_chunk_days: int | None = None
     # v51 — see RegisterTableRequest.bq_fqn. PUT lets an admin add or
     # clear bq_fqn on an existing row (cleared via explicit `null`,
     # per the PUT shape contract documented on the handler below).
-    bq_fqn: Optional[str] = None
+    bq_fqn: str | None = None
     # v74 (#607) — distribution flag. PUT lets an admin toggle it on/off.
     # The query_mode='remote' conflict is enforced against the *merged*
     # record in the update_table handler (the PUT body alone may omit
     # query_mode, so it can't be validated here in isolation).
-    server_only: Optional[bool] = None
+    server_only: bool | None = None
     # v116 (table access policies design doc) — PUT lets an admin attach,
     # replace, or clear (explicit null) the SQL access policy on this row.
     # The feature flag gate, the SQL validator, and the distribution
@@ -5219,14 +5928,14 @@ class UpdateTableRequest(BaseModel):
     # fields (query_mode, server_only, physical source). Persisted through
     # table_registry_repo().set_access_policy()/.set_policy_mapping(), not
     # register() — see the strip-tuple comment in update_table below.
-    access_policy_sql: Optional[str] = None
-    access_policy_note: Optional[str] = None
-    policy_mapping: Optional[bool] = None
+    access_policy_sql: str | None = None
+    access_policy_note: str | None = None
+    policy_mapping: bool | None = None
     # v79 — see RegisterTableRequest.connection_id. PUT lets an admin pin (or
     # re-pin) an already-registered row to a named connection — including
     # fixing a row that was registered before this field existed and is
     # sitting on a NULL connection_id.
-    connection_id: Optional[str] = Field(
+    connection_id: str | None = Field(
         default=None,
         description=(
             "Pin this table to a named source connection (source_connections.id). "
@@ -5365,19 +6074,19 @@ class UpdateTableRequest(BaseModel):
 
 class ConfigureRequest(BaseModel):
     data_source: str  # "keboola" | "bigquery" | "local"
-    keboola_token: Optional[str] = None
-    keboola_url: Optional[str] = None
-    bigquery_project: Optional[str] = None
-    bigquery_location: Optional[str] = None
-    instance_name: Optional[str] = None
-    allowed_domain: Optional[str] = None
+    keboola_token: str | None = None
+    keboola_url: str | None = None
+    bigquery_project: str | None = None
+    bigquery_location: str | None = None
+    instance_name: str | None = None
+    allowed_domain: str | None = None
     confirm_connection_change: bool = False
 
 
 @router.get("/discover-tables")
 async def discover_tables(
     user: dict = Depends(require_admin),
-    dataset: Optional[str] = None,
+    dataset: str | None = None,
 ):
     """Discover available tables from the configured data source.
 
@@ -5397,10 +6106,9 @@ async def discover_tables(
         source_type = get_data_source_type()
 
         if source_type == "keboola":
+            from app.datasource_secrets import keboola_instance_token
             from app.instance_config import get_value
             from connectors.keboola.client import KeboolaClient
-
-            from app.datasource_secrets import keboola_instance_token
 
             url = get_value("data_source", "keboola", "stack_url", default="")
             token_env = get_value("data_source", "keboola", "token_env", default="KEBOOLA_STORAGE_TOKEN")
@@ -5424,7 +6132,7 @@ async def discover_tables(
         raise HTTPException(status_code=500, detail=f"Discovery failed: {e}")
 
 
-def _discover_bigquery(dataset: Optional[str]) -> Dict[str, Any]:
+def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
     """List BQ datasets (when ``dataset`` is None) or tables-in-dataset.
 
     Routes through ``BqAccess.client()`` so config / auth / error
@@ -5495,8 +6203,14 @@ def _discover_bigquery(dataset: Optional[str]) -> Dict[str, Any]:
         )
 
 
+# Bound automatic dashboard reads across tabs without changing the contract
+# of ordinary CLI/UI/MCP reads. Polls opt into fast rejection and retry.
+_registry_read_lock = threading.Lock()
+
+
 @router.get("/registry")
-async def list_registry(
+def list_registry(
+    request: Request,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5539,6 +6253,17 @@ async def list_registry(
         never disagrees with (or is more expensive than) what a real query
         through the policy would do. Absent entirely on an unpolicied row.
     """
+    if request.headers.get("X-Agnes-Registry-Poll") != "1":
+        return _read_registry()
+    if not _registry_read_lock.acquire(blocking=False):
+        raise HTTPException(status_code=503, detail="Registry read already in progress", headers={"Retry-After": "3"})
+    try:
+        return _read_registry()
+    finally:
+        _registry_read_lock.release()
+
+
+def _read_registry():
     repo = table_registry_repo()
     tables = repo.list_all()
 
@@ -5550,7 +6275,15 @@ async def list_registry(
     # migration hasn't reached yet, or a fallback write for a table whose
     # `_meta.table_name` had no registry match — is picked up by name so it
     # doesn't silently vanish from this view.
-    state_by_key: Dict[str, Dict[str, Any]] = {}
+    #
+    # #2606: that id-then-name join is what let an orphan's name-keyed row
+    # be reported as the sync status of an unrelated live table whose `id`
+    # equalled that name. `sync_state_row_for_registry_row` keeps the same
+    # two-step lookup but refuses a hit the row's own `key_kind`
+    # contradicts; a legacy `'unknown'` row still matches either way.
+    from src.sync_state_key import sync_state_row_for_registry_row
+
+    state_by_key: dict[str, dict[str, Any]] = {}
     try:
         rows = sync_state_repo().get_all_states()
         for row in rows:
@@ -5564,7 +6297,7 @@ async def list_registry(
         logger.exception("Failed to read sync_state for registry")
 
     for t in tables:
-        state = state_by_key.get(t.get("id")) or state_by_key.get(t.get("name"))
+        state = sync_state_row_for_registry_row(t, state_by_key)
         status = state.get("status") if state else None
         error = state.get("error") if state else None
         ls = state.get("last_sync") if state else None
@@ -5629,7 +6362,7 @@ async def list_registry(
 _BQ_SYNC_REGISTER_TIMEOUT_S: float = 5.0
 
 
-def _materialize_bigquery_extract() -> Dict[str, Any]:
+def _materialize_bigquery_extract() -> dict[str, Any]:
     """Re-build the BigQuery extract.duckdb + master views.
 
     Wrapper used by both the synchronous (in-band) and async (BackgroundTask)
@@ -5726,7 +6459,7 @@ def _schedule_bq_materialize(background: BackgroundTasks) -> bool:
 
 def _run_bigquery_materialize_with_timeout(
     background: BackgroundTasks,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Try to materialize synchronously within the wall-clock budget.
 
     Returns a dict with:
@@ -5763,8 +6496,8 @@ def _run_bigquery_materialize_with_timeout(
         return {"status": "enqueued"}
 
     done = threading.Event()
-    err_holder: Dict[str, Any] = {}
-    result_holder: Dict[str, Any] = {}
+    err_holder: dict[str, Any] = {}
+    result_holder: dict[str, Any] = {}
 
     def _worker():
         try:
@@ -5881,13 +6614,23 @@ def register_table(
     table_id = request.name.strip().lower().replace(" ", "_")
 
     if not _re.fullmatch(r"[a-z_][a-z0-9_]*", table_id):
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Table name produces unsafe identifier '{table_id}'. "
-                "Use only letters, digits, and underscores — no hyphens or special characters."
-            ),
+        # This check runs for EVERY source type, well before the
+        # BigQuery-only fields are looked at (`bq_fqn` is refused outright
+        # for a non-BigQuery source further down), so the advice has to hold
+        # for every connector. `source_table` is the one source-side field
+        # they all share, and `is_safe_quoted_identifier` does accept a
+        # leading digit there -- which is what makes "rename the
+        # registration, not the source table" true rather than a guess.
+        detail = (
+            f"Table name produces unsafe identifier '{table_id}'. "
+            "It becomes a view name, so it must start with a letter or underscore "
+            "and then use only letters, digits and underscores. Rename the "
+            "registration, not the source table: `source_table` is validated "
+            "separately and does accept a leading digit."
         )
+        if request.source_type == "bigquery":
+            detail += " The same goes for the table segment of `bq_fqn`."
+        raise HTTPException(status_code=422, detail=detail)
 
     if repo.get(table_id):
         raise HTTPException(status_code=409, detail=f"Table '{table_id}' already registered")
@@ -5914,6 +6657,15 @@ def register_table(
     # misconfig at registration time so the operator sees the gap before
     # they wonder why `agnes catalog` is missing the table.
     _validate_source_type_configured(request.source_type)
+
+    # v79 — validate connection_id FK (+ source_type coherence) before any
+    # source-type-specific payload validator runs below. Must precede those
+    # validators: a databricks row with a schema-only bucket AND an unknown
+    # connection_id would otherwise 422 out of
+    # `_validate_databricks_register_payload` ("no catalog to resolve
+    # against") instead of reporting the real, actionable problem as this
+    # 400.
+    _validate_connection_id_coherence(request.connection_id, request.source_type)
 
     # BQ rows go through the extra validation + post-insert materialization
     # contract from issue #108. Other source types keep the legacy insert-only
@@ -5951,16 +6703,6 @@ def register_table(
             parse_bq_fqn(request.bq_fqn)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e))
-
-    # v79 — validate connection_id FK before persisting.
-    if request.connection_id is not None:
-        from src.repositories import source_connections_repo
-
-        if source_connections_repo().get(request.connection_id) is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"connection_id '{request.connection_id}' not found in source_connections",
-            )
 
     # §3.2 (table access policies design doc) — the physical-source twin.
     # Must run against the fully-normalized request (after the BQ coercion
@@ -6070,6 +6812,24 @@ def register_table(
 
     if not is_bigquery:
         message = None
+        # TCRD-277 item 2: on a fresh instance (an unset `data_source.type`
+        # defaults to 'local'/'csv'), `_validate_source_type_configured`
+        # above lets a registration through via its bootstrap-permissive
+        # branch even when NOTHING backs the source_type — no
+        # `source_connections` row, no credential, nothing. The row still
+        # answered a bare `{"status": "registered"}`, indistinguishable from
+        # one pointed at a real, working connection — the same "claiming
+        # work it did not do" defect the Databricks warehouse probe (item 1)
+        # exists to close, one layer up. `_source_type_has_real_
+        # configuration` is the SAME predicate the validator above uses to
+        # decide whether to raise — reused rather than re-derived, so this
+        # can't drift from what "configured" means there (in particular: a
+        # legacy `data_source.<type>` yaml block, or a match with the
+        # instance's primary type, both count as configured and must NOT
+        # read as unverified — only the bootstrap-permissive gap does).
+        status_label = (
+            "registered" if _source_type_has_real_configuration(request.source_type) else "registered_unverified"
+        )
         if request.source_type == "databricks" and request.query_mode == "remote":
             # A remote Databricks row is queryable the moment it is registered
             # — `agnes query --remote` reads the registry directly and ships
@@ -6104,7 +6864,15 @@ def register_table(
                 # rebuild did fail for this row too.
                 if not failed_tables or request.name in failed_tables:
                     try:
-                        sync_state_repo().set_error(request.name, message)
+                        # #2606: through the resolver, so this row carries the
+                        # same key AND provenance the next successful rebuild
+                        # will write — a first-ever failure creates the row.
+                        from src.sync_state_key import resolve_sync_state_key_and_kind
+
+                        _key, _kind = resolve_sync_state_key_and_kind(
+                            request.name, table_registry_repo().get_by_name(request.name)
+                        )
+                        sync_state_repo().set_error(_key, message, key_kind=_kind)
                     except Exception as exc:
                         logger.warning(
                             "could not record rebuild failure for %s in sync_state (%s); the 500 "
@@ -6131,7 +6899,7 @@ def register_table(
         # Keboola / Jira / local rows are insert-only here. 201 Created — the
         # decorator no longer carries a default status, so each branch is
         # explicit about its code (BQ branch overrides via JSONResponse).
-        content = {"id": table_id, "name": request.name, "status": "registered"}
+        content = {"id": table_id, "name": request.name, "status": status_label}
         if message:
             content["message"] = message
         return JSONResponse(status_code=201, content=content)
@@ -6299,7 +7067,7 @@ class PrecheckResponse(BaseModel):
     """
 
     ok: bool
-    table: Dict[str, Any]
+    table: dict[str, Any]
 
 
 @router.post("/register-table/precheck")
@@ -6327,6 +7095,16 @@ def register_table_precheck(
     """
     if not request.name or not request.name.strip():
         raise HTTPException(status_code=422, detail="Table name cannot be empty")
+
+    # Same connection_id FK + source_type coherence the real register route
+    # runs, and for the same reason it runs there before the per-source-type
+    # validators. The CLI's `--dry-run` reports this response as whether
+    # registration can proceed, so leaving the check out of the early
+    # validation-only returns below made the dry run say OK for a payload
+    # the real POST then 400s on — `register-table --source-type databricks
+    # --connection-id conn-kbc --dry-run` passed, and the same payload
+    # without `--dry-run` failed.
+    _validate_connection_id_coherence(request.connection_id, request.source_type)
 
     if request.source_type == "snowflake":
         # Snowflake precheck is validation-only (no round-trip to the
@@ -6397,8 +7175,8 @@ def register_table_precheck(
     # see it. Imports kept local to avoid pulling google-cloud-bigquery into
     # the import chain on non-BQ instances.
     try:
-        from google.api_core import exceptions as google_exc  # noqa: PLC0415
-        from google.cloud import bigquery  # noqa: PLC0415
+        from google.api_core import exceptions as google_exc
+        from google.cloud import bigquery
     except ImportError as e:
         raise HTTPException(
             status_code=500,
@@ -6473,7 +7251,7 @@ _SF_ATTACH_ALIAS = "sf"
 
 
 @lru_cache(maxsize=512)
-def _parse_sql_table_refs(sql: str, dialect: str) -> Optional[tuple]:
+def _parse_sql_table_refs(sql: str, dialect: str) -> tuple | None:
     """Every PHYSICAL table ``sql`` reads, as ``(catalog, db, name)`` triples
     lowercased — or ``None`` when ``sql`` does not parse as ``dialect``.
 
@@ -6514,7 +7292,7 @@ def _parse_sql_table_refs(sql: str, dialect: str) -> Optional[tuple]:
     return tuple(dict.fromkeys(refs))
 
 
-def _canonical_physical_identifiers(row: Dict[str, Any]) -> tuple:
+def _canonical_physical_identifiers(row: dict[str, Any]) -> tuple:
     """``({identifier: provenance}, unknown_signal_or_None)`` for ``row``.
 
     An identifier is ``(engine, connection_id, namespace, container, table)``,
@@ -6558,7 +7336,7 @@ def _canonical_physical_identifiers(row: Dict[str, Any]) -> tuple:
     if not engine:
         return {}, None
     connection_id = (row.get("connection_id") or "").strip().lower()
-    identifiers: Dict[tuple, str] = {}
+    identifiers: dict[tuple, str] = {}
 
     def _add(namespace: str, container: str, table: str, provenance: str) -> None:
         table_l = (table or "").strip().lower()
@@ -6628,20 +7406,18 @@ def _canonical_physical_identifiers(row: Dict[str, Any]) -> tuple:
         else:
             for catalog, db, name in refs:
                 namespace = catalog
-                if engine == "sf" and (not namespace or namespace == _SF_ATTACH_ALIAS):
-                    namespace = default_namespace
-                elif not namespace:
+                if engine == "sf" and (not namespace or namespace == _SF_ATTACH_ALIAS) or not namespace:
                     namespace = default_namespace
                 _add(namespace, db, name, "source_query")
     return identifiers, unknown
 
 
-def _policy_physical_source_signal_provenance(row: Dict[str, Any]) -> Dict[tuple, str]:
+def _policy_physical_source_signal_provenance(row: dict[str, Any]) -> dict[tuple, str]:
     """``_policy_physical_source_signals`` plus, per signal, the field it came
     from — the one extra fact the rejection message needs to name WHY two rows
     were judged the same physical source ("bq_fqn", "bucket/source_table",
     "source_query", "unparseable source_query")."""
-    signals: Dict[tuple, str] = {}
+    signals: dict[tuple, str] = {}
     for signal in _policy_physical_source_signals_legacy(row):
         signals[signal] = {
             "bq_fqn": "bq_fqn",
@@ -6656,7 +7432,7 @@ def _policy_physical_source_signal_provenance(row: Dict[str, Any]) -> Dict[tuple
     return signals
 
 
-def _policy_physical_source_signals(row: Dict[str, Any]) -> set:
+def _policy_physical_source_signals(row: dict[str, Any]) -> set:
     """Every physical-source signal ``row`` (a ``table_registry`` record)
     carries — the ways a DIFFERENT registry row could resolve to the exact
     same underlying data (table access policies design doc §3.2, "the
@@ -6679,7 +7455,7 @@ def _policy_physical_source_signals(row: Dict[str, Any]) -> set:
     return set(_policy_physical_source_signal_provenance(row))
 
 
-def _policy_physical_source_signals_legacy(row: Dict[str, Any]) -> set:
+def _policy_physical_source_signals_legacy(row: dict[str, Any]) -> set:
     """The three representation signals (``bq_fqn``, ``bucket_table``,
     verbatim ``source_query``) this check shipped with. Still emitted: they
     cost nothing and cover shapes the canonical identifier deliberately does
@@ -6782,7 +7558,7 @@ def _phys_signals_conflict(a: tuple, b: tuple) -> bool:
     )
 
 
-def _physical_signal_match(signals_a, signals_b) -> Optional[tuple]:
+def _physical_signal_match(signals_a, signals_b) -> tuple | None:
     """The first ``(signal_a, signal_b)`` pair from the two sets that resolves
     to the same underlying data, or ``None``. Exact-match for
     ``bq_fqn``/``source_query`` signals; ``bucket_table`` signals go through
@@ -6840,8 +7616,8 @@ def _format_physical_signal(signal: tuple) -> str:
 
 def _describe_physical_match(
     match: tuple,
-    mine: Dict[tuple, str],
-    theirs: Dict[tuple, str],
+    mine: dict[tuple, str],
+    theirs: dict[tuple, str],
     *,
     other_id: Any,
 ) -> str:
@@ -6864,7 +7640,7 @@ def _describe_physical_match(
     )
 
 
-def _is_distributable_registry_row(row: Dict[str, Any]) -> bool:
+def _is_distributable_registry_row(row: dict[str, Any]) -> bool:
     """Whether ``row`` is the shape ``agnes pull`` downloads —
     ``query_mode in ('local', 'materialized')`` and not ``server_only``.
     The single definition both §3.2 directions below are keyed on, so the
@@ -6877,9 +7653,9 @@ def _is_distributable_registry_row(row: Dict[str, Any]) -> bool:
 
 
 def _find_policied_physical_source_twin(
-    my_signals: Dict[tuple, str],
+    my_signals: dict[tuple, str],
     *,
-    exclude_id: Optional[str],
+    exclude_id: str | None,
 ) -> tuple:
     """``(row, note)`` for the first existing registry row that carries
     ``access_policy_sql`` and whose physical-source signals intersect
@@ -6904,9 +7680,9 @@ def _find_policied_physical_source_twin(
 
 
 def _find_unpolicied_physical_source_twin(
-    my_signals: Dict[tuple, str],
+    my_signals: dict[tuple, str],
     *,
-    exclude_id: Optional[str],
+    exclude_id: str | None,
 ) -> tuple:
     """``(row, note)`` for the first existing registry row that carries NO
     policy and whose physical-source signals intersect ``my_signals`` — the
@@ -6939,17 +7715,17 @@ def _find_unpolicied_physical_source_twin(
 
 def _check_access_policy_physical_source_conflict(
     *,
-    source_type: Optional[str],
-    connection_id: Optional[str],
-    bucket: Optional[str],
-    source_table: Optional[str],
-    bq_fqn: Optional[str],
-    source_query: Optional[str],
-    query_mode: Optional[str],
+    source_type: str | None,
+    connection_id: str | None,
+    bucket: str | None,
+    source_table: str | None,
+    bq_fqn: str | None,
+    source_query: str | None,
+    query_mode: str | None,
     server_only: bool,
     has_access_policy: bool = False,
     clearing_policy: bool = False,
-    exclude_id: Optional[str] = None,
+    exclude_id: str | None = None,
 ) -> None:
     """§3.2 (table access policies design doc) — the physical-source twin.
 
@@ -7049,7 +7825,7 @@ def _check_access_policy_physical_source_conflict(
         )
 
 
-def _check_policied_row_has_no_unpolicied_twin(merged: Dict[str, Any], *, table_id: str) -> None:
+def _check_policied_row_has_no_unpolicied_twin(merged: dict[str, Any], *, table_id: str) -> None:
     """§3.2, the ATTACH direction — refuse to leave a policy on a row that
     an EXISTING unpolicied row resolves to the same physical source as.
 
@@ -7114,7 +7890,7 @@ def _check_policied_row_has_no_unpolicied_twin(merged: Dict[str, Any], *, table_
         )
 
 
-def _coerce_policy_timestamp(value: Any) -> Optional[datetime]:
+def _coerce_policy_timestamp(value: Any) -> datetime | None:
     """``table_registry.access_policy_updated_at`` as an aware datetime.
 
     The column round-trips as a datetime on both backends, but a row read
@@ -7124,13 +7900,13 @@ def _coerce_policy_timestamp(value: Any) -> Optional[datetime]:
     lost revision.
     """
     if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
     if isinstance(value, str) and value.strip():
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
             return None
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     return None
 
 
@@ -7199,7 +7975,7 @@ def _access_policy_write_lock(table_id: str):
         return contextlib.nullcontext()
 
 
-def _norm_policy_text(value: Optional[str]) -> Optional[str]:
+def _norm_policy_text(value: str | None) -> str | None:
     """Fold the two ways "no value" arrives for an access-policy text field
     into one, so a comparison against the stored row does not read a
     round-tripped empty string as an edit.
@@ -7218,11 +7994,11 @@ def _norm_policy_text(value: Optional[str]) -> Optional[str]:
 def _record_access_policy_revision(
     table_id: str,
     *,
-    existing: Dict[str, Any],
-    policy_sql: Optional[str],
-    policy_note: Optional[str],
+    existing: dict[str, Any],
+    policy_sql: str | None,
+    policy_note: str | None,
     policy_mapping: bool,
-    saved_by: Optional[str],
+    saved_by: str | None,
 ) -> None:
     """Append the state a table's access policy was just saved in (#1979).
 
@@ -7327,20 +8103,52 @@ async def update_table(
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
 
-        # v79 — validate connection_id FK before persisting, mirroring
-        # register_table. Checked directly against the request field (not
-        # `updates`) so an explicit `connection_id: null` (meaning "use the
-        # default connection") is treated the same as omission -- both skip
-        # the FK lookup, and an omitted field never clobbers the stored value
-        # once `updates`/`merged` below apply exclude_unset=True.
-        if request.connection_id is not None:
-            from src.repositories import source_connections_repo
-
-            if source_connections_repo().get(request.connection_id) is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"connection_id '{request.connection_id}' not found in source_connections",
-                )
+        # v79 — validate connection_id FK (+ source_type coherence) before
+        # persisting, mirroring register_table. Judged against the row's
+        # EFFECTIVE post-merge connection_id, not the raw request field: an
+        # omitted `connection_id` retains the existing row's pinned
+        # connection (the PUT-shape contract — see `updates`/`merged` below),
+        # and that retained connection must still be coherent with whatever
+        # source_type this PUT leaves the row on. A PUT that changes only
+        # `source_type` and says nothing about `connection_id` used to skip
+        # this check entirely, silently keeping a now-incompatible pinned
+        # connection. An explicit `connection_id: null` still means "use the
+        # default connection" and is unaffected — it resolves to `None` below
+        # exactly as it did before, and `_validate_connection_id_coherence`
+        # no-ops on `None`. `source_type` is the request's own value when
+        # this PUT also re-pins the row to a different source_type, else the
+        # existing row's — a re-pin that flips both fields at once must be
+        # judged against the NEW type, not the one it's leaving. Runs before
+        # the per-source-type payload validators below (e.g.
+        # `_validate_databricks_register_payload`) for the same reason as
+        # register_table: a bad connection_id must surface as this 400, not
+        # get masked by that validator's own error.
+        _effective_connection_id = (
+            request.connection_id if "connection_id" in request.model_fields_set else existing.get("connection_id")
+        )
+        # `source_type` needs the same omitted-vs-explicit-null split as
+        # `connection_id` above. Reading it as `request.source_type is not
+        # None` judged an explicit `source_type: null` against the type the
+        # row is LEAVING, while `exclude_unset=True` below then persisted the
+        # null — the row ended up with no source_type at all, coherent with
+        # nothing, and every source-specific sync path skips it. A row
+        # without a source_type is not a state the registry can act on, so
+        # refuse it rather than inventing a meaning for it.
+        if "source_type" in request.model_fields_set and request.source_type is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "source_type cannot be cleared: a row with no source_type is skipped by every "
+                    "sync path. Omit the field to keep the current one, or send a different source_type."
+                ),
+            )
+        _effective_source_type = (
+            request.source_type if "source_type" in request.model_fields_set else existing.get("source_type")
+        )
+        _validate_connection_id_coherence(
+            _effective_connection_id,
+            _effective_source_type,
+        )
 
         # `exclude_unset=True` honors the PUT-shape distinction between
         # "field omitted from body" (keep existing) vs "field sent as null"
@@ -7529,6 +8337,13 @@ async def update_table(
                         sync_strategy=merged.get("sync_strategy") or "full_refresh",
                         sync_schedule=merged.get("sync_schedule"),
                         server_only=bool(merged.get("server_only") or False),
+                        # Carried through so a schema-only `bucket` resolves
+                        # against the ROW's own pinned connection catalog,
+                        # not the legacy instance config — see
+                        # `_databricks_default_catalog`. Omitting this here
+                        # would silently fall back to the legacy path on
+                        # every edit of an already-pinned row.
+                        connection_id=merged.get("connection_id"),
                     )
                 except ValidationError as e:
                     raise HTTPException(status_code=422, detail=str(e)) from e
@@ -7987,9 +8802,9 @@ class PolicyPreviewRequest(BaseModel):
     group-sets" (an ad-hoc set never needs a real account to exist).
     """
 
-    sql: Optional[str] = None
-    as_user: Optional[str] = None
-    as_groups: Optional[List[str]] = None
+    sql: str | None = None
+    as_user: str | None = None
+    as_groups: list[str] | None = None
 
 
 # The only three identity values a policy may reference (§6.2) — mirrors the
@@ -8172,7 +8987,7 @@ def _policy_preview_variable_usage(sql: str) -> tuple[set, set]:
     return referenced, variables_in_pattern_position(statement)
 
 
-def _policy_preview_dialect(row: dict) -> Optional[str]:
+def _policy_preview_dialect(row: dict) -> str | None:
     """Which transpile dialect (if any) a LIVE read of this table's policy
     actually executes in -- so the preview's "Transpiled for <dialect>"
     block never shows SQL that is not what would run (K1-sweep finding 3,
@@ -8223,7 +9038,7 @@ def _policy_preview_failure_reason(exc: Exception) -> str:
     return _POLICY_PREVIEW_REASONS.get(type(exc).__name__, "execution_error")
 
 
-def _policy_preview_failed_detail(exc: Exception, *, table_id: str, group: Optional[str] = None) -> str:
+def _policy_preview_failed_detail(exc: Exception, *, table_id: str, group: str | None = None) -> str:
     """The one message both previews return when executing a policy body
     fails -- table-scoped, engine-text-free, and logged in full server-side
     so an operator loses nothing."""
@@ -8242,7 +9057,7 @@ def _policy_preview_failed_detail(exc: Exception, *, table_id: str, group: Optio
     )
 
 
-def _policy_preview_local_view_unavailable(row: dict) -> Optional[str]:
+def _policy_preview_local_view_unavailable(row: dict) -> str | None:
     """Why an admin preview cannot run against this table at all, or ``None``.
 
     Both previews below execute the policy body on the server's LOCAL
@@ -8281,9 +9096,9 @@ def _policy_preview_local_view_unavailable(row: dict) -> Optional[str]:
 def _policy_preview_mapping_warning(
     policy_sql: str,
     *,
-    table_id: Optional[str] = None,
-    table_name: Optional[str] = None,
-) -> Optional[str]:
+    table_id: str | None = None,
+    table_name: str | None = None,
+) -> str | None:
     """review plan P2.6 -- an empty/never-synced ``policy_mapping`` table
     behind a ``JOIN`` reads, from a live query, as an ordinary empty
     result: indistinguishable from "you legitimately have no data"
@@ -8324,10 +9139,10 @@ def _policy_preview_run_persona(
     table_name: str,
     referenced: set,
     *,
-    persona_user_id: Optional[str],
-    persona_user_email: Optional[str],
-    persona_groups: List[str],
-) -> Dict[str, Any]:
+    persona_user_id: str | None,
+    persona_user_email: str | None,
+    persona_groups: list[str],
+) -> dict[str, Any]:
     """One persona's slice of a policy body -- the COUNT and the before/
     after bounded sample -- factored out of ``preview_table_policy`` so the
     persona-matrix endpoint (design doc §13.1, issue #2147) can run the
@@ -8339,7 +9154,7 @@ def _policy_preview_run_persona(
     (``_policy_preview_variable_usage``) -- this only binds ONE persona's
     values and runs the live queries.
     """
-    params: Dict[str, Any] = {}
+    params: dict[str, Any] = {}
     if "user_email" in referenced:
         params["user_email"] = persona_user_email
     if "user_id" in referenced:
@@ -8680,7 +9495,7 @@ class PolicyPreviewGroupsRequest(BaseModel):
     given previews a candidate body first.
     """
 
-    sql: Optional[str] = None
+    sql: str | None = None
 
 
 @router.post("/registry/{table_id}/policy/preview-groups")
@@ -8812,7 +9627,7 @@ def preview_table_policy_all_groups(
             # value in every position the pattern check above leaves
             # standing, so a group called `sales_cz` previews exactly as it
             # reads (#1979 -- the live resolver stopped refusing those too).
-            params: Dict[str, Any] = {}
+            params: dict[str, Any] = {}
             if "user_email" in referenced:
                 params["user_email"] = None
             if "user_id" in referenced:
@@ -8870,9 +9685,9 @@ class PolicyPreviewMatrixRequest(BaseModel):
     absolute ceiling a caller can never raise past.
     """
 
-    sql: Optional[str] = None
+    sql: str | None = None
     personas: Literal["group_sets", "policy_groups", "both"] = "both"
-    limit: Optional[int] = None
+    limit: int | None = None
 
 
 # §13.1: "enumerates the distinct group-sets among users who can access the
@@ -8902,7 +9717,7 @@ def _policy_preview_group_set_personas(table_id: str, *, max_group_sets: int) ->
     from app.auth.access import is_user_admin
     from src.rbac import can_access_table
 
-    seen: "dict[tuple[str, ...], list[str]]" = {}
+    seen: dict[tuple[str, ...], list[str]] = {}
     truncated = False
     for u in users_repo().list_all():
         if u.get("active") is False:
@@ -8946,10 +9761,10 @@ def _policy_preview_referenced_group_literals(policy_sql: str) -> list[str]:
     if statement is None:
         return []
 
-    def _is_user_groups_placeholder(node: Optional[exp.Expression]) -> bool:
+    def _is_user_groups_placeholder(node: exp.Expression | None) -> bool:
         return isinstance(node, exp.Placeholder) and node.name == "user_groups"
 
-    def _string_literal(node: Optional[exp.Expression]) -> Optional[str]:
+    def _string_literal(node: exp.Expression | None) -> str | None:
         return node.this if isinstance(node, exp.Literal) and node.is_string else None
 
     names: set = set()
@@ -9194,7 +10009,7 @@ def preview_table_policy_matrix(
         universe_keys = {_row_key(r) for r in universe_rows}
 
         # Persona enumeration (§13.1) ------------------------------------
-        personas: List[Dict[str, Any]] = []
+        personas: list[dict[str, Any]] = []
         seen_group_tuples: set = set()
         truncated = False
 
@@ -9224,8 +10039,8 @@ def preview_table_policy_matrix(
                 seen_group_tuples.add(())
                 personas.append({"kind": "policy_group", "label": "(no groups)", "groups": []})
 
-        entries: List[Dict[str, Any]] = []
-        persona_visible_keys: List[set] = []
+        entries: list[dict[str, Any]] = []
+        persona_visible_keys: list[set] = []
         for persona in personas:
             try:
                 result = _policy_preview_run_persona(
@@ -9313,7 +10128,7 @@ def preview_table_policy_matrix(
     }
 
 
-def _policy_builder_describe(name: str) -> Optional[list]:
+def _policy_builder_describe(name: str) -> list | None:
     """``DESCRIBE {name}`` on the read-only analytics connection -- the
     last-resort fallback for a name ``_policy_builder_schema_columns``
     below could not resolve any other way. Never trusts a caller-supplied
@@ -9615,9 +10430,9 @@ class PolicyCompileRequest(BaseModel):
     a different table into the generated SQL.
     """
 
-    row_rules: List[Dict[str, Any]] = Field(default_factory=list)
+    row_rules: list[dict[str, Any]] = Field(default_factory=list)
     row_combine: str = "and"
-    column_masks: Dict[str, Any] = Field(default_factory=dict)
+    column_masks: dict[str, Any] = Field(default_factory=dict)
 
 
 @router.post("/registry/{table_id}/policy/compile")
@@ -9702,19 +10517,19 @@ class TableDocsRequest(BaseModel):
     """
 
     # v52 fields.
-    sample_questions: Optional[List[str]] = None
-    things_to_know: Optional[str] = None
-    pairs_well_with: Optional[List[str]] = None
+    sample_questions: list[str] | None = None
+    things_to_know: str | None = None
+    pairs_well_with: list[str] | None = None
     # v56 fields.
-    grain: Optional[str] = None
-    platforms: Optional[List[str]] = None
-    partition_col: Optional[str] = None
-    history: Optional[str] = None
-    gotchas: Optional[List[_GotchaItem]] = None
+    grain: str | None = None
+    platforms: list[str] | None = None
+    partition_col: str | None = None
+    history: str | None = None
+    gotchas: list[_GotchaItem] | None = None
 
     @field_validator("platforms")
     @classmethod
-    def _check_platforms(cls, v: Optional[List[str]]) -> Optional[List[str]]:
+    def _check_platforms(cls, v: list[str] | None) -> list[str] | None:
         if v is None:
             return None
         if len(v) > 8:
@@ -9805,7 +10620,20 @@ async def unregister_table(
     manifest endpoint kept advertising the dropped table to `agnes pull`
     (sync_state-driven) and the orchestrator's next rebuild could
     resurrect a master view from the leftover parquet (E2E sub-agent
-    finding 2026-05-01).
+    finding 2026-05-01). That parquet drop used to be limited to an
+    allowlist of `source_type in ("bigquery", "keboola")`; it is not any
+    more (#2587) — a materialized Snowflake or Databricks row left its
+    parquet behind on every unregistration, for no reason the allowlist
+    ever expressed.
+
+    The source's extract directory is NOT touched, even when this was its
+    last registered row. `src.remote_attach_gate` makes a leftover
+    `_remote_attach` inert — nothing replays it without a registry row
+    behind it — and each connector's `rebuild_from_registry` disarms the
+    file itself. Deleting the directory from here was tried and pulled
+    back out: it races a concurrent registration of another table under
+    the same source, and a wrong delete costs an operator their parquets
+    while a wrong keep costs nothing but disk.
 
     The table's `data_package_tables` memberships and `resource_grants`
     rows go with it — cleared inside `TableRegistryRepository.unregister`
@@ -9831,8 +10659,11 @@ async def unregister_table(
     # and, since ids are derived from names, handing it to whatever is
     # registered at that reused id next. Reading the row inside the lock too
     # means the 404 and the drop cannot disagree with a concurrent
-    # re-registration. Released before the filesystem/sync_state cleanup
-    # below, which no other writer of this id contends for.
+    # re-registration. Released before the filesystem cleanup below, which no
+    # other writer of this id contends for. The sync_state cleanup DOES
+    # contend — a replacement registration can sync between the verdict and
+    # the delete — so it retakes this lock per candidate key rather than
+    # riding this one, which covers only `table_id` (#2606).
     with _access_policy_write_lock(table_id):
         existing = repo.get(table_id)
         if not existing:
@@ -9885,7 +10716,7 @@ async def unregister_table(
     # gone, and the orphan parquet will not produce a master view at
     # next rebuild because the orchestrator's _meta-driven scan never
     # picks up bare parquet files.
-    if was_materialized and source_type in ("bigquery", "keboola"):
+    if was_materialized and source_type:
         try:
             data_dir = Path(os.environ.get("DATA_DIR", "./data"))
             base = data_dir / "extracts" / source_type / "data"
@@ -9922,15 +10753,83 @@ async def unregister_table(
     # serves regardless of registry state). Pre-fix, the manifest still
     # advertised the dropped table to `agnes pull` because sync_state was
     # never cleaned up, and analysts kept getting it through the manifest.
-    try:
-        sync_state_repo().clear_for_table(name)
-    except Exception as e:
-        logger.warning(
-            "Failed to clear sync_state for unregistered table %s: %s — "
-            "manifest may still advertise the dropped row to agnes pull",
-            table_id,
-            e,
-        )
+    #
+    # BOTH keys, because `sync_state.table_id` holds either (B1,
+    # `src.sync_state_key`): since writers resolve the registry id, a table
+    # with `id != name` has an ID-keyed row that a name-only clear left
+    # behind — an orphan under a string that is now free for any other table
+    # to be NAMED, which is how one table's stale bookkeeping ends up
+    # answering for another (#2606, Devin Review on #2633). Clearing by name
+    # as well keeps the legacy/pre-B1 row covered. `clear_for_table` is a
+    # keyed DELETE, so the second call is a no-op when id == name.
+    #
+    # But a key is not a deed. The id and name namespaces are not disjoint —
+    # table A (`id='sales_report'`, `name='sales'`) and table B (`id='sales'`)
+    # can coexist — and `clear_for_table` deletes `sync_state` AND the whole
+    # `sync_history` trail, so clearing A's NAME would destroy B's current
+    # state and its entire history while B is still registered (Devin Review
+    # on #2633). So each candidate key is checked before it is deleted: if
+    # any STILL-REGISTERED table resolves to the row under that key, the row
+    # is that table's and is left alone. The registry row being unregistered
+    # is already gone by this point, so its own rows resolve to nothing and
+    # are cleared; an unresolvable key is at worst an orphan, which the
+    # manifest already withholds.
+    #
+    # Each key is attempted on its own, because they are independent and this
+    # block is best-effort by design: the registry row drops whether or not
+    # the cleanup succeeds — a stuck registry row is worse than a leftover
+    # sync_state row, which re-running the unregister clears. Wrapping both
+    # keys in ONE try meant a failure on the first silently skipped the
+    # second, which is the partial state this is trying to avoid.
+    from src.sync_state_key import registry_row_for_sync_state_row
+
+    for _key in dict.fromkeys((table_id, name)):
+        if not _key:
+            continue
+        try:
+            # Under the per-table registry write lock FOR THIS KEY, not the
+            # one the drop above took. The registry read, the ownership
+            # verdict and the DELETE have to be one critical section against
+            # a registration at this id: taking a snapshot outside it let a
+            # replacement register and sync between the read and the delete,
+            # and the cleanup then deleted the replacement's fresh row and
+            # its whole history from a registry view that predated it (Devin
+            # Review on #2633). `register_table` takes this same lock, so
+            # holding it here serialises the two.
+            with _access_policy_write_lock(_key):
+                repo_ = sync_state_repo()
+                _row = repo_.get_table_state(_key)
+                if _row is None:
+                    continue
+                _live_tables = table_registry_repo().list_all()
+                _owner = registry_row_for_sync_state_row(
+                    _row,
+                    {t["id"]: t for t in _live_tables},
+                    {t["name"]: t for t in _live_tables},
+                )
+                if _owner is not None:
+                    logger.info(
+                        "Not clearing sync_state keyed %r while unregistering %s — that row "
+                        "belongs to the still-registered table %r (see #2606)",
+                        _key,
+                        table_id,
+                        _owner.get("id"),
+                    )
+                    continue
+                repo_.clear_for_table(_key)
+        except Exception as e:
+            # Fail CLOSED, as this whole block does: without a verdict we
+            # leave the row. Deleting another table's history is not
+            # recoverable; leaving ours behind is — the manifest withholds an
+            # ownerless row anyway, and re-running the unregister clears it.
+            logger.warning(
+                "Failed to clear sync_state keyed %r for unregistered table %s: %s — "
+                "manifest may still advertise the dropped row to agnes pull; re-running "
+                "the unregister clears it",
+                _key,
+                table_id,
+                e,
+            )
 
     audit_repo().log(
         user_id=user.get("id"),
@@ -9977,6 +10876,28 @@ async def configure_instance(
                 status_code=400, detail="keboola_token and keboola_url are required for Keboola data source"
             )
         _validate_url_not_private(request.keboola_url, field_name="keboola_url")
+        # A deployment that pins `data_source.keboola.stack_url` (#2515) owns
+        # that leaf: the pin wins at read time, so accepting a different URL
+        # here would write a value the runtime ignores and leave the wizard
+        # claiming a stack the instance never talks to. Refuse instead of
+        # storing something inert — same 409 the server-config editor gives.
+        _pinned_stack = _pinned_endpoint(("data_source", "keboola", "stack_url"))
+        if _pinned_stack is not None and request.keboola_url.rstrip("/") != _pinned_stack.rstrip("/"):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "field_locked_by_deployment",
+                    "section": "data_source",
+                    "field": "data_source.keboola.stack_url",
+                    "env_var": "AGNES_CONFIG_ENDPOINT_LOCKS",
+                    "value": _pinned_stack,
+                    "message": (
+                        f"This deployment is pinned to the Keboola stack {_pinned_stack} via "
+                        "AGNES_CONFIG_ENDPOINT_LOCKS and the URL cannot be changed here — it is where "
+                        "the Storage token is sent. Remove the lock on the deployment side first."
+                    ),
+                },
+            )
         try:
             from connectors.keboola.client import KeboolaClient
 
@@ -10033,7 +10954,7 @@ async def configure_instance(
         # lives in the static instance.yaml is what registrations resolved
         # against, and reading only the overlay would score it as unset and
         # report a change where there is none.
-        repoint_patch: Dict[str, Dict[str, Any]] = {}
+        repoint_patch: dict[str, dict[str, Any]] = {}
         if request.data_source == "keboola":
             repoint_patch = {"keboola": {"stack_url": request.keboola_url, "token_env": "KEBOOLA_STORAGE_TOKEN"}}
         elif request.data_source == "bigquery":
@@ -10471,8 +11392,8 @@ def _discover_and_register_tables(
             "dry_run": dry_run,
         }
 
-    from connectors.keboola.client import KeboolaClient
     from app.datasource_secrets import keboola_instance_token
+    from connectors.keboola.client import KeboolaClient
 
     # Read from data_source.keboola (matches what /api/admin/configure writes)
     url = get_value("data_source", "keboola", "stack_url", default="")
@@ -10621,7 +11542,7 @@ def run_session_collector(
     # try to parse uvicorn's sys.argv and SystemExit(2) the worker.
     rc: int = 1
     stats: dict = {}
-    job_error: Optional[Exception] = None
+    job_error: Exception | None = None
     try:
         rc, stats = collector.run(dry_run=False, verbose=False)
     except Exception as e:
@@ -10716,8 +11637,23 @@ def run_session_processor(
     # without being unbounded in wall-clock terms. Do not re-exempt usage
     # from the time budget too.
     session_processor_cap = None if processor == "usage" else _session_processor_max_per_run()
+    # A processor may declare its own, config-driven per-run cap as a
+    # `max_sessions_per_run` attribute (read via getattr, so no existing
+    # processor has to change). `facets` sets it from
+    # `session_analysis.max_conversations_per_run`, which instance.yaml
+    # documents as "per scheduler tick, per corpus" — without this the
+    # analyst corpus was bounded only by the env default above and lowering
+    # that YAML knob to cap a backfill did nothing at all. The TIGHTER of
+    # the two wins: the env var is the platform-wide protective ceiling, the
+    # processor's own value is the operator's explicit cost control for that
+    # corpus, and neither should be able to loosen the other.
+    declared_cap = getattr(proc, "max_sessions_per_run", None)
+    if isinstance(declared_cap, int) and declared_cap > 0:
+        session_processor_cap = (
+            declared_cap if session_processor_cap is None else min(session_processor_cap, declared_cap)
+        )
     stats: dict = {}
-    job_error: Optional[Exception] = None
+    job_error: Exception | None = None
     try:
         stats = _run_processor(job_conn, proc, max_sessions_per_run=session_processor_cap)
         # Rebuild daily rollups after a successful usage run so the
@@ -10727,10 +11663,10 @@ def run_session_processor(
         # cheap. Kept here (not in runner.py) to stay processor-agnostic at
         # the framework level.
         if processor == "usage" and stats.get("errors", 0) == 0:
-            from datetime import datetime, timedelta, timezone
+            from datetime import datetime, timedelta
 
             try:
-                since_day = (datetime.now(timezone.utc) - timedelta(days=7)).date()
+                since_day = (datetime.now(UTC) - timedelta(days=7)).date()
                 usage_repo().rebuild_rollups(since_day=since_day)
             except Exception as rollup_exc:
                 logger.warning("usage rollup rebuild failed: %s", rollup_exc)
@@ -10792,7 +11728,7 @@ def run_corporate_memory(
     # no env keys are present. Surface the actionable factory message in a
     # 500 instead of letting it crash the request anonymously.
     stats: dict = {}
-    job_error: Optional[Exception] = None
+    job_error: Exception | None = None
     try:
         stats = collect_all(dry_run=False)
     except ValueError as e:
@@ -10949,7 +11885,7 @@ def knowledge_packaging_status(
     return {"last_run": last_run, "running": running, "next_due": _knowledge_packaging_next_due()}
 
 
-def _knowledge_packaging_next_due() -> Optional[str]:
+def _knowledge_packaging_next_due() -> str | None:
     """Best-effort estimate of the next ``knowledge-packaging`` scheduler
     tick, read from the scheduler's durable last-run marker
     (``services/scheduler/__main__.py``'s ``scheduler_last_run.json``, on
@@ -10991,7 +11927,7 @@ def run_knowledge_digests(
     """
     from src.knowledge_digests import run_digest_pass
 
-    job_error: Optional[Exception] = None
+    job_error: Exception | None = None
     summary: dict = {}
     try:
         summary = run_digest_pass()
@@ -11130,7 +12066,7 @@ def run_jira_sla_poll(
     from connectors.jira.scripts.poll_sla import run as _run_poll_sla
 
     stats: dict = {}
-    job_error: Optional[Exception] = None
+    job_error: Exception | None = None
     try:
         stats = _run_poll_sla(dry_run=False)
     except ValueError as e:
@@ -11214,7 +12150,7 @@ def run_jira_consistency_check(
         return {"status": "skipped", "reason": "jira_not_configured", "detail": str(e)}
 
     report: dict = {}
-    job_error: Optional[Exception] = None
+    job_error: Exception | None = None
     try:
         checker = JiraConsistencyChecker(config)
         report = checker.run_check(
@@ -11264,18 +12200,16 @@ def run_jira_consistency_check(
 # runs surfaces.
 # ---------------------------------------------------------------------------
 
-import shutil as _shutil  # noqa: E402
-
 
 @router.get("/store/submissions")
 async def admin_list_store_submissions(
-    status: Optional[str] = None,
-    submitter: Optional[str] = None,
-    type: Optional[str] = None,  # noqa: A002 — FastAPI query-param name
-    name: Optional[str] = None,
-    version: Optional[str] = None,
-    sort: Optional[str] = None,
-    order: Optional[str] = None,
+    status: str | None = None,
+    submitter: str | None = None,
+    type: str | None = None,
+    name: str | None = None,
+    version: str | None = None,
+    sort: str | None = None,
+    order: str | None = None,
     limit: int = 100,
     skip: int = 0,
     user: dict = Depends(require_admin),
@@ -11398,7 +12332,7 @@ async def admin_override_store_submission(
     # (no prior approved) the version_no already matches — the loop
     # just no-ops and we skip promotion harmlessly.
     entity_row = ents_repo.get(entity_id) or {}
-    promoted_to: Optional[int] = None
+    promoted_to: int | None = None
     # Look up THIS submission's version entry by submission_id, NOT
     # by hash. Hash-based lookup breaks when the user re-uploads
     # byte-identical bundles (e.g. v2 same content as v1): the loop
@@ -11409,7 +12343,7 @@ async def admin_override_store_submission(
     # live on a development deployment.
     from app.api.store import _version_no_for_submission
 
-    target_version_no: Optional[int] = _version_no_for_submission(
+    target_version_no: int | None = _version_no_for_submission(
         entity_row,
         submission_id,
     )
@@ -11628,6 +12562,11 @@ async def admin_retry_store_submission(
       * ``pending_llm`` — submission was held when the LLM provider had
         no credentials in env (fail-CLOSED matrix: intent True + not
         ready). Admin sets the key and re-fires from here.
+      * ``unpublished`` — the entity was created Private, so it was never
+        put into review (see ``UNPUBLISHED_SUBMISSION_STATUS``). This is
+        the path an admin takes to review one BEFORE publishing it: the
+        bundle is still on disk, resolved below exactly as for any other
+        retried status.
 
     Only valid when the original submission's plugin tree is still on
     disk — for inline-blocked rows the bundle was deleted at POST time.
@@ -11648,7 +12587,7 @@ async def admin_retry_store_submission(
     sub = subs.get(submission_id)
     if sub is None:
         raise HTTPException(status_code=404, detail="submission_not_found")
-    if sub["status"] not in {"review_error", "blocked_llm", "pending_llm"}:
+    if sub["status"] not in {"review_error", "blocked_llm", "pending_llm", "unpublished"}:
         raise HTTPException(
             status_code=409,
             detail=f"cannot_retry_status:{sub['status']}",
@@ -11703,13 +12642,45 @@ async def admin_delete_store_submission(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Hard-delete a submission record + its linked bundle (if any).
+    """Delete a spam / accidental upload, bundle and all.
 
-    Use this for spam / accidental uploads after override-publish is the
-    wrong call. The audit_log row preserves what was deleted in case
-    triage needs the evidence trail later.
+    Only for an upload nobody depends on — never published, nothing
+    installed, no versions beyond this submission. Anything else returns
+    409 ``item_has_dependents``: removing an item people rely on is done
+    from the item itself (``DELETE /api/store/entities/{id}?hard=true``),
+    not from the review queue.
+
+    Removes the item, its bundle and its votes / lint findings. Submission
+    rows are kept as ``status='deleted'`` tombstones, so the verdict, size
+    and sha256 stay readable. 204 on success.
     """
-    from app.api.store import _entity_dir, _notify_submitter
+    # TCRD-276. The button used to read "Delete" under a confirm reading
+    # "Delete submission and its bundle?" while the handler dropped the whole
+    # entity, its directory and every user's install — so an admin triaging
+    # one queue row could remove a published skill from everyone who had it.
+    #
+    # Truthful copy alone would not have fixed that: a review queue should
+    # never be one click from removing something people depend on. Hence the
+    # bound, which is deliberately about DEPENDENTS and not about version
+    # count — a published skill that only ever had one version is still
+    # somebody's skill, and "sole version" waved through the majority of
+    # published items. See src/store_versions.py for the rule and why each of
+    # its four conditions is load-bearing.
+    #
+    # Within the bound the reach IS the item: a rejected first upload has no
+    # other home to be removed from, and leaving it would strand the bundle on
+    # disk with no queue row pointing at it.
+    #
+    # Removing a single version is deliberately not offered, and is not a gap
+    # this route should close: `_entity_review_blocked` treats ANY rejected
+    # submission row as a standing flag on the whole item, so an action that
+    # made one disappear would let a failed review be un-flagged.
+    #
+    # The cleanup is not open-coded here — it goes through
+    # `app.api.store._purge_entity`, the same path the entity hard-delete
+    # uses, so this route cannot leave the orphan votes, lint findings and
+    # dangling sibling `entity_id` pointers it used to.
+    from app.api.store import _notify_submitter, _purge_entity
 
     subs = store_submissions_repo()
     sub = subs.get(submission_id)
@@ -11718,10 +12689,32 @@ async def admin_delete_store_submission(
 
     entity_id = sub.get("entity_id")
     if entity_id:
-        user_store_installs_repo().delete_all_for_entity(entity_id)
-        store_entities_repo().delete(entity_id)
-        _shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
-    subs.delete(submission_id)
+        # One rule, shared with the nightly purge — see src/store_versions.py.
+        if not safe_to_remove_whole_item(
+            entity_id,
+            subs_repo=subs,
+            ents_repo=store_entities_repo(),
+            installs_repo=user_store_installs_repo(),
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "item_has_dependents",
+                    "hint": "Somebody depends on this item — it is published, "
+                    "installed, shared with a group, or has versions beyond this submission — so "
+                    "removing it is an item-level decision, not a queue action. "
+                    f"Do it from the item's own page (/marketplace/flea/{entity_id}), "
+                    "where the confirm covers every version and install.",
+                },
+            )
+        removed = _purge_entity(entity_id)
+    else:
+        subs.delete(submission_id)
+        removed = {
+            "installs_removed": 0,
+            "submissions_tombstoned": 0,
+            "votes_removed": 0,
+        }
 
     audit_repo().log(
         user_id=user["id"],
@@ -11732,6 +12725,7 @@ async def admin_delete_store_submission(
             "submitter_id": sub.get("submitter_id"),
             "name": sub.get("name"),
             "status": sub.get("status"),
+            **removed,
         },
     )
 
@@ -11742,7 +12736,7 @@ async def admin_delete_store_submission(
 # v30: download blocked bundle for forensic inspection
 # ---------------------------------------------------------------------------
 
-from fastapi.responses import StreamingResponse  # noqa: E402
+from fastapi.responses import StreamingResponse
 
 
 @router.get("/store/submissions/{submission_id}/bundle.zip")
@@ -11850,7 +12844,21 @@ async def run_blocked_purge(
         client_kind=client_kind_from_user(user),
         action="run_blocked_purge",
         resource="job:store-blocked-purge",
-        params={"ttl_days": ttl, "purged": result.get("purged", 0), "skipped": result.get("skipped", False)},
+        # `items_spared` is the whole point of the TCRD-276 change to this
+        # job: the sweep used to drop a live item along with a rejected
+        # version's bytes, and it now leaves such items standing. The count
+        # was already returned — `purge_blocked_bundles`' own docstring says
+        # it exists "so the admin endpoint can emit a sensible audit row" —
+        # and this row dropped it, so the one job that runs unattended at
+        # 04:00 reported nothing about the case it was fixed for. An admin
+        # can now read on /admin/activity that it spared something rather
+        # than having to read the logs to find out.
+        params={
+            "ttl_days": ttl,
+            "purged": result.get("purged", 0),
+            "items_spared": result.get("items_spared", 0),
+            "skipped": result.get("skipped", False),
+        },
     )
     return {"ok": True, "details": result}
 
@@ -11892,7 +12900,8 @@ async def run_audit_prune(
 
 # ---------------------------------------------------------------------------
 # Track E3 Slice 1: scheduled retention pruning of the other unbounded
-# audit/activity trails (sync_history, llm_usage, agent_scope_snapshots)
+# audit/activity trails (sync_history, llm_usage, agent_scope_snapshots,
+# llm_calls)
 # ---------------------------------------------------------------------------
 
 
@@ -11901,7 +12910,7 @@ async def run_retention_prune(
     user: dict = Depends(require_admin),
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
-    ``llm_usage``, and ``agent_scope_snapshots``.
+    ``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -11913,10 +12922,14 @@ async def run_retention_prune(
     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
     keeps its own standalone job (``POST /api/admin/usage/prune``) — see
     ``src/audit_retention.py``'s module docstring for why those two aren't
-    folded into this sweep.
+    folded into this sweep. ``llm_calls`` is Postgres-only (the LLM
+    observability ledger, design 2026-09-08); its pruner reports nothing
+    pruned on a DuckDB-backed instance rather than raising.
     """
     from app.instance_config import (
         get_agent_scope_snapshots_retention_days,
+        get_chat_feedback_retention_days,
+        get_llm_calls_retention_days,
         get_llm_usage_retention_days,
         get_sync_history_retention_days,
     )
@@ -11926,6 +12939,8 @@ async def run_retention_prune(
         "sync_history": get_sync_history_retention_days(),
         "llm_usage": get_llm_usage_retention_days(),
         "agent_scope_snapshots": get_agent_scope_snapshots_retention_days(),
+        "llm_calls": get_llm_calls_retention_days(),
+        "chat_feedback": get_chat_feedback_retention_days(),
     }
     result = run_retention_sweep(windows)
 

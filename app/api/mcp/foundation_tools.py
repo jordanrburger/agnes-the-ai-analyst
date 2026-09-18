@@ -21,18 +21,22 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from collections.abc import Callable
+from datetime import UTC
 from pathlib import Path
-from typing import Annotated, Any, Callable, Literal
-
-from pydantic import Field
+from typing import Annotated, Any, Literal
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from pydantic import Field
 
 from src.mcp_tooling import (
+    compact_graph_result,
+    compact_listing,
     compact_search_results,
     ensure_output_size,
     ensure_query_output_size,
+    paginate_text_response,
     progressive_tool,
 )
 
@@ -103,6 +107,9 @@ SERVER_INSTRUCTIONS = (
     "For a business term or metric, read its declared definition first — `glossary_search`, "
     "then `get_semantic_context` — rather than inferring it from table or column names, "
     "and call `validate_semantic_query` before running SQL that touches modeled data. "
+    "Documents live in Collections — `collections_list` names each one and the connected "
+    "system it mirrors (SharePoint, a shared drive), so start there for anything said to be "
+    "in such a system. "
     "Run `server_info` to check connectivity at the start of a session."
 )
 
@@ -128,6 +135,14 @@ _ACCESS_PICTURE_LIST_CAP = 200
 #: step is one section at a time. The completeness metadata rides with every
 #: section.
 _ACCESS_PICTURE_SECTIONS = ("all", "packages", "by_group", "unreachable")
+
+#: Mirrors `GET /api/admin/activity`'s own `since_minutes` ceiling
+#: (`le=43200`, app/api/activity.py) — 30 days. A caller asking for a wider
+#: window used to reach the server and come back as a raw 422 validation
+#: dump (live incident, 2026-09-09: three retries with `since_minutes=525600`,
+#: one per attempt, no hint at the actual limit); the `activity` tool now
+#: clamps locally and discloses the clamp instead.
+_ACTIVITY_SINCE_MINUTES_MAX = 43200
 
 
 def _stack_auto_membership() -> bool:
@@ -163,7 +178,7 @@ def _compose_access_picture(
     ``available`` grant is in a member's stack is the membership-mode fork
     ``StackResolver.stack`` applies. The tool and those pages cannot disagree.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.services.admin_dashboard import _DISTRIBUTABLE_QUERY_MODES
     from app.services.stack_resolver import HIDDEN_STATUSES, UNDELIVERABLE_STATUSES
@@ -448,7 +463,7 @@ def _compose_access_picture(
     out: dict[str, Any] = {
         "source": "server",
         "section": section,
-        "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "captured_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "membership_mode": "auto" if auto_membership else "classic",
         "account_total": account_total,
         "packages_truncated": packages_truncated,
@@ -637,6 +652,23 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "flag_semantic_issue",
     "semantic_feedback_list",
     "semantic_feedback_resolve",
+    # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
+    # reporting-step1-design.md) — "report a problem" from any surface, with
+    # page/session/version context attached automatically. `report_issue` and
+    # `list_my_issues`/`get_issue`/`issue_comment` are any signed-in caller's
+    # own reports — same reasoning as `flag_semantic_issue` above: whoever
+    # hit the problem is the one who can describe it. `issue_queue_list`/
+    # `issue_reply`/`issue_resolve` are the admin side of the same queue.
+    # Triple-surface with /api/issues* + /api/admin/issues* + `agnes issue …`
+    # / `agnes admin issue …`.
+    "report_issue",
+    "list_my_issues",
+    "get_issue",
+    "issue_comment",
+    "issue_queue_list",
+    "issue_reply",
+    "issue_resolve",
+    "issue_unlink_external",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
     # /api/admin/knowledge-digests* + `agnes admin digest`.
     "admin_knowledge_digests_list",
@@ -672,12 +704,23 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # Agent profiles (agent-api V1a, Task 12) — triple-surface with
     # /api/v1/agents + `agnes agent list` (management, session-token only)
     # and /api/v1/agents/{slug}/responses + `agnes agent ask` (runtime,
-    # sync-only here — background mode + job polling has no MCP tool).
+    # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    # The non-admin counterpart to `admin_job_get` — reads back the status/
+    # result of the caller's OWN `agent_response` job (owner-scoped, no
+    # admin privilege needed). Mirrors `GET /api/v1/jobs/{job_id}`; was the
+    # actual gap behind a Slack bug report (a non-admin agent-profile caller
+    # had no non-admin way to poll a job they started).
+    "agent_job_get",
     # Agent-as-API monthly usage (agent-api V1b, Task 8) — triple-surface
     # with GET /api/v1/agents/{slug}/usage + `agnes agent usage`.
     "agent_usage",
+    # Agent runs (agent-operations-surface design, wave 1) — triple-surface
+    # with GET /api/v1/agents/{slug}/runs + `agnes agent runs`.
+    "agent_runs",
+    "agent_run_get",
+    "agent_attention",
     # Hosted data apps (data-apps platform plan, Task 11) — triple-surface
     # with /api/data-apps* + `agnes app list/show/deploy/logs`.
     "data_apps_list",
@@ -705,6 +748,15 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # override on a managed/linked app. Triple-surface with
     # PATCH /api/data-apps/{slug} + `agnes app set-description`.
     "data_app_set_description",
+    # Catalogue an app that runs OUTSIDE Agnes as a grantable `linked` row
+    # (#2345) — the create path the linked mode never had, so an externally
+    # hosted app no longer has to speak MCP to enter the directory.
+    # Triple-surface with POST /api/data-apps (repo_mode='linked') +
+    # `agnes app link`. NOT in DATA_APP_TOOL_NAMES: the stdio surface exists
+    # for the in-chat AUTHORING loop (build/deploy/preview an app Agnes
+    # hosts), and linking someone else's running app is an operator action
+    # with nothing to author.
+    "data_app_link",
     # Owner-scoped sharing for the `data_app` resource type (TCRD-291) —
     # triple-surface with GET/PUT /api/sharing/data_app/{slug} +
     # GET /api/sharing/groups and `agnes app share`.
@@ -714,6 +766,13 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # the viewer currently loading it) — PG-only (A3 ratchet). Triple-surface
     # with PATCH /api/data-apps/{slug} + `agnes app set-identity`.
     "data_app_set_data_identity",
+    # App-owned tables (data-apps write-back path, task C) — triple-surface
+    # with /api/data-apps/{slug}/tables* + `agnes app tables list/show/
+    # declare/append/delete` (show has no MCP tool — see DATA_APP_TOOL_NAMES).
+    "data_app_tables_list",
+    "data_app_table_declare",
+    "data_app_table_append",
+    "data_app_table_delete",
     # Wave 3C in-chat preview loop (Task 4/5) — chat-surface-ONLY render
     # directives for the split-pane preview iframe (spec §7/§9): no REST/CLI
     # analogue exists or is planned (the fixed render-directive JSON these
@@ -752,6 +811,10 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_share_get",
     "data_app_share",
     "data_app_set_data_identity",
+    "data_app_tables_list",
+    "data_app_table_declare",
+    "data_app_table_append",
+    "data_app_table_delete",
     "agnes_data_app_preview",
     "agnes_data_app_refresh",
     "agnes_data_app_close",
@@ -776,17 +839,23 @@ _FACTS_NOT_FOUND_HINT = (
     "admin about the `facts` feature flag."
 )
 
-# Registry 404 (command-ux.md's "not found" convention) — mirrors `schema` /
-# `describe`'s hint at `agnes catalog` on the CLI side by pointing at this
-# transport's own `catalog` tool instead. Deliberately indistinguishable
-# between "no such table" and "not RBAC-visible to you" — `effective_access`
-# already only ever lists what the caller can see (§10.2), so there is
-# nothing narrower to report without turning a diagnostic tool into an
-# existence oracle for tables the caller cannot reach.
-_EFFECTIVE_ACCESS_NOT_FOUND_HINT = (
+# A table absent from the caller's effective-access list — mirrors
+# `schema` / `describe`'s hint at `agnes catalog` on the CLI side by
+# pointing at this transport's own `catalog` tool instead. Deliberately
+# indistinguishable between "no such table" and "not RBAC-visible to you"
+# — `effective_access` already only ever lists what the caller can see
+# (§10.2), so there is nothing narrower to report without turning a
+# diagnostic tool into an existence oracle for tables the caller cannot
+# reach. "You have no access to this table" is itself a complete, valid
+# answer to the question this tool exists to answer — never raised as an
+# error (a live incident, 2026-09-09: a caller asking about an ungranted
+# table got a raw tool-execution error instead of this plain no).
+_EFFECTIVE_ACCESS_NOT_GRANTED_NOTE = (
     "No effective-access entry for table {table!r}. This means one of: the id "
-    "(or name) is wrong, or you cannot access this table at all. Use the "
-    "`catalog` tool to list tables you can see, then retry with its `id`."
+    "(or name) is wrong, or you cannot access this table at all — this tool "
+    "cannot and must not tell the two apart. Use the `catalog` tool to list "
+    "tables you can see; if you believe this one should exist, ask an admin "
+    "which data package would need to grant it."
 )
 
 
@@ -843,19 +912,70 @@ FACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
+#: The agent-profile tools. Every ``/api/v1/agents*`` (and ``/api/v1/jobs*``)
+#: route lives on the same ``app.api.agent_runtime`` router, which mounts
+#: ``require_agent_profiles_enabled`` at router level, so with
+#: ``agent_profiles.enabled`` off all seven 403 with ``agent_profiles_disabled``
+#: — the same shape as the fact tools above, found by the issue-#2475 audit of
+#: which groups still describe a surface their instance does not have.
+#: ``agent_job_get`` self-calls ``GET /api/v1/jobs/{job_id}`` on that same
+#: router, so it is gated exactly like its six siblings.
+AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
+    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention", "agent_job_get"}
+)
+
+
+#: Every ``admin_*`` foundation tool — derived from the canonical list rather
+#: than written out again, so a NEW admin tool is hidden from non-admins the
+#: day it lands instead of leaking until someone remembers a second constant.
+#: Deriving from ``FOUNDATION_TOOL_NAMES`` (not from the live ``tools/list``
+#: by prefix) is also what keeps a passthrough tool an admin happens to expose
+#: as ``admin_something`` out of the hide-set: it is not a foundation tool, and
+#: its visibility is the passthrough grant filter's business.
+#:
+#: Scope note: this is the ``admin_*`` PREFIX family, not every admin-gated
+#: foundation tool. Some admin-gated tools deliberately branch on the caller's
+#: authority rather than refusing (``apply_semantic_model`` queues a non-admin's
+#: change for moderation), so "admin-gated" is not by itself a reason to hide.
+ADMIN_TOOL_NAMES: frozenset[str] = frozenset(n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_"))
+
+
+#: Foundation tool families whose whole surface depends on one instance feature
+#: switch: ``(tool names, config section, config key, env var, DEFAULT when
+#: unset)``. Same shape — and the same lesson — as
+#: ``app/chat/workdir.py::_FEATURE_GATED_SKILLS``: the default is PER ENTRY,
+#: because ``agent_profiles.enabled`` is grandfathered ON while ``facts`` and
+#: ``data_apps`` are off until an operator opts in. A shared ``default=False``
+#: would have hidden the agent tools from every instance that simply never
+#: mentions the flag — the common case.
+_FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
+    (FACT_TOOL_NAMES, "facts", "enabled", "AGNES_FACTS_ENABLED", False),
+    (frozenset(DATA_APP_TOOL_NAMES), "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
+    (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
+)
+
+
 def feature_hidden_tool_names() -> frozenset[str]:
     """Foundation tools ``tools/list`` must hide on THIS instance right now.
 
     Evaluated per listing, not at registration — the switches live in the
     ``/admin/server-config`` overlay and can flip without a restart. Hidden
     only, never unregistered: a call to a hidden tool still runs its own
-    gate (``require_facts_enabled``), so the two cannot disagree.
+    gate (``require_facts_enabled``, the data-apps 404, the agent routers'
+    ``require_agent_profiles_enabled``), so the two cannot disagree.
+
+    The data-app family is here for a softer reason than the other two: its
+    tools answer a disabled instance with a friendly ``data_apps_disabled``
+    payload rather than an error, so nothing broke — ~1.7k tokens per turn
+    just described a surface the instance does not have (issue #2475).
     """
     from app.instance_config import feature_enabled
 
-    if feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
-        return frozenset()
-    return FACT_TOOL_NAMES
+    hidden: set[str] = set()
+    for names, section, key, env_var, default in _FEATURE_GATED_TOOL_GROUPS:
+        if not feature_enabled(section, key, env_var=env_var, default=default):
+            hidden |= names
+    return frozenset(hidden)
 
 
 def _resolve_share_group_ids(names: list[str], available: list[dict]) -> list[str]:
@@ -912,9 +1032,25 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def server_info() -> dict:
-        """Return Agnes server health and your account email.
+        """Return Agnes server health and whether you are an admin.
 
         Useful as a quick connectivity check at the start of a session.
+
+        ``is_admin`` comes from ``GET /api/me/effective-access`` — the same
+        self-scoped read ``effective_access`` mirrors, resolved through the
+        choke point every admin gate is built on, so it narrows under an
+        active view-as. It is absent (not ``false``) when the read did not
+        succeed: "we could not tell" and "you are not an admin" are different
+        answers and a caller reasoning about its own authority must not have
+        them collapsed.
+
+        Deliberately does NOT return your group names or your account email.
+        No self-scoped surface exposes either, so there is nothing honest to
+        read them from here — the rendered workspace prompt carries the email
+        as ``user.email``. This tool previously advertised ``user_email`` and
+        read it from ``/api/me``, a path the app does not serve; the field was
+        therefore never populated in production while its own unit test, which
+        mocks the transport, passed.
         """
         result: dict[str, Any] = {"authenticated": True}
         async with httpx.AsyncClient() as c:
@@ -925,9 +1061,9 @@ def register_foundation_tools(
             except Exception:
                 result["health"] = "unreachable"
             try:
-                r = await c.get(f"{base_url}/api/me", headers=headers_fn(), timeout=5)
+                r = await c.get(f"{base_url}/api/me/effective-access", headers=headers_fn(), timeout=10)
                 if r.status_code == 200:
-                    result["user_email"] = r.json().get("email", "")
+                    result["is_admin"] = bool(r.json().get("is_admin"))
             except Exception:
                 pass
         return result
@@ -952,12 +1088,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_list() -> dict:
-        """List the file Collections you can access (RBAC-filtered).
+        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folder path there, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system.
 
-        A Collection is a user-uploaded set of files Agnes has indexed. Returns a
+        A Collection is a set of files Agnes has indexed — uploaded by a
+        person, or mirrored from a connected source by a connector. Returns a
         dict with an ``items`` list; each entry has ``id``, ``name``,
-        ``slug``, and file/table counts. Use ``collection_get`` for the files in
-        one collection.
+        ``slug``, ``description`` and ``source``
+        (``{type, type_label, connection_name, paths, label}`` or ``null``).
+        Use ``collection_get`` for the files in one collection.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)
@@ -971,13 +1109,20 @@ def register_foundation_tools(
         The file list is paginated, not exhaustive — a crawled collection can
         hold thousands of files, far more than fits in a model's context.
         This returns at most ``limit`` files starting at ``offset``; read
-        ``files_total`` (the true count, after any ``q`` filter) and
-        ``files_truncated`` (``files_total`` greater than the files returned)
-        before treating ``files`` as the whole collection. When
-        ``files_truncated`` is true, call again with
-        ``offset=<this call's offset + len(files)>`` (or a larger ``limit``,
-        capped at 200 server-side) to reach the rest — ``files_limit`` and
-        ``files_offset`` on the response say exactly what page you just saw.
+        ``files_total`` (the true count, after any ``q`` filter) before
+        treating ``files`` as the whole collection. ``files_next_offset`` is
+        the exact offset to pass next — ``null`` once nothing remains,
+        otherwise call again with ``offset=files_next_offset`` (same
+        ``limit``). Prefer it over hand-computing ``offset + len(files)``:
+        it is correct whether more files exist beyond this page
+        (``files_truncated``) OR this page itself was too large for the tool
+        output budget and had files dropped from its own tail — two
+        different reasons that both mean "there is more to fetch", and
+        ``files_truncated`` alone only ever reports the first one (it is
+        computed on the page BEFORE compaction, so it can read false on the
+        very last page even though that page was itself compacted).
+        ``files_limit`` and ``files_offset`` say exactly what page you just
+        saw.
 
         ``q`` filters files by a case-insensitive SUBSTRING match over the
         filename OR path — this is NOT the whole-word content search
@@ -1025,10 +1170,42 @@ def register_foundation_tools(
         detail["files_truncated"] = total > (effective_offset + len(files))
         detail["files_limit"] = page.get("limit", limit)
         detail["files_offset"] = effective_offset
-        return detail
+        # A page's own SIZE can exceed the tool output budget even though
+        # `limit` already bounds its COUNT — a handful of files stuck with a
+        # long `processing_detail` error is enough (measured on a production
+        # instance: eight oversized `collection_get` calls in one day, every
+        # one already carrying an explicit `limit`). Distinct from
+        # `files_truncated` above (more files exist beyond this page) — this
+        # is "this page itself didn't fit" and never claims the two mean the
+        # same thing.
+        result = compact_listing(
+            detail,
+            "collection_get",
+            list_field="files",
+            text_fields=("processing_detail",),
+            envelope_fields=("description",),
+            shortened_note="{shortened} of {total} files in this page carry a shortened processing_detail",
+            dropped_note=(
+                "{dropped} of {total} files in this page were dropped for size — see "
+                "`files_next_offset` on this response to continue exactly where this page left off"
+            ),
+            next_step="lower `limit`, or narrow with `q`.",
+            item_noun="file",
+        )
+        # The offset to continue from, accounting for whatever ACTUALLY came
+        # back in `files` — whether it is shorter than `limit` because the
+        # server ran out of files (`files_truncated`) or because compaction
+        # above dropped some for size. `offset + limit` (same reasoning as
+        # `files_truncated`'s own clamp comment) would silently re-serve
+        # files already returned when compaction shortened this page; this
+        # is why it is computed from the FINAL, possibly-compacted list.
+        kept_files = result.get("files", [])
+        more_remains = total > (effective_offset + len(kept_files))
+        result["files_next_offset"] = (effective_offset + len(kept_files)) if more_remains else None
+        return result
 
     @tool(read_only=True)
-    async def collections_search(query: str, k: int = 10, collection_id: str = "") -> dict:
+    async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
         """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
@@ -1037,7 +1214,7 @@ def register_foundation_tools(
         ``hybrid`` (lexical + semantic) or ``lexical_only`` — the degraded
         mode when the server has no embedding model installed.
 
-        Behaviours that make a reasonable query miss — search the
+        Behaviors that make a reasonable query miss — search the
         document's TEXT first:
 
         * **file names are a fallback, not an index.** The words inside a
@@ -1066,9 +1243,11 @@ def register_foundation_tools(
         Long passages are shortened to fit the tool output budget rather than
         failing the call. When the response carries ``truncated: true``, each hit
         whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarise a prefix as the whole passage. Read the document
-        in full with ``collection_file_read(collection_id=<corpus_id>,
-        file_id=<file_id>)`` (a chunk hit carries both), or narrow the query /
+        ``…``) — never summarize a prefix as the whole passage. Read the document
+        with ``collection_file_read(collection_id=<corpus_id>,
+        file_id=<file_id>)`` (a chunk hit carries both) — that returns the
+        document's FIRST page; follow its ``next_offset`` with ``offset=``
+        until it is null, as its own docstring says — or narrow the query /
         lower ``k``; ``truncated_note`` says exactly what was cut.
 
         A large collection set (#2151) can ALSO set ``truncated: true`` for a
@@ -1076,19 +1255,47 @@ def register_foundation_tools(
         subset of the corpus rather than every accessible chunk. That case
         carries its own ``truncated_cap`` (the chunk limit applied) alongside
         ``truncated_note`` — narrow with ``collection_id`` or a more specific
-        query to reach what was excluded. A query too generic to narrow the
+        query to reach what was excluded.
+
+        The response also carries ``truncated_source`` — ``body`` (passages
+        matched more than one request can rank: your query really is broad),
+        ``filename`` (only file NAMES overflowed, which says nothing about
+        the query) or ``both``. Branch on that field, not on the prose. A query too generic to narrow the
         corpus by (e.g. only common words) is refused outright rather than
         silently ranking an arbitrary slice; the tool call raises with the
         server's ``search_query_too_broad`` detail in that case.
+
+        **Narrowing to a folder.** ``path_prefix`` restricts the search to
+        files whose path starts with it — the right move for follow-on work,
+        where a crawled bucket is ONE collection holding every client's
+        documents and ``collection_id`` cannot separate them. Resolve the
+        folder first (``collection_get(collection_id=…, q="<client>")``, or
+        the fact graph), then search inside it: one client's document should
+        not have to out-rank thousands of chunks of everyone else's
+        invoices. Prefixes match literally and are case-sensitive; pass the
+        ``path`` a file listing showed you, cut at the folder boundary
+        (e.g. ``"00_Customers/Acme/"``).
+
+        A refused search (``search_query_too_broad``) carries a ``reason``:
+        ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
+        means the candidate limit filled before anything matched, so the
+        search read only PART of the documents in scope — that is not
+        evidence the document is absent, and the fix is a narrower scope
+        (``path_prefix``/``collection_id``) or a more distinctive term, not a
+        retry.
 
         Args:
             query: Natural-language or keyword query.
             k: Max results (default 10).
             collection_id: Optional ``col_...`` id to restrict the search.
+            path_prefix: Optional folder path prefix to restrict the search
+                (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
         """
         params: dict = {"q": query, "k": k}
         if collection_id:
             params["corpus_id"] = collection_id
+        if path_prefix:
+            params["path_prefix"] = path_prefix
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/collections/search",
@@ -1129,9 +1336,11 @@ def register_foundation_tools(
         Long passages are shortened to fit the tool output budget rather than
         failing the call. When the response carries ``truncated: true``, each hit
         whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarise a prefix as the whole passage. Read the document
-        in full with ``collection_file_read(collection_id=<corpus_id>,
-        file_id=<file_id>)`` (a chunk hit carries both), or narrow the query /
+        ``…``) — never summarize a prefix as the whole passage. Read the document
+        with ``collection_file_read(collection_id=<corpus_id>,
+        file_id=<file_id>)`` (a chunk hit carries both) — that returns the
+        document's FIRST page; follow its ``next_offset`` with ``offset=``
+        until it is null, as its own docstring says — or narrow the query /
         lower ``k``; ``truncated_note`` says exactly what was cut.
 
         Args:
@@ -1179,7 +1388,9 @@ def register_foundation_tools(
         (any authenticated user; admins see everything). A model with no
         linked Data Package yet is invisible here — ask an admin to link
         it to one you have access to. Use `semantic_model_get` with a
-        matching result's `slug` to read the full document.
+        matching result's `slug` to read the full document — this tool
+        never carries it (see ``truncated``/``truncated_note`` below if the
+        match list itself still had to be shortened).
 
         Args:
             query: Substring to match against slug, name, or description.
@@ -1193,29 +1404,64 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            result = r.json()
+        if isinstance(result, dict) and isinstance(result.get("models"), list):
+            # Each row carries the model's WHOLE Ossie document
+            # (`document`/`document_json`) — never needed for a search hit
+            # (this tool's own docstring points a match at
+            # `semantic_model_get` for that), and a handful of matches on an
+            # ordinary word could otherwise run to hundreds of thousands of
+            # characters before the budget check below even sees them.
+            result["models"] = [
+                {field: value for field, value in m.items() if field not in ("document", "document_json")}
+                if isinstance(m, dict)
+                else m
+                for m in result["models"]
+            ]
+        return compact_listing(
+            result,
+            "semantic_model_search",
+            list_field="models",
+            text_fields=("description",),
+            envelope_fields=("query",),
+            shortened_note="{shortened} of {total} models carry a shortened description",
+            dropped_note="{dropped} of {total} models were dropped — pass k={kept} next time to stay under budget",
+            next_step="call `semantic_model_get(slug=...)` for a match's full document; narrow `query` or lower `k`.",
+            item_noun="model",
+        )
 
     @tool(read_only=True)
-    async def semantic_model_get(slug: str) -> dict:
+    async def semantic_model_get(slug: str, offset: int = 0) -> dict:
         """Read one semantic model's full Ossie document, byte-for-byte.
 
         RBAC tier matches `semantic_model_search` — a Data Package grant,
         not admin-only. Use `semantic_model_search` first if you don't
         already know the slug.
 
-        The response also carries `content_hash` — sha256 of `document`,
-        the same value every other semantic-layer surface calls
-        `content_hash` — so a caller that must pin *which* revision it read
-        (a skill citing provenance, an agent comparing against a cached
-        copy) doesn't need to hash the document itself. Read from the
-        export endpoint's `ETag` response header (issue #2153); falls back
-        to hashing the response body when an older server sends no `ETag`
-        (export is byte-for-byte, so the two are always equal). `updated_at`
-        (ISO-8601) is included only when the server's `X-Semantic-Model-
-        Updated-At` header is present.
+        The response also carries `content_hash` — sha256 of the FULL
+        document, never just the page returned here — the same value every
+        other semantic-layer surface calls `content_hash` — so a caller
+        that must pin *which* revision it read (a skill citing provenance,
+        an agent comparing against a cached copy) doesn't need to hash the
+        document itself. Read from the export endpoint's `ETag` response
+        header (issue #2153); falls back to hashing the response body when
+        an older server sends no `ETag` (export is byte-for-byte, so the
+        two are always equal). `updated_at` (ISO-8601) is included only
+        when the server's `X-Semantic-Model-Updated-At` header is present.
+
+        `document` is paginated like `collection_file_read`: at most ~20k
+        characters per call. `total_chars` says up front how large the full
+        document is; `truncated: true` with a non-null `next_offset` means
+        you are holding a PREFIX — call again with `offset=next_offset` to
+        keep reading. A document within the page size (the common case)
+        still carries `total_chars`/`next_offset` for consistency, just
+        with `truncated: false` and `next_offset: null`.
 
         Args:
             slug: Model slug, e.g. from a `semantic_model_search` result.
+            offset: Character offset into `document` to read from — `0`
+                (the default) for the start, the previous response's
+                `next_offset` to continue.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
@@ -1224,7 +1470,8 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            result: dict[str, Any] = {"slug": slug, "document": r.text}
+            full_text = r.text
+            result: dict[str, Any] = {"slug": slug}
             etag = r.headers.get("etag")
             if etag:
                 # Strip the RFC 7232 quoting, tolerating a weak validator
@@ -1235,7 +1482,26 @@ def register_foundation_tools(
             updated_at = r.headers.get("x-semantic-model-updated-at")
             if updated_at:
                 result["updated_at"] = updated_at
-            return result
+
+        def _assemble(page: dict) -> dict:
+            out = {
+                **result,
+                "document": page["text"],
+                "offset": page["offset"],
+                "next_offset": page["next_offset"],
+                "total_chars": page["total_chars"],
+                "truncated": page["truncated"],
+            }
+            if page["truncated"]:
+                out["truncated_note"] = (
+                    f"semantic_model_get: the document is {page['total_chars']:,} characters, over the tool "
+                    f"output budget — this call returned offset {page['offset']}-"
+                    f"{page['offset'] + len(page['text'])}. Call again with offset={page['next_offset']} to "
+                    "keep reading."
+                )
+            return out
+
+        return paginate_text_response(full_text, offset, _assemble)
 
     @tool(read_only=True)
     async def validate_semantic_query(
@@ -1449,36 +1715,47 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def collection_file_read(collection_id: str, file_id: str) -> dict:
+    async def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> dict:
         """Read one file's text straight, without guessing search terms.
 
         Use this when you know WHICH file you want — "what is in this
-        document?", "summarise this upload". `collections_search` is for
+        document?", "summarize this upload". `collections_search` is for
         when you do not: it needs words that appear in the body, and it
         cannot enumerate a collection (see its own note).
 
-        Returns ``kind`` plus, for readable files, ``text`` and
-        ``truncated``. The server caps the text (~20k characters), so
-        ``truncated: true`` means you are holding a PREFIX — do not
-        summarise it as the whole document; fall back to
-        ``collections_search`` with a distinctive term to reach the rest.
-        Read ``text`` regardless of ``kind``: ``kind`` describes how a
-        BROWSER would show the file (``text`` / ``pdf`` / ``image``), and a
-        PDF comes back ``kind="pdf"`` while still carrying its ingested
+        Returns ``kind`` plus, for readable files, ``text``, ``truncated``,
+        ``offset``, ``next_offset`` and ``total_chars``. One call returns
+        at most ~20k characters — a page, so a single read can never flood
+        the context window. ``truncated: true`` means you are holding a
+        PREFIX: do not summarize it as the whole document. To continue,
+        call again with ``offset=next_offset`` and keep going until
+        ``next_offset`` is null; ``total_chars`` says up front how many
+        pages that is, so decide whether the whole file is worth reading
+        before you page (a 200k-character file is ten calls). ``truncated:
+        true`` with ``next_offset: null`` means a very large plain-text
+        file continues past what the server reads of it — the rest is
+        reachable only through ``collections_search`` with a distinctive
+        term. Read ``text`` regardless of ``kind``: ``kind`` describes how
+        a BROWSER would show the file (``text`` / ``pdf`` / ``image``), and
+        a PDF comes back ``kind="pdf"`` while still carrying its ingested
         text. When ``text`` is empty, ``reason`` says why (still ingesting,
         rejected, or nothing extractable) — relay that rather than
         reporting an access error.
 
         Do not loop this over a whole collection: reading many files to
-        answer one question is what retrieval is for.
+        answer one question is what retrieval is for. Paging through the
+        ONE file you were asked about is what ``offset`` exists for.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).
             file_id: File id from ``collection_get`` (``cf_...``).
+            offset: Character offset to read from — ``0`` (the default) for
+                the start, the previous response's ``next_offset`` to continue.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
                 f"{base_url}/api/collections/{collection_id}/files/{file_id}/preview",
+                params={"offset": offset},
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -1757,11 +2034,14 @@ def register_foundation_tools(
                 `fact_claims` call per edge.
 
         Returns ``{"nodes": [...], "edges": [{..., "claims"?}], "truncated":
-        {"depth", "fanout", "result", "claims"?}}``. Errors for a
-        `subject_id` that does not exist OR has no readable claim —
-        indistinguishable from your point of view on purpose (design doc §5
-        rule 2); re-check the id with `fact_search` rather than treating
-        this as a permission signal.
+        {"depth", "fanout", "result", "claims"?, "output"?}}`` — `output`
+        (present only when true) means the tool output budget, not the
+        server-side traversal cap, forced edges out of THIS response
+        (`truncated_note` says exactly what and how many); narrow the same
+        way as `result`. Errors for a `subject_id` that does not exist OR
+        has no readable claim — indistinguishable from your point of view
+        on purpose (design doc §5 rule 2); re-check the id with
+        `fact_search` rather than treating this as a permission signal.
         """
         from app.auth.access import require_facts_enabled
         from src.repositories import facts_repo
@@ -1770,7 +2050,7 @@ def register_foundation_tools(
         require_facts_enabled()
         caller = _facts_caller(headers_fn)
         try:
-            return await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 facts_repo().neighbors,
                 caller,
                 subject_id,
@@ -1782,6 +2062,18 @@ def register_foundation_tools(
             )
         except FactNotFound:
             raise ValueError(_FACTS_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
+        return compact_graph_result(
+            result,
+            "fact_neighbors",
+            next_step=(
+                "Lower `limit`/`fanout`, pass `edge_types` to narrow the traversal, or call "
+                "`fact_claims(subject_id=...)` for one node/edge's full evidence."
+            ),
+            # The queried root is always in `result["nodes"]`, even with zero
+            # visible edges — never let output-budget compaction drop the
+            # exact fact the caller asked about.
+            required_node_ids={subject_id},
+        )
 
     @tool(read_only=True)
     async def fact_edges(
@@ -1841,18 +2133,21 @@ def register_foundation_tools(
         Returns ``{"nodes": [<subject: id, type, aliases, attrs,
         claim_count, quote_count, revealed>], "edges": [{"id", "src",
         "dst", "type", "attrs", "claims"?}], "truncated": {"result",
-        "extension", "claims"}}`` — each `truncated` flag is true only when
-        YOUR OWN visible set exceeded the cap, never a hint at hidden
-        matches. When `truncated.result` is true, narrow with `src_type`/
-        `dst_type`/`src_id`/`dst_id` rather than assuming you saw
-        everything.
+        "extension", "claims", "output"?}}`` — each of the first three flags
+        is true only when YOUR OWN visible set exceeded the cap, never a
+        hint at hidden matches; `output` (present only when true) means the
+        tool output budget, not the server-side cap, forced edges out of
+        THIS response — narrow the same way, or lower `limit`; the response
+        also carries a `truncated_note` explaining exactly what happened.
+        When `truncated.result` is true, narrow with `src_type`/`dst_type`/
+        `src_id`/`dst_id` rather than assuming you saw everything.
         """
         from app.auth.access import require_facts_enabled
         from src.repositories import facts_repo
 
         require_facts_enabled()
         caller = _facts_caller(headers_fn)
-        return await asyncio.to_thread(
+        result = await asyncio.to_thread(
             facts_repo().edges,
             caller,
             edge_type=edge_type,
@@ -1864,6 +2159,14 @@ def register_foundation_tools(
             extend_edge_type=extend_edge_type,
             extend_from=extend_from,
             include_claims=include_claims,
+        )
+        return compact_graph_result(
+            result,
+            "fact_edges",
+            next_step=(
+                "Lower `limit`, narrow with `src_type`/`dst_type`/`src_id`/`dst_id`, or call "
+                "`fact_claims(subject_id=...)` for one edge's full evidence."
+            ),
         )
 
     @tool(read_only=True)
@@ -1905,9 +2208,21 @@ def register_foundation_tools(
         require_facts_enabled()
         caller = _facts_caller(headers_fn)
         try:
-            return await asyncio.to_thread(facts_repo().claims, caller, subject_id, limit=limit)
+            result = await asyncio.to_thread(facts_repo().claims, caller, subject_id, limit=limit)
         except FactNotFound:
             raise ValueError(_FACTS_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
+        return compact_listing(
+            result,
+            "fact_claims",
+            list_field="claims",
+            text_fields=("quote",),
+            shortened_note="{shortened} of {total} claims carry a shortened quote",
+            dropped_note=(
+                "{dropped} of {total} claims were dropped — pass limit={kept} next time to stay under budget"
+            ),
+            next_step="lower `limit` — the newest claims are kept first, so a smaller `limit` loses nothing you'd see.",
+            item_noun="claim",
+        )
 
     @tool(read_only=True)
     async def schema(table_id: str) -> dict:
@@ -1940,7 +2255,7 @@ def register_foundation_tools(
         is present when this table has an access policy applied — the rows
         are YOUR scoped slice, not the whole table. When present, state that
         qualification in your answer; never present a count or aggregate
-        over the sample as an organisation-wide figure.
+        over the sample as an organization-wide figure.
         """
         rows = min(max(1, rows), 50)
         async with httpx.AsyncClient() as c:
@@ -1977,7 +2292,7 @@ def register_foundation_tools(
         ``row_scope`` is present when a table this query touched has an
         access policy applied — the result is YOUR scoped slice, not the
         whole table. When present, state that qualification in your answer;
-        never present an aggregate over the result as an organisation-wide
+        never present an aggregate over the result as an organization-wide
         figure.
 
         ``semantic_validation`` is present only when the semantic layer has
@@ -2016,7 +2331,12 @@ def register_foundation_tools(
         Args:
             table: Optional registered table id or name. When given, returns
                 ONLY that table's ``{"table_id": ..., "policy": {...}}``
-                entry instead of the full list.
+                entry instead of the full list. When it resolves to NOTHING
+                you can see — a wrong id, or a real table you are not
+                granted — returns ``{"table_id": ..., "granted": false,
+                "note": ...}`` instead. That IS the answer ("you have no
+                access"), never a raised error, and it is deliberately the
+                same shape whether the table exists at all or not.
 
         Each table's ``policy`` block:
         - ``applies``: true means an access policy is attached to this
@@ -2045,7 +2365,7 @@ def register_foundation_tools(
           (e.g. the mapping table's name and last-sync time).
 
         Never present a count or aggregate over a policied table's sample or
-        query result as an organisation-wide figure — qualify it as YOUR
+        query result as an organization-wide figure — qualify it as YOUR
         visible slice whenever ``policy.applies`` is true.
 
         No admin variant: ``GET /api/admin/users/{id}/effective-access``
@@ -2072,16 +2392,28 @@ def register_foundation_tools(
         # catalog an agent would already have called, then retry by id.
         async with httpx.AsyncClient() as c:
             cr = await c.get(f"{base_url}/api/v2/catalog", headers=headers_fn(), timeout=30)
-        if cr.status_code < 400:
-            for row in cr.json().get("tables") or []:
-                if (row.get("name") or "").lower() == table.lower():
-                    resolved_id = row.get("id")
-                    for entry in tables:
-                        if entry.get("table_id") == resolved_id:
-                            return entry
-                    break
+        # A failed catalog call is NOT the same answer as "no name match" —
+        # it means we never actually got to check, so it must surface as a
+        # failure, never as a false "not granted". A dependency error dressed
+        # up as a definitive no-access is precisely the confident wrong answer
+        # the rest of this tool exists to remove.
+        _raise_for_status_with_detail(cr)
+        for row in cr.json().get("tables") or []:
+            if (row.get("name") or "").lower() == table.lower():
+                resolved_id = row.get("id")
+                for entry in tables:
+                    if entry.get("table_id") == resolved_id:
+                        return entry
+                break
 
-        raise ValueError(_EFFECTIVE_ACCESS_NOT_FOUND_HINT.format(table=table))
+        # Absent from the list = not granted OR the id/name doesn't resolve
+        # at all — this IS the answer, not a tool failure (see the note
+        # above the constant's definition).
+        return {
+            "table_id": table,
+            "granted": False,
+            "note": _EFFECTIVE_ACCESS_NOT_GRANTED_NOTE.format(table=table),
+        }
 
     @tool(read_only=True)
     async def skills() -> dict:
@@ -2097,7 +2429,13 @@ def register_foundation_tools(
         - ``body``           — full SKILL.md text with frontmatter stripped
 
         Load a ``body`` into your context when you need to follow that skill's
-        instructions.
+        instructions. There is no filter or pagination — every RBAC-authorised
+        skill's full body comes back in one call, so a large marketplace can
+        exceed the tool output budget; see ``truncated``/``truncated_note``
+        below when that happens (bodies are shortened first, whole skills
+        dropped only last — there is no per-skill fetch to fall back to, so
+        a dropped skill's full body is unavailable until the instance's
+        marketplace is narrowed or the budget is raised).
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(
@@ -2106,7 +2444,20 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            result = r.json()
+        return compact_listing(
+            result,
+            "skills",
+            list_field="skills",
+            text_fields=("body", "description"),
+            shortened_note="{shortened} of {total} skills carry a shortened body",
+            dropped_note="{dropped} of {total} skills were dropped",
+            next_step=(
+                "There is no per-skill read endpoint — a dropped skill's full body needs an admin to reduce "
+                "this instance's marketplace size, or raise AGNES_MCP_SEARCH_MAX_CHARS."
+            ),
+            item_noun="skill",
+        )
 
     @tool(read_only=True)
     async def chat_skills() -> dict:
@@ -2375,7 +2726,9 @@ def register_foundation_tools(
         "version", "visibility_status", …}``.
         """
         payload: dict = {"type": type, "name": name, "skill_md": skill_md}
-        if description:
+        # `None` = omitted (keep the stored description); an explicit "" clears it —
+        # the same absent-vs-empty contract as the REST body and the service.
+        if description is not None:
             payload["description"] = description
         if category:
             payload["category"] = category
@@ -2770,7 +3123,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def documentation_api() -> str:
+    async def documentation_api(offset: int = 0) -> dict:
         """Return the curated Agnes REST API reference as Markdown.
 
         Mirrors the in-app ``/documentation/api`` page and the ``agnes docs api``
@@ -2779,12 +3132,43 @@ def register_foundation_tools(
         request against ``/api/*`` and needs to know payload shapes, auth
         requirements, or the inventory of available endpoints without leaving the
         chat.
+
+        The guide is one long document, always well over the tool output
+        budget on its own, so it is paged like ``collection_file_read``:
+        returns ``{"content", "offset", "next_offset", "total_chars",
+        "truncated"}`` — at most ~20k characters per call. ``next_offset``
+        is ``null`` once you have reached the end; chain
+        ``offset=next_offset`` until then. ``total_chars`` says up front how
+        many pages that is.
+
+        Args:
+            offset: Character offset to read from — ``0`` (the default) for
+                the start, the previous response's ``next_offset`` to
+                continue.
         """
         md_path = Path(__file__).resolve().parent.parent.parent.parent / "docs" / "api-reference.md"
         try:
-            return md_path.read_text(encoding="utf-8")
+            text = md_path.read_text(encoding="utf-8")
         except OSError:
-            return "# API reference unavailable\n\nThe source markdown file is missing from this deployment."
+            text = "# API reference unavailable\n\nThe source markdown file is missing from this deployment."
+
+        def _assemble(page: dict) -> dict:
+            result: dict[str, Any] = {
+                "content": page["text"],
+                "offset": page["offset"],
+                "next_offset": page["next_offset"],
+                "total_chars": page["total_chars"],
+                "truncated": page["truncated"],
+            }
+            if page["truncated"]:
+                result["truncated_note"] = (
+                    f"documentation_api: the guide is {page['total_chars']:,} characters, over the tool output "
+                    f"budget — this call returned offset {page['offset']}-{page['offset'] + len(page['text'])}. "
+                    f"Call again with offset={page['next_offset']} to keep reading."
+                )
+            return result
+
+        return paginate_text_response(text, offset, _assemble)
 
     @tool(read_only=True)
     async def list_contributed_skills() -> dict:
@@ -2864,6 +3248,26 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    def _admin_gate_denial_reason(r: httpx.Response) -> str | None:
+        """The 403 ``detail`` naming why an admin-gated route
+        (``require_admin``, ``app/auth/access.py``) refused this call —
+        ``"Admin access required"`` for a non-admin caller,
+        ``"admin_elevation_paused"`` for an admin who has paused their own
+        elevation — or ``None`` for anything else (any other 403, or a
+        non-403, must still raise rather than be swallowed)."""
+        if r.status_code != 403:
+            return None
+        try:
+            detail = r.json().get("detail")
+        except Exception:
+            return None
+        return detail if detail in ("Admin access required", "admin_elevation_paused") else None
+
+    def _admin_required_note(reason: str) -> str:
+        if reason == "admin_elevation_paused":
+            return "You are an admin but have paused elevation for this session — re-enable admin mode to run this."
+        return "Only an admin can run this. Ask an admin to look this up for you."
+
     @tool(read_only=True)
     async def admin_source_connections_list(source_type: str = "") -> dict:
         """List named source connections (multi-project Keboola support).
@@ -2874,7 +3278,12 @@ def register_foundation_tools(
         Mirrors ``GET /api/admin/source-connections`` and
         ``agnes admin connection list``.
 
-        Requires an admin PAT.
+        Requires an admin PAT. ``tools/list`` no longer offers it to a
+        non-admin (issue #2475), but the tool stays REGISTERED for every
+        caller — hiding is never unregistering — so a non-admin that calls it
+        anyway gets a clean ``{"connections": [], "admin_required": true,
+        "reason", "note"}`` answer instead of a raised 403 (two different
+        non-admin callers hit the raw error live on 2026-09-09).
         """
         async with httpx.AsyncClient() as c:
             params = {"source_type": source_type} if source_type else {}
@@ -2884,6 +3293,14 @@ def register_foundation_tools(
                 params=params,
                 timeout=30,
             )
+            denial = _admin_gate_denial_reason(r)
+            if denial is not None:
+                return {
+                    "connections": [],
+                    "admin_required": True,
+                    "reason": denial,
+                    "note": _admin_required_note(denial),
+                }
             _raise_for_status_with_detail(r)
             return {"connections": r.json()}
 
@@ -3031,7 +3448,7 @@ def register_foundation_tools(
             query_mode: ``local`` | ``remote`` | ``materialized``. Defaults to ``materialized`` for
                 Databricks/Snowflake, ``remote`` for BigQuery, and ``local`` for Keboola/Jira/Local.
             source_query: Optional SQL/materialize query. Omit for full-table auto-generation.
-            description: Optional table description.
+            description: Optional table description; pass "" to clear a stored one, omit to keep it.
             dry_run: If true, call ``/api/admin/register-table/precheck`` instead (validation only).
 
         Mirrors ``POST /api/admin/register-table`` and ``agnes admin register-table``.
@@ -3748,6 +4165,256 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    # -- issue reporting (step 1) --------------------------------------
+    # docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md.
+    # Every call carries `X-Agnes-Client: mcp` so the server records
+    # `source_surface="mcp"` on a new report — same signal the CLI sends,
+    # different header value, both merged with the caller's own auth headers
+    # (never replacing them).
+    _ISSUE_HEADERS = {"X-Agnes-Client": "mcp"}
+
+    def _issue_ref(issue_id: str) -> str:
+        """Normalize `#42` / `42` / `iss_…` into a safe URL path segment.
+
+        The `#` the tool docstrings invite a caller to type starts a URI
+        fragment, so interpolating it raw truncated the path and the server
+        saw no id at all (#2402). Percent-encoding what is
+        left also keeps a stray `/` or `?` from re-shaping the request.
+        """
+        from urllib.parse import quote
+
+        return quote(str(issue_id).strip().lstrip("#"), safe="")
+
+    @tool(read_only=False, idempotent=False)
+    async def report_issue(
+        title: str,
+        body: str | None = None,
+        kind: str = "bug",
+        page_url: str | None = None,
+        context: dict | None = None,
+    ) -> dict:
+        """Report a problem — a bug, a wrong answer, something missing, or something unclear.
+
+        Any signed-in caller. The report is stored in this instance and a
+        summary is mirrored to the operator's channel when one is configured.
+        Attach what you know in ``context`` (query, table, tool that failed);
+        never file silently on the user's behalf — offer, then call.
+
+        Args:
+            title: One line, what is wrong (≤200 chars).
+            body: What happened (≤8000 chars).
+            kind: bug | wrong_answer | request | question | other.
+            page_url: Page or object the problem is about.
+            context: Free-form JSON; string values are capped at 300 chars
+                server-side.
+
+        Mirrors ``POST /api/issues`` and ``agnes issue report``.
+
+        Requires the Postgres app-state backend (a DuckDB instance answers
+        ``501 requires_postgres_backend``).
+        """
+        payload = {
+            k: v
+            for k, v in {
+                "title": title,
+                "body": body,
+                "kind": kind,
+                "page_url": page_url,
+                "context": context,
+            }.items()
+            if v is not None
+        }
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/issues",
+                json=payload,
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def list_my_issues(status: str = "open", limit: int = 50) -> dict:
+        """List the caller's own issue reports, scoped server-side to the caller.
+
+        Args:
+            status: open | resolved | all.
+            limit: Max rows to return.
+
+        Mirrors ``GET /api/issues/mine`` and ``agnes issue list``; an admin
+        sees every reporter's queue with ``issue_queue_list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/issues/mine",
+                params={"status": status, "limit": limit},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return ensure_output_size(r.json(), "list_my_issues", hint="lower `limit` or filter by status")
+
+    @tool(read_only=True)
+    async def get_issue(issue_id: str) -> dict:
+        """One issue report and its comments — a caller's own report, or any
+        report at all when the caller is an admin.
+
+        Args:
+            issue_id: The issue id (``iss_…``), or its number (``42``/``#42``).
+
+        Mirrors ``GET /api/issues/{issue_id}`` and ``agnes issue show``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}",
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def issue_comment(issue_id: str, body: str) -> dict:
+        """Add a comment to an issue report you filed (or, as admin, any report).
+
+        Args:
+            issue_id: The issue id, or its number.
+            body: The comment text (≤8000 chars).
+
+        Mirrors ``POST /api/issues/{issue_id}/comments`` and ``agnes issue comment``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/comments",
+                json={"body": body},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def issue_queue_list(status: str = "open", limit: int = 100) -> dict:
+        """List every issue report, across every reporter (admin only).
+
+        Args:
+            status: open | resolved | all.
+            limit: Max rows to return.
+
+        Mirrors ``GET /api/admin/issues`` and ``agnes admin issue list``.
+
+        Requires an admin PAT and the Postgres app-state backend.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/issues",
+                params={"status": status, "limit": limit},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return ensure_output_size(r.json(), "issue_queue_list", hint="lower `limit` or filter by status")
+
+    @tool(read_only=False)
+    async def issue_reply(issue_id: str, body: str) -> dict:
+        """Reply on an issue report, as the admin working the queue.
+
+        The SAME owner-or-admin endpoint as ``issue_comment``, offered under
+        the triager's name so the admin queue reads as one set of tools. It
+        is not an extra authorization gate and never was: the server decides
+        ``author_kind`` from the caller, so a reporter calling this on their
+        own report simply leaves an ordinary reporter comment. Calling it on
+        somebody else's report is what requires admin — and that is enforced
+        by the endpoint, not by which of the two tool names you picked
+        (#2402, which flagged the docstring's "admin only"
+        as a promise the tool could not keep).
+
+        Args:
+            issue_id: The issue id, or its number (``42`` or ``#42``).
+            body: The reply text (≤8000 chars).
+
+        Mirrors ``POST /api/issues/{issue_id}/comments`` and ``agnes admin issue reply``.
+
+        Requires the Postgres app-state backend.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/comments",
+                json={"body": body},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def issue_resolve(issue_id: str, resolution_note: str | None = None) -> dict:
+        """Mark an issue report resolved, with an optional note (admin only).
+
+        Args:
+            issue_id: The issue id, or its number.
+            resolution_note: What was done about it — stored on the report,
+                so the reporter (and the next admin) can see the answer.
+
+        Mirrors ``POST /api/admin/issues/{issue_id}/resolve`` and
+        ``agnes admin issue resolve``. A report already resolved answers
+        ``409 already_resolved`` — the first resolver's note is not
+        overwritten by a second call. A report mirrored to a configured
+        support tracker answers ``409 externally_managed``: that tracker is
+        the system of record for its status, so it is closed there and the
+        change syncs back. Do not retry either one.
+
+        Requires an admin PAT and the Postgres app-state backend.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/issues/{_issue_ref(issue_id)}/resolve",
+                json={"resolution_note": resolution_note},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def issue_unlink_external(issue_id: str, reason: str) -> dict:
+        """Release a report from the external support tracker (admin only).
+
+        The recovery for ``409 externally_managed``. Once ``external_key`` is
+        set the tracker owns the report's status and the local Resolve is
+        refused everywhere, so a key set wrongly — the sender filed against
+        the wrong report, or the tracker was decommissioned — leaves the
+        report unresolvable. This clears the link so it resolves locally
+        again.
+
+        It RELEASES rather than severs: a tracker that still holds the item
+        re-asserts ownership on its next push. So do NOT call this to work
+        around a refusal on a report the tracker really does own — close it
+        there instead, and the change syncs back.
+
+        Args:
+            issue_id: The issue id, or its number.
+            reason: Why the link is being cleared. Required, and recorded on
+                the audit trail — it is the only record of why a report's
+                status was handed back.
+
+        Mirrors ``POST /api/admin/issues/{issue_id}/unlink-external`` and
+        ``agnes admin issue unlink``. A report with no link answers ``409
+        not_externally_managed``; do not retry it.
+
+        Requires an admin PAT and the Postgres app-state backend.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/issues/{_issue_ref(issue_id)}/unlink-external",
+                json={"reason": reason},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def admin_knowledge_digests_list() -> dict:
         """List all maintained digests (admin only).
@@ -4085,6 +4752,9 @@ def register_foundation_tools(
         source: str = "",
         trail: str = "",
         q: str = "",
+        cursor_ts: str = "",
+        cursor_id: str = "",
+        since_ts: str = "",
     ) -> dict:
         """Tail the unified Activity Center timeline (admin only).
 
@@ -4096,6 +4766,9 @@ def register_foundation_tools(
 
         Args:
             since_minutes: How far back to look (default 1440 = 24h, max 43200 = 30d).
+                           A value above the max is CLAMPED to it, not
+                           rejected — the response then carries
+                           ``since_minutes_clamped: {"requested", "used"}``.
             limit:         Max rows to return, newest first (default 50, max 200).
             action_prefix: Filter by action prefix, e.g. "sync." or "llm.".
             user_id:       Filter by exact user_id.
@@ -4107,12 +4780,61 @@ def register_foundation_tools(
                             "llm" | "agent_scope". Empty (default) returns the
                             unified timeline across all four.
             q:             Free-text search over the row's params JSON.
+            cursor_ts:      Pagination cursor, timestamp half — pass the prior
+                             page's ``next_cursor["ts"]`` verbatim. Both
+                             ``cursor_ts`` and ``cursor_id`` must be set
+                             together — setting only one raises ValueError
+                             naming the missing half, rather than silently
+                             restarting the read from page one.
+            cursor_id:      Pagination cursor, id half — pass the prior page's
+                             ``next_cursor["id"]`` verbatim.
+            since_ts:       Pagination floor — pass the prior page's
+                             ``next_cursor["since_ts"]`` verbatim alongside
+                             cursor_ts/cursor_id. Continuation-only: setting
+                             it without both cursor halves raises ValueError,
+                             and the server independently rejects it as more
+                             than since_minutes before cursor_ts, so it can
+                             never widen a single read's scan past what
+                             since_minutes already allows. ``since_minutes``
+                             computes a floor relative to "now", which drifts
+                             forward between calls; forwarding the pinned
+                             since_ts keeps a multi-page read over the same
+                             window the first call saw, so a row near the
+                             window's edge cannot silently fall out between
+                             pages. Omit only on the first (uncursored) call.
+
+        When a returned page's ``next_cursor`` is non-null, continue by
+        calling again with ``cursor_ts=next_cursor["ts"]``,
+        ``cursor_id=next_cursor["id"]``, and ``since_ts=next_cursor["since_ts"]``
+        — every other filter must stay identical across pages, since the
+        cursor only makes sense relative to the same query. Dropping
+        since_ts on a continuation call still works, but re-derives the
+        floor from since_minutes at call time instead of the one the first
+        call pinned — always forward it.
 
         Returns ``{"rows": [{"timestamp", "trail", "source", "action",
         "resource", "user_id", "user_email", "result", "params", ...}, ...],
-        "next_cursor"}``. Mirrors ``GET /api/admin/activity`` and
-        ``agnes admin activity``. Requires an admin PAT.
+        "next_cursor": {"ts", "id", "since_ts"} | null}``, plus
+        ``since_minutes_clamped: {"requested", "used"}`` when ``since_minutes``
+        was above the max and got clamped (omitted otherwise). Mirrors
+        ``GET /api/admin/activity`` and ``agnes admin activity``. Requires
+        an admin PAT.
         """
+        if bool(cursor_ts) != bool(cursor_id):
+            missing = "cursor_id" if cursor_ts else "cursor_ts"
+            raise ValueError(
+                f"activity: cursor_ts and cursor_id must be passed together — {missing} is "
+                "missing. Pass both halves from a prior page's next_cursor (or neither, for "
+                "a fresh read)."
+            )
+        if since_ts and not (cursor_ts and cursor_id):
+            raise ValueError(
+                "activity: since_ts is continuation-only — pass it together with a complete "
+                "cursor_ts and cursor_id from a prior page's next_cursor, never on a fresh "
+                "(uncursored) read."
+            )
+        requested_since_minutes = since_minutes
+        since_minutes = min(since_minutes, _ACTIVITY_SINCE_MINUTES_MAX)
         params: dict[str, Any] = {"since_minutes": since_minutes, "limit": limit}
         if action_prefix:
             params["action_prefix"] = action_prefix
@@ -4128,10 +4850,21 @@ def register_foundation_tools(
             params["trail"] = trail
         if q:
             params["q"] = q
+        if cursor_ts and cursor_id:
+            params["cursor_ts"] = cursor_ts
+            params["cursor_id"] = cursor_id
+        if since_ts:
+            params["since_ts"] = since_ts
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/admin/activity", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            result = r.json()
+        if requested_since_minutes != since_minutes:
+            result["since_minutes_clamped"] = {
+                "requested": requested_since_minutes,
+                "used": since_minutes,
+            }
+        return result
 
     @tool(read_only=False)
     async def admin_knowledge_packaging_run() -> dict:
@@ -4253,12 +4986,22 @@ def register_foundation_tools(
         Sync-only: this tool never sets ``background: true`` and does not
         poll ``GET /api/v1/jobs/{id}`` for you. If the run outlasts
         ``timeout_s`` the server degrades to a background job and replies
-        with a ``job_id`` instead of an answer — the underlying run keeps
-        going server-side, only the wait was bounded. Waiting out a
-        background run (foreground polling to completion) has no MCP tool
-        by design — an MCP tool call blocking on a poll loop is a poor fit
-        for a chat turn; use ``agnes agent ask`` (CLI) or
-        ``POST /api/v1/agents/{slug}/responses`` directly for that.
+        with a ``job_id`` (and a ``run_id``) instead of an answer — the
+        underlying run keeps going server-side, only the wait was bounded.
+        Waiting out a background run IN THIS SAME TOOL CALL (foreground
+        polling to completion) has no MCP tool by design — an MCP tool call
+        blocking on a poll loop is a poor fit for a chat turn; use ``agnes
+        agent ask`` (CLI) or ``POST /api/v1/agents/{slug}/responses``
+        directly for that.
+
+        To get the ANSWER back, call ``agent_job_get`` with the ``job_id``
+        — a single, non-blocking status/result read; a ``completed`` job's
+        ``result`` carries the full ``{answer, session_id, usage}``. The
+        ``run_id`` (present whenever this instance's app-state backend is
+        Postgres) is a handle on the run ROW, not a second answer path:
+        ``agent_run_get(slug, run_id)`` reports the run's own status, usage,
+        cost and attention state, and keeps the answer only as a capped
+        ``summary`` — its ``outcome`` stays null for this run kind.
 
         Args:
             slug:      Agent slug (from ``agent_list``).
@@ -4268,8 +5011,10 @@ def register_foundation_tools(
 
         Returns the ``200`` body — ``{"answer", "session_id", "response_id",
         "usage", "agent_config_hash", "request_id"}`` — or, on a ``202``
-        degrade, ``{"job_id": ...}`` with no ``answer`` yet. Mirrors
-        ``POST /api/v1/agents/{slug}/responses`` and ``agnes agent ask``.
+        degrade, ``{"job_id": ..., "run_id": ...}`` with no ``answer`` yet
+        (``run_id`` omitted on a DuckDB-backed instance — ``agent_runs`` is
+        Postgres-only). Mirrors ``POST /api/v1/agents/{slug}/responses`` and
+        ``agnes agent ask``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -4278,6 +5023,38 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 timeout=timeout_s + 10,
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_job_get(job_id: str) -> dict:
+        """Check the status of (or fetch the result from) a background
+        agent-response job you started — a single read, not a poll loop.
+
+        This is the non-admin counterpart to ``admin_job_get``: it reads
+        YOUR OWN ``agent_response`` job (the ``job_id`` an ``agent_ask`` /
+        ``POST /responses`` call handed back on a ``202`` degrade), not the
+        admin-only worker queue — no admin privilege is required. 404 if the
+        job doesn't exist, belongs to a different owner, or (when called
+        with an agent PAT) was created against a different agent than the
+        one the PAT is scoped to — existence is never leaked to a
+        non-owner.
+
+        Args:
+            job_id: The job id from a prior ``agent_ask`` / ``POST
+                    /responses`` ``202`` response.
+
+        Returns ``{"id", "status", "result", "error", "created_at",
+        "finished_at"}``. ``status`` is one of ``queued`` | ``in_progress`` |
+        ``completed`` | ``failed``. ``result`` (populated once ``completed``)
+        carries the same ``{answer, session_id, usage}`` shape the
+        synchronous ``200`` from ``agent_ask`` does. There is no built-in
+        wait here — call this again later if the job isn't terminal yet, or
+        use ``agnes agent ask --timeout <n>`` (CLI) if you want the wait done
+        for you. Mirrors ``GET /api/v1/jobs/{job_id}``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/jobs/{job_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -4317,6 +5094,96 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
+    async def agent_runs(
+        slug: str,
+        status: str = "",
+        trigger_kind: str = "",
+        limit: int = 20,
+        cursor: str = "",
+    ) -> dict:
+        """What one of your agents has been doing — every run, newest first.
+
+        One list whatever started each run: a schedule coming due, an
+        inbound call, another agent delegating, a turn you typed at the
+        agent in chat, or you pressing Run. ``trigger_kind`` narrows it; it
+        is not a separate surface.
+
+        Use this to answer "how did last night go" before digging into a
+        single run with ``agent_run_get``. A run whose ``needs_attention``
+        is true is waiting on a person — either it asked something
+        (``status="needs_input"``, the question is in ``attention_reason``)
+        or it failed.
+
+        Args:
+            slug:         Agent slug (from ``agent_list``).
+            status:       Optional filter — queued/running/succeeded/failed/
+                          needs_input/cancelled/expired.
+            trigger_kind: Optional filter — manual/chat/schedule/webhook/
+                          delegation/api. ``chat`` is a turn taken in a
+                          conversation (web, Slack, Telegram); ``manual`` is
+                          a one-shot call made with a session credential.
+            limit:        Max runs to return (default 20).
+            cursor:       ``next_cursor`` from a previous call, to page back
+                          through older runs.
+
+        Returns ``{"data": [...], "has_more": bool, "next_cursor": str|null}``.
+        Mirrors ``GET /api/v1/agents/{slug}/runs`` and ``agnes agent runs``.
+        """
+        params: dict = {"limit": limit}
+        if status:
+            params["status"] = status
+        if trigger_kind:
+            params["trigger_kind"] = trigger_kind
+        if cursor:
+            params["cursor"] = cursor
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_run_get(slug: str, run_id: str) -> dict:
+        """One run in full — the prompt it was given, and what came of it.
+
+        The prompt and structured outcome are on this detail read only; the
+        ``agent_runs`` list deliberately omits them so a run history stays
+        cheap to scan.
+
+        Args:
+            slug:   Agent slug (from ``agent_list``).
+            run_id: Run id (from ``agent_runs``).
+
+        Mirrors ``GET /api/v1/agents/{slug}/runs/{run_id}`` and
+        ``agnes agent run show``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_attention(limit: int = 20) -> dict:
+        """Which of your agents need you, across all of them.
+
+        Unacknowledged runs that either asked a question or failed. Scoped
+        to agents you OWN — an agent shared to you reports its runs on its
+        own page, but its owner is who gets asked about them.
+
+        Returns ``{"count": int, "data": [...]}``. Mirrors
+        ``GET /api/v1/agent-runs/attention`` and
+        ``agnes agent runs --attention``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agent-runs/attention",
+                params={"limit": limit},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
     async def data_apps_list(kind: Literal["", "hosted", "linked"] = "") -> dict:
         """List data apps you can see (RBAC-filtered).
 
@@ -4333,10 +5200,16 @@ def register_foundation_tools(
                   (default) lists both.
 
         Mirrors ``GET /api/data-apps[?kind=]`` and ``agnes app list [--linked]``.
+        This tool is registered even when ``data_apps.enabled`` is off (the
+        static MCP tool list has no per-instance filtering), so it returns a
+        friendly ``data_apps_disabled`` payload (not an error) in that case,
+        like the other data-app tools below.
         """
         params = {"kind": kind} if kind else None
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/data-apps", headers=headers_fn(), params=params, timeout=30)
+            if _is_data_apps_disabled_response(r):
+                return _data_apps_disabled_payload()
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -4573,6 +5446,43 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False)
+    async def data_app_link(slug: str, name: str, external_url: str, description: str = "") -> dict:
+        """Catalogue an app that runs OUTSIDE Agnes as a grantable directory entry.
+
+        The opposite of `data_app_create`: nothing is hosted, cloned, built or
+        deployed. The row carries an external URL, a description and RBAC
+        grants — use it for a dashboard, BI report, static site or internal
+        tool that already runs somewhere and should be listed and
+        access-controlled next to the apps Agnes hosts. Every hosted-only
+        call on the result (`data_app_deploy`, `data_app_create_draft`,
+        `data_app_git_credential`, secrets) answers `linked_app_not_hosted`.
+
+        Args:
+            slug:         URL-safe id, unique per instance (`[a-z0-9-]`).
+            name:         Human-readable title shown in the UI.
+            external_url: Absolute `http(s)` URL the app is served at.
+            description:  Optional one-line summary.
+
+        Returns ``{"id", "slug", "kind": "linked", "url"}``. Mirrors ``POST
+        /api/data-apps`` with ``repo_mode='linked'`` and ``agnes app link``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps",
+                headers=headers_fn(),
+                json={
+                    "slug": slug,
+                    "name": name,
+                    "description": description,
+                    "repo_mode": "linked",
+                    "external_url": external_url,
+                },
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     async def _fetch_share_groups() -> list[dict]:
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/sharing/groups", headers=headers_fn(), timeout=30)
@@ -4665,6 +5575,123 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def data_app_tables_list(slug: str) -> dict:
+        """List an app-owned table's declarations (row/size/part counts, no row content).
+
+        Owner/Admin, or the app's own ``data-app:<slug>`` service token.
+
+        Args:
+            slug: The app's slug.
+
+        Returns ``{"tables": [...]}``. Mirrors ``GET /api/data-apps/{slug}/tables``
+        and ``agnes app tables list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/data-apps/{slug}/tables", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_table_declare(
+        slug: str,
+        table: str,
+        columns: list[dict],
+        primary_key: list[str] | None = None,
+        description: str | None = None,
+    ) -> dict:
+        """Declare a new app-owned table, or additively evolve an existing one.
+
+        Evolution is additive-only — a type change or a column removal fails
+        with ``schema_incompatible`` rather than being silently applied. Owner/
+        Admin, or the app's own ``data-app:<slug>`` service token.
+
+        Args:
+            slug:        The app's slug.
+            table:       Table name (``[a-z][a-z0-9_]*``, starts with a letter).
+            columns:     ``[{"name": "q1", "type": "VARCHAR"}, ...]``.
+            primary_key: Optional list of column names.
+            description: Optional table description; pass "" to clear a stored one, omit to keep it.
+
+        Returns ``{"created": bool, "columns_added": [...], "view", "table_registry_id", "rebuild": "ok"|"pending"}``.
+        Mirrors ``PUT /api/data-apps/{slug}/tables/{table}`` and
+        ``agnes app tables declare``.
+        """
+        payload: dict = {"columns": columns}
+        if primary_key is not None:
+            payload["primary_key"] = primary_key
+        if description:
+            payload["description"] = description
+        async with httpx.AsyncClient() as c:
+            r = await c.put(
+                f"{base_url}/api/data-apps/{slug}/tables/{table}",
+                json=payload,
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def data_app_table_append(
+        slug: str, table: str, rows: list[dict], idempotency_key: str | None = None
+    ) -> dict:
+        """Append a batch of rows to a declared app-owned table.
+
+        Every value must be a scalar (string, number, boolean, or null) —
+        never a nested object/array. Owner/Admin, or the app's own
+        ``data-app:<slug>`` service token.
+
+        Args:
+            slug:  The app's slug.
+            table: The declared table's name.
+            rows:  ``[{"col": "value", ...}, ...]``.
+            idempotency_key: Optional client-chosen key (per table) that makes
+                the call safe to retry — the same key replays the earlier
+                write (``"replayed": true``) instead of appending again.
+
+        Returns ``{"table", "rows_written", "part", "replayed"}``. Mirrors
+        ``POST /api/data-apps/{slug}/tables/{table}/rows`` and
+        ``agnes app tables append``.
+        """
+        body: dict = {"rows": rows}
+        if idempotency_key is not None:
+            body["idempotency_key"] = idempotency_key
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{slug}/tables/{table}/rows",
+                json=body,
+                headers=headers_fn(),
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True)
+    async def data_app_table_delete(slug: str, table: str) -> dict:
+        """Delete a declared app-owned table — parquet, registry row, and declaration all removed.
+
+        Owner/Admin only — the app's own service token is refused
+        (``403 service_token_cannot_delete``).
+
+        Args:
+            slug:  The app's slug.
+            table: The declared table's name.
+
+        Returns ``{"status": "deleted"}``. Mirrors
+        ``DELETE /api/data-apps/{slug}/tables/{table}`` and
+        ``agnes app tables delete``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.request(
+                "DELETE",
+                f"{base_url}/api/data-apps/{slug}/tables/{table}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"status": "deleted"}
 
     def _data_apps_disabled_payload() -> dict:
         return {

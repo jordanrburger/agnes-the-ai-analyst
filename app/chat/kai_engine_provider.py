@@ -109,8 +109,13 @@ import httpx
 # The question round-trip's model-facing wording and answer bounds, shared with
 # the in-sandbox gate that runs the same round-trip on the other providers.
 # `app.chat.runner` is stdlib-only at import time (the manager imports it for
-# the same reason), so this costs nothing at startup.
-from app.chat import runner
+# the same reason), so this costs nothing at startup. `sandbox_uploads` is
+# the pure half of chat-upload delivery for a provider that mounts nothing —
+# what a turn may carry, what the tarball carries, what fits neither — and
+# `workdir` owns where a caller's uploads live, so the writer, the docker
+# provider's symlink and this provider cannot drift onto three directories.
+from app.chat import runner, sandbox_uploads
+from app.chat.workdir import UPLOADS_DIRNAME, user_uploads_dir
 
 # The shared queue+EOF StreamReader shim and the str→bytes write coercion —
 # the same cross-provider imports docker_provider.py already makes, so all
@@ -136,6 +141,12 @@ _TOKEN_REFRESH_MARGIN_SECONDS = 15 * 60
 #: manager threads to every provider); the engine enforces its own window
 #: server-side, this value only labels the card.
 _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
+#: Same, for the question card — its own knob (``AGNES_QUESTION_TIMEOUT_
+#: SECONDS``) and, unlike the approval one, a window this provider actually
+#: ENFORCES: the engine never auto-denies an interactive approval, so the
+#: bound has to live here. Six times the approval window because the two
+#: waits want opposite answers — see ``chat.question_timeout_seconds``.
+_QUESTION_TIMEOUT_FALLBACK_SECONDS = 1800
 #: How long teardown will wait for the engine to accept a stop for an
 #: in-flight turn. Bounded because the alternative to a slow stop is a
 #: slow pause on every idle session, and the orphan a missed stop leaves
@@ -143,6 +154,13 @@ _APPROVAL_TIMEOUT_FALLBACK_SECONDS = 300
 _STOP_BUDGET_SECONDS = 5.0
 #: The engine's refusal when a chat already has a message in flight.
 _CONFLICT_STATUS = 409
+
+#: How long a pre-warm may take before Agnes stops waiting on it. Generous,
+#: because the engine does the whole pre-model envelope behind this route (a
+#: container start, the workspace materialization, an SDK process boot and the
+#: MCP connects it blocks on) — but bounded, because a pre-warm is speculative
+#: work nobody is waiting on and must never hold a task open indefinitely.
+_PREPARE_TIMEOUT_SECONDS = 90.0
 
 #: The one tool whose approval request is not an approval request at all.
 #:
@@ -298,8 +316,10 @@ class KaiEngineHandle:
         mint: Callable[[str, str], tuple[str, int]],
         transport: Optional[httpx.AsyncBaseTransport] = None,
         approval_timeout_seconds: int = _APPROVAL_TIMEOUT_FALLBACK_SECONDS,
+        question_timeout_seconds: int = _QUESTION_TIMEOUT_FALLBACK_SECONDS,
         approvals_enabled: bool = True,
         fail_reason: Optional[str] = None,
+        uploads_dir: Optional[Path] = None,
     ) -> None:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
@@ -308,6 +328,7 @@ class KaiEngineHandle:
         self._base_url = base_url.rstrip("/")
         self._mint = mint
         self._approval_timeout_seconds = approval_timeout_seconds
+        self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
         self._token: Optional[str] = None
@@ -349,6 +370,20 @@ class KaiEngineHandle:
         #: asked for, so it must not surface as an error card (the runner eats
         #: its interrupt exception for the same reason).
         self._stop_requested = False
+        #: The caller's chat uploads directory, or None for a session that has
+        #: none (a co-drive session links no personal workspace). Read fresh on
+        #: every turn — the point is the file that lands mid-conversation.
+        self._uploads_dir = uploads_dir
+        #: name -> stamp for uploads this handle has put in the sandbox,
+        #: recorded only once the engine ACCEPTED the turn carrying them.
+        self._delivered_uploads: "dict[str, tuple[int, int, int]]" = {}
+        #: name -> stamp for uploads this handle has already told the agent it
+        #: could not deliver. Said once per file, not once per turn: the scan
+        #: is over the whole uploads directory, so an unreported file would
+        #: have gone on steering every later answer back to a deck nobody
+        #: asked about again. A re-upload is a new stamp and is worth saying
+        #: again.
+        self._reported_undeliverable: "dict[str, tuple[int, int, int]]" = {}
         self._main_task = asyncio.create_task(self._main_loop())
 
     # --- SandboxHandle contract ------------------------------------------
@@ -594,7 +629,7 @@ class KaiEngineHandle:
                 # answer goes back to the engine on that same key.
                 "request_id": tool_call_id,
                 "questions": questions,
-                "timeout_seconds": self._approval_timeout_seconds,
+                "timeout_seconds": self._question_timeout_seconds,
             }
         )
         self._spawn_side_task(self._expire_question(state, tool_call_id))
@@ -604,16 +639,69 @@ class KaiEngineHandle:
 
         Unlike a write approval, the engine never auto-denies an interactive
         one — its sandbox waits ~24 h — so the bound has to live here or a
-        session parks on a card forever. Shares the approval timeout knob for
-        the reason the runner's QuestionGate shares it: both bound "how long a
-        tool call may wait on a human", and a second knob would only drift.
+        session parks on a card forever. On its OWN knob, no longer the
+        approval one: a question is the one tool call whose entire purpose is
+        to wait for the person, and the five minutes an approval gets is how
+        long a coffee takes.
+
+        Firing it is not permission to carry on: the turn is STOPPED, not
+        merely denied. The agent said it could not proceed without that
+        answer, so whatever it did next would be guesswork — and asking the
+        model nicely to stop is not the same as stopping it (the engine's own
+        AI-3432 note: a prompt-only "don't retry" nudge did not hold). The
+        in-sandbox runner does the identical thing through
+        ``runner.TurnStopSignal.request_stop``.
         """
-        await asyncio.sleep(self._approval_timeout_seconds)
+        await asyncio.sleep(self._question_timeout_seconds)
+        if request_id not in state.pending_questions:
+            # Answered (or retired) in the moment before this woke — the user
+            # IS there, and nothing needs stopping.
+            return
         await self._resolve_question(
             state,
             request_id,
             "timeout",
-            reason=runner.question_timeout_message(self._approval_timeout_seconds),
+            reason=runner.question_timeout_message(self._question_timeout_seconds),
+        )
+        if self._turn_state is not state:
+            # The turn this question belonged to is over, and the stop is
+            # scoped to the CHAT, not to the tool call — so posting it now
+            # would cancel whatever is running instead. That is reachable:
+            # `_resolve_question` above discards the id and then awaits a
+            # network POST, and in that window turn A's stream can end
+            # (`_finish_turn` clears `_turn_state`) and `_main_loop` can start
+            # a queued message as turn B. Killing the turn the user just asked
+            # for is worse than not stopping one that already stopped itself
+            # (Devin Review on #2484). The card is already retired as
+            # `timeout`, which is the honest thing to leave on screen — and no
+            # notice either, since nothing was stopped.
+            logger.info(
+                "kai engine handle: question %s on %s expired after its turn ended — not stopping the live turn",
+                request_id,
+                self._chat_id,
+            )
+            return
+        # Set BEFORE the post, exactly as the `cancel` branch does: the engine
+        # reports an interrupted run as an SSE `error` event, and `_translate`
+        # suppresses those only while this flag is up. Without it one
+        # successful stop reached the reader as an amber "no answer provided"
+        # AND a red engine-failure notice (Devin Review on #2484).
+        self._stop_requested = True
+        stopped = await self._stop_within_budget("question-timeout")
+        if not stopped:
+            # Nothing was interrupted, so there is no interruption error to
+            # suppress — and leaving the flag up would swallow a genuine
+            # engine error for the rest of a turn that is still running.
+            self._stop_requested = False
+        self.stdout.feed_frame(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": runner.TURN_STOPPED_NO_ANSWER if stopped else runner.TURN_STOP_FAILED_NO_ANSWER,
+                # Whether "pick up from here" is a safe offer — see the flag's
+                # note beside the two constants in app/chat/runner.py.
+                "resumable": stopped,
+            }
         )
 
     async def _resolve_question(
@@ -708,8 +796,8 @@ class KaiEngineHandle:
                 exc_info=True,
             )
 
-    async def _stop_within_budget(self, why: str) -> None:
-        """Post a stop, bounded and best-effort.
+    async def _stop_within_budget(self, why: str) -> bool:
+        """Post a stop, bounded and best-effort. True when it landed.
 
         Every caller is already recovering from something — a teardown, an
         orphaned turn, a read timeout, a failed turn — so the stop must not
@@ -723,9 +811,10 @@ class KaiEngineHandle:
         its own recovery, which is worse.
         """
         try:
-            await asyncio.wait_for(self._post_stop(), _STOP_BUDGET_SECONDS)
+            return await asyncio.wait_for(self._post_stop(), _STOP_BUDGET_SECONDS)
         except Exception:  # noqa: BLE001 - includes TimeoutError; recovery is best-effort
             logger.warning("kai engine handle: %s stop did not complete for %s", why, self._chat_id)
+            return False
 
     def _spawn_side_task(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -738,7 +827,14 @@ class KaiEngineHandle:
 
     # --- engine HTTP -----------------------------------------------------------
 
-    async def _post_stop(self) -> None:
+    async def _post_stop(self) -> bool:
+        """POST the stop. Returns whether the engine accepted it.
+
+        The return is new, and only the human-timeout path reads it: every
+        other caller is already recovering from something and has nothing
+        better to do with a failure than log it. That path does — it is about
+        to tell the reader their turn stopped (Devin Review on #2484).
+        """
         try:
             token = await self._bearer()
             resp = await self._client.post(
@@ -750,8 +846,10 @@ class KaiEngineHandle:
             # the composer locked until the SSE read timeout — the user pressed
             # Stop and nothing happened, with nothing in the log either.
             resp.raise_for_status()
+            return True
         except Exception:  # noqa: BLE001 - a failed stop must not kill the handle
             logger.warning("kai engine handle: stop failed for %s", self._chat_id, exc_info=True)
+            return False
 
     async def _post_approval(
         self, request_id: str, decision: str, *, silent: bool = False, remembered: bool = False
@@ -825,6 +923,83 @@ class KaiEngineHandle:
             resolved["remembered"] = True
         self.stdout.feed_frame(resolved)
 
+    def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list, list]":
+        """``(file parts, the text to send, the entries the parts carry, the
+        entries the text reports as undeliverable)`` — the mid-session half of
+        chat-upload delivery.
+
+        The workspace tarball (``GET /api/kai/workspace``) carries the
+        caller's ``uploads/`` whenever the engine builds a sandbox, but it is
+        fetched only on a turn that starts a fresh SDK process. A file pasted
+        into a running conversation therefore has exactly one route left: the
+        turn's own ``file`` parts, which the engine writes into
+        ``<workspace>/uploads/<name>`` on every turn, reconnect included. The
+        composer already promised that path in the user's own message; this is
+        what makes it true. See ``app/chat/sandbox_uploads.py``.
+
+        What the sandbox already holds is the union of two things this handle
+        did not both do: what the last tarball served for this chat carried
+        (``archive_uploads``, recorded by the side that built it) and what
+        this handle has itself shipped. Neither alone is enough — a pre-warm
+        can materialize a payload before Agnes holds a handle at all, and a
+        rebuilt handle inherits a sandbox it never filled.
+
+        The undeliverable note therefore fires only on POSITIVE evidence: a
+        file too large for a turn, and a record of a tarball that did not
+        carry it. With no record the question has no answer here, and a false
+        "I could not receive it" about a file the agent can in fact read is
+        its own kind of wrong answer. It also fires once per file rather than
+        once per turn — the scan is over the whole directory, not over this
+        message's attachments.
+
+        Both entry lists are RETURNED rather than recorded here: the engine
+        has not seen them yet, and a turn that dies on the POST delivered no
+        file and said nothing — so it must leave both pending for the next
+        one, or a refusal costs the user a file AND the explanation.
+
+        Never raises: an unreadable uploads directory costs the turn its
+        attachments, never the turn.
+        """
+        if self._uploads_dir is None:
+            return [], text, [], []
+        archived = sandbox_uploads.archive_uploads(self._chat_id)
+        delivered = {**(archived or {}), **self._delivered_uploads}
+        try:
+            ship, too_big = sandbox_uploads.pending_turn_uploads(
+                self._uploads_dir, delivered, budget_bytes=sandbox_uploads.turn_upload_budget(text)
+            )
+            parts = [sandbox_uploads.file_part(entry) for entry in ship]
+        except OSError:
+            logger.warning("kai engine: could not read uploads for %s", self._chat_id, exc_info=True)
+            return [], text, [], []
+        if ship:
+            logger.info(
+                "kai engine: attaching %d upload(s) to a turn of %s: %s",
+                len(ship),
+                self._chat_id,
+                ", ".join(e.name for e in ship),
+            )
+        unreported: "list" = []
+        if archived is not None:
+            # Said in the message, not only in a log: the composer's line
+            # already named the path, and an agent that cannot find it looks
+            # like it is lying about its own attachments (#2589). Nothing is
+            # marked delivered — the next fresh spawn re-reads the tarball,
+            # which does carry it, and the sandbox is then genuinely holding
+            # it. Said ONCE per file, though: this scan sees the whole uploads
+            # directory every turn, so repeating it would attach a note about
+            # last week's deck to every unrelated question after it.
+            unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
+            if unreported:
+                logger.warning(
+                    "kai engine: %d upload(s) too large to attach mid-turn on %s: %s",
+                    len(unreported),
+                    self._chat_id,
+                    ", ".join(e.name for e in unreported),
+                )
+                text = f"{text}\n\n{sandbox_uploads.undeliverable_note([e.name for e in unreported])}"
+        return parts, text, ship, unreported
+
     async def _run_turn(self, text: str) -> None:
         """One engine turn: POST the message, translate the SSE stream.
 
@@ -854,6 +1029,14 @@ class KaiEngineHandle:
             # message, rather than stranding the user in a chat that refuses
             # every further question.
             conflict_cleared = False
+            # Off the event loop: reading attachments off disk and base64ing
+            # them is blocking work — bounded by MAX_TURN_UPLOAD_BYTES, not
+            # free. Built once, before the retry loop, so an orphan-clearing
+            # retry re-sends the same message rather than re-reading the
+            # directory (and re-marking what it already marked).
+            attachments, text, attached_entries, reported_entries = await asyncio.to_thread(
+                self._attachment_parts, text
+            )
             while True:
                 token = await self._bearer()
                 body = {
@@ -861,7 +1044,7 @@ class KaiEngineHandle:
                     "message": {
                         "id": str(uuid.uuid4()),
                         "role": "user",
-                        "parts": [{"type": "text", "text": text}],
+                        "parts": [{"type": "text", "text": text}, *attachments],
                     },
                     # Route approvals through the native event + POST /approval
                     # pair; without this the engine parks approvals on a UI
@@ -898,6 +1081,19 @@ class KaiEngineHandle:
                         await resp.aread()
                         self._emit_turn_failure(state, self._engine_error_message(resp))
                         return
+                    # The engine has the message, so the attachments on it are
+                    # in the sandbox and the next turn need not re-send them.
+                    # Recorded HERE and not where they were read: a turn that
+                    # died on the POST — a refusal, a dropped connection —
+                    # delivered nothing, and marking it would drop the file
+                    # from every later turn too.
+                    for entry in attached_entries:
+                        self._delivered_uploads[entry.name] = entry.stamp
+                    # Same rule for the note the message carries: a turn the
+                    # engine refused said nothing, so the file it names must
+                    # still be reportable on the next one.
+                    for entry in reported_entries:
+                        self._reported_undeliverable[entry.name] = entry.stamp
 
                     # SSE record assembly: consecutive `data:` lines belong to ONE
                     # record, dispatched at the blank line (the CLI's SSE consumer
@@ -1048,6 +1244,11 @@ class KaiEngineHandle:
                     "tool_use_id": tool_call_id,
                     "tool": tool_name,
                     "args": args,
+                    # Pairing clock for the manager's `chat.tool_call`
+                    # duration — see the same key in app/chat/runner.py.
+                    # Stamped at event arrival from the engine, before the
+                    # pump and its sinks get involved.
+                    "emitted_at": time.monotonic(),
                 }
             )
         elif etype == "tool-approval-request":
@@ -1139,6 +1340,7 @@ class KaiEngineHandle:
                     # anywhere else ("Catalog Error: Table … does not exist")
                     # was rendering with a success tick and folded shut.
                     "is_error": etype == "tool-output-error",
+                    "emitted_at": time.monotonic(),
                 }
             )
         elif etype == "error":
@@ -1183,12 +1385,36 @@ class KaiEngineProvider:
         self._base_url = base_url
         self._mint = mint or _default_mint
         self._transport = transport
+        #: Latched once the engine answers 404 to a pre-warm: this build does
+        #: not speak the route, and it will not start to without a redeploy
+        #: (which replaces this process). Without the latch every composer
+        #: focus on such a deployment would cost a pointless round trip and an
+        #: audit row describing work that cannot happen.
+        self._prepare_unsupported = False
+        #: Session tokens minted for pre-warms, per chat, reused until they near
+        #: expiry — the same policy ``KaiEngineHandle._bearer`` applies.
+        #:
+        #: Minting is not free the way signing is: it INSERTS a `kai_session`
+        #: credential row, that scope is exempt from the lifecycle sweeps, and
+        #: nothing deletes a row once it expires. A fresh mint per pre-warm
+        #: therefore left one row behind per composer focus — ~120 an hour for
+        #: a conversation someone keeps clicking into. Reusing the token makes
+        #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
+        self._prepare_tokens: "dict[str, tuple[str, int]]" = {}
 
-    def _handle(self, *, chat_id: str, user_email: str, env: dict) -> KaiEngineHandle:
+    def _handle(
+        self, *, chat_id: str, user_email: str, env: dict, uploads_dir: Optional[Path] = None
+    ) -> KaiEngineHandle:
         try:
             timeout = int(str(env.get("AGNES_APPROVAL_TIMEOUT_SECONDS", "")) or _APPROVAL_TIMEOUT_FALLBACK_SECONDS)
         except ValueError:
             timeout = _APPROVAL_TIMEOUT_FALLBACK_SECONDS
+        try:
+            question_timeout = int(
+                str(env.get("AGNES_QUESTION_TIMEOUT_SECONDS", "")) or _QUESTION_TIMEOUT_FALLBACK_SECONDS
+            )
+        except ValueError:
+            question_timeout = _QUESTION_TIMEOUT_FALLBACK_SECONDS
         fail_reason: Optional[str] = None
         try:
             uuid.UUID(chat_id)
@@ -1213,16 +1439,141 @@ class KaiEngineProvider:
             mint=self._mint,
             transport=self._transport,
             approval_timeout_seconds=timeout,
+            question_timeout_seconds=question_timeout,
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
             fail_reason=fail_reason,
+            uploads_dir=uploads_dir,
         )
+
+    @staticmethod
+    def _uploads_dir(workdir: Path, user_email: str) -> Optional[Path]:
+        """The caller's chat uploads, or ``None`` for a session that has none.
+
+        ``prepare_session_dir`` symlinks ``uploads`` at the LIVE workspace
+        directory (``WORKSPACE_LINK_ENTRIES``), which is what lets a file
+        pasted mid-session be seen at all; ``prepare_ephemeral_session_dir``
+        links nothing. So the LINK answers "does this session have uploads at
+        all" by construction, rather than by a second co-session test that
+        could drift from the native one — a symlink specifically, because the
+        session dir is agent-writable and a plain ``uploads/`` inside it is
+        the agent's own scratch, not the user's inbox.
+
+        What is READ, though, is the workspace directory that link is made
+        from, not the link: ``prepare_session_dir`` writes a target relative
+        to the server's CWD (``DATA_DIR`` is commonly relative in
+        development), so resolving the link from the session dir lands
+        nowhere. The two always name the same directory by construction, and
+        only one of them is a path this process can open from anywhere.
+        """
+        try:
+            if not (workdir / UPLOADS_DIRNAME).is_symlink():
+                return None
+        except OSError:
+            return None
+        return user_uploads_dir(user_email) if user_email else None
 
     async def spawn(self, *, workdir: Path, env: dict, argv: list) -> KaiEngineHandle:
         return self._handle(
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
             env=env,
+            uploads_dir=self._uploads_dir(workdir, env.get("AGNES_USER_EMAIL", "")),
         )
+
+    @property
+    def can_prepare(self) -> bool:
+        """False once an engine build has answered 404 to a pre-warm.
+
+        Read before a pre-warm is scheduled, so on such a deployment nothing is
+        reported as started and nothing is audited — the request that
+        discovered it is the only one that is ever paid for.
+        """
+        return not self._prepare_unsupported
+
+    async def _prepare_bearer(self, chat_id: str, user_email: str) -> str:
+        """This chat's pre-warm token, minted only when there is no live one.
+
+        See ``_prepare_tokens``: a mint is a database INSERT that nothing ever
+        cleans up, so a pre-warm must not make one per focus.
+        """
+        now = int(time.time())
+        # Drop what has expired before reading, so the map cannot grow with one
+        # entry per chat this process has ever pre-warmed.
+        self._prepare_tokens = {cid: v for cid, v in self._prepare_tokens.items() if v[1] > now}
+        cached = self._prepare_tokens.get(chat_id)
+        if cached is not None and cached[1] - now >= _TOKEN_REFRESH_MARGIN_SECONDS:
+            return cached[0]
+        token, expires_at = await asyncio.to_thread(self._mint, user_email, chat_id)
+        self._prepare_tokens[chat_id] = (token, expires_at)
+        return token
+
+    async def prepare(self, *, chat_id: str, user_email: str) -> bool:
+        """Ask the engine to build this chat's sandbox now, without a turn.
+
+        The engine's pre-model envelope — the container, the workspace
+        materialization, the SDK process and the MCP connects it blocks on —
+        is the same work whether it runs while the user is typing or while
+        they are waiting at a blank screen. On a new chat it is most of the
+        wait: turns that spawned one measured 970–5191 ms to their first frame
+        and seconds more inside the sandbox, against 530–646 ms for a turn that
+        reconnected to a process already running. This asks for that work up
+        front so the first message only has to be handed to a live process.
+
+        Returns whether the engine accepted the pre-warm. Every failure is a
+        ``False`` and never a raise: nobody is waiting on this call, so it must
+        not be able to fail a session that would otherwise work. Two of those
+        are not failures at all — an engine build without the route answers
+        404 (the same "this build does not speak it" that
+        ``app/chat/kai_engine_files.py`` folds into ``supported: false``), and
+        a chat with a turn already in flight answers 409, which means the
+        sandbox this would have built is already there.
+        """
+        if self._prepare_unsupported:
+            return False
+        try:
+            uuid.UUID(chat_id)
+        except (ValueError, TypeError):
+            # The engine keys chats by uuid, so a pre-provider-switch
+            # `chat_<hex>` id cannot name one. `_handle` turns that into the
+            # dead handle a user sees; here there is no user waiting on an
+            # answer, so it is simply not a pre-warmable chat.
+            return False
+        try:
+            token = await self._prepare_bearer(chat_id, user_email)
+        except Exception:  # noqa: BLE001 - a pre-warm never surfaces its own failure
+            logger.debug("kai engine prepare: could not mint a session token", exc_info=True)
+            return False
+        try:
+            async with httpx.AsyncClient(
+                transport=self._transport,
+                timeout=httpx.Timeout(
+                    _PREPARE_TIMEOUT_SECONDS,
+                    connect=_CONNECT_TIMEOUT_SECONDS,
+                ),
+            ) as client:
+                resp = await client.post(
+                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/prepare",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={},
+                )
+        except Exception:  # noqa: BLE001 - see the docstring: never raises
+            logger.debug("kai engine prepare: request failed for %s", chat_id, exc_info=True)
+            return False
+        if resp.status_code == 404:
+            # Not an outage: an engine build without the route. Latch it so the
+            # deployment stops paying for a capability it does not have.
+            logger.info("kai engine prepare: this engine build has no prepare route; pre-warm disabled")
+            self._prepare_unsupported = True
+            return False
+        if resp.status_code == _CONFLICT_STATUS:
+            # A turn is already in flight, so the sandbox this would have built
+            # is already there. Nothing to do, and nothing wrong.
+            logger.debug("kai engine prepare for %s: a turn already holds the chat", chat_id)
+            return False
+        if resp.status_code >= 400:
+            logger.info("kai engine prepare for %s refused: HTTP %s", chat_id, resp.status_code)
+            return False
+        return True
 
     async def pause(self, handle: KaiEngineHandle) -> None:
         # Nothing to snapshot: the transcript lives in the engine's own store
@@ -1246,7 +1597,13 @@ class KaiEngineProvider:
             if session is None:
                 raise RuntimeError(f"no session row for {chat_id!r}")
             user_email = session.user_email
-        return self._handle(chat_id=chat_id, user_email=user_email, env=env)
+        # No session dir here (the Protocol hands resume env, not a workdir),
+        # so the uploads link `spawn` reads is resolved from the layout that
+        # created it. The co-session case `spawn` gets for free from the
+        # absent link is carried on env instead — a co-drive session has no
+        # personal workspace to deliver, and must not acquire its owner's.
+        uploads_dir = None if str(env.get("AGNES_CO_SESSION", "")) == "1" else user_uploads_dir(user_email)
+        return self._handle(chat_id=chat_id, user_email=user_email, env=env, uploads_dir=uploads_dir)
 
     async def keepalive(self, handle: KaiEngineHandle, *, timeout_seconds: int) -> None:
         return None

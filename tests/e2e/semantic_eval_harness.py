@@ -348,6 +348,10 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         semantic_layer["cache_ttl_hours"] = DEFAULT_TTL_SECONDS // 3600
 
     context: dict[str, Any] = {
+        # The eval models an analyst-facing instance, where the CLI exists. The
+        # engine sandbox's no-CLI rendering is a different document and is
+        # covered in tests/test_claude_md_renderer.py, not here.
+        "has_cli": True,
         "instance": {"name": "Agnes Eval", "subtitle": ""},
         "server": {"url": "https://agnes.example.com", "hostname": "agnes.example.com"},
         "sync_interval": "1h",
@@ -370,6 +374,10 @@ def render_workspace_prompt(*, has_models: bool) -> str:
         # facts feature is off for both arms, same as an instance that hasn't
         # enabled it.
         "facts": {"enabled": False},
+        # Referenced unconditionally by the "Documents" section (TEAG-21). The
+        # eval has no document corpus, so the inventory is empty — the rule
+        # that connected file sources are collections still renders.
+        "collections": {"entries": [], "total": 0},
         "marketplaces": [],
         "user": {
             "id": "u-eval",

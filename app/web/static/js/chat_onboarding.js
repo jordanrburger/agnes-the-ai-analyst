@@ -333,9 +333,31 @@ function runStep(key) {
   if (step.href) window.location.href = step.href;
 }
 
+// The operator's kill switch: `features.onboarding_enabled`, stamped on every
+// page by `_app_scripts.html`. Mirrors `_onboardingEnabled` in tour.js,
+// including the rule that UNDEFINED MEANS ON — only an explicit `false`
+// disables, so a page or test that never rendered the flag keeps the
+// pre-switch behaviour.
+//
+// Scope is deliberate: the checklist and the guided tour go, the chat's own
+// greeting and the empty-Stack package recommendation stay. Those answer the
+// user's question rather than narrating over it, so an operator who silences
+// the walkthrough is not asking to lose them.
+function onboardingEnabled() {
+  return window._agOnboardingEnabled !== false;
+}
+
 function renderJourneyPanel() {
   const el = document.getElementById("chat-journey");
   if (!el) return;
+  // Onboarding off: hide rather than merely skip. The container ships `hidden`
+  // and the rail does not render it at all when the switch is off, but a
+  // repaint triggered after the panel was already filled (a step landing, a
+  // refresh event) must not leave the last painted checklist on screen.
+  if (!onboardingEnabled()) {
+    el.hidden = true;
+    return;
+  }
   if (!ready || dismissed) {
     el.hidden = true;
     return;
@@ -718,6 +740,10 @@ function tourModule() {
 }
 
 function maybeAutoLaunchTour() {
+  // tour.js refuses every launch on its own when the switch is off — this is
+  // the cheap half of the same gate: it keeps the module fetch itself off the
+  // first-visit path an operator has turned off.
+  if (!onboardingEnabled()) return;
   if (!chatMode) return; // the first step anchors on /chat's composer
   if (!isNewcomer()) return;
   // An admin whose instance is not set up yet is not the audience for this.
@@ -847,6 +873,32 @@ function rememberNudgeDismissed() {
   }
 }
 
+// There are TWO channels to offer now, and the nudge fires when EITHER is
+// offerable. It used to be gated on Telegram alone, which meant an instance
+// with no bot configured — the common case — never made the offer at all,
+// even though the browser's own notifications need no operator setup.
+
+// Telegram: configured by the operator, and this user not already reachable
+// there. `notifyLinked === true` is the only state that means "linked";
+// null is "unknown" and still worth offering.
+function telegramOfferable() {
+  return !!telegramBot() && notifyLinked !== true;
+}
+
+// This browser: the module that owns the channel (js/chat_session_status.js,
+// on every rail page), a Notification API, a permission the user has not
+// already refused, and the preference still off. A hard "denied" is NOT
+// offerable — the browser will never show the prompt again, so the button
+// would be a dead end, which is exactly what the Telegram gate exists to
+// prevent.
+function browserNotifyOfferable() {
+  const mod = window.agnesSessionStatus;
+  if (!mod || typeof mod.enableBrowserNotifications !== "function") return false;
+  if (!("Notification" in window)) return false;
+  if (window.Notification.permission === "denied") return false;
+  return !mod.isBrowserNotifyEnabled();
+}
+
 // Fire the offer, but only while the user is actually looking. A card rendered
 // into a hidden tab would be scrolled past unread when they return — and the
 // whole point is the moment of recognition ("right, I did walk away"). So when
@@ -881,29 +933,43 @@ async function showNotifyNudge() {
   // Re-read the link state at offer time rather than trusting the page-load
   // snapshot: the user may have linked in another tab since boot.
   await loadNotifyState();
-  if (notifyLinked === true) return;
+  // Which channels are still worth offering, decided HERE and not when the
+  // timer was armed 45 s ago — either one may have been settled since.
+  const telegram = telegramOfferable();
+  const browser = browserNotifyOfferable();
+  if (!telegram && !browser) return;
   if (!hooks.renderAssistant || !hooks.appendNode) return;
   nudgeOffered = true;
 
   const bot = telegramBot();
+  // Channel-neutral: the card below names the channels, and with Telegram
+  // unconfigured (or already linked) naming it in the intro would advertise
+  // a button that isn't there.
   hooks.renderAssistant(
     stillRunning
-      ? "This one's taking a while. I can ping you on **Telegram** the moment it's done — then you're free to close the tab."
-      : "That finished while you were away. I can ping you on **Telegram** next time, so you don't have to keep the tab open.",
+      ? "This one's taking a while. I can notify you the moment it's done — then you're free to switch tabs."
+      : "That finished while you were away. I can notify you next time, so you don't have to keep the tab open.",
   );
 
   const card = document.createElement("div");
   card.className = "msg msg-assistant cloud-chat-notifycard-wrap";
+  // One primary action at most: with both channels on offer the browser one
+  // leads (a single click, nothing to link) and Telegram steps back to
+  // secondary; alone, Telegram is the primary it always was.
+  const telegramBtnClass = browser ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
   card.innerHTML = `
     <div class="msg-avatar" aria-hidden="true">A</div>
     <div class="msg-bubble">
       <div class="cloud-chat-notifycard">
         <div class="cloud-chat-notifycard-label">Get notified</div>
         <div class="cloud-chat-notifycard-foot">
-          <button type="button" class="btn btn-primary btn-sm" data-notify-link>Ping me on Telegram</button>
+          ${browser ? '<button type="button" class="btn btn-primary btn-sm" data-notify-browser>Notify me in this browser</button>' : ""}
+          ${telegram ? `<button type="button" class="${telegramBtnClass}" data-notify-link>Ping me on Telegram</button>` : ""}
           <button type="button" class="btn btn-secondary btn-sm" data-notify-dismiss>Not now</button>
         </div>
-        <div class="cloud-chat-notifycard-steps" hidden>
+        ${
+          telegram
+            ? `<div class="cloud-chat-notifycard-steps" hidden>
           <ol>
             <li>Message <code>/start</code> to <strong>@${escapeHtml(bot)}</strong> on Telegram</li>
             <li>Enter the 6-digit code it replies with</li>
@@ -914,7 +980,9 @@ async function showNotifyNudge() {
             <button type="button" class="btn btn-primary btn-sm" data-notify-verify>Verify</button>
           </div>
           <div class="cloud-chat-notifycard-err" role="alert" hidden></div>
-        </div>
+        </div>`
+            : ""
+        }
         <div class="cloud-chat-notifycard-hint">Change this any time in <a href="/me/profile#notifications">your profile</a>.</div>
       </div>
     </div>`;
@@ -934,11 +1002,40 @@ async function showNotifyNudge() {
     card.querySelector(".cloud-chat-notifycard-label").after(done);
   };
 
-  card.querySelector("[data-notify-link]").addEventListener("click", () => {
-    steps.hidden = false;
-    card.querySelector("[data-notify-code]").focus();
-    if (hooks.scrollToBottom) hooks.scrollToBottom();
-  });
+  // The browser channel settles in one click — permission granted, preference
+  // stored, nothing to link and nothing to type. Anything else (the user
+  // dismissed the prompt, or the browser refused it) leaves the card standing
+  // so Telegram, or a second attempt from the profile, is still reachable.
+  const browserBtn = card.querySelector("[data-notify-browser]");
+  if (browserBtn) {
+    browserBtn.addEventListener("click", async () => {
+      browserBtn.disabled = true;
+      let permission = "default";
+      try {
+        permission = await window.agnesSessionStatus.enableBrowserNotifications();
+      } catch (_) {
+        permission = "default";
+      }
+      if (permission !== "granted") {
+        browserBtn.disabled = false;
+        return;
+      }
+      hooks.renderAssistant("Done — I'll notify you here.");
+      if (hooks.scrollToBottom) hooks.scrollToBottom();
+      // The question is answered; leaving the buttons up would invite it again.
+      foot.remove();
+      if (steps) steps.remove();
+    });
+  }
+
+  const linkBtn = card.querySelector("[data-notify-link]");
+  if (linkBtn) {
+    linkBtn.addEventListener("click", () => {
+      steps.hidden = false;
+      card.querySelector("[data-notify-code]").focus();
+      if (hooks.scrollToBottom) hooks.scrollToBottom();
+    });
+  }
 
   card.querySelector("[data-notify-dismiss]").addEventListener("click", () => {
     rememberNudgeDismissed();
@@ -947,7 +1044,10 @@ async function showNotifyNudge() {
     settle("No problem — you can switch this on later in your profile.");
   });
 
+  // Everything below belongs to the Telegram block, which is absent when that
+  // channel isn't on offer.
   const verifyBtn = card.querySelector("[data-notify-verify]");
+  if (!verifyBtn) return;
   // Enter submits — the field is a one-time-code input, and it sits in a chat
   // thread whose own composer submits on Enter, so doing nothing here reads as
   // broken. Not a <form> (this card lives inside the message list).
@@ -1002,7 +1102,17 @@ function reasonFor(item) {
 // Show the in-chat gap-resolver card. Returns true if it took over the turn
 // (caller must NOT send the message to the model yet — the card's "Add &
 // continue" button resubmits once the Stack is ready).
-async function maybeShowGapResolver(text) {
+//
+// `composedText` (defaults to `text` when the caller has nothing more to add)
+// is what the CTA actually resubmits: `text` here is the raw prompt the user
+// typed, used only to phrase the card's intent — the composer may have
+// already merged an attachment reference into a SETTLED, uploaded message
+// before onboarding ever saw it, and that reference lives only in
+// `composedText`. Resubmitting the raw prompt instead re-consumed nothing
+// (the files were already taken off the composer on the first pass) and, for
+// an attachment-only prompt, resubmitted an empty string that the send guard
+// silently dropped.
+async function maybeShowGapResolver(text, composedText = text) {
   if (journey.stack_setup_done) return false;
   let items;
   try {
@@ -1071,7 +1181,7 @@ async function maybeShowGapResolver(text) {
     hooks.renderAssistant(
       `Done — added ${added} package${added === 1 ? "" : "s"} to your Stack. Now let me answer what you actually asked:`,
     );
-    hooks.resubmit(text);
+    hooks.resubmit(composedText);
   });
 
   return true;
@@ -1219,6 +1329,10 @@ export async function initChatOnboarding(h) {
 // the "?" replay is omitted (chatMode stays false). Safe to call when there is
 // no #chat-journey (no-op via renderJourneyPanel's guard).
 export async function mountJourneyPanel() {
+  // Before any wiring or fetch: with onboarding off there is no card to mount
+  // into and no menu entry to wire, so this is a no-op rather than two DOM
+  // lookups and a /api/chat/journey round trip on every rail page.
+  if (!onboardingEnabled()) return;
   wireRestartOnboardingMenuItem();
   wireRefreshListener();
   if (ready) {
@@ -1237,7 +1351,14 @@ export async function mountJourneyPanel() {
 // Called from submitUserMessage right after the user bubble is rendered and
 // before the message is sent to the model. Returns true when onboarding has
 // taken over the turn (the model send must be skipped).
-export async function onUserMessage(text, { synced } = {}) {
+//
+// `text` is always the RAW prompt the user typed — command matching
+// (maybeHandleAddCommand) and the gap-resolver's phrasing both work off what
+// was actually said. `composedText`, when the caller has it, is the SETTLED
+// message actually due to be sent — attachments merged in, uploads already
+// awaited — and is only ever needed for the gap-resolver's resubmit, which
+// must not re-consume the composer's (already-taken) attachments.
+export async function onUserMessage(text, { synced, composedText } = {}) {
   if (!ready) return false;
   greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
@@ -1245,7 +1366,7 @@ export async function onUserMessage(text, { synced } = {}) {
   // Parity command takes precedence — "add X" is an action, not a question.
   if (await maybeHandleAddCommand(text)) return true;
 
-  return maybeShowGapResolver(text);
+  return maybeShowGapResolver(text, composedText);
 }
 
 // Called by chat.js the moment a submit is accepted — before the socket, the
@@ -1272,8 +1393,10 @@ export function noteTurnStarted() {
   if (!chatMode) return; // no thread to render an offer into
   turnLive = true;
   if (nudgeOffered || nudgeDismissed()) return;
-  if (!telegramBot()) return; // channel not configured on this instance
-  if (notifyLinked === true) return; // already reachable — nothing to ask for
+  // Bail only when NOTHING is offerable; either channel on its own is an
+  // offer worth making. Re-checked at offer time too (showNotifyNudge) —
+  // this is just the cheap way not to arm a timer for nobody.
+  if (!telegramOfferable() && !browserNotifyOfferable()) return;
   turnTimer = setTimeout(scheduleNudge, LONG_RUN_MS);
 }
 

@@ -146,6 +146,8 @@ class TestRegistration:
             "distribution-mirror",
             "webhook-deliver",
             "knowledge-packaging",
+            "conversation-export",
+            "session-facets",
             "analytics-rebuild",
             "collections-purge",
             "corpus-extraction",
@@ -153,6 +155,8 @@ class TestRegistration:
             "sharepoint-acl-sync",
             "sharepoint-subtree-sweep",
             "sharepoint-facts-extraction",
+            "next-action-mining",
+            "support-sync",
         }
 
 
