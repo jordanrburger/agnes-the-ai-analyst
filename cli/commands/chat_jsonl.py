@@ -24,7 +24,9 @@ startup at the checkpoints around those calls, as the spec requires.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
 import os
 import queue
 import signal
@@ -33,7 +35,7 @@ import threading
 import traceback
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, BinaryIO, NamedTuple
+from typing import Any, BinaryIO, NamedTuple, Protocol
 from urllib.parse import quote
 
 from cli.client import AgnesTransportError, ApiSseError, RedirectHardStop, api_delete, api_get, api_post
@@ -41,6 +43,7 @@ from cli.client import AgnesTransportError, ApiSseError, RedirectHardStop, api_d
 PROTOCOL = 1
 LIMITS = {
     "stdin_line_bytes": 1024 * 1024,
+    "op_id_bytes": 128,
     "history_messages": 200,
     "message_content_bytes": 256 * 1024,
     "event_payload_bytes": 4 * 1024 * 1024,
@@ -48,6 +51,19 @@ LIMITS = {
 CAPABILITIES = ["send", "cancel", "upload", "history", "delete", "exit", "approve", "answer", "artifacts"]
 POOL_QUEUE_MAX = 8
 POOL_SIZE = 2
+# How many recent `op_id`s the duplicate check remembers. `op_id_bytes`
+# bounds one id; this bounds how many are retained, so neither axis of
+# `seen_op_ids` is client-controlled without limit.
+OP_ID_WINDOW = 4096
+# `_call_with_deadline` statuses.
+CALL_OK = "ok"
+CALL_DEADLINE = "deadline"
+CALL_REFUSED = "refused"
+# How many abandoned calls may still be unwinding before a new one is
+# refused outright, and how long an expired call gets to unwind after its
+# request was cancelled before it counts as abandoned.
+MAX_ABANDONED_CALLS = 8
+ABANDON_GRACE_S = 0.25
 # Bounded hand-off between the stdin reader thread and `_main_loop`: once
 # this many unprocessed lines are queued the reader stops reading, so an
 # over-eager client backs up in the OS pipe (where the kernel bounds it)
@@ -76,11 +92,26 @@ _SIGNAL_EXIT_CODES = {"sigint": 130, "sigterm": 143}
 
 
 def _env_float(name: str, default: float) -> float:
+    """Read one `AGNES_CHAT_JSONL_*` deadline override, or the default.
+
+    Only a finite, strictly positive value is accepted. `nan` and `inf`
+    parse as floats, so the `ValueError` fallback alone let them through —
+    and `Thread.join(nan)` raises while an infinite timeout overflows the
+    platform clock conversion, which would surface to the client as
+    `FATAL code=internal` instead of the operation's own result. A bad
+    value is ignored exactly like an unparsable one: the documented
+    default wins.
+    """
     raw = os.environ.get(f"AGNES_CHAT_JSONL_{name}")
+    if not raw:
+        return default
     try:
-        return float(raw) if raw else default
+        value = float(raw)
     except ValueError:
         return default
+    if not math.isfinite(value) or value <= 0:
+        return default
+    return value
 
 
 CANCEL_DEADLINE_S = _env_float("CANCEL_DEADLINE_S", 10.0)
@@ -106,14 +137,29 @@ class Rejected(NamedTuple):
     message: str
 
 
-def parse_command(raw: bytes, seen_op_ids: set[str]) -> Command | Rejected:
+class _OpIdMemory(Protocol):
+    """What `parse_command` needs of a duplicate-`op_id` memory: `in`, `.add`.
+
+    Satisfied by `_SeenOpIds` (the real, bounded one) and by a plain `set`,
+    which is what the unit tests hand it.
+    """
+
+    def __contains__(self, op_id: object) -> bool: ...
+
+    def add(self, op_id: str) -> None: ...
+
+
+def parse_command(raw: bytes, seen_op_ids: _OpIdMemory) -> Command | Rejected:
     """Validate one stdin line into a `Command` or a `Rejected`.
 
     Precedence exactly: line length -> UTF-8 -> JSON object -> `op_id`
-    present (non-empty str) -> unique -> `op` known -> required fields
-    present, right type, non-empty. An `op_id` is consumed (added to
-    `seen_op_ids`) the instant it passes the uniqueness check, whether or
-    not the rest of the line goes on to validate.
+    present (non-empty str) -> within `op_id_bytes` -> unique -> `op`
+    known -> required fields present, right type, non-empty. An `op_id` is
+    consumed (added to `seen_op_ids`) the instant it passes the uniqueness
+    check, whether or not the rest of the line goes on to validate.
+
+    `seen_op_ids` is the caller's duplicate memory — `_SeenOpIds` in the
+    real loop, a plain `set` in tests; only `in` and `.add` are used.
     """
     if len(raw) > LIMITS["stdin_line_bytes"]:
         return Rejected("line_too_long", None, None, "stdin line exceeds stdin_line_bytes")
@@ -134,6 +180,13 @@ def parse_command(raw: bytes, seen_op_ids: set[str]) -> Command | Rejected:
     op_id = obj.get("op_id")
     if not isinstance(op_id, str) or not op_id:
         return Rejected("missing_op_id", None, None, "op_id must be a non-empty string")
+    if len(op_id.encode("utf-8")) > LIMITS["op_id_bytes"]:
+        # Checked BEFORE the id is remembered: an `op_id` is a correlation
+        # handle, and without its own cap a client could push nearly a
+        # whole `stdin_line_bytes` line into the duplicate-check memory on
+        # every command. Uncorrelated (`op_id: null`) on purpose — an id
+        # this side refuses is not one to echo back.
+        return Rejected("op_id_too_long", None, None, f"op_id exceeds op_id_bytes ({LIMITS['op_id_bytes']})")
     if op_id in seen_op_ids:
         return Rejected("duplicate_op_id", None, op_id, f"op_id {op_id!r} was already used")
     seen_op_ids.add(op_id)
@@ -474,14 +527,89 @@ def _arm_hard_deadline(code: int) -> None:
     timer.start()
 
 
-def _call_with_deadline(fn: Callable[[], Any], deadline_s: float) -> tuple[bool, Any, BaseException | None]:
-    """Run `fn` on a throwaway daemon thread, abandoning it at `deadline_s`.
+def _close_quietly(client: Any) -> None:
+    """Close an httpx client, swallowing whatever a mid-request close raises."""
+    if client is None:
+        return
+    with contextlib.suppress(BaseException):  # best-effort: the call is already abandoned
+        client.close()
 
-    Returns `(completed, value, exc)`; `completed=False` means the deadline
-    won and the call is abandoned — Python cannot kill a blocked thread, so
-    the request keeps running with its own per-operation httpx timeouts and
-    its late result is discarded (exactly the `side_effects: "possible"`
-    contract the protocol publishes for a deadline expiry).
+
+class _RequestCancel:
+    """Handle that lets an expired deadline actually stop its request.
+
+    `adopt` is handed to `api_*` as `on_client`, so this object holds the
+    call's own (per-call) httpx client; `cancel` closes it, which makes the
+    blocked request raise and the worker thread unwind instead of sitting
+    on a socket — and, for `upload`, instead of holding the open file
+    until the server finally answers. `adopt` after `cancel` (the request
+    started in the same instant the deadline fired) closes immediately, so
+    no client can slip through unclosed.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._client: Any = None
+        self._cancelled = False
+
+    def adopt(self, client: Any) -> None:
+        with self._lock:
+            if not self._cancelled:
+                self._client = client
+                return
+        _close_quietly(client)
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancelled = True
+            client, self._client = self._client, None
+        _close_quietly(client)
+
+
+class _AbandonedCalls:
+    """Process-wide cap on calls whose thread outlived even its cancellation.
+
+    Cancellation makes an expired call unwind in practice, but nothing can
+    guarantee it: a thread blocked somewhere a close does not reach would
+    otherwise accumulate one thread (and its socket) per command. Threads
+    are registered here when they survive the post-cancel grace period and
+    capacity is released when they actually exit — checked lazily on the
+    next call, which is the only moment it matters.
+    """
+
+    def __init__(self, maximum: int) -> None:
+        self._lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        self._max = maximum
+
+    def register(self, worker: threading.Thread) -> None:
+        with self._lock:
+            self._threads.append(worker)
+
+    def at_capacity(self) -> bool:
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
+            return len(self._threads) >= self._max
+
+    def live(self) -> int:
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
+            return len(self._threads)
+
+
+_ABANDONED_CALLS = _AbandonedCalls(MAX_ABANDONED_CALLS)
+
+
+def _call_with_deadline(
+    fn: Callable[[], Any], deadline_s: float, *, cancel: Callable[[], None] | None = None
+) -> tuple[str, Any, BaseException | None]:
+    """Run `fn` on a throwaway daemon thread under a wall-clock deadline.
+
+    Returns `(status, value, exc)` where `status` is `CALL_OK` (the call
+    finished — `exc` carries whatever it raised), `CALL_DEADLINE` (the
+    deadline won; `cancel` was invoked to unwind the request and the late
+    result, if any, is discarded) or `CALL_REFUSED` (too many earlier
+    abandoned calls are still unwinding; nothing was dispatched at all).
 
     Needed because httpx's `timeout=` is a per-operation inactivity limit —
     connect, read, write, pool each get their own budget and every byte of
@@ -489,6 +617,8 @@ def _call_with_deadline(fn: Callable[[], Any], deadline_s: float) -> tuple[bool,
     scalar timeout indefinitely. The lane's published deadline is a wall
     clock from dispatch, which is what this measures.
     """
+    if _ABANDONED_CALLS.at_capacity():
+        return CALL_REFUSED, None, None
     box: dict[str, Any] = {}
 
     def body() -> None:
@@ -500,9 +630,14 @@ def _call_with_deadline(fn: Callable[[], Any], deadline_s: float) -> tuple[bool,
     worker = threading.Thread(target=body, daemon=True, name="agnes-chat-deadline-call")
     worker.start()
     worker.join(deadline_s)
+    if not worker.is_alive():
+        return CALL_OK, box.get("value"), box.get("exc")
+    if cancel is not None:
+        cancel()
+        worker.join(ABANDON_GRACE_S)  # the cancelled request normally unwinds well inside this
     if worker.is_alive():
-        return False, None, None
-    return True, box.get("value"), box.get("exc")
+        _ABANDONED_CALLS.register(worker)
+    return CALL_DEADLINE, None, None
 
 
 class Output:
@@ -825,10 +960,27 @@ class Coordinator:
                 return
             target = pc["target_op_id"]
         deadline = CANCEL_DEADLINE_S
-        completed, _resp, failure = _call_with_deadline(
-            lambda: api_post(f"/api/v1/sessions/{self.session_id}/cancel", timeout=deadline), deadline
+        canceller = _RequestCancel()
+        status, _resp, failure = _call_with_deadline(
+            lambda: api_post(f"/api/v1/sessions/{self.session_id}/cancel", timeout=deadline, on_client=canceller.adopt),
+            deadline,
+            cancel=canceller.cancel,
         )
-        if not completed:
+        if status == CALL_REFUSED:
+            with self.lock:
+                if self.pending_cancel is pc and not pc["resolved"]:
+                    pc["resolved"] = True
+                    self.emit_locked(
+                        cli_error(
+                            pc["op_id"],
+                            "cancel",
+                            "transport_error",
+                            "too many abandoned requests are still unwinding; nothing was sent",
+                            reason="abandoned_backlog",
+                        )
+                    )
+            return
+        if status == CALL_DEADLINE:
             # The published deadline is a wall clock from dispatch; httpx's
             # scalar timeout is only a per-operation inactivity budget, so a
             # response that keeps trickling would otherwise hold this slot
@@ -994,11 +1146,22 @@ class Coordinator:
         a URL.
         """
         deadline = CANCEL_DEADLINE_S
-        completed, resp, failure = _call_with_deadline(
+        status, resp, failure = _call_with_deadline(
             lambda: api_post(f"/api/v1/sessions/{self.session_id}/{suffix}", json=payload, timeout=deadline),
             deadline,
         )
-        if not completed:
+        if status == CALL_REFUSED:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    op,
+                    "transport_error",
+                    "too many abandoned requests are still unwinding; nothing was sent",
+                    reason="abandoned_backlog",
+                ),
+            )
+        if status == CALL_DEADLINE:
             # Wall clock from dispatch, not httpx's per-operation inactivity
             # budget — the same treatment `cancel`/`history`/`delete`/`upload`
             # get. This lane matters more than most: it is single-flight, so a
@@ -1101,10 +1264,21 @@ class Coordinator:
         (spec Decision 10).
         """
         deadline = HISTORY_DEADLINE_S
-        completed, resp, failure = _call_with_deadline(
+        status, resp, failure = _call_with_deadline(
             lambda: api_get(f"/api/v1/sessions/{self.session_id}/artifacts", timeout=deadline), deadline
         )
-        if not completed:
+        if status == CALL_REFUSED:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "artifacts",
+                    "transport_error",
+                    "too many abandoned requests are still unwinding; nothing was sent",
+                    reason="abandoned_backlog",
+                ),
+            )
+        if status == CALL_DEADLINE:
             # Same wall-clock reasoning as `_run_answer` above: this shares
             # that single answer thread, so a trickling GET strands every
             # approve/answer queued behind it.
@@ -1249,10 +1423,24 @@ class Coordinator:
         persisted messages, not proof the server-side run stopped.
         """
         deadline = HISTORY_DEADLINE_S
-        completed, resp, failure = _call_with_deadline(
-            lambda: api_get(f"/api/v1/sessions/{self.session_id}", timeout=deadline), deadline
+        canceller = _RequestCancel()
+        status, resp, failure = _call_with_deadline(
+            lambda: api_get(f"/api/v1/sessions/{self.session_id}", timeout=deadline, on_client=canceller.adopt),
+            deadline,
+            cancel=canceller.cancel,
         )
-        if not completed:
+        if status == CALL_REFUSED:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "history",
+                    "transport_error",
+                    "too many abandoned requests are still unwinding; nothing was sent",
+                    reason="abandoned_backlog",
+                ),
+            )
+        if status == CALL_DEADLINE:
             # Wall clock from dispatch, not httpx's per-operation inactivity
             # budget: a trickling response would otherwise keep one of the
             # two pool threads busy past the published deadline.
@@ -1268,6 +1456,11 @@ class Coordinator:
                 ),
             )
         if isinstance(failure, AgnesTransportError):
+            # A real transport failure, NOT the deadline: `reason` is what
+            # tells a client whether the request died immediately or was
+            # abandoned after its full budget, so only the deadline path
+            # may claim `deadline`. `side_effects` stays "possible" — the
+            # request may still have reached the server.
             return self._finish_pool_op(
                 op_id,
                 cli_error(
@@ -1275,7 +1468,6 @@ class Coordinator:
                     "history",
                     "transport_error",
                     getattr(failure, "user_message", str(failure)),
-                    reason="deadline",
                     side_effects="possible",
                 ),
             )
@@ -1346,18 +1538,35 @@ class Coordinator:
             data["register_as_table"] = "true"
             data["table_name"] = as_table
         deadline = UPLOAD_DEADLINE_S
-        completed, resp, failure = _call_with_deadline(
+        canceller = _RequestCancel()
+        status, resp, failure = _call_with_deadline(
             lambda: api_post(
                 "/api/chat/uploads",
                 files={"file": (p.name, fh, _guess_content_type(p))},
                 data=data,
                 timeout=deadline,
+                on_client=canceller.adopt,
             ),
             deadline,
+            cancel=canceller.cancel,
         )
-        if completed:
-            fh.close()  # an abandoned call still owns the handle; only the finished one closes it
-        else:
+        if status != CALL_DEADLINE:
+            # Only this thread may close the handle while a call could still
+            # be reading it; an abandoned call keeps it until its (now
+            # cancelled) request unwinds and drops the last reference.
+            fh.close()
+        if status == CALL_REFUSED:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "upload",
+                    "transport_error",
+                    "too many abandoned requests are still unwinding; nothing was sent",
+                    reason="abandoned_backlog",
+                ),
+            )
+        if status == CALL_DEADLINE:
             # The wall-clock deadline the protocol publishes, measured from
             # dispatch — not httpx's per-operation inactivity timeout, which
             # a slow-but-progressing upload resets forever. The lane is freed
@@ -1375,14 +1584,13 @@ class Coordinator:
                 ),
             )
         if isinstance(failure, AgnesTransportError):
-            return self._finish_pool_op(
+            return self._finish_pool_op(  # a transport failure, not the deadline — see `_run_history`
                 op_id,
                 cli_error(
                     op_id,
                     "upload",
                     "transport_error",
                     getattr(failure, "user_message", str(failure)),
-                    reason="deadline",
                     side_effects="possible",
                 ),
             )
@@ -1472,11 +1680,17 @@ class Coordinator:
         that other trigger already wrote.
         """
         deadline = DELETE_DEADLINE_S
-        completed, resp, failure = _call_with_deadline(
-            lambda: api_delete(f"/api/v1/sessions/{self.session_id}", timeout=deadline), deadline
+        canceller = _RequestCancel()
+        status, resp, failure = _call_with_deadline(
+            lambda: api_delete(f"/api/v1/sessions/{self.session_id}", timeout=deadline, on_client=canceller.adopt),
+            deadline,
+            cancel=canceller.cancel,
         )
         error: dict[str, Any] | None
-        if not completed:
+        if status == CALL_REFUSED:
+            confirmed = False
+            error = {"message": "too many abandoned requests are still unwinding; nothing was sent"}
+        elif status == CALL_DEADLINE:
             # A `delete` always ends the process, so its deadline resolves as
             # an unconfirmed delete rather than a bare `CLI_ERROR`: the wall
             # clock (not httpx's per-operation inactivity budget) is what
@@ -1768,11 +1982,17 @@ def _startup_fatal(guard: _StartupExit, out: Output, exc: BaseException, created
 
 
 def _is_exit_line(raw: bytes) -> bool:
-    """True when a buffered stdin line is a well-formed `exit` command.
+    """True when a buffered stdin line is a **valid** `exit` command.
 
-    Deliberately shallow: only the top-level `op` matters, and anything
-    that does not parse as a JSON object is not an `exit` (it will be
-    rejected as an ordinary `bad_request` once the main loop owns it). A
+    Startup peeks at buffered lines before the main loop's parser sees
+    them, so this predicate must not be laxer than that parser: a line
+    like `{"op":"exit"}` (no `op_id`) is a malformed command, and
+    accepting it here would turn a `bad_request reason=missing_op_id`
+    into a clean shutdown purely because of when it arrived. Everything
+    the main parser requires of an `exit` — a JSON object, a non-empty
+    string `op_id`, `op == "exit"` — is required here too (uniqueness is
+    the one check that cannot apply yet: no line has been consumed).
+    Anything else is left alone for the main loop to reject normally. A
     `send` whose *input text* happens to contain `{"op":"exit"}` is
     unaffected — that is a nested string, not this line's own `op`.
     """
@@ -1780,7 +2000,10 @@ def _is_exit_line(raw: bytes) -> bool:
         obj = json.loads(raw)
     except (ValueError, RecursionError):
         return False
-    return isinstance(obj, dict) and obj.get("op") == "exit"
+    if not isinstance(obj, dict) or obj.get("op") != "exit":
+        return False
+    op_id = obj.get("op_id")
+    return isinstance(op_id, str) and bool(op_id)
 
 
 def _startup_abort_reason(lines: queue.Queue[StdinItem]) -> str | None:
@@ -2077,6 +2300,38 @@ def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[StdinItem]) -> Non
         lines.put(None)
 
 
+class _SeenOpIds:
+    """Bounded duplicate-`op_id` memory: the last `OP_ID_WINDOW` ids.
+
+    `op_id` is process-unique, but remembering every id for the life of the
+    process is an allocation the client controls without limit — a long
+    session of otherwise completed commands would grow it forever. Ids are
+    kept in arrival order and the oldest is dropped once the window is
+    full, so a duplicate is always caught within the published window. That
+    window is the contract: an id recycled after `OP_ID_WINDOW` later
+    commands is no longer a correlation handle anyone can still be waiting
+    on, so accepting it is harmless.
+
+    Duck-types the `set` it replaced (`in`, `.add`) so `parse_command` and
+    its tests can be handed either.
+    """
+
+    def __init__(self, window: int = OP_ID_WINDOW) -> None:
+        self._window = window
+        self._ids: dict[str, None] = {}
+
+    def __contains__(self, op_id: object) -> bool:
+        return op_id in self._ids
+
+    def __len__(self) -> int:
+        return len(self._ids)
+
+    def add(self, op_id: str) -> None:
+        self._ids[op_id] = None
+        while len(self._ids) > self._window:
+            self._ids.pop(next(iter(self._ids)))
+
+
 def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
     """Drive `coord` from a queue of raw stdin lines (`None` means EOF).
 
@@ -2086,7 +2341,7 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
     that arrives while stdin is idle still produces `TURN_END`/`CLI_EXIT`
     promptly rather than only after the hard deadline.
     """
-    seen: set[str] = set()
+    seen = _SeenOpIds()
     while True:
         try:
             raw = lines.get(timeout=STDIN_POLL_S)

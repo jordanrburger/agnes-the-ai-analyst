@@ -36,3 +36,17 @@
   so a slowly progressing response can no longer leave a cancel pending
   (blocking later sends), occupy a worker, or leave a `delete` that never
   ends the process.
+- `agnes chat --jsonl`: an operation that hits its deadline now has its HTTP
+  request cancelled, so a slow server can no longer leave one blocked thread,
+  socket and upload file handle behind per command.
+- `agnes chat --jsonl`: `op_id` has a published 128-byte limit
+  (`bad_request reason=op_id_too_long`) and the duplicate check keeps a
+  documented window of the last 4096 ids, so a long session's memory no longer
+  grows with every completed command.
+- `agnes chat --jsonl`: a malformed `exit` line sent during startup is rejected
+  as `bad_request` instead of shutting the process down cleanly.
+- `agnes chat --jsonl`: a non-finite or non-positive `AGNES_CHAT_JSONL_*`
+  deadline override falls back to the documented default instead of failing the
+  first operation with `FATAL internal`.
+- `agnes chat --jsonl`: only an actual deadline expiry is reported as
+  `reason=deadline`; an immediate network failure is no longer disguised as one.

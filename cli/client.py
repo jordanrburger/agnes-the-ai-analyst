@@ -461,25 +461,52 @@ def _close_shared_client() -> None:
 atexit.register(_close_shared_client)
 
 
-def api_get(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:
+def api_get(
+    path: str, *, timeout: float = 30.0, on_client: Callable[[httpx.Client], None] | None = None, **kwargs
+) -> httpx.Response:
+    """`GET path`. `on_client` receives this call's own client before
+    the request, so a caller enforcing its own deadline can `close()` it and
+    make a blocked request unwind instead of leaking the thread
+    (`get_client` builds a fresh client per call, so closing it affects
+    nothing else)."""
     try:
         with get_client(timeout=timeout) as client:
+            if on_client is not None:
+                on_client(client)
             return client.get(path, **kwargs)
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"GET {path}", timeout_s=timeout) from exc
 
 
-def api_post(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:
+def api_post(
+    path: str, *, timeout: float = 30.0, on_client: Callable[[httpx.Client], None] | None = None, **kwargs
+) -> httpx.Response:
+    """`POST path`. `on_client` receives this call's own client before
+    the request, so a caller enforcing its own deadline can `close()` it and
+    make a blocked request unwind instead of leaking the thread
+    (`get_client` builds a fresh client per call, so closing it affects
+    nothing else)."""
     try:
         with get_client(timeout=timeout) as client:
+            if on_client is not None:
+                on_client(client)
             return client.post(path, **kwargs)
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"POST {path}", timeout_s=timeout) from exc
 
 
-def api_delete(path: str, *, timeout: float = 30.0, **kwargs) -> httpx.Response:
+def api_delete(
+    path: str, *, timeout: float = 30.0, on_client: Callable[[httpx.Client], None] | None = None, **kwargs
+) -> httpx.Response:
+    """`DELETE path`. `on_client` receives this call's own client before
+    the request, so a caller enforcing its own deadline can `close()` it and
+    make a blocked request unwind instead of leaking the thread
+    (`get_client` builds a fresh client per call, so closing it affects
+    nothing else)."""
     try:
         with get_client(timeout=timeout) as client:
+            if on_client is not None:
+                on_client(client)
             return client.delete(path, **kwargs)
     except httpx.HTTPError as exc:
         raise _translate_transport_error(exc, context=f"DELETE {path}", timeout_s=timeout) from exc

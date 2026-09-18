@@ -90,12 +90,17 @@ new protocol major is cut only for a breaking change.
 | limit (published in `HELLO.limits`) | value | behavior when exceeded |
 |---|---|---|
 | `stdin_line_bytes` | 1 MiB | `bad_request reason=line_too_long`; the rest of the line is discarded |
+| `op_id_bytes` | 128 | `bad_request reason=op_id_too_long` (uncorrelated, `op_id: null`); the id is not remembered |
 | `history_messages` | 200 | most recent kept, `history_truncated: true` |
 | `message_content_bytes` | 256 KiB | per history message, `content` cut, `content_truncated: true` on that message |
 | `event_payload_bytes` | 4 MiB | a single SSE payload above this is not emitted; replaced by `EVENT{event:{type:"<original type>", truncated:true, bytes:N}}` and counted in `TURN_END.dropped_records` |
 
 Every stdin command carries a required, non-empty, process-unique string
-`op_id`. Records not caused by a command (`HELLO`, `SESSION`, `CLI_EXIT`,
+`op_id` of at most `op_id_bytes` UTF-8 bytes. Uniqueness is checked against
+a **window of the last 4096 accepted ids**, not the whole session: an id
+recycled after more than 4096 later commands is accepted again (it is no
+longer a correlation handle anything can be waiting on), which is what
+keeps the duplicate memory bounded on both axes. Records not caused by a command (`HELLO`, `SESSION`, `CLI_EXIT`,
 `FATAL`, uncorrelated validation errors) carry `op_id: null`. `op_id` gives
 correlation only — it is not an idempotency key and never triggers a retry.
 Responses to different commands may arrive in any order; only records of one
@@ -128,8 +133,10 @@ Responses to different commands may arrive in any order; only records of one
    the writer blocks on the OS pipe like it would on any slow consumer.
    There is no `startup_queue_full` response — `bad_request.reason` has no
    such value. `exit`, EOF and signals
-   during startup abort it: startup is checked for a buffered `exit`/EOF
-   around each session call, and an abort emits `CLI_EXIT` (`reason=exit`
+   during startup abort it: startup is checked for a buffered **valid**
+   `exit` (a malformed one — no `op_id`, not JSON — is not a shutdown
+   trigger; it stays a `bad_request` the main loop emits once the session
+   is up) or EOF around each session call, signal first, and an abort emits `CLI_EXIT` (`reason=exit`
    or `eof`, exit code 0) with **no** `SESSION` record — the created
    session, if any, is reported in `CLI_EXIT.session_id` so the client can
    resume or delete it rather than leak it. An abort supersedes anything
@@ -216,17 +223,17 @@ a manual refresh. Two empty polls do not prove the turn produced nothing;
 discovery is eventual by design.
 
 Validation precedence for a stdin line: line length, UTF-8, JSON object,
-`op_id` present (string, non-empty), `op_id` unique, `op` known, fields
-present with the right type and non-empty, unknown fields ignored. The first
-failure wins; its `bad_request` record carries `reason` from the closed
-list: `line_too_long`, `invalid_utf8`, `not_json_object`, `missing_op_id`,
-`duplicate_op_id`, `unknown_op`, `missing_field`, `invalid_field`,
-`queue_full`, `busy`, `unavailable`, `closing` (`busy` is the answer lane's
-own overflow reason — see above — never `queue_full`, which is the
-`history`/`upload` pools' reason; `unavailable` is the answer lane not
-existing at all, distinct from `busy` so a client does not retry forever
-against a lane that was never wired up — normally unreachable outside
-tests). Lines failing before `op_id`
+`op_id` present (string, non-empty), `op_id` within `op_id_bytes`, `op_id`
+unique, `op` known, fields present with the right type and non-empty,
+unknown fields ignored. The first failure wins; its `bad_request` record
+carries `reason` from the closed list: `line_too_long`, `invalid_utf8`,
+`not_json_object`, `missing_op_id`, `op_id_too_long`, `duplicate_op_id`,
+`unknown_op`, `missing_field`, `invalid_field`, `queue_full`, `busy`,
+`unavailable`, `closing` (`busy` is the answer lane's own overflow reason —
+see above — never `queue_full`, which is the `history`/`upload` pools'
+reason; `unavailable` is the answer lane not existing at all, distinct from
+`busy` so a client does not retry forever against a lane that was never
+wired up — normally unreachable outside tests). Lines failing before `op_id`
 is known produce an uncorrelated error (`op_id: null`, plus
 `rejected_op_id` for a duplicate). Rejected commands have exactly one
 `CLI_ERROR` and no lifecycle.
@@ -280,11 +287,16 @@ false` or an invented empty `data: []` as if the server had actually said so.
 `session_uncertain`, `session_archived`, `session_deleting`, `stale_target`,
 `cancel_pending`, `upload_failed`, `http_error`, `transport_error`.
 `status`/`body` accompany `http_error` and any code that wraps a server
-response. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
+response. A `transport_error`'s `reason` distinguishes *why* the op ended:
+`deadline` only when the wall-clock deadline expired, `abandoned_backlog`
+when the op was refused without being sent, `internal` for an unexpected
+exception, `closing` for shutdown — a plain httpx failure
+(connection refused, reset, DNS) carries **no** `reason`, so a client can
+tell an immediate network failure from an abandoned one. This is one
+vocabulary across every lane: `approve`, `answer` and `artifacts` follow it
+exactly as `cancel`/`history`/`delete`/`upload` do. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
 `http_error`'s `reason` is unset for most cases (the status/body already say
-enough) except `reason="malformed_response"` above. A transport failure on
-the `approve`/`answer`/`artifacts` lane carries `reason="transport"`, distinct
-from `reason="deadline"` (abandoned at the wall clock, possibly still running).
+enough) except `reason="malformed_response"` above.
 `CLI_ERROR code=transport_error reason="internal"` is a narrower case than
 the ordinary `transport_error` (`AgnesTransportError`, an httpx failure): it
 is a `cancel` whose `POST /cancel` call raised some other unexpected
@@ -452,13 +464,23 @@ current route.
 | `AGNES_CHAT_JSONL_HARD_EXIT_S` | `2.0` | the shutdown hard-deadline timer |
 | `AGNES_CHAT_JSONL_STDIN_POLL_S` | `0.25` | how often the main loop checks for a pending signal while stdin is idle (the stdin reader thread itself blocks in `readline`, not on this poll) |
 
+Every override must be a finite, strictly positive number; anything else
+(`nan`, `inf`, `0`, a negative, unparsable text) is ignored and the default
+above applies.
+
 Every one of these deadlines is a **wall clock measured from dispatch**, not
 an httpx inactivity timeout (which a response that keeps trickling resets
 forever). A deadline expiry yields `CLI_ERROR transport_error
-reason=deadline` with `side_effects: "possible"` — the underlying request is
-not cancelled (Python cannot kill a blocked thread), only abandoned; its
-late result is discarded, and the lane (control worker, pool thread, upload
-lane) is freed for the next command immediately. `delete` is the one
+reason=deadline` with `side_effects: "possible"`: the request is cancelled
+as far as a client can cancel one — that call's own HTTP connection is
+closed so the blocked request unwinds instead of holding a thread, a socket
+and (for `upload`) an open file — but the server may already have acted on
+it, so its late result is discarded rather than trusted, and the lane
+(control worker, pool thread, upload lane) is freed for the next command
+immediately. If a request somehow survives even that, it is counted: once
+8 such calls are still unwinding, the next command on any lane is refused
+outright with `CLI_ERROR transport_error reason=abandoned_backlog` and
+nothing is sent. `delete` is the one
 exception to the record shape: because a `delete` always ends the process,
 its expiry resolves as `OP_RESULT {confirmed: false, error: {message,
 side_effects}}` followed by `CLI_EXIT reason=deleted exit_code=1`, not a

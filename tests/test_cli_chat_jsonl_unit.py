@@ -97,6 +97,50 @@ class TestParseCommand:
         assert self._bad(b'{"op":"nope","op_id":"z"}').op_id == "z"
 
 
+class TestOpIdBounds:
+    """Devin round 3: an `op_id` had no size limit of its own (so each one
+    could be nearly a whole 1 MiB line) and every accepted id was retained
+    for the process lifetime. Both axes are bounded now: `op_id_bytes` in
+    `HELLO.limits`, and a published retention window.
+    """
+
+    def test_over_long_op_id_is_rejected_before_it_is_remembered(self):
+        seen: set[str] = set()
+        long_id = "x" * (j.LIMITS["op_id_bytes"] + 1)
+        r = j.parse_command(json.dumps({"op": "history", "op_id": long_id}).encode(), seen)
+        assert isinstance(r, j.Rejected)
+        assert r.reason == "op_id_too_long" and r.op_id is None and r.rejected_op_id is None
+        assert seen == set()  # never retained
+
+    def test_multibyte_op_id_is_measured_in_bytes(self):
+        seen: set[str] = set()
+        # 'č' is 2 bytes in UTF-8: 64 of them fit a 128-byte cap exactly, 65 do not
+        cap = j.LIMITS["op_id_bytes"]
+        ok = j.parse_command(json.dumps({"op": "history", "op_id": "č" * (cap // 2)}).encode(), seen)
+        assert isinstance(ok, j.Command)
+        too_long = j.parse_command(json.dumps({"op": "history", "op_id": "č" * (cap // 2 + 1)}).encode(), set())
+        assert isinstance(too_long, j.Rejected) and too_long.reason == "op_id_too_long"
+
+    def test_duplicate_is_still_caught_inside_the_window(self):
+        seen = j._SeenOpIds(window=4)
+        for i in range(4):
+            assert isinstance(
+                j.parse_command(json.dumps({"op": "history", "op_id": f"o{i}"}).encode(), seen), j.Command
+            )
+        dup = j.parse_command(json.dumps({"op": "history", "op_id": "o3"}).encode(), seen)
+        assert isinstance(dup, j.Rejected) and dup.reason == "duplicate_op_id"
+
+    def test_memory_is_bounded_to_the_window(self):
+        seen = j._SeenOpIds(window=4)
+        for i in range(100):
+            seen.add(f"o{i}")
+        assert len(seen) == 4
+        assert "o99" in seen and "o0" not in seen  # oldest forgotten, newest kept
+
+    def test_the_limit_is_published_in_hello(self):
+        assert j.hello("test")["limits"]["op_id_bytes"] == j.LIMITS["op_id_bytes"]
+
+
 class TestRecords:
     def test_hello_shape(self):
         h = j.hello("0.90.0")
@@ -917,6 +961,123 @@ class TestApproveAnswerArtifacts:
         assert _records(out)[-1]["reason"] == "unavailable"
 
 
+class TestEnvFloat:
+    """Devin round 3: `nan`/`inf` parse as floats, so the old `ValueError`
+    fallback let them through — and `Thread.join(nan)` raises, turning a
+    misconfigured deadline into `FATAL internal` on the first operation.
+    """
+
+    @pytest.mark.parametrize("raw", ["nan", "NaN", "inf", "-inf", "Infinity", "0", "-5", "abc", ""])
+    def test_rejected_values_fall_back_to_the_default(self, monkeypatch, raw):
+        monkeypatch.setenv("AGNES_CHAT_JSONL_TEST_DEADLINE_S", raw)
+        assert j._env_float("TEST_DEADLINE_S", 7.5) == 7.5
+
+    @pytest.mark.parametrize("raw,expected", [("0.5", 0.5), ("60", 60.0), ("1e3", 1000.0)])
+    def test_finite_positive_values_are_used(self, monkeypatch, raw, expected):
+        monkeypatch.setenv("AGNES_CHAT_JSONL_TEST_DEADLINE_S", raw)
+        assert j._env_float("TEST_DEADLINE_S", 7.5) == expected
+
+    def test_unset_is_the_default(self, monkeypatch):
+        monkeypatch.delenv("AGNES_CHAT_JSONL_TEST_DEADLINE_S", raising=False)
+        assert j._env_float("TEST_DEADLINE_S", 7.5) == 7.5
+
+
+class TestAbandonedCallCancellation:
+    """Devin round 3: an expired call used to be abandoned outright — its
+    thread, socket and (for `upload`) open file stayed alive, one per
+    command, until the server finally answered. The deadline now cancels
+    the underlying request by closing that call's own httpx client, and a
+    bounded registry refuses new work if threads survive even that.
+    """
+
+    def test_expired_call_cancels_and_its_thread_terminates(self):
+        blocked = threading.Event()
+        entered = threading.Event()
+        threads: list[threading.Thread] = []
+
+        def fn():
+            entered.set()
+            threads.append(threading.current_thread())
+            assert blocked.wait(5), "cancel never released the call"
+            raise RuntimeError("connection closed")  # what a closed client does to a blocked request
+
+        status, _value, _exc = j._call_with_deadline(fn, 0.05, cancel=blocked.set)
+        assert status == j.CALL_DEADLINE
+        assert entered.is_set()
+        threads[0].join(timeout=2)
+        assert not threads[0].is_alive()  # unwound, not leaked
+        assert j._ABANDONED_CALLS.live() == 0  # nothing left registered
+
+    def test_uncancellable_call_is_registered_and_later_refused(self, monkeypatch):
+        registry = j._AbandonedCalls(2)
+        monkeypatch.setattr(j, "_ABANDONED_CALLS", registry)
+        monkeypatch.setattr(j, "ABANDON_GRACE_S", 0.01)
+        stuck = threading.Event()
+        try:
+            for _ in range(2):
+                assert j._call_with_deadline(lambda: stuck.wait(5), 0.01)[0] == j.CALL_DEADLINE
+            assert registry.live() == 2
+            # at capacity: the next call is refused outright, nothing dispatched
+            dispatched = []
+            status, _v, _e = j._call_with_deadline(lambda: dispatched.append(1), 0.5)
+            assert status == j.CALL_REFUSED and dispatched == []
+        finally:
+            stuck.set()
+
+    def test_capacity_returns_when_the_threads_finally_exit(self, monkeypatch):
+        registry = j._AbandonedCalls(1)
+        monkeypatch.setattr(j, "_ABANDONED_CALLS", registry)
+        monkeypatch.setattr(j, "ABANDON_GRACE_S", 0.01)
+        stuck = threading.Event()
+        assert j._call_with_deadline(lambda: stuck.wait(5), 0.01)[0] == j.CALL_DEADLINE
+        assert registry.at_capacity() is True
+        stuck.set()
+        deadline = time.monotonic() + 2
+        while registry.at_capacity() and time.monotonic() < deadline:
+            pass
+        assert registry.at_capacity() is False
+        assert j._call_with_deadline(lambda: "done", 1.0) == (j.CALL_OK, "done", None)
+
+    def test_history_deadline_closes_the_calls_own_client(self, monkeypatch):
+        """The wiring: `api_*` hands the call's client to `on_client`, and the
+        expiry closes exactly that client."""
+        closed = threading.Event()
+        released = threading.Event()
+
+        class FakeClient:
+            def close(self):
+                closed.set()
+                released.set()
+
+        def fake_get(path, **kw):
+            kw["on_client"](FakeClient())
+            assert released.wait(5), "the deadline never closed the client"
+            raise AgnesTransportError("closed")
+
+        monkeypatch.setattr(j, "api_get", fake_get)
+        monkeypatch.setattr(j, "HISTORY_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.run_pool()
+        assert closed.is_set()
+        assert h.records()[-1]["reason"] == "deadline"
+
+    def test_refused_call_is_a_typed_error_per_lane(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(j, "_ABANDONED_CALLS", j._AbandonedCalls(0))  # always at capacity
+        monkeypatch.setattr(j, "api_get", lambda *a, **kw: pytest.fail("nothing may be dispatched"))
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("nothing may be dispatched"))
+        h = _Harness()
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and r["reason"] == "abandoned_backlog"
+        f = tmp_path / "d.csv"
+        f.write_text("x\n")
+        h.coord.handle(j.Command("upload", "u1", {"path": str(f), "kind": "data", "as_table": None}))
+        h.run_pool()
+        assert h.records()[-1]["reason"] == "abandoned_backlog"
+
+
 class TestOperationDeadlines:
     """Devin re-review: `cancel`, `history` and `delete` publish wall-clock
     deadlines but only passed httpx a scalar timeout — an inactivity budget
@@ -1054,6 +1215,48 @@ class TestAnswerLaneDeadlines:
             assert r["code"] == "transport_error" and r["reason"] == "deadline"
             assert r["side_effects"] == "possible"
             assert "f1" not in h.coord.outstanding
+        finally:
+            release.set()
+
+
+class TestTransportFailureReason:
+    """Devin round 3: `history`/`upload` labelled every `AgnesTransportError`
+    `reason="deadline"`, so a client could not tell an immediate network
+    failure from an operation abandoned after its full budget. Only the
+    deadline path may say `deadline`.
+    """
+
+    def _boom(self, *_a, **_kw):
+        raise AgnesTransportError("connection refused")
+
+    def test_history_transport_failure_is_not_labelled_deadline(self, monkeypatch):
+        monkeypatch.setattr(j, "api_get", self._boom)
+        h = _Harness()
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and r["message"] == "connection refused"
+        assert "reason" not in r and r["side_effects"] == "possible"
+
+    def test_upload_transport_failure_is_not_labelled_deadline(self, monkeypatch, tmp_path):
+        f = tmp_path / "d.csv"
+        f.write_text("x\n")
+        monkeypatch.setattr(j, "api_post", self._boom)
+        h = _Harness()
+        h.coord.handle(j.Command("upload", "u1", {"path": str(f), "kind": "data", "as_table": None}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and "reason" not in r
+
+    def test_deadline_path_still_says_deadline(self, monkeypatch):
+        started, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(j, "api_get", TestOperationDeadlines._crawling(started, release))
+        monkeypatch.setattr(j, "HISTORY_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("history", "h1", {}))
+        try:
+            h.run_pool()
+            assert h.records()[-1]["reason"] == "deadline"
         finally:
             release.set()
 
@@ -1402,6 +1605,30 @@ class TestStartupAbort:
         lines: queue.Queue = queue.Queue()
         lines.put(None)
         assert j._startup_abort_reason(lines) == "eof"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            b'{"op":"exit"}\n',  # Devin round 3: no op_id — a bad_request, not a shutdown
+            b'{"op":"exit","op_id":""}\n',
+            b'{"op":"exit","op_id":7}\n',
+            b'{"op":"exit"\n',  # not JSON at all
+        ],
+    )
+    def test_malformed_exit_is_not_an_abort(self, line):
+        lines: queue.Queue = queue.Queue()
+        lines.put(line)
+        assert j._startup_abort_reason(lines) is None
+
+    def test_malformed_exit_reaches_the_main_loop_as_bad_request(self):
+        h = _Harness()
+        lines: queue.Queue = queue.Queue()
+        lines.put(b'{"op":"exit"}\n')
+        lines.put(None)
+        assert j._main_loop(h.coord, lines) == 0
+        recs = h.records()
+        assert recs[0]["code"] == "bad_request" and recs[0]["reason"] == "missing_op_id"
+        assert recs[-1]["reason"] == "eof"  # the loop kept running; EOF ended it, not the bad line
 
     def test_send_whose_input_mentions_exit_is_not_an_abort(self):
         lines: queue.Queue = queue.Queue()

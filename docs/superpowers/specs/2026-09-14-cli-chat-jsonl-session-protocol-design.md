@@ -222,7 +222,11 @@ present with the right type and non-empty, unknown fields ignored. The
 first failure wins; its `bad_request` record carries `reason` from the
 closed list `line_too_long`, `invalid_utf8`, `not_json_object`,
 `missing_op_id`, `duplicate_op_id`, `unknown_op`, `missing_field`,
-`invalid_field`, `queue_full`, `closing`. Lines failing before
+`invalid_field`, `op_id_too_long`, `queue_full`, `closing`. `op_id` is
+capped at `op_id_bytes` (128, published in `HELLO.limits`) and the
+duplicate check remembers a window of the last 4096 accepted ids, so
+neither the size nor the number of retained ids is client-controlled
+without limit. Lines failing before
 `op_id` is known produce an uncorrelated error (`op_id: null`). Rejected
 commands have exactly one `CLI_ERROR` and no lifecycle.
 

@@ -748,6 +748,33 @@ class TestNonTurnAndShutdown:
         c.send({"op": "history", "op_id": "h1"})
         assert c.read_until("OP_RESULT", "h1")[-1]["result"]["state"] == "active"
 
+    def test_upload_deadline_frees_the_lane_over_a_real_socket(self, fake, child_factory, tmp_path):
+        """Devin round 3: an expired call must cancel its own request, not
+        leak the thread and socket. Over a real socket: the upload deadline
+        expires while the server holds the response, the op resolves, and
+        the session keeps working — including a second upload on the same
+        (single-threaded) lane."""
+        f = tmp_path / "d.csv"
+        f.write_text("a\n1\n")
+        hold = threading.Event()
+        fake.script["upload_hold"] = hold  # server sits on the response
+        c = child_factory("bot", "--jsonl", env_extra={"AGNES_CHAT_JSONL_UPLOAD_DEADLINE_S": "0.3"})
+        c.read()
+        c.read()
+        try:
+            c.send({"op": "upload", "op_id": "u1", "path": str(f)})
+            r = c.read_until("CLI_ERROR", "u1")[-1]
+            assert r["code"] == "transport_error" and r["reason"] == "deadline"
+            fake.script["upload_hold"] = None  # the next upload is answered normally
+            hold.set()  # release the held handler thread
+            c.send({"op": "upload", "op_id": "u2", "path": str(f)})
+            assert c.read_until("OP_RESULT", "u2")[-1]["result"] == {"ok": True}
+        finally:
+            fake.script["upload_hold"] = None
+            hold.set()
+        c.send({"op": "exit", "op_id": "e1"})
+        assert c.read_until("CLI_EXIT")[-1]["exit_code"] == 0 and c.exit_code() == 0
+
     def test_cancel_is_answered_while_upload_is_held(self, fake, child_factory, tmp_path):
         f = tmp_path / "d.csv"
         f.write_text("a\n")
