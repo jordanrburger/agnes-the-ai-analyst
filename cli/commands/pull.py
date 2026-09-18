@@ -21,14 +21,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
 
 import typer
 
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
 from cli.lib.pull import PullResult, run_pull
-
 
 pull_app = typer.Typer(help="Refresh registered data from the server")
 
@@ -48,7 +46,7 @@ def pull(
             "for a fast first init when an analyst only needs --remote access."
         ),
     ),
-    workspace_str: Optional[str] = typer.Option(
+    workspace_str: str | None = typer.Option(
         None,
         "--workspace",
         help=(
@@ -247,6 +245,16 @@ def pull(
                     # fields (`_FakePullResult` et al. in test_cli_pull.py).
                     "tables_via_signed_url": getattr(result, "tables_via_signed_url", 0),
                     "tables_via_app": getattr(result, "tables_via_app", 0),
+                    # #2536 — access-policied tables auto-snapshotted this
+                    # run (or declined, with why), so a scripted caller can
+                    # tell "fetched a filtered slice" apart from "still
+                    # nothing local for this table". `getattr` keeps this
+                    # tolerant of duck-typed `PullResult` stand-ins that
+                    # predate these fields.
+                    "access_policy_auto_snapshots": list(getattr(result, "access_policy_auto_snapshots", []) or []),
+                    "access_policy_auto_snapshot_skipped": list(
+                        getattr(result, "access_policy_auto_snapshot_skipped", []) or []
+                    ),
                     "duration_s": round(result.duration_s, 3),
                     "errors": result.errors,
                 }
@@ -276,6 +284,24 @@ def pull(
             f"longer read locally: {shown}{more}.\n"
             "Re-create them under a different name (`agnes snapshot create <table> --as <name>`).",
             err=True,
+        )
+
+    # #2536 (follow-up to #1979) — access-policied tables auto-fetched (or
+    # declined) this run. Same placement/posture as the withheld-names
+    # block above: printed unconditionally on stderr, before the `--quiet`
+    # early return, so a manual run and the SessionStart hook both see it.
+    auto_snapshotted = list(getattr(result, "access_policy_auto_snapshots", []) or [])
+    if auto_snapshotted:
+        typer.echo(
+            f"Auto-fetched your own filtered slice of {len(auto_snapshotted)} access-policied "
+            f"table(s): {', '.join(sorted(auto_snapshotted))}.",
+            err=True,
+        )
+    auto_snapshot_skipped = list(getattr(result, "access_policy_auto_snapshot_skipped", []) or [])
+    for skipped in auto_snapshot_skipped:
+        hint = skipped.get("hint") or ""
+        typer.echo(
+            f"note: {hint}" if hint else f"note: skipped access-policied table {skipped.get('table')!r}", err=True
         )
 
     if quiet:
