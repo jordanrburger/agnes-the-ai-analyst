@@ -570,3 +570,75 @@ def test_update_sync_reassignment_without_a_bump_drops_the_orphans_timestamp(syn
 
     if backend == "pg":
         assert repo.get_table_state("sales")["last_sync"] is None
+
+
+def test_a_name_keyed_write_cannot_touch_an_id_keyed_row(sync_repo):
+    """The mirror of the reassignment. A fallback writer is on the `'name'`
+    branch precisely because no registry row carried that name, so when the
+    key it lands on is already some table's resolved `'id'`, the write is not
+    that table's. `key_kind_upsert_sql` keeps the `'id'`, but everything else
+    would still land — and readers cannot tell, because the provenance they
+    check still says `'id'` (Devin Review on #2633)."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    repo.update_sync(table_id="sales", rows=5, file_size_bytes=5, hash="live", key_kind=KEY_KIND_ID)
+    live = repo.get_table_state("sales")
+
+    repo.update_sync(table_id="sales", rows=99, file_size_bytes=99, hash="orphan", key_kind=KEY_KIND_NAME)
+    repo.set_error("sales", "orphan blew up", key_kind=KEY_KIND_NAME)
+    repo.set_skipped("sales", "orphan skipped", key_kind=KEY_KIND_NAME)
+
+    after = repo.get_table_state("sales")
+    if backend == "pg":
+        assert after["hash"] == "live"
+        assert after["rows"] == 5
+        assert after["status"] == "ok"
+        assert not after["error"]
+        assert after["last_sync"] == live["last_sync"]
+
+
+def test_a_refused_write_records_no_history_event_either(sync_repo):
+    """If the run was not this table's to record, neither is its history
+    event — otherwise the misattribution just moves one table down."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    repo.update_sync(table_id="sales", rows=5, file_size_bytes=5, hash="live", key_kind=KEY_KIND_ID)
+    repo.update_sync(table_id="sales", rows=99, file_size_bytes=99, hash="orphan", key_kind=KEY_KIND_NAME)
+
+    if backend == "pg":
+        assert len(repo.get_sync_history("sales")) == 1
+
+
+def test_a_reassigned_row_does_not_inherit_the_previous_tables_history(sync_repo):
+    """`sync_history` carries no provenance of its own, so a trail left under
+    a reassigned key would show the previous table's runs as the new owner's
+    — in the Activity Center and in `get_sync_history` alike."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    for i in range(3):
+        repo.update_sync(table_id="sales", rows=i, file_size_bytes=1, hash=f"h{i}", key_kind=KEY_KIND_NAME)
+    assert len(repo.get_sync_history("sales")) == 3
+
+    repo.set_error("sales", "first materialize failed", key_kind=KEY_KIND_ID)
+
+    if backend == "pg":
+        # `set_error` records no history event of its own, so the new owner
+        # starts with an empty trail rather than the orphan's three successes.
+        assert repo.get_sync_history("sales") == []
+
+
+def test_a_reassigning_sync_keeps_only_its_own_history_event(sync_repo):
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    for i in range(3):
+        repo.update_sync(table_id="sales", rows=i, file_size_bytes=1, hash=f"h{i}", key_kind=KEY_KIND_NAME)
+    repo.update_sync(table_id="sales", rows=1, file_size_bytes=1, hash="mine", key_kind=KEY_KIND_ID)
+
+    if backend == "pg":
+        history = repo.get_sync_history("sales")
+        assert len(history) == 1
+        assert history[0]["rows"] == 1

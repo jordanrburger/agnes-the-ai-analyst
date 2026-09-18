@@ -42,3 +42,9 @@
   overlap; a candidate row any still-registered table resolves to is now left
   alone, and the check plus the delete run under the registry write lock for
   that key so a concurrent re-registration cannot lose its fresh state.
+- **A sync write can no longer land on another table's row.** A write from the
+  name-fallback branch is dropped when the key it targets already belongs to a
+  table that resolved it as its registry id, and a row that legitimately
+  changes hands takes neither the previous table's data nor its sync history
+  with it. (Postgres only — the frozen DuckDB app-state backend stores no
+  provenance and behaves exactly as before.)

@@ -8,6 +8,7 @@ DuckDB and PG impls converge on identical semantics.
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -17,11 +18,15 @@ from sqlalchemy.engine import Engine
 
 from src.repositories.sync_state import _deserialize_parts
 from src.sync_state_key import (
+    KEY_KIND_ID,
+    KEY_KIND_NAME,
     KEY_KIND_UNKNOWN,
     REASSIGNED_SNAPSHOT_COLUMNS,
     key_kind_upsert_sql,
     reassigned_snapshot_sql,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _status_upsert_snapshot_sql() -> str:
@@ -39,6 +44,63 @@ def _status_upsert_snapshot_sql() -> str:
 class SyncStatePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
+
+    def _claim_row(self, conn, table_id: str, key_kind: Optional[str]) -> bool:
+        """Decide whether this write may touch the row at ``table_id``, and
+        prepare the row if it is changing hands. Returns False when the write
+        must be dropped entirely.
+
+        Must be called first inside the caller's transaction: it takes
+        ``FOR UPDATE`` on the row, so the verdict and the write that follows
+        it are one critical section against a concurrent writer of the same
+        key.
+
+        Two cases, both #2606 collisions between a table's key and another's
+        (Devin Review on #2633):
+
+        **Refusal** — the caller could NOT resolve a registry row (it is on
+        the name branch, which is what ``'name'`` means) and the row is
+        already claimed as some table's ``'id'``. ``key_kind_upsert_sql``
+        keeps the ``'id'``, but everything else in the upsert would still
+        land: the live table's hash, timestamp and status replaced by an
+        unrelated one's, and readers cannot tell because the provenance they
+        check still says ``'id'``. So the write does not happen at all.
+
+        **Reassignment** — the mirror: the caller DID resolve a registry row
+        and the existing one is a ``'name'`` orphan's. The row changes hands
+        (``key_kind_upsert_sql`` upgrades it, the snapshot columns reset),
+        and its ``sync_history`` goes with it. That trail carries no
+        provenance of its own, so leaving it would show the previous table's
+        runs as the new owner's in the Activity Center and in
+        ``get_sync_history``.
+        """
+        prior = conn.execute(
+            sa.text("SELECT key_kind FROM sync_state WHERE table_id = :t FOR UPDATE"),
+            {"t": table_id},
+        ).first()
+        if prior is None:
+            return True
+        prior_kind = prior[0] or KEY_KIND_UNKNOWN
+
+        if key_kind == KEY_KIND_NAME and prior_kind == KEY_KIND_ID:
+            logger.warning(
+                "sync_state: dropping a name-keyed write to %r — that row belongs to a table "
+                "that resolved it as its registry id. The write came from the fallback branch "
+                "(no table_registry row carried this name), so it cannot be that table's. "
+                "See #2606.",
+                table_id,
+            )
+            return False
+
+        if key_kind == KEY_KIND_ID and prior_kind == KEY_KIND_NAME:
+            conn.execute(sa.text("DELETE FROM sync_history WHERE table_id = :t"), {"t": table_id})
+            logger.info(
+                "sync_state: %r changes hands — a name-keyed row is taken over by the table "
+                "that resolves it as its registry id; its snapshot and sync_history go with "
+                "the previous owner. See #2606.",
+                table_id,
+            )
+        return True
 
     def get_table_state(self, table_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -106,6 +168,11 @@ class SyncStatePgRepository:
         now = datetime.now(timezone.utc) if bump_last_sync else None
         parts_json = json.dumps(parts) if parts is not None else None
         with self._engine.begin() as conn:
+            if not self._claim_row(conn, table_id, key_kind):
+                # Neither the state nor the history event is this table's to
+                # record — attributing the run would be the same error one
+                # table down.
+                return
             conn.execute(
                 sa.text(
                     """INSERT INTO sync_state
@@ -231,6 +298,8 @@ class SyncStatePgRepository:
         that could NOT resolve a registry row never downgrades one that did.
         """
         with self._engine.begin() as conn:
+            if not self._claim_row(conn, table_id, key_kind):
+                return
             conn.execute(
                 sa.text(
                     """INSERT INTO sync_state (table_id, status, error, key_kind)
@@ -254,6 +323,8 @@ class SyncStatePgRepository:
         INSERT, and upgraded (never downgraded) on conflict.
         """
         with self._engine.begin() as conn:
+            if not self._claim_row(conn, table_id, key_kind):
+                return
             conn.execute(
                 sa.text(
                     """INSERT INTO sync_state (table_id, status, error, key_kind)

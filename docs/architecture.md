@@ -288,7 +288,14 @@ costs a live table its manifest entry and keeping it mis-advertises.
   identity replacement, not a status update: the row's whole snapshot
   (`last_sync`, `rows`, sizes, `columns`, `hash`, `parts`) is cleared, because
   preserving it — which is right while a row stays one table's — would hand
-  the new owner the previous one's hash and timestamp.
+  the new owner the previous one's hash and timestamp. Its `sync_history`
+  goes with it, since that trail carries no provenance of its own and would
+  otherwise show the previous table's runs as the new owner's. The mirror
+  case is refused outright: a write from the NAME branch (which is what the
+  branch means — no registry row carried that name) never lands on a row
+  already claimed as some table's `'id'`, because `key_kind_upsert_sql` would
+  keep the `'id'` while the rest of the write replaced that table's hash,
+  timestamp and status, and no reader could tell.
 - **Every surface, not just the loud ones.** A keyed `get_table_state(id)` is
   the same collision on a quieter surface — the registry list refuses the
   orphan and then the table page renders it. So the detail views (catalog page,

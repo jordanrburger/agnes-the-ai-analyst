@@ -91,6 +91,12 @@ class SyncStateRepository:
         parameter exists so the two repos keep identical signatures
         (``tests/db_pg/test_repo_method_parity.py``) and so a writer threads
         the provenance once, for whichever backend can keep it.
+
+        With nothing stored, this backend also cannot do what the Postgres
+        sibling does with it: refuse a write whose provenance the existing
+        row contradicts, or move a row's ``sync_history`` when it changes
+        hands. Every write here lands on whatever row holds the key, exactly
+        as it did before #2606.
         """
         now = datetime.now(timezone.utc) if bump_last_sync else None
         parts_json = json.dumps(parts) if parts is not None else None
@@ -183,6 +189,12 @@ class SyncStateRepository:
         parameter exists so the two repos keep identical signatures
         (``tests/db_pg/test_repo_method_parity.py``) and so a writer threads
         the provenance once, for whichever backend can keep it.
+
+        With nothing stored, this backend also cannot do what the Postgres
+        sibling does with it: refuse a write whose provenance the existing
+        row contradicts, or move a row's ``sync_history`` when it changes
+        hands. Every write here lands on whatever row holds the key, exactly
+        as it did before #2606.
         """
         self.conn.execute(
             """INSERT INTO sync_state (table_id, status, error)
@@ -225,6 +237,12 @@ class SyncStateRepository:
         parameter exists so the two repos keep identical signatures
         (``tests/db_pg/test_repo_method_parity.py``) and so a writer threads
         the provenance once, for whichever backend can keep it.
+
+        With nothing stored, this backend also cannot do what the Postgres
+        sibling does with it: refuse a write whose provenance the existing
+        row contradicts, or move a row's ``sync_history`` when it changes
+        hands. Every write here lands on whatever row holds the key, exactly
+        as it did before #2606.
         """
         self.conn.execute(
             """INSERT INTO sync_state (table_id, status, error)
