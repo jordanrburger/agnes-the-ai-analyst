@@ -299,7 +299,7 @@ class TestCtrlC:
     def test_keyboard_interrupt_mid_stream_cancels_and_returns_cleanly(self):
         cancel_calls = []
 
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "partial"}
             raise KeyboardInterrupt()
 
@@ -328,7 +328,7 @@ class TestCtrlC:
 
         call_count = {"n": 0}
 
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             call_count["n"] += 1
             if call_count["n"] == 1:
                 yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "partial"}
@@ -504,7 +504,7 @@ class TestTransportErrorSurvival:
     def test_interactive_transport_error_keeps_session_and_prompt_alive(self):
         call_count = {"n": 0}
 
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             call_count["n"] += 1
             if call_count["n"] == 1:
                 raise AgnesTransportError("Server didn't respond within the read timeout (30s).")
@@ -529,7 +529,7 @@ class TestTransportErrorSurvival:
         assert mock_delete.call_args.args[0] == "/api/v1/sessions/sess-1"
 
     def test_once_transport_error_exits_nonzero(self):
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             raise AgnesTransportError("Can't reach the agnes server.")
             yield  # pragma: no cover - unreachable, makes this a generator
 
@@ -551,7 +551,7 @@ class TestDoubleCtrlC:
     REPL — it's swallowed the same as the first."""
 
     def test_second_keyboard_interrupt_during_cancel_does_not_escape(self):
-        def fake_sse(path, json=None):
+        def fake_sse(path, json=None, **_kwargs):
             yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "partial"}
             raise KeyboardInterrupt()
 
@@ -698,6 +698,328 @@ class TestNextActionsTrailer:
         result = self._run_once(EVENTS_TRAILER_SPLIT, "--json")
         assert result.exit_code == 0
         assert "next_actions" in result.output
+
+
+class TestSessionHelpers:
+    def test_open_session_returns_id(self):
+        with patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "s1"})):
+            assert chat_mod._open_session("bot") == ("s1", None)
+
+    def test_open_session_404_includes_agent_list_hint(self):
+        with patch("cli.commands.chat.api_post", return_value=_resp(404, {"detail": {"code": "agent_not_found"}})):
+            sid, err = chat_mod._open_session("bot")
+        assert sid is None
+        status, _body, msg = err
+        assert status == 404 and "agnes agent list" in msg
+
+    def test_resume_session_returns_body(self):
+        body = {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": []}
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, body)) as g:
+            assert chat_mod._resume_session("s1") == (body, None)
+        assert g.call_args.args[0] == "/api/v1/sessions/s1"
+
+    def test_interactive_resume_does_not_delete_on_exit(self):
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": []}),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete") as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="hello\n/exit\n")
+        assert result.exit_code == 0, result.output
+        assert "Hello world" in result.output
+        mock_delete.assert_not_called()
+
+    def test_interactive_resume_prints_persisted_history_before_prompt(self):
+        messages = [
+            {
+                "id": "m1",
+                "role": "user",
+                "content": "hi there",
+                "tool_calls": None,
+                "created_at": "2026-01-01T00:00:00",
+            },
+            {
+                "id": "m2",
+                "role": "assistant",
+                "content": "hello back",
+                "tool_calls": None,
+                "created_at": "2026-01-01T00:00:01",
+            },
+        ]
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(
+                    200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": messages}
+                ),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        output = _clean(result.output)
+        assert "Resuming with 2 earlier message(s)" in output
+        you_idx = output.index("you: hi there")
+        agnes_idx = output.index("agnes: hello back")
+        assert you_idx < agnes_idx
+
+    def test_interactive_resume_caps_history_to_last_20(self):
+        messages = [
+            {
+                "id": f"m{i}",
+                "role": "user" if i % 2 == 0 else "assistant",
+                "content": f"message {i}",
+                "tool_calls": None,
+                "created_at": f"2026-01-01T00:00:{i:02d}",
+            }
+            for i in range(25)
+        ]
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(
+                    200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": messages}
+                ),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        output = _clean(result.output)
+        assert "Resuming with the last 20 of 25 earlier messages" in output
+        assert "message 4" not in output  # message index 4 (5th overall) is outside the last 20
+        assert "message 5" in output
+        assert "message 24" in output
+
+    def test_interactive_resume_no_messages_prints_no_resuming_line(self):
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": []}),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        assert "Resuming with" not in result.output
+
+    def test_interactive_resume_skips_empty_content_message(self):
+        messages = [
+            {"id": "m1", "role": "assistant", "content": "", "tool_calls": [{"name": "search"}], "created_at": "t"},
+            {"id": "m2", "role": "user", "content": "real message", "tool_calls": None, "created_at": "t2"},
+        ]
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(
+                    200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": messages}
+                ),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        output = _clean(result.output)
+        assert "Resuming with 2 earlier message(s)" in output
+        assert "agnes: " not in output
+        assert "you: real message" in output
+
+    def test_interactive_resume_strips_next_actions_trailer_from_assistant_content(self):
+        messages = [
+            {
+                "id": "m1",
+                "role": "assistant",
+                "content": "here you go\n```next_actions\n- a\n- b\n```",
+                "tool_calls": None,
+                "created_at": "t",
+            },
+        ]
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(
+                    200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": messages}
+                ),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete"),
+        ):
+            result = runner.invoke(app, ["chat", "--session", "s1"], input="/exit\n")
+        assert result.exit_code == 0, result.output
+        output = _clean(result.output)
+        assert "agnes: here you go" in output
+        assert "next_actions" not in output
+        assert "- a" not in output
+        assert "- b" not in output
+
+
+class TestDispatchAndFlags:
+    def test_leading_session_option_is_forwarded_to_repl(self):
+        with (
+            patch(
+                "cli.commands.chat.api_get",
+                return_value=_resp(200, {"session_id": "s1", "agent_id": "a1", "state": "active", "messages": []}),
+            ),
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete") as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "--session=s1"], input="hi\n/exit\n")
+        assert result.exit_code == 0, result.output
+        mock_delete.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["chat", "bot", "--session", "s1"],
+            ["chat", "--agent", "bot", "--session", "s1"],
+            ["chat", "bot", "--jsonl", "--once", "x"],
+            ["chat", "bot", "--jsonl", "--json"],
+            ["chat", "bot", "--protocol", "1"],
+            ["chat"],
+        ],
+    )
+    def test_invalid_flag_combinations_exit_2(self, argv):
+        result = runner.invoke(app, argv)
+        assert result.exit_code == 2, result.output
+
+    def test_jsonl_with_once_message(self):
+        result = runner.invoke(app, ["chat", "bot", "--jsonl", "--once", "x"])
+        assert "--jsonl cannot be combined with --once or --json." in _clean(result.output)
+
+
+SESSION_ROWS = [
+    {
+        "id": "s-pinned",
+        "surface": "web",
+        "title": "Pinned one",
+        "started_at": "2026-09-01T10:00:00+00:00",
+        "last_message_at": "2026-09-02T10:00:00+00:00",
+        "message_count": 4,
+        "paused": False,
+        "agent_id": "a1",
+        "pinned": True,
+        "pinned_at": "2026-09-03T00:00:00+00:00",
+    },
+    {
+        "id": "s-web",
+        "surface": "web",
+        "title": "No agent",
+        "started_at": "2026-09-05T10:00:00+00:00",
+        "last_message_at": "2026-09-05T10:05:00+00:00",
+        "message_count": 2,
+        "paused": False,
+        "agent_id": None,
+        "pinned": False,
+        "pinned_at": None,
+    },
+    {
+        "id": "s-api",
+        "surface": "api",
+        "title": None,
+        "started_at": "2026-09-04T10:00:00+00:00",
+        "last_message_at": None,
+        "message_count": 0,
+        "paused": True,
+        "agent_id": "a1",
+        "pinned": False,
+        "pinned_at": None,
+    },
+]
+
+
+class TestSessionsCommand:
+    """`agnes chat sessions` as a SERVER-paged listing (#2529).
+
+    This class arrived with #2486, when `GET /api/chat/sessions` took no
+    `limit`/`cursor` and the command sliced the full response locally,
+    disclosing the cut. That was written as an explicit interim, waiting on
+    exactly the route #2529 shipped — so the interim is gone: the cut is made
+    by the server, `--cursor` walks the pages, and there is no "showing N of
+    M" because the command no longer sees an M it is hiding part of.
+
+    What survives from #2486, because it was never about the slice: the
+    `source: server` origin trailer on every human run, the server-only
+    `--scope` exemption stated in the help, and the empty state that hints
+    the next step instead of stopping at the fact.
+    """
+
+    def test_json_prints_server_rows_verbatim(self):
+        with patch("cli.commands.chat.api_get_json", return_value=SESSION_ROWS) as g:
+            result = runner.invoke(app, ["chat", "sessions", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.output) == SESSION_ROWS
+        assert g.call_args.args[0] == "/api/chat/sessions"
+
+    def test_limit_is_forwarded_to_the_server_not_sliced_locally(self):
+        """The interim's replacement: `--limit` is the SERVER's page size.
+
+        The rows the command prints are exactly the rows it was handed — it
+        never receives the rest and so never hides any, which is why no
+        "showing N of M" disclosure is owed (nor possible).
+        """
+        envelope = {"sessions": SESSION_ROWS[:2], "next_cursor": None}
+        with patch("cli.commands.chat.api_get_json", return_value=envelope) as g:
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "2"])
+        assert result.exit_code == 0
+        _, kwargs = g.call_args
+        assert kwargs == {"limit": 2}
+        out = _clean(result.stdout)
+        assert "showing" not in out
+
+    def test_a_next_cursor_prints_the_command_that_continues(self):
+        envelope = {"sessions": SESSION_ROWS[:2], "next_cursor": "abc"}
+        with patch("cli.commands.chat.api_get_json", return_value=envelope):
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "2"])
+        assert "--cursor abc" in _clean(result.output)
+
+    def test_human_output_lists_rows_and_ends_with_the_source_trailer(self):
+        with patch("cli.commands.chat.api_get_json", return_value=SESSION_ROWS):
+            result = runner.invoke(app, ["chat", "sessions"])
+        out = _clean(result.output)
+        assert "s-web" in out and "Pinned one" in out
+        assert out.rstrip().endswith("source: server")
+
+    def test_help_documents_the_server_only_scope_exemption(self):
+        """Devin review: a read command without `--scope` must document the
+        exemption (command-UX playbook, "Server-only reads") rather than
+        grow a scope flag whose `local` value could never work."""
+        result = runner.invoke(app, ["chat", "sessions", "--help"])
+        out = _clean(result.stdout)
+        assert "Server-only" in out and "agnes pull" in out
+        assert runner.invoke(app, ["chat", "sessions", "--scope", "server"]).exit_code != 0
+
+    def test_help_no_longer_claims_an_interim_local_slice(self):
+        """The inverse of #2486's `test_help_states_the_interim_local_slice`.
+
+        That note promised a switch to server-side paging "once the server
+        offers it". It does now, so the note would be a false statement about
+        the command's own scope — the exact failure the command-UX rule it was
+        written to satisfy is about.
+        """
+        out = _clean(runner.invoke(app, ["chat", "sessions", "--help"]).stdout)
+        assert "Interim" not in out
+
+    def test_empty_hints_next_step(self):
+        with patch("cli.commands.chat.api_get_json", return_value=[]):
+            result = runner.invoke(app, ["chat", "sessions"])
+        assert "agnes chat <slug>" in _clean(result.output)
+
+    def test_agent_named_sessions_is_reachable_via_agent_flag(self):
+        with (
+            patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "s1"})) as p,
+            patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
+            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+        ):
+            result = runner.invoke(app, ["chat", "--agent", "sessions"], input="/exit\n")
+        assert result.exit_code == 0
+        assert p.call_args.args[0] == "/api/v1/agents/sessions/sessions"
 
 
 # ---------------------------------------------------------------------------
@@ -1362,6 +1684,5 @@ class TestUploadContentTypeParity:
                 name = f"sample.{ext}"
                 guessed = chat_mod._guess_content_type(Path(name))
                 assert is_accepted(kind, guessed, name), (
-                    f"`agnes chat upload {name} --kind {kind}` would be refused: "
-                    f"the CLI guesses {guessed!r}"
+                    f"`agnes chat upload {name} --kind {kind}` would be refused: the CLI guesses {guessed!r}"
                 )

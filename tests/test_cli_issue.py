@@ -13,11 +13,23 @@ test_issues_api_pg.py`` (Task 2).
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from typer.testing import CliRunner
 
 from cli.main import app
+
+#: Typer/Click colourise their own usage errors when the runner reports a
+#: colour-capable terminal, and CI does. That splits `--kind` across escape
+#: sequences (`\x1b[1;36m-\x1b[0m\x1b[1;36m-kind\x1b[0m`), so a plain
+#: substring assertion passes locally and fails on CI. Same helper, same
+#: reason, as tests/test_cli_admin_activity.py.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _clean(s: str) -> str:
+    return _ANSI_RE.sub("", s)
 
 
 @pytest.fixture
@@ -93,11 +105,13 @@ def test_report_prints_number_and_id(runner, fake_api):
     fake_api.post["/api/issues"] = (201, {"id": "iss_abc", "number": 42, "webhook_delivered_at": None})
     r = runner.invoke(
         app,
-        ["issue", "report", "Tables render raw", "-m", "while streaming", "--kind", "bug", "--url", "/chat?session=x"],
+        ["issue", "report", "Tables render raw", "-m", "while streaming", "--url", "/chat?session=x"],
     )
     assert r.exit_code == 0, r.stderr
     assert "Filed #42 (iss_abc)" in r.stdout
-    assert fake_api.last_post_json["kind"] == "bug"
+    # No `kind` at all: the server's NOT NULL default decides, and a client
+    # sending one would be the removed picker by another name.
+    assert "kind" not in fake_api.last_post_json
     assert fake_api.last_post_json["page_url"] == "/chat?session=x"
     # No claim about webhook delivery: the creation response always predates
     # the background mirror, so any verdict printed here would be a guess.
@@ -130,10 +144,13 @@ def test_report_screenshot_puts_png(runner, fake_api, tmp_path):
     assert fake_api.last_put_bytes.startswith(b"\x89PNG")
 
 
-def test_report_invalid_kind_exits_before_any_call(runner, fake_api):
-    r = runner.invoke(app, ["issue", "report", "x", "--kind", "nope"])
+def test_kind_is_not_an_option_any_more(runner, fake_api):
+    """Removed rather than accepted-and-ignored: a flag that is silently
+    dropped is worse than one that is gone, because the caller believes the
+    classification they typed is on the report."""
+    r = runner.invoke(app, ["issue", "report", "x", "--kind", "bug"])
     assert r.exit_code == 2
-    assert "--kind must be one of" in r.stderr
+    assert "No such option: --kind" in _clean(r.stderr)
     assert fake_api.last_post_json is None
 
 
@@ -157,6 +174,8 @@ def test_list_table_and_truncation(runner, fake_api):
                 {
                     "number": 42,
                     "kind": "bug",
+                    "external_key": "SUP-123",
+                    "external_category": "Technical issues",
                     "status": "open",
                     "comment_count": 1,
                     "created_at": "2026-09-09T10:00:00Z",
@@ -170,7 +189,11 @@ def test_list_table_and_truncation(runner, fake_api):
     r = runner.invoke(app, ["issue", "list", "--limit", "1"])
     assert r.exit_code == 0, r.stderr
     assert "#42" in r.stdout
-    assert "bug" in r.stdout
+    assert "SUP-123" in r.stdout
+    assert "Technical issues" in r.stdout
+    # The stored `kind` is still on the row and is still `bug`; it is just not
+    # what the table says any more.
+    assert "bug" not in r.stdout
     assert "1 reply" in r.stdout
     assert "showing 1 of 3" in r.stdout
 
@@ -249,6 +272,8 @@ def test_admin_list_shows_reporter_column(runner, fake_api):
                 {
                     "number": 7,
                     "kind": "request",
+                    "external_key": None,
+                    "external_category": None,
                     "status": "open",
                     "created_by_email": "a@example.com",
                     "title": "Add a filter",
@@ -262,6 +287,10 @@ def test_admin_list_shows_reporter_column(runner, fake_api):
     assert r.exit_code == 0, r.stderr
     assert "#7" in r.stdout
     assert "a@example.com" in r.stdout
+    # Nothing filed it yet, so neither the ticket nor the category column
+    # invents one.
+    assert "request" not in r.stdout
+    assert "None" not in r.stdout
 
 
 def test_admin_reply_posts_and_confirms(runner, fake_api):

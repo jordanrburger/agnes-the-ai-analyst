@@ -37,8 +37,7 @@ work — that is worse than not having the flag.
 
 | command | why no `--scope` |
 |---|---|
-| `agnes chat sessions` | conversations are server app-state, never pulled locally. |
-
+| `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
@@ -105,7 +104,8 @@ next correct step, not just echo the server error:
 ## Checklist for review
 
 - [ ] New read/find command defaults to auto/everywhere; `--scope` is the only
-      new scope flag.
+      new scope flag — or it is server-only, says so in its help text, and is
+      listed under "Server-only reads" above.
 - [ ] Output labels result origin; degraded scope prints a warning.
 - [ ] Flags: positional term, `--limit`, `--json`; no new `--k`/`--q`/boolean
       scope flags.

@@ -22,7 +22,6 @@ render at all — there is no button that would answer a 501.
 Click **Report a problem** — the button at the foot of the rail, or the same
 entry in the account (avatar) menu — and a dialog opens with:
 
-- A **kind** picker: Bug · Wrong answer · Missing · Unclear.
 - A **title** (required, one line) and an optional **"What happened"**
   description.
 - A row of chips showing exactly what will be **attached automatically**:
@@ -93,8 +92,8 @@ The context envelope sent with every report:
 **Privacy.** The report body, the context envelope, and the screenshot (when
 attached) stay in the instance — they are not sent to any third party. The
 optional operator webhook mirror (below) carries only a short text summary:
-issue number, kind, title, an excerpt of the body, the page URL, the app
-version, and a link to the screenshot (which still requires login to view) —
+issue number, title, an excerpt of the body, the page URL, the app version,
+and a link to the screenshot (which still requires login to view) —
 never the full body, the raw context JSON, or the screenshot image itself.
 
 The screenshot, when included, is a same-page render of `document.body`
@@ -117,9 +116,31 @@ comment thread, and a box to add a comment. It is a static page: everything
 on it comes from the same JSON API the CLI and MCP tools use below, fetched
 client-side — there is no separate web-only endpoint.
 
+**What identifies a row.** Once the outbound send lands, the support
+tracker's own key (`external_key`) is the identifier shown on the list and in
+the detail drawer; until then — and for every report filed before a tracker
+was connected — it is the local `#42`. Nothing in between: a report still
+sitting in the outbound queue has no ticket, so nothing on the row claims one.
+The drawer keeps the local `#42` in its sub-line whenever the title is showing
+a tracker key, because `agnes issue show` and the `get_issue` MCP tool resolve
+a number or an `iss_…` id and never a tracker key.
+
+The **Category** column is the tracker's classification after triage
+(`external_category`). Empty means no verdict has been reached, which covers
+two ordinary cases: a report filed minutes ago that nobody has triaged yet,
+and a legacy row that predates the tracker sending categories at all.
+Neither gets a placeholder. The column is left off the table altogether when
+the instance has no tracker configured to push (`support.push_secret`) AND no
+report carries a category — the second half matters because retiring a
+tracker must not hide the classifications it already wrote. There is no kind picker
+on any surface: the classification is the tracker's, applied by whoever
+triages. `agnes issue list` mirrors both as `TICKET` and `CATEGORY` columns,
+keeping `#` as its first column because that is the id its own `show` and
+`comment` subcommands take.
+
 ```bash
 agnes issue report "Tables render raw markdown while streaming" \
-    --kind bug --body "During streaming I see raw | and --- until the answer completes." \
+    --body "During streaming I see raw | and --- until the answer completes." \
     [--url URL] [--screenshot PATH] [--attach-doctor] [--json]
 
 agnes issue list [--status open|resolved|all] [--limit N] [--json]
@@ -168,8 +189,8 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 
 Configure an incoming webhook URL that accepts `{"text": "..."}` (Slack,
 Mattermost, Google Chat, Discord, or anything with that shape) and every
-filed report posts a one-message summary there — issue number, kind, title,
-a short excerpt, the page and version, a login-gated link to the screenshot
+filed report posts a one-message summary there — issue number, title, a
+short excerpt, the page and version, a login-gated link to the screenshot
 when there is one, and the CLI command to look it up.
 
 ```yaml

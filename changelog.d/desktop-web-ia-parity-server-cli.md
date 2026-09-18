@@ -19,10 +19,11 @@
   list plugin`), with `--query` as the option form, and is server-only (no
   `--scope`: Library rows are never pulled locally).
   Reference: `docs/cli-library.md`.
-- **Conversation management from the CLI.** `agnes chat sessions` lists your
-  conversations (pinned first, then by last message; rows now also carry
-  `pinned`, `archived` and `agent_label`), with `--archived`/`--all` filters
-  and `--limit`/`--cursor` paging; `pin`/`unpin`/`rename`/`archive`/
+- **Conversation management from the CLI.** `agnes chat sessions` now pages on
+  the SERVER — `--limit`/`--cursor` are the route's own, replacing the interim
+  local slice the listing shipped with — alongside `--archived`/`--all`
+  filters (rows also carry `pinned`, `archived` and `agent_label`, pinned
+  first then by last message); `pin`/`unpin`/`rename`/`archive`/
   `unarchive`/`delete [--permanent]` act on one, `files [download]` reaches
   the Files drawer, and `agnes chat transcript <id>` prints the whole thread
   (never capped) in the web's Copy transcript markdown layout. `agnes chat

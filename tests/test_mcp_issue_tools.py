@@ -117,11 +117,11 @@ class TestReportIssue:
             tv.get.return_value = "tok"
             post = AsyncMock(return_value=_mock_resp({"id": "iss_abc", "number": 42}, status=201))
             MC.return_value.__aenter__.return_value.post = post
-            result = _run(mod.report_issue(title="Tables render raw", kind="bug"))
+            result = _run(mod.report_issue(title="Tables render raw"))
 
         assert result["number"] == 42
         assert post.call_args[0][0] == f"{mod._BASE}/api/issues"
-        assert post.call_args[1]["json"] == {"title": "Tables render raw", "kind": "bug"}
+        assert post.call_args[1]["json"] == {"title": "Tables render raw"}
         headers = post.call_args[1]["headers"]
         assert headers["Authorization"] == "Bearer tok"
         assert headers["X-Agnes-Client"] == "mcp"
@@ -134,7 +134,9 @@ class TestReportIssue:
             MC.return_value.__aenter__.return_value.post = post
             _run(mod.report_issue(title="x"))
 
-        assert post.call_args[1]["json"] == {"title": "x", "kind": "bug"}
+        # No `kind` either: the tool stopped taking one, so the server's
+        # NOT NULL default is what classifies the row.
+        assert post.call_args[1]["json"] == {"title": "x"}
 
 
 class TestListMyIssues:
@@ -258,10 +260,10 @@ def test_stdio_report_issue_calls_api_post_json():
     from cli.mcp import server as stdio_server
 
     with patch.object(stdio_server, "api_post_json", return_value={"id": "iss_abc", "number": 1}) as post:
-        result = stdio_server.report_issue(title="x", kind="bug")
+        result = stdio_server.report_issue(title="x")
 
     assert result == {"id": "iss_abc", "number": 1}
-    assert post.call_args[0] == ("/api/issues", {"title": "x", "kind": "bug"})
+    assert post.call_args[0] == ("/api/issues", {"title": "x"})
     # `api_post_json` grew a `headers=` kwarg for exactly this: the stdio
     # transport can now send the same `X-Agnes-Client: mcp` signal the HTTP
     # transport sends, so a report filed here lands with `source_surface="mcp"`.

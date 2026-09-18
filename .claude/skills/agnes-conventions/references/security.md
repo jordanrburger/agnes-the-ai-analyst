@@ -52,6 +52,14 @@ untrusted string) to `innerHTML` directly.
 - ❌ `el.innerHTML = marked.parse(x)`, or building HTML by interpolating
   untrusted values into a template string assigned to `innerHTML`.
 
+Two markdown dialects ship, on purpose. Chat surfaces use `renderMarkdownSafe`
+(the full dialect, sanitized after parsing). The issue thread on `/me/issues`
+and `/admin/issues` uses `js/issue_markdown.js`, a smaller dialect that parses
+to an AST and builds nodes with `createElement` — no HTML string, so no
+blocklist to be incomplete — because those bodies include comments synced from
+a customer's own support tracker. Do not add a third: extend one of these, and
+keep `issue_markdown.js` free of `innerHTML`.
+
 ## 4. Admin-authored templates — sandbox them (F4)
 
 Any admin/user-authored string rendered through Jinja2 is SSTI → RCE. Route
