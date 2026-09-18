@@ -6,12 +6,34 @@ import json
 import queue
 import threading
 import time
+import types
 
 import pytest
 
 import cli.commands.chat as chat_mod
 import cli.commands.chat_jsonl as j
 from cli.client import AgnesTransportError, RedirectHardStop
+
+
+class _IdleStdin:
+    """A stdin that never reaches EOF, for tests about something else.
+
+    Since the startup phase reads stdin (so a client's `exit`/EOF can abort
+    it), handing `run_jsonl` an already-closed stdin would abort startup
+    with `reason=eof` before the path under test is reached. The reader is
+    a daemon thread, so blocking here costs the test nothing.
+    """
+
+    def __init__(self) -> None:
+        self._never = threading.Event()
+
+    def readline(self, size: int = -1) -> bytes:
+        self._never.wait(10)
+        return b""
+
+
+def _idle_stdin():
+    return types.SimpleNamespace(buffer=_IdleStdin())
 
 
 class TestParseCommand:
@@ -720,7 +742,7 @@ class TestRunJsonlStartup:
         monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("no network"))
         exits = []
         monkeypatch.setattr(j, "_hard_exit", lambda code: exits.append(code))
-        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"")))
+        monkeypatch.setattr("sys.stdin", _idle_stdin())
         code = j.run_jsonl(slug="bot", session_id=None, expected_protocol=2)
         out = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
         assert [r["type"] for r in out] == ["HELLO", "FATAL", "CLI_EXIT"]
@@ -730,7 +752,7 @@ class TestRunJsonlStartup:
         monkeypatch.setattr("cli.commands.chat.api_post", lambda *a, **kw: _FakeResp(201, {"session_id": "s-new"}))
         monkeypatch.setattr("cli.commands.chat.api_get", lambda *a, **kw: _FakeResp(500, {"detail": "x"}))
         monkeypatch.setattr(j, "_hard_exit", lambda code: None)
-        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"")))
+        monkeypatch.setattr("sys.stdin", _idle_stdin())
         j.run_jsonl(slug="bot", session_id=None, expected_protocol=None)
         out = [json.loads(l) for l in capsys.readouterr().out.splitlines()]
         assert out[1]["type"] == "FATAL" and out[1]["code"] == "startup_failed" and out[1]["session_id"] == "s-new"
@@ -763,7 +785,7 @@ class TestRunJsonlStartup:
         )
         exits = []
         monkeypatch.setattr(j, "_hard_exit", lambda code: exits.append(code))
-        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"")))
+        monkeypatch.setattr("sys.stdin", _idle_stdin())
 
         code = j.run_jsonl(slug="bot", session_id=None, expected_protocol=None)
 
@@ -791,7 +813,7 @@ class TestStartupHardStops:
     @pytest.fixture(autouse=True)
     def _no_real_signal_handlers(self, monkeypatch):
         monkeypatch.setattr(j, "_install_signal_handlers", lambda state: None)
-        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"")))
+        monkeypatch.setattr("sys.stdin", _idle_stdin())
 
     def _run(self, monkeypatch, capsys, exc, *, on_resume=False):
         exits = []
@@ -826,6 +848,86 @@ class TestStartupHardStops:
         code, out, exits = self._run(monkeypatch, capsys, RuntimeError("nope"))
         assert out[1]["code"] == "internal" and out[1]["message"].startswith("RuntimeError")
         assert out[2]["exit_code"] == 1 and code == 1 and exits == [1]
+
+
+class TestStartupAbort:
+    """Devin review: `exit`/EOF sent right after `HELLO` could not abort
+    startup, because stdin was only read once both startup requests had
+    finished — so a client that gave up during a slow create still got a
+    session created, resumed and announced. The reader now starts before
+    the session calls and the startup checkpoints peek at its queue.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _no_real_signal_handlers(self, monkeypatch):
+        monkeypatch.setattr(j, "_install_signal_handlers", lambda state: None)
+
+    def test_abort_reason_reads_the_queue_without_consuming_it(self):
+        lines: queue.Queue = queue.Queue()
+        lines.put(b'{"op":"history","op_id":"h1"}\n')
+        assert j._startup_abort_reason(lines) is None
+        lines.put(b'{"op":"exit","op_id":"e1"}\n')
+        assert j._startup_abort_reason(lines) == "exit"
+        assert lines.qsize() == 2  # nothing was consumed
+
+    def test_eof_sentinel_is_an_abort(self):
+        lines: queue.Queue = queue.Queue()
+        lines.put(None)
+        assert j._startup_abort_reason(lines) == "eof"
+
+    def test_send_whose_input_mentions_exit_is_not_an_abort(self):
+        lines: queue.Queue = queue.Queue()
+        lines.put(b'{"op":"send","op_id":"t1","input":"{\\"op\\":\\"exit\\"}"}\n')
+        assert j._startup_abort_reason(lines) is None
+
+    def test_exit_during_a_slow_create_aborts_before_resume(self, monkeypatch, capsys):
+        """The scripted stdin sets `delivered` on its *second* `readline`,
+        which the reader thread only reaches after the first line is
+        already queued — a real happens-before, no sleep."""
+        open_started = threading.Event()
+        delivered = threading.Event()
+        release = threading.Event()
+
+        class ScriptedStdin:
+            def __init__(self):
+                self._lines = [b'{"op":"exit","op_id":"e1"}\n']
+
+            def readline(self, size=-1):
+                if self._lines:
+                    # the client gives up only once the create is under way
+                    assert open_started.wait(5), "the create never started"
+                    return self._lines.pop(0)
+                delivered.set()
+                release.wait(5)  # hold the reader so no EOF sentinel races the assertion
+                return b""
+
+        monkeypatch.setattr("sys.stdin", types.SimpleNamespace(buffer=ScriptedStdin()))
+
+        def slow_open(slug):
+            open_started.set()
+            assert delivered.wait(5), "the exit line never reached the reader"
+            return "s-new", None
+
+        monkeypatch.setattr("cli.commands.chat._open_session", slow_open)
+        monkeypatch.setattr(
+            "cli.commands.chat._resume_session", lambda sid: pytest.fail("startup must abort before resume")
+        )
+        exits = []
+        monkeypatch.setattr(j, "_hard_exit", lambda code: exits.append(code))
+        try:
+            code = j.run_jsonl(slug="bot", session_id=None, expected_protocol=None)
+        finally:
+            release.set()
+        out = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert [r["type"] for r in out] == ["HELLO", "CLI_EXIT"]  # no SESSION
+        assert out[-1] == {
+            "type": "CLI_EXIT",
+            "op_id": None,
+            "reason": "exit",
+            "exit_code": 0,
+            "session_id": "s-new",
+        }
+        assert code == 0 and exits == [0]
 
 
 class TestShutdownRaceGuards:

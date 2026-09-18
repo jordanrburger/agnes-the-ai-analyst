@@ -16,10 +16,10 @@ server's state after a dropped connection are reported as `unknown`/`null`
 rather than guessed.
 
 Startup-phase command queuing (spec: commands are accepted right after
-`HELLO`, before `SESSION`) is satisfied by construction: `run_jsonl` does
-not start reading stdin until `SESSION` has been written, and the OS pipe
-buffers whatever the client sent in the meantime (64 KiB+, far beyond any
-realistic burst of early commands) — no separate queue is built for it.
+`HELLO`, before `SESSION`) is handled by starting the stdin reader thread
+before the session calls: early commands buffer in its bounded queue and
+run in order once `SESSION` is out, while a buffered `exit` or EOF aborts
+startup at the checkpoints around those calls, as the spec requires.
 """
 
 from __future__ import annotations
@@ -1257,6 +1257,54 @@ def _startup_fatal(out: Output, exc: BaseException, created: str | None) -> int:
     return exit_code
 
 
+def _is_exit_line(raw: bytes) -> bool:
+    """True when a buffered stdin line is a well-formed `exit` command.
+
+    Deliberately shallow: only the top-level `op` matters, and anything
+    that does not parse as a JSON object is not an `exit` (it will be
+    rejected as an ordinary `bad_request` once the main loop owns it). A
+    `send` whose *input text* happens to contain `{"op":"exit"}` is
+    unaffected — that is a nested string, not this line's own `op`.
+    """
+    try:
+        obj = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(obj, dict) and obj.get("op") == "exit"
+
+
+def _startup_abort_reason(lines: queue.Queue[StdinItem]) -> str | None:
+    """`"eof"`/`"exit"` when a shutdown trigger is already buffered, else `None`.
+
+    The spec says `exit`, EOF and signals during startup abort it. Signals
+    reach `_SignalState` directly; EOF and `exit` arrive as ordinary stdin
+    items, so the startup checkpoints peek at the reader's queue — without
+    consuming anything, so an ordinary command sent early still executes
+    in order once `SESSION` is out.
+    """
+    with lines.mutex:
+        pending = list(lines.queue)
+    for item in pending:
+        if item is None:
+            return "eof"
+        if isinstance(item, bytes) and _is_exit_line(item):
+            return "exit"
+    return None
+
+
+def _abort_during_startup(out: Output, reason: str, created: str | None) -> int:
+    """`exit`/EOF arrived before `SESSION`: `CLI_EXIT` only, exit code 0.
+
+    No `SESSION` and no `FATAL` — the client asked to stop, which is not an
+    error. A session the POST had already created is reported in
+    `CLI_EXIT.session_id` so the client can resume or delete it rather than
+    leak it.
+    """
+    out.write(cli_exit(reason, 0, created))
+    _hard_exit(0)
+    return 0
+
+
 def _signal_during_startup(out: Output, reason: str, created: str | None) -> int:
     """A SIGINT/SIGTERM landed before any `Coordinator` existed to catch it.
 
@@ -1545,9 +1593,22 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
 
     from cli.commands import chat as chat_mod
 
+    # Started BEFORE the session calls, not after `SESSION`: the spec says
+    # `exit` and EOF during startup abort it, and stdin that nobody reads
+    # cannot abort anything. The reader only buffers — `_startup_abort_
+    # reason` peeks without consuming, so an ordinary command sent early
+    # still runs in order once `_main_loop` takes over.
+    lines: queue.Queue[StdinItem] = queue.Queue(maxsize=STDIN_QUEUE_MAX)
+    threading.Thread(
+        target=_stdin_reader_thread, args=(sys.stdin.buffer, lines), daemon=True, name="agnes-chat-stdin"
+    ).start()
+
     created: str | None = None
     body: dict[str, Any] | None = None
     try:
+        abort = _startup_abort_reason(lines)
+        if abort is not None:
+            return _abort_during_startup(out, abort, None)
         if session_id is None:
             assert slug is not None  # typer's own option validation guarantees one of the two
             created, err = chat_mod._open_session(slug)
@@ -1556,12 +1617,18 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
             session_id = created
         if signal_state.reason is not None:
             return _signal_during_startup(out, signal_state.reason, created)
+        abort = _startup_abort_reason(lines)
+        if abort is not None:
+            return _abort_during_startup(out, abort, created)
         assert session_id is not None
         body, err = chat_mod._resume_session(session_id)
         if err is not None:
             return _startup_failed(out, err, created)
         if signal_state.reason is not None:
             return _signal_during_startup(out, signal_state.reason, created)
+        abort = _startup_abort_reason(lines)
+        if abort is not None:
+            return _abort_during_startup(out, abort, created)
     except AgnesTransportError as exc:
         return _startup_failed(out, (0, {"text": exc.user_message}, exc.user_message), created)
     except BaseException as exc:  # noqa: BLE001 - framed as FATAL, never left to the human-facing handler
@@ -1598,10 +1665,6 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     control.coord = coord
     pool.coord = coord
 
-    lines: queue.Queue[StdinItem] = queue.Queue(maxsize=STDIN_QUEUE_MAX)
-    threading.Thread(
-        target=_stdin_reader_thread, args=(sys.stdin.buffer, lines), daemon=True, name="agnes-chat-stdin"
-    ).start()
     try:
         return _main_loop(coord, lines)
     except BaseException as exc:  # noqa: BLE001 - handed to fatal_from_worker, never swallowed

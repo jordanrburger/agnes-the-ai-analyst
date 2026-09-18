@@ -101,16 +101,20 @@ Responses to different commands may arrive in any order; only records of one
      reason=fatal`. `session_id` is set when the POST created a session but
      the following GET failed, so the client can resume it later instead of
      leaking it.
-3. Commands may be sent from the moment `HELLO` is read; until `SESSION` is
-   out, `run_jsonl` has not started reading stdin yet, so anything written
-   in the meantime simply sits in the OS pipe buffer (64 KiB+, far beyond
-   any realistic burst of early commands) and is executed in order, exactly
-   as if it had been typed after `SESSION`, once the session is up — there
-   is no separate bounded queue on the CLI side. `exit`, EOF and signals
-   during startup abort it (the created session, if any, is reported in
-   `CLI_EXIT.session_id`). Clients should wait for `SESSION` before ordinary
-   work — early submission exists only so a client need not special-case the
-   startup window.
+3. Commands may be sent from the moment `HELLO` is read. The CLI reads
+   stdin from before the first session call, so early commands buffer (in
+   a bounded in-process queue behind the OS pipe, which keeps applying
+   backpressure) and are executed in order, exactly as if they had been
+   typed after `SESSION`, once the session is up. `exit`, EOF and signals
+   during startup abort it: startup is checked for a buffered `exit`/EOF
+   around each session call, and an abort emits `CLI_EXIT` (`reason=exit`
+   or `eof`, exit code 0) with **no** `SESSION` record — the created
+   session, if any, is reported in `CLI_EXIT.session_id` so the client can
+   resume or delete it rather than leak it. An abort supersedes anything
+   else buffered: commands queued before the `exit` get no records at all.
+   Clients should wait for `SESSION` before ordinary work — early
+   submission exists only so a client need not special-case the startup
+   window.
 
 ## stdin commands
 
