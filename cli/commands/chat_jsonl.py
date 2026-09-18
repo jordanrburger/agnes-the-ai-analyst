@@ -1469,6 +1469,27 @@ class Coordinator:
             )
             self.consumed.add(op_id)
 
+    def forget_op(self, op_id: str) -> bool:
+        """Drop a completed `op_id` from coordinator state; `False` if in use.
+
+        Called by `_SeenOpIds` when its window evicts that id, so the
+        parser and the coordinator forget an op at the same moment: a
+        recycled id past the window is then treated exactly like a fresh
+        one end to end, instead of being admitted by the parser and
+        silently discarded here. An id still referenced by live state
+        keeps its meaning and is refused — the window holds onto it.
+        """
+        with self.lock:
+            if op_id == self.current_op_id or op_id == self.uncertain_op_id or op_id in self.outstanding:
+                return False
+            if self.pending_cancel is not None and not self.pending_cancel["resolved"]:
+                pc = self.pending_cancel
+                if op_id == pc["op_id"] or op_id == pc["target_op_id"]:
+                    return False
+            self.consumed.discard(op_id)
+            self.finished_ops.pop(op_id, None)
+            return True
+
     def fatal_from_worker(self, exc: BaseException) -> None:
         """Map a worker's uncaught exception to `FATAL` + `shutdown`.
 
@@ -1895,12 +1916,27 @@ class _SeenOpIds:
     commands is no longer a correlation handle anyone can still be waiting
     on, so accepting it is harmless.
 
+    Forgetting has to be **end to end**, which is what `forget` is for: the
+    coordinator keeps its own per-op state (`consumed`, `finished_ops`), and
+    if the parser forgot an id while the coordinator still remembered it,
+    the recycled command would be admitted by the parser and then silently
+    dropped by the coordinator — a `send` with no records at all and a
+    session stuck in `turn:starting`. `forget(op_id)` therefore clears that
+    id from the coordinator too and returns whether it could: an id still
+    referenced by live state (the running turn, a queued pool op, the
+    uncertain turn) answers `False` and stays remembered here, so the
+    parser keeps rejecting it as a duplicate for exactly as long as it
+    means something. One id, one lifetime, both sides.
+
     Duck-types the `set` it replaced (`in`, `.add`) so `parse_command` and
     its tests can be handed either.
     """
 
-    def __init__(self, window: int = OP_ID_WINDOW) -> None:
-        self._window = window
+    def __init__(self, window: int | None = None, forget: Callable[[str], bool] | None = None) -> None:
+        # Resolved at construction, not as a default argument, so a test
+        # can shrink `OP_ID_WINDOW` before building one.
+        self._window = window if window is not None else OP_ID_WINDOW
+        self._forget = forget
         self._ids: dict[str, None] = {}
 
     def __contains__(self, op_id: object) -> bool:
@@ -1911,8 +1947,17 @@ class _SeenOpIds:
 
     def add(self, op_id: str) -> None:
         self._ids[op_id] = None
-        while len(self._ids) > self._window:
-            self._ids.pop(next(iter(self._ids)))
+        if len(self._ids) <= self._window:
+            return
+        for candidate in list(self._ids):  # oldest first
+            if len(self._ids) <= self._window:
+                return
+            if candidate == op_id:
+                continue
+            if self._forget is None or self._forget(candidate):
+                self._ids.pop(candidate, None)
+            # else: still referenced by live coordinator state — keep it,
+            # even if that means sitting one over the window for a moment.
 
 
 def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
@@ -1924,7 +1969,7 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
     that arrives while stdin is idle still produces `TURN_END`/`CLI_EXIT`
     promptly rather than only after the hard deadline.
     """
-    seen = _SeenOpIds()
+    seen = _SeenOpIds(forget=coord.forget_op)
     while True:
         try:
             raw = lines.get(timeout=STDIN_POLL_S)
