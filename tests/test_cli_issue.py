@@ -13,11 +13,23 @@ test_issues_api_pg.py`` (Task 2).
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from typer.testing import CliRunner
 
 from cli.main import app
+
+#: Typer/Click colourise their own usage errors when the runner reports a
+#: colour-capable terminal, and CI does. That splits `--kind` across escape
+#: sequences (`\x1b[1;36m-\x1b[0m\x1b[1;36m-kind\x1b[0m`), so a plain
+#: substring assertion passes locally and fails on CI. Same helper, same
+#: reason, as tests/test_cli_admin_activity.py.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _clean(s: str) -> str:
+    return _ANSI_RE.sub("", s)
 
 
 @pytest.fixture
@@ -138,7 +150,7 @@ def test_kind_is_not_an_option_any_more(runner, fake_api):
     classification they typed is on the report."""
     r = runner.invoke(app, ["issue", "report", "x", "--kind", "bug"])
     assert r.exit_code == 2
-    assert "No such option: --kind" in r.stderr
+    assert "No such option: --kind" in _clean(r.stderr)
     assert fake_api.last_post_json is None
 
 
