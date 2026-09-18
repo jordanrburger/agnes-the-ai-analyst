@@ -20,6 +20,14 @@
  * own email) — the same rule issue_report.js follows for its fallback
  * textarea. See docs/superpowers/specs/2026-09-09-issue-reporting-step1-
  * design.md.
+ *
+ * Comment bodies are the one exception to "plain text", and they keep the
+ * rule anyway: js/issue_markdown.js parses the small markdown dialect to an
+ * AST of plain objects and builds the nodes itself, so no HTML string is
+ * produced here either. Both halves of the thread go through it — a reply
+ * synced from the support tracker and the reporter's own comment are the
+ * same dialect, and rendering only one of them would leave one thread
+ * disagreeing with itself about what its own words mean.
  */
 (function () {
   "use strict";
@@ -98,6 +106,42 @@
       });
     }
     return e;
+  }
+
+  // Render one comment body through the markdown renderer, into a container
+  // that is emptied first (`renderDetail` repaints the same drawer).
+  //
+  // The fallback is plain text, never innerHTML: if issue_markdown.js failed
+  // to load, a thread of unrendered markdown is exactly what this page
+  // showed before it existed, and `.iss-comment-body` keeps its `pre-wrap`
+  // so the newlines still survive. Read off `window` at call time rather
+  // than captured at load, so the two `defer` scripts' order is not a thing
+  // that can silently break the thread.
+  // The try/catch is not decoration. `renderComment` is called from inside
+  // `renderDetail` and from `submitComment`'s success path, both of which sit
+  // under a `.catch` meant for a DEAD CONNECTION — so a throw in here used to
+  // be reported as one. In the submit case that is a toast saying "Couldn't
+  // post the comment" about a comment the server answered 201 for and did
+  // store, which invites the reporter to post it again. One body that cannot
+  // be parsed must cost that body its formatting, nothing more.
+  function renderMarkdownInto(target, text) {
+    target.textContent = "";
+    var md = window.AgnesIssueMarkdown;
+    if (!md && window.console) {
+      // Both tags are `defer` in document order, so the only way to get here
+      // is a 404 or a syntax error on issue_markdown.js. The thread still
+      // reads, but somebody should know the asset is missing.
+      console.warn("issue_markdown.js did not load — comment bodies render as plain text.");
+    }
+    if (md) {
+      try {
+        target.appendChild(md.render(text || ""));
+        return;
+      } catch (e) {
+        target.textContent = "";
+      }
+    }
+    target.textContent = text || "";
   }
 
   function badge(text, accent) {
@@ -302,7 +346,15 @@
       reporter.textContent = "Reported by " + (row.created_by_email || row.created_by || "—");
     }
 
-    document.getElementById("iss-detail-body").textContent = row.body || "";
+    // The report body is the reporter's own words in the same thread as their
+    // comments, written in the same dialect, so it renders the same way. The
+    // line between "support's reply renders and the reporter's does not" and
+    // "the reporter's comment renders and their own report does not" is the
+    // same drift, drawn one element higher: a reporter types repro steps as a
+    // list, sees them raw here, then types a follow-up in the box below and
+    // sees THAT rendered. The empty state still works — an empty body appends
+    // no nodes, so `.iss-detail-body:empty::before` still fires.
+    renderMarkdownInto(document.getElementById("iss-detail-body"), row.body);
 
     renderContext(row);
     renderScreenshot(row);
@@ -493,7 +545,12 @@
     meta.appendChild(badge(c.author_kind === "admin" ? "Admin" : "Reporter"));
     meta.appendChild(el("span", { text: relTime(c.created_at) }));
     card.appendChild(meta);
-    card.appendChild(el("div", { className: "iss-comment-body", text: c.body || "" }));
+    // Deliberately NOT branched on `c.author_kind`: support's reply and the
+    // reporter's own comment are written in the same box, in the same
+    // dialect, and must render the same way.
+    var body = el("div", { className: "iss-comment-body iss-md" });
+    renderMarkdownInto(body, c.body);
+    card.appendChild(body);
     return card;
   }
 

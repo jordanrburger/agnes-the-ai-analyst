@@ -69,5 +69,7 @@
 {% endblock %}
 
 {% block scripts %}
+{# issue_markdown.js first: both are `defer`, so document order is execution order. #}
+<script defer src="{{ static_url('js/issue_markdown.js') }}"></script>
 <script defer src="{{ static_url('js/issue_pages.js') }}"></script>
 {% endblock %}
