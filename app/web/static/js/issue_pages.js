@@ -14,6 +14,12 @@
  *                                               auth, when screenshot_path
  *                                               is set)
  *
+ * `?report=<ref>` on either page opens one report straight from a link (an
+ * email, a Slack mirror, a colleague's paste). <ref> is whatever
+ * `GET /api/issues/{id}` already accepts — the `iss_` id or the number — and
+ * the drawer is the one that is already there; nothing about this is a second
+ * route or a second panel.
+ *
  * DOM is built with createElement/textContent throughout, never innerHTML,
  * for anything a reporter typed (title, body, comment text, the reporter's
  * own email) — the same rule issue_report.js follows for its fallback
@@ -138,6 +144,48 @@
     });
   }
 
+  // ── Deep link ─────────────────────────────────────────────────────────
+  //
+  // One report, reachable by URL. `?report=<ref>` is resolved by the DETAIL
+  // endpoint, not by scanning the rendered table: the list is filtered (it
+  // opens on "Open" and stops at 200 rows), and the report a notification
+  // links to is very often the one that was just resolved — so a row-scan
+  // would miss exactly the case the link exists for. `GET /api/issues/{id}`
+  // already accepts the `iss_` id or the number interchangeably, so both
+  // spellings work with nothing here to tell them apart.
+  //
+  // The list's own filter is left alone: it is the reader's control, and a
+  // link should not silently repoint it.
+  var REPORT_PARAM = "report";
+
+  function linkedReport() {
+    try {
+      var ref = new URL(window.location.href).searchParams.get(REPORT_PARAM);
+      return (ref || "").trim() || null;
+    } catch (e) {
+      // A location we cannot parse must not cost the page its list.
+      return null;
+    }
+  }
+
+  // Keep `?report=` aligned with the OPEN drawer so the address bar is
+  // copyable — the same `replaceState` pattern (and the same reason for it)
+  // as chat.js::_syncSessionUrl: this page wires no `popstate` handler, so
+  // `pushState` would only leave Back walking through every report opened on
+  // the way here. Pass a falsy `ref` to clear it, which is what closing does.
+  function syncReportUrl(ref) {
+    try {
+      if (!window.history || !window.history.replaceState) return;
+      var u = new URL(window.location.href);
+      if (ref) u.searchParams.set(REPORT_PARAM, ref);
+      else u.searchParams.delete(REPORT_PARAM);
+      window.history.replaceState({}, "", u.toString());
+    } catch (e) {
+      // Best-effort: a URL that will not round-trip must never break the
+      // drawer it was only describing.
+    }
+  }
+
   // ── List ──────────────────────────────────────────────────────────────
 
   function loadList() {
@@ -210,8 +258,12 @@
 
   // ── Detail drawer ────────────────────────────────────────────────────
 
-  function openDetail(id) {
+  // `opts.fromLink` marks an opening that came from `?report=`, not a click.
+  // It changes exactly one thing: what a miss looks like (see below).
+  function openDetail(id, opts) {
+    var fromLink = !!(opts && opts.fromLink);
     currentDetailId = id;
+    syncReportUrl(id);
     var generation = ++detailGeneration;
     var dlg = document.getElementById("iss-detail");
     var loading = document.getElementById("iss-detail-loading");
@@ -240,6 +292,18 @@
       if (generation !== detailGeneration) return;
       loading.hidden = true;
       if (res.status !== 200) {
+        if (fromLink) {
+          // A link to a report this caller cannot see lands on the LIST, not
+          // on a drawer stuck at an error — there is nothing on this screen
+          // for them to act on. The server's 404 reads the same whether the
+          // report does not exist or belongs to someone else (issues.py::
+          // _owned_or_admin — ids must not be probeable), so passing its
+          // wording straight through claims nothing about which, and closing
+          // drops the dead `?report=` so a reload does not retry it.
+          closeDetail();
+          toast("warn", detailMessage(res.body, "That report isn't available."));
+          return;
+        }
         document.getElementById("iss-detail-title").textContent = "Not found";
         document.getElementById("iss-detail-sub").textContent = detailMessage(res.body, "This report could not be loaded.");
         return;
@@ -267,6 +331,7 @@
     detailGeneration++;
     currentDetailId = null;
     currentDetailRow = null;
+    syncReportUrl(null);
   }
 
   function renderDetail(row) {
@@ -573,4 +638,10 @@
   if (resolveBtn) resolveBtn.addEventListener("click", submitResolve);
 
   loadList();
+
+  // Independent of the list on purpose: the drawer's own fetch is what
+  // decides whether the report is reachable, so the link opens at the same
+  // speed whether or not the table has painted.
+  var linked = linkedReport();
+  if (linked) openDetail(linked, { fromLink: true });
 })();

@@ -117,6 +117,15 @@ comment thread, and a box to add a comment. It is a static page: everything
 on it comes from the same JSON API the CLI and MCP tools use below, fetched
 client-side — there is no separate web-only endpoint.
 
+A single report has a URL: **`/me/issues?report=<id>`** opens the list with
+that report's panel already open, so a link can point at one report instead
+of at the list. `<id>` is the same thing `agnes issue show` takes — `42` or
+`iss_...` — and `/admin/issues?report=<id>` does the same on the admin queue.
+Opening a report by clicking it puts the same link in the address bar, ready
+to copy. A link to a report you cannot see lands on the list and says so;
+the message is the same whether the report does not exist or belongs to
+someone else, so a link is never a way to find out which.
+
 ```bash
 agnes issue report "Tables render raw markdown while streaming" \
     --kind bug --body "During streaming I see raw | and --- until the answer completes." \
