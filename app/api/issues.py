@@ -656,9 +656,15 @@ async def unlink_external(
     re-asserts ownership on its next push, so an unnecessary unlink undoes
     itself — which is also why this is safe to offer at all.
 
-    **No web button, deliberately.** ``/admin/issues`` names this command in
-    the banner instead: a button next to Resolve would make an act that
-    hands status back a convenience click.
+    **``/admin/issues`` offers this, and the ``reason`` is what keeps it
+    deliberate** — the page's Clear button ships disabled, prefills nothing,
+    and arms only from what an admin has typed. The banner named the CLI
+    command instead until a permanently-stamped report needed releasing from
+    the web. Such a report usually still resolves locally (``resolve()``
+    guards on ``external_key``, and ``mark_external_error`` will not stamp a
+    row that has one) — but nothing else puts it back in the send queue once
+    the cause is fixed, and an inbound push can COALESCE a key onto a parked
+    row without clearing the stamp, after which Resolve refuses it too.
 
     ``404`` when there is no such report, ``409 not_externally_managed``
     when nothing was linked — never a silent 200, which would put an audit

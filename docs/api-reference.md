@@ -3169,8 +3169,20 @@ linkage on the report (`external_key`, `external_filed_at`,
 refreshed row plus `cleared_external_key`; `issue_comments.external_comment_id`
 is deliberately untouched. `reason` is required and recorded on the audit
 trail (`issue.external_unlinked`) — clearing the key is a deliberate act, not
-a convenience, which is also why `/admin/issues` names the CLI command in its
-banner rather than offering a button beside Resolve.
+a convenience.
+
+`/admin/issues` offers it, in the detail drawer's **External tracker** panel,
+and the required reason is what keeps it deliberate: the Clear button ships
+disabled, nothing prefills or defaults the reason, and it arms only from what
+an admin has typed. The page named the CLI command in its banner instead
+until then. A report parked by `external_error` usually still resolves
+locally, because `resolve()` guards on `external_key` and `mark_external_error`
+refuses to stamp a row that has one — but nothing else shows a web-only admin
+that it never reached support, or returns it to the send queue once the cause
+is fixed. "Usually" is exact: `apply_external_change` COALESCEs an inbound
+`issue_key` onto whatever row it names and never touches `external_error`, so
+a parked report can end up holding both, and there Resolve is refused as well.
+The clear is the one route out of either state.
 
 It **releases rather than severs**: a tracker that still holds the item
 re-asserts ownership on its next push (`apply_external_change` restores the
@@ -3195,9 +3207,14 @@ tracker that is still configured. `409 not_externally_managed` when there was no
 unlink that released nothing.
 
 It also releases a report the OUTBOUND sender stamped with a permanent
-failure (`external_error` set, no `external_key`). That stamp takes a report
-out of the send queue until a human clears it, and such a report never got a
-key — so keying the release on `external_key` alone would refuse exactly the
+failure (`external_error` set, no `external_key`). `/admin/issues` marks such
+a report **Parked** in its Status column (the stamp's own text on the chip's
+tooltip) and shows the tracker's refusal verbatim in the drawer, since a
+paraphrase of a refusal is how an operator ends up fixing the wrong thing.
+That stamp takes a report
+out of the send queue until a human clears it, and a report the SENDER
+stamped never got a key (`mark_external_error` refuses a row that has one)
+— so keying the release on `external_key` alone would refuse exactly the
 rows that most need it, which is this feature's own trap one column over. The
 ordinary case is a mistyped intake URL stamping a backlog: the operator fixes
 the URL, and this is the route back into the queue that is not raw SQL. A

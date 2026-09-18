@@ -10,6 +10,7 @@
  *   GET  /api/issues/{id}                     (both — owner-or-admin)
  *   POST /api/issues/{id}/comments            (both)
  *   POST /api/admin/issues/{id}/resolve       (mode "admin" only)
+ *   POST /api/admin/issues/{id}/unlink-external  (mode "admin" only)
  *   GET  /api/issues/{id}/screenshot          (both — plain <img>, cookie
  *                                               auth, when screenshot_path
  *                                               is set)
@@ -188,6 +189,23 @@
     tr.appendChild(el("td", { text: kindLabel(row.kind) }));
     var statusTd = el("td");
     statusTd.appendChild(statusBadge(row.status));
+    // "Which reports are parked", answered in the table. `external_error` is
+    // the stamp the outbound sender puts on a report it will not retry, and
+    // NOTHING clears it on its own — so without a marker here a parked report
+    // is indistinguishable from an ordinary open one and the operator has no
+    // signal at all. The tracker's own words are the title, so the queue can
+    // be scanned without opening every row; the full text is in the drawer.
+    // Admin-only for the same reason as the Reporter cell — this is the
+    // mirror's plumbing, and `/me/issues` is not where it belongs. Not a
+    // boundary: `GET /api/issues/mine` selects `r.*`, so the column is in the
+    // reporter's own row either way. Making it one is a server-side
+    // projection change, not a render flag.
+    if (IS_ADMIN && row.external_error) {
+      var parked = badge("Parked", "danger");
+      // A string the TRACKER authored — `setAttribute`, never markup.
+      parked.setAttribute("title", row.external_error);
+      statusTd.appendChild(parked);
+    }
     tr.appendChild(statusTd);
     // `data-field` rather than a positional index: "mine" and "admin" don't
     // share a column count (the Reporter column only exists in admin mode),
@@ -288,7 +306,10 @@
 
     renderContext(row);
     renderScreenshot(row);
-    if (IS_ADMIN) renderResolve(row);
+    if (IS_ADMIN) {
+      renderExternal(row);
+      renderResolve(row);
+    }
     renderComments(row.comments || []);
 
     var commentBox = document.getElementById("iss-comment-body");
@@ -376,12 +397,14 @@
       // The second sentence is the recovery, and this banner is the only
       // place a web-only admin can meet it: the resolve box is hidden here,
       // so unlike the CLI and MCP they never see the 409 whose hint names
-      // the command. Deliberately a command and not a button — releasing a
-      // report's status back to the local Resolve should not be one click
-      // away from Resolve itself.
+      // the route. It used to name the CLI command, because the page had no
+      // control at all; now it points at the one the External tracker panel
+      // offers. No direction word — the panel's position is layout, and this
+      // sentence should not have to be re-checked when the drawer is
+      // reordered.
       banner.textContent =
         "Tracked as " + row.external_key + " — resolve it in the support tracker and it syncs back here. " +
-        "If no tracker holds it any more: agnes admin issue unlink " + row.number + " --reason '<why>'";
+        "Use the External tracker panel to clear the external link if no tracker holds it any more.";
       banner.hidden = false;
       box.hidden = true;
     } else {
@@ -390,6 +413,55 @@
       var note = document.getElementById("iss-resolve-note");
       if (note) note.value = "";
     }
+  }
+
+  function renderExternal(row) {
+    // The mirror's state for this report, and the one route back. Hidden
+    // unless something IS holding it: a tracker key, a permanent send
+    // failure, or both. An instance that mirrors nothing never sees it.
+    var box = document.getElementById("iss-external");
+    var stateEl = document.getElementById("iss-external-state");
+    var errBox = document.getElementById("iss-external-error");
+    var reason = document.getElementById("iss-external-reason");
+    var btn = document.getElementById("iss-external-clear");
+    // These controls are ONE set reused for every report, so they are reset
+    // BEFORE the early return, not after it: hiding the panel does not empty
+    // it, and a reason typed against a parked report was still sitting in the
+    // box — with the button still armed — behind the hidden panel of the next
+    // report opened. Never defaulted or prefilled either way, because this is
+    // the only thing the audit row can say about why the report was released.
+    reason.value = "";
+    btn.disabled = true;
+    var parked = !!row.external_error;
+    var linked = !!row.external_key;
+    if (!parked && !linked) {
+      box.hidden = true;
+      return;
+    }
+    stateEl.textContent = linked
+      ? "Tracked as " + row.external_key + ". That tracker owns this report's status."
+      : "Never filed. The sender stopped retrying this report, so it is out of the outbound queue " +
+        "and nothing will put it back on its own.";
+    // The tracker's OWN words, verbatim. A paraphrase is how an operator ends
+    // up fixing the wrong thing, and a bare "delivery failed" says nothing
+    // they can act on.
+    errBox.textContent = row.external_error || "";
+    errBox.hidden = !parked;
+    // Status-aware, because the consequence genuinely differs. The outbound
+    // queue selects `status <> 'resolved'` (`list_pending_reports`), so
+    // clearing a RESOLVED report releases it without refiling it — pinned by
+    // `test_unlinking_a_resolved_report_does_not_refile_it`. One static
+    // sentence promising "the next send attempt can file it again" left an
+    // admin waiting for a ticket that is never raised (Devin review, #2642).
+    document.getElementById("iss-external-effect").textContent =
+      row.status === "resolved"
+        ? "Clearing releases this report and its comment thread from the tracker. It stays " +
+          "resolved here and is not filed again — the outbound queue skips resolved reports. " +
+          "It goes on the audit trail with your reason."
+        : "Clearing releases this report and its comment thread from the tracker and returns " +
+          "both to the outbound queue, so the next send attempt can file it again. It goes on " +
+          "the audit trail with your reason.";
+    box.hidden = false;
   }
 
   function renderComments(comments) {
@@ -426,6 +498,35 @@
   }
 
   // ── Actions ───────────────────────────────────────────────────────────
+
+  // Apply a mutation's row to the drawer only if it is NOT OLDER than what is
+  // already on screen.
+  //
+  // `detailGeneration` answers "is this still the same report?", and both
+  // actions on a parked report share one value of it — by design, they ARE the
+  // same opening — so it cannot order two writes to that opening against each
+  // other. A parked report (open, stamped, no key) shows Resolve AND Clear at
+  // once, each disabling only its own button, so the two can be in flight
+  // together; a Clear whose refreshed row was read before a concurrent Resolve
+  // committed could then land last and paint the report open again (Devin
+  // review, #2642).
+  //
+  // `updated_at` can order them: every mutating repository method sets it to
+  // `current_timestamp`, so whichever write COMMITTED last carries the later
+  // stamp — regardless of which request was sent first or which response
+  // arrived first, neither of which start-order tracking would get right.
+  // Missing on either side, the row is applied: a fence is not worth a blank
+  // drawer.
+  function applyMutationRow(row) {
+    var seen = currentDetailRow && currentDetailRow.updated_at;
+    if (seen && row && row.updated_at && Date.parse(row.updated_at) < Date.parse(seen)) return false;
+    // `row` is `repo.get()`'s shape (no `comments` key) — merge onto what is
+    // already rendered rather than replacing it, or the thread on screen
+    // vanishes.
+    currentDetailRow = Object.assign({}, currentDetailRow, row);
+    renderDetail(currentDetailRow);
+    return true;
+  }
 
   function submitComment() {
     if (!currentDetailId) return;
@@ -514,11 +615,7 @@
           toast("warn", detailMessage(res.body, "Couldn't resolve this report."));
           return;
         }
-        // `res.body` is `repo.get()`'s shape (no `comments` key) — merge onto
-        // the row already on screen instead of replacing it, or the thread
-        // just rendered from the GET-with-comments fetch would vanish.
-        currentDetailRow = Object.assign({}, currentDetailRow, res.body);
-        renderDetail(currentDetailRow);
+        applyMutationRow(res.body);
         loadList();
         toast("ok", "Resolved #" + res.body.number + ".");
       })
@@ -526,6 +623,62 @@
         btn.disabled = false;
         if (generation !== detailGeneration) return;
         toast("warn", "Couldn't resolve this report.");
+      });
+  }
+
+  function submitClearExternal() {
+    if (!currentDetailId || !IS_ADMIN) return;
+    // Pinned like submitComment/submitResolve: the callback re-renders the
+    // live drawer, so a response landing after the admin moved on would stamp
+    // this report's released state onto another's panel (#2402).
+    var issueId = currentDetailId;
+    var generation = detailGeneration;
+    var reasonBox = document.getElementById("iss-external-reason");
+    var btn = document.getElementById("iss-external-clear");
+    var reason = (reasonBox.value || "").trim();
+    // The third of four guards on "no reason, no clear": the button ships
+    // disabled, typing enables it, this survives someone re-enabling it from
+    // a console, and the server answers 400 missing_reason regardless.
+    if (!reason) {
+      reasonBox.focus();
+      return;
+    }
+    btn.disabled = true;
+    postJson("/api/admin/issues/" + encodeURIComponent(issueId) + "/unlink-external", { reason: reason })
+      .then(function (res) {
+        // Shared button, restored before any early return, or the next report
+        // opens with Clear dead (#2402) — but restored to what the REASON BOX
+        // now says, not to enabled. `renderExternal` empties that box when
+        // another report is opened, so an unconditional re-enable here would
+        // hand the next report an armed Clear button over a blank reason,
+        // which is the one thing this control is built not to offer.
+        btn.disabled = !reasonBox.value.trim();
+        if (generation !== detailGeneration) {
+          // The drawer moved on. The clear DID happen, so refresh the list —
+          // just do not touch the panel now showing another report.
+          loadList();
+          return;
+        }
+        if (res.status !== 200) {
+          // A 409 says whether there was anything to clear, and its hint
+          // names what to do instead — surface it verbatim.
+          toast("warn", detailMessage(res.body, "Couldn't clear the external link."));
+          return;
+        }
+        applyMutationRow(res.body);
+        loadList();
+        var freed = res.body.cleared_external_key;
+        toast(
+          "ok",
+          freed
+            ? "Released #" + res.body.number + " from " + freed + "."
+            : "Cleared the send failure on #" + res.body.number + "."
+        );
+      })
+      .catch(function () {
+        btn.disabled = !reasonBox.value.trim();
+        if (generation !== detailGeneration) return;
+        toast("warn", "Couldn't clear the external link.");
       });
   }
 
@@ -571,6 +724,17 @@
   if (commentSubmitBtn) commentSubmitBtn.addEventListener("click", submitComment);
   var resolveBtn = document.getElementById("iss-resolve-btn");
   if (resolveBtn) resolveBtn.addEventListener("click", submitResolve);
+
+  // Typing a reason is what arms the clear. The button ships disabled in the
+  // markup, so an admin who never types one never has a control to click.
+  var reasonInput = document.getElementById("iss-external-reason");
+  var clearBtn = document.getElementById("iss-external-clear");
+  if (reasonInput && clearBtn) {
+    reasonInput.addEventListener("input", function () {
+      clearBtn.disabled = !reasonInput.value.trim();
+    });
+    clearBtn.addEventListener("click", submitClearExternal);
+  }
 
   loadList();
 })();
