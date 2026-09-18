@@ -85,6 +85,11 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **A memory domain's detail no longer shows other people's personal notes.**
+  Reaching a domain is a domain-level grant, but a personal item inside it
+  belongs to whoever contributed it; both the domain page's API and the new
+  Library detail now apply the same per-item rule the memory browse already
+  applied (admins, as ever, see everything).
 - **Paging the Library no longer repeats or loses rows** when something is
   added, removed or installed between pages. The continuation token is now a
   position in the list rather than a row count, and it belongs to the search

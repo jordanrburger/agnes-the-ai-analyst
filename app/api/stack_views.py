@@ -123,24 +123,43 @@ async def view_data_package(
 # ---------------------------------------------------------------------------
 
 
-def domain_detail_payload(domain_id: str) -> dict | None:
-    """A memory domain's detail: metadata + its tagged items, hydrated
-    through the knowledge repo. Extracted from `view_memory_domain` so a
-    second reader (the Library `memory_domain` kind, `app/api/library.py`)
-    shares this exact projection instead of re-deriving a narrower one
-    (task-3-review I-3/M-1 — the earlier `app.api.memory_domains.
-    domain_detail_payload` returned the raw junction projection and is
-    deleted in favour of this one).
+def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
+    """A memory domain's detail: metadata + the tagged items THIS caller may
+    see, hydrated through the knowledge repo. Extracted from
+    `view_memory_domain` so a second reader (the Library `memory_domain`
+    kind, `app/api/library.py`) shares this exact projection instead of
+    re-deriving a narrower one (task-3-review I-3/M-1).
 
-    Returns ``None`` for an unknown id. RBAC and the `memory_domain.view`
-    telemetry stay in the route below — see `package_detail_payload`'s
-    docstring above for why a second, already-authorized caller must not
-    inherit either.
+    `user` is REQUIRED — positional, so no caller can forget it (Devin
+    Review on #2529, round 9, security): reaching the domain is a
+    DOMAIN-level grant, but a personal knowledge item inside it belongs to
+    its contributor, and this payload used to hand every tagged item to
+    anyone who could see the domain at all. The per-item rule is not
+    re-implemented here: `app.api.memory._can_view_item` (with
+    `_is_privileged_viewer`) is the ONE definition `/api/memory`'s own
+    browse applies, and it is applied here too, so the two readers cannot
+    drift.
+
+    A RESTRICTED principal (co-session, agent-session, data-app viewer) is
+    handled fail-closed: it is never a privileged viewer, and it carries no
+    contributor identity to match, so it sees only non-personal items.
+
+    Returns ``None`` for an unknown id. Domain-level RBAC and the
+    `memory_domain.view` telemetry stay in the route below — see
+    `package_detail_payload`'s docstring above for why a second,
+    already-authorized caller must not inherit either.
     """
+    from app.api.memory import _can_view_item, _is_privileged_viewer
+
     repo = memory_domains_repo()
     dom = repo.get(domain_id)
     if not dom:
         return None
+    # `_can_view_item` reads `email` off a plain dict; a restricted
+    # principal has none to offer, and an empty viewer matches no
+    # contributor — exactly the fail-closed answer that principal should get.
+    viewer = user if isinstance(user, dict) else {}
+    is_priv = bool(_is_privileged_viewer(user, conn))
     item_summaries = repo.list_items_of_domain(domain_id, limit=1000)
     # Hydrate item titles + is_required from the knowledge repo for the
     # drill-down — the junction's projection is intentionally minimal.
@@ -149,6 +168,8 @@ def domain_detail_payload(domain_id: str) -> dict | None:
     for s in item_summaries:
         item = knowledge.get_by_id(s["id"])
         if not item:
+            continue
+        if not _can_view_item(viewer, item, is_priv):
             continue
         items.append(
             {
@@ -180,15 +201,16 @@ async def view_memory_domain(
 ):
     """Public-ish detail view of a memory domain with its items.
 
-    Gated at the DOMAIN level only: `_require_access` below is the whole
-    visibility check, and `domain_detail_payload` (task-13 final-review M-7
-    — this docstring previously and inaccurately claimed the items list
-    itself was filtered per caller, "mirroring `/api/memory` browse"; it
-    takes no `user` and filters nothing) returns every item tagged into the
-    domain to any caller who can see the domain at all. `GET /api/library/
-    memory_domain/{id}` (`app/api/library.py`) is a second caller of the
-    same unfiltered payload, so this is not a per-route regression to fix
-    here — it is the existing, shared contract of `domain_detail_payload`.
+    TWO gates, both required. `_require_access` below decides whether this
+    caller may see the DOMAIN at all; `domain_detail_payload` then filters
+    the items inside it with the same per-item rule `/api/memory`'s browse
+    applies (`app.api.memory._can_view_item`), so a personal item stays with
+    its contributor even inside a domain the caller can reach. Both callers
+    of that payload — this route and `GET /api/library/memory_domain/{id}`
+    — pass their caller, which is why the argument is positional (Devin
+    Review on #2529, round 9: the payload used to take no `user` and filter
+    nothing, and the Library route turned that into a second way to read
+    restricted knowledge).
     """
     repo = memory_domains_repo()
     dom = repo.get_by_slug(slug)
@@ -196,7 +218,7 @@ async def view_memory_domain(
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     _require_access(user, ResourceType.MEMORY_DOMAIN, dom["id"], conn)
     _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
-    payload = domain_detail_payload(dom["id"])
+    payload = domain_detail_payload(dom["id"], user, conn)
     if payload is None:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     return payload

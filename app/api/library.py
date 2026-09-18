@@ -69,12 +69,24 @@ _DETAIL_BUILDERS: dict[str, str] = {
     "files": "app.api.collections:collection_detail_payload",
 }
 
-#: Wire kinds whose `_DETAIL_BUILDERS` target is id-only — no `(user, conn)`
-#: — because it is a grant-gated MEMBER-facing reader (`app.api.
+#: Wire kinds whose `_DETAIL_BUILDERS` target is id-only — no `(user,
+#: conn)` — because it is a grant-gated MEMBER-facing reader (`app.api.
 #: stack_views`) rather than one of this route's own kind-specific
-#: `(item_id, user, conn)` payload functions. RBAC for these two is already
-#: the caller's row match in `get_library_item`, same as every other kind.
-_ID_ONLY_DETAIL_KINDS = frozenset({"data_package", "memory_domain"})
+#: `(item_id, user, conn)` payload functions. RBAC for it is already the
+#: caller's row match in `get_library_item`, same as every other kind.
+#: `memory_domain` used to be here too and no longer is: its items need a
+#: per-item visibility check, so its payload takes the caller (see
+#: `_PRINCIPAL_SAFE_DETAIL_KINDS`).
+_ID_ONLY_DETAIL_KINDS = frozenset({"data_package"})
+
+#: Kinds whose builder DOES take `(item_id, user, conn)` and is written to
+#: handle a restricted principal itself, fail-closed — so they are exempt
+#: from the "withhold detail from an `AgentPrincipal`" rule below rather
+#: than losing their detail model. Today: `memory_domain`, whose payload
+#: filters items with `app.api.memory._can_view_item` (Devin Review on
+#: #2529, round 9) and treats a principal with no contributor identity as
+#: entitled to non-personal items only.
+_PRINCIPAL_SAFE_DETAIL_KINDS = frozenset({"memory_domain"})
 
 #: The one wire message for every load_errors entry — deliberately generic
 #: (never the raw exception text): the caller needs to know the response is
@@ -300,7 +312,7 @@ def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckd
     target = _DETAIL_BUILDERS.get(kind)
     if target is None:
         raise _not_found()
-    if kind not in _ID_ONLY_DETAIL_KINDS and not isinstance(auth.user, dict):
+    if kind not in (_ID_ONLY_DETAIL_KINDS | _PRINCIPAL_SAFE_DETAIL_KINDS) and not isinstance(auth.user, dict):
         # A RESTRICTED principal (`app.auth.session_principal.
         # PRINCIPAL_TYPES` — an agent-scoped run reaches here with a live
         # `agent_session` token, which is NOT the `agent_pat` that
@@ -316,7 +328,9 @@ def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckd
         # `build_library_model`, so the caller keeps a truthful — merely
         # less detailed — answer rather than either a crash or a read
         # wider than its scope. `_ID_ONLY_DETAIL_KINDS` is exempt because
-        # its builders take `item_id` alone and never see a principal.
+        # its builders take `item_id` alone and never see a principal, and
+        # `_PRINCIPAL_SAFE_DETAIL_KINDS` because those builders take the
+        # principal and narrow on it themselves.
         return None
     module_path, _, func_name = target.partition(":")
     import importlib
