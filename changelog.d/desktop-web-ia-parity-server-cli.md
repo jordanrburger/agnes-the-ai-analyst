@@ -62,6 +62,12 @@
   cannot edit or delete it from here.
 
 ### Changed
+- **`agnes search` defaults to `--scope auto`** — the server answers (only it
+  has the knowledge base, catalog, metrics and glossary), and when the server
+  cannot be reached the workspace's own pulled documents answer instead,
+  saying so. `--scope server` / `--scope local` pin it explicitly, `--local`
+  still works, and every result set now names its origin (`source`) in
+  `--json` too.
 - **Chat starter prompts are available off the web page.** `GET /api/chat/
   suggestions` serves them to the CLI, the MCP tool and any other caller.
   The web `/chat` landing keeps its own agent-scoped starters, which are

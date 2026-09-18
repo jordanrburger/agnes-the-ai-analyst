@@ -4467,6 +4467,14 @@ metered server-side.
   citations, RBAC fail-closed per source (the glossary is public, no RBAC).
   Params: `q` (required), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
+  The CLI's scope is `auto` by default (`--scope auto|server|local`; the
+  older `--local` is a frozen alias for `--scope local`): the server
+  answers, because only it holds the knowledge base, catalog, metrics,
+  glossary and plugins, and when it cannot be REACHED the workspace's own
+  pulled documents answer instead, with the fallback named on stderr. Any
+  HTTP status from the server is an answer, not an outage, so a 401 or 400
+  fails rather than silently degrading. Every body carries `source`
+  (`server` | `local`) so a `--json` caller can tell which half answered.
   The chunk leg is bounded server-side (`collections.search_max_chunks`,
   see `/api/collections` above); a chunk-engine failure or an over-broad
   query on an oversized corpus degrades that ONE leg to empty (`degraded:
