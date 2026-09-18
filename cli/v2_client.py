@@ -235,6 +235,13 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, **params) -> int:
                 for chunk in r.iter_bytes():
                     fh.write(chunk)
                     total += len(chunk)
+            # `mkstemp` creates the file 0600; the destination used to be
+            # created by `open(dest, "wb")`, i.e. umask-respecting 0644 on a
+            # normal machine. Restore that so an atomic download does not
+            # silently change the file's permissions.
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(tmp_path, 0o666 & ~umask)
             os.replace(tmp_path, dest)
         except BaseException:
             try:
