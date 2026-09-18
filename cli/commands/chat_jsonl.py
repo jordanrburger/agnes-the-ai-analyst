@@ -1426,11 +1426,17 @@ def _startup_fatal(guard: _StartupExit, out: Output, exc: BaseException, created
 
 
 def _is_exit_line(raw: bytes) -> bool:
-    """True when a buffered stdin line is a well-formed `exit` command.
+    """True when a buffered stdin line is a **valid** `exit` command.
 
-    Deliberately shallow: only the top-level `op` matters, and anything
-    that does not parse as a JSON object is not an `exit` (it will be
-    rejected as an ordinary `bad_request` once the main loop owns it). A
+    Startup peeks at buffered lines before the main loop's parser sees
+    them, so this predicate must not be laxer than that parser: a line
+    like `{"op":"exit"}` (no `op_id`) is a malformed command, and
+    accepting it here would turn a `bad_request reason=missing_op_id`
+    into a clean shutdown purely because of when it arrived. Everything
+    the main parser requires of an `exit` — a JSON object, a non-empty
+    string `op_id`, `op == "exit"` — is required here too (uniqueness is
+    the one check that cannot apply yet: no line has been consumed).
+    Anything else is left alone for the main loop to reject normally. A
     `send` whose *input text* happens to contain `{"op":"exit"}` is
     unaffected — that is a nested string, not this line's own `op`.
     """
@@ -1438,7 +1444,10 @@ def _is_exit_line(raw: bytes) -> bool:
         obj = json.loads(raw)
     except (ValueError, RecursionError):
         return False
-    return isinstance(obj, dict) and obj.get("op") == "exit"
+    if not isinstance(obj, dict) or obj.get("op") != "exit":
+        return False
+    op_id = obj.get("op_id")
+    return isinstance(op_id, str) and bool(op_id)
 
 
 def _startup_abort_reason(lines: queue.Queue[StdinItem]) -> str | None:

@@ -114,8 +114,10 @@ Responses to different commands may arrive in any order; only records of one
    the writer blocks on the OS pipe like it would on any slow consumer.
    There is no `startup_queue_full` response — `bad_request.reason` has no
    such value. `exit`, EOF and signals
-   during startup abort it: startup is checked for a buffered `exit`/EOF
-   around each session call, and an abort emits `CLI_EXIT` (`reason=exit`
+   during startup abort it: startup is checked for a buffered **valid**
+   `exit` (a malformed one — no `op_id`, not JSON — is not a shutdown
+   trigger; it stays a `bad_request` the main loop emits once the session
+   is up) or EOF around each session call, signal first, and an abort emits `CLI_EXIT` (`reason=exit`
    or `eof`, exit code 0) with **no** `SESSION` record — the created
    session, if any, is reported in `CLI_EXIT.session_id` so the client can
    resume or delete it rather than leak it. An abort supersedes anything

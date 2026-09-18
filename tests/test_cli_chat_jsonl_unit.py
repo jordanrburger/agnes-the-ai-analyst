@@ -1070,6 +1070,30 @@ class TestStartupAbort:
         lines.put(None)
         assert j._startup_abort_reason(lines) == "eof"
 
+    @pytest.mark.parametrize(
+        "line",
+        [
+            b'{"op":"exit"}\n',  # Devin round 3: no op_id — a bad_request, not a shutdown
+            b'{"op":"exit","op_id":""}\n',
+            b'{"op":"exit","op_id":7}\n',
+            b'{"op":"exit"\n',  # not JSON at all
+        ],
+    )
+    def test_malformed_exit_is_not_an_abort(self, line):
+        lines: queue.Queue = queue.Queue()
+        lines.put(line)
+        assert j._startup_abort_reason(lines) is None
+
+    def test_malformed_exit_reaches_the_main_loop_as_bad_request(self):
+        h = _Harness()
+        lines: queue.Queue = queue.Queue()
+        lines.put(b'{"op":"exit"}\n')
+        lines.put(None)
+        assert j._main_loop(h.coord, lines) == 0
+        recs = h.records()
+        assert recs[0]["code"] == "bad_request" and recs[0]["reason"] == "missing_op_id"
+        assert recs[-1]["reason"] == "eof"  # the loop kept running; EOF ended it, not the bad line
+
     def test_send_whose_input_mentions_exit_is_not_an_abort(self):
         lines: queue.Queue = queue.Queue()
         lines.put(b'{"op":"send","op_id":"t1","input":"{\\"op\\":\\"exit\\"}"}\n')
