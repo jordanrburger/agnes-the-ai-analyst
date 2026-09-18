@@ -725,6 +725,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="access_policy_auto_snapshot_max_bytes",
+        config_keys=("access_policies", "max_bytes_per_auto_snapshot"),
+        env_var="AGNES_ACCESS_POLICY_AUTO_SNAPSHOT_MAX_BYTES",
+        kind="int",
+        default=10 * 2**30,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Cost guardrail (bytes) for `agnes pull`'s auto-snapshot of an "
+            "access-policied `server_only` table (#2536, follow-up to #1979): the "
+            "first time an analyst has no local copy, `pull` fetches their own "
+            "filtered slice via the same mechanism `agnes snapshot create` uses, "
+            "gated by this estimate check (mirrors "
+            "`data_source.bigquery.max_bytes_per_materialize`'s own pattern). "
+            "Exceeding the cap -- or the table's engine being unable to price the "
+            "scan at all -- never silently skips: `agnes pull` names the table and "
+            "points at `agnes snapshot create <table> --select ... --where ...` "
+            "instead. Set 0 to disable auto-snapshot entirely (falls back to the "
+            "plain skip)."
+        ),
+    ),
+    Switch(
         name="facts",
         config_keys=("facts", "enabled"),
         env_var="AGNES_FACTS_ENABLED",
