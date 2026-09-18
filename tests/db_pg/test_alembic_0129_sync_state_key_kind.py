@@ -1,4 +1,4 @@
-"""Alembic 0125 — `sync_state.key_kind`, the provenance backfill (#2606).
+"""Alembic 0129 — `sync_state.key_kind`, the provenance backfill (#2606).
 
 Neither branch is provable after the fact, so the migration stamps `'name'`
 only where the label cannot attach the row to anything: a key matching
