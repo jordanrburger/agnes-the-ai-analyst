@@ -345,3 +345,36 @@ def test_a_locally_resolved_report_is_not_filed_by_the_delivery_layer(
 
     assert sender.deliver_report(row["id"]) is False
     assert calls["file"] == 0, "no ticket for a report already closed"
+
+
+def test_a_stranded_comment_does_not_freeze_the_rest_of_its_thread(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """`external_error` takes a comment OUT of the ordering queue, and that is
+    what stops one stranded reply from freezing a thread for ever.
+
+    The two guards meet here. `deliver_comment` refuses to overtake an older
+    unsent comment, so nothing reorders a tracker thread — but a comment
+    stamped permanently is never going to be sent by anything, so if the
+    "older unsent" query still counted it, every later reply on that issue
+    would defer to it on every tick, indefinitely, with the reporter's
+    follow-ups silently never arriving. `oldest_pending_comment_id` excludes
+    the stamped row for exactly that reason.
+
+    The ordering property itself is unharmed: what is skipped is a comment
+    that has left the queue, not one still waiting its turn.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    stranded = _comment(c, row["id"], token, "the one that can never go")
+    later = _comment(c, row["id"], token, "the one behind it")
+    _repo().mark_comment_external_error(stranded["id"], error="422 from support intake")
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_comment(later) is True, "held up by a comment nothing will ever send"
+    assert calls["comment"] == 1
+    assert _repo().list_comments(row["id"])[1]["external_comment_id"] == "120388"

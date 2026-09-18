@@ -400,3 +400,47 @@ def test_a_url_without_a_secret_reads_as_unconfigured(state_backend, seeded_app_
     monkeypatch.delenv("AGNES_SUPPORT_INTAKE_SECRET", raising=False)
 
     assert _run() == {"skipped": "not_configured"}
+
+
+def test_the_comment_phase_stops_at_the_deadline_too(state_backend, seeded_app_both, configured, monkeypatch):
+    """The deadline the report phase's own test cannot reach.
+
+    That test spends the whole budget before the first send, so the comment
+    block is never entered at all and its break is never exercised — yet the
+    comment phase is the half that runs long: it is reserved a share of every
+    tick whatever reports did, and its window is twice the size. Without this
+    break a thread of slow sends runs past the interval and ticks pile up,
+    which is the overload the per-send timeout exists to prevent arriving by
+    another route.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+    import app.worker.kinds_support_sync as worker
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    _repo().mark_external_filed(row["id"], external_key="SUP-7")
+    for n in range(4):
+        _comment(c, row["id"], token, f"reply {n}")
+
+    sent: list[str] = []
+
+    def _slow(cm):
+        # Sends are sequential; each one has to cost real time or the loop
+        # reaches the end of the batch before the deadline can ever trip.
+        time.sleep(0.06)
+        sent.append(cm["id"])
+        return sender.SendResult(external_id=f"1203{len(sent)}")
+
+    monkeypatch.setattr(sender, "post_comment", _slow)
+    # There are no pending reports, so the report phase costs nothing and the
+    # whole budget is the comment phase's to overrun.
+    monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 0.1)
+
+    result = _run()
+
+    assert result["deadline_reached"] is True, "the comment loop ran past its deadline"
+    assert 0 < len(sent) < 4, f"expected a partial drain, got {len(sent)} of 4"
+    # Durable: what the deadline left behind is still queued, not lost.
+    assert len(_repo().list_pending_comments()) == 4 - len(sent)
