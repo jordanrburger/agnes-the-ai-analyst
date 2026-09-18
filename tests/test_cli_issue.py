@@ -93,11 +93,13 @@ def test_report_prints_number_and_id(runner, fake_api):
     fake_api.post["/api/issues"] = (201, {"id": "iss_abc", "number": 42, "webhook_delivered_at": None})
     r = runner.invoke(
         app,
-        ["issue", "report", "Tables render raw", "-m", "while streaming", "--kind", "bug", "--url", "/chat?session=x"],
+        ["issue", "report", "Tables render raw", "-m", "while streaming", "--url", "/chat?session=x"],
     )
     assert r.exit_code == 0, r.stderr
     assert "Filed #42 (iss_abc)" in r.stdout
-    assert fake_api.last_post_json["kind"] == "bug"
+    # No `kind` at all: the server's NOT NULL default decides, and a client
+    # sending one would be the removed picker by another name.
+    assert "kind" not in fake_api.last_post_json
     assert fake_api.last_post_json["page_url"] == "/chat?session=x"
     # No claim about webhook delivery: the creation response always predates
     # the background mirror, so any verdict printed here would be a guess.
@@ -130,10 +132,13 @@ def test_report_screenshot_puts_png(runner, fake_api, tmp_path):
     assert fake_api.last_put_bytes.startswith(b"\x89PNG")
 
 
-def test_report_invalid_kind_exits_before_any_call(runner, fake_api):
-    r = runner.invoke(app, ["issue", "report", "x", "--kind", "nope"])
+def test_kind_is_not_an_option_any_more(runner, fake_api):
+    """Removed rather than accepted-and-ignored: a flag that is silently
+    dropped is worse than one that is gone, because the caller believes the
+    classification they typed is on the report."""
+    r = runner.invoke(app, ["issue", "report", "x", "--kind", "bug"])
     assert r.exit_code == 2
-    assert "--kind must be one of" in r.stderr
+    assert "No such option: --kind" in r.stderr
     assert fake_api.last_post_json is None
 
 

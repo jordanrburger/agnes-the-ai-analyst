@@ -4189,7 +4189,6 @@ def register_foundation_tools(
     async def report_issue(
         title: str,
         body: str | None = None,
-        kind: str = "bug",
         page_url: str | None = None,
         context: dict | None = None,
     ) -> dict:
@@ -4203,7 +4202,6 @@ def register_foundation_tools(
         Args:
             title: One line, what is wrong (≤200 chars).
             body: What happened (≤8000 chars).
-            kind: bug | wrong_answer | request | question | other.
             page_url: Page or object the problem is about.
             context: Free-form JSON; string values are capped at 300 chars
                 server-side.
@@ -4218,7 +4216,6 @@ def register_foundation_tools(
             for k, v in {
                 "title": title,
                 "body": body,
-                "kind": kind,
                 "page_url": page_url,
                 "context": context,
             }.items()

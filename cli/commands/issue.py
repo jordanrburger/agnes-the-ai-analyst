@@ -28,7 +28,6 @@ from cli.query_hints import issue_not_found_hint
 
 issue_app = typer.Typer(help="Report a problem and follow your own reports", no_args_is_help=True)
 
-KINDS = ("bug", "wrong_answer", "request", "question", "other")
 _CLIENT_HEADER = {"X-Agnes-Client": "cli"}
 _ISSUES_PATH = "/api/issues"
 _MINE_PATH = "/api/issues/mine"
@@ -112,7 +111,6 @@ def _replies_label(count: int) -> str:
 def report(
     title: str = typer.Argument(..., help="One line: what is wrong"),
     body: str | None = typer.Option(None, "-m", "--body", help="What happened"),
-    kind: str = typer.Option("bug", "--kind", help="bug | wrong_answer | request | question | other"),
     url: str | None = typer.Option(None, "--url", help="Page or object the problem is about"),
     screenshot: Path | None = typer.Option(None, "--screenshot", exists=True, dir_okay=False, help="PNG to attach"),
     attach_doctor: bool = typer.Option(
@@ -128,10 +126,6 @@ def report(
     timestamp are attached automatically — `--attach-doctor` additionally
     embeds the client half of a support bundle.
     """
-    if kind not in KINDS:
-        typer.echo(f"--kind must be one of: {', '.join(KINDS)}", err=True)
-        raise typer.Exit(2)
-
     # Validate the screenshot BEFORE the report is created. Checking it at the
     # upload site meant an oversized file still filed the report, told the
     # server to expect a screenshot — so the operator mirror waited 20 s for an
@@ -163,7 +157,6 @@ def report(
         json={
             "title": title,
             "body": body,
-            "kind": kind,
             "page_url": url,
             "context": context,
             # The upload is a separate PUT below, so the operator mirror has

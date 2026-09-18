@@ -30,14 +30,6 @@
   var IS_ADMIN = MODE === "admin";
   var LIST_URL = IS_ADMIN ? "/api/admin/issues" : "/api/issues/mine";
 
-  var KIND_LABELS = {
-    bug: "Bug",
-    wrong_answer: "Wrong answer",
-    request: "Missing",
-    question: "Unclear",
-    other: "Other",
-  };
-
   var state = { status: "open" };
   var currentDetailId = null;
   //: Which OPENING of the drawer is current. The id alone is not enough to
@@ -59,8 +51,23 @@
   // replacing it and silently wiping the visible thread.
   var currentDetailRow = null;
 
-  function kindLabel(kind) {
-    return KIND_LABELS[kind] || kind || "—";
+  // The identifier a reporter can quote. `external_key` is the support
+  // tracker's own key, set only once the outbound send has LANDED — until
+  // then (and for every report filed before the tracker was connected) there
+  // is no ticket to name and the local `#42` is the whole truth. Never a
+  // placeholder in between: a key rendered before the send lands promises a
+  // ticket nobody can open.
+  function issueRef(row) {
+    return row.external_key || "#" + row.number;
+  }
+
+  // The tracker's own classification, applied at triage. Null renders as
+  // NOTHING rather than a default: it means only "this row has not been
+  // pushed since the tracker started sending a category" — a shrinking set
+  // of legacy rows — and a stand-in label would be this row inventing a
+  // verdict nobody reached.
+  function categoryLabel(row) {
+    return row.external_category || "";
   }
 
   function toast(kind, msg) {
@@ -181,11 +188,11 @@
 
   function renderRow(row) {
     var tr = el("tr", { attrs: { tabindex: "0", role: "button", "data-id": row.id } });
-    tr.appendChild(el("td", { text: "#" + row.number }));
+    tr.appendChild(el("td", { text: issueRef(row) }));
     if (IS_ADMIN) {
       tr.appendChild(el("td", { className: "iss-reporter-cell", text: row.created_by_email || row.created_by || "—" }));
     }
-    tr.appendChild(el("td", { text: kindLabel(row.kind) }));
+    tr.appendChild(el("td", { text: categoryLabel(row), attrs: { "data-field": "category" } }));
     var statusTd = el("td");
     statusTd.appendChild(statusBadge(row.status));
     tr.appendChild(statusTd);
@@ -270,13 +277,14 @@
   }
 
   function renderDetail(row) {
-    document.getElementById("iss-detail-title").textContent = "#" + row.number + " " + (row.title || "");
+    document.getElementById("iss-detail-title").textContent = issueRef(row) + " " + (row.title || "");
     document.getElementById("iss-detail-sub").textContent =
       "Reported " + relTime(row.created_at) + " · " + row.source_surface + " · last activity " + relTime(row.last_activity_at);
 
     var badges = document.getElementById("iss-detail-badges");
     badges.textContent = "";
-    badges.appendChild(badge(kindLabel(row.kind)));
+    var category = categoryLabel(row);
+    if (category) badges.appendChild(badge(category));
     badges.appendChild(statusBadge(row.status));
 
     if (IS_ADMIN) {

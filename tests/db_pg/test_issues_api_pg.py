@@ -412,3 +412,40 @@ def test_the_409_names_who_actually_resolved_it(state_backend, seeded_app_both):
     message = second.json()["detail"]["message"]
     assert "None" not in message, f"the conflict hid the winner: {message!r}"
     assert first.json()["resolved_by"] in message
+
+
+def test_the_list_row_carries_what_the_page_renders(state_backend, seeded_app_both):
+    """`/api/issues/mine` must carry `external_key` and `external_category`.
+
+    The `/me/issues` row is named by the tracker's key and classified by its
+    category, and it is a static shell — this list response is the only place
+    it can read either from. `GET /api/issues/{id}` carrying them is not
+    enough: the list is what renders before anything is opened.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    filed = c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok).json()
+    queued = c.post("/api/issues", json={"title": "Still in the queue"}, headers=tok).json()
+
+    issue_reports_repo().apply_external_change(
+        filed["id"],
+        status="open",
+        external_category="Technical issues",
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+        external_key="SUP-123",
+    )
+
+    rows = {r["id"]: r for r in c.get("/api/issues/mine", headers=tok).json()["data"]}
+    assert rows[filed["id"]]["external_key"] == "SUP-123"
+    assert rows[filed["id"]]["external_category"] == "Technical issues"
+    # And the untriaged one carries them as null rather than omitting the
+    # keys — the row renders "no ticket yet", which it cannot do from an
+    # absent field without guessing.
+    assert rows[queued["id"]]["external_key"] is None
+    assert rows[queued["id"]]["external_category"] is None

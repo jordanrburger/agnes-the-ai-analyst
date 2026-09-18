@@ -22,7 +22,6 @@ render at all — there is no button that would answer a 501.
 Click **Report a problem** — the button at the foot of the rail, or the same
 entry in the account (avatar) menu — and a dialog opens with:
 
-- A **kind** picker: Bug · Wrong answer · Missing · Unclear.
 - A **title** (required, one line) and an optional **"What happened"**
   description.
 - A row of chips showing exactly what will be **attached automatically**:
@@ -117,9 +116,20 @@ comment thread, and a box to add a comment. It is a static page: everything
 on it comes from the same JSON API the CLI and MCP tools use below, fetched
 client-side — there is no separate web-only endpoint.
 
+**What identifies a row.** Once the outbound send lands, the support
+tracker's own key (`external_key`) is the identifier shown on the list and in
+the detail drawer; until then — and for every report filed before a tracker
+was connected — it is the local `#42`. Nothing in between: a report still
+sitting in the outbound queue has no ticket, so nothing on the row claims one.
+The **Category** column is the tracker's classification after triage
+(`external_category`); a row that has not been pushed since the tracker
+started sending one renders it empty rather than guessing a default. There is
+no kind picker on any surface — the classification is the tracker's, applied
+by whoever triages.
+
 ```bash
 agnes issue report "Tables render raw markdown while streaming" \
-    --kind bug --body "During streaming I see raw | and --- until the answer completes." \
+    --body "During streaming I see raw | and --- until the answer completes." \
     [--url URL] [--screenshot PATH] [--attach-doctor] [--json]
 
 agnes issue list [--status open|resolved|all] [--limit N] [--json]
