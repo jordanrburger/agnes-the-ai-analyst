@@ -832,3 +832,195 @@ class TestDevinReviewRound2Fixes:
         assert skipped["estimated_scan_bytes"] == 80 * 2**30
         assert "(0 bytes)" not in skipped["hint"]
         assert f"({80 * 2**30:,} bytes)" in skipped["hint"]
+
+
+class TestDevinReviewRound3Fixes:
+    """Regression coverage for the round-3 Devin review findings on this
+    same PR (#2618)."""
+
+    def test_dry_run_reports_the_policied_candidates_it_discovered(self, tmp_path, monkeypatch):
+        """Finding: `--dry-run` already walks the manifest and discovers
+        policied auto-snapshot candidates (no network call, no disk write)
+        but returned before ever reporting them."""
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        def _fail(*a, **k):
+            pytest.fail("dry-run must never call the network")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _fail, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path, dry_run=True)
+
+        assert result.access_policy_auto_snapshot_candidates == ["orders"]
+        assert result.access_policy_auto_snapshots == []
+        assert not (tmp_path / "user" / "snapshots" / "orders.parquet").exists()
+
+    def test_a_write_failure_inside_atomic_publish_never_touches_a_preserved_prior_parquet(
+        self, tmp_path, monkeypatch
+    ):
+        """Finding: a snapshot can have a structurally valid parquet paired
+        with missing/malformed metadata -- `_has_recoverable_local_snapshot`
+        then schedules a replacement. If the WRITE itself fails (before
+        `atomic_publish` commits anything), the prior parquet `atomic_publish`
+        deliberately preserved must survive -- the unconditional unlink from
+        an earlier fix would have deleted it by mistake."""
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        prior_content = b"PAR1" + b"OLD-VALID-CONTENT" + b"PAR1"
+        (snap_dir / "orders.parquet").write_bytes(prior_content)
+        (snap_dir / "orders.meta.json").write_text("{not valid json", encoding="utf-8")  # malformed -> replaceable
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        import pyarrow.parquet as pq
+
+        def _fail_write(*a, **k):
+            raise RuntimeError("simulated write failure before atomic_publish commits")
+
+        monkeypatch.setattr(pq, "write_table", _fail_write)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert any(e.get("table") == "orders" for e in result.errors)
+        # The PRIOR parquet must survive -- atomic_publish never committed
+        # anything, so there is nothing new to have replaced it, and the
+        # failure-handling must not delete a file it didn't just write.
+        assert (snap_dir / "orders.parquet").read_bytes() == prior_content
+
+    def test_snapshot_meta_table_id_stores_the_registry_id_so_refresh_still_works(self, tmp_path, monkeypatch):
+        """Finding: `agnes snapshot refresh <name>` sends the STORED
+        `SnapshotMeta.table_id` to the same id-only scan endpoint. If that
+        field held the display NAME instead of the registry ID, refresh
+        would 404 even though the initial auto-fetch (which correctly sent
+        the ID) succeeded."""
+        manifest = {
+            "tables": {
+                "orders": {
+                    "hash": "",
+                    "rows": 0,
+                    "size_bytes": 0,
+                    "query_mode": "materialized",
+                    "server_only": True,
+                },
+            },
+            "data_packages": [
+                {
+                    "id": "pkg_1",
+                    "slug": "pkg-1",
+                    "name": "Pkg",
+                    "tables": [
+                        {
+                            "id": "orders_2026",
+                            "name": "orders",
+                            "access_policy": True,
+                            "access_policy_fingerprint": "fp1",
+                            "hash": "",
+                            "query_mode": "materialized",
+                        }
+                    ],
+                    "total_size_bytes": 0,
+                }
+            ],
+            "access_policy_auto_snapshot_max_bytes": 10 * 2**30,
+        }
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(manifest), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        from cli.snapshot_meta import read_meta
+
+        meta = read_meta(tmp_path / "user" / "snapshots", "orders")
+        assert meta is not None
+        assert meta.name == "orders"  # the local view/filename stays the display name
+        assert meta.table_id == "orders_2026"  # but the server lookup key is the registry id
+
+    def test_an_unrelated_aliased_snapshot_does_not_suppress_the_policied_fetch(self, tmp_path, monkeypatch):
+        """Finding: `agnes snapshot create customers --as orders` legitimately
+        leaves `orders.parquet`/`orders.meta.json` describing `customers`.
+        If `orders` later becomes an access-policied server_only table, that
+        unrelated-but-structurally-valid pair must NOT be mistaken for the
+        table's own auto-snapshot -- doing so would silently keep serving
+        `customers` rows under the `orders` name forever."""
+        from cli.snapshot_meta import SnapshotMeta, write_meta
+
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        (snap_dir / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 20 + b"PAR1")
+        write_meta(
+            snap_dir,
+            SnapshotMeta(
+                name="orders",
+                table_id="customers",  # an unrelated source table, via --as
+                select=["id"],
+                where=None,
+                limit=None,
+                order_by=None,
+                fetched_at="2026-01-01T00:00:00+00:00",
+                effective_as_of="2026-01-01T00:00:00+00:00",
+                rows=1,
+                bytes_local=28,
+                estimated_scan_bytes_at_fetch=1,
+                result_hash_md5="x",
+            ),
+        )
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        # The policied table's own slice was fetched, overwriting the
+        # unrelated alias that happened to occupy the same bare name.
+        assert result.access_policy_auto_snapshots == ["orders"]
+
+        from cli.snapshot_meta import read_meta
+
+        meta = read_meta(snap_dir, "orders")
+        assert meta.table_id == "orders"
+        assert meta.rows == 1  # from the fresh fetch's table, not the stale alias's
+
+    def test_tables_updated_counts_a_successful_auto_snapshot(self, tmp_path, monkeypatch):
+        """Finding: `tables_updated` is supposed to say how many tables
+        actually changed on disk this pull. A pull that only installs
+        policied tables must not report "0 tables updated" despite writing
+        a fresh parquet."""
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert result.tables_updated == 1

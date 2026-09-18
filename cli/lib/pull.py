@@ -157,6 +157,14 @@ class PullResult:
     # entry is ``{"table", "reason", "hint", "estimated_scan_bytes"?}`` with
     # ``reason`` one of ``"cost_cap_exceeded"`` / ``"estimate_unavailable"``.
     access_policy_auto_snapshot_skipped: list[dict] = field(default_factory=list)
+    # Devin review, PR #2618, round 3 — under `--dry-run` (which returns
+    # before any network scan or write), these are the policied table ids
+    # that WOULD have been attempted this run: candidates were already
+    # discovered by the same manifest walk `--dry-run` otherwise runs, but
+    # a real (non-dry-run) pull was the only way to ever learn about them.
+    # Always empty on a real pull -- `access_policy_auto_snapshots` /
+    # `access_policy_auto_snapshot_skipped` are the post-hoc record there.
+    access_policy_auto_snapshot_candidates: list[str] = field(default_factory=list)
     # v49 (Phase 7, Task 7.5) — per-type stack-sync result. Populated when
     # the manifest carries any of ``direct_tables`` / ``data_packages`` /
     # ``memory_domains``. Kept off the constructor signature (None default)
@@ -1171,7 +1179,9 @@ def run_pull(
                 if (
                     access_policy_auto_snapshot_max_bytes > 0
                     and tid in policied_names
-                    and not _has_recoverable_local_snapshot(snap_dir, tid)
+                    and not _has_recoverable_local_snapshot(
+                        snap_dir, tid, expected_registry_id=policied_name_to_id.get(tid, tid)
+                    )
                 ):
                     # Devin review, PR #2618, round 2 finding 1 — send the
                     # registry ID (falling back to the name itself when the
@@ -1202,6 +1212,10 @@ def run_pull(
         # 3. Dry-run short-circuit — touch nothing on disk.
         if dry_run:
             result.tables_updated = 0  # by definition no writes happened
+            # Devin review, PR #2618, round 3 finding — the candidates were
+            # already discovered above (no network call, no disk write);
+            # report them rather than silently dropping them on the floor.
+            result.access_policy_auto_snapshot_candidates = sorted(policied_auto_snapshot_candidates)
             result.duration_s = time.monotonic() - started
             return result
 
@@ -1507,6 +1521,12 @@ def run_pull(
             )
             if fetched:
                 result.access_policy_auto_snapshots.append(tid)
+                # Devin review, PR #2618, round 3 finding — a successful
+                # auto-snapshot is a real, disk-visible update (same as any
+                # ordinary downloaded table); omitting it here let a pull
+                # that only installed policied tables report "0 tables
+                # updated" while actually changing local state.
+                result.tables_updated += 1
             elif skip_info is not None:
                 if skip_info.get("reason") in ("cost_cap_exceeded", "estimate_unavailable"):
                     result.access_policy_auto_snapshot_skipped.append(skip_info)
@@ -1592,7 +1612,21 @@ def run_pull(
             # PR #2618, finding 3). The pre-existing policy/group-membership
             # staleness check (`_stale_policy_snapshot_names`) is a
             # completely separate mechanism and is unaffected by this.
-            still_local=set(local_tables) | set(result.access_policy_auto_snapshots),
+            #
+            # `result.access_policy_auto_snapshots` alone still misses the
+            # case where a CONCURRENT pull won the race and installed the
+            # snapshot: this run correctly returns `fetched=False` for that
+            # table (it didn't write anything) and so never appends it
+            # there, but the snapshot the winner wrote is just as real and
+            # just as local (Devin review, PR #2618, round 3 finding). Check
+            # every candidate this run considered, not only the ones IT
+            # fetched, against what is ACTUALLY on disk right now.
+            still_local=set(local_tables)
+            | {
+                tid
+                for tid, (registry_id, _) in policied_auto_snapshot_candidates.items()
+                if _has_recoverable_local_snapshot(snap_dir, tid, expected_registry_id=registry_id)
+            },
             remembered=set(local_state.get("snapshot_blocked") or []),
         )
         local_state["snapshot_blocked"] = sorted(blocked_snapshot_names)
@@ -2045,7 +2079,7 @@ def _is_valid_parquet(path: Path) -> bool:
         return False
 
 
-def _has_recoverable_local_snapshot(snap_dir: Path, table_id: str) -> bool:
+def _has_recoverable_local_snapshot(snap_dir: Path, table_id: str, *, expected_registry_id: str | None = None) -> bool:
     """Is there an existing, usable local snapshot for ``table_id`` under
     ``snap_dir``? (Devin review, PR #2618, findings 2 and 4.)
 
@@ -2058,6 +2092,18 @@ def _has_recoverable_local_snapshot(snap_dir: Path, table_id: str) -> bool:
     parquet with orphaned metadata would then never re-fetch) or an
     unhandled exception that aborts every OTHER table's pull too (a single
     corrupted sidecar).
+
+    ``expected_registry_id``, when given, additionally requires the stored
+    metadata to actually be ABOUT this table (Devin review, PR #2618,
+    round 3): a snapshot filename is a view name the analyst chose, not a
+    source identity -- `agnes snapshot create customers --as orders`
+    legitimately leaves `orders.parquet`/`orders.meta.json` describing
+    `customers`. Without this check, a policied table named `orders`
+    would see that unrelated-but-structurally-valid pair and never fetch
+    its own slice, silently serving `customers` rows under the `orders`
+    name instead. Tolerates a pre-fix snapshot whose `table_id` was
+    mistakenly stamped with the NAME instead of the registry id (this
+    function's own caller passes both forms as acceptable).
     """
     try:
         meta = read_meta(snap_dir, table_id)
@@ -2067,6 +2113,8 @@ def _has_recoverable_local_snapshot(snap_dir: Path, table_id: str) -> bool:
         # future/incompatible format).
         return False
     if meta is None:
+        return False
+    if expected_registry_id is not None and meta.table_id not in (expected_registry_id, table_id):
         return False
     return _is_valid_parquet(snap_dir / f"{table_id}.parquet")
 
@@ -2614,6 +2662,7 @@ def _auto_snapshot_policied_table(
 
     snap_dir.mkdir(parents=True, exist_ok=True)
     parquet_path = snap_dir / f"{table_id}.parquet"
+    resolved_id = registry_id or table_id
     with snapshot_lock(snap_dir):
         # Re-check under the lock — a concurrent `agnes pull` (or a manual
         # `agnes snapshot create <table_id>`) may have raced us to this
@@ -2624,26 +2673,43 @@ def _auto_snapshot_policied_table(
         # fetched, so the caller must not record it in
         # `access_policy_auto_snapshots` (Devin review, PR #2618, round 2
         # finding 2 / round 1 finding 6). Gated on the SAME recoverability
-        # check candidate selection uses (findings 2/4 from round 1), not a
-        # bare `read_meta(...) is not None`: an orphaned or corrupt sidecar
-        # left by a still-in-flight concurrent write is not a real copy,
-        # and must fall through to actually fetch one.
-        if _has_recoverable_local_snapshot(snap_dir, table_id):
+        # + identity check candidate selection uses (round 1 findings 2/4,
+        # round 3 finding re: an unrelated `--as`-aliased snapshot), not a
+        # bare `read_meta(...) is not None`: an orphaned/corrupt sidecar,
+        # or one describing a DIFFERENT table under this bare name, is not
+        # a real copy of THIS table, and must fall through to fetch one.
+        if _has_recoverable_local_snapshot(snap_dir, table_id, expected_registry_id=resolved_id):
             return False, None
+        # Publish so no concurrent reader (another process's `agnes query`
+        # against the DuckDB view this same directory backs) ever observes
+        # a partial parquet — same protocol `src/parquet_publish.py`
+        # requires for every non-connector parquet writer (Devin review, PR
+        # #2618, finding 5; CONTRIBUTING.md sync-map). Split into two
+        # try/excepts (Devin review, PR #2618, round 3): `atomic_publish`
+        # ALREADY guarantees a failure inside this first block leaves
+        # `parquet_path` untouched (a preserved prior file if there was
+        # one, absent otherwise) — nothing here needs to, or may, clean
+        # that up. Only a failure AFTER this block commits (i.e. building
+        # or writing the metadata) is a case where WE know for a fact the
+        # parquet at `parquet_path` is the one we just wrote.
         try:
-            # Publish so no concurrent reader (another process's `agnes
-            # query` against the DuckDB view this same directory backs)
-            # ever observes a partial parquet — same protocol
-            # `src/parquet_publish.py` requires for every non-connector
-            # parquet writer (Devin review, PR #2618, finding 5;
-            # CONTRIBUTING.md sync-map).
             with atomic_publish(parquet_path) as tmp:
                 pq.write_table(table, tmp)
                 result_hash = hashlib.md5(tmp.read_bytes()[:1_000_000]).hexdigest()
+        except Exception as exc:
+            return False, {"table": table_id, "error": str(exc)}
+
+        try:
             now = datetime.now(UTC).isoformat()
             meta = SnapshotMeta(
                 name=table_id,
-                table_id=table_id,
+                # The registry id, not the display name (Devin review, PR
+                # #2618, round 3): `agnes snapshot refresh <table_id>`
+                # sends this value straight to the same id-only scan
+                # endpoint, so a name-only value here would 404 later even
+                # though the initial fetch (which sent `resolved_id`
+                # itself) succeeded.
+                table_id=resolved_id,
                 select=None,
                 where=None,
                 limit=None,
@@ -2660,20 +2726,18 @@ def _auto_snapshot_policied_table(
             )
             write_meta(snap_dir, meta)
         except Exception as exc:
-            # A write/hash/meta failure here must read exactly like the
+            # A metadata failure here must read exactly like the
             # estimate/scan network failures above -- a genuine error for
             # THIS table, never an unhandled exception that aborts every
             # other candidate and the rest of `run_pull` (the same "one bad
             # table can't take down the pull" posture as findings 2 and 4).
-            # If the parquet was already committed by `atomic_publish`
-            # (i.e. `write_meta` itself is what failed), remove it too --
-            # otherwise a NEW parquet would be left paired with STALE
-            # metadata from a previous fetch (or no metadata at all), and
-            # `_has_recoverable_local_snapshot` cannot tell a matched pair
-            # from a mismatched one just by checking each file
-            # independently (Devin review, PR #2618, round 2 finding 3).
-            # A no-op when `atomic_publish` never committed (it already
-            # cleaned up its own temp file on that path).
+            # The parquet from the block above is KNOWN to be freshly
+            # committed at this point (that block already returned on its
+            # own failure), so removing it here can never delete a
+            # preserved prior file -- it only prevents a NEW parquet from
+            # being left paired with STALE metadata (or none at all), which
+            # `_has_recoverable_local_snapshot` cannot detect by checking
+            # each file independently (round 2 finding 3).
             parquet_path.unlink(missing_ok=True)
             return False, {"table": table_id, "error": str(exc)}
 
