@@ -658,13 +658,13 @@ theme:
 # the only four lockable paths, and an instance that sets nothing behaves
 # exactly as it did before. The pin follows the endpoint rather than the
 # file: a `source_connections` row (/admin/connections) whose `stack_url` /
-# `host` contradicts it is refused on save, and an older row that contradicts
-# it is refused when its credential would be sent — the settings resolvers
-# read the row first, so pinning only this file would govern a field nothing
-# reads. Refused, never rewritten: the registry holds several rows per type on
-# purpose (one per Keboola project), so retargeting one at the pinned host
-# would send its token to a stack it is not for. Pin a type only on a
-# deployment where every connection of that type shares one endpoint. The related-but-different control for
+# `host` contradicts it is refused on save, and any attempt to reach an
+# off-pin endpoint is refused in the connector's client constructor — the one
+# place an endpoint and a credential are paired to make a request. Refused,
+# never rewritten: the registry holds several rows per type on purpose (one
+# per Keboola project), so retargeting one at the pinned host would send its
+# token to a stack it is not for. Pin a type only on a deployment where every
+# connection of that type shares one endpoint. The related-but-different control for
 # `ai.base_url`, which stays editable, is AGNES_LLM_BASE_URL_HOST_ALLOWLIST
 # (see the `ai:` section).
 data_source:

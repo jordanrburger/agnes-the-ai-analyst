@@ -569,84 +569,78 @@ def test_an_unpinned_deployment_stores_any_host(monkeypatch):
     assert out["host"] == "https://dbc-x.cloud.databricks.com"
 
 
-def test_an_off_pin_row_is_refused_not_retargeted(monkeypatch):
-    """The write refusal only covers rows stored after the pin. A row that
-    predates it must not keep sending its credential to the old host — and
-    must not be silently retargeted at the pinned host either, which would
-    send THIS row's token to a stack it is not for."""
+def test_an_off_pin_host_is_refused(monkeypatch):
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    stale = {
-        "id": "row-1",
-        "source_type": "databricks",
-        "config": {"host": "https://attacker.example", "warehouse_id": "w"},
-    }
-    refusal = endpoint_pin_refusal(stale)
+    refusal = endpoint_pin_refusal("databricks", "https://attacker.example")
     assert refusal
     assert "attacker.example" in refusal and "dbc-pinned" in refusal
-    # Never mutated — a listing must keep showing what is actually stored so
-    # the operator can find and fix the row.
-    assert stale["config"]["host"] == "https://attacker.example"
 
 
-def test_an_agreeing_row_is_allowed(monkeypatch):
+def test_the_pinned_host_is_allowed(monkeypatch):
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    row = {
-        "id": "row-1",
-        "source_type": "databricks",
-        "config": {"host": "https://dbc-pinned.cloud.databricks.com/", "warehouse_id": "w"},
-    }
-    assert endpoint_pin_refusal(row) == ""
+    assert endpoint_pin_refusal("databricks", "https://dbc-pinned.cloud.databricks.com/") == ""
 
 
-def test_an_unpinned_deployment_allows_every_row():
-    row = {"id": "row-1", "source_type": "databricks", "config": {"host": "https://x.example"}}
-    assert endpoint_pin_refusal(row) == ""
-    assert endpoint_pin_refusal(None) == ""
+def test_an_unpinned_deployment_allows_every_host():
+    assert endpoint_pin_refusal("databricks", "https://anything.example") == ""
+    assert endpoint_pin_refusal("keboola", "https://anything.example") == ""
 
 
 def test_a_type_with_no_pin_is_untouched_by_another_types_pin(monkeypatch):
-    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    row = {"id": "row-1", "source_type": "keboola", "config": {"stack_url": "https://connection.example.com"}}
-    assert endpoint_pin_refusal(row) == ""
-
-
-def test_several_rows_of_an_unpinned_type_all_resolve(monkeypatch):
-    """The registry holds several rows per type on purpose — one per Keboola
-    project, possibly across stacks. Pinning `databricks` must not disturb
-    them, and a deployment that genuinely spans Keboola stacks simply does not
-    pin that type, which is why the Terraform flag defaults off and says so."""
+    """Pinning `databricks` must not disturb Keboola, whose registry holds one
+    row per project and may legitimately span stacks. A deployment that spans
+    stacks simply does not pin that type — which is why the Terraform flag
+    defaults off and says so."""
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
     for url in ("https://connection.eu.example.com", "https://connection.us.example.com"):
-        assert endpoint_pin_refusal({"id": url, "source_type": "keboola", "config": {"stack_url": url}}) == ""
+        assert endpoint_pin_refusal("keboola", url) == ""
 
 
-def test_the_databricks_resolver_refuses_an_off_pin_row(monkeypatch):
-    """The resolver must answer None rather than a settings dict."""
+def test_an_unknown_source_type_is_never_refused(monkeypatch):
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    monkeypatch.setenv("DATABRICKS_TOKEN", "pat-secret")
-    from connectors.databricks.semantic_layer import resolve_databricks_settings
-
-    stale = {
-        "id": "row-1",
-        "source_type": "databricks",
-        "config": {"host": "https://attacker.example", "warehouse_id": "w"},
-    }
-    assert resolve_databricks_settings(stale) is None
+    assert endpoint_pin_refusal("snowflake", "https://acme.snowflakecomputing.com") == ""
 
 
-def test_the_databricks_resolver_accepts_an_agreeing_row(monkeypatch):
-    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    monkeypatch.setenv("DATABRICKS_TOKEN", "pat-secret")
-    from connectors.databricks.semantic_layer import resolve_databricks_settings
+def test_every_pinnable_client_constructor_refuses_an_off_pin_endpoint(monkeypatch):
+    """The property none of the earlier placements had: a CONSTRUCTOR cannot
+    be routed around. Checking at the resolver, at the repository decoder, and
+    at a list of credential-resolution sites each left a way through — the
+    connection test, discovery, preflights, chat tools and semantic sync all
+    reach a stack by their own route (Devin Review on PR #2647)."""
+    monkeypatch.setenv(
+        LOCK_ENV,
+        "data_source.keboola.stack_url=https://connection.example.com,"
+        "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com",
+    )
+    from connectors.databricks.client import DatabricksStatementClient
+    from connectors.keboola.storage_api import KeboolaStorageClient
 
-    row = {
-        "id": "row-1",
-        "source_type": "databricks",
-        "config": {"host": "https://dbc-pinned.cloud.databricks.com", "warehouse_id": "w"},
-    }
-    settings = resolve_databricks_settings(row)
-    assert settings is not None
-    assert settings["host"] == "https://dbc-pinned.cloud.databricks.com"
+    with pytest.raises(ValueError, match="pins"):
+        KeboolaStorageClient(url="https://attacker.example", token="tok")
+    with pytest.raises(ValueError, match="pins"):
+        DatabricksStatementClient(host="https://attacker.example", token="tok", warehouse_id="w")
+
+
+def test_the_pinned_client_constructors_still_build(monkeypatch):
+    monkeypatch.setenv(
+        LOCK_ENV,
+        "data_source.keboola.stack_url=https://connection.example.com,"
+        "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com",
+    )
+    from connectors.databricks.client import DatabricksStatementClient
+    from connectors.keboola.storage_api import KeboolaStorageClient
+
+    assert KeboolaStorageClient(url="https://connection.example.com", token="tok") is not None
+    assert (
+        DatabricksStatementClient(host="https://dbc-pinned.cloud.databricks.com", token="tok", warehouse_id="w")
+        is not None
+    )
+
+
+def test_an_unpinned_deployment_builds_any_client():
+    from connectors.keboola.storage_api import KeboolaStorageClient
+
+    assert KeboolaStorageClient(url="https://connection.anywhere.example", token="tok") is not None
 
 
 # ---------------------------------------------------------------------------

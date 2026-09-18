@@ -1022,59 +1022,71 @@ def get_config_endpoint_locks() -> dict[tuple[str, ...], str]:
     return locks
 
 
-def endpoint_pin_refusal(row: dict | None) -> str:
-    """Why ``row``'s endpoint may not receive a credential, or "" (#2515).
+def endpoint_pin_refusal(source_type: str, url: str) -> str:
+    """Why this deployment may not send ``source_type``'s credential to
+    ``url``, or "" (#2515).
 
-    Called where a connection row's host is about to be PAIRED with a
-    resolved credential — not where rows are read. Two earlier shapes were
-    both wrong:
+    Enforced at the CLIENT CONSTRUCTOR of each pinnable connector — the one
+    place an endpoint and a credential are finally paired to make a request.
+    Three earlier placements were each wrong, and the progression is the
+    argument for this one:
 
-    * at ``src/connection_resolver`` only: ~30 call sites read a row straight
-      from the repository and never pass through it, so a pre-pin row kept
-      sending its credential to its old host (Devin Review on PR #2647);
-    * rewriting the host in each repository's row decoder: that reached every
-      reader, but the registry deliberately supports SEVERAL rows per type —
-      the Keboola login flow provisions one per project, and a deployment may
-      span stacks — so rewriting silently pointed a legitimate second stack's
-      row at the pinned host and sent ITS token there, a worse outcome than
-      the one being fixed (Devin Review, next round).
+    * at ``src/connection_resolver`` only — ~30 call sites read a connection
+      row straight from the repository and never pass through it;
+    * rewriting the host in each repository's row decoder — that reached
+      every reader, but the registry deliberately holds SEVERAL rows per
+      type, so it retargeted a legitimate second stack's row at the pinned
+      host and would have sent ITS token there;
+    * refusing at a handful of credential-resolution sites — still a list of
+      call sites, and the list was still incomplete: connection tests,
+      discovery, preflights, chat tools and semantic sync each reach a stack
+      by their own route (Devin Review on PR #2647, three rounds).
 
-    Refusing at the point of use has neither problem: a listing still shows
-    every row exactly as stored (so an operator can see and fix the offender),
-    and no credential is ever sent to a host the deployment did not name. A
-    deployment that genuinely spans stacks does not pin that type — the pin is
-    opt-in and says so.
+    A constructor cannot be bypassed by a caller, which is the property none
+    of the three had. ``KeboolaClient``, ``KeboolaStorageClient`` and
+    ``DatabricksStatementClient`` are the three; every one of the ~25
+    construction sites, and any added later, is covered by construction.
 
-    The complementary half is `src/connection_specs.py`, which refuses to
-    STORE an off-pin row at all; this covers the row written BEFORE the
-    operator pinned the field, which is exactly the row a pin turned on in
-    response to a suspected compromise needs to stop.
+    Host-level rather than row-level, deliberately: the question a credential
+    destination poses is "may this deployment talk to this host", which needs
+    no row and is the same question whether the URL came from a
+    ``source_connections`` row, from ``instance.yaml``, or from an argument.
+
+    The complementary half is ``src/connection_specs.py``, which refuses to
+    STORE an off-pin row at all. This covers the row written BEFORE the
+    operator pinned the field, and every non-row path besides.
     """
-    if not row:
-        return ""
     try:
-        source_type = str(row.get("source_type") or "")
         pin = pinned_connection_endpoint(source_type)
         if pin is None:
             return ""
-        field, pinned = pin
-        config = row.get("config")
-        if not isinstance(config, dict):
-            return ""
-        stored = str(config.get(field) or "").strip().rstrip("/")
-        if not stored or stored == pinned.strip().rstrip("/"):
+        _field, pinned = pin
+        given = str(url or "").strip().rstrip("/")
+        if not given or given == pinned.strip().rstrip("/"):
             return ""
         return (
-            f"{source_type} connection {row.get('id') or '<unnamed>'} points config.{field} at "
-            f"{stored!r}, but this deployment pins that endpoint to {pinned!r} "
-            f"({_CONFIG_ENDPOINT_LOCKS_ENV}) — refusing to send the credential. Update or delete "
-            "the row, or drop the lock on the deployment side."
+            f"refusing to send a {source_type} credential to {given!r}: this deployment pins "
+            f"{'.'.join(_CONNECTION_ENDPOINT_FIELDS[source_type][0])} to {pinned!r} "
+            f"({_CONFIG_ENDPOINT_LOCKS_ENV}). Update the connection or the config, or drop the "
+            "lock on the deployment side."
         )
     except Exception:
         # Fail CLOSED: a policy we cannot evaluate is not a policy we can
         # claim this endpoint satisfies.
-        logger.exception("could not evaluate the endpoint pin for a source_connections row")
+        logger.exception("could not evaluate the endpoint pin for %s", source_type)
         return "could not evaluate the deployment's endpoint pin; refusing to send the credential"
+
+
+def assert_endpoint_pin_allows(source_type: str, url: str) -> None:
+    """Raise :class:`ValueError` when :func:`endpoint_pin_refusal` refuses.
+
+    The form the client constructors use — they already raise ``ValueError``
+    for a missing url/token, so a refused endpoint fails the same way rather
+    than returning a half-built client.
+    """
+    refusal = endpoint_pin_refusal(source_type, url)
+    if refusal:
+        raise ValueError(refusal)
 
 
 def escape_sql_string_literal(value: str) -> str:
