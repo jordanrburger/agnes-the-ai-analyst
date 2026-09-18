@@ -34,13 +34,14 @@ import threading
 import traceback
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, BinaryIO, NamedTuple
+from typing import Any, BinaryIO, NamedTuple, Protocol
 
 from cli.client import AgnesTransportError, ApiSseError, RedirectHardStop, api_delete, api_get, api_post
 
 PROTOCOL = 1
 LIMITS = {
     "stdin_line_bytes": 1024 * 1024,
+    "op_id_bytes": 128,
     "history_messages": 200,
     "message_content_bytes": 256 * 1024,
     "event_payload_bytes": 4 * 1024 * 1024,
@@ -48,6 +49,10 @@ LIMITS = {
 CAPABILITIES = ["send", "cancel", "upload", "history", "delete", "exit"]
 POOL_QUEUE_MAX = 8
 POOL_SIZE = 2
+# How many recent `op_id`s the duplicate check remembers. `op_id_bytes`
+# bounds one id; this bounds how many are retained, so neither axis of
+# `seen_op_ids` is client-controlled without limit.
+OP_ID_WINDOW = 4096
 # Bounded hand-off between the stdin reader thread and `_main_loop`: once
 # this many unprocessed lines are queued the reader stops reading, so an
 # over-eager client backs up in the OS pipe (where the kernel bounds it)
@@ -106,14 +111,29 @@ class Rejected(NamedTuple):
     message: str
 
 
-def parse_command(raw: bytes, seen_op_ids: set[str]) -> Command | Rejected:
+class _OpIdMemory(Protocol):
+    """What `parse_command` needs of a duplicate-`op_id` memory: `in`, `.add`.
+
+    Satisfied by `_SeenOpIds` (the real, bounded one) and by a plain `set`,
+    which is what the unit tests hand it.
+    """
+
+    def __contains__(self, op_id: object) -> bool: ...
+
+    def add(self, op_id: str) -> None: ...
+
+
+def parse_command(raw: bytes, seen_op_ids: _OpIdMemory) -> Command | Rejected:
     """Validate one stdin line into a `Command` or a `Rejected`.
 
     Precedence exactly: line length -> UTF-8 -> JSON object -> `op_id`
-    present (non-empty str) -> unique -> `op` known -> required fields
-    present, right type, non-empty. An `op_id` is consumed (added to
-    `seen_op_ids`) the instant it passes the uniqueness check, whether or
-    not the rest of the line goes on to validate.
+    present (non-empty str) -> within `op_id_bytes` -> unique -> `op`
+    known -> required fields present, right type, non-empty. An `op_id` is
+    consumed (added to `seen_op_ids`) the instant it passes the uniqueness
+    check, whether or not the rest of the line goes on to validate.
+
+    `seen_op_ids` is the caller's duplicate memory — `_SeenOpIds` in the
+    real loop, a plain `set` in tests; only `in` and `.add` are used.
     """
     if len(raw) > LIMITS["stdin_line_bytes"]:
         return Rejected("line_too_long", None, None, "stdin line exceeds stdin_line_bytes")
@@ -134,6 +154,13 @@ def parse_command(raw: bytes, seen_op_ids: set[str]) -> Command | Rejected:
     op_id = obj.get("op_id")
     if not isinstance(op_id, str) or not op_id:
         return Rejected("missing_op_id", None, None, "op_id must be a non-empty string")
+    if len(op_id.encode("utf-8")) > LIMITS["op_id_bytes"]:
+        # Checked BEFORE the id is remembered: an `op_id` is a correlation
+        # handle, and without its own cap a client could push nearly a
+        # whole `stdin_line_bytes` line into the duplicate-check memory on
+        # every command. Uncorrelated (`op_id: null`) on purpose — an id
+        # this side refuses is not one to echo back.
+        return Rejected("op_id_too_long", None, None, f"op_id exceeds op_id_bytes ({LIMITS['op_id_bytes']})")
     if op_id in seen_op_ids:
         return Rejected("duplicate_op_id", None, op_id, f"op_id {op_id!r} was already used")
     seen_op_ids.add(op_id)
@@ -1698,6 +1725,38 @@ def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[StdinItem]) -> Non
         lines.put(None)
 
 
+class _SeenOpIds:
+    """Bounded duplicate-`op_id` memory: the last `OP_ID_WINDOW` ids.
+
+    `op_id` is process-unique, but remembering every id for the life of the
+    process is an allocation the client controls without limit — a long
+    session of otherwise completed commands would grow it forever. Ids are
+    kept in arrival order and the oldest is dropped once the window is
+    full, so a duplicate is always caught within the published window. That
+    window is the contract: an id recycled after `OP_ID_WINDOW` later
+    commands is no longer a correlation handle anyone can still be waiting
+    on, so accepting it is harmless.
+
+    Duck-types the `set` it replaced (`in`, `.add`) so `parse_command` and
+    its tests can be handed either.
+    """
+
+    def __init__(self, window: int = OP_ID_WINDOW) -> None:
+        self._window = window
+        self._ids: dict[str, None] = {}
+
+    def __contains__(self, op_id: object) -> bool:
+        return op_id in self._ids
+
+    def __len__(self) -> int:
+        return len(self._ids)
+
+    def add(self, op_id: str) -> None:
+        self._ids[op_id] = None
+        while len(self._ids) > self._window:
+            self._ids.pop(next(iter(self._ids)))
+
+
 def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
     """Drive `coord` from a queue of raw stdin lines (`None` means EOF).
 
@@ -1707,7 +1766,7 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
     that arrives while stdin is idle still produces `TURN_END`/`CLI_EXIT`
     promptly rather than only after the hard deadline.
     """
-    seen: set[str] = set()
+    seen = _SeenOpIds()
     while True:
         try:
             raw = lines.get(timeout=STDIN_POLL_S)

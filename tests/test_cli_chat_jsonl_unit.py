@@ -97,6 +97,50 @@ class TestParseCommand:
         assert self._bad(b'{"op":"nope","op_id":"z"}').op_id == "z"
 
 
+class TestOpIdBounds:
+    """Devin round 3: an `op_id` had no size limit of its own (so each one
+    could be nearly a whole 1 MiB line) and every accepted id was retained
+    for the process lifetime. Both axes are bounded now: `op_id_bytes` in
+    `HELLO.limits`, and a published retention window.
+    """
+
+    def test_over_long_op_id_is_rejected_before_it_is_remembered(self):
+        seen: set[str] = set()
+        long_id = "x" * (j.LIMITS["op_id_bytes"] + 1)
+        r = j.parse_command(json.dumps({"op": "history", "op_id": long_id}).encode(), seen)
+        assert isinstance(r, j.Rejected)
+        assert r.reason == "op_id_too_long" and r.op_id is None and r.rejected_op_id is None
+        assert seen == set()  # never retained
+
+    def test_multibyte_op_id_is_measured_in_bytes(self):
+        seen: set[str] = set()
+        # 'č' is 2 bytes in UTF-8: 64 of them fit a 128-byte cap exactly, 65 do not
+        cap = j.LIMITS["op_id_bytes"]
+        ok = j.parse_command(json.dumps({"op": "history", "op_id": "č" * (cap // 2)}).encode(), seen)
+        assert isinstance(ok, j.Command)
+        too_long = j.parse_command(json.dumps({"op": "history", "op_id": "č" * (cap // 2 + 1)}).encode(), set())
+        assert isinstance(too_long, j.Rejected) and too_long.reason == "op_id_too_long"
+
+    def test_duplicate_is_still_caught_inside_the_window(self):
+        seen = j._SeenOpIds(window=4)
+        for i in range(4):
+            assert isinstance(
+                j.parse_command(json.dumps({"op": "history", "op_id": f"o{i}"}).encode(), seen), j.Command
+            )
+        dup = j.parse_command(json.dumps({"op": "history", "op_id": "o3"}).encode(), seen)
+        assert isinstance(dup, j.Rejected) and dup.reason == "duplicate_op_id"
+
+    def test_memory_is_bounded_to_the_window(self):
+        seen = j._SeenOpIds(window=4)
+        for i in range(100):
+            seen.add(f"o{i}")
+        assert len(seen) == 4
+        assert "o99" in seen and "o0" not in seen  # oldest forgotten, newest kept
+
+    def test_the_limit_is_published_in_hello(self):
+        assert j.hello("test")["limits"]["op_id_bytes"] == j.LIMITS["op_id_bytes"]
+
+
 class TestRecords:
     def test_hello_shape(self):
         h = j.hello("0.90.0")

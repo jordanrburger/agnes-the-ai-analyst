@@ -76,12 +76,17 @@ new protocol major is cut only for a breaking change.
 | limit (published in `HELLO.limits`) | value | behavior when exceeded |
 |---|---|---|
 | `stdin_line_bytes` | 1 MiB | `bad_request reason=line_too_long`; the rest of the line is discarded |
+| `op_id_bytes` | 128 | `bad_request reason=op_id_too_long` (uncorrelated, `op_id: null`); the id is not remembered |
 | `history_messages` | 200 | most recent kept, `history_truncated: true` |
 | `message_content_bytes` | 256 KiB | per history message, `content` cut, `content_truncated: true` on that message |
 | `event_payload_bytes` | 4 MiB | a single SSE payload above this is not emitted; replaced by `EVENT{event:{type:"<original type>", truncated:true, bytes:N}}` and counted in `TURN_END.dropped_records` |
 
 Every stdin command carries a required, non-empty, process-unique string
-`op_id`. Records not caused by a command (`HELLO`, `SESSION`, `CLI_EXIT`,
+`op_id` of at most `op_id_bytes` UTF-8 bytes. Uniqueness is checked against
+a **window of the last 4096 accepted ids**, not the whole session: an id
+recycled after more than 4096 later commands is accepted again (it is no
+longer a correlation handle anything can be waiting on), which is what
+keeps the duplicate memory bounded on both axes. Records not caused by a command (`HELLO`, `SESSION`, `CLI_EXIT`,
 `FATAL`, uncorrelated validation errors) carry `op_id: null`. `op_id` gives
 correlation only — it is not an idempotency key and never triggers a retry.
 Responses to different commands may arrive in any order; only records of one
@@ -154,12 +159,12 @@ still registering as a table must wait for that upload's `OP_RESULT` first:
 dependency is the client's job.
 
 Validation precedence for a stdin line: line length, UTF-8, JSON object,
-`op_id` present (string, non-empty), `op_id` unique, `op` known, fields
-present with the right type and non-empty, unknown fields ignored. The first
-failure wins; its `bad_request` record carries `reason` from the closed
-list: `line_too_long`, `invalid_utf8`, `not_json_object`, `missing_op_id`,
-`duplicate_op_id`, `unknown_op`, `missing_field`, `invalid_field`,
-`queue_full`, `closing`. Lines failing before `op_id`
+`op_id` present (string, non-empty), `op_id` within `op_id_bytes`, `op_id`
+unique, `op` known, fields present with the right type and non-empty,
+unknown fields ignored. The first failure wins; its `bad_request` record
+carries `reason` from the closed list: `line_too_long`, `invalid_utf8`,
+`not_json_object`, `missing_op_id`, `op_id_too_long`, `duplicate_op_id`,
+`unknown_op`, `missing_field`, `invalid_field`, `queue_full`, `closing`. Lines failing before `op_id`
 is known produce an uncorrelated error (`op_id: null`, plus
 `rejected_op_id` for a duplicate). Rejected commands have exactly one
 `CLI_ERROR` and no lifecycle.
