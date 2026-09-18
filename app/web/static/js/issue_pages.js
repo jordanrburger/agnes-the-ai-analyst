@@ -15,10 +15,8 @@
  *                                               is set)
  *
  * `?report=<ref>` on either page opens one report straight from a link (an
- * email, a Slack mirror, a colleague's paste). <ref> is whatever
- * `GET /api/issues/{id}` already accepts — the `iss_` id or the number — and
- * the drawer is the one that is already there; nothing about this is a second
- * route or a second panel.
+ * email, a Slack mirror, a colleague's paste) — through the drawer that is
+ * already there, not a second route or a second panel. See "Deep link" below.
  *
  * DOM is built with createElement/textContent throughout, never innerHTML,
  * for anything a reporter typed (title, body, comment text, the reporter's
@@ -175,14 +173,19 @@
   // the way here. Pass a falsy `ref` to clear it, which is what closing does.
   function syncReportUrl(ref) {
     try {
-      if (!window.history || !window.history.replaceState) return;
       var u = new URL(window.location.href);
+      // Nothing to write when the address bar already says this — which is
+      // the common case on a deep-linked load (the param we would set is the
+      // one we just read) and on reopening the same row. `replaceState` is
+      // main-thread work and browsers rate-limit it, so the comparison is
+      // the same one admin_access.js::syncUrl makes.
+      if ((u.searchParams.get(REPORT_PARAM) || null) === (ref || null)) return;
       if (ref) u.searchParams.set(REPORT_PARAM, ref);
       else u.searchParams.delete(REPORT_PARAM);
       window.history.replaceState({}, "", u.toString());
     } catch (e) {
-      // Best-effort: a URL that will not round-trip must never break the
-      // drawer it was only describing.
+      // Best-effort: a URL (or a `history`) that will not round-trip must
+      // never break the drawer it was only describing.
     }
   }
 
@@ -258,12 +261,8 @@
 
   // ── Detail drawer ────────────────────────────────────────────────────
 
-  // `opts.fromLink` marks an opening that came from `?report=`, not a click.
-  // It changes exactly one thing: what a miss looks like (see below).
-  function openDetail(id, opts) {
-    var fromLink = !!(opts && opts.fromLink);
+  function openDetail(id) {
     currentDetailId = id;
-    syncReportUrl(id);
     var generation = ++detailGeneration;
     var dlg = document.getElementById("iss-detail");
     var loading = document.getElementById("iss-detail-loading");
@@ -292,23 +291,38 @@
       if (generation !== detailGeneration) return;
       loading.hidden = true;
       if (res.status !== 200) {
-        if (fromLink) {
-          // A link to a report this caller cannot see lands on the LIST, not
-          // on a drawer stuck at an error — there is nothing on this screen
-          // for them to act on. The server's 404 reads the same whether the
-          // report does not exist or belongs to someone else (issues.py::
-          // _owned_or_admin — ids must not be probeable), so passing its
-          // wording straight through claims nothing about which, and closing
-          // drops the dead `?report=` so a reload does not retry it.
-          closeDetail();
-          toast("warn", detailMessage(res.body, "That report isn't available."));
-          return;
-        }
-        document.getElementById("iss-detail-title").textContent = "Not found";
-        document.getElementById("iss-detail-sub").textContent = detailMessage(res.body, "This report could not be loaded.");
+        // ONE answer, whichever way the drawer was opened: land on the list.
+        // There is nothing on this screen for the reader to act on, and a
+        // report that answers a definite "no" is not worth a panel. Keying
+        // this on how they arrived would mean the same id behaves one way
+        // clicked and another way reloaded from the address bar.
+        //
+        // Deliberately the client's own sentence rather than the server's.
+        // The 404 quotes the ref back ("No issue 'x' you can see."), and the
+        // ref can now come from a link anyone can send — relaying it would
+        // render a stranger's text, unbounded, on the reader's screen. It
+        // also carries nothing extra: the 404 reads the same for an id that
+        // does not exist and one that belongs to someone else (issues.py::
+        // _owned_or_admin, ids must not be probeable), which is what stops a
+        // link being a way to find out which.
+        closeDetail();
+        toast("warn", "That report isn't available.");
         return;
       }
       content.hidden = false;
+      // The address bar names the report only once the server has confirmed
+      // it, and names it by the CANONICAL id: `?report=42` is a legal way to
+      // ask (the endpoint resolves both), but one report should have one
+      // shareable URL, and writing the param up front would advertise a link
+      // to a drawer that then failed to load. Same order as chat.js, which
+      // writes `?session=` from the conversation rather than from the click.
+      syncReportUrl(res.body && res.body.id ? res.body.id : id);
+      // Re-pin to the canonical id for the same reason: `bumpReplyCount`
+      // matches a row's `data-id`, which is always the `iss_` id, so left as
+      // the raw ref a comment posted from a `?report=42` link silently failed
+      // to update the Replies cell. Safe here — the generation guard above
+      // has already dropped any response that no longer owns the drawer.
+      if (res.body && res.body.id) currentDetailId = res.body.id;
       currentDetailRow = res.body;
       renderDetail(currentDetailRow);
     }).catch(function () {
@@ -316,6 +330,11 @@
       // so without this the drawer sat on "Loading…" for good (#2402).
       if (generation !== detailGeneration) return;
       loading.hidden = true;
+      // Not the same as a miss above, and deliberately not treated as one: no
+      // answer came back at all, so nothing has been established about the
+      // report and the reader's move is to retry. The drawer stays saying so,
+      // and a link's own `?report=` is left where it is — still worth
+      // reloading, unlike a link to a report the server has refused.
       document.getElementById("iss-detail-title").textContent = "Couldn't load";
       document.getElementById("iss-detail-sub").textContent =
         "The report could not be fetched — check your connection and try again.";
@@ -643,5 +662,5 @@
   // decides whether the report is reachable, so the link opens at the same
   // speed whether or not the table has painted.
   var linked = linkedReport();
-  if (linked) openDetail(linked, { fromLink: true });
+  if (linked) openDetail(linked);
 })();

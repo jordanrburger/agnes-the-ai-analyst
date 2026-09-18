@@ -1,7 +1,7 @@
 """One report, reachable by URL: ``?report=<ref>`` on /me/issues and
 /admin/issues.
 
-Until this landed, the drawer opened on click and nothing else, so a
+Until this landed the drawer opened on click and nothing else, so a
 notification could only ever link to the LIST and the reporter had to find
 their own report in it. The deep link is deliberately not a second route or a
 second panel — it is `openDetail`, the one already there, reached from the
@@ -11,18 +11,21 @@ These drive the SHIPPED module in node over a fake DOM (the harness
 tests/test_chat_citation_panel.py established), not the source text: what is
 at stake is which URL is fetched, what the drawer and the address bar end up
 holding, and what a link to a report the caller cannot see does — none of
-which a grep over the file can tell you. The two source-shape assertions that
-remain are marked as such and say why.
+which a grep over the file can tell you. The fake DOM carries a real
+`closest`, a real `querySelector` and real event bubbling for the handful of
+selector shapes this module uses, and THROWS on any other, so a test drives
+the shipped `[data-iss-close]` / `#iss-tbody tr` selectors rather than a
+forged event that would pass whatever they said.
 
-The honesty of the miss has a server-side half too, pinned here against
-``_owned_or_admin`` directly: someone else's report and a report that never
-existed must produce the SAME 404, or the link becomes an existence oracle.
-(The endpoint-level 404-not-403 boundary is
-``tests/db_pg/test_issues_api_pg.py::test_owner_boundary_is_404_not_403``.)
+`history.pushState` throws in the harness, so every run here also asserts the
+drawer never becomes a history entry: this page wires no `popstate` handler,
+and an entry per open would leave Back doing nothing visible until it had
+walked back through every report the reader looked at.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import shutil
 import subprocess
@@ -31,11 +34,15 @@ from pathlib import Path
 import pytest
 
 ISSUE_PAGES_JS = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "issue_pages.js").resolve()
+NODE = shutil.which("node")
+
+pytestmark = pytest.mark.skipif(not NODE, reason="node not available")
 
 #: A DOM small enough to read and large enough to run the real module. Element
 #: lookups auto-vivify: the page's markup is a static shell of ~25 ids and this
-#: file cares about four of them, so listing the rest would be noise that goes
-#: stale the next time the drawer grows a field.
+#: file cares about a handful, so listing the rest would be noise that goes
+#: stale the next time the drawer grows a field. (`tests/test_issue_pages.py`
+#: is what pins the ids against the rendered templates.)
 _HARNESS = r"""
 import fs from "node:fs";
 
@@ -43,17 +50,19 @@ class El {
   constructor(tag) {
     this.tagName = tag; this.children = []; this.className = ""; this.textContent = "";
     this.hidden = false; this.attrs = {}; this.on = {}; this.style = {}; this.value = "";
-    this.disabled = false;
+    this.disabled = false; this.parentNode = null;
   }
-  appendChild(c) { this.children.push(c); return c; }
-  remove() {}
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  remove() {
+    if (!this.parentNode) return;
+    const i = this.parentNode.children.indexOf(this);
+    if (i >= 0) this.parentNode.children.splice(i, 1);
+    this.parentNode = null;
+  }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(t, fn) { (this.on[t] = this.on[t] || []).push(fn); }
-  dispatch(t, e) { (this.on[t] || []).forEach((fn) => fn(e || {})); }
-  querySelector() { return null; }
-  querySelectorAll() { return []; }
   get dataset() { return { id: this.attrs["data-id"] }; }
   get classList() {
     const self = this;
@@ -67,28 +76,84 @@ class El {
   get text() {
     return [this.textContent, ...this.children.map((c) => c.text)].filter(Boolean).join(" ");
   }
+  closest(sel) { for (let p = this; p; p = p.parentNode) if (matches(p, sel)) return p; return null; }
+  querySelector(sel) { return descendants(this).filter((e) => matches(e, sel))[0] || null; }
+  querySelectorAll(sel) { return descendants(this).filter((e) => matches(e, sel)); }
+}
+
+// One simple selector: a tag name and/or any number of #id, .class and
+// [attr] / [attr="v"] tokens. Anything else THROWS — a harness that quietly
+// answered "no match" would let a test pass while the module's real selector
+// pointed at nothing.
+function matches(el, sel) {
+  const m = /^([a-zA-Z][\w-]*)?((?:[#.][\w-]+|\[[\w-]+(?:="[^"]*")?\])*)$/.exec(sel.trim());
+  if (!m) throw new Error("harness: unsupported selector " + JSON.stringify(sel));
+  if (m[1] && el.tagName !== m[1]) return false;
+  for (const t of m[2].match(/[#.][\w-]+|\[[\w-]+(?:="[^"]*")?\]/g) || []) {
+    if (t[0] === "#") { if (el.getAttribute("id") !== t.slice(1)) return false; }
+    else if (t[0] === ".") { if (!el.classList.contains(t.slice(1))) return false; }
+    else {
+      const a = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(t);
+      if (a[2] === undefined) { if (el.getAttribute(a[1]) === null) return false; }
+      else if (el.getAttribute(a[1]) !== a[2]) return false;
+    }
+  }
+  return true;
+}
+function descendants(el, out) {
+  out = out || [];
+  for (const c of el.children) { out.push(c); descendants(c, out); }
+  return out;
 }
 
 const NODES = {};
-const byId = (id) => (NODES[id] = NODES[id] || new El("div"));
+const byId = (id) => {
+  if (!NODES[id]) { NODES[id] = new El("div"); NODES[id].setAttribute("id", id); }
+  return NODES[id];
+};
 byId("iss-page").setAttribute("data-mode", MODE);
+// The one piece of real markup the module reaches through a SELECTOR rather
+// than an id: the drawer's close control (backdrop and ×, both `data-iss-close`
+// in _issue_detail_drawer.html).
+const closeBtn = byId("iss-detail").appendChild(new El("button"));
+closeBtn.setAttribute("data-iss-close", "");
 
 const body = new El("body");
+const docListeners = {};
 globalThis.document = {
   body,
   getElementById: byId,
   createElement: (t) => new El(t),
   createTextNode: (s) => { const n = new El("#text"); n.textContent = String(s); return n; },
-  addEventListener: () => {},
-  querySelector: () => null,
-  querySelectorAll: () => [],
+  addEventListener: (t, fn) => { (docListeners[t] = docListeners[t] || []).push(fn); },
+  // `#<id> <simple>` only — the two shapes this module uses. Same reason as
+  // `matches`: an unsupported selector is an error, never an empty result.
+  querySelectorAll: (sel) => {
+    const parts = sel.trim().split(/\s+/);
+    if (parts.length !== 2 || parts[0][0] !== "#") throw new Error("harness: unsupported selector " + sel);
+    return descendants(byId(parts[0].slice(1))).filter((e) => matches(e, parts[1]));
+  },
+  querySelector: (sel) => document.querySelectorAll(sel)[0] || null,
 };
 globalThis.window = globalThis;
 
+// A click on `el`, bubbling to its ancestors the way a real one does — which
+// is what makes the delegated `e.target.closest("[data-iss-close]")` handler
+// on the drawer the thing under test.
+const click = (el) => {
+  const ev = { target: el, stopPropagation() {}, preventDefault() {} };
+  for (let p = el; p; p = p.parentNode) (p.on.click || []).forEach((fn) => fn(ev));
+};
+const press = (key) => {
+  const ev = { key, stopPropagation() {}, preventDefault() {} };
+  (docListeners.keydown || []).forEach((fn) => fn(ev));
+};
+
 const LOC = { href: START_URL };
 globalThis.location = LOC;
+let HISTORY_WRITES = 0;
 globalThis.history = {
-  replaceState: (_s, _t, url) => { LOC.href = new URL(url, LOC.href).toString(); },
+  replaceState: (_s, _t, url) => { HISTORY_WRITES += 1; LOC.href = new URL(url, LOC.href).toString(); },
   pushState: () => { throw new Error("pushState: the drawer is a view, not a history entry"); },
 };
 
@@ -105,19 +170,20 @@ globalThis.fetch = async (url) => {
 };
 
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
-// Read through `byId`, never the NODES map: a drawer that never opened has
-// no entries at all, and a report that crashed on one would say nothing about
-// the run it was describing.
+// Read through `byId`, never the NODES map: a drawer that never opened has no
+// entry at all, and a report that crashed on one would say nothing about the
+// run it was describing.
 const report = () => ({
   open: byId("iss-detail").hidden === false && byId("iss-detail").getAttribute("aria-hidden") === "false",
   title: byId("iss-detail-title").textContent,
-  sub: byId("iss-detail-sub").textContent,
   contentHidden: byId("iss-detail-content").hidden,
   asked: ASKED,
   toasts: TOASTS,
   url: LOC.href,
+  writes: HISTORY_WRITES,
   scroll: body.style.overflow,
   rows: byId("iss-tbody").children.map((tr) => tr.attrs["data-id"]),
+  replies: byId("iss-tbody").children.map((tr) => (tr.querySelector('[data-field="replies"]') || {}).textContent),
   tableHidden: byId("iss-table-wrap").hidden,
 });
 const boot = () => (0, eval)(fs.readFileSync(JS_PATH, "utf8"));
@@ -138,32 +204,49 @@ _ROW = {
     "context_json": {},
     "comments": [],
 }
+_SECOND = {**_ROW, "id": "iss_second", "number": 43, "title": "Second"}
 _LIST_URL = "/api/issues/mine?status=open&limit=200"
 _LIST_OK = {"status": 200, "body": {"data": [_ROW], "count": 1, "truncated": None}}
-#: The endpoint's own wording for a report the caller cannot see. It reads the
-#: same whether the id is unknown or belongs to someone else, which is the
-#: point (app/api/issues.py::_owned_or_admin).
+_DETAIL = {"status": 200, "body": _ROW}
+#: The endpoint's own wording for a report the caller cannot see. It quotes the
+#: ref back, which is exactly what the client must not relay onto the screen of
+#: whoever opened the link.
 _MISS = {"status": 404, "body": {"detail": {"error": "issue_not_found", "message": "No issue 'iss_nope' you can see."}}}
+_MISS_TOAST = "That report isn't available."
 
 
-def _run(script: str, *, url: str, responses: dict, mode: str = "mine") -> dict:
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
+@functools.lru_cache(maxsize=None)
+def _run_cached(script: str, url: str, responses_json: str, mode: str) -> str:
     preamble = (
         f"const MODE = {json.dumps(mode)};\n"
         f"const START_URL = {json.dumps(url)};\n"
         f"const JS_PATH = {json.dumps(str(ISSUE_PAGES_JS))};\n"
-        f"const RESPONSES = {json.dumps(responses)};\n"
+        f"const RESPONSES = {responses_json};\n"
     )
     out = subprocess.run(
-        [node, "--input-type=module", "-e", preamble + _HARNESS + script], capture_output=True, text=True
+        [NODE, "--input-type=module", "-e", preamble + _HARNESS + script],
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
     assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)
+    return out.stdout
+
+
+def _run(script: str, *, url: str, responses: dict, mode: str = "mine") -> dict:
+    """One node process per distinct scenario.
+
+    The run is pure — same script, same URL, same scripted responses, same
+    output — so several tests asserting different things about one scenario
+    share a process instead of paying node's start-up each.
+    """
+    return json.loads(_run_cached(script, url, json.dumps(responses, sort_keys=True), mode))
 
 
 _BOOT = "boot();\nawait settle();\nemit();\n"
+#: boot, then open the Nth listed row the way a reader does.
+def _click_row(n: int = 0, then: str = "") -> str:
+    return f'boot();\nawait settle();\nclick(NODES["iss-tbody"].children[{n}]);\nawait settle();\n{then}emit();\n'
 
 
 # ── the link opens the drawer ───────────────────────────────────────────────
@@ -173,13 +256,14 @@ def test_a_link_by_id_opens_the_drawer():
     res = _run(
         _BOOT,
         url="https://x.example.com/me/issues?report=iss_abc123",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": {"status": 200, "body": _ROW}},
+        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": _DETAIL},
     )
     assert res["open"] is True
     assert res["contentHidden"] is False
     assert res["title"] == "#42 Tables render raw while streaming"
     assert "/api/issues/iss_abc123" in res["asked"]
     assert res["toasts"] == [], "a report that opened is not an error"
+    assert res["writes"] == 0, "the address bar already said this; nothing to rewrite"
 
 
 def test_a_link_by_number_opens_the_same_drawer():
@@ -190,22 +274,33 @@ def test_a_link_by_number_opens_the_same_drawer():
     res = _run(
         _BOOT,
         url="https://x.example.com/me/issues?report=42",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/42": {"status": 200, "body": _ROW}},
+        responses={_LIST_URL: _LIST_OK, "/api/issues/42": _DETAIL},
     )
     assert res["open"] is True
     assert res["title"] == "#42 Tables render raw while streaming"
     assert "/api/issues/42" in res["asked"]
 
 
+def test_a_number_link_settles_on_the_one_canonical_url():
+    """Both spellings resolve, but one report should have one shareable URL —
+    otherwise the link a reader copies depends on the link they arrived by."""
+    res = _run(
+        _BOOT,
+        url="https://x.example.com/me/issues?report=42",
+        responses={_LIST_URL: _LIST_OK, "/api/issues/42": _DETAIL},
+    )
+    assert res["url"] == "https://x.example.com/me/issues?report=iss_abc123"
+
+
 def test_the_admin_queue_takes_the_same_link():
-    """Both pages are the same module; the operator mirror points at the
-    admin queue, so the link has to work there too."""
+    """Both pages are the same module; the operator mirror points at the admin
+    queue, so the link has to work there too."""
     res = _run(
         _BOOT,
         url="https://x.example.com/admin/issues?report=42",
         responses={
             "/api/admin/issues?status=open&limit=200": {"status": 200, "body": {"data": [], "count": 0}},
-            "/api/issues/42": {"status": 200, "body": _ROW},
+            "/api/issues/42": _DETAIL,
         },
         mode="admin",
     )
@@ -224,7 +319,7 @@ def test_the_link_does_not_wait_on_the_list():
         url="https://x.example.com/me/issues?report=iss_abc123",
         responses={
             _LIST_URL: {"status": 500, "body": {"detail": "boom"}},
-            "/api/issues/iss_abc123": {"status": 200, "body": _ROW},
+            "/api/issues/iss_abc123": _DETAIL,
         },
     )
     assert res["open"] is True
@@ -249,58 +344,61 @@ def test_an_empty_param_is_not_a_report():
 # ── a link to something the caller cannot see ───────────────────────────────
 
 
+def _miss(url: str = "https://x.example.com/me/issues?report=iss_nope") -> dict:
+    return _run(_BOOT, url=url, responses={_LIST_URL: _LIST_OK, "/api/issues/iss_nope": _MISS})
+
+
 def test_an_unreachable_report_lands_on_the_list():
-    res = _run(
-        _BOOT,
-        url="https://x.example.com/me/issues?report=iss_nope",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_nope": _MISS},
-    )
+    res = _miss()
     assert res["open"] is False, "no drawer parked on an error the reader cannot act on"
     assert res["tableHidden"] is False and res["rows"] == ["iss_abc123"], "the list is what they get instead"
     assert res["scroll"] == "", "and it scrolls — the drawer's body lock is released"
 
 
-def test_the_miss_says_only_what_the_server_said():
-    """The 404 is deliberately identical for an id that does not exist and one
-    that belongs to someone else, so passing its wording through claims
-    nothing about which. The client must not embroider it into "you do not
-    have access", which would confirm the report exists."""
-    res = _run(
-        _BOOT,
-        url="https://x.example.com/me/issues?report=iss_nope",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_nope": _MISS},
-    )
-    assert [t["msg"] for t in res["toasts"]] == ["No issue 'iss_nope' you can see."]
+def test_the_miss_never_echoes_the_link_back_at_the_reader():
+    """The client's own sentence, not the server's.
+
+    The 404 quotes the ref ("No issue 'iss_nope' you can see.") and the ref now
+    comes from a link anyone can send, so relaying it would render a stranger's
+    text — unbounded, and phrasable as anything — on whoever opened the link.
+    It also carries nothing extra: the 404 reads the same for an id that does
+    not exist and one that belongs to someone else (app/api/issues.py::
+    _owned_or_admin), which is what stops a link being an existence oracle.
+    The constant says everything the reader can act on and claims nothing."""
+    res = _miss()
+    assert [t["msg"] for t in res["toasts"]] == [_MISS_TOAST]
     assert [t["kind"] for t in res["toasts"]] == ["warn"]
-
-
-def test_the_fallback_wording_asserts_nothing_either():
-    """When the 404 carries no readable body there is no server sentence to
-    pass through, and the client's own fallback is the whole message. It says
-    the report is not available — not that it exists, not that it is hidden."""
-    res = _run(
-        _BOOT,
-        url="https://x.example.com/me/issues?report=iss_nope",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_nope": {"status": 404, "body": None}},
-    )
-    assert [t["msg"] for t in res["toasts"]] == ["That report isn't available."]
+    assert "iss_nope" not in json.dumps(res["toasts"])
 
 
 def test_a_dead_link_is_dropped_from_the_address_bar():
     """Otherwise a reload re-runs the miss, and the reader gets the same toast
     every time they refresh a page they are only trying to use."""
+    assert _miss()["url"] == "https://x.example.com/me/issues"
+
+
+def test_a_clicked_miss_and_a_linked_miss_are_the_same_thing():
+    """The answer to "the server says no" is one answer, not one per
+    provenance. Keyed on how the reader arrived, the same id behaved one way
+    clicked and another way reloaded from the address bar — and the clicked
+    one left a `?report=` in the address bar advertising a link to a drawer
+    that had just failed to load."""
     res = _run(
-        _BOOT,
-        url="https://x.example.com/me/issues?report=iss_nope",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_nope": _MISS},
+        _click_row(),
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": _MISS},
     )
+    assert res["open"] is False
+    assert [t["msg"] for t in res["toasts"]] == [_MISS_TOAST]
     assert res["url"] == "https://x.example.com/me/issues"
+    assert res["scroll"] == ""
 
 
 def test_a_dropped_connection_is_not_reported_as_a_missing_report():
-    """A link that could not be fetched is not a link to nothing. The drawer
-    keeps its own "couldn't load" state here rather than closing and claiming
-    the report is unavailable."""
+    """A link that could not be fetched is not a link to nothing: no answer
+    came back, so nothing has been established and the reader's move is to
+    retry. The drawer keeps its own "couldn't load" state and the link stays
+    in the address bar, where reloading it is worth something."""
     res = _run(
         _BOOT,
         url="https://x.example.com/me/issues?report=iss_abc123",
@@ -308,7 +406,8 @@ def test_a_dropped_connection_is_not_reported_as_a_missing_report():
     )
     assert res["open"] is True
     assert res["title"] == "Couldn't load"
-    assert res["url"].endswith("?report=iss_abc123"), "the link is still worth retrying"
+    assert res["toasts"] == []
+    assert res["url"].endswith("?report=iss_abc123")
 
 
 # ── the address bar follows the open drawer ─────────────────────────────────
@@ -319,15 +418,9 @@ def test_opening_by_click_makes_the_url_copyable():
     by clicking should be able to copy the address bar and send it, without a
     separate Copy-link affordance to notice."""
     res = _run(
-        """
-boot();
-await settle();
-NODES["iss-tbody"].children[0].dispatch("click");
-await settle();
-emit();
-""",
+        _click_row(),
         url="https://x.example.com/me/issues",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": {"status": 200, "body": _ROW}},
+        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": _DETAIL},
     )
     assert res["open"] is True
     assert res["title"] == "#42 Tables render raw while streaming"
@@ -335,57 +428,50 @@ emit();
 
 
 def test_closing_takes_the_param_back_out():
+    """Driven through the drawer's real close control, so the shipped
+    `[data-iss-close]` delegation is part of what is under test."""
     res = _run(
-        """
-boot();
-await settle();
-NODES["iss-tbody"].children[0].dispatch("click");
-await settle();
-NODES["iss-detail"].dispatch("click", {target: {closest: (s) => ({})}});
-emit();
-""",
+        _click_row(then="click(closeBtn);\n"),
         url="https://x.example.com/me/issues",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": {"status": 200, "body": _ROW}},
+        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": _DETAIL},
     )
     assert res["open"] is False
     assert res["url"] == "https://x.example.com/me/issues", "a reload lands on the list, not on a reopened drawer"
 
 
-def test_the_readers_own_filter_survives_a_report_link():
-    """`?report=` is one key among whatever else the URL carries. Rewriting
-    the whole query string would drop the rest."""
+def test_escape_closes_it_the_same_way():
+    """Escape is the other close path and does not go through the button, so
+    it is the one that could have been left writing a stale link."""
     res = _run(
-        """
-boot();
-await settle();
-NODES["iss-tbody"].children[0].dispatch("click");
-await settle();
-emit();
-""",
+        _click_row(then='press("Escape");\n'),
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": _DETAIL},
+    )
+    assert res["open"] is False
+    assert res["url"] == "https://x.example.com/me/issues"
+
+
+def test_other_query_params_survive_a_report_link():
+    """`?report=` is one key among whatever else the URL carries; rewriting the
+    whole query string would drop the rest. (The list's own status filter is
+    not in the URL at all — it stays the reader's control, and making the
+    filtered view shareable is a separate change.)"""
+    res = _run(
+        _click_row(),
         url="https://x.example.com/me/issues?tab=mine",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": {"status": 200, "body": _ROW}},
+        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": _DETAIL},
     )
     assert res["url"] == "https://x.example.com/me/issues?tab=mine&report=iss_abc123"
 
 
 def test_the_click_path_still_opens_what_was_clicked():
-    """No regression: the row's own id is what is fetched and rendered, with
-    the deep-link branch out of the way."""
+    """No regression: the row's own id is what is fetched and rendered."""
     res = _run(
-        """
-boot();
-await settle();
-NODES["iss-tbody"].children[1].dispatch("click");
-await settle();
-emit();
-""",
+        _click_row(1),
         url="https://x.example.com/me/issues",
         responses={
-            _LIST_URL: {
-                "status": 200,
-                "body": {"data": [_ROW, {**_ROW, "id": "iss_second", "number": 43, "title": "Second"}], "count": 2},
-            },
-            "/api/issues/iss_second": {"status": 200, "body": {**_ROW, "id": "iss_second", "number": 43, "title": "Second"}},
+            _LIST_URL: {"status": 200, "body": {"data": [_ROW, _SECOND], "count": 2}},
+            "/api/issues/iss_second": {"status": 200, "body": _SECOND},
         },
     )
     assert res["title"] == "#43 Second"
@@ -393,72 +479,44 @@ emit();
     assert res["url"] == "https://x.example.com/me/issues?report=iss_second"
 
 
-def test_the_drawer_never_becomes_a_history_entry():
-    """`pushState` throws in the harness. This page wires no `popstate`
-    handler, so a history entry per open would leave Back doing nothing
-    visible until it had walked back through every report the reader looked
-    at. `replaceState` keeps Back meaning "leave this page", as it does
-    today."""
+def test_a_comment_from_a_number_link_still_updates_the_list():
+    """The drawer re-pins to the canonical id once the server answers.
+
+    Left as the raw ref, `?report=42` posted its comment fine (the endpoint
+    resolves both spellings) but `bumpReplyCount` matches a row's `data-id`,
+    which is always the `iss_` id — so the Replies cell silently stayed stale
+    until a reload."""
     res = _run(
-        """
-boot();
-await settle();
-NODES["iss-tbody"].children[0].dispatch("click");
-await settle();
-NODES["iss-detail"].dispatch("click", {target: {closest: () => ({})}});
-emit();
-""",
-        url="https://x.example.com/me/issues",
-        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": {"status": 200, "body": _ROW}},
+        'boot();\nawait settle();\nNODES["iss-comment-body"].value = "thanks";\n'
+        'click(NODES["iss-comment-submit"]);\nawait settle();\nemit();\n',
+        url="https://x.example.com/me/issues?report=42",
+        responses={
+            _LIST_URL: _LIST_OK,
+            "/api/issues/42": _DETAIL,
+            "/api/issues/iss_abc123/comments": {
+                "status": 201,
+                "body": {"id": "c1", "body": "thanks", "author_kind": "reporter", "created_at": "2026-09-10T11:00:00Z"},
+            },
+        },
     )
-    assert res["url"] == "https://x.example.com/me/issues"
+    assert "/api/issues/iss_abc123/comments" in res["asked"], "the canonical id is what the write addresses"
+    assert res["replies"] == ["1"]
 
 
 def test_an_unparseable_location_costs_the_page_nothing():
-    """Both helpers are wrapped: a location that will not round-trip through
-    `URL` must not take the list down with it."""
+    """Both helpers are wrapped. The read runs at boot; the WRITE only runs on
+    an open, so the click is what exercises the second one.
+
+    The title is the assertion that pins the write: `syncReportUrl` is called
+    from inside the fetch handler, so an escaping throw is swallowed by the
+    chain's own `.catch` and reappears as the drawer's "Couldn't load" — the
+    panel stays open and the list stays rendered either way, which is why
+    neither of those alone would notice."""
     res = _run(
-        """
-globalThis.location = {get href() { throw new Error("hostile"); }};
-boot();
-await settle();
-process.stdout.write(JSON.stringify({rows: NODES["iss-tbody"].children.map((t) => t.attrs["data-id"])}));
-""",
+        'globalThis.location = {get href() { throw new Error("hostile"); }};\n' + _click_row(),
         url="https://x.example.com/me/issues",
-        responses={_LIST_URL: _LIST_OK},
+        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": _DETAIL},
     )
-    assert res["rows"] == ["iss_abc123"]
-
-
-# ── the server half of the same promise ─────────────────────────────────────
-
-
-def test_the_404_is_the_same_whether_the_report_is_missing_or_someone_elses(monkeypatch):
-    """The client passes the server's sentence through verbatim, so the
-    sentence is what must not leak. An unknown id and a report owned by
-    someone else have to be indistinguishable, or `?report=` turns the drawer
-    into an existence oracle for anyone who can guess an id."""
-    from fastapi import HTTPException
-
-    import app.api.issues as issues
-
-    monkeypatch.setattr(issues, "is_user_admin", lambda _uid: False)
-    user = {"id": "u_me", "email": "me@example.com"}
-
-    class Repo:
-        def __init__(self, row):
-            self._row = row
-
-        def get(self, ref):
-            return self._row
-
-    def refuse(repo) -> HTTPException:
-        with pytest.raises(HTTPException) as exc:
-            issues._owned_or_admin(repo, "iss_x", user)
-        return exc.value
-
-    missing = refuse(Repo(None))
-    theirs = refuse(Repo({"id": "iss_x", "number": 7, "created_by": "u_someone_else"}))
-
-    assert missing.status_code == theirs.status_code == 404
-    assert missing.detail == theirs.detail
+    assert res["rows"] == ["iss_abc123"], "the list rendered"
+    assert res["open"] is True, "the drawer still opened"
+    assert res["title"] == "#42 Tables render raw while streaming", "and it rendered the report, not a failure"
