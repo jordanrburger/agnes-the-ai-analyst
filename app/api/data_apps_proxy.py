@@ -64,6 +64,7 @@ from app.api.data_apps import (
     get_data_app_readiness,
     preview_cookie_name,
     redeploy_current,
+    release_op_lease,
     same_origin_serving_allowed,
     try_acquire_op_lease,
 )
@@ -328,7 +329,7 @@ async def _run_wake_fn(fn, row: dict) -> None:
         repo.set_state(row["id"], "error", str(exc))
 
 
-async def _spawn_wake(fn, row: dict) -> None:
+async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
     """Production seam: schedule ``_run_wake_fn(fn, row)`` as a background
     ``asyncio.Task`` and return immediately — awaiting this coroutine costs
     ~nothing (it only awaits the trivial act of scheduling the task, never
@@ -339,6 +340,14 @@ async def _spawn_wake(fn, row: dict) -> None:
     eventual ``set_state`` (success -> readiness flip, failure -> "error")
     becomes visible.
 
+    Releases the ``dataapp:op:{slug}`` lease (``holder``) once the
+    background task actually finishes, success or failure, via
+    ``add_done_callback`` — see ``_trigger_wake`` for why this can't happen
+    any earlier, and why leaving it to the lease's TTL alone (the previous
+    behavior) is undesirable: a redeploy that finishes in a few seconds
+    would otherwise still block a manual stop for up to ``op_lease_ttl_s()``
+    (several minutes).
+
     Tests monkeypatch this module-level symbol to ``await
     _run_wake_fn(fn, row)`` directly instead of backgrounding it, so the
     effect (``fake_runner.up_calls``, the row's new state, ...) is
@@ -348,6 +357,7 @@ async def _spawn_wake(fn, row: dict) -> None:
     task = asyncio.create_task(_run_wake_fn(fn, row))
     _WAKE_TASKS.add(task)
     task.add_done_callback(_WAKE_TASKS.discard)
+    task.add_done_callback(lambda _t: release_op_lease(slug, holder))
 
 
 async def _trigger_wake(app_row: dict) -> None:
@@ -358,25 +368,21 @@ async def _trigger_wake(app_row: dict) -> None:
     request/replica already holds the lease — a concurrent wake, or a
     manual deploy/stop for the same app) just return — their caller
     renders the holding page regardless, and whichever operation is
-    already in flight will flip the state for everyone. The lease is
-    deliberately never explicitly released on success/failure here —
-    it's TTL-only (see ``try_acquire_op_lease``), expiring naturally; an
-    explicit release the instant this coroutine returns (well before the
-    backgrounded redeploy actually finishes, for the recreate path) would
-    let a second concurrent request re-acquire it and fire a duplicate
-    wake — or a manual deploy/stop race the still-in-flight redeploy —
-    while the first is still going.
+    already in flight will flip the state for everyone.
 
-    ``sleep_mode="pause"`` unpauses synchronously — cheap enough to await
-    inline, so this coroutine sets ``running`` itself once it's done
-    (rather than leaving that to the readiness-poll flip, which exists
-    for the slower recreate path). ``sleep_mode="recreate"`` fires the
-    full mint -> config -> ``runner.up`` pipeline
-    (:func:`app.api.data_apps.redeploy_current`) via :func:`_spawn_wake` —
-    NOT awaited to completion here, see that function's docstring.
+    The lease is released as soon as the wake's actual work is done —
+    inline here for the synchronous ``pause`` path, or via
+    ``_spawn_wake``'s ``add_done_callback`` once the backgrounded redeploy
+    finishes for the ``recreate`` path — rather than left to its TTL
+    (``op_lease_ttl_s()``, several minutes) to expire on its own. Releasing
+    only after the underlying work actually completes (never the instant
+    this coroutine returns, which for the recreate path is well before
+    ``redeploy_current`` finishes) is what still prevents a second
+    concurrent request from re-acquiring the lease and firing a duplicate
+    wake, or racing a manual deploy/stop, while the first is still going.
     """
     slug = app_row["slug"]
-    acquired, _holder = try_acquire_op_lease(slug)
+    acquired, holder = try_acquire_op_lease(slug)
     if not acquired:
         return  # another request/replica already owns this app's wake, or a manual deploy/stop is in flight
 
@@ -388,11 +394,13 @@ async def _trigger_wake(app_row: dict) -> None:
             detail = getattr(exc, "detail", None) or str(exc)
             repo.set_state(app_row["id"], "error", detail)
             return
+        finally:
+            release_op_lease(slug, holder)
         repo.set_state(app_row["id"], "running")
         return
 
     repo.set_state(app_row["id"], "deploying", "waking")
-    await _spawn_wake(redeploy_current, app_row)
+    await _spawn_wake(redeploy_current, app_row, slug, holder)
 
 
 _STOPPED_HTML = """<!doctype html>
