@@ -202,7 +202,9 @@ def test_webhook_is_posted_in_the_background_and_marked(state_backend, seeded_ap
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     row = c.post("/api/issues", json={"title": "Tables render raw", "kind": "bug"}, headers=tok).json()
 
-    assert f"#{row['number']} (bug)" in seen["text"]
+    # The headline names the report and the reporter, never a classification:
+    # with no caller sending a kind, printing one was a constant.
+    assert f"New issue #{row['number']} from " in seen["text"]
     assert c.get(f"/api/issues/{row['id']}", headers=tok).json()["webhook_delivered_at"] is not None
 
 

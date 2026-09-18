@@ -1,0 +1,44 @@
+"""How an issue report renders on the CLI — one definition, two groups.
+
+`agnes issue show` (a caller's own reports) and `agnes admin issue show`
+(the queue) print the SAME report, so what identifies it must not be
+decided twice. The two command modules are deliberately independent —
+`_fail` and `_ref` are duplicated in both on purpose, because `_fail`'s 501
+wording genuinely differs per group — but this is not that: it is one rule
+about which of a row's three names leads, and a second copy of it is just a
+copy waiting to drift. Same reasoning, and the same place in the layout, as
+`cli/error_render.py` and `cli/query_hints.py`.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def fit(value: Any, width: int) -> str:
+    """A column value, truncated so one long cell cannot shear the table.
+
+    `external_category` is the tracker's own label; `app/api/support.py`
+    bounds it on ingest, but to a length far past any terminal column.
+    """
+    text = str(value or "")
+    return text if len(text) < width else text[: width - 2] + "…"
+
+
+def header_line(row: dict[str, Any]) -> str:
+    """The one-line header `show` prints, carrying only what is true.
+
+    The local `#42` always leads: it is the id every lookup surface accepts
+    (`IssueReportsPgRepository.get` matches a number or an `iss_…` id, never
+    a tracker key), so it is the one a reader can act on. The tracker's key
+    and its triage category are appended only once they exist — a report
+    still in the outbound queue has neither, and naming one would promise a
+    ticket nobody has filed.
+    """
+    parts = [f"#{row.get('number')}"]
+    for optional in (row.get("external_key"), row.get("external_category")):
+        if optional:
+            parts.append(str(optional))
+    parts.append(str(row.get("status")))
+    who = row.get("created_by_email") or row.get("created_by")
+    return " · ".join(parts) + f" · filed {row.get('created_at')} by {who}"

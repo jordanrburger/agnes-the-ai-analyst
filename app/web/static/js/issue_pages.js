@@ -28,6 +28,15 @@
 
   var MODE = root.getAttribute("data-mode") === "admin" ? "admin" : "mine";
   var IS_ADMIN = MODE === "admin";
+  // Whether this instance has a support tracker that classifies reports at
+  // all. `external_category` has one writer — the inbound push — so without
+  // one the column is blank on every row for ever. Server-decided
+  // (app/web/router.py::_support_tracker_categorizes) and stamped onto the
+  // shell, so the header cell and the body cells read the same fact; the
+  // alternative, deciding it from the rows currently on screen, would drop
+  // the column whenever the reporter filtered to a page with nothing
+  // triaged on it yet.
+  var SHOW_CATEGORY = root.getAttribute("data-category") === "1";
   var LIST_URL = IS_ADMIN ? "/api/admin/issues" : "/api/issues/mine";
 
   var state = { status: "open" };
@@ -68,27 +77,6 @@
   // verdict nobody reached.
   function categoryLabel(row) {
     return row.external_category || "";
-  }
-
-  // Whether the Category column has anything to say at all. `external_category`
-  // is written only by an inbound push from a configured support tracker, so
-  // on an instance that has never connected one it is null on every row for
-  // ever — and a column that is permanently blank is worse than no column.
-  function anyCategory(rows) {
-    for (var i = 0; i < rows.length; i++) {
-      if (categoryLabel(rows[i])) return true;
-    }
-    return false;
-  }
-
-  // Applied to the header cell AND every body cell, because hiding one
-  // without the other shifts the whole table one column out of its heading.
-  function applyCategoryColumn(rows) {
-    var hide = !anyCategory(rows);
-    var th = document.getElementById("iss-col-category");
-    if (th) th.hidden = hide;
-    var cells = document.querySelectorAll('#iss-tbody [data-field="category"]');
-    for (var i = 0; i < cells.length; i++) cells[i].hidden = hide;
   }
 
   function toast(kind, msg) {
@@ -195,7 +183,6 @@
       rows.forEach(function (row) {
         tbody.appendChild(renderRow(row));
       });
-      applyCategoryColumn(rows);
       wrap.hidden = false;
     }).catch(function () {
       // `getJson` turns a malformed BODY into {status, body: null} but lets a
@@ -214,7 +201,9 @@
     if (IS_ADMIN) {
       tr.appendChild(el("td", { className: "iss-reporter-cell", text: row.created_by_email || row.created_by || "—" }));
     }
-    tr.appendChild(el("td", { text: categoryLabel(row), attrs: { "data-field": "category" } }));
+    if (SHOW_CATEGORY) {
+      tr.appendChild(el("td", { text: categoryLabel(row), attrs: { "data-field": "category" } }));
+    }
     var statusTd = el("td");
     statusTd.appendChild(statusBadge(row.status));
     tr.appendChild(statusTd);

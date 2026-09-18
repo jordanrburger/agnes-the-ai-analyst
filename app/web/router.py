@@ -344,6 +344,28 @@ def _issue_reporting_available() -> bool:
         return False
 
 
+def _support_tracker_categorizes() -> bool:
+    """Whether a report's Category column can ever fill on this instance.
+
+    ``issue_reports.external_category`` has exactly one writer: the inbound
+    push at ``POST /api/support/changes``, which needs
+    ``support.push_secret``. With no tracker pushing, every row's category is
+    null for ever and the column would ship permanently blank.
+
+    Deliberately a CONFIGURATION answer rather than a property of the rows on
+    screen: deciding it from the current page would make the column appear
+    and disappear as the reporter changes the status filter — on **Open**,
+    where nothing has been triaged yet, the table would silently lose a
+    column. Read live, same reasoning as ``_issue_reporting_available``.
+    """
+    try:
+        from app import support_config
+
+        return bool(support_config.configured())
+    except Exception:
+        return False
+
+
 def _admin_setup_rail() -> object:
     """The admin's setup chain for the rail, or None.
 
@@ -7827,7 +7849,11 @@ async def me_issues_page(
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "me_issues.html", _chrome_ctx(request, user))
+    return templates.TemplateResponse(
+        request,
+        "me_issues.html",
+        {**_chrome_ctx(request, user), "support_tracker_categorizes": _support_tracker_categorizes()},
+    )
 
 
 @router.get("/admin/store/lint", response_class=HTMLResponse)
@@ -7892,7 +7918,11 @@ async def admin_issues_page(
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "admin_issues.html", _chrome_ctx(request, user))
+    return templates.TemplateResponse(
+        request,
+        "admin_issues.html",
+        {**_chrome_ctx(request, user), "support_tracker_categorizes": _support_tracker_categorizes()},
+    )
 
 
 @router.get("/admin/studio", response_class=HTMLResponse)

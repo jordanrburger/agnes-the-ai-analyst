@@ -127,9 +127,10 @@ a number or an `iss_…` id and never a tracker key.
 
 The **Category** column is the tracker's classification after triage
 (`external_category`); a row that has not been pushed since the tracker
-started sending one renders it empty rather than guessing a default, and the
-column is left off the table altogether while no row on the page has one —
-an instance with no tracker connected never fills it. There is no kind picker
+started sending one renders it empty rather than guessing a default. The
+column is left off the table altogether on an instance with no tracker
+configured to push (`support.push_secret`): the inbound push is the only
+thing that ever writes a category, so without one it could never fill. There is no kind picker
 on any surface: the classification is the tracker's, applied by whoever
 triages. `agnes issue list` mirrors both as `TICKET` and `CATEGORY` columns,
 keeping `#` as its first column because that is the id its own `show` and

@@ -3,12 +3,15 @@
   tracker's triage category, on every surface.** `/me/issues` and
   `/admin/issues` show `external_key` once the outbound send has landed and
   fall back to `#42` until then, so nothing implies a ticket exists while the
-  report is still in the outbound queue; the old **Kind** column is now
-  **Category** and renders `external_category`, staying off the table
-  entirely on an instance with no tracker connected. `agnes issue list` and
+  report is still in the outbound queue; the drawer keeps the local `#42` in
+  view whenever its title is showing a key, because that is the id
+  `agnes issue show` accepts. The old **Kind** column is now **Category**
+  and renders `external_category`, and it is left off the table entirely on
+  an instance with no support tracker configured to push, since the inbound
+  push is the only thing that ever writes one. `agnes issue list` and
   `agnes admin issue list` gained `TICKET` and `CATEGORY` columns in place of
-  `KIND`, and both `show` commands lead with the local `#42` (the only id a
-  lookup accepts) before naming the key and category.
+  `KIND`, and both `show` commands lead with `#42` before naming the key and
+  the category.
 - **The operator chat mirror no longer prints a classification.** Its
   headline was `New issue #42 (bug) …` on every message once no caller sent a
   kind; it now reads `New issue #42 from <reporter>`.

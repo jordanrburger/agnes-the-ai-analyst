@@ -24,6 +24,8 @@ import typer
 
 from cli.client import api_get, api_post, api_put
 from cli.error_render import render_error
+from cli.issue_render import fit as _fit
+from cli.issue_render import header_line as _header_line
 from cli.query_hints import issue_not_found_hint
 
 issue_app = typer.Typer(help="Report a problem and follow your own reports", no_args_is_help=True)
@@ -105,34 +107,6 @@ def _replies_label(count: int) -> str:
     if not count:
         return "-"
     return f"{count} reply" if count == 1 else f"{count} replies"
-
-
-def _fit(value: object, width: int) -> str:
-    """A column value, truncated so one long cell cannot shear the table.
-
-    `external_category` is the tracker's own free text — nothing on this side
-    bounds it to a column width.
-    """
-    text = str(value or "")
-    return text if len(text) < width else text[: width - 2] + "\u2026"
-
-
-def _header_line(row: dict) -> str:
-    """The one-line header `show` prints, carrying only what is true.
-
-    The local `#42` always leads: it is the id every lookup surface accepts
-    (`get()` matches a number or an `iss_\u2026` id, never a tracker key). The
-    tracker's key and its triage category are appended only once they exist
-    \u2014 a report still in the outbound queue has neither, and naming one
-    would promise a ticket that has not been filed.
-    """
-    parts = [f"#{row.get('number')}"]
-    for optional in (row.get("external_key"), row.get("external_category")):
-        if optional:
-            parts.append(str(optional))
-    parts.append(str(row.get("status")))
-    who = row.get("created_by_email") or row.get("created_by")
-    return " \u00b7 ".join(parts) + f" \u00b7 filed {row.get('created_at')} by {who}"
 
 
 @issue_app.command("report")

@@ -11,7 +11,9 @@ Three things changed together, and they are one behaviour, not three:
 * **`external_category` renders in the slot `kind` used to hold.** Null
   renders as NOTHING, never a default: null means only "this row has not been
   pushed since the tracker started sending a category", a shrinking set of
-  legacy rows, and a stand-in would be the row inventing a verdict.
+  legacy rows, and a stand-in would be the row inventing a verdict. Whether
+  the column exists at all is a configuration answer taken server-side
+  (`_support_tracker_categorizes`), never read off the rows on screen.
 * **`external_key` is the identifier, falling back to `#42`.** A report still
   sitting in the outbound queue has no ticket, so nothing on the row may
   claim one — that includes the admin drawer's "Tracked as …" banner.
@@ -20,12 +22,17 @@ The rendering tests EXECUTE the shipped `renderRow` under node against a
 minimal fake DOM rather than grepping its source: a grep proves the text is
 in the file, not that the cell holds it. The node dependency follows the
 precedent in `tests/test_issue_dialog_template.py` and skips when node is
-absent. What node cannot reach — the drawer's own DOM-heavy `renderDetail`,
-and the dialog/CLI/MCP input surfaces — is pinned at its own layer.
+absent. What node cannot reach — the drawer's own DOM-heavy `renderDetail`
+— is pinned on the source it ships. The input surfaces are pinned where they
+live: the dialog in `tests/test_issue_dialog_template.py`, `--kind` in
+`tests/test_cli_issue.py`, the posted MCP payloads in
+`tests/test_mcp_issue_tools.py`; only the cross-server signature check is
+here, because neither of those files compares the two transports.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import shutil
 import subprocess
@@ -38,6 +45,7 @@ _PAGES_JS = _ROOT / "app" / "web" / "static" / "js" / "issue_pages.js"
 _REPORT_JS = _ROOT / "app" / "web" / "static" / "js" / "issue_report.js"
 
 
+@functools.cache
 def _pages_js() -> str:
     return _PAGES_JS.read_text(encoding="utf-8")
 
@@ -71,6 +79,7 @@ function openDetail() {}
 """
 
 
+@functools.cache
 def _node() -> str:
     node = shutil.which("node")
     if not node:
@@ -78,42 +87,39 @@ def _node() -> str:
     return node
 
 
-def _any_category(rows: list[dict]) -> bool:
-    """Run the shipped `anyCategory` over `rows`."""
-    src = _pages_js()
-    harness = (
-        _slice(src, "function issueRef(row)", "function anyCategory(rows)")
-        + _slice(src, "function anyCategory(rows)", "// Applied to the header cell")
-        + "console.log(JSON.stringify(anyCategory(" + json.dumps(rows) + ")));"
-    )
-    proc = subprocess.run([_node(), "-e", harness], capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
-    return json.loads(proc.stdout)
+@functools.cache
+def _rendered(rows_json: str, is_admin: bool, show_category: bool) -> tuple:
+    """Run the shipped `renderRow` over `rows` and report each cell.
 
-
-def _render_rows(rows: list[dict], *, is_admin: bool) -> list[dict]:
-    """Run the shipped `renderRow` over `rows` and report each cell."""
-    node = _node()
+    Memoized, and taking a LIST: one `node` spawn costs ~90 ms, which is a
+    fast-lane test's entire budget, so each distinct case in this file is one
+    spawn rather than one per assertion.
+    """
     src = _pages_js()
     harness = (
         _FAKE_DOM
         + "var IS_ADMIN = " + ("true" if is_admin else "false") + ";\n"
+        + "var SHOW_CATEGORY = " + ("true" if show_category else "false") + ";\n"
         + _slice(src, "function issueRef(row)", "function toast(")
         + _slice(src, "function el(tag, opts)", "function getJson(url)")
-        + _slice(src, "function renderRow(row)", "// ── Detail drawer")
-        + "var out = " + json.dumps(rows) + ".map(function (row) {\n"
-        + "  var tr = renderRow(row);\n"
-        + "  var cells = tr.children.map(function (td) {\n"
+        + _slice(src, "function renderRow(row)", "function openDetail(id)")
+        + "console.log(JSON.stringify(" + rows_json + ".map(function (row) {\n"
+        + "  return renderRow(row).children.map(function (td) {\n"
         + "    return { text: td.textContent, field: td.attrs['data-field'] || null,\n"
         + "             badges: td.children.map(function (b) { return b.textContent; }) };\n"
         + "  });\n"
-        + "  return { cells: cells, texts: cells.map(function (c) { return c.text; }) };\n"
-        + "});\n"
-        + "console.log(JSON.stringify(out));"
+        + "})));"
     )
-    proc = subprocess.run([node, "-e", harness], capture_output=True, text=True)
+    # `check=False` on purpose: a JS syntax error in the harness is a failure
+    # of THIS test, and the assertion below reports node's stderr, which a
+    # CalledProcessError traceback would bury.
+    proc = subprocess.run([_node(), "-e", harness], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
-    return json.loads(proc.stdout)
+    return tuple({"cells": cells, "texts": [c["text"] for c in cells]} for cells in json.loads(proc.stdout))
+
+
+def _render_rows(rows: list[dict], *, is_admin: bool, show_category: bool = True) -> tuple:
+    return _rendered(json.dumps(rows), is_admin, show_category)
 
 
 def _cell(rendered: dict, field: str) -> str:
@@ -237,41 +243,14 @@ class TestTheDetailDrawerAgrees:
 
 
 class TestTheWebDialogNoLongerAsks:
-    def test_the_rendered_dialog_has_no_kind_picker(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
-        client = seeded_app["client"]
-        client.cookies.set("access_token", seeded_app["analyst_token"])
-        try:
-            html = client.get("/library").text
-        finally:
-            client.cookies.clear()
-        assert 'id="issue-dialog"' in html, "the dialog itself must still render"
-        assert 'name="issue-kind"' not in html
-        assert "issue-dialog__kind" not in html
-
     def test_the_post_body_carries_no_kind(self):
         src = _REPORT_JS.read_text(encoding="utf-8")
-        payload = _slice(src, "var payload = {", "return fetch(\"/api/issues\"")
+        payload = _slice(src, "var payload = {", 'return fetch("/api/issues"')
         assert "kind" not in payload, (
-            "the browser must send no kind at all — the server's NOT NULL default is what "
+            "the browser must send no kind at all \u2014 the server's NOT NULL default is what "
             "decides, so a client-side default here would just be the picker again"
         )
         assert 'input[name="issue-kind"]' not in src
-
-
-class TestTheCliNoLongerAsks:
-    def test_report_has_no_kind_option(self):
-        from typer.testing import CliRunner
-
-        from cli.main import app
-
-        result = CliRunner().invoke(app, ["issue", "report", "x", "--kind", "bug"])
-        assert result.exit_code == 2
-        assert "No such option: --kind" in result.stderr
-
-    def test_the_request_body_carries_no_kind(self):
-        src = (_ROOT / "cli" / "commands" / "issue.py").read_text(encoding="utf-8")
-        assert '"kind"' not in src
 
 
 class TestTheMcpToolsNoLongerAsk:
@@ -294,40 +273,60 @@ class TestTheMcpToolsNoLongerAsk:
 
 
 class TestAColumnThatCanNeverFillStaysOffTheTable:
-    """`external_category` is written only by an inbound push from a
-    configured support tracker. An instance that never connected one — the
-    default — would otherwise ship a Category column blank on every row for
-    ever, which is worse than no column.
+    """`external_category` has exactly one writer: the inbound push at
+    `POST /api/support/changes`, which needs `support.push_secret`. On an
+    instance with no tracker pushing, the column is blank on every row for
+    ever — so the decision is a CONFIGURATION answer, taken once server-side.
+
+    Deciding it from the rows currently on screen would have made the column
+    appear and disappear with the status filter: on **Open**, where nothing
+    has been triaged yet, the table would silently lose a column.
     """
 
-    def test_no_row_carries_a_category(self):
-        assert _any_category([_QUEUED, dict(_QUEUED, id="iss_c", number=44)]) is False
-
-    def test_an_empty_page_is_not_a_reason_to_show_it(self):
-        assert _any_category([]) is False
-
-    def test_one_triaged_row_is_enough(self):
-        assert _any_category([_QUEUED, _FILED]) is True
-
-    def test_the_header_and_the_body_cells_move_together(self):
-        """Hiding one without the other shifts the table a column out of its
-        heading — a worse lie than the blank column it was fixing."""
-        body = _slice(_pages_js(), "function applyCategoryColumn(rows)", "function toast(")
-        assert 'getElementById("iss-col-category")' in body
-        assert '[data-field="category"]' in body
-        assert body.count("hidden = hide") == 2, "the header cell and the body cells must both move"
-        assert "cells[i].hidden = hide" in body
-
-    def test_the_header_cell_is_addressable_on_both_pages(self):
+    def test_the_header_cell_is_gated_on_the_configuration_flag(self):
         for page in ("me_issues.html", "admin_issues.html"):
             html = (_ROOT / "app" / "web" / "templates" / page).read_text(encoding="utf-8")
-            assert '<th id="iss-col-category">Category</th>' in html, page
+            assert "{% if support_tracker_categorizes %}<th>Category</th>{% endif %}" in html, page
 
-    def test_the_list_decides_after_the_rows_are_in_the_dom(self):
-        """`applyCategoryColumn` reads the rendered cells, so it has to run
-        after the append loop, not before it."""
-        body = _slice(_pages_js(), "function loadList()", "function renderRow(row)")
-        assert body.index("tbody.appendChild(renderRow(row))") < body.index("applyCategoryColumn(rows)")
+    def test_the_body_cells_read_the_same_fact_as_the_header(self):
+        """One flag, stamped on the shell, read by both — not two sources that
+        can disagree and shift the table out of its heading."""
+        src = _pages_js()
+        assert 'var SHOW_CATEGORY = root.getAttribute("data-category") === "1";' in src
+        row = _slice(src, "function renderRow(row)", "function openDetail(id)")
+        assert "if (SHOW_CATEGORY) {" in row
+        for page, mode in (("me_issues.html", "mine"), ("admin_issues.html", "admin")):
+            html = (_ROOT / "app" / "web" / "templates" / page).read_text(encoding="utf-8")
+            assert f'data-mode="{mode}"' in html and 'data-category="{{ 1 if support_tracker_categorizes else 0 }}"' in html
+
+    def test_the_cell_is_omitted_entirely_not_blanked(self):
+        (filed,) = _render_rows([_FILED], is_admin=False, show_category=False)
+        assert len(filed["cells"]) == 5
+        assert "Technical issues" not in filed["texts"]
+
+    def test_the_flag_is_the_push_secret_this_instance_actually_holds(self, monkeypatch):
+        from app.web.router import _support_tracker_categorizes
+
+        monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
+        monkeypatch.setattr("app.support_config._get_value", lambda *a, **k: None)
+        assert _support_tracker_categorizes() is False
+
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "push-secret-for-tests-" + "x" * 16)
+        assert _support_tracker_categorizes() is True
+
+    def test_the_page_passes_the_flag_through(self, seeded_app, monkeypatch):
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        monkeypatch.setattr("app.web.router._support_tracker_categorizes", lambda: False)
+        client = seeded_app["client"]
+        client.cookies.set("access_token", seeded_app["analyst_token"])
+        try:
+            off = client.get("/me/issues").text
+            monkeypatch.setattr("app.web.router._support_tracker_categorizes", lambda: True)
+            on = client.get("/me/issues").text
+        finally:
+            client.cookies.clear()
+        assert "<th>Category</th>" not in off and 'data-category="0"' in off
+        assert "<th>Category</th>" in on and 'data-category="1"' in on
 
 
 class TestTheLocalNumberStaysReachable:
@@ -335,10 +334,6 @@ class TestTheLocalNumberStaysReachable:
     a page that shows only the tracker's key hands the reporter an identifier
     `agnes issue show` and the `get_issue` MCP tool both answer 404 for.
     """
-
-    def test_the_drawer_sub_carries_the_number_when_the_title_carries_the_key(self):
-        body = _slice(_pages_js(), "function renderDetail(row)", "function renderContext(row)")
-        assert '(row.external_key ? "#" + row.number + " \u00b7 " : "")' in body
 
     def test_the_cli_header_leads_with_the_number_not_the_key(self):
         from cli.commands.issue import _header_line
@@ -381,19 +376,3 @@ class TestTheLocalNumberStaysReachable:
         row = {"number": 7, "external_key": "SUP-9", "status": "open", "created_at": "t", "created_by": "u"}
         assert admin_header(row) == _header_line(row)
         assert admin_fit("Technical issues", 12) == _fit("Technical issues", 12) == "Technical \u2026"
-
-
-class TestTheOperatorMirrorStatesNoClassification:
-    """The chat summary used to open "New issue #42 (bug)". With no caller
-    sending a kind the parenthetical was a constant, printed in the one place
-    an operator reads it as a verdict."""
-
-    def test_the_headline_carries_no_kind(self):
-        from app.services.issue_notifier import build_text
-
-        text = build_text(
-            {"id": "iss_a", "number": 42, "title": "Tables render raw", "created_by_email": "a@example.com"},
-            public_base_url="https://example.com",
-        )
-        assert text.startswith("New issue #42 from a@example.com")
-        assert "bug" not in text
