@@ -75,6 +75,8 @@ wants the run itself to stop must still call `POST .../cancel`.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import logging
 import uuid
@@ -942,20 +944,66 @@ async def delete_session(
 _ARTIFACT_PRESIGN_TTL_S = 120
 
 
+#: Default and maximum page size for the artifact listing. `agent_api_artifact_
+#: max_files` bounds ONE harvest (20 by default), not a session: an interactive
+#: session harvests on every turn, so the row count grows without a ceiling and
+#: an unpaged listing grew with it (Devin review, "Artifact listing lacks a
+#: total bound"). The spec fixes the envelope (`{data, has_more, next_cursor}`,
+#: Decision 10) but not the bound, so this follows the repo's own
+#: `command-ux.md` standard for a paged read instead: `limit` + an opaque
+#: `cursor`.
+_ARTIFACT_PAGE_DEFAULT = 50
+_ARTIFACT_PAGE_MAX = 200
+
+
+def _artifact_cursor_encode(artifact_id: str) -> str:
+    return base64.urlsafe_b64encode(artifact_id.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _artifact_cursor_decode(cursor: str) -> str:
+    """The id a cursor points at, or `400 invalid_cursor`.
+
+    Opaque on purpose (`command-ux.md`): callers carry it verbatim and never
+    construct one, which keeps the pagination key an implementation detail.
+    """
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        return base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+    except (ValueError, UnicodeDecodeError, binascii.Error):
+        raise HTTPException(status_code=400, detail={"code": "invalid_cursor"}) from None
+
+
 @router.get("/sessions/{session_id}/artifacts")
 async def list_session_artifacts(
+    limit: int = Query(default=_ARTIFACT_PAGE_DEFAULT, ge=1, le=_ARTIFACT_PAGE_MAX),
+    cursor: str | None = Query(default=None, description="Opaque token from a prior page's next_cursor."),
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> dict:
-    """Cursor-envelope listing of every artifact harvested for this session.
+    """One page of the artifacts harvested for this session, oldest first.
 
-    Not actually paginated today — a session's artifact count is bounded by
-    `agent_api_artifact_max_files` (20 by default, C3) per harvest call, so
-    a single page always covers it — but the response shape matches the
-    project's standard cursor envelope (`command-ux.md`) so a future caller
-    doesn't have to special-case this endpoint if/when true pagination is
-    added.
+    The response is the project's standard cursor envelope (`command-ux.md`):
+    `{data, has_more, next_cursor}`. `next_cursor` is opaque — carry it back
+    verbatim as `cursor` for the next page, never build one. An unknown or
+    malformed cursor is `400 invalid_cursor` rather than a silent restart from
+    the beginning, which would loop a polling client forever.
+
+    Paging is over `(created_at, id)`, which is the repository's own stable
+    order (both backends) — `created_at` alone ties within a single harvest,
+    and an unstable order would skip or repeat rows across pages.
     """
     rows = agent_artifacts_repo().list_for_session(principal.session.id)
+    start = 0
+    if cursor is not None:
+        after_id = _artifact_cursor_decode(cursor)
+        index = next((i for i, r in enumerate(rows) if r["id"] == after_id), None)
+        if index is None:
+            # The row a cursor names can legitimately disappear (the session's
+            # artifacts are deleted with the agent), and resuming from an
+            # arbitrary point would silently hand back the wrong page.
+            raise HTTPException(status_code=400, detail={"code": "invalid_cursor"})
+        start = index + 1
+    page = rows[start : start + limit]
+    has_more = len(rows) > start + limit
     return {
         "data": [
             {
@@ -965,10 +1013,10 @@ async def list_session_artifacts(
                 "content_type": r["content_type"],
                 "created_at": r["created_at"].isoformat() if hasattr(r["created_at"], "isoformat") else r["created_at"],
             }
-            for r in rows
+            for r in page
         ],
-        "has_more": False,
-        "next_cursor": None,
+        "has_more": has_more,
+        "next_cursor": _artifact_cursor_encode(page[-1]["id"]) if has_more and page else None,
     }
 
 

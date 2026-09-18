@@ -39,6 +39,17 @@
 - An answer that cannot be delivered to the engine now resolves its card BEFORE
   the terminal error, so the card is retired on screen instead of sitting there
   with live buttons over a tool call that will never be answered.
+- A human-input card is no longer published into an agent-session stream that
+  has already overflowed (a client that stopped reading): the stream reports
+  that it can no longer carry cards, so the card is resolved immediately with
+  the typed `unattended` decision instead of parking the turn until the card's
+  own timeout — up to 30 minutes for a question.
+- `agnes chat`'s REPL never sends two decisions for one card. If a newer card
+  supersedes one whose answer is still being submitted, the answer stands
+  instead of racing an automatic decline.
+- `GET /api/v1/sessions/{id}/artifacts` is paged (`limit`, default 50/max 200,
+  plus an opaque `cursor`). The per-harvest file cap never bounded a session's
+  total, so a long interactive session's listing grew without a ceiling.
 - An approval or question answered the instant its card appears is no longer
   lost. The runner's gate now registers the pending request before it emits
   the card, and the session registers it before the card is sent to any

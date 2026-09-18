@@ -66,7 +66,11 @@ class AgentArtifactsRepository:
 
     def list_for_session(self, session_id: str) -> List[Dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT * FROM agent_artifacts WHERE session_id = ? ORDER BY created_at",
+            # `id` breaks ties on `created_at`: one harvest writes several
+            # rows with the same timestamp, and the listing route pages on
+            # this order — an unstable order there would skip or repeat rows
+            # across pages.
+            "SELECT * FROM agent_artifacts WHERE session_id = ? ORDER BY created_at, id",
             [session_id],
         ).fetchall()
         return self._rows_to_dicts(rows)

@@ -66465,7 +66465,7 @@
     },
     "/api/v1/sessions/{session_id}/artifacts": {
       "get": {
-        "description": "Cursor-envelope listing of every artifact harvested for this session.\n\nNot actually paginated today \u2014 a session's artifact count is bounded by\n`agent_api_artifact_max_files` (20 by default, C3) per harvest call, so\na single page always covers it \u2014 but the response shape matches the\nproject's standard cursor envelope (`command-ux.md`) so a future caller\ndoesn't have to special-case this endpoint if/when true pagination is\nadded.",
+        "description": "One page of the artifacts harvested for this session, oldest first.\n\nThe response is the project's standard cursor envelope (`command-ux.md`):\n`{data, has_more, next_cursor}`. `next_cursor` is opaque \u2014 carry it back\nverbatim as `cursor` for the next page, never build one. An unknown or\nmalformed cursor is `400 invalid_cursor` rather than a silent restart from\nthe beginning, which would loop a polling client forever.\n\nPaging is over `(created_at, id)`, which is the repository's own stable\norder (both backends) \u2014 `created_at` alone ties within a single harvest,\nand an unstable order would skip or repeat rows across pages.",
         "operationId": "list_session_artifacts_api_v1_sessions__session_id__artifacts_get",
         "parameters": [
           {
@@ -66475,6 +66475,36 @@
             "schema": {
               "title": "Session Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque token from a prior page's next_cursor.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque token from a prior page's next_cursor.",
+              "title": "Cursor"
             }
           },
           {

@@ -453,6 +453,64 @@ def test_list_artifacts_owner(env, monkeypatch):
     assert row["created_at"]
 
 
+def test_list_artifacts_pages_and_never_returns_an_unbounded_page(env, monkeypatch):
+    """Devin review, "Artifact listing lacks a total bound": a session harvests
+    on every turn, so its row count has no ceiling — the listing must page.
+    Walking the cursor visits every row exactly once, in order, and no page
+    exceeds the requested limit."""
+    session_id = _create_session(env, monkeypatch)
+    seeded = [_seed_artifact(session_id, env["agent_id"], filename=f"f{i:02d}.csv") for i in range(7)]
+
+    seen: list[str] = []
+    cursor = None
+    pages = 0
+    while True:
+        params = {"limit": 3}
+        if cursor is not None:
+            params["cursor"] = cursor
+        r = env["client"].get(
+            f"/api/v1/sessions/{session_id}/artifacts", params=params, headers=_auth(env["owner_token"])
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert len(body["data"]) <= 3
+        seen.extend(row["id"] for row in body["data"])
+        pages += 1
+        assert pages <= 10, "the cursor never terminated"
+        if not body["has_more"]:
+            assert body["next_cursor"] is None
+            break
+        assert body["next_cursor"]
+        cursor = body["next_cursor"]
+
+    assert len(seen) == len(seeded) == 7
+    assert len(set(seen)) == 7, "a row was returned on two pages"
+    assert set(seen) == set(seeded)
+
+
+def test_list_artifacts_rejects_a_limit_above_the_cap(env, monkeypatch):
+    session_id = _create_session(env, monkeypatch)
+    r = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts", params={"limit": 5000}, headers=_auth(env["owner_token"])
+    )
+    assert r.status_code == 422
+
+
+def test_list_artifacts_rejects_an_unusable_cursor(env, monkeypatch):
+    """A cursor that cannot be decoded, and one naming a row that is gone, are
+    both `400 invalid_cursor` — never a silent restart from the first page,
+    which would loop a polling client forever."""
+    session_id = _create_session(env, monkeypatch)
+    _seed_artifact(session_id, env["agent_id"])
+
+    for bad in ("!!!not-base64!!!", "bm8tc3VjaC1yb3c"):  # garbage, then b64("no-such-row")
+        r = env["client"].get(
+            f"/api/v1/sessions/{session_id}/artifacts", params={"cursor": bad}, headers=_auth(env["owner_token"])
+        )
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["code"] == "invalid_cursor"
+
+
 def test_list_artifacts_cross_owner_returns_404(env, monkeypatch):
     session_id = _create_session(env, monkeypatch)
     _seed_artifact(session_id, env["agent_id"])

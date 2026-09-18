@@ -67,7 +67,9 @@ class AgentArtifactsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT * FROM agent_artifacts WHERE session_id = :session_id ORDER BY created_at"),
+                    # `id` breaks ties on `created_at` — see the DuckDB
+                    # sibling: the listing route pages on this order.
+                    sa.text("SELECT * FROM agent_artifacts WHERE session_id = :session_id ORDER BY created_at, id"),
                     {"session_id": session_id},
                 )
                 .mappings()
