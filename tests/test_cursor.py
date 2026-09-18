@@ -75,3 +75,42 @@ def test_id_cursor_round_trips_and_is_not_an_offset_cursor():
         decode_cursor(cursor)
     with pytest.raises(ValueError):
         decode_id_cursor("bzox!!")
+
+
+def test_an_id_cursor_is_bound_to_its_scope():
+    """A keyset cursor names a position in ONE collection — replaying it
+    against another must be refused, not resolved there (Devin #2529 r5)."""
+    from app.cursor import decode_id_cursor, encode_id_cursor
+
+    cursor = encode_id_cursor("msg_1", scope="chat_a")
+    assert decode_id_cursor(cursor, scope="chat_a") == "msg_1"
+    with pytest.raises(ValueError):
+        decode_id_cursor(cursor, scope="chat_b")
+    with pytest.raises(ValueError):
+        decode_id_cursor(cursor)  # the unscoped reading is a different position
+
+
+def test_key_cursor_round_trips_and_rejects_the_other_kinds():
+    from app.cursor import decode_key_cursor, encode_id_cursor, encode_key_cursor
+
+    key = ("2026-01-01T00:00:00", "", "2025-12-31T00:00:00", "chat_1")
+    cursor = encode_key_cursor(key)
+    assert decode_key_cursor(cursor, parts=4) == key
+    assert decode_key_cursor(None, parts=4) is None
+    # A key of a different width belongs to a different ordering.
+    with pytest.raises(ValueError):
+        decode_key_cursor(cursor, parts=3)
+    for foreign in (encode_cursor(2), encode_id_cursor("x", scope="s")):
+        with pytest.raises(ValueError):
+            decode_key_cursor(foreign, parts=4)
+    with pytest.raises(ValueError):
+        decode_cursor(cursor)
+
+
+def test_a_cursor_part_containing_the_separator_is_refused_at_encode_time():
+    from app.cursor import encode_id_cursor, encode_key_cursor
+
+    with pytest.raises(ValueError):
+        encode_key_cursor(("a\x1fb", "c"))
+    with pytest.raises(ValueError):
+        encode_id_cursor("a\x1fb", scope="s")
