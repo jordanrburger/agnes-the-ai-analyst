@@ -1421,7 +1421,18 @@ class TestDevinReviewRound8Fixes:
         and completing its replacement leaves an orphaned
         `*.round7-backup.<pid>.tmp` file with nothing at the final path --
         simulating exactly that crash state and then running a plain pull
-        must restore the backup instead of leaving it stranded forever."""
+        must restore the backup instead of leaving it stranded forever.
+
+        Round 9 moved recovery to run only under `snapshot_lock` (fixing a
+        race where recovering it earlier, from a bare identity check made
+        during candidate discovery, could steal a DIFFERENT process's
+        still-in-flight backup). Candidate discovery therefore no longer
+        knows about the orphan up front and still queues the table for a
+        fetch attempt -- the estimate/scan calls DO run, but recovery
+        happens before the fetched result is ever published, so it's
+        discarded once the restored backup is recognized as the table's
+        own already-usable copy: the analyst pays one wasted round trip on
+        the pull that recovers, never a lost snapshot."""
         snap_dir = tmp_path / "user" / "snapshots"
         snap_dir.mkdir(parents=True)
         _write_real_parquet(snap_dir / "orders.parquet", 5)
@@ -1454,16 +1465,48 @@ class TestDevinReviewRound8Fixes:
 
         monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
         monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
-
-        def _fail(*a, **k):
-            pytest.fail("must not re-fetch once the orphaned backup self-heals the existing snapshot")
-
-        monkeypatch.setattr("cli.lib.pull.api_post_json", _fail, raising=False)
-        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1, 2], "country": ["CZ", "CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
 
         result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
 
+        # Recovered and recognized as this table's own copy -- not counted
+        # as newly fetched (the freshly-scanned table is discarded).
         assert result.access_policy_auto_snapshots == []
         assert result.errors == []
         assert (snap_dir / "orders.parquet").read_bytes() == prior_content
         assert list(snap_dir.glob("*.round7-backup.*.tmp")) == []
+
+
+class TestDevinReviewRound9Fixes:
+    """Regression coverage for the round-9 Devin review finding on this
+    same PR (#2618)."""
+
+    def test_identity_checks_never_touch_an_orphaned_backup_without_the_lock(self, tmp_path):
+        """Finding: recovering an orphaned backup from a bare identity
+        check (as round 8 did, reachable from candidate discovery BEFORE
+        any lock is held) can steal a DIFFERENT process's still-in-flight
+        backup while that process is mid-swap. `_has_recoverable_local_
+        snapshot` / `_local_snapshot_occupied_by_another_table` (both
+        built on `_local_snapshot_identity`) must never move a backup
+        file themselves -- only `_auto_snapshot_policied_table`'s own
+        locked section may, via a separate, explicit call."""
+        from cli.lib.pull import _has_recoverable_local_snapshot, _local_snapshot_occupied_by_another_table
+
+        snap_dir = tmp_path / "snapshots"
+        snap_dir.mkdir(parents=True)
+        _write_real_parquet(snap_dir / "orders.parquet.round7-backup.12345.tmp", 3)
+        backup_content = (snap_dir / "orders.parquet.round7-backup.12345.tmp").read_bytes()
+
+        # Neither check -- called exactly as candidate discovery calls
+        # them, with no lock held -- may touch the backup.
+        assert _has_recoverable_local_snapshot(snap_dir, "orders", expected_registry_id="orders") is False
+        assert _local_snapshot_occupied_by_another_table(snap_dir, "orders", "orders") is False
+
+        assert not (snap_dir / "orders.parquet").exists()
+        assert (snap_dir / "orders.parquet.round7-backup.12345.tmp").read_bytes() == backup_content

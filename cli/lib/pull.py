@@ -2166,6 +2166,13 @@ def _recover_orphaned_parquet_backup(snap_dir: Path, table_id: str) -> None:
     """Restore a round-7 replace-in-place backup left behind by a process
     that crashed mid-swap (Devin review, PR #2618, round 8).
 
+    CALLER MUST ALREADY HOLD `snapshot_lock(snap_dir)` (round 9): without
+    it, this can steal a DIFFERENT process's still-in-flight backup out
+    from under it while that process is mid-swap -- that backup is live
+    rollback material for whoever currently holds the lock, not an
+    orphan. Only `_auto_snapshot_policied_table` calls this, at the top
+    of its own locked section, precisely to guarantee this.
+
     `_auto_snapshot_policied_table` moves an existing `<table_id>.parquet`
     aside to `<table_id>.parquet.round7-backup.<pid>.tmp` before publishing
     a replacement, and normally restores or deletes that backup within
@@ -2226,18 +2233,16 @@ def _local_snapshot_identity(snap_dir: Path, table_id: str) -> str | None:
     metadata would then never re-fetch) or an unhandled exception that
     aborts every OTHER table's pull too (a single corrupted sidecar).
 
-    Self-heals a round-7 backup first (Devin review, PR #2618, round 8):
-    `_auto_snapshot_policied_table`'s replace-in-place dance moves the
-    prior parquet aside to `<table_id>.parquet.round7-backup.<pid>.tmp`
-    before publishing the replacement, and normally restores or deletes it
-    within the same call -- but a process that dies (SIGKILL, power loss)
-    in the narrow window between that move and the replacement landing
-    leaves an orphaned backup with nothing at the final path, and neither
-    this check nor a future pull would ever look there again on its own.
-    Every call to this function is exactly the right moment to notice: it
-    is the FIRST thing any later pull does with this table's name.
+    Deliberately does NOT call `_recover_orphaned_parquet_backup` itself
+    (Devin review, PR #2618, round 9 -- correcting round 8's placement):
+    this function is called from BOTH inside and outside
+    `_auto_snapshot_policied_table`'s `snapshot_lock`, and recovering a
+    backup without holding that lock can steal a DIFFERENT process's
+    still-in-flight backup out from under it (a live writer's rollback
+    material, not an orphan at all) -- the exact opposite of "self-heal."
+    Recovery now only ever runs once the lock is actually held, at the
+    top of `_auto_snapshot_policied_table`'s locked section.
     """
-    _recover_orphaned_parquet_backup(snap_dir, table_id)
     try:
         meta = read_meta(snap_dir, table_id)
     except (OSError, ValueError, TypeError):
@@ -2904,6 +2909,17 @@ def _auto_snapshot_policied_table(
         # per-table error like an estimate/scan network failure.
         snap_dir.mkdir(parents=True, exist_ok=True)
         with snapshot_lock(snap_dir):
+            # Devin review, PR #2618, round 9 (correcting round 8's
+            # placement): self-heal a round-7 orphaned backup ONLY now
+            # that the lock is actually held. Recovering it any earlier
+            # (e.g. from a bare identity check made during candidate
+            # discovery, before any lock) could steal a DIFFERENT
+            # process's still-in-flight backup out from under it -- that
+            # backup is live rollback material for whoever is CURRENTLY
+            # holding this exact lock, not an orphan, and there is
+            # nothing else running inside this `with` block that could be
+            # racing this specific call.
+            _recover_orphaned_parquet_backup(snap_dir, table_id)
             # Re-checked under the lock (a concurrent `agnes pull` or a
             # manual `agnes snapshot create <table_id> --as <table_id>` may
             # have raced us to this exact name between the caller's read
