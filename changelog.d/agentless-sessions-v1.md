@@ -16,3 +16,8 @@
   twice.** A delete arriving while the turn-end harvest was still running let
   both list the session's outputs before either recorded anything, so every
   file was stored — and counted against the session's file budget — twice.
+- **Deleting a session from a replica that is not hosting it no longer loses
+  its output files.** The teardown was forwarded to the replica that owns the
+  sandbox, but the harvest was not, so anything the session had produced
+  since its last turn was destroyed with the sandbox. The owning replica now
+  harvests before it tears the sandbox down.

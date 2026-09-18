@@ -1111,8 +1111,52 @@ def test_turn_end_harvest_still_goes_through_the_shared_helper(
 
 
 # ---------------------------------------------------------------------------
-# PR #2487 review: two harvests racing each other
+# PR #2487 review: cross-replica teardown, and two harvests racing each other
 # ---------------------------------------------------------------------------
+
+
+def test_a_forwarded_kill_harvests_on_the_owner_before_tearing_the_sandbox_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """A DELETE landing on a NON-owning replica harvests nothing there (no
+    local `LiveSession` — `not_live`) and only forwards a `control:kill`. The
+    OWNER must therefore harvest before it destroys the sandbox, or every
+    unharvested file in `outputs/` is lost with it."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"report.docx": b"deliverable"}))
+
+        killed: list[tuple[str, str]] = []
+
+        async def _spy_kill(chat_id: str, *, reason: str) -> None:
+            killed.append((chat_id, reason))
+            mgr._live.pop(chat_id, None)
+
+        monkeypatch.setattr(mgr, "kill", _spy_kill)
+
+        await mgr._remote_kill(session.id, reason="agent_api_delete")
+
+        # The row exists, which can only be true if the harvest ran while the
+        # session was still live — i.e. BEFORE the kill.
+        assert [a["filename"] for a in fake_repo.list_for_session(session.id)] == ["report.docx"]
+        assert killed == [(session.id, "agent_api_delete")]
+
+    asyncio.run(_run())
+
+
+def test_the_inbound_consumer_routes_a_control_kill_through_the_harvesting_path() -> None:
+    """The dispatch itself, not just the helper: a `control:kill` entry must
+    not reach the bare `kill()` that skips the harvest."""
+    import inspect
+
+    from app.chat.manager import ChatManager
+
+    source = inspect.getsource(ChatManager._inbound_consumer_loop)
+    assert "await self._remote_kill(chat_id" in source
+    assert "await self.kill(chat_id" not in source
 
 
 def test_two_concurrent_harvests_of_one_session_do_not_duplicate_artifact_rows(

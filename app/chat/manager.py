@@ -4738,7 +4738,7 @@ class ChatManager:
                         live.inbound_last_seq = seq
                         command = entry.get("command")
                         if command == "kill":
-                            await self.kill(chat_id, reason=entry.get("reason") or "remote_kill")
+                            await self._remote_kill(chat_id, reason=entry.get("reason") or "remote_kill")
                             # kill() just cancelled this very task (see
                             # LiveSession.inbound_task) — stop consuming
                             # instead of racing the pending cancellation.
@@ -5200,6 +5200,28 @@ class ChatManager:
             tool_calls=[{"cancelled": True}],
         )
         await self._broadcast(live, {"type": "cancelled"})
+
+    async def _remote_kill(self, chat_id: str, *, reason: str) -> None:
+        """Execute a ``control:kill`` forwarded by a NON-owning gateway.
+
+        Harvest FIRST, then tear down (PR #2487 review): a delete (or any
+        other teardown request) that lands on a replica which does not own
+        the routing lease cannot reach the sandbox at all — its own
+        ``harvest_session_now`` sees no local ``LiveSession`` and returns
+        ``not_live`` — after which :meth:`kill` merely forwards the control
+        here. Without this harvest the owner destroys the sandbox and every
+        unharvested file in ``outputs/`` is gone for good, with no path that
+        could ever recover it.
+
+        Same best-effort posture as the rest of teardown: the harvest never
+        raises (see :meth:`harvest_session_now`), and a skipped one (no
+        object store, no sandbox handle, already at the session cap) still
+        proceeds straight to the kill. Already-harvested files are skipped
+        by ``object_key``, so the common case — a session whose last turn
+        already harvested — costs one directory listing.
+        """
+        await self.harvest_session_now(chat_id)
+        await self.kill(chat_id, reason=reason)
 
     async def kill(self, chat_id: str, *, reason: str) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
