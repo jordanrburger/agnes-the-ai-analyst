@@ -254,11 +254,15 @@ costs a live table its manifest entry and keeping it mis-advertises.
   A3 ratchet (`docs/migrations.md` -> "Extending an EXISTING (frozen pre-A3)
   pair"). Such a row keeps the exact pre-#2606 resolution, so this is not a
   flag day; its next sync stamps it authoritatively.
-- **Orphan policy.** A `key_kind='name'` row that no registry row is named is
-  an orphan: its table is absent from the catalog, so it has no `query_mode`,
-  no `source_type` and no RBAC gate of its own. `_build_manifest_for_user`
-  omits it (one warning per build naming the keys) and the distribution mirror
-  skips it, rather than serving a download the registry never authorised.
+- **Orphan policy.** A row that DECLARES a kind and that no registry row
+  answers to is an orphan: its table is absent from the catalog, so it has no
+  `query_mode`, no `source_type` and no RBAC gate of its own.
+  `_build_manifest_for_user` omits it (one warning per build naming the keys)
+  and the distribution mirror skips it, rather than serving a download the
+  registry never authorised. Both kinds count — an id-keyed row whose id is
+  gone is what a failed unregister cleanup leaves behind — and an `'unknown'`
+  row is never called an orphan, having made no claim to contradict
+  (`is_orphan_sync_state_row`).
 - **The one shape it cannot decide.** An unstamped row keyed by the `id` of a
   differently-named table is either that table's own row or an orphan named
   after its id, and nothing on the row tells them apart. It keeps being served
@@ -277,7 +281,14 @@ costs a live table its manifest entry and keeping it mis-advertises.
   lookup missed downgrade a healthy resolved row. Unregistering a table
   likewise clears a key only when no still-registered table resolves to the
   row under it — `clear_for_table` drops the whole `sync_history` trail, and
-  the id and name namespaces overlap.
+  the id and name namespaces overlap. That verdict and its DELETE run under
+  the per-table registry write lock **for the key being cleared**, not the one
+  the registry drop took, so a replacement registration cannot sync between
+  them and lose its fresh row. A `'name'` -> `'id'` upgrade is treated as an
+  identity replacement, not a status update: the row's whole snapshot
+  (`last_sync`, `rows`, sizes, `columns`, `hash`, `parts`) is cleared, because
+  preserving it — which is right while a row stays one table's — would hand
+  the new owner the previous one's hash and timestamp.
 - **Every surface, not just the loud ones.** A keyed `get_table_state(id)` is
   the same collision on a quieter surface — the registry list refuses the
   orphan and then the table page renders it. So the detail views (catalog page,

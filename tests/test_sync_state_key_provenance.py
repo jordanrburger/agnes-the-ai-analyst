@@ -433,3 +433,30 @@ def test_unregister_does_not_delete_a_still_registered_tables_state(seeded_app):
     assert surviving is not None, "unregistering another table erased this one's sync state"
     assert surviving["hash"] == "bhash"
     assert repo.get_sync_history(b_id) != []
+
+
+def test_manifest_omits_an_id_keyed_orphan_too(seeded_app, monkeypatch):
+    """The orphan policy is symmetric. An id-keyed row whose registry id is
+    gone is as conclusively ownerless as a name-keyed one — and it is exactly
+    what a failed unregister cleanup leaves behind, that cleanup being
+    best-effort by design (Devin Review on #2633)."""
+    client, auth = seeded_app["client"], _auth(seeded_app["admin_token"])
+    # No table registered at all: the row's declared id matches nothing.
+    tables = _manifest(client, auth, monkeypatch, KEY_KIND_ID)
+
+    assert tables == {}
+
+
+def test_orphan_predicate_is_symmetric_and_spares_unstamped_rows():
+    from src.sync_state_key import is_orphan_sync_state_row
+
+    empty: dict = {}
+    assert is_orphan_sync_state_row(_state("sales", KEY_KIND_ID), empty, empty)
+    assert is_orphan_sync_state_row(_state("sales", KEY_KIND_NAME), empty, empty)
+    # No claim made, so no claim to contradict — the pre-#2606 behaviour every
+    # legacy row and every DuckDB-backend row keeps.
+    assert not is_orphan_sync_state_row(_state("sales", KEY_KIND_UNKNOWN), empty, empty)
+    assert not is_orphan_sync_state_row(_state("sales", None), empty, empty)
+    # And an owned row is never an orphan, from either side.
+    assert not is_orphan_sync_state_row(_state("sales", KEY_KIND_ID), BY_ID, BY_NAME)
+    assert not is_orphan_sync_state_row(_state("Sales Report", KEY_KIND_NAME), BY_ID, BY_NAME)

@@ -43,9 +43,9 @@ from src.repositories import (
 )
 from src.scheduler import filter_due_tables, is_table_due
 from src.sync_state_key import (
-    KEY_KIND_NAME,
     KEY_KIND_UNKNOWN,
     fetch_sync_state_row_for_registry_row,
+    is_orphan_sync_state_row,
     registry_row_for_sync_state_row,
     resolve_sync_state_key_and_kind,
     sync_state_row_for_registry_row,
@@ -2442,26 +2442,28 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         return registry_row_for_sync_state_row(state, registry_by_id, registry_by_name) or {}
 
     # #2606 — decided policy for a row whose provenance no longer exists: a
-    # row that says it is keyed by NAME and whose name no registry row
-    # carries is an orphan, and an orphan is not manifested. It advertises a
-    # table absent from the catalog, so it has no `query_mode`, no
-    # `source_type` and no RBAC gate of its own; served, it either hands the
-    # caller a download for something the registry never authorised or — when
-    # its bare name collides with a live table's id — smuggles itself past
-    # the accessible-id filter below under that table's identity.
+    # row that DECLARES a kind and that no registry row answers to is an
+    # orphan, and an orphan is not manifested. It advertises a table absent
+    # from the catalog, so it has no `query_mode`, no `source_type` and no
+    # RBAC gate of its own; served, it either hands the caller a download for
+    # something the registry never authorised or — when its key collides with
+    # a live table's — smuggles itself past the accessible-id filter below
+    # under that table's identity. Both kinds count: an id-keyed row whose id
+    # is gone is what a failed unregister cleanup leaves behind, and it is as
+    # conclusively ownerless as a name-keyed one.
     #
     # Deliberately NOT extended to a `'unknown'` row that resolves to
     # nothing: that is every legacy orphan plus every row on the DuckDB
     # app-state backend, and dropping those would be a silent flag day for
     # instances this change has no provenance for. They keep being served
     # exactly as before.
-    _orphans = [s for s in all_states if not _reg_for(s) and s.get("key_kind") == KEY_KIND_NAME]
+    _orphans = [s for s in all_states if is_orphan_sync_state_row(s, registry_by_id, registry_by_name)]
     if _orphans:
         # One line per manifest build, not one per row per request.
         logger.warning(
-            "manifest: omitting %d name-keyed sync_state row(s) with no table_registry "
-            "row: %s — unregister left the bookkeeping behind, or the table was never "
-            "registered (see #2606)",
+            "manifest: omitting %d sync_state row(s) whose declared provenance matches no "
+            "table_registry row: %s — unregister left the bookkeeping behind, or the table "
+            "was never registered (see #2606)",
             len(_orphans),
             ", ".join(sorted(str(s.get("table_id")) for s in _orphans)),
         )

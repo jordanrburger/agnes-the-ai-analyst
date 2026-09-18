@@ -40,4 +40,5 @@
   delete the current state *and the whole sync history* of a different table
   that is still registered, since the id and name namespaces are allowed to
   overlap; a candidate row any still-registered table resolves to is now left
-  alone.
+  alone, and the check plus the delete run under the registry write lock for
+  that key so a concurrent re-registration cannot lose its fresh state.

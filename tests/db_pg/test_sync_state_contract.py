@@ -476,3 +476,97 @@ def test_set_skipped_stamps_key_kind_on_the_row_it_creates(sync_repo):
 
     if backend == "pg":
         assert state["key_kind"] == KEY_KIND_ID
+
+
+def test_a_reassigned_row_carries_none_of_the_previous_tables_data(sync_repo):
+    """A `'name'` -> `'id'` upgrade is an identity REPLACEMENT, not a status
+    update. Preserving the snapshot is right while the row stays one table's
+    — an analyst keeps serving the last good parquet while the operator fixes
+    the source — but on a reassignment every one of those fields belongs to
+    someone else, and handing them to the new owner is the mis-advertisement
+    #2606 exists to stop (Devin Review on #2633)."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    repo.update_sync(
+        table_id="sales",
+        rows=99,
+        file_size_bytes=4242,
+        uncompressed_size_bytes=9999,
+        columns=7,
+        hash="orphanhash",
+        parts=[{"path": "p1", "hash": "x", "size_bytes": 1}],
+        key_kind=KEY_KIND_NAME,
+    )
+    assert repo.get_table_state("sales")["hash"] == "orphanhash"
+
+    repo.set_error("sales", "first materialize failed", key_kind=KEY_KIND_ID)
+    state = repo.get_table_state("sales")
+
+    assert state["status"] == "error"
+    assert state["error"] == "first materialize failed"
+    if backend == "pg":
+        assert state["key_kind"] == KEY_KIND_ID
+        assert state["hash"] is None
+        assert state["rows"] is None
+        assert state["file_size_bytes"] is None
+        assert state["uncompressed_size_bytes"] is None
+        assert state["columns"] is None
+        assert state["parts"] is None
+        assert state["last_sync"] is None
+
+
+def test_set_skipped_clears_a_reassigned_rows_snapshot_too(sync_repo):
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    repo.update_sync(table_id="sales", rows=99, file_size_bytes=1, hash="orphanhash", key_kind=KEY_KIND_NAME)
+    repo.set_skipped("sales", "in_flight", key_kind=KEY_KIND_ID)
+
+    state = repo.get_table_state("sales")
+    assert state["status"] == "skipped"
+    if backend == "pg":
+        assert state["hash"] is None and state["last_sync"] is None
+
+
+def test_a_status_write_still_preserves_the_same_tables_snapshot(sync_repo):
+    """The carve-out is narrow: an ordinary failure on a table's own row must
+    still leave the last good parquet's hash and timestamp in place."""
+    repo, _, _ = sync_repo
+    from src.sync_state_key import KEY_KIND_ID
+
+    repo.update_sync(table_id="orders", rows=5, file_size_bytes=10, hash="good", key_kind=KEY_KIND_ID)
+    before = repo.get_table_state("orders")
+    repo.set_error("orders", "upstream down", key_kind=KEY_KIND_ID)
+
+    after = repo.get_table_state("orders")
+    assert after["hash"] == "good"
+    assert after["rows"] == 5
+    assert after["last_sync"] == before["last_sync"]
+
+
+def test_update_sync_reassignment_keeps_its_own_timestamp_not_the_orphans(sync_repo):
+    """`bump_last_sync=True` on a reassignment records THIS sync's time; the
+    previous owner's must not survive either way."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    repo.update_sync(table_id="sales", rows=99, file_size_bytes=1, hash="orphanhash", key_kind=KEY_KIND_NAME)
+    orphan_ts = repo.get_table_state("sales")["last_sync"]
+    assert orphan_ts is not None
+
+    repo.update_sync(table_id="sales", rows=1, file_size_bytes=1, hash="mine", key_kind=KEY_KIND_ID)
+    assert repo.get_table_state("sales")["last_sync"] != orphan_ts
+
+
+def test_update_sync_reassignment_without_a_bump_drops_the_orphans_timestamp(sync_repo):
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    repo.update_sync(table_id="sales", rows=99, file_size_bytes=1, hash="orphanhash", key_kind=KEY_KIND_NAME)
+    repo.update_sync(
+        table_id="sales", rows=1, file_size_bytes=1, hash="mine", bump_last_sync=False, key_kind=KEY_KIND_ID
+    )
+
+    if backend == "pg":
+        assert repo.get_table_state("sales")["last_sync"] is None

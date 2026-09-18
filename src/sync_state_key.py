@@ -142,6 +142,96 @@ def registry_row_for_sync_state_row(
     return registry_by_id.get(key) or registry_by_name.get(key)
 
 
+#: The ``sync_state`` snapshot columns — everything on the row that describes
+#: a table's DATA rather than its identity or its current status. They travel
+#: together: they are all written by one sync, and on a reassignment they are
+#: all equally foreign. ``parts`` needs the JSONB cast PG demands of a NULL
+#: literal in a CASE arm.
+REASSIGNED_SNAPSHOT_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("last_sync", "NULL"),
+    ("rows", "NULL"),
+    ("file_size_bytes", "NULL"),
+    ("uncompressed_size_bytes", "NULL"),
+    ("columns", "NULL"),
+    ("hash", "NULL"),
+    ("parts", "CAST(NULL AS JSONB)"),
+)
+
+
+def key_kind_reassignment_sql(table: str = "sync_state", excluded: str = "EXCLUDED") -> str:
+    """Predicate: TRUE when this upsert is taking the row over from a
+    DIFFERENT table rather than updating its own.
+
+    A ``'name'`` row proved to be ``'id'``-keyed is the only such transition
+    (``key_kind_upsert_sql`` permits no other): the row said it was the
+    bookkeeping of a table literally NAMED this key, and the writer has now
+    resolved that same string as some table's registry id. They are not the
+    same table, so nothing the row already held describes the new one.
+
+    ``'unknown'`` -> ``'id'`` deliberately does NOT count. That is the
+    ordinary shape of every pre-#2606 row of an ``id != name`` table, where
+    the row usually IS the table's own; wiping those would be mass data loss
+    to fix a collision that may not exist.
+    """
+    return f"({excluded}.key_kind = '{KEY_KIND_ID}' AND {table}.key_kind = '{KEY_KIND_NAME}')"
+
+
+def reassigned_snapshot_sql(
+    column: str,
+    keep: Optional[str] = None,
+    reset: Optional[str] = None,
+    table: str = "sync_state",
+    excluded: str = "EXCLUDED",
+) -> str:
+    """The ``ON CONFLICT DO UPDATE SET <column> = <this>`` expression for one
+    snapshot column a status write would otherwise PRESERVE.
+
+    ``set_error`` / ``set_skipped`` keep a row's ``hash`` / ``rows`` /
+    ``last_sync`` on purpose, so an analyst who already pulled the last good
+    parquet keeps serving from it while the operator fixes the source. That
+    reasoning holds only while the data is the SAME table's. On a
+    reassignment it is another table's entirely, and preserving it hands the
+    live table the orphan's hash and timestamp — the exact mis-advertisement
+    #2606 exists to stop, re-created one layer down (Devin Review on #2633).
+
+    ``keep`` is the expression to use when this is NOT a reassignment
+    (default: the column's current value); ``reset`` is the one to use when
+    it IS (default: the never-synced value). ``update_sync`` overrides
+    ``reset`` for ``last_sync``: a reassignment there still carries the
+    timestamp of the sync that is happening right now (``EXCLUDED.last_sync``,
+    itself NULL under ``bump_last_sync=False``), which is the new owner's own
+    — only the previous owner's must not survive.
+    """
+    reset = reset or dict(REASSIGNED_SNAPSHOT_COLUMNS)[column]
+    return f"CASE WHEN {key_kind_reassignment_sql(table, excluded)} THEN {reset} ELSE {keep or f'{table}.{column}'} END"
+
+
+def is_orphan_sync_state_row(
+    state: dict[str, Any],
+    registry_by_id: dict[str, dict[str, Any]],
+    registry_by_name: dict[str, dict[str, Any]],
+) -> bool:
+    """True when a row DECLARES a provenance and no registry row answers to
+    it — the owning table is gone, or was never registered.
+
+    Symmetric in the two kinds, which the first cut of this was not: a
+    ``'name'`` row no table is named and an ``'id'`` row no table's id matches
+    are equally conclusive, and an id-keyed row is exactly what a failed
+    unregister cleanup leaves behind (that cleanup is best-effort by design).
+    Filtering only the name side kept a deleted table distributable through
+    both the manifest and the mirror (Devin Review on #2633).
+
+    An ``'unknown'`` row is never called an orphan, whatever it resolves to.
+    It has made no claim to contradict, and #2606's promise is that a row
+    without provenance behaves exactly as it did before — that is every
+    legacy row and every row on the DuckDB app-state backend.
+    """
+    kind = state.get("key_kind")
+    if kind not in (KEY_KIND_ID, KEY_KIND_NAME):
+        return False
+    return registry_row_for_sync_state_row(state, registry_by_id, registry_by_name) is None
+
+
 def key_kind_upsert_sql(table: str = "sync_state", excluded: str = "EXCLUDED") -> str:
     """The ``ON CONFLICT DO UPDATE SET key_kind = <this>`` expression every
     ``sync_state`` writer shares. Provenance moves only UPWARDS:

@@ -16,7 +16,24 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.sync_state import _deserialize_parts
-from src.sync_state_key import KEY_KIND_UNKNOWN, key_kind_upsert_sql
+from src.sync_state_key import (
+    KEY_KIND_UNKNOWN,
+    REASSIGNED_SNAPSHOT_COLUMNS,
+    key_kind_upsert_sql,
+    reassigned_snapshot_sql,
+)
+
+
+def _status_upsert_snapshot_sql() -> str:
+    """The SET-clause fragment `set_error` / `set_skipped` append so a
+    reassigned row does not carry the previous table's data forward.
+
+    Both methods PRESERVE the snapshot columns by omitting them, which is
+    deliberate (see `SyncStateRepository.set_error`) and correct while the
+    row stays the same table's. `reassigned_snapshot_sql` keeps that
+    preservation and carves out the one case where it is wrong.
+    """
+    return ", ".join(f"{col} = {reassigned_snapshot_sql(col)}" for col, _reset in REASSIGNED_SNAPSHOT_COLUMNS)
 
 
 class SyncStatePgRepository:
@@ -98,7 +115,17 @@ class SyncStatePgRepository:
                        VALUES (:table_id, :now, :rows, :fsb, :usb, :cols, :hash,
                                CAST(:parts AS JSONB), :status, :error, :key_kind)
                        ON CONFLICT (table_id) DO UPDATE SET
-                         last_sync = COALESCE(EXCLUDED.last_sync, sync_state.last_sync),
+                         last_sync = """
+                    + reassigned_snapshot_sql(
+                        "last_sync",
+                        keep="COALESCE(EXCLUDED.last_sync, sync_state.last_sync)",
+                        # This sync's own timestamp, not NULL: the row is the
+                        # new owner's from here, and this write IS its sync.
+                        # Under `bump_last_sync=False` it is NULL anyway,
+                        # which is the point — the orphan's must not survive.
+                        reset="EXCLUDED.last_sync",
+                    )
+                    + """,
                          rows = EXCLUDED.rows,
                          file_size_bytes = EXCLUDED.file_size_bytes,
                          uncompressed_size_bytes = EXCLUDED.uncompressed_size_bytes,
@@ -213,6 +240,8 @@ class SyncStatePgRepository:
                          error = EXCLUDED.error,
                          key_kind = """
                     + key_kind_upsert_sql()
+                    + ", "
+                    + _status_upsert_snapshot_sql()
                 ),
                 {"t": table_id, "err": error_message, "key_kind": key_kind or KEY_KIND_UNKNOWN},
             )
@@ -234,6 +263,8 @@ class SyncStatePgRepository:
                          error = EXCLUDED.error,
                          key_kind = """
                     + key_kind_upsert_sql()
+                    + ", "
+                    + _status_upsert_snapshot_sql()
                 ),
                 {"t": table_id, "reason": reason, "key_kind": key_kind or KEY_KIND_UNKNOWN},
             )
