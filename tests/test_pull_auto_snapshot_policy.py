@@ -857,9 +857,7 @@ class TestDevinReviewRound3Fixes:
         assert result.access_policy_auto_snapshots == []
         assert not (tmp_path / "user" / "snapshots" / "orders.parquet").exists()
 
-    def test_a_write_failure_inside_atomic_publish_never_touches_a_preserved_prior_parquet(
-        self, tmp_path, monkeypatch
-    ):
+    def test_a_write_failure_inside_atomic_publish_never_touches_a_preserved_prior_parquet(self, tmp_path, monkeypatch):
         """Finding: a snapshot can have a structurally valid parquet paired
         with missing/malformed metadata -- `_has_recoverable_local_snapshot`
         then schedules a replacement. If the WRITE itself fails (before
@@ -953,18 +951,28 @@ class TestDevinReviewRound3Fixes:
         assert meta.name == "orders"  # the local view/filename stays the display name
         assert meta.table_id == "orders_2026"  # but the server lookup key is the registry id
 
-    def test_an_unrelated_aliased_snapshot_does_not_suppress_the_policied_fetch(self, tmp_path, monkeypatch):
-        """Finding: `agnes snapshot create customers --as orders` legitimately
-        leaves `orders.parquet`/`orders.meta.json` describing `customers`.
-        If `orders` later becomes an access-policied server_only table, that
-        unrelated-but-structurally-valid pair must NOT be mistaken for the
-        table's own auto-snapshot -- doing so would silently keep serving
-        `customers` rows under the `orders` name forever."""
+    def test_an_unrelated_aliased_snapshot_is_neither_trusted_nor_overwritten(self, tmp_path, monkeypatch):
+        """Finding (round 3): `agnes snapshot create customers --as orders`
+        legitimately leaves `orders.parquet`/`orders.meta.json` describing
+        `customers`. If `orders` later becomes an access-policied
+        server_only table, that unrelated-but-structurally-valid pair must
+        NOT be mistaken for the table's own auto-snapshot -- serving
+        `customers` rows under the `orders` name forever.
+
+        Finding (round 4): the fix for the above must not itself become a
+        silent-data-loss bug -- `agnes pull` must not overwrite the
+        analyst's deliberately-named alias either. The manual command
+        itself refuses to replace an existing name without `--force`
+        (`cli/commands/snapshot.py::create_cmd`); auto-snapshot honors the
+        same rule: refuse, leave the alias untouched, and report an
+        advisory skip naming the collision and the manual resolution path.
+        """
         from cli.snapshot_meta import SnapshotMeta, write_meta
 
         snap_dir = tmp_path / "user" / "snapshots"
         snap_dir.mkdir(parents=True)
-        (snap_dir / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 20 + b"PAR1")
+        alias_content = b"PAR1" + b"CUSTOMERS-ALIAS-DATA" + b"PAR1"
+        (snap_dir / "orders.parquet").write_bytes(alias_content)
         write_meta(
             snap_dir,
             SnapshotMeta(
@@ -985,25 +993,31 @@ class TestDevinReviewRound3Fixes:
 
         monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
         monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
-        monkeypatch.setattr(
-            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
-        )
-        table = pa.table({"id": [1], "country": ["CZ"]})
-        monkeypatch.setattr(
-            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
-        )
+
+        def _fail(*a, **k):
+            pytest.fail("must not call the network for a name occupied by an unrelated snapshot")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _fail, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail, raising=False)
 
         result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
 
-        # The policied table's own slice was fetched, overwriting the
-        # unrelated alias that happened to occupy the same bare name.
-        assert result.access_policy_auto_snapshots == ["orders"]
+        # Neither silently trusted (round 3) nor silently overwritten
+        # (round 4) -- an explicit, advisory skip instead.
+        assert result.access_policy_auto_snapshots == []
+        assert result.errors == []
+        skipped = result.access_policy_auto_snapshot_skipped[0]
+        assert skipped["table"] == "orders"
+        assert skipped["reason"] == "name_occupied"
+        assert "agnes snapshot create" in skipped["hint"]
 
+        # The analyst's alias survives untouched.
         from cli.snapshot_meta import read_meta
 
+        assert (snap_dir / "orders.parquet").read_bytes() == alias_content
         meta = read_meta(snap_dir, "orders")
-        assert meta.table_id == "orders"
-        assert meta.rows == 1  # from the fresh fetch's table, not the stale alias's
+        assert meta.table_id == "customers"
+        assert meta.rows == 1
 
     def test_tables_updated_counts_a_successful_auto_snapshot(self, tmp_path, monkeypatch):
         """Finding: `tables_updated` is supposed to say how many tables
@@ -1024,3 +1038,66 @@ class TestDevinReviewRound3Fixes:
 
         assert result.access_policy_auto_snapshots == ["orders"]
         assert result.tables_updated == 1
+
+
+class TestDevinReviewRound4Fixes:
+    """Regression coverage for the round-4 Devin review findings on this
+    same PR (#2618)."""
+
+    def test_an_unwritable_snapshot_directory_is_a_per_table_error_not_a_crash(self, tmp_path, monkeypatch):
+        """Finding: `snap_dir.mkdir()`/`snapshot_lock()` sat outside every
+        per-table exception boundary, so a filesystem failure there raised
+        straight out of `run_pull`, aborting every other table's pull and
+        the view rebuild -- instead of reading as a genuine per-table
+        error like an estimate/scan network failure."""
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        from pathlib import Path
+
+        real_mkdir = Path.mkdir
+
+        def _fail_mkdir_for_snapshots_only(self, *a, **k):
+            if self.name == "snapshots":
+                raise PermissionError("simulated read-only snapshots directory")
+            return real_mkdir(self, *a, **k)
+
+        # Every OTHER `mkdir` call `run_pull` makes along the way (parquet
+        # dir, state dir, etc.) must keep working normally -- only the
+        # specific `user/snapshots` directory this test cares about fails.
+        monkeypatch.setattr(Path, "mkdir", _fail_mkdir_for_snapshots_only)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert any(e.get("table") == "orders" for e in result.errors)
+        # The rest of the pull (sync state, rules, etc.) still ran to
+        # completion -- `run_pull` itself did not raise.
+        assert result.duration_s >= 0
+
+    def test_tables_via_app_counts_a_successful_auto_snapshot(self, tmp_path, monkeypatch):
+        """Finding: an auto-snapshot is fetched through the app-served scan
+        route, same as a partitioned table's parts -- `tables_via_app`
+        must stay a true breakdown of `tables_updated`, not just of
+        ordinary signed-URL downloads."""
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert result.tables_via_app == 1

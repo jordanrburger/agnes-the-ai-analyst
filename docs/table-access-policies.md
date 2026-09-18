@@ -347,7 +347,9 @@ The table id is what makes this work for `--from-query` snapshots (including eve
 
 ## `agnes pull` auto-snapshot (#2536, follow-up to #1979)
 
-A policied table can never be plain-distributed — that interlock (above) stays. But a plain `agnes pull` no longer leaves an analyst with nothing for it either: the first time it sees no existing local copy, `pull` transparently fetches the caller's own filtered slice via the exact `POST /api/v2/scan` mechanism `agnes snapshot create <table>` uses (no `--select`/`--where` — the policy itself is the filter) and stores it under `user/snapshots/<table>.parquet`, claiming the table's own bare name so `agnes query "SELECT * FROM <table>"` (scope local) just works afterward. It is stamped with the same `SnapshotMeta.policy_fingerprint`/`policy_table_id` a manual `agnes snapshot create` records, so the staleness sweep above treats it identically to a hand-created snapshot on every later pull.
+A policied table can never be plain-distributed — that interlock (above) stays. But a plain `agnes pull` no longer leaves an analyst with nothing for it either, for a `local` or `materialized` policied table (the `server_only` case): the first time it sees no existing local copy, `pull` transparently fetches the caller's own filtered slice via the exact `POST /api/v2/scan` mechanism `agnes snapshot create <table>` uses (no `--select`/`--where` — the policy itself is the filter) and stores it under `user/snapshots/<table>.parquet`, claiming the table's own bare name so `agnes query "SELECT * FROM <table>"` (scope local) just works afterward. It is stamped with the same `SnapshotMeta.policy_fingerprint`/`policy_table_id` a manual `agnes snapshot create` records, so the staleness sweep above treats it identically to a hand-created snapshot on every later pull.
+
+A `query_mode='remote'` policied table is out of scope for this mechanism — `agnes pull` never even lists a remote row as a candidate (remote rows are never distributed, `agnes query --remote`/`POST /api/query` already reaches them filtered), so nothing here changes for BigQuery/Databricks/Snowflake remote tables.
 
 Two things this deliberately does NOT do:
 
