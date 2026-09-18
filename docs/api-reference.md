@@ -4532,7 +4532,14 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   a path converter because a plugin id is `<marketplace_id>/<plugin_name>`
   (a literal `/`); every other kind's id has none. An unknown kind, an
   unknown id, and an id this caller cannot see all answer the same `404
-  not_found` — existence must not leak (spec §5.2).
+  not_found` — existence must not leak (spec §5.2). `detail` is `null` — never
+  a 404 — when the caller is a restricted principal (an `AgentPrincipal`
+  from a live `agent_session` token, e.g. the `library_show` MCP tool
+  inside an agent turn) on a kind whose detail builder is owner-oriented:
+  that builder would re-derive access from the agent OWNER's human
+  identity and exceed the agent's intersection, so the detail model is
+  withheld while `row` and `access` still answer from the agent's own
+  scope.
 - `POST /api/library/{kind}/{item_id}/membership` — add the row to what the
   caller's agents can use, dispatched to the SAME underlying service each
   specialist page already calls (data packages/memory domains via

@@ -221,7 +221,11 @@ def library_show(
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
 
-    row, detail, access = body["row"], body.get("detail", {}), body.get("access", {})
+    # `detail` is `null` on the wire when the server withholds an
+    # owner-oriented detail model from a restricted principal (an
+    # agent-scoped run) — `or {}` renders the row without a detail block
+    # instead of raising on `None.items()`.
+    row, detail, access = body["row"], body.get("detail") or {}, body.get("access") or {}
     typer.echo(f"{row['name']}  [{row['kind']}/{row['id']}]")
     if row.get("description"):
         typer.echo(row["description"])
@@ -436,7 +440,7 @@ def library_upload(
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
     typer.echo(f"Uploaded {path.name} -> {row['name']} [{row['kind']}/{row['id']}]")
-    for file_row in body.get("detail", {}).get("files", []):
+    for file_row in (body.get("detail") or {}).get("files", []):
         if file_row.get("processing_status") != "rejected":
             continue
         reason = _processing_detail_reason(file_row)

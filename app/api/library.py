@@ -255,7 +255,7 @@ def _annotate_table_sync_state(detail: dict) -> None:
         table["last_synced_at"] = last_synced.isoformat() if last_synced else None
 
 
-def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDBPyConnection) -> dict:
+def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDBPyConnection) -> dict | None:
     """The kind's detail model — the same fields the web detail hero renders
     for that kind (spec §3.3): a plugin's version/tagline/use cases/inner
     skills-agents-commands-MCP servers, a data package's tables and sync
@@ -272,10 +272,32 @@ def build_library_detail(kind: str, item_id: str, auth: AuthContext, conn: duckd
     builder returns ``None`` (the id doesn't exist, or exists but this
     builder's own — redundant, since the caller already matched a visible
     Library row — visibility check declines it).
+
+    Returns ``None`` (detail WITHHELD, not "not found") for a restricted
+    principal on a kind whose builder is owner-oriented — see the
+    `isinstance(auth.user, dict)` guard below.
     """
     target = _DETAIL_BUILDERS.get(kind)
     if target is None:
         raise _not_found()
+    if kind not in _ID_ONLY_DETAIL_KINDS and not isinstance(auth.user, dict):
+        # A RESTRICTED principal (`app.auth.session_principal.
+        # PRINCIPAL_TYPES` — an agent-scoped run reaches here with a live
+        # `agent_session` token, which is NOT the `agent_pat` that
+        # `_AGENT_PAT_ALLOWED_PREFIXES` refuses) carries no `["id"]`:
+        # every principal-taking builder below subscripts the dict and
+        # would 500, and — worse — the ones that re-derive access from
+        # that human identity (`is_user_admin(user["id"])` in
+        # `recipe_detail_payload`/`app_detail_payload`/
+        # `entity_detail_payload`) would answer on the OWNER's authority,
+        # exceeding the agent's intersection (Devin Review on #2529).
+        # Withhold the detail model instead: the row and its access block
+        # are already derived from the agent's own scope by
+        # `build_library_model`, so the caller keeps a truthful — merely
+        # less detailed — answer rather than either a crash or a read
+        # wider than its scope. `_ID_ONLY_DETAIL_KINDS` is exempt because
+        # its builders take `item_id` alone and never see a principal.
+        return None
     module_path, _, func_name = target.partition(":")
     import importlib
 
@@ -368,6 +390,10 @@ async def get_library_item(
     auth = build_auth_context(user, request=request, conn=conn)
     match = _resolve_row(kind, item_id, auth, conn)
     return {
+        # `detail` is `null` — never a 404 — when the kind's builder cannot
+        # honour this caller's restricted principal (see
+        # `build_library_detail`); the row and access block still answer in
+        # full, from the caller's own scope.
         "row": serialize_library_row(match),
         "detail": build_library_detail(kind, item_id, auth, conn),
         "access": match.wire["access"],

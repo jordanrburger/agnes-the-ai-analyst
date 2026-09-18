@@ -452,3 +452,74 @@ def test_files_hidden_id_is_not_found_never_403(client):
     )
     assert r.status_code == 404
     assert r.json()["detail"]["error"] == "not_found"
+
+
+def _agent_session_token(owner_user_id: str, owner_email: str) -> str:
+    """A live `agent_session` JWT — the credential an in-sandbox agent turn
+    actually holds (`app/auth/access.py::mint_agent_session_jwt`), which
+    resolves to an `AgentPrincipal`, not a dict. Unlike a durable
+    `agent_pat` (refused on `/api/library*` by
+    `_AGENT_PAT_ALLOWED_PREFIXES`), this token DOES reach these routes —
+    the `library_show` MCP tool is exactly that call."""
+    from app.auth.access import mint_agent_session_jwt
+    from app.chat.types import Surface
+    from src.repositories import agents_repo, chat_session_repo
+
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id=owner_user_id,
+        name="Library Show Agent",
+        slug=f"library-show-agent-{uuid.uuid4().hex[:8]}",
+        plugins_mode="all",
+        connections_mode="all",
+        tables_mode="all",
+        memory_mode="all",
+    )
+    session = chat_session_repo().create_session(user_email=owner_email, surface=Surface.WEB, agent_id=agent_id)
+    return mint_agent_session_jwt(session.id)
+
+
+def test_agent_session_show_never_500s_on_any_visible_kind(client):
+    """Devin #2529 (SECURITY/BUG): `get_library_item` used to hand the raw
+    `AgentPrincipal` to owner-oriented, dict-only detail builders
+    (`entity_detail_payload`, `recipe_detail_payload`, `app_detail_payload`,
+    `curated_detail_payload`), which subscript `user["id"]` on a frozen
+    dataclass — an unhandled 500 for every skill/plugin/recipe/data-app row
+    an agent session can see, and, for any builder deriving access from that
+    human identity, a read wider than the agent's own intersection.
+
+    Every kind an agent session can list must answer 200 (detail possibly
+    withheld), never 500."""
+    _seed_full_library("analyst1")
+    _seed_store_plugin("analyst1")
+    _seed_curated_grant(user_id="analyst1", marketplace="mkt-agent", plugin="delta")
+    token = _agent_session_token("analyst1", "analyst@test.com")
+    listing = client["client"].get("/api/library", headers={"Authorization": f"Bearer {token}"})
+    assert listing.status_code == 200, listing.text
+    rows = _rows(listing.json())
+    assert rows, "the agent session must see at least one Library row"
+    for row in rows:
+        r = client["client"].get(
+            f"/api/library/{row['kind']}/{row['id']}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r.status_code == 200, f"{row['kind']}/{row['id']} -> {r.status_code}: {r.text}"
+
+
+def test_agent_session_show_withholds_owner_scoped_detail(client):
+    """The other half: a builder that cannot honour an `AgentPrincipal`
+    must return the row WITHOUT detail rather than re-deriving access from
+    the agent owner's human identity. `detail` is `None` (and `row`/`access`
+    are the agent's own scope-intersected values), never the owner's
+    detail model."""
+    ids = _seed_full_library("analyst1")
+    token = _agent_session_token("analyst1", "analyst@test.com")
+    r = client["client"].get(
+        f"/api/library/skill/{ids['skill']}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["detail"] is None
+    assert body["row"]["id"] == ids["skill"]

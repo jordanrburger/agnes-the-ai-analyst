@@ -78,6 +78,12 @@ An unknown `kind`, an unknown `item_id`, and an id you cannot see all answer
 the same `not_found` — Library existence is never leaked through a
 different error for a hidden row.
 
+`detail` is `null` when the caller is a restricted principal (a live
+agent-scoped run reaching the Library through the `library_show` MCP tool):
+the kind's detail builder is owner-oriented and would answer on the agent
+OWNER's authority, so the detail model is withheld rather than widened. The
+row and its access block still answer in full, from the agent's own scope.
+
 ## `agnes library add` / `agnes library remove`
 
 ```

@@ -76,6 +76,14 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **`GET /api/library/{kind}/{item_id}` no longer fails, or over-answers, for
+  an agent-scoped session.** Skill, plugin, agent-template, recipe and
+  hosted-app rows an agent could see returned a 500 on `show` (their detail
+  builders are owner-oriented and expect a full user record), and a builder
+  that re-derives access from that owner identity could have answered beyond
+  the agent's own scope. The detail model is now withheld (`detail: null`)
+  for those kinds when the caller is an agent-scoped run; the row and its
+  access block still answer in full, from the agent's own scope.
 - **Hardening: an agent-scoped Personal Access Token (PAT) is now correctly
   classified as an agent credential everywhere, not silently read back as a
   full-authority session.** `generated_for.credential` (and every other
