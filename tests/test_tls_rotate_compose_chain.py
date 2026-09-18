@@ -57,11 +57,18 @@ def _compose_block() -> str:
     return text[text.index(marker) :]
 
 
-def _stub_docker(bin_dir: Path, log: Path, running_services: str = "") -> None:
+def _stub_docker(
+    bin_dir: Path,
+    log: Path,
+    running_services: str = "",
+    fail_up_when_chain_has: str = "",
+) -> None:
     """A `docker` that records COMPOSE_FILE + argv instead of touching a daemon.
 
     `ps` prints `running_services`, which is what decides whether the block
     takes the SIGUSR1 reload path or the `up -d` recreate path.
+    `fail_up_when_chain_has` makes an `up -d` exit non-zero when COMPOSE_FILE
+    carries that overlay — how a failing one-shot migrator looks from here.
     """
     bin_dir.mkdir(parents=True, exist_ok=True)
     stub = bin_dir / "docker"
@@ -70,6 +77,9 @@ def _stub_docker(bin_dir: Path, log: Path, running_services: str = "") -> None:
         f'printf "COMPOSE_FILE=%s\\nARGV=%s\\n" "$COMPOSE_FILE" "$*" >> "{log}"\n'
         'case "$*" in\n'
         f"  *' ps '*) printf '%s' '{running_services}' ;;\n"
+        f'  *"up -d"*) [ -n "{fail_up_when_chain_has}" ] && case "$COMPOSE_FILE" in\n'
+        f'      *"{fail_up_when_chain_has}"*) exit 1 ;;\n'
+        "    esac ;;\n"
         "esac\n"
         "exit 0\n"
     )
@@ -82,6 +92,8 @@ def _run_block(
     backend: str | None,
     env_compose_file: str = "",
     running_services: str = "",
+    replicas: str = "",
+    fail_up_when_chain_has: str = "",
 ) -> tuple[subprocess.CompletedProcess, list[dict[str, str]]]:
     compose_dir = tmp_path / "opt-agnes"
     state_dir = tmp_path / "state"
@@ -102,7 +114,7 @@ def _run_block(
 
     log = tmp_path / "docker.log"
     bin_dir = tmp_path / "bin"
-    _stub_docker(bin_dir, log, running_services)
+    _stub_docker(bin_dir, log, running_services, fail_up_when_chain_has)
 
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
@@ -111,6 +123,7 @@ def _run_block(
         "CHANGED=1\n"
         f'STATE_DIR="{state_dir}"\n'
         f'COMPOSE_FILE="{env_compose_file}"\n'
+        f'EXTRACTION_WORKER_REPLICAS="{replicas}"\n'
         f"{block}\n"
     )
     result = subprocess.run([_BASH, "-c", prog], capture_output=True, text=True, env=env, timeout=60)
@@ -239,6 +252,104 @@ def _run_without_resolver(tmp_path: Path, running_services: str = "") -> tuple[s
         for i in range(0, len(lines) - 1, 2):
             calls.append({"compose_file": lines[i].removeprefix("COMPOSE_FILE="), "argv": lines[i + 1].removeprefix("ARGV=")})
     return result, calls
+
+
+# ---------------------------------------------------------------------------
+# A project-wide recreate owes the same lifecycle rules as every other one
+# ---------------------------------------------------------------------------
+
+_VM_CHAIN = (
+    "docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml"
+    ":docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml"
+)
+
+
+def test_the_recreate_preserves_a_multi_replica_extraction_lane(tmp_path):
+    """`up -d` with no `--scale` re-asserts a service's DEFAULT replica count,
+    so a bare project-wide recreate silently collapses a four-worker
+    extraction lane to one container."""
+    _result, calls = _run_block(
+        tmp_path,
+        backend="side_car",
+        env_compose_file=f"{_VM_CHAIN}:docker-compose.extraction.yml",
+        replicas="4",
+    )
+
+    up = [c for c in calls if "up -d" in c["argv"]]
+    assert up, f"expected the recreate path; calls={calls}"
+    assert "--scale extraction-worker=4" in up[0]["argv"], up[0]["argv"]
+
+
+def test_no_scale_flag_without_the_extraction_overlay(tmp_path):
+    """--scale for a service the resolved config does not define errors
+    "no such service", so the flag is gated on the reconciled chain."""
+    _result, calls = _run_block(tmp_path, backend="side_car", replicas="4")
+
+    up = [c for c in calls if "up -d" in c["argv"]]
+    assert up and "--scale" not in up[0]["argv"], up[0]["argv"]
+
+
+def test_the_extraction_replica_count_defaults_to_one(tmp_path):
+    """An older release's .env carries no AGNES_EXTRACTION_WORKER_REPLICAS;
+    the same `:-1` default agnes-auto-upgrade.sh applies."""
+    _result, calls = _run_block(
+        tmp_path,
+        backend="side_car",
+        env_compose_file=f"{_VM_CHAIN}:docker-compose.extraction.yml",
+        replicas="",
+    )
+
+    up = [c for c in calls if "up -d" in c["argv"]]
+    assert "--scale extraction-worker=1" in up[0]["argv"], up[0]["argv"]
+
+
+def test_the_optional_engine_overlay_comes_up_after_the_base_stack(tmp_path):
+    """The kai-agent overlay's one-shot migrator fails independently of the
+    base stack, so the base chain goes up first WITHOUT it — the split the
+    startup script and agnes-auto-upgrade.sh already apply."""
+    _result, calls = _run_block(
+        tmp_path,
+        backend="side_car",
+        env_compose_file=f"{_VM_CHAIN}:docker-compose.kai-agent.yml",
+    )
+
+    up = [c for c in calls if "up -d" in c["argv"]]
+    assert len(up) == 2, f"expected a base pass then a full pass; got {up}"
+    assert "docker-compose.kai-agent.yml" not in up[0]["compose_file"]
+    assert "docker-compose.kai-agent.yml" in up[1]["compose_file"]
+    # The filter must remove only that overlay.
+    assert "docker-compose.postgres.yml" in up[0]["compose_file"]
+    assert "docker-compose.postgres-host-mount.yml" in up[0]["compose_file"]
+
+
+def test_a_failing_engine_sidecar_never_keeps_caddy_down(tmp_path):
+    """`set -o pipefail` is on, so before the split a failing engine migration
+    aborted the run before caddy existed — and with the certificate bytes
+    already written the next tick sees CHANGED=0 and never returns here."""
+    result, calls = _run_block(
+        tmp_path,
+        backend="side_car",
+        env_compose_file=f"{_VM_CHAIN}:docker-compose.kai-agent.yml",
+        fail_up_when_chain_has="docker-compose.kai-agent.yml",
+    )
+
+    assert result.returncode == 0, result.stderr
+    up = [c for c in calls if "up -d" in c["argv"]]
+    assert len(up) == 2 and "docker-compose.kai-agent.yml" not in up[0]["compose_file"]
+    assert "kai-agent" in result.stdout
+
+
+def test_a_failing_base_stack_still_fails_the_run(tmp_path):
+    """Only the OPTIONAL overlay is tolerated. A base stack that cannot come
+    up is a real failure and must surface on the unit."""
+    result, _calls = _run_block(
+        tmp_path,
+        backend="side_car",
+        env_compose_file=f"{_VM_CHAIN}:docker-compose.kai-agent.yml",
+        fail_up_when_chain_has="docker-compose.postgres-host-mount.yml",
+    )
+
+    assert result.returncode != 0
 
 
 def test_a_missing_resolver_never_recreates_the_stack(tmp_path):

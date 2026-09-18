@@ -43,9 +43,11 @@ _SCRIPTS: dict[str, set[str]] = {
         "TLS_CSR_SUBJECT",
         "DOMAIN",
         "STATE_DIR",
-        # The reconcile candidate for the shared compose resolver — see
+        # The reconcile candidate for the shared compose resolver, and the
+        # replica count its project-wide recreate must re-assert — see
         # tests/test_tls_rotate_compose_chain.py.
         "COMPOSE_FILE",
+        "AGNES_EXTRACTION_WORKER_REPLICAS",
     },
 }
 
@@ -63,6 +65,7 @@ _HOSTILE_ENV = textwrap.dedent(
     TLS_CSR_SUBJECT="/C=US/ST=Illinois/L=Chicago/O=Some Org, Inc./CN=agnes.example.com"
     SCHEDULER_API_TOKEN=hostile-scheduler-token-`whoami`
     COMPOSE_PROFILES=mtier
+    AGNES_EXTRACTION_WORKER_REPLICAS=4
     AGNES_INSTANCE_CUSTOM_PREAMBLE=NOTE `agnes` secure > all $HOME & <svg> 'quoted' | pipe
     """
 )
@@ -78,6 +81,7 @@ _EXPECTED = {
     "TLS_CSR_SUBJECT": "/C=US/ST=Illinois/L=Chicago/O=Some Org, Inc./CN=agnes.example.com",
     "SCHEDULER_API_TOKEN": "hostile-scheduler-token-`whoami`",
     "COMPOSE_PROFILES": "mtier",
+    "AGNES_EXTRACTION_WORKER_REPLICAS": "4",
 }
 
 _BASH = shutil.which("bash")

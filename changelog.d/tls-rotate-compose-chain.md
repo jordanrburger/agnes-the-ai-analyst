@@ -15,4 +15,10 @@
   chain the rotator now stands down entirely: TLS is terminated upstream of the
   base `caddy` service there, and that overlay leaves `depends_on` edges
   dangling under the `tls` profile, so no compose call over that chain is even
-  valid.
+  valid. Because the recreate is project-wide, it now also carries the two
+  lifecycle rules `agnes-auto-upgrade.sh` applies to every bare `up -d`: it
+  re-asserts `--scale extraction-worker=$AGNES_EXTRACTION_WORKER_REPLICAS`
+  rather than collapsing a multi-replica extraction lane to one container, and
+  it brings the base stack up without the optional `docker-compose.kai-agent.yml`
+  overlay before retrying the full chain tolerantly, so a failing engine
+  migration can no longer leave Caddy down until someone notices.
