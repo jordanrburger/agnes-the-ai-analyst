@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.auth_context import AuthContext
-from app.cursor import decode_cursor, encode_cursor
+from app.cursor import decode_key_cursor, encode_key_cursor
 from app.web import vocabulary
 
 logger = logging.getLogger(__name__)
@@ -763,6 +763,39 @@ class LibraryQuery:
     cursor: str | None = None
 
 
+#: The Library cursor's parts: the query fingerprint, then the position —
+#: section key, section rank, index inside the section, and the row's own
+#: unique `key`. Named once because `app.cursor.decode_key_cursor` refuses a
+#: cursor of a different width, which is what retires an older build's
+#: cursors instead of silently misreading them.
+LIBRARY_CURSOR_PARTS = 5
+
+
+def library_cursor_scope(query: "LibraryQuery") -> str:
+    """A short fingerprint of everything that SHAPES the result set.
+
+    A cursor is a position inside one particular ordered list. Replaying it
+    against a differently filtered or sorted Library is not a continuation
+    at all, so the fingerprint travels inside the cursor and a mismatch is
+    refused (Devin Review on #2529, round 7). `limit` is deliberately NOT
+    part of it: changing the page size does not change the list, only how
+    much of it a request takes.
+    """
+    import hashlib
+
+    shape = "\x1e".join(
+        [
+            query.tab or "",
+            query.section or "",
+            query.query or "",
+            ",".join(sorted(query.filters or ())),
+            query.sort or "",
+            "1" if query.in_stack else "0",
+        ]
+    )
+    return hashlib.sha256(shape.encode()).hexdigest()[:12]
+
+
 class UnsupportedLibraryQueryError(ValueError):
     """`LibraryQuery.filters`/`.sort` named something outside the closed
     vocabulary. Raised rather than silently ignored (ruling c, fix round 1)
@@ -946,6 +979,53 @@ def _build_wire(c: dict) -> dict:
         "access": c["access"],
         "detail_path": c["detail_path"],
     }
+
+
+def _resume_index(key: tuple[str, ...] | None, scope: str, coords: list[tuple[str, int, int, str]]) -> int:
+    """Where the next page starts, given the previous page's last row.
+
+    KEYSET, not an offset (Devin Review on #2529, round 7): the Library is
+    rebuilt and reordered on every request, so "skip N rows" points at a
+    different row as soon as anything is installed, removed or renamed —
+    the page then repeats or loses rows. The cursor names the last row of
+    the previous page instead, and resolution degrades in three steps, each
+    narrower than a global offset:
+
+    1. the row is still there -> resume right after it, whatever moved;
+    2. it is gone but its section is -> resume at the position it held
+       INSIDE that section (clamped to the section's current length), so a
+       row deleted mid-traversal costs at most its own section's shift;
+    3. its whole section is gone -> resume at the first row of the first
+       section that ranked after it.
+
+    A cursor from a differently shaped query (`scope`) is not a position in
+    this list at all and is ignored here — `GET /api/library` refuses it
+    with a typed `400 invalid_cursor` before this function is reached; the
+    web route never passes a cursor, so failing soft to "from the start" is
+    the right behaviour for the one caller that can get here with a stale
+    one.
+    """
+    if not key or key[0] != scope:
+        return 0
+    _, section_key, section_rank_raw, index_raw, row_key = key
+    try:
+        section_rank, index_in_section = int(section_rank_raw), int(index_raw)
+    except ValueError:
+        return 0
+    if row_key:
+        for pos, (_skey, _srank, _i, _key) in enumerate(coords):
+            if _key == row_key:
+                return pos + 1
+    in_section = [pos for pos, (skey, _srank, _i, _k) in enumerate(coords) if skey == section_key]
+    if in_section:
+        # The row is gone; resume where it sat inside its own section.
+        return in_section[min(index_in_section + 1, len(in_section) - 1)] if index_in_section + 1 < len(
+            in_section
+        ) else in_section[-1] + 1
+    for pos, (_skey, srank, _i, _k) in enumerate(coords):
+        if srank > section_rank:
+            return pos
+    return len(coords)
 
 
 def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> dict:
@@ -2576,6 +2656,14 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             _tab_sections.append((_tkey, _tlabel, _skey, _rows))
 
     flat_ordered: list = [c for _, _, _, rows in _tab_sections for c in rows]
+    # Each row's POSITION, in the same order — what the keyset cursor names.
+    # `_tab_sections` is already flattened tab-then-section, so its index is
+    # the combined tab+section rank.
+    flat_coords: list[tuple[str, int, int, str]] = [
+        (_skey, _srank, _i, str(c.get("key") or ""))
+        for _srank, (_tk, _tl, _skey, _rows) in enumerate(_tab_sections)
+        for _i, c in enumerate(_rows)
+    ]
 
     # Paging: `limit <= 0` (the web route's own call) means "every row",
     # since the page has no pagination UI and must render everything it is
@@ -2590,15 +2678,19 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # happens — this decode is what actually drives the slice, and a junk
     # cursor here fails soft to offset 0 rather than crashing the web route,
     # whose own call never sets one.
+    _scope = library_cursor_scope(query)
     try:
-        _offset = decode_cursor(query.cursor)
+        _key = decode_key_cursor(query.cursor, parts=LIBRARY_CURSOR_PARTS)
     except ValueError:
-        _offset = 0
+        _key = None
+    _offset = _resume_index(_key, _scope, flat_coords)
     _limit = min(query.limit, LIBRARY_MAX_PAGE_SIZE) if query.limit and query.limit > 0 else 0
     if _limit > 0:
         page_slice = flat_ordered[_offset : _offset + _limit]
-        _next_offset = _offset + _limit
-        next_cursor = encode_cursor(_next_offset) if _next_offset < len(flat_ordered) else None
+        _last = _offset + len(page_slice) - 1
+        next_cursor = (
+            encode_key_cursor((_scope, *(str(part) for part in flat_coords[_last]))) if _last + 1 < len(flat_ordered) else None
+        )
     else:
         page_slice = flat_ordered[_offset:] if _offset else flat_ordered
         next_cursor = None
@@ -2633,6 +2725,25 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
 
     return {
         "definitions": library_definitions,
+        # TWO deliberately different scopes, and the difference is the
+        # contract (Devin Review on #2529, round 7 — "confirm clients expect
+        # these different scopes"):
+        #
+        # * `counts` is the caller's WHOLE authorized Library — it does not
+        #   move with `query`/`filters`/`section`. It answers "what is in
+        #   here", which is what the web page renders server-side (the page
+        #   asks for every row it may see, `limit=0`, and filters in the
+        #   browser) and what its "Agents use it" badge deliberately keeps
+        #   as an unfiltered tally (`data-stack-count` in `library.html`).
+        # * `tabs[].sections[].total` is scoped to THIS request's query —
+        #   authorized matches, independent of the page window. It answers
+        #   "how much did I just match", the number the web recomputes
+        #   client-side as the reader narrows (`refreshItemCount`, and the
+        #   tab badges, which count matches under every facet EXCEPT the tab
+        #   itself, as faceted search conventionally does).
+        #
+        # So a client building "N results" text reads `total`, never
+        # `counts`; a client drawing an inventory/tab bar reads `counts`.
         "counts": {
             "knowledge": _tab_counts.get(_TAB_KNOWLEDGE, 0),
             "capabilities": _tab_counts.get(_TAB_CAPABILITIES, 0),

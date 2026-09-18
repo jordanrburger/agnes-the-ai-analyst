@@ -200,6 +200,119 @@ def test_limit_and_cursor_page(client):
     assert rows2[0]["key"] != rows1[0]["key"]
 
 
+def _new_collection(client, name: str) -> str:
+    r = client["client"].post(
+        "/api/collections",
+        json={"name": name},
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _page_keys(body: dict) -> list[str]:
+    return [r["key"] for t in body["tabs"] for s in t["sections"] for r in s["rows"]]
+
+
+def test_a_row_added_between_pages_does_not_repeat_the_previous_page(client):
+    """Devin #2529 round 7: the cursor was an offset into a result set the
+    server rebuilds per request, so a row inserted before the boundary
+    pushed everything down and page two re-served page one's row."""
+    for i in range(3):
+        _new_collection(client, f"Paging Fixture {i}")
+
+    page1 = _get(client, limit=2)
+    keys1 = _page_keys(page1)
+    assert len(keys1) == 2 and page1["next_cursor"]
+
+    # A row that sorts BEFORE the boundary (collections are named/ordered
+    # so this lands early) — with an offset cursor this shifted the list.
+    _new_collection(client, "AAA Inserted Between Pages")
+
+    page2 = _get(client, limit=2, cursor=page1["next_cursor"])
+    keys2 = _page_keys(page2)
+    assert not (set(keys1) & set(keys2)), f"page two repeated page one's rows: {set(keys1) & set(keys2)}"
+
+
+def test_a_removed_boundary_row_still_pages_forward(client):
+    """The other half: the row the cursor names disappears between pages.
+    Paging must continue near where it left off, never restart from the
+    top."""
+    made = [_new_collection(client, f"Removal Fixture {i}") for i in range(4)]
+    page1 = _get(client, limit=2)
+    keys1 = _page_keys(page1)
+    boundary_id = keys1[-1].split(":", 1)[1]
+    assert page1["next_cursor"]
+
+    if boundary_id in made:
+        r = client["client"].delete(
+            f"/api/collections/{boundary_id}",
+            headers={"Authorization": f"Bearer {client['analyst_token']}"},
+        )
+        assert r.status_code in (200, 204), r.text
+
+    page2 = _get(client, limit=2, cursor=page1["next_cursor"])
+    keys2 = _page_keys(page2)
+    assert keys2, "paging must continue after the boundary row vanished"
+    assert keys2[0] not in keys1[:-1], "a deleted boundary row must not restart the traversal"
+
+
+def test_full_traversal_returns_every_row_exactly_once(client):
+    for i in range(5):
+        _new_collection(client, f"Traversal Fixture {i}")
+    seen: list[str] = []
+    cursor = None
+    for _ in range(20):
+        body = _get(client, limit=2, **({"cursor": cursor} if cursor else {}))
+        seen.extend(_page_keys(body))
+        cursor = body["next_cursor"]
+        if not cursor:
+            break
+    assert cursor is None
+    assert len(seen) == len(set(seen)), "a row was served twice"
+    whole = _page_keys(_get(client, limit=200))
+    assert sorted(seen) == sorted(whole)
+
+
+def test_a_cursor_from_a_differently_filtered_query_is_refused(client):
+    """A cursor is a position in ONE ordered list; replaying it against a
+    different filter/sort/search is not a continuation."""
+    _new_collection(client, "Scope Fixture")
+    page1 = _get(client, limit=1)
+    assert page1["next_cursor"]
+    for changed in ({"query": "fixture"}, {"sort": "name_asc"}, {"tab": "knowledge"}, {"in_stack": True}):
+        r = client["client"].get(
+            "/api/library",
+            params={"limit": 1, "cursor": page1["next_cursor"], **changed},
+            headers={"Authorization": f"Bearer {client['analyst_token']}"},
+        )
+        assert r.status_code == 400, f"{changed} -> {r.status_code}"
+        assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_an_offset_cursor_is_refused(client):
+    from app.cursor import encode_cursor
+
+    r = client["client"].get(
+        "/api/library",
+        params={"limit": 1, "cursor": encode_cursor(1)},
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_the_same_cursor_still_works_for_the_same_query(client):
+    """The scope binding must not be so strict that an unchanged
+    continuation (the one clients actually make) is refused."""
+    _new_collection(client, "Stable Fixture")
+    page1 = _get(client, limit=1, sort="name_asc", tab="knowledge")
+    assert page1["next_cursor"]
+    page2 = _get(client, limit=1, sort="name_asc", tab="knowledge", cursor=page1["next_cursor"])
+    assert _page_keys(page2)
+    assert _page_keys(page2) != _page_keys(page1)
+
+
 def test_a_degraded_section_is_recorded_in_load_errors(client, monkeypatch):
     """task-2-review Finding 3 (ruling): a backing-service failure must be
     visible on the wire, not silently dropped — an API caller whose read

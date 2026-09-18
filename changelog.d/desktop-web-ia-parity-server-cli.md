@@ -79,6 +79,11 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **Paging the Library no longer repeats or loses rows** when something is
+  added, removed or installed between pages. The continuation token is now a
+  position in the list rather than a row count, and it belongs to the search
+  and filters it was issued for — reusing it with different ones says so
+  instead of quietly paging a different list.
 - **A conversation's transcript can no longer be cut short by another
   conversation's paging token.** A cursor (or `after_id`) from a different
   conversation resolved that conversation's position and silently dropped

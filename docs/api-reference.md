@@ -4541,12 +4541,26 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   `library.html` also carries internally. `load_errors` is additive: a
   non-empty list means one or more sections failed to enumerate and the
   response is genuinely partial, not wrong. `counts.knowledge`/
-  `.capabilities`/`.in_stack` are computed over the caller's WHOLE Library
-  and do not change with `query`/`filter`/`section` — matching the web tab
-  bar's own always-on totals — while each `sections[].total` IS scoped to
-  the current request's filters (authorized matches for that query, not the
-  page). A client building "N results" text should read `total`, never
-  `counts`, for a filtered request.
+  `.capabilities`/`.in_stack` are computed over the caller's WHOLE
+  authorized Library and do NOT change with `query`/`filter`/`section`:
+  they are the inventory, the same numbers the web page is rendered with
+  server-side (it asks for every row it may see and filters in the browser)
+  and the scope its "Agents use it" badge deliberately keeps. Each
+  `sections[].total` is the other scope — authorized matches for THIS
+  request's query, independent of the page window — which is what the web
+  recomputes client-side as the reader narrows (its tab badges count
+  matches under every facet except the tab itself, as faceted search
+  conventionally does). A client building "N results" text reads `total`; a
+  client drawing an inventory or tab bar reads `counts`.
+  `next_cursor` is a KEYSET position (the page's last row plus a
+  fingerprint of the query that produced it), not an offset: the Library is
+  rebuilt per request, so a row installed or removed mid-traversal would
+  otherwise duplicate or skip rows. Continue with the SAME query parameters
+  plus `cursor` — a cursor replayed against a different `tab`/`section`/
+  `query`/`filter`/`sort`/`in_stack`, or an offset cursor from an older
+  build, answers `400 invalid_cursor`. Traversal is not a snapshot: a row
+  that moves ahead of the boundary between pages is not chased, but no row
+  is served twice.
 - `GET /api/library/{kind}/{item_id}` — one row's detail model plus its
   access block: `{row: <row>, detail: <kind-specific fields>, access:
   <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use

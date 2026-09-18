@@ -20,9 +20,10 @@ from fastapi.responses import JSONResponse
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth_context import AuthContext, build_auth_context
-from app.cursor import check_limit, decode_cursor, raise_invalid_cursor
+from app.cursor import check_limit, decode_key_cursor, raise_invalid_cursor
 from app.instance_config import get_instance_id
 from app.library_model import (
+    LIBRARY_CURSOR_PARTS,
     LIBRARY_DEFAULT_PAGE_SIZE,
     LIBRARY_MAX_PAGE_SIZE,
     REASON_ALREADY_MEMBER,
@@ -33,6 +34,7 @@ from app.library_model import (
     LibraryRowModel,
     UnsupportedLibraryQueryError,
     build_library_model,
+    library_cursor_scope,
 )
 
 router = APIRouter(prefix="/api/library", tags=["library"])
@@ -185,35 +187,52 @@ async def get_library(
     authorization context (spec §2.3, §5.1).
 
     The response envelope is `{generated_for, definitions, counts, tabs,
-    next_cursor, load_errors}`. `load_errors` is additive over the spec's
+    next_cursor, load_errors}`.
+
+    `counts` and `tabs[].sections[].total` answer different questions on
+    purpose: `counts` is the caller's WHOLE authorized Library (it does not
+    move with `query`/`filter`/`section` — the inventory the web's tab bar
+    is rendered from), while each section's `total` is the authorized
+    matches for THIS request (what the web recomputes client-side as the
+    reader narrows). A client showing "N results" must read `total`.
+    `next_cursor` is a keyset position bound to this exact query shape —
+    continue with the SAME parameters plus `cursor`; changing any of them
+    answers `400 invalid_cursor`. `load_errors` is additive over the spec's
     original shape (ruling, fix round 1): a list of `{"section": str,
     "error": str}` naming a backing service that failed to enumerate —
     empty in the normal case. A non-empty list means the rest of the
     response is genuinely partial (some section may be short), not wrong;
     `agnes library list` prints one warning line per entry.
     """
-    try:
-        decode_cursor(cursor)
-    except ValueError:
-        raise_invalid_cursor()
     check_limit(limit, LIBRARY_MAX_PAGE_SIZE)
+    library_query = LibraryQuery(
+        tab=tab,
+        section=section,
+        query=q,
+        filters=tuple(filter_),
+        sort=sort,
+        in_stack=in_stack,
+        limit=limit,
+        cursor=cursor,
+    )
+    if cursor:
+        # The cursor is a KEYSET position inside ONE ordered list (Devin
+        # Review on #2529, round 7), so it is refused here — with the typed
+        # `400 invalid_cursor` — when it is malformed, when it is an older
+        # build's offset cursor, or when it was issued for a differently
+        # filtered/sorted Library. `build_library_model` re-decodes it and
+        # fails soft to "from the start", which is right for the web route
+        # (it never passes one) and unreachable for this one.
+        try:
+            key = decode_key_cursor(cursor, parts=LIBRARY_CURSOR_PARTS)
+        except ValueError:
+            raise_invalid_cursor()
+        if not key or key[0] != library_cursor_scope(library_query):
+            raise_invalid_cursor()
 
     auth = build_auth_context(user, request=request, conn=conn)
     try:
-        model = build_library_model(
-            auth,
-            LibraryQuery(
-                tab=tab,
-                section=section,
-                query=q,
-                filters=tuple(filter_),
-                sort=sort,
-                in_stack=in_stack,
-                limit=limit,
-                cursor=cursor,
-            ),
-            conn,
-        )
+        model = build_library_model(auth, library_query, conn)
     except UnsupportedLibraryQueryError as exc:
         raise HTTPException(status_code=400, detail={"error": "invalid_query", "message": str(exc)}) from exc
 

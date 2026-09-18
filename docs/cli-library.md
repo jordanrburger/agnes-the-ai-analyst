@@ -22,7 +22,11 @@ agnes library list [TERM] [--query TEXT] [--tab knowledge|capabilities]
 
 Lists your Library — Knowledge and Capabilities, exactly as the web groups
 them, paged with an opaque `--cursor` token (from a previous page's
-`next_cursor`; the human output prints the next command to run).
+`next_cursor`; the human output prints the next command to run). The token
+is a position inside that exact list, so it must be used with the SAME
+flags — which is why the printed continuation repeats them; changing a
+filter, the sort or the search term answers `invalid_cursor` rather than
+paging a different list.
 
 - `TERM` / `--query` searches server-side over names/descriptions of the
   caller's own rows.
