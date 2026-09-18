@@ -1777,6 +1777,11 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     created: str | None = None
     body: dict[str, Any] | None = None
     try:
+        # Signal first, then a buffered `exit`/EOF, at every checkpoint: both
+        # are legal startup-abort triggers, and a fixed order keeps
+        # `CLI_EXIT.reason` predictable when a client sends both.
+        if signal_state.reason is not None:
+            return _signal_during_startup(guard, out, signal_state.reason, None)
         abort = _startup_abort_reason(lines)
         if abort is not None:
             return _abort_during_startup(guard, out, abort, None)
