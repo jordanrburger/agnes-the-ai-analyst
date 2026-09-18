@@ -5,6 +5,9 @@ the chat broker's Vertex AI mode. No HTTP fixtures.
 from __future__ import annotations
 
 import json
+import sys
+import types
+from unittest import mock
 
 import pytest
 
@@ -71,6 +74,47 @@ def test_upstream_base_global_vs_regional():
     assert bv.vertex_upstream_base("global") == "https://aiplatform.googleapis.com"
     assert bv.vertex_upstream_base("Global ") == "https://aiplatform.googleapis.com"
     assert bv.vertex_upstream_base("europe-west1") == "https://europe-west1-aiplatform.googleapis.com"
+
+
+def test_upstream_base_multi_regions_use_their_own_namespace():
+    # Measured against a live project on 2026-09-18: this host answers a turn
+    # on locations/eu, while both the global host and "eu-aiplatform" do not.
+    assert bv.vertex_upstream_base("eu") == "https://aiplatform.eu.rep.googleapis.com"
+    assert bv.vertex_upstream_base(" US ") == "https://aiplatform.us.rep.googleapis.com"
+    # A region that merely starts with one of them stays on the regional form.
+    assert bv.vertex_upstream_base("europe-west1") == "https://europe-west1-aiplatform.googleapis.com"
+    assert bv.vertex_upstream_base("us-east5") == "https://us-east5-aiplatform.googleapis.com"
+
+
+def test_create_vertex_client_pins_the_multi_region_host():
+    # The pinned SDK maps `us` to the .rep host but composes
+    # "eu-aiplatform.googleapis.com" for `eu`, which Vertex does not serve, so
+    # the provider passes base_url itself for both.
+    from connectors.llm import vertex_provider as vp
+
+    captured = {}
+
+    class _FakeVertex:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    fake_anthropic = types.SimpleNamespace(AnthropicVertex=_FakeVertex)
+    with mock.patch.dict(sys.modules, {"anthropic": fake_anthropic}):
+        vp.create_vertex_client(project_id="proj-1", region="eu")
+        assert captured["base_url"] == "https://aiplatform.eu.rep.googleapis.com/v1"
+
+        captured.clear()
+        vp.create_vertex_client(project_id="proj-1", region="us")
+        assert captured["base_url"] == "https://aiplatform.us.rep.googleapis.com/v1"
+
+        # A real region keeps the SDK's own mapping: no base_url override.
+        captured.clear()
+        vp.create_vertex_client(project_id="proj-1", region="europe-west1")
+        assert "base_url" not in captured
+
+        captured.clear()
+        vp.create_vertex_client(project_id="proj-1", region="global")
+        assert "base_url" not in captured
 
 
 def test_validate_target_pins_project_and_location():
