@@ -15,7 +15,15 @@
   too — the catalog table page, the chat citation panel, the support bundle,
   the Tables lens delivery map and the incremental-sync watermark read, where
   a foreign row would have moved `changedSince` forward and silently skipped
-  rows rather than merely displaying the wrong number.
+  rows rather than merely displaying the wrong number — and the per-table
+  **sync schedule** gate, where a foreign `last_sync` suppressed the sync
+  outright, so the live table was never synced at all.
+- **The manifest now names the one collision it cannot decide** instead of
+  resolving it silently. A row with no provenance keyed by the `id` of a
+  differently-named table is either that table's row or an orphan named after
+  its id; it is still served (withholding would cost a live table its manifest
+  entry until a sync no rebuild triggers), but the warning lets an operator
+  end the ambiguity by syncing that table.
 - A row written before this release carries no provenance and keeps its
   previous id-first resolution, so nothing changes for it until its next sync
   — as does every row on the DuckDB app-state backend, where the column does

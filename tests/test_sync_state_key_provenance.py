@@ -329,3 +329,63 @@ def test_strict_mode_refuses_an_unstamped_row_from_the_id_side_only():
     # id-then-name keep doing so for an unstamped row.
     assert sync_state_row_for_registry_row(LIVE, {"sales": _state("sales", None)}) is not None
     assert fetch_sync_state_row_for_registry_row(LIVE, {"sales": _state("sales", None)}.get) is not None
+
+
+def test_manifest_warns_about_the_one_shape_it_cannot_decide(seeded_app, monkeypatch, caplog):
+    """An unstamped row keyed by the id of a differently-named table is
+    undecidable. #2606 keeps serving it (the recoverable direction the issue
+    chose — withholding costs a live table its manifest entry until a sync
+    that a rebuild will not trigger), but it must no longer do so silently:
+    the operator needs to see the state to end it deliberately.
+    """
+    import logging
+
+    client, auth = seeded_app["client"], _auth(seeded_app["admin_token"])
+    _register_sales_report(client, auth)
+
+    with caplog.at_level(logging.WARNING, logger="app.api.sync"):
+        tables = _manifest(client, auth, monkeypatch, None)
+
+    # Still served — this test pins the trade-off, not a behaviour change.
+    assert "Sales" in tables
+    warning = next(m for m in caplog.messages if "carry no provenance" in m)
+    assert "'sales' -> 'Sales'" in warning
+
+
+def test_manifest_does_not_warn_when_id_equals_name(seeded_app, monkeypatch, caplog):
+    """`id == name` is the common shape and is not ambiguous — both readings
+    name the same table — so it must not produce noise on every manifest
+    build."""
+    import logging
+
+    client, auth = seeded_app["client"], _auth(seeded_app["admin_token"])
+    r = client.post(
+        "/api/admin/register-table",
+        headers=auth,
+        json={
+            "name": "orders",
+            "source_type": "keboola",
+            "bucket": "in.c-crm",
+            "source_table": "orders",
+            "query_mode": "local",
+        },
+    )
+    assert r.status_code == 201, r.text
+
+    import app.api.sync as sync_mod
+
+    row = {"table_id": "orders", "last_sync": None, "rows": 1, "hash": "h", "parts": None, "status": "ok"}
+    real = sync_mod.sync_state_repo
+
+    class _Repo:
+        def __getattr__(self, item):
+            return getattr(real(), item)
+
+        def get_all_states(self):
+            return [dict(row)]
+
+    monkeypatch.setattr(sync_mod, "sync_state_repo", lambda: _Repo())
+    with caplog.at_level(logging.WARNING, logger="app.api.sync"):
+        assert client.get("/api/sync/manifest", headers=auth).status_code == 200
+
+    assert not [m for m in caplog.messages if "carry no provenance" in m]

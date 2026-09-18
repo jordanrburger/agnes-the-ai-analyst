@@ -44,6 +44,7 @@ from src.repositories import (
 from src.scheduler import filter_due_tables, is_table_due
 from src.sync_state_key import (
     KEY_KIND_NAME,
+    KEY_KIND_UNKNOWN,
     fetch_sync_state_row_for_registry_row,
     registry_row_for_sync_state_row,
     resolve_sync_state_key_and_kind,
@@ -2458,6 +2459,36 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         )
         _orphan_keys = {s["table_id"] for s in _orphans}
         all_states = [s for s in all_states if s["table_id"] not in _orphan_keys]
+
+    # The one shape #2606 cannot decide, made visible instead of silent. A row
+    # with NO provenance (legacy, or any row on the DuckDB app-state backend)
+    # whose key is a registry `id` belonging to a table of a DIFFERENT name is
+    # either that table's own row or an orphan named after its id, and nothing
+    # on the row distinguishes them. The issue weighed both ways out and chose
+    # to keep serving it: withholding costs a live table its manifest entry
+    # until its next sync, which a rebuild does not put back, while serving it
+    # is the status quo. Keeping is the recoverable direction.
+    #
+    # What was missing is that the operator could not see the state at all.
+    # Named here, they can end it deliberately — trigger that table's sync,
+    # which rewrites the row with real provenance, or drop the row. Rows where
+    # `id == name` are NOT ambiguous (both readings name the same table) and
+    # are not reported.
+    _ambiguous = [
+        (s["table_id"], registry_by_id[s["table_id"]]["name"])
+        for s in all_states
+        if not s.get("key_kind") or s.get("key_kind") == KEY_KIND_UNKNOWN
+        if s["table_id"] in registry_by_id and registry_by_id[s["table_id"]]["name"] != s["table_id"]
+    ]
+    if _ambiguous:
+        logger.warning(
+            "manifest: %d sync_state row(s) carry no provenance and are keyed by the id of a "
+            "differently-named table, so they are served as that table on the pre-#2606 "
+            "id-first rule and may not be its row at all: %s. Syncing the named table "
+            "rewrites its row with real provenance and ends the ambiguity.",
+            len(_ambiguous),
+            ", ".join(f"{key!r} -> {name!r}" for key, name in sorted(_ambiguous)),
+        )
 
     # Filter by user's accessible tables. `get_accessible_tables` resolves the
     # caller's accessible id set ONCE (None => admin/all) instead of the old

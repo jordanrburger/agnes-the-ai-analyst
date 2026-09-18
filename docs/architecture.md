@@ -259,6 +259,14 @@ costs a live table its manifest entry and keeping it mis-advertises.
   no `source_type` and no RBAC gate of its own. `_build_manifest_for_user`
   omits it (one warning per build naming the keys) and the distribution mirror
   skips it, rather than serving a download the registry never authorised.
+- **The one shape it cannot decide.** An unstamped row keyed by the `id` of a
+  differently-named table is either that table's own row or an orphan named
+  after its id, and nothing on the row tells them apart. It keeps being served
+  (the recoverable direction the issue chose: withholding costs a live table
+  its manifest entry until a sync that a rebuild will not trigger), but the
+  manifest build now names the collision in a warning so an operator can end
+  it deliberately — syncing that table rewrites its row with real provenance.
+  `id == name` rows are not ambiguous and are not reported.
 - **Every surface, not just the loud ones.** A keyed `get_table_state(id)` is
   the same collision on a quieter surface — the registry list refuses the
   orphan and then the table page renders it. So the detail views (catalog page,
