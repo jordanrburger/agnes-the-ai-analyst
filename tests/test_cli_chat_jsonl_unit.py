@@ -1260,6 +1260,34 @@ class TestOperationDeadlines:
             release.set()
 
 
+class TestCardParkedTurnShutdown:
+    """A turn parked on an approval/question card is still the in-flight turn,
+    so the shutdown path must tell the truth about it the same way it does for
+    any other: `stream_complete: false` and the drops counted so far. Nothing
+    about parking changes `current_op_id`, which is what `_end_turn_locked`
+    reads — this pins that, so a future card-parking change that ended the
+    turn early would be caught here rather than by a client trusting a
+    half-received answer.
+    """
+
+    def test_shutdown_reports_the_live_drop_count_for_a_card_parked_turn(self):
+        h = _Harness()
+        h.coord.handle(j.Command("send", "t1", {"input": "x", "interactive": True}))
+        h.coord.turn_headers("t1")
+        h.coord.turn_record_dropped("t1")
+        h.coord.turn_record_dropped("t1")
+        # the card answer is queued but never run: the turn is parked on it
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        assert "a1" in h.coord.outstanding and h.coord.current_op_id == "t1"
+        h.coord.shutdown("exit", 0)
+        te = next(r for r in h.records() if r["type"] == "TURN_END" and r["op_id"] == "t1")
+        assert te["outcome"] == "cancelled_locally"
+        assert te["stream_complete"] is False and te["dropped_records"] == 2
+        # and the parked answer op still gets its own terminal record
+        closing = next(r for r in h.records() if r["type"] == "CLI_ERROR" and r["op_id"] == "a1")
+        assert closing["reason"] == "closing" and closing["side_effects"] == "possible"
+
+
 class TestAnswerLaneCancellation:
     """The answer lane speaks the same deadline vocabulary as every other
     lane: an expired card op has its own HTTP client closed so the request
