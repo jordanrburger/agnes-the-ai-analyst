@@ -1022,63 +1022,59 @@ def get_config_endpoint_locks() -> dict[tuple[str, ...], str]:
     return locks
 
 
-_pinned_row_warned: set[str] = set()
+def endpoint_pin_refusal(row: dict | None) -> str:
+    """Why ``row``'s endpoint may not receive a credential, or "" (#2515).
 
+    Called where a connection row's host is about to be PAIRED with a
+    resolved credential — not where rows are read. Two earlier shapes were
+    both wrong:
 
-def apply_pinned_endpoint(row: dict | None) -> dict | None:
-    """Return ``row`` with its endpoint replaced by the deployment's pin
-    (#2515), or ``row`` unchanged when nothing is pinned.
+    * at ``src/connection_resolver`` only: ~30 call sites read a row straight
+      from the repository and never pass through it, so a pre-pin row kept
+      sending its credential to its old host (Devin Review on PR #2647);
+    * rewriting the host in each repository's row decoder: that reached every
+      reader, but the registry deliberately supports SEVERAL rows per type —
+      the Keboola login flow provisions one per project, and a deployment may
+      span stacks — so rewriting silently pointed a legitimate second stack's
+      row at the pinned host and sent ITS token there, a worse outcome than
+      the one being fixed (Devin Review, next round).
 
-    Called from the ONE row decoder each ``source_connections`` repository
-    funnels every read through (``_row_to_dict`` on DuckDB, ``_decode`` on
-    Postgres), because the readers are not funnelled: roughly thirty call
-    sites reach ``source_connections_repo().get/get_default/list`` directly
-    rather than through ``src.connection_resolver`` — ``app/api/sync.py``
-    reads ``sc["config"]["stack_url"]`` off the row and sends the Storage
-    token there. Pinning at the resolver alone left every one of those on the
-    row's own host (Devin Review on PR #2647).
+    Refusing at the point of use has neither problem: a listing still shows
+    every row exactly as stored (so an operator can see and fix the offender),
+    and no credential is ever sent to a host the deployment did not name. A
+    deployment that genuinely spans stacks does not pin that type — the pin is
+    opt-in and says so.
 
-    ``src/connection_specs.py`` refuses to STORE a contradicting row, so this
-    is a no-op in the ordinary case. It exists for the row written BEFORE the
-    operator pinned the field, which would otherwise keep its old endpoint
-    forever.
-
-    Returns a COPY when it overrides — a caller may hold the row while another
-    reads it — and warns once per row, so a stale row is visible to the
-    operator instead of being silently corrected on every read. Never raises:
-    an unreadable policy leaves the row exactly as stored.
+    The complementary half is `src/connection_specs.py`, which refuses to
+    STORE an off-pin row at all; this covers the row written BEFORE the
+    operator pinned the field, which is exactly the row a pin turned on in
+    response to a suspected compromise needs to stop.
     """
     if not row:
-        return row
+        return ""
     try:
-        pin = pinned_connection_endpoint(str(row.get("source_type") or ""))
+        source_type = str(row.get("source_type") or "")
+        pin = pinned_connection_endpoint(source_type)
         if pin is None:
-            return row
+            return ""
         field, pinned = pin
         config = row.get("config")
         if not isinstance(config, dict):
-            return row
+            return ""
         stored = str(config.get(field) or "").strip().rstrip("/")
-        if stored == pinned.strip().rstrip("/"):
-            return row
-        row_id = str(row.get("id") or "")
-        if row_id not in _pinned_row_warned:
-            _pinned_row_warned.add(row_id)
-            logger.warning(
-                "%s connection %s stores config.%s=%r but the deployment pins it to %r "
-                "(%s) — resolving with the pinned value. Update or delete the stale row; "
-                "it was written before the pin.",
-                row.get("source_type"),
-                row_id or "<unnamed>",
-                field,
-                stored,
-                pinned,
-                _CONFIG_ENDPOINT_LOCKS_ENV,
-            )
-        return {**row, "config": {**config, field: pinned}}
-    except Exception:  # a row is never worth failing a read over
-        logger.exception("could not apply the pinned endpoint to a source_connections row")
-        return row
+        if not stored or stored == pinned.strip().rstrip("/"):
+            return ""
+        return (
+            f"{source_type} connection {row.get('id') or '<unnamed>'} points config.{field} at "
+            f"{stored!r}, but this deployment pins that endpoint to {pinned!r} "
+            f"({_CONFIG_ENDPOINT_LOCKS_ENV}) — refusing to send the credential. Update or delete "
+            "the row, or drop the lock on the deployment side."
+        )
+    except Exception:
+        # Fail CLOSED: a policy we cannot evaluate is not a policy we can
+        # claim this endpoint satisfies.
+        logger.exception("could not evaluate the endpoint pin for a source_connections row")
+        return "could not evaluate the deployment's endpoint pin; refusing to send the credential"
 
 
 def escape_sql_string_literal(value: str) -> str:

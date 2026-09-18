@@ -124,6 +124,18 @@ def _resolve_databricks_from_row(connection: dict[str, Any]) -> dict[str, Any] |
         or str(connection.get("token_env") or "").strip()
         or "DATABRICKS_TOKEN"
     )
+    # The deployment may pin where this credential is allowed to go (#2515).
+    # Checked BEFORE the token is resolved, so a refused row never even reads
+    # the secret. Refuses rather than rewriting `host`: the registry holds
+    # several rows per type on purpose, and silently redirecting one stack's
+    # row at another's host would send ITS token there.
+    from src.orchestrator_security import endpoint_pin_refusal
+
+    refusal = endpoint_pin_refusal(connection)
+    if refusal:
+        logger.warning("databricks: %s", refusal)
+        return None
+
     token = _resolve_row_token(connection, token_env)
     if not (host and warehouse_id and token):
         return None

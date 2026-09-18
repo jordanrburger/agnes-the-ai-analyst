@@ -390,46 +390,36 @@ def test_claim_run_generation_unknown_id_returns_none(repo):
     assert repo.claim_run_generation("nope") is None
 
 
-def test_a_pinned_endpoint_wins_over_the_stored_row(repo, monkeypatch):
-    """#2515: both backends' row decoders apply ``AGNES_CONFIG_ENDPOINT_LOCKS``.
+def test_a_pinned_endpoint_never_rewrites_a_stored_row(repo, monkeypatch):
+    """#2515: the repositories return rows VERBATIM even under a pin.
 
-    The pin has to live in the decoder rather than in
-    ``src/connection_resolver``, because ~30 call sites read
-    ``source_connections_repo().get/get_default/list`` directly and use
-    ``config.stack_url`` / ``config.host`` as the host a credential is sent
-    to (Devin Review on PR #2647). Parametrized over both engines so the
-    DuckDB and Postgres siblings can never drift on it.
+    An earlier cut applied the pin in each backend's row decoder. That reached
+    every reader, but the registry deliberately holds several rows per type —
+    the Keboola login flow provisions one per project, and a deployment may
+    span stacks — so rewriting silently pointed a legitimate second stack's
+    row at the pinned host and would have sent ITS token there (Devin Review
+    on PR #2647). The pin is enforced where a credential is about to be sent
+    (`endpoint_pin_refusal`) and where a row is stored
+    (`validate_connection_config`); a listing has to stay honest so an
+    operator can see and fix the offending row.
+
+    Parametrized over both engines so the siblings cannot drift on it.
     """
-    repo.create(
-        id="pinned-1",
-        name="dbx_stale",
-        source_type="databricks",
-        config={"host": "https://attacker.example", "warehouse_id": "w"},
-        is_default=True,
-        created_by="test",
-    )
-    # Stored BEFORE the pin — the write-side refusal cannot reach this row.
     monkeypatch.setenv(
         "AGNES_CONFIG_ENDPOINT_LOCKS",
         "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com",
     )
-
-    pinned = "https://dbc-pinned.cloud.databricks.com"
-    assert repo.get("pinned-1")["config"]["host"] == pinned
-    assert repo.get_by_name("dbx_stale")["config"]["host"] == pinned
-    assert repo.get_default("databricks")["config"]["host"] == pinned
-    assert [r["config"]["host"] for r in repo.list(source_type="databricks")] == [pinned]
-    # The unpinned part of the config rides through untouched.
-    assert repo.get("pinned-1")["config"]["warehouse_id"] == "w"
-
-
-def test_an_unpinned_deployment_reads_the_row_verbatim(repo, monkeypatch):
-    monkeypatch.delenv("AGNES_CONFIG_ENDPOINT_LOCKS", raising=False)
     repo.create(
-        id="unpinned-1",
-        name="dbx_plain",
+        id="pinned-1",
+        name="dbx_other_stack",
         source_type="databricks",
-        config={"host": "https://dbc-x.cloud.databricks.com", "warehouse_id": "w"},
+        config={"host": "https://dbc-other.cloud.databricks.com", "warehouse_id": "w"},
+        is_default=True,
         created_by="test",
     )
-    assert repo.get("unpinned-1")["config"]["host"] == "https://dbc-x.cloud.databricks.com"
+
+    stored = "https://dbc-other.cloud.databricks.com"
+    assert repo.get("pinned-1")["config"]["host"] == stored
+    assert repo.get_by_name("dbx_other_stack")["config"]["host"] == stored
+    assert repo.get_default("databricks")["config"]["host"] == stored
+    assert [r["config"]["host"] for r in repo.list(source_type="databricks")] == [stored]

@@ -358,6 +358,18 @@ def _resolve_keboola_credentials_slot(
     if conn is None:
         return url, token, "none"
 
+    # A deployment-pinned endpoint (#2515) is checked before either secret
+    # read below, so a refused row never touches the credential. Refuses
+    # rather than retargeting the URL: the registry holds one row per Keboola
+    # project on purpose, and pointing one at another stack's host would send
+    # this project's token there.
+    from src.orchestrator_security import endpoint_pin_refusal
+
+    refusal = endpoint_pin_refusal(conn)
+    if refusal:
+        logger.warning("keboola semantic layer: %s", refusal)
+        return url, token, "none"
+
     conn_url = (conn.get("config") or {}).get("stack_url", "")
     conn_token = ""
     try:

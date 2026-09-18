@@ -242,6 +242,15 @@ def _resolve_keboola_credentials(conn_id: Optional[str]) -> tuple:
         sc = source_connections_repo().get(conn_id)
         if not sc:
             raise _KeboolaCredentialError(f"connection_id {conn_id!r} not found in source_connections")
+        # A deployment-pinned endpoint (#2515) is checked before the token is
+        # resolved, so a refused row never reads the secret — and refuses
+        # rather than silently retargeting the request at the pinned stack,
+        # which would send THIS connection's token to a stack it is not for.
+        from src.orchestrator_security import endpoint_pin_refusal
+
+        refusal = endpoint_pin_refusal(sc)
+        if refusal:
+            raise _KeboolaCredentialError(refusal)
         sc_url = sc["config"].get("stack_url", "")
         sc_token = connection_secrets_repo().get(conn_id) or _row_token_from_env(conn_id, sc.get("token_env") or "")
         if not (sc_url and sc_token):

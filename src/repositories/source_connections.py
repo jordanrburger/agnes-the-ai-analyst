@@ -48,15 +48,7 @@ class SourceConnectionsRepository:
                 d["config"] = json.loads(d["config"])
             except (json.JSONDecodeError, TypeError):
                 pass
-        # A deployment-pinned credential endpoint wins over what the row
-        # stores (#2515). Applied in the decoder every read funnels through —
-        # `get`, `get_by_name`, `get_default`, `list` — because the READERS
-        # are not funnelled: ~30 call sites take the row straight from this
-        # repository and use `config.stack_url` / `config.host` as the host a
-        # credential is sent to. Mirrored in `source_connections_pg.py`.
-        from src.orchestrator_security import apply_pinned_endpoint
-
-        return apply_pinned_endpoint(d)
+        return d
 
     def _fetch_one(self, sql: str, params: list) -> Optional[Dict[str, Any]]:
         row = self.conn.execute(sql, params).fetchone()

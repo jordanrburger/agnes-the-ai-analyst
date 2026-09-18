@@ -833,12 +833,16 @@ variable "pin_keboola_endpoints" {
     save touching it is refused (409).
 
     OFF by default, and deliberately so. It asserts that ONE stack URL serves
-    both the data source and the auth provider, which is the ordinary
-    deployment but not a guarantee: an instance whose `auth.keboola.*` points
-    somewhere else would have its sign-in re-pointed by the pin. Turn it on
-    per instance once you have confirmed the single-stack assumption holds —
-    the app-side default is "nothing pinned", so until then behaviour is
-    unchanged. A no-op unless `keboola_stack_url` is set.
+    this whole instance: both the data source and the auth provider, AND every
+    `source_connections` row of that type. Neither is a guarantee — an
+    instance whose `auth.keboola.*` points elsewhere would have its sign-in
+    re-pointed, and on a deployment that genuinely spans stacks (the registry
+    provisions one connection per Keboola project and they need not share a
+    stack) a connection on another stack stops resolving, loudly, rather than
+    being redirected. Turn it on per instance once you have confirmed the
+    single-stack assumption holds — the app-side default is "nothing pinned",
+    so until then behaviour is unchanged. A no-op unless `keboola_stack_url`
+    is set.
   EOT
   type        = bool
   default     = false

@@ -38,7 +38,7 @@ from _tf_template import render_template
 from src.orchestrator_security import (
     _LOCKABLE_ENDPOINT_PATHS,
     _split_host_port,
-    apply_pinned_endpoint,
+    endpoint_pin_refusal,
     get_config_endpoint_locks,
     is_attach_host_allowed,
     is_llm_base_url_host_allowed,
@@ -569,72 +569,84 @@ def test_an_unpinned_deployment_stores_any_host(monkeypatch):
     assert out["host"] == "https://dbc-x.cloud.databricks.com"
 
 
-def test_a_row_written_before_the_pin_resolves_to_the_pinned_host(monkeypatch):
+def test_an_off_pin_row_is_refused_not_retargeted(monkeypatch):
     """The write refusal only covers rows stored after the pin. A row that
-    predates it must not keep sending its credential to the old host."""
+    predates it must not keep sending its credential to the old host — and
+    must not be silently retargeted at the pinned host either, which would
+    send THIS row's token to a stack it is not for."""
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
     stale = {
         "id": "row-1",
         "source_type": "databricks",
         "config": {"host": "https://attacker.example", "warehouse_id": "w"},
     }
-    resolved = apply_pinned_endpoint(stale)
-    assert resolved["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
-    # The stored row is never mutated in place — a caller may hold it while
-    # another reads it.
+    refusal = endpoint_pin_refusal(stale)
+    assert refusal
+    assert "attacker.example" in refusal and "dbc-pinned" in refusal
+    # Never mutated — a listing must keep showing what is actually stored so
+    # the operator can find and fix the row.
     assert stale["config"]["host"] == "https://attacker.example"
 
 
-def test_an_agreeing_row_is_returned_untouched(monkeypatch):
+def test_an_agreeing_row_is_allowed(monkeypatch):
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
     row = {
         "id": "row-1",
         "source_type": "databricks",
         "config": {"host": "https://dbc-pinned.cloud.databricks.com/", "warehouse_id": "w"},
     }
-    assert apply_pinned_endpoint(row) is row
+    assert endpoint_pin_refusal(row) == ""
 
 
-def test_an_unpinned_row_is_returned_untouched():
+def test_an_unpinned_deployment_allows_every_row():
     row = {"id": "row-1", "source_type": "databricks", "config": {"host": "https://x.example"}}
-    assert apply_pinned_endpoint(row) is row
-    assert apply_pinned_endpoint(None) is None
+    assert endpoint_pin_refusal(row) == ""
+    assert endpoint_pin_refusal(None) == ""
 
 
-def test_the_pin_is_applied_by_the_repository_not_only_the_resolver(monkeypatch, seeded_app):
-    """~30 call sites read `source_connections_repo().get/get_default/list`
-    directly and use `config.stack_url` / `config.host` as the host a
-    credential is sent to — `app/api/sync.py` is one. Pinning at
-    `src/connection_resolver` alone left every one of them on the row's own
-    host (Devin Review on PR #2647), so the pin lives in the decoder each
-    repository funnels every read through."""
-    import uuid
-
-    from src.repositories import source_connections_repo
-
-    repo = source_connections_repo()
-    row_id = str(uuid.uuid4())
-    # Stored WITHOUT a pin in force, i.e. the pre-pin row the write refusal
-    # cannot reach.
-    repo.create(
-        id=row_id,
-        name=f"databricks-{row_id[:8]}",
-        source_type="databricks",
-        config={"host": "https://attacker.example", "warehouse_id": "w"},
-        is_default=True,
-        created_by="test",
-    )
-
+def test_a_type_with_no_pin_is_untouched_by_another_types_pin(monkeypatch):
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+    row = {"id": "row-1", "source_type": "keboola", "config": {"stack_url": "https://connection.example.com"}}
+    assert endpoint_pin_refusal(row) == ""
 
-    assert repo.get(row_id)["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
-    assert repo.get_default("databricks")["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
-    listed = [r for r in repo.list(source_type="databricks") if r["id"] == row_id]
-    assert listed and listed[0]["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
 
-    from src.connection_resolver import resolve_connection
+def test_several_rows_of_an_unpinned_type_all_resolve(monkeypatch):
+    """The registry holds several rows per type on purpose — one per Keboola
+    project, possibly across stacks. Pinning `databricks` must not disturb
+    them, and a deployment that genuinely spans Keboola stacks simply does not
+    pin that type, which is why the Terraform flag defaults off and says so."""
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+    for url in ("https://connection.eu.example.com", "https://connection.us.example.com"):
+        assert endpoint_pin_refusal({"id": url, "source_type": "keboola", "config": {"stack_url": url}}) == ""
 
-    assert resolve_connection("databricks", row_id)["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
+
+def test_the_databricks_resolver_refuses_an_off_pin_row(monkeypatch):
+    """The resolver must answer None rather than a settings dict."""
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+    monkeypatch.setenv("DATABRICKS_TOKEN", "pat-secret")
+    from connectors.databricks.semantic_layer import resolve_databricks_settings
+
+    stale = {
+        "id": "row-1",
+        "source_type": "databricks",
+        "config": {"host": "https://attacker.example", "warehouse_id": "w"},
+    }
+    assert resolve_databricks_settings(stale) is None
+
+
+def test_the_databricks_resolver_accepts_an_agreeing_row(monkeypatch):
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+    monkeypatch.setenv("DATABRICKS_TOKEN", "pat-secret")
+    from connectors.databricks.semantic_layer import resolve_databricks_settings
+
+    row = {
+        "id": "row-1",
+        "source_type": "databricks",
+        "config": {"host": "https://dbc-pinned.cloud.databricks.com", "warehouse_id": "w"},
+    }
+    settings = resolve_databricks_settings(row)
+    assert settings is not None
+    assert settings["host"] == "https://dbc-pinned.cloud.databricks.com"
 
 
 # ---------------------------------------------------------------------------
