@@ -346,6 +346,16 @@ class TestCancel:
         c.send({"op": "send", "op_id": "t1", "input": "x"})
         c.read_until("EVENT", "t1")
         c.send({"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
+        # Same barrier as `test_golden_cancel_turn_end_first`, and for the
+        # same reason: `cancel_received` is set by the fake the instant the
+        # `/cancel` request arrives, which can only happen after the
+        # coordinator reserved the pending-cancel slot AND its control
+        # worker re-validated the target as still running. Releasing t1
+        # before that re-validation lets the turn finish first, and
+        # `_dispatch_cancel` then correctly resolves the cancel as
+        # `stale_target` without ever POSTing — which is the product
+        # behaving as designed, but not the scenario under test here.
+        assert fake.cancel_received.wait(5), "the CLI never dispatched /cancel"
         fake.release.set()  # let t1 continue and finish naturally while /cancel is held
         c.read_until("TURN_END", "t1")
         c.send({"op": "send", "op_id": "t2", "input": "y"})
