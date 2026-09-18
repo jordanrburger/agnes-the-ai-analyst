@@ -1067,6 +1067,10 @@ class _CardOwner:
         self._source = source
         self._answer = answer
         self.stop = threading.Event()
+        #: Set once this owner posted a complete answer for its card. A
+        #: superseding card uses it to avoid declining a card that is already
+        #: answered and merely waiting for its `*_RESOLVED` to arrive.
+        self.answered = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True, name="agnes-chat-card")
         self._thread.start()
 
@@ -1107,6 +1111,7 @@ class _CardOwner:
                 sys.stdout.flush()
                 return
             if outcome == _ANSWER_DONE:
+                self.answered.set()
                 return
             # CONTINUE or RETRY: this line was typed after the card opened,
             # so — unlike the pre-card drain — it is fair game either way;
@@ -1384,8 +1389,10 @@ def _send_turn(
     `QUESTION_REQUEST` is rendered and a `_CardOwner` thread is started to
     read the user's line — THIS loop keeps consuming the stream meanwhile, so
     the matching resolution, a later card, and a cancellation all still
-    arrive. One owner at a time; it is closed on the card's own resolution and
-    on any terminal event, and it gives up at the card's `timeout_seconds`.
+    arrive. One owner at a time — a newer card supersedes an open one, which
+    is DECLINED explicitly (deny / dismiss) rather than left pending with no
+    way to answer it. The owner is closed on the card's own resolution and on
+    any terminal event, and it gives up at the card's `timeout_seconds`.
     Ctrl-C keeps its whole-turn cancel semantics — the owner is closed in the
     `finally` along with everything else.
     """
@@ -1403,6 +1410,37 @@ def _send_turn(
     terminal_seen = False
     owner: _CardOwner | None = None
     owner_request_id: str | None = None
+    # Posts the typed refusal for the currently open card (deny / dismiss).
+    # Set together with `owner`; see `_supersede_open_card`.
+    owner_decline: Any = None
+
+    def _supersede_open_card() -> None:
+        """Close the open card's owner because a NEWER card just arrived.
+
+        Cards are served one at a time here: there is one stdin reader, and
+        two owners reading it concurrently could not tell which card a typed
+        line answers. Serialising is therefore deliberate — but the earlier
+        card used to be left pending and UNANSWERABLE from this REPL until
+        the server's own timeout denied it (Devin review, "Overlapping cards
+        lose REPL ownership"), which is a prompt the user can no longer
+        reach. It is now declined explicitly instead: the same outcome the
+        timeout would have produced (deny / dismiss), taken immediately and
+        said out loud, so the card is retired on screen and the newer one
+        owns the prompt cleanly.
+
+        A card the owner already answered (it is only waiting for its
+        `*_RESOLVED`) is closed without a refusal — re-answering it would
+        post a second decision for a decision already taken.
+        """
+        nonlocal owner, owner_request_id, owner_decline
+        if owner is None:
+            return
+        owner.close()
+        if owner_decline is not None and not owner.answered.is_set():
+            sys.stdout.write(f"\n{_dim('· earlier card declined — a newer card superseded it')}\n")
+            sys.stdout.flush()
+            owner_decline()
+        owner, owner_request_id, owner_decline = None, None, None
 
     def _stdout_write(s: str) -> None:
         sys.stdout.write(s)
@@ -1460,16 +1498,11 @@ def _send_turn(
             elif etype == "APPROVAL_REQUEST" and interactive:
                 if gate is not None:
                     gate.flush()
-                if owner is not None:
-                    # A second card while the first is still open (the
-                    # server allows overlapping cards — `_track_pending_
-                    # request` gives each its own deadline): the first is
-                    # about to be silently superseded rather than answered,
-                    # so say so instead of letting it look like it just
-                    # timed out on its own (final review Minor 9).
-                    sys.stdout.write(f"\n{_dim('· earlier card superseded, it will time out')}\n")
-                    owner.close()
-                    owner, owner_request_id = None, None
+                # A second card while the first is still open (the server
+                # allows overlapping cards — `_track_pending_request` gives
+                # each its own deadline): the first is declined explicitly
+                # rather than left pending and unanswerable.
+                _supersede_open_card()
                 owner_request_id = event.get("request_id")
                 timeout_s = event.get("timeout_seconds")
                 timeout_s = float(timeout_s) if isinstance(timeout_s, (int, float)) else _CARD_DEADLINE_FALLBACK_S
@@ -1502,7 +1535,11 @@ def _send_turn(
                     _post_card_answer(session_id, f"approvals/{quote(rid, safe='')}", {"decision": decision})
                     return _ANSWER_DONE
 
+                def _decline_approval(rid=owner_request_id) -> None:
+                    _post_card_answer(session_id, f"approvals/{quote(rid, safe='')}", {"decision": "deny"})
+
                 if not _drain_pending_lines(source, _answer_approval):
+                    owner_decline = _decline_approval
                     owner = _CardOwner(
                         deadline_s=timeout_s,
                         source=source,
@@ -1511,11 +1548,8 @@ def _send_turn(
             elif etype == "QUESTION_REQUEST" and interactive:
                 if gate is not None:
                     gate.flush()
-                if owner is not None:
-                    # Same notice as the APPROVAL_REQUEST branch above.
-                    sys.stdout.write(f"\n{_dim('· earlier card superseded, it will time out')}\n")
-                    owner.close()
-                    owner, owner_request_id = None, None
+                # Same explicit refusal as the APPROVAL_REQUEST branch above.
+                _supersede_open_card()
                 questions = event.get("questions") if isinstance(event.get("questions"), list) else []
                 if not questions:
                     # Mirrors the web composer's `renderQuestionRequest`:
@@ -1581,7 +1615,11 @@ def _send_turn(
                     _post_card_answer(session_id, f"questions/{quote(rid, safe='')}", {"answers": collected})
                     return _ANSWER_DONE
 
+                def _decline_question(rid=owner_request_id) -> None:
+                    _post_card_answer(session_id, f"questions/{quote(rid, safe='')}", {"dismissed": True})
+
                 if not _drain_pending_lines(source, _answer_question):
+                    owner_decline = _decline_question
                     owner = _CardOwner(
                         deadline_s=timeout_s,
                         source=source,
@@ -1603,7 +1641,7 @@ def _send_turn(
                     sys.stdout.flush()
                 if owner is not None and event.get("request_id") == owner_request_id:
                     owner.close()
-                    owner, owner_request_id = None, None
+                    owner, owner_request_id, owner_decline = None, None, None
             elif etype == "RUN_FINISHED":
                 terminal_seen = True
                 break

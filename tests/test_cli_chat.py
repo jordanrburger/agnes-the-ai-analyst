@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -2021,6 +2022,125 @@ class TestOwnerRetiresWithoutLosingALine:
         assert not owner._thread.is_alive(), "the owner thread did not finish"
 
         assert reserved == ["next command"], "a line taken right before retirement must be reserved, not dropped"
+
+
+class TestOverlappingCards:
+    """Devin review, "Overlapping cards lose REPL ownership": a second card
+    closed the first card's owner and left the first pending with no way to
+    answer it from this REPL. Cards are still served one at a time (one stdin
+    reader), but the superseded card is now declined explicitly."""
+
+    @staticmethod
+    def _two_approval_cards():
+        return [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "one",
+                "timeout_seconds": 30,
+            },
+            {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-2",
+                "tool": "Bash",
+                "command": "two",
+                "timeout_seconds": 30,
+            },
+            {"type": "RUN_FINISHED"},
+        ]
+
+    def test_a_superseded_approval_card_is_denied_explicitly(self, monkeypatch, capsys):
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted: list[tuple[str, dict]] = []
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._two_approval_cards()))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        # Nothing is ever typed: the only thing that can retire the first
+        # card from this REPL is the supersede path.
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=_BlockingStream()))
+
+        assert ("/api/v1/sessions/s1/approvals/appr-1", {"decision": "deny"}) in posted, (
+            "the superseded card was left pending instead of being declined"
+        )
+        assert "declined" in capsys.readouterr().out
+
+    def test_a_superseded_question_card_is_dismissed_explicitly(self, monkeypatch, capsys):
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        events = [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "QUESTION_REQUEST",
+                "request_id": "ques-1",
+                "questions": [{"question": "Which environment?", "options": [{"label": "staging"}]}],
+                "timeout_seconds": 30,
+            },
+            {
+                "type": "QUESTION_REQUEST",
+                "request_id": "ques-2",
+                "questions": [{"question": "Which region?", "options": [{"label": "eu"}]}],
+                "timeout_seconds": 30,
+            },
+            {"type": "RUN_FINISHED"},
+        ]
+        posted: list[tuple[str, dict]] = []
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(events))
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=_BlockingStream()))
+
+        assert ("/api/v1/sessions/s1/questions/ques-1", {"dismissed": True}) in posted
+
+    def test_a_card_already_answered_is_not_declined_again(self, monkeypatch, capsys):
+        """The first card IS answered (an `a` is typed for it); a later card
+        must not then post a second, contradicting decision for it."""
+        import io
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted: list[tuple[str, dict]] = []
+
+        source = _LineSource(stream=io.StringIO("a\n"))
+
+        def _events():
+            yield {"type": "RUN_STARTED"}
+            yield {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "one",
+                "timeout_seconds": 30,
+            }
+            # Synchronise on the answer actually being posted rather than on
+            # a sleep: the second card is only emitted once the first one's
+            # decision is on the wire.
+            deadline = time.monotonic() + 5
+            while not posted and time.monotonic() < deadline:
+                time.sleep(0.005)
+            yield {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-2",
+                "tool": "Bash",
+                "command": "two",
+                "timeout_seconds": 30,
+            }
+            yield {"type": "RUN_FINISHED"}
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: _events())
+        monkeypatch.setattr(chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202())
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=source)
+
+        for_first = [entry for entry in posted if entry[0].endswith("/appr-1")]
+        assert for_first == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "allow"})], (
+            "an already-answered card must not be declined a second time"
+        )
 
 
 class TestReservationsAreFifo:

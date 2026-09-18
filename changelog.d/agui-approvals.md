@@ -37,6 +37,10 @@
 - An answer that cannot be delivered to the engine now resolves its card BEFORE
   the terminal error, so the card is retired on screen instead of sitting there
   with live buttons over a tool call that will never be answered.
+- When a second card arrives while `agnes chat`'s REPL is still holding the
+  first, the earlier card is now declined explicitly (deny for an approval,
+  dismiss for a question) and said so on screen — it used to be left open on
+  the server with no way to answer it from the terminal until it timed out.
 - `agnes chat`'s REPL no longer drops a queued command when a card is
   resolved at the same moment: lines set aside for the prompt are kept in
   order instead of the newest overwriting the one already waiting.
