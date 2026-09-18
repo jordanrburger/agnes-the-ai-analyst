@@ -39,6 +39,14 @@
 - An answer that cannot be delivered to the engine now resolves its card BEFORE
   the terminal error, so the card is retired on screen instead of sitting there
   with live buttons over a tool call that will never be answered.
+- An approval or question answered the instant its card appears is no longer
+  lost. The runner's gate now registers the pending request before it emits
+  the card, and the session registers it before the card is sent to any
+  client, so an answer can never arrive "too early" and leave the turn parked
+  until its timeout.
+- An answer for a card the session is not holding — never raised, or already
+  resolved — is refused with `outcome: "failed", reason: "unknown_request"` on
+  both runtimes, instead of a hollow acceptance for a write the gate drops.
 - Answering an AskUserQuestion card the engine no longer holds (already
   answered, timed out, or never raised by this turn) now comes back as
   `outcome: "failed", reason: "unknown_request"` on

@@ -1212,6 +1212,26 @@ def _attach_fake_live_with_fake_handle(
     return live
 
 
+def _open_card(live, kind: str, request_id: str) -> None:
+    """Register `request_id` as a card this session published and has not
+    seen resolved — what `_consume_frames` does BEFORE it fans the request
+    frame out to the sinks.
+
+    The delivery methods refuse an id no runtime is holding
+    (`ChatManager._card_is_open`), so a test that answers a card must first
+    say the card exists; answering one that was never raised is the very
+    case that now returns `unknown_request`.
+    """
+    registry = live.pending_approvals if kind == "approval" else live.pending_questions
+    if not isinstance(registry, dict):  # a MagicMock stand-in for LiveSession
+        registry = {}
+        if kind == "approval":
+            live.pending_approvals = registry
+        else:
+            live.pending_questions = registry
+    registry[request_id] = {"type": f"{kind}_request", "request_id": request_id}
+
+
 def test_midturn_sink_gets_buffered_frames_replayed(manager: ChatManager):
     """A sink added mid-turn receives the buffered token frames exactly once;
     ws1 does not receive duplicates."""
@@ -4433,6 +4453,7 @@ def test_approval_decision_local_delivery(manager: ChatManager):
         live.handle = handle
         live._stdin_lock = asyncio.Lock()
         manager._live[s.id] = live
+        _open_card(live, "approval", "appr-1")
         with patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub:
             await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
         pub.assert_not_called()
@@ -4560,6 +4581,7 @@ def test_approval_decision_hardens_invalid_to_deny(manager: ChatManager):
         live.handle = handle
         live._stdin_lock = asyncio.Lock()
         manager._live[s.id] = live
+        _open_card(live, "approval", "appr-4")
         await manager.deliver_approval_decision(s.id, "appr-4", "bogus", sender_email="u@x")
         written = b"".join(handle._stdin_buf)
         assert b'"decision": "deny"' in written
@@ -5463,6 +5485,7 @@ def test_question_answer_local_delivery(manager: ChatManager):
         live.handle = handle
         live._stdin_lock = asyncio.Lock()
         manager._live[s.id] = live
+        _open_card(live, "question", "ques-1")
         with patch("app.chat.inbound.publish_control", new=AsyncMock()) as pub:
             await manager.deliver_question_answer(s.id, "ques-1", answers={"Which color?": "Red"}, sender_email="u@x")
         pub.assert_not_called()
@@ -5483,6 +5506,7 @@ def test_question_answer_hardens_junk_to_dismissed(manager: ChatManager):
         live.handle = handle
         live._stdin_lock = asyncio.Lock()
         manager._live[s.id] = live
+        _open_card(live, "question", "ques-2")
         await manager.deliver_question_answer(s.id, "ques-2", answers={"k": 42, 3: "v", "s": "   "}, sender_email="u@x")
         written = _question_answers_written(handle)
         assert written == [{"type": "question_answer", "request_id": "ques-2", "dismissed": True}]
@@ -5838,6 +5862,7 @@ def test_local_approval_delivery_reports_accepted_local(manager: ChatManager):
 
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "appr-1")
         result = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
         assert result.outcome is DeliveryOutcome.ACCEPTED_LOCAL
         assert result.delivered is True
@@ -5846,11 +5871,12 @@ def test_local_approval_delivery_reports_accepted_local(manager: ChatManager):
             {"type": "approval_decision", "request_id": "appr-1", "decision": "allow"}
         ]
 
-        # T3->T4 ledger ruling: a native handle has no `knows_approval`, so a
-        # DUPLICATE answer for the same id still gets `accepted_local` (the
-        # native gate's own single-resolution claim is what makes the second
-        # write a harmless no-op) — deliberately different from the engine
-        # handle's `unknown_request` behaviour pinned above (review Minor 9).
+        # A native handle has no `knows_approval`, and the card is still open
+        # here (its `approval_resolved` has not been broadcast yet), so a
+        # DUPLICATE answer is still `accepted_local` — the native gate's own
+        # single-resolution claim makes the second write a harmless no-op.
+        # Once the card IS retired, the shared rule refuses it; that is pinned
+        # by `test_an_answer_for_a_card_this_session_never_raised_is_refused`.
         again = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
         assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
         assert _approval_decisions_written(live.handle) == [
@@ -6049,10 +6075,99 @@ def test_a_native_handle_without_the_probe_keeps_todays_path(manager: ChatManage
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
         assert not hasattr(live.handle, "knows_question")
+        _open_card(live, "question", "ques-1")
         first = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
         again = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
         assert first.outcome is DeliveryOutcome.ACCEPTED_LOCAL
         assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+
+    asyncio.run(_run())
+
+
+def test_a_card_answered_during_its_own_fan_out_is_accepted(manager: ChatManager):
+    """Devin review round 3, first half: a card is answerable the instant the
+    request frame reaches a sink, so the session's card registry must be
+    written BEFORE the fan-out — otherwise the fastest possible answer (this
+    sink's, sent from inside its own `send_json`) comes back
+    `unknown_request` for a card that is genuinely open.
+
+    Deterministic: the answer is issued from within the fan-out itself, which
+    is the earliest instant any client could manage, not after a sleep.
+    """
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+
+        outcomes: list = []
+
+        class _AnswersImmediately(FakeWS):
+            supports_approvals = True
+
+            async def send_json(self, data: dict) -> None:
+                await super().send_json(data)
+                if data.get("type") == "approval_request":
+                    outcomes.append(
+                        await manager.deliver_approval_decision(
+                            s.id, data["request_id"], "allow", sender_email="u@x"
+                        )
+                    )
+
+        ws = _AnswersImmediately()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        handle.emit({"type": "approval_request", "request_id": "appr-1", "tool": "Bash", "command": "ls"})
+        await _wait_until(lambda: bool(outcomes))
+
+        assert outcomes[0].outcome is DeliveryOutcome.ACCEPTED_LOCAL, outcomes[0]
+        assert outcomes[0].reason is None
+        assert b"appr-1" in b"".join(handle._stdin_buf), "the decision never reached the runner"
+
+        await manager.kill(s.id, reason="test_done")
+        handle.emit_eof()
+        await attach_task
+
+    asyncio.run(_run())
+
+
+def test_an_answer_for_a_card_this_session_never_raised_is_refused(manager: ChatManager):
+    """Devin review round 3, second half: ONE rule for both runtimes. The
+    native gate lives in another process, so the manager uses its own registry
+    of published-and-unresolved cards; an id that is not in it (never raised,
+    or already resolved) is `failed`/`unknown_request` — the same typed
+    refusal the engine path returns — instead of an `accepted_local` for a
+    write the gate will drop."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        never = await manager.deliver_approval_decision(s.id, "appr-ghost", "allow", sender_email="u@x")
+        assert never.outcome is DeliveryOutcome.FAILED
+        assert never.reason == "unknown_request"
+
+        never_q = await manager.deliver_question_answer(s.id, "ques-ghost", dismissed=True, sender_email="u@x")
+        assert never_q.outcome is DeliveryOutcome.FAILED
+        assert never_q.reason == "unknown_request"
+
+        assert b"".join(live.handle._stdin_buf) == b"", "a refused answer must not reach the sandbox"
+
+        # And once a card IS retired (its resolution was broadcast), answering
+        # it again gets the same refusal rather than a hollow acceptance.
+        _open_card(live, "approval", "appr-1")
+        assert (
+            await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        ).outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        live.pending_approvals.pop("appr-1")
+        retired = await manager.deliver_approval_decision(s.id, "appr-1", "allow", sender_email="u@x")
+        assert retired.outcome is DeliveryOutcome.FAILED
+        assert retired.reason == "unknown_request"
 
     asyncio.run(_run())
 
@@ -6064,6 +6179,7 @@ def test_question_answer_delivery_reports_accepted_local(manager: ChatManager):
 
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "question", "ques-1")
         result = await manager.deliver_question_answer(
             s.id, "ques-1", answers={"Which environment?": "staging"}, sender_email="u@x"
         )

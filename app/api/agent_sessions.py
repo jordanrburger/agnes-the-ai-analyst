@@ -741,11 +741,17 @@ async def answer_session_approval(
     `request_id` is the card's OWN opaque id (the native runner's `appr-…` or
     the engine's toolCallId), never the SSE envelope's `id:` line. Auth is the
     same `require_session_principal` every `/api/v1/sessions/{id}/*` route
-    uses, and it re-checks the CHAT grant on every call. No `409`: a second
-    answer for a native id is a no-op at the gate (the future is gone) and
-    still reports `delivered: true`; an engine id the handle no longer holds
-    reports `outcome: "failed", reason: "unknown_request"` — see
+    uses, and it re-checks the CHAT grant on every call. No `409`: while the card is
+    still open a second answer is a no-op at the gate (the future is gone) and
+    still reports `delivered: true`. An id the session is NOT holding — already
+    resolved, never raised, or a question id sent to this route — reports
+    `outcome: "failed", reason: "unknown_request"`, on the native runner and
+    the embedded engine alike (`ChatManager._card_is_open`) — see
     `_answer_response`'s docstring for what `failed` does and does not mean.
+    That refusal cannot fire for an answer that merely arrives EARLY: the
+    runner's gate registers its pending future before emitting the card, and
+    the session registers the card before the fan-out that makes it visible
+    (Devin review round 3).
     """
     manager = get_current_chat_manager()
     if manager is None:

@@ -3883,8 +3883,21 @@ class ChatManager:
                     owner = users_repo().get_by_email(live.user_email)
                     if owner:
                         attach_document_urls(frame["sources"], owner)
-            await self._broadcast(live, frame)
+            # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
+            # answerable the instant the fan-out below hands it to a sink, and
+            # the answer routes refuse an id this registry does not hold — so
+            # recording it after the fan-out (as this used to) gave a fast
+            # client a window in which its perfectly good answer came back
+            # `unknown_request`. The resolution/pop side stays below the
+            # fan-out, where it belongs: a card must not stop being answerable
+            # before its resolution has been published.
             ftype = frame.get("type")
+            if ftype in ("approval_request", "question_request"):
+                rid = frame.get("request_id")
+                if rid:
+                    pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
+                    pending[rid] = frame
+            await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
             # save. tool_result MUST ride along: a reconnect mid-turn replays
             # this buffer, and tool_calls replayed without their results left
@@ -3894,17 +3907,9 @@ class ChatManager:
             # request_id).
             if ftype in ("token", "tool_call", "tool_result"):
                 live.turn_buffer.append(frame)
-            elif ftype == "approval_request":
-                rid = frame.get("request_id")
-                if rid:
-                    live.pending_approvals[rid] = frame
             elif ftype == "approval_resolved":
                 live.pending_approvals.pop(frame.get("request_id"), None)
                 _record_approval_on_tool_call(live.turn_buffer, frame)
-            elif ftype == "question_request":
-                rid = frame.get("request_id")
-                if rid:
-                    live.pending_questions[rid] = frame
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
             elif ftype == "error":
@@ -4711,6 +4716,43 @@ class ChatManager:
                 live.auto_title_started = False
                 logger.exception("auto-title scheduling failed for %s (non-fatal)", live.chat_id)
 
+    def _card_is_open(self, live: LiveSession, request_id: str, *, kind: str) -> bool:
+        """Whether ``request_id`` is a card this session is still holding.
+
+        ONE rule for both runtimes (Devin review round 3), from whichever
+        source actually knows:
+
+        * the embedded engine handle answers for itself (``knows_approval`` /
+          ``knows_question``) — it holds the parked tool call in-process and
+          drops an id it no longer has;
+        * the native runner's gate lives in another process, so the manager
+          uses its OWN registry of cards it published and has not yet seen
+          resolved (``live.pending_approvals`` / ``pending_questions``). That
+          registry is written BEFORE the fan-out (see ``_consume_frames``),
+          so every card a client can possibly have seen is in it, and the
+          runner's gate registered its future before emitting the frame, so
+          the gate knows the id at least as early as this registry does.
+
+        A probe that raises degrades to True: "cannot tell" is not "unknown",
+        and refusing a real answer is worse than writing one the destination
+        may drop.
+        """
+        attr = "knows_approval" if kind == "approval" else "knows_question"
+        knows = getattr(live.handle, attr, None)
+        if knows is not None:
+            try:
+                return bool(knows(request_id))
+            except Exception:
+                logger.warning(
+                    "%s raised for %s; treating the card as open and falling through to the write",
+                    attr,
+                    live.chat_id,
+                    exc_info=True,
+                )
+                return True
+        registry = live.pending_approvals if kind == "approval" else live.pending_questions
+        return request_id in registry
+
     async def deliver_approval_decision(
         self,
         chat_id: str,
@@ -4757,23 +4799,8 @@ class ChatManager:
             # then repeats to its caller (spec Decision 5). The native runner
             # handle has no such method, and there a duplicate is a harmless
             # no-op at the gate — its `delivered: true` is honest.
-            knows = getattr(live.handle, "knows_approval", None)
-            if knows is not None:
-                try:
-                    known = knows(request_id)
-                except Exception:
-                    # A raising probe must degrade to today's path, not turn
-                    # a user's approval click into an unhandled exception —
-                    # "cannot tell" is not "unknown", so fall through to the
-                    # write rather than reporting a false unknown_request.
-                    logger.warning(
-                        "kai handle's knows_approval raised for %s; falling through to the write",
-                        chat_id,
-                        exc_info=True,
-                    )
-                    known = True
-                if not known:
-                    return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+            if not self._card_is_open(live, request_id, kind="approval"):
+                return Delivery(DeliveryOutcome.FAILED, "unknown_request")
             ok = await self._deliver_local_approval(live, request_id, decision)
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
@@ -5027,24 +5054,8 @@ class ChatManager:
         )
         live = self._live.get(chat_id)
         if live is not None and live.handle is not None:
-            # Ask the handle first, when it can answer — see the docstring.
-            knows = getattr(live.handle, "knows_question", None)
-            if knows is not None:
-                try:
-                    known = knows(request_id)
-                except Exception:
-                    # "Cannot tell" is not "unknown": a raising probe must
-                    # degrade to the write, never turn a user's answer into a
-                    # false `unknown_request` (same posture as the approval
-                    # path's probe).
-                    logger.warning(
-                        "kai handle's knows_question raised for %s; falling through to the write",
-                        chat_id,
-                        exc_info=True,
-                    )
-                    known = True
-                if not known:
-                    return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+            if not self._card_is_open(live, request_id, kind="question"):
+                return Delivery(DeliveryOutcome.FAILED, "unknown_request")
             ok = await self._deliver_local_question(
                 live, request_id, answers=None if dismissed else clean, dismissed=dismissed
             )

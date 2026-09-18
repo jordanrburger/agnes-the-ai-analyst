@@ -701,18 +701,33 @@ class ApprovalGate:
         # the command hung until the approval window expired (review finding
         # on #1145). The counter stays for readable ordering within a process.
         request_id = f"appr-{self._counter}-{uuid.uuid4().hex[:12]}"
-        self._emit(
-            {
-                "type": "approval_request",
-                "request_id": request_id,
-                "tool": tool_name,
-                "command": command[:2000],
-                "reason": reason,
-                "timeout_seconds": int(self.timeout_seconds),
-            }
-        )
+        # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is
+        # what makes the request answerable: once it leaves this process the
+        # answer can come back at any moment, and `resolve()` drops a decision
+        # whose id is not in `_pending` yet. Registering first makes
+        # "registered happens-before published" a property of the code rather
+        # than of the emitter's synchrony — `_emit` is a plain stdout write
+        # today, so nothing could interleave, but an emitter that ever awaits,
+        # queues, or hands the frame to another thread would open the window
+        # silently and the only symptom would be a turn parked until timeout.
+        # A failing emit unregisters, so a request nobody will ever see cannot
+        # keep `awaiting_approval()` true.
         fut: "asyncio.Future[str]" = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
+        try:
+            self._emit(
+                {
+                    "type": "approval_request",
+                    "request_id": request_id,
+                    "tool": tool_name,
+                    "command": command[:2000],
+                    "reason": reason,
+                    "timeout_seconds": int(self.timeout_seconds),
+                }
+            )
+        except BaseException:
+            self._pending.pop(request_id, None)
+            raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
         except asyncio.TimeoutError:
@@ -995,16 +1010,24 @@ class QuestionGate:
         # respawned sandbox restarts the counter and the client dedups cards
         # by request_id, so a reused id would silently never be drawn.
         request_id = f"ques-{self._counter}-{uuid.uuid4().hex[:12]}"
-        self._emit(
-            {
-                "type": "question_request",
-                "request_id": request_id,
-                "questions": questions,
-                "timeout_seconds": int(self.timeout_seconds),
-            }
-        )
+        # REGISTER BEFORE EMIT — see `ApprovalGate._round_trip`'s note: the
+        # frame is what makes this request answerable, and an answer that
+        # arrives before the future exists is dropped by `resolve()` and the
+        # question parks until its own timeout (Devin review round 3).
         fut: "asyncio.Future" = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
+        try:
+            self._emit(
+                {
+                    "type": "question_request",
+                    "request_id": request_id,
+                    "questions": questions,
+                    "timeout_seconds": int(self.timeout_seconds),
+                }
+            )
+        except BaseException:
+            self._pending.pop(request_id, None)
+            raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
         except asyncio.TimeoutError:
