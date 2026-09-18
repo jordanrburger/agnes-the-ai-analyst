@@ -355,6 +355,25 @@ async def create_issue(
         if posted:
             await anyio.to_thread.run_sync(lambda: repo.mark_webhook_delivered(current["id"]))
 
+        # The support mirror rides the SAME wait, after the operator webhook.
+        #
+        # After, because these are two independent consumers and the webhook
+        # is the one an operator watches; a slow tracker must not delay it.
+        # The same wait, because the screenshot arrives on a SEPARATE request
+        # the client cannot start until this 201 is in its hands, and the
+        # outbound contract carries an attachment only on the file operation
+        # — there is no "attach it later". Sending before the upload lands
+        # means that report's screenshot never reaches support at all. A
+        # second independent wait would either race this one or double the
+        # delay, so there is one.
+        #
+        # `deliver_report` carries its own boundary and re-checks every
+        # precondition (configured, cutover, not already filed), so this
+        # cannot fail the request and does not need a condition here.
+        from app.services.support_sender import deliver_report
+
+        await anyio.to_thread.run_sync(lambda: deliver_report(current["id"]))
+
     background.add_task(_mirror)
     return row
 
@@ -455,6 +474,7 @@ async def get_issue(
 async def add_comment(
     issue_id: str,
     body: CommentCreate,
+    background: BackgroundTasks,
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
@@ -470,6 +490,25 @@ async def add_comment(
     from src.audit_helpers import log_safe
 
     log_safe(user_id=author_id, action="issue.comment", resource=row["id"], params={"author_kind": kind})
+
+    # Mirror a REPORTER's follow-up to the support tracker, in the
+    # background: the comment is stored either way, and a tracker that is
+    # slow or down must not delay or fail the 201 they are waiting on.
+    #
+    # `deliver_comment` decides whether it goes — an admin's reply is
+    # excluded (outbound attribution is built from the reporter, so it would
+    # go out under their name) and a comment whose report has not filed yet
+    # has nowhere to land, so it is left for the worker. Scheduled
+    # unconditionally because those are the sender's rules to apply, not
+    # this route's to duplicate.
+    async def _mirror_comment() -> None:
+        import anyio
+
+        from app.services.support_sender import deliver_comment
+
+        await anyio.to_thread.run_sync(lambda: deliver_comment(comment))
+
+    background.add_task(_mirror_comment)
     return comment
 
 
