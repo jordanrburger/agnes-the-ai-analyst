@@ -1431,6 +1431,19 @@ def _send_turn(
     # Posts the typed refusal for the currently open card (deny / dismiss).
     # Set together with `owner`; see `_supersede_open_card`.
     owner_decline: Any = None
+    # Set by the card's own answer callback the instant it starts POSTing a
+    # real decision — BEFORE the request, not after it returns. `_CardOwner.
+    # answered` only flips once the POST has come back, and the POST's
+    # timeout is httpx's per-operation budget rather than a wall clock, so a
+    # trickling response can outlive `close()`'s join and leave `answered`
+    # unset while an `allow` is still in flight (Devin review, "Slow answers
+    # race automatic denials"). Declining then put two decisions for one card
+    # on the wire, and whichever arrived first won.
+    owner_submitted: threading.Event | None = None
+
+    def _mark_submitted(marker: threading.Event | None) -> None:
+        if marker is not None:
+            marker.set()
 
     def _supersede_open_card() -> None:
         """Close the open card's owner because a NEWER card just arrived.
@@ -1450,15 +1463,24 @@ def _send_turn(
         `*_RESOLVED`) is closed without a refusal — re-answering it would
         post a second decision for a decision already taken.
         """
-        nonlocal owner, owner_request_id, owner_decline
+        nonlocal owner, owner_request_id, owner_decline, owner_submitted
         if owner is None:
             return
         owner.close()
-        if owner_decline is not None and not owner.answered.is_set():
+        submitted = owner_submitted is not None and owner_submitted.is_set()
+        if submitted or owner.answered.is_set():
+            # A decision for this card is already on the wire (or came back).
+            # Never send a second one: the two would race server-side and the
+            # winner would be whichever request reached the gate first — the
+            # user's answer or our refusal, at random. The card's own outcome
+            # is what it gets; its `*_RESOLVED` still arrives on the stream.
+            sys.stdout.write(f"\n{_dim('· earlier card already answered — its own outcome stands')}\n")
+            sys.stdout.flush()
+        elif owner_decline is not None:
             sys.stdout.write(f"\n{_dim('· earlier card declined — a newer card superseded it')}\n")
             sys.stdout.flush()
             owner_decline()
-        owner, owner_request_id, owner_decline = None, None, None
+        owner, owner_request_id, owner_decline, owner_submitted = None, None, None, None
 
     def _stdout_write(s: str) -> None:
         sys.stdout.write(s)
@@ -1532,7 +1554,9 @@ def _send_turn(
                 sys.stdout.write(f"  [a]llow / [s]ession / [d]eny (deny in {int(timeout_s)}s) > ")
                 sys.stdout.flush()
 
-                def _answer_approval(line: str | None, rid=owner_request_id) -> str:
+                approval_submitted = threading.Event()
+
+                def _answer_approval(line: str | None, rid=owner_request_id, marker=approval_submitted) -> str:
                     decision = {
                         "a": "allow",
                         "allow": "allow",
@@ -1550,6 +1574,10 @@ def _send_turn(
                         sys.stdout.write("  please type a, s or d > ")
                         sys.stdout.flush()
                         return _ANSWER_RETRY
+                    # Marked BEFORE the request leaves, so a supersede that
+                    # lands mid-POST can see that this card is already spoken
+                    # for (see `_supersede_open_card`).
+                    _mark_submitted(marker)
                     _post_card_answer(session_id, f"approvals/{quote(rid, safe='')}", {"decision": decision})
                     return _ANSWER_DONE
 
@@ -1558,6 +1586,7 @@ def _send_turn(
 
                 if not _drain_pending_lines(source, _answer_approval):
                     owner_decline = _decline_approval
+                    owner_submitted = approval_submitted
                     owner = _CardOwner(
                         deadline_s=timeout_s,
                         source=source,
@@ -1600,10 +1629,13 @@ def _send_turn(
                 sys.stdout.write("  answer 1 > ")
                 sys.stdout.flush()
 
+                question_submitted = threading.Event()
+
                 def _answer_question(
                     line: str | None,
                     rid=owner_request_id,
                     qs=questions,
+                    marker=question_submitted,
                     collected: dict[str, str] = {},  # noqa: B006 — one fresh dict per card, bound at def-time
                     progress: list[int] = [],  # noqa: B006 — see below, one fresh list per card
                 ) -> str:
@@ -1616,12 +1648,14 @@ def _send_turn(
                     if line is None or line.strip() == "":
                         # EOF or an empty line dismisses the WHOLE card — the
                         # same "Dismiss" the web card offers.
+                        _mark_submitted(marker)
                         _post_card_answer(session_id, f"questions/{quote(rid, safe='')}", {"dismissed": True})
                         return _ANSWER_DONE
                     index = len(progress)
                     question = qs[index] if index < len(qs) else {}
                     value = _question_answer_from_line(question, line.strip())
                     if value is None:
+                        _mark_submitted(marker)
                         _post_card_answer(session_id, f"questions/{quote(rid, safe='')}", {"dismissed": True})
                         return _ANSWER_DONE
                     progress.append(index)
@@ -1630,6 +1664,7 @@ def _send_turn(
                         sys.stdout.write(f"  answer {len(progress) + 1} > ")
                         sys.stdout.flush()
                         return _ANSWER_CONTINUE
+                    _mark_submitted(marker)
                     _post_card_answer(session_id, f"questions/{quote(rid, safe='')}", {"answers": collected})
                     return _ANSWER_DONE
 
@@ -1638,6 +1673,7 @@ def _send_turn(
 
                 if not _drain_pending_lines(source, _answer_question):
                     owner_decline = _decline_question
+                    owner_submitted = question_submitted
                     owner = _CardOwner(
                         deadline_s=timeout_s,
                         source=source,
@@ -1659,7 +1695,7 @@ def _send_turn(
                     sys.stdout.flush()
                 if owner is not None and event.get("request_id") == owner_request_id:
                     owner.close()
-                    owner, owner_request_id, owner_decline = None, None, None
+                    owner, owner_request_id, owner_decline, owner_submitted = None, None, None, None
             elif etype == "RUN_FINISHED":
                 terminal_seen = True
                 break

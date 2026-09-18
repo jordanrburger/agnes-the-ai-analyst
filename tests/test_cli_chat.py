@@ -2113,6 +2113,92 @@ class TestOverlappingCards:
 
         assert ("/api/v1/sessions/s1/questions/ques-1", {"dismissed": True}) in posted
 
+    def test_a_slow_answer_still_in_flight_is_never_also_declined(self, monkeypatch, capsys):
+        """Devin review, "Slow answers race automatic denials": the card POST's
+        timeout is httpx's per-operation budget, not a wall clock, so a
+        trickling response can outlive `_CardOwner.close()`'s join. The owner
+        then looks unanswered and the superseding card used to post a `deny`
+        while the user's `allow` was still on the wire — two decisions for one
+        card, and whichever reached the gate first won.
+
+        Gated fake: the first POST blocks inside the request until the test
+        releases it, which is exactly the "answer outlived close()" state, and
+        the second card is emitted while it is still blocked."""
+        import threading
+
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted: list[tuple[str, dict]] = []
+        in_post = threading.Event()
+        release = threading.Event()
+        typed = threading.Event()
+
+        class _TypedAfterTheCard:
+            """Hands over the user's `a` only once the card is open, so the
+            card-open drain finds nothing and a real `_CardOwner` thread is
+            the one that answers — the configuration this race needs."""
+
+            def __init__(self):
+                self._sent = False
+
+            def readline(self):
+                if self._sent:
+                    threading.Event().wait()  # nothing more is ever typed
+                assert typed.wait(5), "the card never opened"
+                self._sent = True
+                return "a\n"
+
+        def gated_post(path, **kw):
+            first_for_the_card = path.endswith("/appr-1") and not in_post.is_set()
+            posted.append((path, kw.get("json")))
+            if first_for_the_card:
+                # Only the user's own answer is gated; a SECOND decision for
+                # the same card (the bug) returns at once, so this test fails
+                # on its assertion rather than on a deadlock.
+                in_post.set()
+                assert release.wait(5), "the gated answer was never released"
+            return _ok202()
+
+        def _events():
+            yield {"type": "RUN_STARTED"}
+            yield {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-1",
+                "tool": "Bash",
+                "command": "one",
+                "timeout_seconds": 30,
+            }
+            # Resuming here means the card is rendered and its owner thread
+            # started: only now does the user "type".
+            typed.set()
+            # Synchronised on the answer being INSIDE its POST, not on a
+            # sleep: this is the exact window the finding describes.
+            assert in_post.wait(5), "the owner never started posting its answer"
+            yield {
+                "type": "APPROVAL_REQUEST",
+                "request_id": "appr-2",
+                "tool": "Bash",
+                "command": "two",
+                "timeout_seconds": 30,
+            }
+            release.set()
+            yield {"type": "RUN_FINISHED"}
+
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: _events())
+        monkeypatch.setattr(chat_mod, "api_post", gated_post)
+        # The join must expire while the answer is still in flight — the
+        # condition that used to leave `answered` unset.
+        monkeypatch.setattr(chat_mod, "_CARD_CLOSE_JOIN_TIMEOUT_S", 0.05)
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=_LineSource(stream=_TypedAfterTheCard()))
+
+        for_first = [entry for entry in posted if entry[0].endswith("/appr-1")]
+        assert for_first == [("/api/v1/sessions/s1/approvals/appr-1", {"decision": "allow"})], (
+            "a decision was sent twice for one card: the supersede raced the in-flight answer"
+        )
+        assert "already answered" in capsys.readouterr().out
+
     def test_a_card_already_answered_is_not_declined_again(self, monkeypatch, capsys):
         """The first card IS answered (an `a` is typed for it); a later card
         must not then post a second, contradicting decision for it."""
