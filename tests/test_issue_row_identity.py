@@ -98,12 +98,18 @@ def _rendered(rows_json: str, is_admin: bool, show_category: bool) -> tuple:
     src = _pages_js()
     harness = (
         _FAKE_DOM
-        + "var IS_ADMIN = " + ("true" if is_admin else "false") + ";\n"
-        + "var SHOW_CATEGORY = " + ("true" if show_category else "false") + ";\n"
+        + "var IS_ADMIN = "
+        + ("true" if is_admin else "false")
+        + ";\n"
+        + "var SHOW_CATEGORY = "
+        + ("true" if show_category else "false")
+        + ";\n"
         + _slice(src, "function issueRef(row)", "function toast(")
         + _slice(src, "function el(tag, opts)", "function getJson(url)")
         + _slice(src, "function renderRow(row)", "function openDetail(id)")
-        + "console.log(JSON.stringify(" + rows_json + ".map(function (row) {\n"
+        + "console.log(JSON.stringify("
+        + rows_json
+        + ".map(function (row) {\n"
         + "  return renderRow(row).children.map(function (td) {\n"
         + "    return { text: td.textContent, field: td.attrs['data-field'] || null,\n"
         + "             badges: td.children.map(function (b) { return b.textContent; }) };\n"
@@ -227,7 +233,7 @@ class TestTheDetailDrawerAgrees:
         assert "kindLabel" not in _pages_js()
 
     def test_the_tracked_banner_stays_behind_the_key(self):
-        """"Tracked as X — resolve it in the support tracker" is a promise
+        """ "Tracked as X — resolve it in the support tracker" is a promise
         about a ticket, so it may only render once `external_key` names one."""
         body = _slice(_pages_js(), "function renderResolve(row)", "function renderComments(")
         tracked = body.index('"Tracked as "')
@@ -254,9 +260,7 @@ class TestTheWebDialogNoLongerAsks:
 
 
 class TestTheMcpToolsNoLongerAsk:
-    @pytest.mark.parametrize(
-        "path", ["app/api/mcp/foundation_tools.py", "cli/mcp/server.py"]
-    )
+    @pytest.mark.parametrize("path", ["app/api/mcp/foundation_tools.py", "cli/mcp/server.py"])
     def test_report_issue_takes_no_kind_on_either_server(self, path: str):
         """Both transports or neither: an agent's contract must not depend on
         which MCP server it happened to reach."""
@@ -297,7 +301,10 @@ class TestAColumnThatCanNeverFillStaysOffTheTable:
         assert "if (SHOW_CATEGORY) {" in row
         for page, mode in (("me_issues.html", "mine"), ("admin_issues.html", "admin")):
             html = (_ROOT / "app" / "web" / "templates" / page).read_text(encoding="utf-8")
-            assert f'data-mode="{mode}"' in html and 'data-category="{{ 1 if support_tracker_categorizes else 0 }}"' in html
+            assert (
+                f'data-mode="{mode}"' in html
+                and 'data-category="{{ 1 if support_tracker_categorizes else 0 }}"' in html
+            )
 
     def test_the_cell_is_omitted_entirely_not_blanked(self):
         (filed,) = _render_rows([_FILED], is_admin=False, show_category=False)
@@ -376,3 +383,32 @@ class TestTheLocalNumberStaysReachable:
         row = {"number": 7, "external_key": "SUP-9", "status": "open", "created_at": "t", "created_by": "u"}
         assert admin_header(row) == _header_line(row)
         assert admin_fit("Technical issues", 12) == _fit("Technical issues", 12) == "Technical \u2026"
+
+
+class TestTheAgentReadingTheTableIsToldTheSameThing:
+    """`agnes_issues` is how an agent answers "what have I reported?".
+
+    Its `kind` column description still listed five values as if a reporter
+    chose one, which is now a constant — and an agent reading that would
+    classify a report by it. What a report IS lives in `external_category`,
+    and what identifies it in `external_key`.
+    """
+
+    def _columns(self) -> dict:
+        from connectors.internal.access import INTERNAL_TABLES_BY_ID
+
+        return INTERNAL_TABLES_BY_ID["agnes_issues"].column_descriptions
+
+    def test_kind_no_longer_advertises_a_picker(self):
+        kind = self._columns()["kind"]
+        assert "wrong_answer" not in kind and "question | other" not in kind
+        assert "external_category" in kind, "it must point at what classifies a report now"
+
+    def test_the_two_columns_the_row_renders_are_documented(self):
+        cols = self._columns()
+        for column in ("external_key", "external_category"):
+            assert cols.get(column), f"agnes_issues.{column} has no description"
+            assert "NULL" in cols[column], (
+                f"{column}'s description must say what null means — an agent that reads a null as "
+                "'untracked' or invents a default is the same mistake the row itself avoids"
+            )

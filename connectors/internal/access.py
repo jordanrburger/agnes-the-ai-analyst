@@ -362,7 +362,19 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "number": "Human id shown as #N.",
             "title": "One-line summary as typed by the reporter.",
             "body": "What happened, as typed by the reporter (may be empty).",
-            "kind": "bug | wrong_answer | request | question | other.",
+            "kind": (
+                "Legacy classification, effectively always 'bug': no reporting surface offers a "
+                "picker any more, so nothing sets it except a programmatic caller. Use "
+                "external_category for what a report actually is."
+            ),
+            "external_key": (
+                "The support tracker's own key (e.g. the ticket id), set once the outbound filing "
+                "lands. NULL means no ticket exists yet — never assume one from the row alone."
+            ),
+            "external_category": (
+                "How the support tracker classified it at triage. NULL = not classified (or no "
+                "tracker connected); it is not a default, so do not substitute one."
+            ),
             "status": "open | resolved.",
             "created_by": "Reporter's user id (the row filter).",
             "created_by_email": "Reporter's email for display.",
