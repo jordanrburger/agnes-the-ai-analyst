@@ -2367,7 +2367,7 @@ StdinItem = bytes | _LineTooLong | None
 
 
 def _read_bounded_line(stream: BinaryIO, limit: int) -> tuple[bytes | None, bool]:
-    """Read one stdin line, never allocating more than `limit + 1` bytes of it.
+    """Read one stdin line, never allocating more than `limit + 2` bytes of it.
 
     Returns `(line, too_long)`. `line` is `None` at EOF and whenever
     `too_long` is `True` — an over-long line is drained through its
@@ -2375,18 +2375,29 @@ def _read_bounded_line(stream: BinaryIO, limit: int) -> tuple[bytes | None, bool
     client that writes gigabytes without a newline costs this process a
     bounded buffer rather than its whole heap.
 
-    `readline(limit + 1)` is the size-capped form every `BufferedReader`
-    supports: a short read that ends in `b"\n"` (or the unterminated final
-    line at EOF) is a complete line; exactly `limit + 1` bytes with no
-    newline means the line's own content is already over the cap.
+    `stdin_line_bytes` measures the line's **payload**, excluding its
+    `\n` or `\r\n` terminator, and that is what is measured here —
+    `stdin_line` decides the length exactly as `parse_command` will later.
+    Hence `limit + 2`: a payload of exactly `limit` needs that much room
+    to be read whole when the client terminates with CRLF, and counting
+    the carriage return against the limit would make the very same
+    command legal from one client and `line_too_long` from another.
+
+    `readline(size)` is the size-capped form every `BufferedReader`
+    supports: a read that ends in `b"\n"` (or the unterminated final line
+    at EOF, which is shorter than the cap) is a complete line. Anything
+    else means the payload is already over the limit.
     """
-    chunk = stream.readline(limit + 1)
+    chunk = stream.readline(limit + 2)
     if not chunk:
         return None, False
-    if len(chunk) <= limit or chunk.endswith(b"\n"):
+    complete = chunk.endswith(b"\n") or len(chunk) < limit + 2  # the EOF-without-newline case
+    if complete and len(stdin_line(chunk)) <= limit:
         return chunk, False
+    if chunk.endswith(b"\n"):
+        return None, True  # over-long, but its terminator is already consumed
     while True:  # discard the remainder of the over-long line, bounded slice at a time
-        more = stream.readline(limit + 1)
+        more = stream.readline(limit + 2)
         if not more or more.endswith(b"\n"):
             return None, True
 
@@ -2401,8 +2412,9 @@ def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[StdinItem]) -> Non
     otherwise produce no terminal records at all until the hard deadline
     kills the process 2 s later).
 
-    Memory is bounded on both axes: `_read_bounded_line` caps one line at
-    `stdin_line_bytes` (over-long lines become a `TOO_LONG` marker), and
+    Memory is bounded on both axes: `_read_bounded_line` caps one line's
+    payload at `stdin_line_bytes` (over-long lines become a `TOO_LONG`
+    marker, whichever terminator the client uses), and
     `lines` is a bounded queue, so a client that floods stdin faster than
     the loop consumes it is held by `put` — backpressure the kernel then
     applies to the writer through the pipe itself.
