@@ -807,6 +807,18 @@ variable "keboola_stack_url" {
   description = "Keboola Stack URL (used when data_source = keboola)."
   type        = string
   default     = ""
+
+  # This value is written into `/opt/agnes/.env`, which the startup script
+  # later runs through `set -a; . .env` before `docker compose up` — and
+  # `pin_keboola_endpoints` additionally interpolates it into
+  # `config_endpoint_locks`. Either path would execute `$(...)` or a backtick
+  # as root during VM startup, so the same alphabet guard the two #2515
+  # inputs carry applies here: validating only those two left this one as the
+  # way around them (Devin Review on PR #2647).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/-]*$", var.keboola_stack_url))
+    error_message = "keboola_stack_url may contain only letters, digits and . _ : / - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "pin_keboola_endpoints" {
@@ -821,12 +833,16 @@ variable "pin_keboola_endpoints" {
     save touching it is refused (409).
 
     OFF by default, and deliberately so. It asserts that ONE stack URL serves
-    both the data source and the auth provider, which is the ordinary
-    deployment but not a guarantee: an instance whose `auth.keboola.*` points
-    somewhere else would have its sign-in re-pointed by the pin. Turn it on
-    per instance once you have confirmed the single-stack assumption holds —
-    the app-side default is "nothing pinned", so until then behaviour is
-    unchanged. A no-op unless `keboola_stack_url` is set.
+    this whole instance: both the data source and the auth provider, AND every
+    `source_connections` row of that type. Neither is a guarantee — an
+    instance whose `auth.keboola.*` points elsewhere would have its sign-in
+    re-pointed, and on a deployment that genuinely spans stacks (the registry
+    provisions one connection per Keboola project and they need not share a
+    stack) a connection on another stack stops resolving, loudly, rather than
+    being redirected. Turn it on per instance once you have confirmed the
+    single-stack assumption holds — the app-side default is "nothing pinned",
+    so until then behaviour is unchanged. A no-op unless `keboola_stack_url`
+    is set.
   EOT
   type        = bool
   default     = false
@@ -847,6 +863,18 @@ variable "config_endpoint_locks" {
   EOT
   type        = string
   default     = ""
+
+  # The rendered startup script writes this into `/opt/agnes/.env`, which the
+  # same script later runs through `set -a; . .env` before `docker compose up`
+  # — so a value carrying `$(...)`, a backtick or a quote would execute as
+  # root during VM startup (Devin Review on PR #2636). The legal alphabet of a
+  # `<dotted.key.path>=<https url>` list has no shell metacharacter in it, so
+  # the value is held to that alphabet here, at the one place a human types
+  # it, rather than escaped somewhere downstream.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/=,@%~+-]*$", var.config_endpoint_locks))
+    error_message = "config_endpoint_locks may contain only letters, digits and . _ : / = , @ % ~ + - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "llm_base_url_host_allowlist" {
@@ -864,6 +892,14 @@ variable "llm_base_url_host_allowlist" {
   EOT
   type        = string
   default     = ""
+
+  # Same reason as `config_endpoint_locks` above: this reaches a sourced
+  # `.env`, and a comma-separated `host[:port]` list (bracketed for IPv6) has
+  # no shell metacharacter in its alphabet.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:,\\[\\]-]*$", var.llm_base_url_host_allowlist))
+    error_message = "llm_base_url_host_allowlist may contain only letters, digits and . _ : , [ ] - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "image_repo" {
@@ -901,6 +937,10 @@ variable "caddy_image" {
     Must end in an `@sha256:` digest, optionally after a `:tag`. A tag-only
     reference is refused: agnes-auto-upgrade pulls a moved tag but does not
     recreate the container for it, so a tag would not be a pin.
+
+    The image must run as root: the module pre-creates the host /data/caddy
+    that backs the container's /data as 0700 root:root, so a Caddy running as
+    any other uid cannot write its certificate store.
 
     Registry access: same rule as image_repo — a *-docker.pkg.dev host is
     authenticated with `gcloud auth configure-docker`; any other private

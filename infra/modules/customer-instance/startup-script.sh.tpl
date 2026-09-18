@@ -334,7 +334,7 @@ if [ -b "$DATA_DEV" ]; then
     mkdir -p "$DATA_MNT"
     mountpoint -q "$DATA_MNT" || mount -o discard,defaults "$DATA_DEV" "$DATA_MNT"
     grep -qF "$DATA_DEV" /etc/fstab || echo "$DATA_DEV $DATA_MNT ext4 discard,defaults,nofail 0 2" >> /etc/fstab
-    mkdir -p "$DATA_MNT/state" "$DATA_MNT/analytics" "$DATA_MNT/extracts" "$DATA_MNT/uploads"
+    mkdir -p "$DATA_MNT/state" "$DATA_MNT/analytics" "$DATA_MNT/extracts" "$DATA_MNT/uploads" "$DATA_MNT/caddy"
     # Match Dockerfile USER agnes (uid:gid 999:999). A freshly-attached PD is
     # root-owned by default; without this chown the non-root container cannot
     # write to /data/state/system.duckdb and every authed request 500s after
@@ -356,10 +356,19 @@ if [ -b "$DATA_DEV" ]; then
     # everything EXCEPT those dirs, then re-asserting uid 70 on them below,
     # keeps both app and DB ownership correct across reboots and also
     # self-heals disks damaged by the old blanket chown.
+    #
+    # The caddy exclusion matches by NAME, and uid 999 owns $DATA_MNT, so it
+    # may rename entries there — a renamed /data/caddy is swept like any other
+    # directory. This assumes the uid the application runs as is not hostile.
     find "$DATA_MNT" -mindepth 1 -maxdepth 1 \
-        ! -name postgres ! -name dispatcher-postgres ! -name kai-agent-postgres \
+        ! -name postgres ! -name dispatcher-postgres ! -name kai-agent-postgres ! -name caddy \
         -exec chown -R 999:999 {} +
     chown 999:999 "$DATA_MNT"
+    # /data/caddy holds the Let's Encrypt private keys, and the app container
+    # runs as uid 999 with the host /data bind-mounted — hence the exclusion
+    # above and root-only ownership here.
+    chown -R 0:0 "$DATA_MNT/caddy"
+    chmod 700 "$DATA_MNT/caddy"
 fi
 
 # Initial instance.yaml::database = {backend: "side_car"} so a fresh
@@ -1975,10 +1984,10 @@ DATA_DIR=$DATA_MNT
 KEBOOLA_STORAGE_TOKEN=$KEBOOLA_TOKEN
 KEBOOLA_STACK_URL=$KEBOOLA_STACK_URL
 %{ if config_endpoint_locks != "" ~}
-AGNES_CONFIG_ENDPOINT_LOCKS=${config_endpoint_locks}
+AGNES_CONFIG_ENDPOINT_LOCKS="${config_endpoint_locks}"
 %{ endif ~}
 %{ if llm_base_url_host_allowlist != "" ~}
-AGNES_LLM_BASE_URL_HOST_ALLOWLIST=${llm_base_url_host_allowlist}
+AGNES_LLM_BASE_URL_HOST_ALLOWLIST="${llm_base_url_host_allowlist}"
 %{ endif ~}
 SEED_ADMIN_EMAIL=$SEED_ADMIN_EMAIL
 SEED_ADMIN_PASSWORD=$SEED_ADMIN_PASSWORD

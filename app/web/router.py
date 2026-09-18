@@ -100,6 +100,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
 
 
 def _resolved_home_route() -> str:
@@ -341,6 +342,49 @@ def _issue_reporting_available() -> bool:
 
         return bool(use_pg())
     except Exception:
+        return False
+
+
+def _support_tracker_categorizes() -> bool:
+    """Whether a report's Category column can ever fill on this instance.
+
+    ``issue_reports.external_category`` has exactly one writer: the inbound
+    push at ``POST /api/support/changes``, which needs
+    ``support.push_secret``. With no tracker pushing, every row's category is
+    null for ever and the column would ship permanently blank.
+
+    Deliberately an INSTANCE-WIDE answer rather than a property of the rows
+    on screen: deciding it from the current page would make the column appear
+    and disappear as the reporter changes the status filter — on **Open**,
+    where nothing has been triaged yet, the table would silently lose a
+    column.
+
+    Two ways to be true, because the configuration alone answers the wrong
+    question: it says whether a category can arrive NEXT, not whether one is
+    already stored. An operator who retires the tracker turns the push off,
+    and every category it wrote stays on its rows — hiding the column then
+    would take real, still-true data off the page. So: a tracker can still
+    push, OR something already has one. Read live, same reasoning as
+    ``_issue_reporting_available``.
+    """
+    try:
+        from app import support_config
+
+        if support_config.configured():
+            return True
+    except Exception:
+        # Fall through rather than answering "no": a config read that failed
+        # says nothing about what is already stored on the rows, and the
+        # second question can still be answered.
+        pass
+    try:
+        from src.repositories import issue_reports_repo
+
+        return bool(issue_reports_repo().any_external_category())
+    except Exception:
+        # Unreadable app state is not a reason to render a broken table; the
+        # column is the smaller loss, and the per-row badge in the detail
+        # drawer still shows a category this page could not.
         return False
 
 
@@ -6092,7 +6136,9 @@ async def catalog_package_detail(
     tables = []
     for tr in table_rows:
         full = table_repo.get(tr["id"]) or {}
-        st = sync_states.get(tr["id"]) or {}
+        # #2606: through the shared resolver, so an orphan keyed by the NAME
+        # of an unregistered table is not reported as this table's state.
+        st = sync_state_row_for_registry_row(full or tr, sync_states) or {}
         size = st.get("file_size_bytes") or 0
         tables.append(
             {
@@ -6966,7 +7012,9 @@ async def catalog_table_detail(
     # columns for one table (app/web/catalog_view.py).
     columns = table_columns(conn, user, table_id, table)
 
-    last_sync_state = sync_state_repo().get_table_state(table_id) or {}
+    # #2606: same rule as the citation panel — the row this page shows must
+    # be one whose own provenance admits it belongs to this table.
+    last_sync_state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
 
     def _fmt_bytes(n):
         if n is None or n <= 0:
@@ -7827,7 +7875,11 @@ async def me_issues_page(
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "me_issues.html", _chrome_ctx(request, user))
+    return templates.TemplateResponse(
+        request,
+        "me_issues.html",
+        {**_chrome_ctx(request, user), "support_tracker_categorizes": _support_tracker_categorizes()},
+    )
 
 
 @router.get("/admin/store/lint", response_class=HTMLResponse)
@@ -7882,17 +7934,23 @@ async def admin_issues_page(
     reporting design, pulled forward on its own (see ``/me/issues`` above and
     docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
 
-    Same static-shell shape as ``/me/issues``: list, filter, detail, reply
-    and resolve all run against the EXISTING JSON API (``GET
-    /api/admin/issues``, ``GET /api/issues/{id}``, ``POST
-    /api/issues/{id}/comments``, ``POST /api/admin/issues/{id}/resolve``) via
-    ``issue_pages.js`` in its admin mode — no new REST surface. Same
-    Postgres-only gate as ``/me/issues``: a DuckDB-backed instance redirects
-    home rather than rendering a queue that would 501 on load.
+    Same static-shell shape as ``/me/issues``: list, filter, detail, reply,
+    resolve and clearing a report's external-tracker link all run against the
+    EXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,
+    ``POST /api/issues/{id}/comments``, ``POST
+    /api/admin/issues/{id}/resolve``, ``POST
+    /api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its
+    admin mode — no new REST surface. Same Postgres-only gate as
+    ``/me/issues``: a DuckDB-backed instance redirects home rather than
+    rendering a queue that would 501 on load.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "admin_issues.html", _chrome_ctx(request, user))
+    return templates.TemplateResponse(
+        request,
+        "admin_issues.html",
+        {**_chrome_ctx(request, user), "support_tracker_categorizes": _support_tracker_categorizes()},
+    )
 
 
 @router.get("/admin/studio", response_class=HTMLResponse)
@@ -9759,7 +9817,7 @@ async def admin_package_detail(
             # is a member they cannot remove.
             tables.append({"id": tid, "name": tid, "missing": True, "mode": _mode_words(None)})
             continue
-        st = states.get(tid) or {}
+        st = sync_state_row_for_registry_row(row, states) or {}  # #2606
         last = _aware(st.get("last_sync"))
         if last is not None and (newest_sync is None or last > newest_sync):
             newest_sync = last
@@ -10004,12 +10062,22 @@ def _table_delivery() -> dict[str, dict]:
 
     # Freshness for EVERY table, packaged or not — a row's sync state is not a
     # function of whether anyone receives it.
+    #
+    # Driven from the REGISTRY, not from sync_state (#2606). Keying `out` off
+    # the raw `sync_state.table_id` treated that string as a registry id, so
+    # an orphan keyed by a bare table name minted a delivery row under it —
+    # and when that name equalled a live table's id, overwrote the real
+    # table's freshness with the orphan's. Every other key in this map comes
+    # from the registry; this one now does too, and each table's row is the
+    # one its own provenance admits.
     try:
-        for s in sync_state_repo().get_all_states():
-            ts = s.get("last_sync")
+        states = {st["table_id"]: st for st in sync_state_repo().get_all_states()}
+        for treg in table_registry_repo().list_all():
+            st = sync_state_row_for_registry_row(treg, states)
+            ts = (st or {}).get("last_sync")
             if ts is None:
                 continue
-            row = out.setdefault(s["table_id"], {"packages": [], "people": 0, "last_sync": None})
+            row = out.setdefault(treg["id"], {"packages": [], "people": 0, "last_sync": None})
             row["last_sync"] = int(ts.timestamp() * 1000)
     except Exception as e:  # noqa: BLE001 — no freshness is a missing sort key, not a 500
         logger.warning("table delivery: could not read sync state: %s", e)
@@ -10901,7 +10969,7 @@ def _source_inventory(user: dict | None = None) -> dict:
         errors = 0
         latest = None
         for t in own:
-            st = states.get(t["id"]) or {}
+            st = sync_state_row_for_registry_row(t, states) or {}  # #2606
             if (st.get("status") or "") not in ("", "ok", "skipped"):
                 errors += 1
             ts = st.get("last_sync")

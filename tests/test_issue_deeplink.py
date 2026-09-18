@@ -378,6 +378,31 @@ def test_a_dead_link_is_dropped_from_the_address_bar():
     assert _miss()["url"] == "https://x.example.com/me/issues"
 
 
+def test_a_tracker_key_is_a_clean_miss_not_a_broken_page():
+    """The row's visible identifier is not always the one the link takes.
+
+    Once a report reaches the support tracker, the tracker's own key is what
+    the list and the drawer show — but `issue_reports_pg.py::get` resolves a
+    number or an `iss_` id and nothing else, exactly like `agnes issue show`.
+    So a reader who copies `TEAG-123` off the row into `?report=` gets the
+    ordinary miss: the list, and one sentence. Worth pinning because the
+    identifier on screen and the identifier in the link diverged after this
+    branch was written, and a 404 is only the right answer here as long as
+    nothing starts resolving tracker keys halfway."""
+    res = _run(
+        _BOOT,
+        url="https://x.example.com/me/issues?report=TEAG-123",
+        responses={
+            _LIST_URL: _LIST_OK,
+            "/api/issues/TEAG-123": {"status": 404, "body": {"detail": {"error": "issue_not_found"}}},
+        },
+    )
+    assert res["asked"] == [_LIST_URL, "/api/issues/TEAG-123"], "the ref goes to the endpoint as given"
+    assert res["open"] is False
+    assert [t["msg"] for t in res["toasts"]] == [_MISS_TOAST]
+    assert res["url"] == "https://x.example.com/me/issues"
+
+
 def test_a_clicked_miss_and_a_linked_miss_are_the_same_thing():
     """The answer to "the server says no" is one answer, not one per
     provenance. Keyed on how the reader arrived, the same id behaved one way

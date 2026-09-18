@@ -45,13 +45,6 @@
     <h3 id="issue-dialog-title">Report a problem</h3>
     <p class="sub">We attach where you are. Just say what's wrong.</p>
 
-    <div class="issue-dialog__kinds" role="radiogroup" aria-label="Kind">
-      <label class="issue-dialog__kind"><input type="radio" name="issue-kind" value="bug" checked> Bug</label>
-      <label class="issue-dialog__kind"><input type="radio" name="issue-kind" value="wrong_answer"> Wrong answer</label>
-      <label class="issue-dialog__kind"><input type="radio" name="issue-kind" value="request"> Missing</label>
-      <label class="issue-dialog__kind"><input type="radio" name="issue-kind" value="question"> Unclear</label>
-    </div>
-
     {{ ds.drawer_field(id="issue-title", label="Title",
                         placeholder="One line: what is wrong",
                         attrs='maxlength="200" required') }}

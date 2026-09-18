@@ -102,6 +102,23 @@ class IssueReportsPgRepository:
     def count_all(self, *, status: str | None = None) -> int:
         return self._count("TRUE", {}, status)
 
+    def any_external_category(self) -> bool:
+        """Whether ANY report carries a triage category.
+
+        Read by the web pages to decide whether the Category column exists.
+        The configuration alone is not enough: an operator who retires the
+        tracker turns the inbound push off, but the categories it already
+        stored stay on their rows, and hiding the column would take real,
+        still-true data off the page. ``EXISTS`` rather than a count — the
+        answer is a boolean and Postgres can stop at the first match.
+        """
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text("SELECT EXISTS (SELECT 1 FROM issue_reports WHERE external_category IS NOT NULL)")
+                ).scalar()
+            )
+
     def list_comments(self, issue_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (

@@ -497,3 +497,49 @@ def test_run_sync_does_not_auto_discover_when_scoped_id_is_missing(monkeypatch, 
         f"Auto-discovery must not fire on a scoped sync for a missing id "
         f"when the registry otherwise has tables; got {discovery_calls!r} call(s)."
     )
+
+
+# ---------------------------------------------------------------------------
+# #2606 — the gate reads a ROW, not a bare key
+# ---------------------------------------------------------------------------
+
+
+class _RowSyncStateRepo:
+    """Stub with the current contract: returns whole rows, so the caller can
+    see each row's `key_kind`."""
+
+    def __init__(self, rows: dict[str, dict]):
+        self._rows = rows
+
+    def get_table_state(self, table_id: str):
+        return self._rows.get(table_id)
+
+
+def test_filter_due_tables_ignores_a_foreign_name_keyed_row():
+    """A live table `id='sales', name='Sales Report'` and an orphan whose own
+    NAME is `sales`. The orphan's fresh `last_sync` must not make the
+    scheduler consider the live table recently synced — that suppresses the
+    sync outright, so the table is never synced at all.
+    """
+    configs = [{"id": "sales", "name": "Sales Report", "sync_schedule": "every 1h"}]
+    repo = _RowSyncStateRepo({"sales": {"table_id": "sales", "last_sync": _utc(2026, 5, 1, 10, 0), "key_kind": "name"}})
+
+    out = filter_due_tables(configs, repo, now=_utc(2026, 5, 1, 10, 5))
+
+    assert [t["id"] for t in out] == ["sales"]
+
+
+def test_filter_due_tables_honours_the_tables_own_id_keyed_row():
+    configs = [{"id": "sales", "name": "Sales Report", "sync_schedule": "every 1h"}]
+    repo = _RowSyncStateRepo({"sales": {"table_id": "sales", "last_sync": _utc(2026, 5, 1, 10, 0), "key_kind": "id"}})
+
+    assert filter_due_tables(configs, repo, now=_utc(2026, 5, 1, 10, 5)) == []
+
+
+def test_filter_due_tables_still_finds_a_legacy_name_keyed_row_of_its_own():
+    """The pre-B1 fallback survives: a row keyed by the table's own NAME is
+    still this table's watermark."""
+    configs = [{"id": "web_sessions", "name": "Web Sessions", "sync_schedule": "every 1h"}]
+    repo = _RowSyncStateRepo({"Web Sessions": {"table_id": "Web Sessions", "last_sync": _utc(2026, 5, 1, 10, 0)}})
+
+    assert filter_due_tables(configs, repo, now=_utc(2026, 5, 1, 10, 5)) == []

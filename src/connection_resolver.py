@@ -20,9 +20,11 @@ def resolve_connection(source_type: str, connection_id: Optional[str]) -> Option
     from src.repositories import source_connections_repo
 
     repo = source_connections_repo()
-    if connection_id:
-        return repo.get(connection_id)
-    return repo.get_default(source_type)
+    # The endpoint pin (#2515) is applied by the repository's own row decoder,
+    # not here: ~30 call sites read `source_connections_repo()` directly and
+    # never pass through this module, so a pin applied at the resolver left
+    # every one of them on the row's stored host (Devin Review on PR #2647).
+    return repo.get(connection_id) if connection_id else repo.get_default(source_type)
 
 
 def resolve_source_connection(source_type: str) -> Optional[Dict[str, Any]]:
