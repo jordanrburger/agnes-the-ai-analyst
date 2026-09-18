@@ -15,4 +15,5 @@
   HTML sign-in bounce built `?next=` from the path alone, so a link to
   `/me/issues?report=42`, `/chat?session=...` or `/chat?agent=...` opened in a
   browser without a session came back to the page with the one thing the link
-  was for silently dropped.
+  was for silently dropped. The two setup partials that bounce to sign-in from
+  the browser had the same truncation and now send the query string too.

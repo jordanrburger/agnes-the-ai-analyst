@@ -18,6 +18,7 @@ not starting with ``/``.
 
 from __future__ import annotations
 
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -76,3 +77,30 @@ def test_a_hostile_query_is_still_only_a_path_on_this_origin(web_client):
     assert sent.startswith("/me/issues?")
     assert safe_next_path(sent, default="/dashboard") == sent
     assert safe_next_path("//evil.example/x", default="/dashboard") == "/dashboard"
+
+
+def test_no_client_side_bounce_builds_next_from_the_path_alone():
+    """The same truncation, in the browser.
+
+    Three places build `/login?next=` client-side when a fetch comes back 401.
+    `chat.js` already sent `location.pathname + location.search`; the two
+    setup partials sent the path alone. Nothing on those pages reads a query
+    param today, so it was dormant rather than broken — but it is the same
+    bug, and a sweep is the only thing that stops the next query-carrying link
+    on one of them re-finding it. Kept as a source rule because a class of bug
+    fixed in one place and left in two is how it comes back."""
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    offenders = []
+    for path in [*root.glob("app/web/templates/**/*"), *root.glob("app/web/static/**/*.js")]:
+        if not path.is_file() or path.suffix not in {".html", ".jinja", ".js"}:
+            continue
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if "/login?next=" not in line or "location.pathname" not in line:
+                continue
+            if not re.search(r"location\.pathname\s*\+\s*(window\.)?location\.search", line):
+                offenders.append(f"{path.relative_to(root)}: {line.strip()}")
+    assert not offenders, "build `next` from pathname + search, or the link's own state is lost:\n" + "\n".join(
+        offenders
+    )
