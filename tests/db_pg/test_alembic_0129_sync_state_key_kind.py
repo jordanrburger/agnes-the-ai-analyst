@@ -24,8 +24,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0124_issue_reports_external"
-_THIS = "0125_sync_state_key_kind"
+_PREV = "0128_issue_comment_queue_index"
+_THIS = "0129_sync_state_key_kind"
 
 
 def _alembic_config(db_url: str):

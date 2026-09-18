@@ -1724,6 +1724,17 @@ def dispatch_job(job: dict) -> dict | None:
     return result
 
 
+def _run_support_sync(payload: dict) -> dict | None:
+    """Retry half of the outbound support mirror.
+
+    No-ops when no tracker is configured; the scheduler omits the row
+    entirely on such an instance, so this only catches a stale enqueue.
+    """
+    from app.worker.kinds_support_sync import run_support_sync
+
+    return run_support_sync(payload)
+
+
 def register_all_kinds() -> None:
     """Register the real job kinds. Idempotent — safe to call more than
     once (e.g. across test re-imports); ``register_kind`` replaces any
@@ -1768,6 +1779,19 @@ def register_all_kinds() -> None:
             handler=_run_data_refresh,
             lane=HEAVY_LANE,
             lease_seconds=_data_refresh_lease_seconds(),
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            # LIGHT: network-bound, one request per queued item, no DuckDB
+            # rebuild. A tick's budget can exceed this lease; the worker's
+            # heartbeat is what renews it mid-run, not the handler's own
+            # deadline.
+            name="support-sync",
+            handler=_run_support_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
         )
     )

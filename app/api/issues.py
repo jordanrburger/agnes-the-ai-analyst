@@ -298,6 +298,10 @@ async def create_issue(
         source_surface=_surface(request),
         page_url=_clean(body.page_url),
         context=context,
+        # Persisted, because the send queue is the other reader: without it a
+        # worker tick cannot tell a report awaiting an upload from any other
+        # and files the ticket bare, losing the screenshot for good.
+        screenshot_expected=bool(body.expect_screenshot),
     )
 
     from src.audit_helpers import log_safe
@@ -339,6 +343,7 @@ async def create_issue(
         import anyio
 
         from app.services.issue_notifier import notify_issue_filed
+        from app.services.support_sender import deliver_report
 
         loop_deadline = anyio.current_time() + _SCREENSHOT_WAIT_SEC if body.expect_screenshot else 0.0
         current = row
@@ -350,10 +355,64 @@ async def create_issue(
             if current.get("screenshot_path") or anyio.current_time() >= loop_deadline:
                 break
             await anyio.sleep(_SCREENSHOT_POLL_SEC)
+        # Did the wait give up on a screenshot that is still coming?
+        screenshot_pending = bool(body.expect_screenshot) and not current.get("screenshot_path")
 
-        posted = await anyio.to_thread.run_sync(lambda: notify_issue_filed(current, public_base_url=base_url))
-        if posted:
-            await anyio.to_thread.run_sync(lambda: repo.mark_webhook_delivered(current["id"]))
+        # Bounded so the SUPPORT send below still happens. `notify_issue_filed`
+        # swallows its own failures, but `mark_webhook_delivered` is a database
+        # write, and a blip there would abort this whole task — leaving the
+        # report unmirrored on a branch where this is the only immediate
+        # trigger. The two are independent consumers of one report and the
+        # comment below says so; this is what makes it true in BOTH
+        # directions, not just the one the test covers.
+        try:
+            posted = await anyio.to_thread.run_sync(lambda: notify_issue_filed(current, public_base_url=base_url))
+            if posted:
+                await anyio.to_thread.run_sync(lambda: repo.mark_webhook_delivered(current["id"]))
+        except Exception:
+            logger.exception("operator mirror failed for issue %s; continuing to the support mirror", current["id"])
+
+        # The support mirror rides the SAME wait, after the operator webhook.
+        #
+        # After, because these are two independent consumers and the webhook
+        # is the one an operator watches; a slow tracker must not delay it.
+        # The same wait, because the screenshot arrives on a SEPARATE request
+        # the client cannot start until this 201 is in its hands, and the
+        # outbound contract carries an attachment only on the file operation
+        # — there is no "attach it later". Sending before the upload lands
+        # means that report's screenshot never reaches support at all. A
+        # second independent wait would either race this one or double the
+        # delay, so there is one.
+        #
+        # `deliver_report` carries its own boundary and re-checks every
+        # precondition (configured, cutover, not already filed), so this
+        # cannot fail the request and does not need a condition here.
+        # **Filing is SKIPPED when the wait timed out on a screenshot that is
+        # still coming**, and left to the retry worker instead.
+        #
+        # The wait is bounded (20 s) so a capture that fails never blocks the
+        # operator webhook. But filing on expiry is not the safe default it
+        # looks like: the attachment rides the file operation and there is no
+        # "attach it later", and filing records `external_key`, which takes
+        # the row out of the send queue for good. So a reporter on a slow
+        # link uploading a 3 MiB PNG that lands at t+25 s would get a support
+        # ticket with no screenshot and no way to ever add one — the exact
+        # loss this ordering exists to prevent, just past the deadline.
+        #
+        # Deferring costs that report at most one retry interval, by which
+        # time the upload has landed; and if it never lands, the worker files
+        # it without the screenshot anyway. The cheap failure, not the
+        # permanent one.
+        if screenshot_pending:
+            logger.info(
+                "issue %s: screenshot still pending after %.0fs — leaving the support send to the retry worker "
+                "so the attachment is not lost",
+                current["id"],
+                _SCREENSHOT_WAIT_SEC,
+            )
+            return
+
+        await anyio.to_thread.run_sync(lambda: deliver_report(current["id"]))
 
     background.add_task(_mirror)
     return row
@@ -455,6 +514,7 @@ async def get_issue(
 async def add_comment(
     issue_id: str,
     body: CommentCreate,
+    background: BackgroundTasks,
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
@@ -470,6 +530,25 @@ async def add_comment(
     from src.audit_helpers import log_safe
 
     log_safe(user_id=author_id, action="issue.comment", resource=row["id"], params={"author_kind": kind})
+
+    # Mirror a REPORTER's follow-up to the support tracker, in the
+    # background: the comment is stored either way, and a tracker that is
+    # slow or down must not delay or fail the 201 they are waiting on.
+    #
+    # `deliver_comment` decides whether it goes — an admin's reply is
+    # excluded (outbound attribution is built from the reporter, so it would
+    # go out under their name) and a comment whose report has not filed yet
+    # has nowhere to land, so it is left for the worker. Scheduled
+    # unconditionally because those are the sender's rules to apply, not
+    # this route's to duplicate.
+    from app.services.support_sender import deliver_comment
+
+    # Registered as a plain sync callable: Starlette's `BackgroundTask` runs a
+    # non-coroutine through `run_in_threadpool` itself, so an `async def`
+    # wrapper around `to_thread.run_sync` would only re-implement the
+    # framework. Same idiom as `app/api/upload.py`. (The report path above is
+    # NOT this case — it lives inside a coroutine that needs `anyio.sleep`.)
+    background.add_task(deliver_comment, comment)
     return comment
 
 

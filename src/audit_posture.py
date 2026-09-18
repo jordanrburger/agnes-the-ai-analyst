@@ -1847,6 +1847,9 @@ JOB_POSTURE: dict[str, str] = {
     # across these three transports), so `job.run` remains the correct
     # declaration here.
     "sharepoint-acl-sync": "job.run",
+    # Like sharepoint-acl-sync above: the generic row, but the handler also
+    # writes its own `issue.external_filed` per successful send.
+    "support-sync": "job.run",
     "sharepoint-subtree-sweep": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager

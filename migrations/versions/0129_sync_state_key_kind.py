@@ -56,8 +56,8 @@ distinguishable from the row:
   the orphan stops being produced; the ones already on disk stay
   ``'unknown'`` and keep the behaviour they have today.
 
-Revision ID: 0125_sync_state_key_kind
-Revises: 0124_issue_reports_external
+Revision ID: 0129_sync_state_key_kind
+Revises: 0128_issue_comment_queue_index
 Create Date: 2026-09-18
 """
 
@@ -68,8 +68,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0125_sync_state_key_kind"
-down_revision: str | None = "0124_issue_reports_external"
+revision: str = "0129_sync_state_key_kind"
+down_revision: str | None = "0128_issue_comment_queue_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

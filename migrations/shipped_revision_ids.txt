@@ -170,4 +170,8 @@
 0122_session_facets
 0123_knowledge_item_follow_ups
 0124_issue_reports_external
-0125_sync_state_key_kind
+0125_issue_send_queue_indexes
+0126_issue_send_backoff
+0127_issue_comment_send_backoff
+0128_issue_comment_queue_index
+0129_sync_state_key_kind

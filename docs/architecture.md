@@ -300,7 +300,7 @@ costs a live table its manifest entry and keeping it mis-advertises.
   moves `changedSince` forward and silently skips rows, or suppresses the sync
   outright so the table is never synced at all.
 
-The migration's backfill (`0125_sync_state_key_kind`) stamps `'name'` only
+The migration's backfill (`0129_sync_state_key_kind`) stamps `'name'` only
 where the label cannot attach the row to anything: a key matching **neither** a
 `table_registry.id` **nor** a `table_registry.name`. Such a row is an orphan
 under either reading, which is what the omit-an-orphan policy keys on.
