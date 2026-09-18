@@ -37,6 +37,9 @@
 - An answer that cannot be delivered to the engine now resolves its card BEFORE
   the terminal error, so the card is retired on screen instead of sitting there
   with live buttons over a tool call that will never be answered.
+- `agnes chat`'s REPL no longer drops a queued command when a card is
+  resolved at the same moment: lines set aside for the prompt are kept in
+  order instead of the newest overwriting the one already waiting.
 - `RUN_ERROR` carries the frame's `code` (falling back to its `kind`) instead of
   dropping both. Informational and unstable — clients must tolerate unknown
   values.

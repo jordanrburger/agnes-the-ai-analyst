@@ -2023,6 +2023,60 @@ class TestOwnerRetiresWithoutLosingALine:
         assert reserved == ["next command"], "a line taken right before retirement must be reserved, not dropped"
 
 
+class TestReservationsAreFifo:
+    """Devin review, "Card cleanup erases queued input": a reservation must
+    never overwrite one already in hand — the two reservation paths (a
+    card-open drain rejecting a pre-card line, and a `_CardOwner` giving back
+    a line it never interpreted) can both fire inside one card-resolution
+    race, and the single slot silently dropped the older line."""
+
+    def test_a_second_reservation_does_not_drop_the_first(self):
+        import io
+
+        from cli.commands.chat import _LineSource
+
+        src = _LineSource(stream=io.StringIO("next command\nanswer-ish\n"))
+        # The card-open drain rejects the line typed before the card and
+        # reserves it (exactly what `_drain_pending_lines` does).
+        assert src.wait_for_line(timeout=2)
+        assert src.peek_nowait() == (True, "next command")
+        src.reserve_for_others(src.take_nowait())
+
+        # The owner reads the NEXT line — never the reserved one — and is
+        # retired before it can interpret it, so it hands it back.
+        owner_line = src.read_for_owner(timeout=2)
+        assert owner_line == "answer-ish", "the owner must not see the reserved pre-card line"
+        src.reserve_for_others(owner_line)
+
+        # Both survive, in the order they were typed.
+        assert src.read(timeout=1) == "next command"
+        assert src.read(timeout=1) == "answer-ish"
+
+    def test_a_reservation_wakes_a_prompt_already_waiting(self):
+        """A retiring owner can hand a line back while the REPL prompt is
+        already parked in `read()`; the prompt must get it then, not on the
+        user's next keystroke."""
+        import threading
+
+        from cli.commands.chat import _LineSource
+
+        src = _LineSource(stream=_BlockingStream())
+        parked = threading.Event()
+        got: list[str | None] = []
+
+        def _prompt():
+            parked.set()
+            got.append(src.read(timeout=5))
+
+        t = threading.Thread(target=_prompt, daemon=True)
+        t.start()
+        parked.wait(timeout=2)
+        src.reserve_for_others("handed back")
+        t.join(timeout=5)
+        assert not t.is_alive(), "the parked read never returned"
+        assert got == ["handed back"]
+
+
 class TestReservedLineSurvivesEOF:
     """Review round 2, new defect B: `read()` must serve a reserved line
     even after `_eof` becomes true via a DIFFERENT read path, and stdin

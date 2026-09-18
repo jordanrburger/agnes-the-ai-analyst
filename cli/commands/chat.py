@@ -627,17 +627,25 @@ class _LineSource:
                 # never a real `sys.stdin`. Best-effort either way: no saved
                 # attrs just means `close()` skips the restore below.
                 self._saved_termios_attrs = None
-        # A single line a card-open drain rejected (see `_drain_pending_
-        # lines` / `reserve_for_others`): visible to `read()`/`peek_nowait`/
-        # `take_nowait` (the REPL prompt, or a LATER card's own drain), but
-        # never to `read_for_owner` — the CURRENT card's `_CardOwner` must
-        # not be able to re-grab the exact line its own drain just decided
-        # was not meant for it (review round 1, findings 1 and 2: without
-        # this split, a background owner starting right after the drain can
-        # win the race for that same line before a matching `*_RESOLVED`
-        # retires it).
-        self._reserved: str | None = None
-        self._has_reserved = False
+        # Lines a card-open drain rejected, or a retiring `_CardOwner` gave
+        # back (see `_drain_pending_lines` / `reserve_for_others`): visible
+        # to `read()`/`peek_nowait`/`take_nowait` (the REPL prompt, or a
+        # LATER card's own drain), but never to `read_for_owner` — the
+        # CURRENT card's `_CardOwner` must not be able to re-grab the exact
+        # line its own drain just decided was not meant for it (review round
+        # 1, findings 1 and 2: without this split, a background owner
+        # starting right after the drain can win the race for that same line
+        # before a matching `*_RESOLVED` retires it).
+        #
+        # A FIFO, not a single slot (Devin review, "Card cleanup erases
+        # queued input"): a drain-rejected line and a line an owner gives
+        # back on retirement can be in flight at the same moment, and a
+        # single slot silently DROPPED the older of the two — the user's
+        # queued REPL command vanished with no trace. Reserved lines are
+        # always older than anything still in `_lines` (each was taken off
+        # its head), so serving this deque first, in order, is the original
+        # typing order.
+        self._reserved: deque[str | None] = deque()
         self._eof = False
         self._closed = False
         self._thread = threading.Thread(target=self._run, daemon=True, name="agnes-chat-stdin")
@@ -686,11 +694,8 @@ class _LineSource:
     def _take_reserved_or_none(self) -> tuple[bool, str | None]:
         """Must be called with `self._cond` held. Pops the reserved line, if
         any, else reports none available."""
-        if self._has_reserved:
-            item = self._reserved
-            self._has_reserved = False
-            self._reserved = None
-            return True, item
+        if self._reserved:
+            return True, self._reserved.popleft()
         return False, None
 
     def read(self, timeout: float | None = None) -> str | None:
@@ -722,13 +727,22 @@ class _LineSource:
             if self._eof:
                 return None
             deadline = None if timeout is None else time.monotonic() + timeout
-            while not self._lines:
+            while not self._lines and not self._reserved:
                 if self._closed:
                     break
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
                     raise queue.Empty
                 self._cond.wait(timeout=remaining)
+            # A reservation can land WHILE this read is parked (a retiring
+            # `_CardOwner` giving a line back), so re-check it here as well
+            # as on entry — otherwise a prompt would ignore a line it is
+            # holding until the user typed another one.
+            got, item = self._take_reserved_or_none()
+            if got:
+                if item is None:
+                    self._eof = True
+                return item
             if not self._lines:
                 # Closed with nothing left to serve.
                 self._eof = True
@@ -771,8 +785,8 @@ class _LineSource:
         line without waiting for a new one, and without removing it until
         the caller decides it should be consumed (`take_nowait`)."""
         with self._cond:
-            if self._has_reserved:
-                return True, self._reserved
+            if self._reserved:
+                return True, self._reserved[0]
             if self._lines:
                 return True, self._lines[0]
             return False, None
@@ -792,15 +806,25 @@ class _LineSource:
             self._eof = True
         return item
 
-    def reserve_for_others(self, line: str) -> None:
-        """Set aside ONE already-taken line for anyone but the current
+    def reserve_for_others(self, line: str | None) -> None:
+        """Set aside an already-taken line for anyone but the current
         `_CardOwner` (see `read_for_owner`). Used by `_drain_pending_lines`
-        when `answer` rejects an already-queued line: it was typed before
-        the card existed, so it is not this card's to interpret, but it
-        must still reach the REPL prompt or a later card's own drain."""
+        when `answer` rejects an already-queued line (it was typed before the
+        card existed, so it is not this card's to interpret), and by a
+        `_CardOwner` retiring with a line it never got to interpret. Either
+        way the line must still reach the REPL prompt or a later card's own
+        drain.
+
+        APPENDS — it never replaces an existing reservation. Both callers can
+        fire for the same source within one card-resolution race, and
+        overwriting dropped the earlier line outright (Devin review, "Card
+        cleanup erases queued input"). The reader that serves these must be
+        woken too: a prompt already parked in `read()` would otherwise sit
+        there until the next keystroke while a line for it is in hand.
+        """
         with self._cond:
-            self._reserved = line
-            self._has_reserved = True
+            self._reserved.append(line)
+            self._cond.notify_all()
 
     def wait_for_line(self, timeout: float | None = None) -> bool:
         """Block until a line (or EOF/close) is actually queued, without
@@ -817,12 +841,12 @@ class _LineSource:
         code under test (final review, Important 4)."""
         deadline = None if timeout is None else time.monotonic() + timeout
         with self._cond:
-            while not self._lines and not self._has_reserved and not self._closed:
+            while not self._lines and not self._reserved and not self._closed:
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
                     return False
                 self._cond.wait(timeout=remaining)
-            return bool(self._lines) or self._has_reserved
+            return bool(self._lines) or bool(self._reserved)
 
     def close(self) -> None:
         """Stop serving lines once the REPL is exiting.
