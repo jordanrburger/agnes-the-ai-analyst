@@ -209,6 +209,9 @@ _SAMPLE_COUNTS: dict[str, int] = {}
 _SAMPLE_LOCK = threading.Lock()
 
 
+# TODO: unused — no audit write calls should_sample(); `audit.sampling` in
+# instance.yaml therefore changes nothing today (see the NOT WIRED note on
+# that block in config/instance.yaml.example).
 def should_sample(action: str) -> bool:
     """True when *this* call for *action* should actually write its audit row.
 

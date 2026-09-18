@@ -895,6 +895,65 @@ class UsageRepository:
             for (sf, sid, st, pm, i, o, cr, cc, tt) in rows
         ]
 
+    def tokens_by_model_for_users(self, since, user_ids: list) -> list[dict]:
+        """Windowed per-model token sums for one or more users, in ONE query.
+
+        Exists because the windowed by-model read used to be a Python fold
+        over each user's FULL session list — fine for one user's own page,
+        ruinous for a leaderboard that repeated it per row (Devin Review on
+        #2375: ~3-4 reads per row, one of them unpaginated, up to 100 rows).
+
+        Keyed on ``user_id`` only, like every pricing read: a legacy row with
+        no id has no user to attribute spend to. Rows are grouped by
+        ``(user_id, primary_model)`` because prices are per model, and a
+        caller that needs one number sums the priced groups rather than
+        pricing a lump total.
+
+        **No ``REAL_SESSION_PREDICATE``, deliberately.** That predicate drops
+        an EMPTY ``<synthetic>`` placeholder (synthetic, no tool calls, no
+        active time) and belongs to the ADOPTION reads — ``adoption_kpis``,
+        ``adoption_top_users``, ``adoption_user_kpis`` and the two series —
+        which count activity. Not one of the four summary reads the per-user
+        pricing path uses applies it (``tokens_totals``, ``tokens_by_model``,
+        ``tokens_daily_series``, ``list_sessions_for_user_self``), so adding
+        it here made the leaderboard's cost column drop a token-bearing
+        placeholder that the drill-down's cost still prices — the two
+        surfaces disagreeing about one user's spend in one window (Devin
+        review on #2520). Whether such a row should be priced at all is a
+        real question; it is the same question for both surfaces and belongs
+        in the change that moves both.
+        """
+        if not user_ids:
+            return []
+        placeholders = ", ".join("?" for _ in user_ids)
+        rows = self.conn.execute(
+            f"""
+            SELECT user_id, primary_model,
+                   COALESCE(SUM(input_tokens), 0),
+                   COALESCE(SUM(output_tokens), 0),
+                   COALESCE(SUM(cache_read_tokens), 0),
+                   COALESCE(SUM(cache_creation_tokens), 0),
+                   COUNT(*)
+              FROM usage_session_summary
+             WHERE started_at >= ?
+               AND user_id IN ({placeholders})
+            GROUP BY user_id, primary_model
+            """,
+            [since, *user_ids],
+        ).fetchall()
+        return [
+            {
+                "user_id": r[0],
+                "model": r[1],
+                "input": int(r[2] or 0),
+                "output": int(r[3] or 0),
+                "cache_read": int(r[4] or 0),
+                "cache_creation": int(r[5] or 0),
+                "sessions": int(r[6] or 0),
+            }
+            for r in rows
+        ]
+
     def tokens_totals(self, user_id: str) -> dict:
         row = self.conn.execute(
             """
@@ -1326,8 +1385,14 @@ class UsageRepository:
         user_id: Optional[str],
         username: str = "",
         props: Optional[Dict[str, Any]] = None,
+        event_id: str | None = None,
     ) -> str:
         """Insert one synthetic usage_events row for a server-side product event.
+
+        ``event_id`` makes the write idempotent: a caller that derives it
+        from the event's own identity (user, session, turn, item) can emit
+        on every render and still get ONE row — the duplicate is ignored on
+        the primary key, never counted twice (spec 2026-09-16 §1.3).
 
         v49 unified-stack telemetry — Section 9.2 of the design spec. Reuses
         the existing usage_events table for ``stack.subscribe``,
@@ -1346,10 +1411,10 @@ class UsageRepository:
             piggyback for arbitrary event payload — the rename is tracked in
             spec Section 9 as a follow-up).
         """
-        event_id = str(uuid.uuid4())
+        event_id = event_id or str(uuid.uuid4())
         now = datetime.now(timezone.utc)
         self.conn.execute(
-            """INSERT INTO usage_events
+            """INSERT OR IGNORE INTO usage_events
                (id, session_id, session_file, username, event_type,
                 is_error, source, occurred_at, processor_version,
                 friction_tags, user_id)
@@ -1366,6 +1431,58 @@ class UsageRepository:
             ],
         )
         return event_id
+
+    def list_server_events(
+        self,
+        event_type: str,
+        since: datetime,
+        *,
+        limit: int = 20000,
+        after: tuple[datetime, str] | None = None,
+    ) -> list[dict]:
+        """Server-emitted events of one type since ``since``, oldest first.
+        ``props`` is the decoded ``friction_tags`` payload ``emit_server_event``
+        wrote (``{}`` when NULL). ``after`` is the ``(occurred_at, id)`` of the
+        last row already read — the keyset cursor ``src.usage_events.
+        iter_server_events`` walks a window with, so a caller never sees only
+        the OLDEST ``limit`` rows of a larger window. Mirrors
+        ``UsagePgRepository.list_server_events``."""
+        sql = """SELECT id, user_id, username, occurred_at, friction_tags
+               FROM usage_events
+               WHERE event_type = ? AND source = 'server' AND occurred_at >= ?"""
+        params: list = [event_type, since]
+        if after is not None:
+            sql += " AND (occurred_at, id) > (?, ?)"
+            params += [after[0], after[1]]
+        sql += " ORDER BY occurred_at ASC, id ASC LIMIT ?"
+        params.append(limit)
+        rows = self.conn.execute(sql, params).fetchall()
+        return [
+            {
+                "id": r[0],
+                "user_id": r[1],
+                "username": r[2],
+                "occurred_at": r[3],
+                "props": _decode_props(r[4]),
+            }
+            for r in rows
+        ]
+
+    def get_server_event(self, event_id: str) -> dict | None:
+        """One server-emitted event by id — the read behind an idempotent
+        ``event_id`` (see ``emit_server_event``): a caller that derived the id
+        can check what was recorded without walking a window. Same row shape
+        as ``list_server_events``. Mirrors ``UsagePgRepository.get_server_event``."""
+        if not event_id:
+            return None
+        r = self.conn.execute(
+            """SELECT id, user_id, username, occurred_at, friction_tags
+               FROM usage_events WHERE id = ? AND source = 'server'""",
+            [event_id],
+        ).fetchone()
+        if r is None:
+            return None
+        return {"id": r[0], "user_id": r[1], "username": r[2], "occurred_at": r[3], "props": _decode_props(r[4])}
 
     def delete_older_than(self, days: int) -> int:
         """Retention prune — DELETE events older than now - days."""
@@ -1724,6 +1841,20 @@ class UsageRepository:
             except Exception:
                 pass
             raise
+
+
+def _decode_props(raw) -> dict:
+    """``friction_tags`` → the ``props`` dict ``emit_server_event`` wrote (``{}``
+    when NULL or not an object). One copy per module, matching the pair's style."""
+    if raw is None:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _percentile(values: list[float], p: float) -> float:

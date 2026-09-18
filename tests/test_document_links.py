@@ -3,13 +3,15 @@
 `app/chat/sources.py::_document_needles` already peels a citation ref down
 to the spellings a filename might have been written as; these tests check
 the OTHER half — matching those spellings against real ``corpus_files`` rows
-without ever surfacing a file the caller cannot already reach, and refusing
-to guess when more than one accessible file shares a name.
+without ever surfacing a file the caller cannot already reach, and never
+guessing which one when more than one accessible file shares a name — that
+case is reported (:func:`~app.chat.document_links.resolve_document_matches`),
+not silently dropped.
 """
 
 from __future__ import annotations
 
-from app.chat.document_links import attach_document_urls, resolve_document_url
+from app.chat.document_links import attach_document_urls, resolve_document_matches, resolve_document_url
 
 
 def _make_collection(*, owner: str, slug: str) -> str:
@@ -193,3 +195,63 @@ def test_a_directory_only_ref_never_resolves(e2e_env):
     _add_file(cid, "a.pdf")
 
     assert resolve_document_url("docs/", {"id": "u1"}) is None
+
+
+# ---------------------------------------------------------------------------
+# resolve_document_matches — the shared match set behind both the single-link
+# decision above and the citation panel's ambiguous branch (#2591)
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_document_matches_returns_the_one_match_as_a_single_element_list(e2e_env):
+    """The common case: exactly what `resolve_document_file` already builds
+    from it, just not unwrapped."""
+    cid = _make_collection(owner="u1", slug="board-docs")
+    fid = _add_file(cid, "Q3_Board_Review.pdf")
+
+    matches = resolve_document_matches("Q3_Board_Review.pdf", {"id": "u1"})
+
+    assert len(matches) == 1
+    assert matches[0]["url"] == f"/library/board-docs/f/{fid}"
+    assert matches[0]["file"]["id"] == fid
+    assert matches[0]["corpus"]["slug"] == "board-docs"
+
+
+def test_resolve_document_matches_is_empty_when_nothing_matches(e2e_env):
+    _make_collection(owner="u1", slug="board-docs")
+
+    assert resolve_document_matches("Nothing_Like_This.pdf", {"id": "u1"}) == []
+
+
+def test_resolve_document_matches_lists_every_accessible_file_when_the_name_is_ambiguous(e2e_env):
+    """Two distinct, independently accessible files answer to the same
+    citation — this is exactly the case `resolve_document_file` refuses to
+    guess between, and the panel needs the full list rather than a single
+    `None` to offer the reader a real choice (#2591)."""
+    cid_a = _make_collection(owner="u1", slug="finance-a")
+    cid_b = _make_collection(owner="u1", slug="finance-b")
+    fid_a = _add_file(cid_a, "Report.pdf")
+    fid_b = _add_file(cid_b, "Report.pdf")
+
+    matches = resolve_document_matches("Report.pdf", {"id": "u1"})
+
+    assert {m["file"]["id"] for m in matches} == {fid_a, fid_b}
+    urls = {m["url"] for m in matches}
+    assert urls == {f"/library/finance-a/f/{fid_a}", f"/library/finance-b/f/{fid_b}"}
+    # Still refuses to guess between them — the list is additive, not a
+    # replacement for the conservative single-link rule.
+    assert resolve_document_url("Report.pdf", {"id": "u1"}) is None
+
+
+def test_resolve_document_matches_never_lists_an_inaccessible_file(e2e_env):
+    """The ambiguous list is scoped by the same RBAC rule as the single-match
+    case — an admin's other tenant's private file must not appear as a
+    "pick one of these" option just because a caller could not reach it."""
+    cid = _make_collection(owner="someone_else", slug="private-docs")
+    _add_file(cid, "Report.pdf")
+    _add_file(_make_collection(owner="u1", slug="my-docs"), "Report.pdf")
+
+    matches = resolve_document_matches("Report.pdf", {"id": "u1"})
+
+    assert len(matches) == 1, "the inaccessible copy must not turn a single match into an ambiguous one"
+    assert matches[0]["corpus"]["slug"] == "my-docs"

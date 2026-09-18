@@ -46,9 +46,17 @@ def _version_lt(installed: str, latest: str) -> bool:
     """Is `installed` strictly older than `latest`?
 
     Prefer packaging.version.Version (PEP 440, handles pre-release tags).
-    Fall back to a naive dotted-int tuple for the simple N.N.N case if
-    packaging is somehow unavailable. Unparseable strings return False —
-    we'd rather miss an upgrade hint than prompt a silent downgrade.
+
+    The fallback must understand the LOCAL segment CI stamps onto every
+    published wheel (`0.101.0+2026.09.124`, see
+    `scripts/ci/stamp_build_version.py`). It used to split on "." and int()
+    every part, which raises on the "+" and returned False — so on any install
+    without `packaging`, every stamped version compared as "not newer" and the
+    CLI silently never upgraded again. That is the exact failure the stamp
+    exists to prevent, so the fallback has to be right, not merely present.
+
+    Unparseable strings still return False — we'd rather miss an upgrade hint
+    than prompt a silent downgrade.
     """
     try:
         from packaging.version import InvalidVersion, Version
@@ -58,12 +66,30 @@ def _version_lt(installed: str, latest: str) -> bool:
             pass
     except ImportError:
         pass
-    try:
-        a = tuple(int(x) for x in installed.split("."))
-        b = tuple(int(x) for x in latest.split("."))
-        return a < b
-    except ValueError:
+    a, b = _fallback_key(installed), _fallback_key(latest)
+    if a is None or b is None:
         return False
+    return a < b
+
+
+def _fallback_key(version: str) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+    """(release, local) for `X.Y.Z` and `X.Y.Z+a.b.c`, or None if unparseable.
+
+    Ordering matches PEP 440 for the shapes this project produces: release
+    parts first, then the local segment, and a version with no local segment
+    sorts BELOW the same release with one — so a pre-stamp install correctly
+    reads the first stamped build as an upgrade.
+
+    Non-numeric local parts return None rather than guessing an order for
+    them; nothing here produces one, and refusing is the safe direction.
+    """
+    release, sep, local = version.partition("+")
+    try:
+        rel = tuple(int(part) for part in release.split("."))
+        loc = tuple(int(part) for part in local.split(".")) if sep else ()
+    except ValueError:
+        return None
+    return rel, loc
 
 
 def is_disabled() -> bool:

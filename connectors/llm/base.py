@@ -43,6 +43,9 @@ class StructuredExtractor(Protocol):
             LLMAuthError: Invalid API key (permanent, do not retry).
             LLMRateLimitError: Rate limited (transient, retry with backoff).
             LLMTimeoutError: Timeout or connection error (transient, retry).
+            LLMQuotaExhaustedError: Account/workspace budget spent (permanent
+                until a billing boundary — distinct from LLMRateLimitError,
+                which clears in seconds; do not retry).
             LLMFormatError: Invalid JSON or unexpected structure.
             LLMRefusalError: Model refused due to safety filter.
         """

@@ -807,7 +807,7 @@ class TestPostServerConfigAuditLog:
         when it existed (no merge). Combined with the editor's narrow-write
         strategy, the first save deleted static-only sections (datasets,
         corporate_memory, openmetadata) from every runtime get_value() /
-        get_datasets() call. This test exercises the actual call path the
+        get_value("datasets", ...) call. This test exercises the actual call path the
         rest of the app uses, not just the overlay's on-disk shape."""
         import yaml as _yaml
 

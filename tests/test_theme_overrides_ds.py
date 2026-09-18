@@ -129,8 +129,9 @@ class TestThemeCssOverridesMapping:
         }
 
     def test_font_url_is_not_emitted_as_a_css_variable(self, monkeypatch):
-        """`font_url` drives a `<link rel="stylesheet">`, not a custom
-        property — it must never leak into the variable dict."""
+        """`font_url` was a stylesheet URL (retired, nothing renders it),
+        never a custom property — a value left in an older overlay must
+        not leak into the variable dict."""
         import app.instance_config as ic
 
         monkeypatch.setattr(

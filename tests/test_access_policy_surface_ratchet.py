@@ -84,6 +84,11 @@ _SCAN_ROOTS = (
     # `catalog_view.table_columns` is where the column list's
     # `effective_schema` filter lives now (#2258).
     REPO_ROOT / "app" / "web" / "catalog_view.py",
+    # `app/services/` holds the query-reach rule the chat landing and the
+    # memory follow-up chip share (`chat_reach.queryable_tables`, spec
+    # 2026-09-16 §2.3) — extracted out of `router.py`, so it is scanned for
+    # the same reason `catalog_view.py` above is.
+    REPO_ROOT / "app" / "services",
     REPO_ROOT / "services",
     REPO_ROOT / "app" / "worker",
     REPO_ROOT / "app" / "chat",
@@ -571,6 +576,28 @@ EXEMPT: frozenset[str] = frozenset(
         # take a `table_id` and produce a relation/SQL/schema for reading that
         # table's content, and this node reads no table.
         "app/web/router.py::_registry_href_for_metric",
+        # The chat landing's metric FALLBACK — the suggested questions it
+        # offers when no data package in reach has an authored one. Same shape
+        # as `_registry_href_for_metric` above and for the same reason: it
+        # calls `get_accessible_tables` only to resolve table IDS, deciding
+        # whether a data package's questions or a metric DEFINITION may be
+        # offered to this caller at all before either goes on the page. It
+        # reads no row, no column list and not even the metric's SQL — the
+        # resolver's four functions each take a `table_id` and produce a
+        # relation/SQL/schema for reading that table's content, and this node
+        # reads no table.
+        #
+        # Was `_chat_default_starters`, which made the call inline. The chat
+        # landing has two gates that both owe this question (the authored
+        # questions and the metric fallback), so it moved into one helper they
+        # share — the exemption follows the call, and the reasoning is
+        # unchanged because what the call is FOR did not change. It moved
+        # once more (spec 2026-09-16 §2.3) out of `router.py` into
+        # `app/services/chat_reach.py`, where the memory follow-up chip under
+        # a chat answer applies the same reach gate; `router.py::
+        # _chat_queryable_tables` is now a thin delegate with no call of its
+        # own.
+        "app/services/chat_reach.py::queryable_tables",
         # ── estimate-only: a BQ dry-run byte/row/cost NUMBER, never row
         # content or a column list. select/where/order_by are validated
         # against `build_schema`'s (COVERED) effective schema via

@@ -248,8 +248,8 @@ locals {
   # partial branding (e.g. a logo but no theme colours) emits exactly its subset.
   #
   # D1 (config-ownership remediation, 2026-08): `theme` (the palette NAME —
-  # "blue"/"paper"/etc., not the colour-override `theme:` block below) and
-  # `experience` moved into this seed from an always-wins `.env` line the
+  # "blue"/"paper"/etc., not the colour-override `theme:` block below) moved
+  # into this seed from an always-wins `.env` line the
   # startup script used to rewrite on EVERY boot, which permanently shadowed
   # the admin UI's `/admin/server-config` control of the same knob. Seeded
   # here instead: Terraform still sets the day-1 value, the admin UI owns it
@@ -268,7 +268,6 @@ locals {
         copyright   = try(inst.copyright, "")
         favicon     = try(inst.favicon, "")
         theme       = try(inst.theme, "")
-        experience  = try(inst.experience, "")
         home_route  = var.home_route
       } : k => v if v != null && v != ""
     }
@@ -288,12 +287,11 @@ locals {
         warning        = try(inst.theme_colors.warning, null)
         error          = try(inst.theme_colors.error, null)
         font_primary   = try(inst.theme_colors.font_primary, null)
-        font_url       = try(inst.theme_colors.font_url, null)
         radius         = try(inst.theme_colors.radius, null)
       } : k => v if v != null && v != ""
     }
   }
-  # D1: studio toggle — same first-boot-seed handoff as theme/experience/
+  # D1: studio toggle — same first-boot-seed handoff as theme/
   # home_route above, module-wide (studio_enabled applies uniformly to every
   # VM, mirroring its historical `var.studio_enabled` env behavior). Emitted
   # only when explicitly TRUE, and the variable defaults to false: the app's
@@ -760,30 +758,33 @@ resource "google_compute_instance" "vm" {
   }
 
   metadata_startup_script = templatefile("${path.module}/startup-script.sh.tpl", {
-    customer_name       = var.customer_name
-    image_repo          = var.image_repo
-    image_tag           = each.value.image_tag
-    app_mem_limit       = each.value.app_mem_limit
-    scheduler_mem_limit = each.value.scheduler_mem_limit
-    app_cpus            = each.value.app_cpus
-    scheduler_cpus      = each.value.scheduler_cpus
-    upgrade_mode        = each.value.upgrade_mode
-    upgrade_schedule    = each.value.upgrade_schedule
-    tls_mode            = each.value.tls_mode
-    domain              = each.value.domain
-    domain_alias        = each.value.domain_alias
+    customer_name             = var.customer_name
+    image_repo                = var.image_repo
+    caddy_image               = var.caddy_image
+    postgres_image            = var.postgres_image
+    image_tag                 = each.value.image_tag
+    app_mem_limit             = each.value.app_mem_limit
+    scheduler_mem_limit       = each.value.scheduler_mem_limit
+    app_cpus                  = each.value.app_cpus
+    scheduler_cpus            = each.value.scheduler_cpus
+    upgrade_mode              = each.value.upgrade_mode
+    upgrade_schedule          = each.value.upgrade_schedule
+    upgrade_max_defer_seconds = each.value.upgrade_max_defer_seconds
+    tls_mode                  = each.value.tls_mode
+    domain                    = each.value.domain
+    domain_alias              = each.value.domain_alias
     # ui_layout is deliberately NOT forwarded: the rail chrome is
     # unconditional in the app (Wave 0, 2026-08), so there is no env line to
     # write. The variable stays declared + validated in variables.tf so a root
     # still asking for "topnav" fails the plan instead of silently getting rail.
     #
-    # theme / experience are likewise NOT forwarded as separate template vars
+    # theme is likewise NOT forwarded as a separate template var
     # (D1, 2026-08): they ride the `instance_branding_b64` first-boot seed
     # blob below instead of an always-wins `.env` line — see
     # `instance_brand_scalars` above.
     # Web-chat provider pin (AGNES_CHAT_PROVIDER) — "" writes no env line and
-    # the instance follows instance.yaml / the app default. Unlike theme/
-    # experience above, this ONE stays an env line: it pins deployment-
+    # the instance follows instance.yaml / the app default. Unlike theme
+    # above, this ONE stays an env line: it pins deployment-
     # provisioned backing (the kai-agent sidecar / apps-runner), not a pure
     # presentation choice, so it is out of scope for the D1 handoff.
     chat_provider = each.value.chat_provider
@@ -808,7 +809,7 @@ resource "google_compute_instance" "vm" {
     runtime_secret_env              = var.runtime_secret_env
     runtime_secret_env_multiline    = var.runtime_secret_env_multiline
     # home_route / studio_enabled are likewise NOT forwarded as separate
-    # template vars (D1, 2026-08) — see the theme/experience note above; both
+    # template vars (D1, 2026-08) — see the theme note above; both
     # ride instance_branding_b64 now.
     data_apps_enabled             = each.value.data_apps_enabled
     data_apps_subdomain_base      = each.value.data_apps_subdomain_base

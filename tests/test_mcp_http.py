@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -528,6 +529,7 @@ class TestToolRegistration:
             "issue_queue_list",
             "issue_reply",
             "issue_resolve",
+            "issue_unlink_external",
             # Job management for scheduler — list, get, enqueue tasks.
             # Triple-surface with GET /api/jobs + GET /api/jobs/{job_id} +
             # POST /api/jobs + `agnes admin jobs`.
@@ -597,6 +599,10 @@ class TestToolRegistration:
             # /api/v1/agents/{slug}/responses + `agnes agent list`/`ask`.
             "agent_list",
             "agent_ask",
+            # Non-admin owner-scoped read of a background `agent_response`
+            # job's status/result — the counterpart to `admin_job_get` for a
+            # caller who is not an admin. Mirrors GET /api/v1/jobs/{job_id}.
+            "agent_job_get",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
             # `agnes agent usage`.
@@ -638,6 +644,10 @@ class TestToolRegistration:
             # on a managed/linked app. Triple-surface with PATCH
             # /api/data-apps/{slug} + `agnes app set-description`.
             "data_app_set_description",
+            # The create path linked apps never had (#2345): catalogue an
+            # externally hosted app as a grantable `linked` row. Triple-surface
+            # with POST /api/data-apps (repo_mode='linked') + `agnes app link`.
+            "data_app_link",
             # Owner-scoped sharing + data-identity for the `data_app` resource
             # type (TCRD-291). Triple-surface with GET/PUT
             # /api/sharing/data_app/{slug} + GET /api/sharing/groups +
@@ -1276,14 +1286,14 @@ class TestMarketplaceLifecycleTools:
 
 
 class TestServerInfoTool:
-    def test_returns_health_and_email(self):
+    def test_returns_health_and_admin_flag(self):
         mod = _import_mod()
 
         def _side(url, **kw):
             if "/api/health" in url:
                 return _mock_resp({"status": "ok"})
-            if "/api/me" in url:
-                return _mock_resp({"email": "analyst@test.com"})
+            if "/api/me/effective-access" in url:
+                return _mock_resp({"is_admin": True, "items": [], "tables": []})
             return _mock_resp({})
 
         with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
@@ -1293,7 +1303,61 @@ class TestServerInfoTool:
 
         assert result["authenticated"] is True
         assert result["health"] == {"status": "ok"}
-        assert result["user_email"] == "analyst@test.com"
+        assert result["is_admin"] is True
+
+    def test_an_unreadable_authority_check_omits_the_flag_rather_than_denying(self):
+        """Absent, never ``False``. A caller reasoning about its own authority
+        must be able to tell "could not read it" from "you are not an admin";
+        collapsing the two is how the prompt bug this guards against started.
+        """
+        mod = _import_mod()
+
+        def _side(url, **kw):
+            if "/api/health" in url:
+                return _mock_resp({"status": "ok"})
+            raise ConnectionError("refused")
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(side_effect=_side)
+            result = _run(mod.server_info())
+
+        assert "is_admin" not in result
+
+    def test_every_path_it_reads_is_one_the_app_actually_serves(self, shared_app):
+        """The regression this class missed for its whole life.
+
+        Both transports read ``/api/me`` for the caller's email — a path the
+        app does not serve, so the advertised ``user_email`` was never
+        populated in production while this file's mocked-transport tests
+        passed. Mocking the transport cannot catch that, so assert the URLs
+        against the app's own route table instead.
+        """
+        import ast
+        import re
+
+        served = {getattr(r, "path", "") for r in shared_app.routes} - {""}
+
+        def _paths_read_by_server_info(module_path: str) -> list[str]:
+            """Every ``/api/...`` literal in ``server_info``'s executable body.
+
+            Parsed rather than grepped, and with the docstring dropped: this
+            function's own docstring names ``/api/me`` as the path that used
+            to be read, which a text scan would pick up as a live call.
+            """
+            tree = ast.parse(Path(module_path).read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef) and node.name == "server_info":
+                    body = node.body[1:] if ast.get_docstring(node) else node.body
+                    src = "\n".join(ast.unparse(stmt) for stmt in body)
+                    return re.findall(r"/api/[a-z0-9\-/_]+", src)
+            raise AssertionError(f"no server_info in {module_path}")
+
+        for module_path in ("app/api/mcp/foundation_tools.py", "cli/mcp/server.py"):
+            paths = _paths_read_by_server_info(module_path)
+            assert paths, f"extracted no paths from {module_path} — the guard would pass vacuously"
+            for path in paths:
+                assert path in served, f"{module_path}'s server_info reads {path}, which no route serves"
 
     def test_health_unreachable_doesnt_crash(self):
         mod = _import_mod()

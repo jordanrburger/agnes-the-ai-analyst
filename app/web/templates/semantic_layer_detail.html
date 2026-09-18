@@ -156,7 +156,7 @@
 {% set page_hero_subtitle = model_description %}
 
 {% block toolbar %}
-<div class="slb-meta" data-csrf="{{ csrf_token }}" data-model-slug="{{ slug }}">
+<div class="slb-meta" data-csrf="{{ csrf_token }}" data-model-slug="{{ slug }}" data-model-id="{{ resolved_model_id or '' }}">
     {% if is_imported %}
     <span class="badge">Imported from {{ source_label }}</span>
     {% else %}
@@ -204,6 +204,16 @@
 </div>
 {% endif %}
 
+{# The row pin (Devin review, #2534 follow-on): every link this page builds
+   below — the filter form, the filter chip's clear link, and every object
+   link in the tables further down — used to drop `model_id` even when the
+   page itself was reached with one, so navigating past this page fell back
+   to slug-only resolution and could land on a DIFFERENT same-slug row than
+   the one on screen (the tab strip above already carried it; these did
+   not). `_mid_qs` is the query fragment every such link appends, empty when
+   there is nothing to pin. #}
+{% set _mid_qs = ('model_id=' ~ (model_id | urlencode)) if model_id else '' %}
+
 {# A GET form, enhanced to filter as you type. It stays a form on purpose:
    the server still honours `?q=`, so a deep link, a bookmark and a no-JS
    client all work exactly as before. What the script adds is that you no
@@ -213,6 +223,7 @@
    markup: without JS it is the only way to submit. #}
 <form class="slb-filter" method="get" action="/semantic-layer/{{ slug }}" id="slb-filter-form">
     <input type="hidden" name="tab" value="{{ active_tab }}">
+    {% if resolved_model_id %}<input type="hidden" name="model_id" value="{{ resolved_model_id }}">{% endif %}
     <input type="search" name="q" value="{{ q }}" placeholder="Filter {{ active_tab }}&hellip;" aria-label="Filter {{ active_tab }}">
     <button type="submit" class="btn btn-secondary btn-sm" id="slb-filter-submit">Filter</button>
 </form>
@@ -227,7 +238,7 @@
 <div class="slb-filter-chip" data-testid="slb-filter-chip">
     <span class="slb-filter-chip__label">filter:</span>
     <span class="slb-filter-chip__value">{{ q }}</span>
-    <a class="slb-filter-chip__x" href="/semantic-layer/{{ slug }}?tab={{ active_tab }}"
+    <a class="slb-filter-chip__x" href="/semantic-layer/{{ slug }}?tab={{ active_tab }}{{ '&' ~ _mid_qs if _mid_qs else '' }}"
        aria-label="Remove filter &ldquo;{{ q }}&rdquo;">&times;</a>
 </div>
 {% endif %}
@@ -241,11 +252,11 @@
         <tbody>
             {% for d in datasets %}
             <tr>
-                <td><a href="/semantic-layer/{{ slug }}/dataset:{{ d.name | urlencode }}">{{ d.name }}</a></td>
+                <td><a href="/semantic-layer/{{ slug }}/dataset:{{ d.name | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ d.name }}</a></td>
                 <td>{{ d.source or "—" }}</td>
                 <td>{{ (d.fields or []) | length }}</td>
                 <td>{{ d.description or "" }}</td>
-                <td><a class="slb-cross-link" href="/semantic-layer/{{ slug }}?tab=metrics&amp;q={{ d.name | urlencode }}">metrics on this dataset &rarr;</a></td>
+                <td><a class="slb-cross-link" href="/semantic-layer/{{ slug }}?tab=metrics&amp;q={{ d.name | urlencode }}{{ ('&amp;' ~ _mid_qs) if _mid_qs else '' }}">metrics on this dataset &rarr;</a></td>
             </tr>
             {% endfor %}
         </tbody>
@@ -265,14 +276,14 @@
         <tbody>
             {% for m in metrics %}
             <tr>
-                <td><a href="/semantic-layer/{{ slug }}/metric:{{ m.name | urlencode }}">{{ m.name }}</a></td>
+                <td><a href="/semantic-layer/{{ slug }}/metric:{{ m.name | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ m.name }}</a></td>
                 <td>{{ m.description or "" }}</td>
                 <td>
                     {% for de in (m.expression.dialects if m.expression else []) %}
                     <span class="badge">{{ de.dialect }}</span>
                     {% endfor %}
                 </td>
-                <td><a class="slb-cross-link" href="/semantic-layer/{{ slug }}?tab=constraints&amp;q={{ m.name | urlencode }}">constraints on this metric &rarr;</a></td>
+                <td><a class="slb-cross-link" href="/semantic-layer/{{ slug }}?tab=constraints&amp;q={{ m.name | urlencode }}{{ ('&amp;' ~ _mid_qs) if _mid_qs else '' }}">constraints on this metric &rarr;</a></td>
             </tr>
             {% endfor %}
         </tbody>
@@ -292,7 +303,7 @@
         <tbody>
             {% for c in constraints %}
             <tr>
-                <td><a href="/semantic-layer/{{ slug }}/constraint:{{ c.name | urlencode }}">{{ c.name }}</a></td>
+                <td><a href="/semantic-layer/{{ slug }}/constraint:{{ c.name | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ c.name }}</a></td>
                 <td>{{ c.constraint_type or "—" }}</td>
                 <td><code class="slb-rule-code">{{ c.rule or "" }}</code></td>
                 <td>
@@ -321,9 +332,9 @@
         <tbody>
             {% for r in relationships %}
             <tr>
-                <td><a href="/semantic-layer/{{ slug }}/relationship:{{ r.name | urlencode }}">{{ r.name }}</a></td>
-                <td>{% if r.from_linkable %}<a href="/semantic-layer/{{ slug }}/dataset:{{ r.from | urlencode }}">{{ r.from }}</a>{% else %}{{ r.from }}{% endif %}</td>
-                <td>{% if r.to_linkable %}<a href="/semantic-layer/{{ slug }}/dataset:{{ r.to | urlencode }}">{{ r.to }}</a>{% else %}{{ r.to }}{% endif %}</td>
+                <td><a href="/semantic-layer/{{ slug }}/relationship:{{ r.name | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ r.name }}</a></td>
+                <td>{% if r.from_linkable %}<a href="/semantic-layer/{{ slug }}/dataset:{{ r.from | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ r.from }}</a>{% else %}{{ r.from }}{% endif %}</td>
+                <td>{% if r.to_linkable %}<a href="/semantic-layer/{{ slug }}/dataset:{{ r.to | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ r.to }}</a>{% else %}{{ r.to }}{% endif %}</td>
                 <td>{{ (r.from_columns or []) | join(', ') }} = {{ (r.to_columns or []) | join(', ') }}</td>
             </tr>
             {% endfor %}
@@ -344,7 +355,7 @@
         <tbody>
             {% for g in glossary %}
             <tr>
-                <td><a href="/semantic-layer/{{ slug }}/glossary:{{ g.term | urlencode }}">{{ g.term }}</a></td>
+                <td><a href="/semantic-layer/{{ slug }}/glossary:{{ g.term | urlencode }}{{ ('?' ~ _mid_qs) if _mid_qs else '' }}">{{ g.term }}</a></td>
                 <td>{{ g.definition or "" }}</td>
                 <td>{{ (g.see_also or []) | join(', ') }}</td>
             </tr>
@@ -456,6 +467,17 @@
   if (!meta) return;
   var csrf = meta.dataset.csrf || "";
   var slug = meta.dataset.modelSlug || "";
+  // `_resolve_model` (app/api/semantic_models.py) accepts either the row's
+  // opaque id or its slug — prefer the id here so a mutation always targets
+  // the EXACT row this page is showing. Slugs are unique only within one
+  // (source, source_ref): on a duplicate-slug model, a slug-only request
+  // would resolve to the newest same-slug row instead, silently detaching
+  // or reattaching a different model than the one on screen (Devin Review
+  // on #2467). The id is always present regardless of backend — only the
+  // sync_mode/detached_at columns above are Postgres-only (A3 ratchet) —
+  // so this is a bare fallback for a template render that somehow lost it,
+  // not a real per-backend split.
+  var modelRef = meta.dataset.modelId || slug;
 
   function post(path, body) {
     return fetch(path, {
@@ -489,7 +511,7 @@
   if (detachBtn) {
     detachBtn.addEventListener("click", async function () {
       if (!(await confirmModal("Detach this model? Sync will stop overwriting it until you re-attach."))) return;
-      handle(detachBtn, "/api/admin/semantic-models/" + encodeURIComponent(slug) + "/detach", {
+      handle(detachBtn, "/api/admin/semantic-models/" + encodeURIComponent(modelRef) + "/detach", {
         confirm_detach: true,
       });
     });
@@ -499,7 +521,7 @@
   if (reattachBtn) {
     reattachBtn.addEventListener("click", async function () {
       if (!(await confirmModal("Re-attach this model? Your local edits will be replaced by the source's version at the next sync."))) return;
-      handle(reattachBtn, "/api/admin/semantic-models/" + encodeURIComponent(slug) + "/reattach", {
+      handle(reattachBtn, "/api/admin/semantic-models/" + encodeURIComponent(modelRef) + "/reattach", {
         confirm_reattach: true,
       });
     });

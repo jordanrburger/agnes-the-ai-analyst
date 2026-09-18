@@ -385,8 +385,8 @@ YAML
     # Vendor-neutral per-instance branding (logo_svg / brand / subtitle /
     # copyright / favicon / theme colours / custom_scripts) PLUS — since D1,
     # 2026-08 — the presentation knobs that used to be always-wins `.env`
-    # lines: `instance.theme` (palette name), `instance.experience`,
-    # `instance.home_route`, `studio.enabled` and — D1 residual —
+    # lines: `instance.theme` (palette name), `instance.home_route`,
+    # `studio.enabled` and — D1 residual —
     # `data_source.type` (the connector type: keboola/bigquery/local). All
     # of it comes from the Terraform variables, pre-rendered to a base64'd
     # top-level `instance:` + `theme:` + `studio:` + `data_source:` YAML
@@ -502,6 +502,21 @@ case "$IMAGE_HOST" in
     *-docker.pkg.dev) gcloud auth configure-docker "$IMAGE_HOST" --quiet \
         || echo "WARN: gcloud auth configure-docker $IMAGE_HOST failed — the image pull will likely fail below" >&2 ;;
 esac
+%{ if caddy_image != "" || postgres_image != "" ~}
+# Pinned caddy_image / postgres_image: the same best-effort registry auth,
+# keyed on each reference's own host. Compose pulls them in section 5 and on
+# every agnes-auto-upgrade tick, both as root, so the helper carries over.
+# --- third-party-image-registry-auth begin (extracted + executed by tests/test_third_party_image_pins.py) ---
+for PINNED_IMAGE in "${caddy_image}" "${postgres_image}"; do
+    [ -n "$PINNED_IMAGE" ] || continue
+    PINNED_IMAGE_HOST="$${PINNED_IMAGE%%/*}"
+    case "$PINNED_IMAGE_HOST" in
+        *-docker.pkg.dev) gcloud auth configure-docker "$PINNED_IMAGE_HOST" --quiet \
+            || echo "WARN: gcloud auth configure-docker $PINNED_IMAGE_HOST failed — the $PINNED_IMAGE pull will likely fail" >&2 ;;
+    esac
+done
+# --- third-party-image-registry-auth end ---
+%{ endif ~}
 docker pull "$${IMAGE_REPO}:$${IMAGE_TAG}"
 EXTRACT_CONTAINER=$(docker create "$${IMAGE_REPO}:$${IMAGE_TAG}")
 trap "docker rm '$EXTRACT_CONTAINER' >/dev/null 2>&1 || true" EXIT
@@ -1253,11 +1268,20 @@ fi
 # trips app/main.py's RFC 8414 issuer check so the streamable MCP connector
 # degrades gracefully — both intended for a direct-access plain-HTTP
 # deployment; a fronted deployment should set a domain or hand-set
-# SERVER_URL. AGNES_INTERNAL_URL is not a module-level knob: the .env
-# heredoc below rewrites the file wholesale each boot and has never carried
-# that variable, so no module-provisioned VM can rely on it and auto-setting
-# SERVER_URL shadows nothing here (split-horizon support would be a new
-# module variable, not an .env edit).
+# SERVER_URL.
+#
+# Split horizon (#2418): SERVER_URL is the PUBLIC origin, which is exactly
+# what a `chat_provider = "docker"` sandbox cannot reach — under the secure
+# default `chat.docker_egress_mode: none` it sits on an internal bridge with
+# no route off the host and no external DNS, so on a domain VM every chat
+# turn died with ECONNRESET. The app now resolves the docker rails from
+# AGNES_INTERNAL_URL first, which makes the fix one derived .env line rather
+# than the new module variable this comment used to call for: the value is
+# fully determined by the compose file this module itself deploys (service
+# `app`, port 8000), so there is nothing for a caller to choose. Emitted
+# below only for the docker provider — the only one whose sandbox needs it —
+# and an operator-edited value in the existing .env wins, the same
+# precedence SERVER_URL uses here.
 EXISTING_SERVER_URL=""
 if [ -f "$APP_DIR/.env" ]; then
     EXISTING_SERVER_URL=$(grep -E '^SERVER_URL=' "$APP_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"' || true)
@@ -1317,6 +1341,30 @@ SERVER_URL_LINE=""
 if [ -n "$SERVER_URL" ]; then
     SERVER_URL_LINE="SERVER_URL=$SERVER_URL"
 fi
+
+# AGNES_INTERNAL_URL — the container-reachable twin of SERVER_URL, read ONLY
+# by the chat sandbox rails (app/chat/config.py::sandbox_rails_url), where it
+# takes precedence over SERVER_URL for `chat.provider: docker`. See the split
+# horizon note above.
+# --- agnes-internal-url begin (executable block, guarded by
+# tests/test_startup_chat_provider_toggle.py — keep the markers)
+AGNES_INTERNAL_URL_LINE=""
+%{ if chat_provider == "docker" ~}
+EXISTING_AGNES_INTERNAL_URL=""
+if [ -f "$APP_DIR/.env" ]; then
+    EXISTING_AGNES_INTERNAL_URL=$(grep -E '^AGNES_INTERNAL_URL=' "$APP_DIR/.env" | head -1 | cut -d= -f2- | tr -d '"' || true)
+fi
+if [ -n "$EXISTING_AGNES_INTERNAL_URL" ]; then
+    AGNES_INTERNAL_URL_LINE="AGNES_INTERNAL_URL=$EXISTING_AGNES_INTERNAL_URL"
+else
+    # `app` is the compose service name in the docker-compose.yml this module
+    # deploys, attached to agnes-apps-internal precisely so a no-route-out
+    # sandbox can still reach the rails. Deliberately NOT derived from DOMAIN
+    # or the VM's external IP: neither resolves from inside that network.
+    AGNES_INTERNAL_URL_LINE="AGNES_INTERNAL_URL=http://app:8000"
+fi
+%{ endif ~}
+# --- agnes-internal-url end
 
 # Select the docker-compose overlay set from the persisted backend state.
 # instance.yaml is written above only when absent, so a VM an operator migrated
@@ -1446,7 +1494,7 @@ services:
       dispatcher-pg:
         condition: service_healthy
   dispatcher-pg:
-    image: postgres:16-alpine
+    image: $${AGNES_POSTGRES_IMAGE:-postgres:16-alpine}
     restart: always
     environment:
       POSTGRES_USER: dispatcher
@@ -1891,7 +1939,7 @@ services:
       kai-agent-pg:
         condition: service_healthy
   kai-agent-pg:
-    image: postgres:16-alpine
+    image: $${AGNES_POSTGRES_IMAGE:-postgres:16-alpine}
     restart: always
     environment:
       POSTGRES_USER: kai
@@ -1922,6 +1970,7 @@ cat > "$APP_DIR/.env" <<ENVEOF
 JWT_SECRET_KEY=$JWT_KEY
 SESSION_SECRET=$SESSION_KEY
 $SERVER_URL_LINE
+$AGNES_INTERNAL_URL_LINE
 DATA_DIR=$DATA_MNT
 KEBOOLA_STORAGE_TOKEN=$KEBOOLA_TOKEN
 KEBOOLA_STACK_URL=$KEBOOLA_STACK_URL
@@ -1941,6 +1990,12 @@ AGNES_OTEL_CAPTURE_CONTENT=${otlp_capture_content}
 DOMAIN=$DOMAIN
 AGNES_TAG=$EFFECTIVE_AGNES_TAG
 AGNES_IMAGE_REPO=$IMAGE_REPO
+%{ if caddy_image != "" ~}
+AGNES_CADDY_IMAGE=${caddy_image}
+%{ endif ~}
+%{ if postgres_image != "" ~}
+AGNES_POSTGRES_IMAGE=${postgres_image}
+%{ endif ~}
 AGNES_APP_MEM_LIMIT=$RESOLVED_APP_MEM_LIMIT
 AGNES_SCHEDULER_MEM_LIMIT=$RESOLVED_SCHEDULER_MEM_LIMIT
 AGNES_APP_CPUS=${app_cpus}
@@ -1992,6 +2047,11 @@ AGNES_PG_MAX_CONNECTIONS=$AGNES_PG_MAX_CONNECTIONS
 # extraction-worker=N` the boot sequence below uses, instead of silently
 # collapsing to one replica on the next tick.
 AGNES_EXTRACTION_WORKER_REPLICAS=$RESOLVED_EXTRACTION_WORKER_REPLICAS
+%{ if upgrade_max_defer_seconds != "" ~}
+# Cap on how long agnes-auto-upgrade.sh defers a pending recreate while a
+# sync / data-refresh runs. Absent = unbounded (the historical behavior).
+AGNES_UPGRADE_MAX_DEFER_SECONDS=${upgrade_max_defer_seconds}
+%{ endif ~}
 %{ if dispatcher_enabled ~}
 DISPATCHER_IMAGE=${dispatcher_image}
 DISPATCHER_PG_PASSWORD=$DISPATCHER_PG_PASSWORD

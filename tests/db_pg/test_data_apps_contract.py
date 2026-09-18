@@ -299,6 +299,90 @@ def test_reappearing_linked_app_relinks_losslessly(repo):
     assert {r["slug"] for r in repo.list_linked()} == {"r1"}
 
 
+def test_an_empty_override_clears_rather_than_falls_through(repo):
+    """`effective_description` keys on IS NOT NULL, not truthiness: an empty
+    override is a deliberate "no description", and the old `or` chain read it
+    as unset and returned the synced text instead (Devin Review on #2549).
+    `None` still means no override."""
+    repo.upsert_linked(
+        slug="kbc-d", source_ref="c:d", name="D", description="synced", external_url="https://example.com/d"
+    )
+    assert repo.effective_description(repo.get_by_slug("kbc-d")) == "synced"
+
+    assert repo.set_description_override("kbc-d", "") is True
+    assert repo.effective_description(repo.get_by_slug("kbc-d")) == ""
+
+    assert repo.set_description_override("kbc-d", None) is True
+    assert repo.effective_description(repo.get_by_slug("kbc-d")) == "synced"
+
+
+def test_create_linked_unmanaged_has_no_provenance(repo):
+    """An operator-linked app (#2345): `managed=False`, `source_ref=None`.
+    Both halves matter — `managed` is what keeps a sync sweep off it, and a
+    NULL (not '') `source_ref` is what keeps two hand-linked rows from looking
+    like the same provenance."""
+    app_id = repo.create_linked(
+        slug="legacy-bi",
+        name="Legacy BI",
+        external_url="https://bi.example.com/",
+        source_ref=None,
+        owner_user_id="u1",
+        managed=False,
+    )
+    row = repo.get(app_id)
+    assert row["repo_mode"] == "linked"
+    assert row["state"] == "linked"
+    assert bool(row["managed"]) is False
+    assert row["source_ref"] is None
+    assert row["owner_user_id"] == "u1"
+    # It is a linked app like any other as far as reads go.
+    assert {r["slug"] for r in repo.list_linked()} == {"legacy-bi"}
+    # A second one does not collide on the empty provenance.
+    repo.create_linked(
+        slug="team-wiki",
+        name="Wiki",
+        external_url="https://wiki.example.com/",
+        source_ref=None,
+        owner_user_id="u1",
+        managed=False,
+    )
+    assert repo.get_by_source_ref("") is None
+    assert len(repo.list_linked()) == 2
+
+
+def test_soft_delete_never_touches_an_unmanaged_linked_row(repo):
+    """The sweep retires rows whose UPSTREAM app disappeared. An operator's
+    link has no upstream, so it must be out of the sweep's reach even when its
+    `source_ref` would match the prefix — the scope is `managed`, not the
+    prefix alone (the prefix is per-connection, and a hand-linked row is not
+    any connection's to retire)."""
+    repo.upsert_linked(
+        slug="synced", source_ref="conn1:a", name="Synced", description="", external_url="https://example.com/a"
+    )
+    repo.create_linked(
+        slug="hand-linked",
+        name="Hand linked",
+        external_url="https://example.com/manual",
+        # Deliberately inside conn1's prefix: proves the guard is `managed`,
+        # not merely "an operator row happens to have no source_ref".
+        source_ref="conn1:manual",
+        owner_user_id="u1",
+        managed=False,
+    )
+
+    hidden = repo.soft_delete_missing_linked(source_ref_prefix="conn1:", keep_source_refs=[])
+    assert hidden == 1, "only the sync-owned row is retired"
+    assert {r["slug"] for r in repo.list_linked()} == {"hand-linked"}
+    assert repo.get_by_slug("hand-linked")["state"] == "linked"
+
+
+def test_create_linked_still_defaults_to_managed(repo):
+    """The ingest reconciler calls `create_linked` without `managed=`; its rows
+    must stay sync-owned or the sweep stops retiring anything."""
+    repo.create_linked(slug="ingested", name="I", external_url="https://example.com/i", source_ref="conn9:i")
+    assert bool(repo.get_by_slug("ingested")["managed"]) is True
+
+
 def test_data_identity_default_and_set(repo, backend):
     """`data_identity` is a Postgres-only column (A3: revision 0113, no DuckDB
     ladder step). Both backends READ as 'owner' by default through the

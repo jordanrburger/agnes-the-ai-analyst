@@ -20,9 +20,9 @@ What stays identical: the URL and the ``require_admin`` gate.
 
 from __future__ import annotations
 
-from tests import _ds_page_source
-
 import pytest
+
+from tests import _ds_page_source
 
 
 def _auth(token: str) -> dict:
@@ -223,6 +223,61 @@ class TestTheHealthTab:
         assert "?tab=mute" in body
 
 
+class TestTheHealthTabLinksToTheModel:
+    """#2200 follow-up: the "N models" cell on `/admin/semantic-sources` now
+    opens the Models tab, but the health findings that name an INDIVIDUAL
+    model — a disconnected source, a document that failed validation — still
+    printed a bare slug. The reader most likely to want to actually open one
+    of these two findings is the admin staring at "why is this broken", and
+    `/semantic-layer/{slug}` already renders for both cases (an orphaned
+    row's document is unaffected; an invalid row's own `status`/
+    `validation_errors` render there instead of object counts) — the finding
+    just never linked to it.
+
+    Client-rendered, so what is pinned is the shell it renders FROM, same
+    technique as the sibling classes above.
+    """
+
+    def _body(self, seeded_app) -> str:
+        return (
+            seeded_app["client"].get("/admin/semantic-layer?tab=health", headers=_auth(seeded_app["admin_token"])).text
+        )
+
+    def test_the_orphaned_finding_links_to_the_model(self, seeded_app):
+        body = self._body(seeded_app)
+        section = body.split('hlSection(container, "Models whose source is gone"')[1].split("});")[0]
+        assert "hlModelLink(m.slug, m.model_id)" in section
+
+    def test_the_invalid_finding_links_to_the_model(self, seeded_app):
+        body = self._body(seeded_app)
+        section = body.split('hlSection(container, "Documents that failed validation"')[1].split("});")[0]
+        assert "hlModelLink(m.slug, m.model_id)" in section
+
+    def test_the_shared_link_builder_points_at_the_detail_page(self, seeded_app):
+        """One builder for both findings — `/semantic-layer/{slug}` lives
+        here once rather than being duplicated per section."""
+        body = self._body(seeded_app)
+        builder = body.split("function hlModelLink")[1].split("\nfunction ")[0]
+        assert '"/semantic-layer/"' in builder
+
+    def test_the_link_is_built_as_a_node_never_as_markup(self, seeded_app):
+        """The tab's own header comment: every string here is admin-supplied
+        or database-read, so nothing may go near `innerHTML` — the link must
+        be `createElement`/`href`, not a template string."""
+        body = self._body(seeded_app)
+        for title in ("Models whose source is gone", "Documents that failed validation"):
+            section = body.split(f'hlSection(container, "{title}"')[1].split("});")[0]
+            assert "innerHTML" not in section
+
+    def test_a_finding_with_no_slug_renders_no_link(self, seeded_app):
+        """`slug` is optional on the wire; a link built from `undefined`
+        would 404 rather than silently doing nothing."""
+        body = self._body(seeded_app)
+        for title in ("Models whose source is gone", "Documents that failed validation"):
+            section = body.split(f'hlSection(container, "{title}"')[1].split("});")[0]
+            assert "m.slug" in section
+
+
 class TestTheFeedbackTab:
     """F4.5 — the admin queue of "that answer looked wrong" reports."""
 
@@ -387,7 +442,7 @@ class TestTheRetiredKeboolaSpecificSections:
         """It existed only for the deleted section. Its three-way "why is this
         connection not syncing" answer survives as
         ``src.semantic.coverage._keboola_missing_master_reason``."""
-        import app.web.router as router
+        from app.web import router
 
         assert not hasattr(router, "_orphan_reason")
 

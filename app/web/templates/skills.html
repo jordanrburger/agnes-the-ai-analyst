@@ -673,7 +673,7 @@
       kicker: 'Authoring agent template',
       newTitle: 'New agent template',
       source: 'markdown',
-      what: 'A starting point other people build their own agent from — a named role with its own brief, shared through the Library. Behaviour only: the person who uses it brings their own data.',
+      what: 'A starting point other people build their own agent from — a named role with its own brief, shared through the Library. Behavior only: the person who uses it brings their own data.',
       takes: 'Markdown role definition',
       bodyLabel: 'Role definition',
       bodyNote: 'Markdown',
@@ -1165,7 +1165,7 @@
          write one that assumes data it will never see. Pinned by
          tests/test_web_studio.py::test_builder_separates_agent_templates_from_agents. */
       'An <strong>Agent Template</strong> is a starting point others build their own <a href="/agents">agent</a> ' +
-      'from. Behaviour only — whoever uses it brings their own data, so nothing you write here inherits yours.',
+      'from. Behavior only — whoever uses it brings their own data, so nothing you write here inherits yours.',
   };
 
   /* One `BuilderShell.about` at the head of the transcript — the same block,
@@ -3393,6 +3393,21 @@
     return fetch(url, { method: 'POST', credentials: 'same-origin', body: form }).then(readJson);
   }
 
+  /* Who this item says published it — a TRUST MARK, not a sharing scope.
+     An admin building workspace capability should read as Organization
+     rather than Community, but a PRIVATE item has no organization behind
+     it: nobody but the owner can reach it, so stamping it "Organization"
+     claimed a publisher the author never chose and read, on the card, as
+     if the thing had been shared with the company. Private is therefore
+     always self-published, whoever builds it.
+
+     Non-admins never claim 'organization' at all — the API defaults to
+     'user' and admin-gates 'organization' server-side regardless. */
+  function publisherKind() {
+    if (draft.access !== 'everyone') return 'user';
+    return IS_ADMIN ? 'organization' : 'user';
+  }
+
   function markdownPayload(extra) {
     var p = {
       type: type,
@@ -3400,11 +3415,7 @@
       description: (draft.description || '').trim(),
       category: draft.category || null,
       skill_md: draft.body || '',
-      // An admin building here is publishing workspace capability — the
-      // Organization trust mark is what analysts should read on it, not
-      // Community. Non-admins never send the field (API default 'user',
-      // and 'organization' is admin-gated server-side anyway).
-      publisher_kind: IS_ADMIN ? 'organization' : 'user'
+      publisher_kind: publisherKind()
     };
     if (extra) Object.keys(extra).forEach(function (k) { p[k] = extra[k]; });
     return p;
@@ -3417,7 +3428,7 @@
       description: (draft.description || '').trim(),
       category: draft.category || null,
       components: componentIds(),
-      publisher_kind: IS_ADMIN ? 'organization' : 'user'
+      publisher_kind: publisherKind()
     };
     if (extra) Object.keys(extra).forEach(function (k) { p[k] = extra[k]; });
     return p;
@@ -3426,7 +3437,7 @@
     var fd = new FormData();
     fd.append('file', bundle, bundle.name);
     fd.append('type', 'plugin');
-    fd.append('publisher_kind', IS_ADMIN ? 'organization' : 'user');
+    fd.append('publisher_kind', publisherKind());
     fd.append('name', (draft.name || '').trim());
     if ((draft.description || '').trim()) fd.append('description', (draft.description || '').trim());
     if (draft.category) fd.append('category', draft.category);

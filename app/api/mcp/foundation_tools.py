@@ -107,6 +107,9 @@ SERVER_INSTRUCTIONS = (
     "For a business term or metric, read its declared definition first — `glossary_search`, "
     "then `get_semantic_context` — rather than inferring it from table or column names, "
     "and call `validate_semantic_query` before running SQL that touches modeled data. "
+    "Documents live in Collections — `collections_list` names each one and the connected "
+    "system it mirrors (SharePoint, a shared drive), so start there for anything said to be "
+    "in such a system. "
     "Run `server_info` to check connectivity at the start of a session."
 )
 
@@ -665,6 +668,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "issue_queue_list",
     "issue_reply",
     "issue_resolve",
+    "issue_unlink_external",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
     # /api/admin/knowledge-digests* + `agnes admin digest`.
     "admin_knowledge_digests_list",
@@ -700,9 +704,15 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # Agent profiles (agent-api V1a, Task 12) — triple-surface with
     # /api/v1/agents + `agnes agent list` (management, session-token only)
     # and /api/v1/agents/{slug}/responses + `agnes agent ask` (runtime,
-    # sync-only here — background mode + job polling has no MCP tool).
+    # sync-only — background mode/waiting-in-one-call has no MCP tool).
     "agent_list",
     "agent_ask",
+    # The non-admin counterpart to `admin_job_get` — reads back the status/
+    # result of the caller's OWN `agent_response` job (owner-scoped, no
+    # admin privilege needed). Mirrors `GET /api/v1/jobs/{job_id}`; was the
+    # actual gap behind a Slack bug report (a non-admin agent-profile caller
+    # had no non-admin way to poll a job they started).
+    "agent_job_get",
     # Agent-as-API monthly usage (agent-api V1b, Task 8) — triple-surface
     # with GET /api/v1/agents/{slug}/usage + `agnes agent usage`.
     "agent_usage",
@@ -738,6 +748,15 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # override on a managed/linked app. Triple-surface with
     # PATCH /api/data-apps/{slug} + `agnes app set-description`.
     "data_app_set_description",
+    # Catalogue an app that runs OUTSIDE Agnes as a grantable `linked` row
+    # (#2345) — the create path the linked mode never had, so an externally
+    # hosted app no longer has to speak MCP to enter the directory.
+    # Triple-surface with POST /api/data-apps (repo_mode='linked') +
+    # `agnes app link`. NOT in DATA_APP_TOOL_NAMES: the stdio surface exists
+    # for the in-chat AUTHORING loop (build/deploy/preview an app Agnes
+    # hosts), and linking someone else's running app is an operator action
+    # with nothing to author.
+    "data_app_link",
     # Owner-scoped sharing for the `data_app` resource type (TCRD-291) —
     # triple-surface with GET/PUT /api/sharing/data_app/{slug} +
     # GET /api/sharing/groups and `agnes app share`.
@@ -893,13 +912,16 @@ FACT_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 
-#: The agent-profile tools. Every ``/api/v1/agents*`` router mounts
+#: The agent-profile tools. Every ``/api/v1/agents*`` (and ``/api/v1/jobs*``)
+#: route lives on the same ``app.api.agent_runtime`` router, which mounts
 #: ``require_agent_profiles_enabled`` at router level, so with
-#: ``agent_profiles.enabled`` off all six 403 with ``agent_profiles_disabled``
+#: ``agent_profiles.enabled`` off all seven 403 with ``agent_profiles_disabled``
 #: — the same shape as the fact tools above, found by the issue-#2475 audit of
 #: which groups still describe a surface their instance does not have.
+#: ``agent_job_get`` self-calls ``GET /api/v1/jobs/{job_id}`` on that same
+#: router, so it is gated exactly like its six siblings.
 AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention"}
+    {"agent_list", "agent_ask", "agent_usage", "agent_runs", "agent_run_get", "agent_attention", "agent_job_get"}
 )
 
 
@@ -1010,9 +1032,25 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def server_info() -> dict:
-        """Return Agnes server health and your account email.
+        """Return Agnes server health and whether you are an admin.
 
         Useful as a quick connectivity check at the start of a session.
+
+        ``is_admin`` comes from ``GET /api/me/effective-access`` — the same
+        self-scoped read ``effective_access`` mirrors, resolved through the
+        choke point every admin gate is built on, so it narrows under an
+        active view-as. It is absent (not ``false``) when the read did not
+        succeed: "we could not tell" and "you are not an admin" are different
+        answers and a caller reasoning about its own authority must not have
+        them collapsed.
+
+        Deliberately does NOT return your group names or your account email.
+        No self-scoped surface exposes either, so there is nothing honest to
+        read them from here — the rendered workspace prompt carries the email
+        as ``user.email``. This tool previously advertised ``user_email`` and
+        read it from ``/api/me``, a path the app does not serve; the field was
+        therefore never populated in production while its own unit test, which
+        mocks the transport, passed.
         """
         result: dict[str, Any] = {"authenticated": True}
         async with httpx.AsyncClient() as c:
@@ -1023,9 +1061,9 @@ def register_foundation_tools(
             except Exception:
                 result["health"] = "unreachable"
             try:
-                r = await c.get(f"{base_url}/api/me", headers=headers_fn(), timeout=5)
+                r = await c.get(f"{base_url}/api/me/effective-access", headers=headers_fn(), timeout=10)
                 if r.status_code == 200:
-                    result["user_email"] = r.json().get("email", "")
+                    result["is_admin"] = bool(r.json().get("is_admin"))
             except Exception:
                 pass
         return result
@@ -1050,12 +1088,14 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_list() -> dict:
-        """List the file Collections you can access (RBAC-filtered).
+        """List the file Collections you can access (RBAC-filtered), each with its ``source`` — the connected system it mirrors (e.g. SharePoint) and the folder path there, or null for a hand-uploaded collection. A connected file source (SharePoint, OneDrive, a shared drive) is reachable ONLY through its collection: there is no mount, connector CLI or Microsoft 365 MCP server to look for, so call this before ever saying you have no access to such a system.
 
-        A Collection is a user-uploaded set of files Agnes has indexed. Returns a
+        A Collection is a set of files Agnes has indexed — uploaded by a
+        person, or mirrored from a connected source by a connector. Returns a
         dict with an ``items`` list; each entry has ``id``, ``name``,
-        ``slug``, and file/table counts. Use ``collection_get`` for the files in
-        one collection.
+        ``slug``, ``description`` and ``source``
+        (``{type, type_label, connection_name, paths, label}`` or ``null``).
+        Use ``collection_get`` for the files in one collection.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)
@@ -1174,7 +1214,7 @@ def register_foundation_tools(
         ``hybrid`` (lexical + semantic) or ``lexical_only`` — the degraded
         mode when the server has no embedding model installed.
 
-        Behaviours that make a reasonable query miss — search the
+        Behaviors that make a reasonable query miss — search the
         document's TEXT first:
 
         * **file names are a fallback, not an index.** The words inside a
@@ -1203,7 +1243,7 @@ def register_foundation_tools(
         Long passages are shortened to fit the tool output budget rather than
         failing the call. When the response carries ``truncated: true``, each hit
         whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarise a prefix as the whole passage. Read the document
+        ``…``) — never summarize a prefix as the whole passage. Read the document
         with ``collection_file_read(collection_id=<corpus_id>,
         file_id=<file_id>)`` (a chunk hit carries both) — that returns the
         document's FIRST page; follow its ``next_offset`` with ``offset=``
@@ -1296,7 +1336,7 @@ def register_foundation_tools(
         Long passages are shortened to fit the tool output budget rather than
         failing the call. When the response carries ``truncated: true``, each hit
         whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarise a prefix as the whole passage. Read the document
+        ``…``) — never summarize a prefix as the whole passage. Read the document
         with ``collection_file_read(collection_id=<corpus_id>,
         file_id=<file_id>)`` (a chunk hit carries both) — that returns the
         document's FIRST page; follow its ``next_offset`` with ``offset=``
@@ -1679,7 +1719,7 @@ def register_foundation_tools(
         """Read one file's text straight, without guessing search terms.
 
         Use this when you know WHICH file you want — "what is in this
-        document?", "summarise this upload". `collections_search` is for
+        document?", "summarize this upload". `collections_search` is for
         when you do not: it needs words that appear in the body, and it
         cannot enumerate a collection (see its own note).
 
@@ -1687,7 +1727,7 @@ def register_foundation_tools(
         ``offset``, ``next_offset`` and ``total_chars``. One call returns
         at most ~20k characters — a page, so a single read can never flood
         the context window. ``truncated: true`` means you are holding a
-        PREFIX: do not summarise it as the whole document. To continue,
+        PREFIX: do not summarize it as the whole document. To continue,
         call again with ``offset=next_offset`` and keep going until
         ``next_offset`` is null; ``total_chars`` says up front how many
         pages that is, so decide whether the whole file is worth reading
@@ -2215,7 +2255,7 @@ def register_foundation_tools(
         is present when this table has an access policy applied — the rows
         are YOUR scoped slice, not the whole table. When present, state that
         qualification in your answer; never present a count or aggregate
-        over the sample as an organisation-wide figure.
+        over the sample as an organization-wide figure.
         """
         rows = min(max(1, rows), 50)
         async with httpx.AsyncClient() as c:
@@ -2252,7 +2292,7 @@ def register_foundation_tools(
         ``row_scope`` is present when a table this query touched has an
         access policy applied — the result is YOUR scoped slice, not the
         whole table. When present, state that qualification in your answer;
-        never present an aggregate over the result as an organisation-wide
+        never present an aggregate over the result as an organization-wide
         figure.
 
         ``semantic_validation`` is present only when the semantic layer has
@@ -2325,7 +2365,7 @@ def register_foundation_tools(
           (e.g. the mapping table's name and last-sync time).
 
         Never present a count or aggregate over a policied table's sample or
-        query result as an organisation-wide figure — qualify it as YOUR
+        query result as an organization-wide figure — qualify it as YOUR
         visible slice whenever ``policy.applies`` is true.
 
         No admin variant: ``GET /api/admin/users/{id}/effective-access``
@@ -4320,7 +4360,10 @@ def register_foundation_tools(
         Mirrors ``POST /api/admin/issues/{issue_id}/resolve`` and
         ``agnes admin issue resolve``. A report already resolved answers
         ``409 already_resolved`` — the first resolver's note is not
-        overwritten by a second call.
+        overwritten by a second call. A report mirrored to a configured
+        support tracker answers ``409 externally_managed``: that tracker is
+        the system of record for its status, so it is closed there and the
+        change syncs back. Do not retry either one.
 
         Requires an admin PAT and the Postgres app-state backend.
         """
@@ -4328,6 +4371,44 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/admin/issues/{_issue_ref(issue_id)}/resolve",
                 json={"resolution_note": resolution_note},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def issue_unlink_external(issue_id: str, reason: str) -> dict:
+        """Release a report from the external support tracker (admin only).
+
+        The recovery for ``409 externally_managed``. Once ``external_key`` is
+        set the tracker owns the report's status and the local Resolve is
+        refused everywhere, so a key set wrongly — the sender filed against
+        the wrong report, or the tracker was decommissioned — leaves the
+        report unresolvable. This clears the link so it resolves locally
+        again.
+
+        It RELEASES rather than severs: a tracker that still holds the item
+        re-asserts ownership on its next push. So do NOT call this to work
+        around a refusal on a report the tracker really does own — close it
+        there instead, and the change syncs back.
+
+        Args:
+            issue_id: The issue id, or its number.
+            reason: Why the link is being cleared. Required, and recorded on
+                the audit trail — it is the only record of why a report's
+                status was handed back.
+
+        Mirrors ``POST /api/admin/issues/{issue_id}/unlink-external`` and
+        ``agnes admin issue unlink``. A report with no link answers ``409
+        not_externally_managed``; do not retry it.
+
+        Requires an admin PAT and the Postgres app-state backend.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/issues/{_issue_ref(issue_id)}/unlink-external",
+                json={"reason": reason},
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )
@@ -4905,12 +4986,22 @@ def register_foundation_tools(
         Sync-only: this tool never sets ``background: true`` and does not
         poll ``GET /api/v1/jobs/{id}`` for you. If the run outlasts
         ``timeout_s`` the server degrades to a background job and replies
-        with a ``job_id`` instead of an answer — the underlying run keeps
-        going server-side, only the wait was bounded. Waiting out a
-        background run (foreground polling to completion) has no MCP tool
-        by design — an MCP tool call blocking on a poll loop is a poor fit
-        for a chat turn; use ``agnes agent ask`` (CLI) or
-        ``POST /api/v1/agents/{slug}/responses`` directly for that.
+        with a ``job_id`` (and a ``run_id``) instead of an answer — the
+        underlying run keeps going server-side, only the wait was bounded.
+        Waiting out a background run IN THIS SAME TOOL CALL (foreground
+        polling to completion) has no MCP tool by design — an MCP tool call
+        blocking on a poll loop is a poor fit for a chat turn; use ``agnes
+        agent ask`` (CLI) or ``POST /api/v1/agents/{slug}/responses``
+        directly for that.
+
+        To get the ANSWER back, call ``agent_job_get`` with the ``job_id``
+        — a single, non-blocking status/result read; a ``completed`` job's
+        ``result`` carries the full ``{answer, session_id, usage}``. The
+        ``run_id`` (present whenever this instance's app-state backend is
+        Postgres) is a handle on the run ROW, not a second answer path:
+        ``agent_run_get(slug, run_id)`` reports the run's own status, usage,
+        cost and attention state, and keeps the answer only as a capped
+        ``summary`` — its ``outcome`` stays null for this run kind.
 
         Args:
             slug:      Agent slug (from ``agent_list``).
@@ -4920,8 +5011,10 @@ def register_foundation_tools(
 
         Returns the ``200`` body — ``{"answer", "session_id", "response_id",
         "usage", "agent_config_hash", "request_id"}`` — or, on a ``202``
-        degrade, ``{"job_id": ...}`` with no ``answer`` yet. Mirrors
-        ``POST /api/v1/agents/{slug}/responses`` and ``agnes agent ask``.
+        degrade, ``{"job_id": ..., "run_id": ...}`` with no ``answer`` yet
+        (``run_id`` omitted on a DuckDB-backed instance — ``agent_runs`` is
+        Postgres-only). Mirrors ``POST /api/v1/agents/{slug}/responses`` and
+        ``agnes agent ask``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -4930,6 +5023,38 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 timeout=timeout_s + 10,
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_job_get(job_id: str) -> dict:
+        """Check the status of (or fetch the result from) a background
+        agent-response job you started — a single read, not a poll loop.
+
+        This is the non-admin counterpart to ``admin_job_get``: it reads
+        YOUR OWN ``agent_response`` job (the ``job_id`` an ``agent_ask`` /
+        ``POST /responses`` call handed back on a ``202`` degrade), not the
+        admin-only worker queue — no admin privilege is required. 404 if the
+        job doesn't exist, belongs to a different owner, or (when called
+        with an agent PAT) was created against a different agent than the
+        one the PAT is scoped to — existence is never leaked to a
+        non-owner.
+
+        Args:
+            job_id: The job id from a prior ``agent_ask`` / ``POST
+                    /responses`` ``202`` response.
+
+        Returns ``{"id", "status", "result", "error", "created_at",
+        "finished_at"}``. ``status`` is one of ``queued`` | ``in_progress`` |
+        ``completed`` | ``failed``. ``result`` (populated once ``completed``)
+        carries the same ``{answer, session_id, usage}`` shape the
+        synchronous ``200`` from ``agent_ask`` does. There is no built-in
+        wait here — call this again later if the job isn't terminal yet, or
+        use ``agnes agent ask --timeout <n>`` (CLI) if you want the wait done
+        for you. Mirrors ``GET /api/v1/jobs/{job_id}``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/v1/jobs/{job_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -4979,8 +5104,9 @@ def register_foundation_tools(
         """What one of your agents has been doing — every run, newest first.
 
         One list whatever started each run: a schedule coming due, an
-        inbound call, another agent delegating, or you pressing Run.
-        ``trigger_kind`` narrows it; it is not a separate surface.
+        inbound call, another agent delegating, a turn you typed at the
+        agent in chat, or you pressing Run. ``trigger_kind`` narrows it; it
+        is not a separate surface.
 
         Use this to answer "how did last night go" before digging into a
         single run with ``agent_run_get``. A run whose ``needs_attention``
@@ -4992,8 +5118,10 @@ def register_foundation_tools(
             slug:         Agent slug (from ``agent_list``).
             status:       Optional filter — queued/running/succeeded/failed/
                           needs_input/cancelled/expired.
-            trigger_kind: Optional filter — manual/schedule/webhook/
-                          delegation/api.
+            trigger_kind: Optional filter — manual/chat/schedule/webhook/
+                          delegation/api. ``chat`` is a turn taken in a
+                          conversation (web, Slack, Telegram); ``manual`` is
+                          a one-shot call made with a session credential.
             limit:        Max runs to return (default 20).
             cursor:       ``next_cursor`` from a previous call, to page back
                           through older runs.
@@ -5009,9 +5137,7 @@ def register_foundation_tools(
         if cursor:
             params["cursor"] = cursor
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5031,9 +5157,7 @@ def register_foundation_tools(
         ``agnes agent run show``.
         """
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30
-            )
+            r = await c.get(f"{base_url}/api/v1/agents/{slug}/runs/{run_id}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
 
@@ -5318,6 +5442,43 @@ def register_foundation_tools(
                 json={"description": description},
                 headers=headers_fn(),
                 timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def data_app_link(slug: str, name: str, external_url: str, description: str = "") -> dict:
+        """Catalogue an app that runs OUTSIDE Agnes as a grantable directory entry.
+
+        The opposite of `data_app_create`: nothing is hosted, cloned, built or
+        deployed. The row carries an external URL, a description and RBAC
+        grants — use it for a dashboard, BI report, static site or internal
+        tool that already runs somewhere and should be listed and
+        access-controlled next to the apps Agnes hosts. Every hosted-only
+        call on the result (`data_app_deploy`, `data_app_create_draft`,
+        `data_app_git_credential`, secrets) answers `linked_app_not_hosted`.
+
+        Args:
+            slug:         URL-safe id, unique per instance (`[a-z0-9-]`).
+            name:         Human-readable title shown in the UI.
+            external_url: Absolute `http(s)` URL the app is served at.
+            description:  Optional one-line summary.
+
+        Returns ``{"id", "slug", "kind": "linked", "url"}``. Mirrors ``POST
+        /api/data-apps`` with ``repo_mode='linked'`` and ``agnes app link``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps",
+                headers=headers_fn(),
+                json={
+                    "slug": slug,
+                    "name": name,
+                    "description": description,
+                    "repo_mode": "linked",
+                    "external_url": external_url,
+                },
+                timeout=60,
             )
             _raise_for_status_with_detail(r)
             return r.json()

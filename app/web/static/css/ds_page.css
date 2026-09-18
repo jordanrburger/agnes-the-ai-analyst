@@ -357,6 +357,42 @@
   }
   .sp-scopes th { color: var(--ds-text-muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.02em; }
   .sp-scopes td { color: var(--ds-text-primary); }
+
+  /* Scopes list — grouping, filter, and the facts hoisted out of the table.
+     A connection can carry hundreds of folders whose Since/Access/Anonymize
+     are identical on every one; those are stated once here and their
+     columns dropped, so the table shows what actually differs.
+     Spacing in px like the rest of this file — there is no --ds-space scale
+     (the few `var(--ds-space-*)` uses above resolve to nothing). */
+  .sp-scopes__uniform {
+    margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 14px;
+    align-items: baseline; font-size: 12.5px; color: var(--ds-text-secondary);
+  }
+  .sp-scopes__fact { display: inline-flex; align-items: baseline; gap: 5px; }
+  .sp-scopes__fact-k {
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.02em;
+    color: var(--ds-text-muted); font-weight: 600;
+  }
+  .sp-scopes__filterbar { margin: 0 0 8px; }
+  .sp-scopes__filter {
+    width: 100%; max-width: 320px; padding: 6px 10px; font-size: 12.5px;
+    color: var(--ds-text-primary); background: var(--ds-surface);
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+  }
+  .sp-scopes__group + .sp-scopes__group { margin-top: 8px; }
+  .sp-scopes__group-head {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 6px 8px; text-align: left; cursor: pointer; font-size: 12.5px;
+    color: var(--ds-text-primary); background: var(--ds-surface-dim);
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+  }
+  .sp-scopes__group-head:hover { border-color: var(--ds-primary); }
+  .sp-scopes__group-caret { color: var(--ds-text-muted); width: 1em; }
+  .sp-scopes__group-name { font-weight: 600; }
+  .sp-scopes__group-count {
+    margin-left: auto; color: var(--ds-text-muted); font-variant-numeric: tabular-nums;
+  }
+
   .sp-scope-since-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 
   /* Run now ▾ popover and Map site groups form — both an inline
@@ -411,7 +447,7 @@
      is always over the WHOLE picker, never over what the filter happens to
      show, so nothing is silently registered or silently dropped. */
   .ds-picker-bar {
-    position: sticky; top: 0; z-index: 2;
+    position: sticky; top: var(--app-header-height, 0px); z-index: 2;
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
     padding: 8px 0 10px;
     margin-bottom: 8px;
@@ -755,13 +791,17 @@
     border-top: 1px solid var(--border-light, var(--ds-border-light));
     background: var(--ds-surface-dim);
   }
-  /* Five tiles (source-card redesign §2.1 head: Indexed / Not indexed /
-     Facts / Shared with / Spent) — `.ds-src__tiles` marks the SAME grid the
-     four-cell strip already used. */
+  /* Six tiles (source-card redesign §2.1 head: Indexed / Last run / Not
+     indexed / Facts / Shared with / Spent) — `.ds-src__tiles` marks the SAME
+     grid the four-cell strip already used. `Last run` joined the head in
+     issue #2595: every other source card's strip carries its own freshness
+     cell ("Sync ✓ 6 min ago") and a file source had none. */
+  .ds-pipe--6 { grid-template-columns: repeat(6, 1fr); }
   .ds-pipe--5 { grid-template-columns: repeat(5, 1fr); }
   .ds-pipe--4 { grid-template-columns: repeat(4, 1fr); }
   .ds-pipe--3 { grid-template-columns: repeat(3, 1fr); }
-  @media (max-width: 700px) { .ds-pipe--5, .ds-pipe--4, .ds-pipe--3 { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 1100px) { .ds-pipe--6 { grid-template-columns: repeat(3, 1fr); } }
+  @media (max-width: 700px) { .ds-pipe--6, .ds-pipe--5, .ds-pipe--4, .ds-pipe--3 { grid-template-columns: 1fr 1fr; } }
   .ds-pipe__cell {
     padding: 9px 16px;
     border-right: 1px solid var(--border-light, var(--ds-border-light));
@@ -928,6 +968,17 @@
     background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
     border-bottom-color: var(--ds-accent-warn-line);
   }
+  /* Same holding tray before any package exists — the board's opening state,
+     which is "not sorted yet", not a warning about a decision (#2572). */
+  .ds-btray.unpacked { border-style: dashed; }
+  .ds-btray.unpacked .ds-btray-hd { color: var(--ds-text-secondary); }
+  /* A package that cannot be created until it is named: the field carries
+     the refusal, so the disabled primary is never unexplained. */
+  .ds-tray-name.is-unnamed {
+    outline: 1.5px dashed var(--ds-accent-warn-line);
+    background: var(--ds-accent-warn-bg);
+  }
+  .ds-tray-name.is-unnamed::placeholder { color: var(--ds-accent-warn-ink); opacity: 0.85; }
   .ds-movebar {
     position: sticky; bottom: 0; z-index: 5;
     display: flex; gap: 8px; align-items: center; flex-wrap: wrap;

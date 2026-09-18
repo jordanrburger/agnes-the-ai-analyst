@@ -224,6 +224,10 @@ __all__ = [
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
+    # Session facets (0122_session_facets) — Postgres-only
+    "session_facets_repo",
+    # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
+    "knowledge_follow_ups_repo",
 ]
 
 
@@ -455,6 +459,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "knowledge": {
         DUCKDB: ("src.repositories.knowledge", "KnowledgeRepository"),
         PG: ("src.repositories.knowledge_pg", "KnowledgePgRepository"),
+    },
+    # Knowledge item follow-ups (0123_knowledge_item_follow_ups, spec
+    # 2026-09-16 §2.1) — POSTGRES-ONLY under the A3 ratchet: a side table of
+    # the frozen knowledge pair, so no DuckDB sibling and no DuckDB step.
+    "knowledge_follow_ups": {
+        PG: ("src.repositories.knowledge_follow_ups_pg", "KnowledgeFollowUpsPgRepository"),
     },
     # data packages / memory / recipes / subscriptions
     "data_packages": {
@@ -813,6 +823,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "data_app_tables": {
         PG: ("src.repositories.data_app_tables_pg", "DataAppTablesPgRepository"),
     },
+    # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
+    # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
+    # raises RequiresPostgresBackend, which app/main.py turns into a 501.
+    "session_facets": {
+        PG: ("src.repositories.session_facets_pg", "SessionFacetsPgRepository"),
+    },
 }
 
 
@@ -997,6 +1013,16 @@ def store_lint_repo() -> Any:
 # knowledge
 def knowledge_repo() -> Any:
     return _build("knowledge")
+
+
+# Knowledge item follow-ups (spec 2026-09-16 §2.1) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance, naming the feature the
+# way the 501 body and the CLI hint read it.
+def knowledge_follow_ups_repo() -> Any:
+    try:
+        return _build("knowledge_follow_ups")
+    except RequiresPostgresBackend:
+        raise RequiresPostgresBackend("knowledge follow-ups") from None
 
 
 # data packages / memory / recipes / subscriptions
@@ -1367,3 +1393,9 @@ def export_watermarks_repo() -> Any:
 # the app-wide 501 handler.
 def data_app_tables_repo() -> Any:
     return _build("data_app_tables")
+
+
+# Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
+def session_facets_repo() -> Any:
+    return _build("session_facets")

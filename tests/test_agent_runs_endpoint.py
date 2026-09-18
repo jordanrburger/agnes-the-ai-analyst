@@ -139,6 +139,12 @@ class TestValidationHappensBeforeTheBackend:
         assert detail["code"] == "invalid_trigger_kind"
         assert "schedule" in detail["hint"]
 
+    def test_a_chat_turns_trigger_kind_is_a_real_filter(self, owner_client):
+        """#2594 added `chat` to the closed set. A caller filtering for the
+        surface that now writes most of the rows must not be told it typed a
+        bad value — past the validation this is the ordinary typed 501."""
+        _assert_typed_501(owner_client.get(_RUNS, params={"trigger_kind": "chat"}))
+
     def test_a_malformed_cursor_is_a_400_not_a_crash(self, owner_client):
         resp = owner_client.get(_RUNS, params={"cursor": "not-base64-at-all!!"})
         assert resp.status_code == 400, resp.text

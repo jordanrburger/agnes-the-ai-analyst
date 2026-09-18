@@ -9,16 +9,16 @@ import subprocess
 import threading
 import time
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Optional, List
+from typing import Any
 
+import duckdb
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-import duckdb
 
 from app.auth.access import require_admin
-from app.auth.dependencies import get_current_user, _get_db
+from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import distribution_signed_urls_mode
 from app.job_correlation import stamp_request_id
 from app.utils import get_data_dir as _get_data_dir
@@ -26,9 +26,6 @@ from src.audit_helpers import client_kind_from_user, log_safe
 from src.distribution import cached_mirror_index
 from src.object_store import ObjectStore, object_store
 from src.rbac import get_accessible_tables
-from src.scheduler import filter_due_tables, is_table_due
-from src.sync_state_key import resolve_sync_state_key_for_row
-
 from src.repositories import (
     audit_repo,
     connection_secrets_repo,
@@ -44,6 +41,8 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
+from src.scheduler import filter_due_tables, is_table_due
+from src.sync_state_key import resolve_sync_state_key_for_row
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -94,7 +93,7 @@ def _file_hash(path: Path) -> str:
     return h.hexdigest()
 
 
-def _parse_extractor_stats(stdout: Optional[str]) -> Optional[dict]:
+def _parse_extractor_stats(stdout: str | None) -> dict | None:
     """Parse the Keboola extractor subprocess's stats dict back out of its
     stdout (#754).
 
@@ -135,8 +134,8 @@ def _materialize_table(
     sql: str,
     bq,
     output_dir: str,
-    max_bytes: Optional[int],
-    fetch_timeout_s: Optional[float] = None,
+    max_bytes: int | None,
+    fetch_timeout_s: float | None = None,
 ) -> dict:
     """Thin wrapper around `connectors.bigquery.extractor.materialize_query`
     so the trigger pass can be unit-tested by patching this seam without
@@ -160,8 +159,8 @@ def _materialize_databricks_table(
     client,
     catalog: str,
     output_dir: str,
-    max_bytes: Optional[int],
-    statement_timeout_s: Optional[float] = None,
+    max_bytes: int | None,
+    statement_timeout_s: float | None = None,
 ) -> dict:
     """Thin wrapper around `connectors.databricks.extractor.materialize_query`
     so the trigger pass can be unit-tested by patching this seam without a
@@ -208,7 +207,7 @@ class _KeboolaCredentialError(Exception):
     the WRONG project's data instead of failing loudly (#B2)."""
 
 
-def _resolve_keboola_credentials(conn_id: Optional[str]) -> tuple:
+def _resolve_keboola_credentials(conn_id: str | None) -> tuple:
     """Resolve ``(stack_url, token)`` for a Keboola sync pass.
 
     ``conn_id=None`` resolves the instance-level/global credential —
@@ -228,28 +227,34 @@ def _resolve_keboola_credentials(conn_id: Optional[str]) -> tuple:
     the two Keboola sync passes that both need a per-``connection_id``
     credential (#B2 — pre-fix only the materialized pass resolved one; the
     extractor subprocess used a single global env pair for every row).
+
+    Both branches resolve an env-var NAME that came from admin-writable
+    config, so both read it only when
+    :func:`src.orchestrator_security.is_config_secret_env_allowed` allows the
+    name — the row branch inline (mirroring
+    ``app/api/admin_source_connections.py::_resolve_token``), the
+    instance-level branch by delegating the whole fallback to
+    ``app.datasource_secrets.keboola_instance_token``, which is where that
+    3-step order and its gate now live for every caller (#2514).
     """
     if conn_id:
         sc = source_connections_repo().get(conn_id)
         if not sc:
             raise _KeboolaCredentialError(f"connection_id {conn_id!r} not found in source_connections")
         sc_url = sc["config"].get("stack_url", "")
-        sc_token = connection_secrets_repo().get(conn_id) or os.environ.get(sc.get("token_env") or "", "")
+        sc_token = connection_secrets_repo().get(conn_id) or _row_token_from_env(conn_id, sc.get("token_env") or "")
         if not (sc_url and sc_token):
             raise _KeboolaCredentialError(f"connection {conn_id!r} missing URL or token")
         return sc_url, sc_token
 
+    from app.datasource_secrets import keboola_instance_token
     from app.instance_config import get_value
 
     sc_url = get_value("data_source", "keboola", "stack_url", default="") or os.environ.get("KEBOOLA_STACK_URL", "")
     token_env = (
         get_value("data_source", "keboola", "token_env", default="KEBOOLA_STORAGE_TOKEN") or "KEBOOLA_STORAGE_TOKEN"
     )
-    sc_token = os.environ.get(token_env, "")
-    if not sc_token:
-        from app.datasource_secrets import datasource_secret as _ds_secret
-
-        sc_token = _ds_secret("KEBOOLA_STORAGE_TOKEN") or ""
+    sc_token, _provenance = keboola_instance_token(token_env)
     if not (sc_url and sc_token):
         raise _KeboolaCredentialError(
             f"Keboola URL/token not configured (data_source.keboola.stack_url + env {token_env})"
@@ -257,11 +262,38 @@ def _resolve_keboola_credentials(conn_id: Optional[str]) -> tuple:
     return sc_url, sc_token
 
 
+def _row_token_from_env(conn_id: str, token_env: str) -> str:
+    """A ``source_connections`` row's ``token_env`` value, for an allowlisted
+    name only.
+
+    ``token_env`` is admin-writable, and its value leaves the process as the
+    ``X-StorageApi-Token`` header against the row's own ``stack_url``. Create
+    and update already refuse an off-allowlist name
+    (``app/api/admin_source_connections.py::_reject_disallowed_token_env``),
+    and ``_resolve_token`` in that same module re-checks at use time so a row
+    written before that guard cannot leak one; this is the third reader of the
+    same field and gets the same use-time check rather than trusting the row.
+    """
+    if not token_env:
+        return ""
+    from src.orchestrator_security import is_config_secret_env_allowed
+
+    if not is_config_secret_env_allowed(token_env):
+        logger.warning(
+            "connection %s: token_env %r is not on the config-secret allowlist; "
+            "refusing to read it (add it to AGNES_CONFIG_SECRET_ENVS or use a vault secret)",
+            conn_id,
+            token_env,
+        )
+        return ""
+    return os.environ.get(token_env, "")
+
+
 def _run_materialized_pass(
     conn: duckdb.DuckDBPyConnection,
     bq,
-    tables: Optional[List[str]] = None,
-    source_type: Optional[str] = None,
+    tables: list[str] | None = None,
+    source_type: str | None = None,
 ) -> dict:
     """Walk `table_registry` for `query_mode='materialized'` rows and run any
     that are due, dispatching by ``source_type`` to the correct connector's
@@ -430,12 +462,12 @@ def _run_materialized_pass(
     # constructs it; a misconfigured instance yields per-row errors instead
     # of failing the whole pass (mirrors the Keboola client cache below).
     databricks_client = None
-    databricks_client_error: Optional[str] = None
+    databricks_client_error: str | None = None
     databricks_catalog = ""
 
     # Lazily-resolved Snowflake settings — first snowflake row resolves once.
-    sf_settings: Optional[dict] = None
-    sf_settings_error: Optional[str] = None
+    sf_settings: dict | None = None
+    sf_settings_error: str | None = None
 
     registry = table_registry_repo()
     state = sync_state_repo()
@@ -452,7 +484,7 @@ def _run_materialized_pass(
     # who passes either form (the registry id slug, or the human-friendly
     # name) gets the same result. `None` means "no filter — process all
     # due materialized rows".
-    target_set: Optional[set] = set(tables) if tables is not None else None
+    target_set: set | None = set(tables) if tables is not None else None
 
     for row in registry.list_all():
         if row.get("query_mode") != "materialized":
@@ -817,9 +849,9 @@ def _record_extractor_crash(*, table_configs: list, returncode: int, stderr: str
 
 
 def _invoke_keboola_extractor_subprocess(
-    table_configs: List[dict],
+    table_configs: list[dict],
     env: dict,
-    collected_errors: List[dict],
+    collected_errors: list[dict],
     synced_table_names: set,
     merge: bool = False,
 ) -> None:
@@ -1189,10 +1221,10 @@ def _pass_covers_surface(table_configs: list, surface_rows: list) -> bool:
 
 
 def _run_sync(
-    tables: Optional[List[str]] = None,
-    source_type_filter: Optional[str] = None,
-    result_sink: Optional[dict] = None,
-) -> Optional[bool]:
+    tables: list[str] | None = None,
+    source_type_filter: str | None = None,
+    result_sink: dict | None = None,
+) -> bool | None:
     """Run extractor as subprocess + orchestrator rebuild.
 
     Reads table configs from DuckDB (in main process which has the shared
@@ -1267,7 +1299,7 @@ def _run_sync(
     # Accumulates per-table failures across the sync (materialized pass +
     # extractor) so both the per-table operator alert below and the fatal-path
     # alert in the outer `except` can report the same context.
-    collected_errors: List[dict] = []
+    collected_errors: list[dict] = []
 
     # Names of tables THIS run actually attempted-and-succeeded syncing
     # (extractor-driven local tables minus any per-table failure, plus
@@ -1282,7 +1314,7 @@ def _run_sync(
     # `_run_materialized_pass`'s summary (#1620) — surfaced via
     # `result_sink` below. Stays None if the pass never ran or blew up
     # before returning (see the `except Exception` around the call).
-    mat_summary_result: Optional[dict] = None
+    mat_summary_result: dict | None = None
 
     try:
         from app.instance_config import get_data_source_type
@@ -1364,7 +1396,7 @@ def _run_sync(
             # sync_schedule.
             if not os.environ.get("KEBOOLA_STORAGE_TOKEN"):
                 try:
-                    from app.datasource_secrets import datasource_secret as _ds  # noqa: PLC0415
+                    from app.datasource_secrets import datasource_secret as _ds
 
                     _kbc_token_available = bool(_ds("KEBOOLA_STORAGE_TOKEN"))
                 except Exception:
@@ -1693,7 +1725,7 @@ def _run_sync(
         # system.duckdb lock semantics stay single-writer: the worker
         # returns the profile dict, the parent persists it.
         try:
-            from src._subprocess_runner import run_subprocess_job, SubprocessJobError
+            from src._subprocess_runner import SubprocessJobError, run_subprocess_job
 
             data_dir = Path(os.environ.get("DATA_DIR", "./data"))
             extracts_dir = data_dir / "extracts"
@@ -1847,7 +1879,7 @@ def _run_sync(
 _SIGNED_URL_TTL_S = 900
 
 
-def _resolve_signed_url_context() -> tuple[Optional[ObjectStore], dict]:
+def _resolve_signed_url_context() -> tuple[ObjectStore | None, dict]:
     """Resolve the object store + its (TTL-cached) mirror index ONCE per
     manifest build — never per-table.
 
@@ -1877,7 +1909,7 @@ def _apply_signed_url(
     *,
     query_mode: str,
     server_only: bool,
-    store: Optional[ObjectStore],
+    store: ObjectStore | None,
     mirror_index: dict,
 ) -> None:
     """Mutate *entry* in place, adding ``signed_url`` / ``signed_url_expires_at``
@@ -1922,7 +1954,7 @@ def _apply_signed_url(
     if not md5 or mirror_index.get(table_id) != md5:
         return
     entry["signed_url"] = store.presign_get(f"{table_id}.parquet", ttl_s=_SIGNED_URL_TTL_S)
-    entry["signed_url_expires_at"] = (datetime.now(timezone.utc) + timedelta(seconds=_SIGNED_URL_TTL_S)).isoformat()
+    entry["signed_url_expires_at"] = (datetime.now(UTC) + timedelta(seconds=_SIGNED_URL_TTL_S)).isoformat()
 
 
 def _compute_manifest_policy_fingerprint(reg: dict, principal) -> "str | None":
@@ -2054,9 +2086,9 @@ def _build_data_packages_section(conn, user, registry_by_name: dict, states_by_t
     per caller. The package itself still surfaces (that is what carries the
     grant); only its internal members are withheld.
     """
+    from app.auth.session_principal import PRINCIPAL_TYPES
     from app.resource_types import ResourceType
     from app.services.stack_resolver import StackResolver
-    from app.auth.session_principal import PRINCIPAL_TYPES
     from connectors.internal.access import is_internal_table
 
     resolver = StackResolver(conn)
@@ -2222,14 +2254,14 @@ def _build_memory_domains_section(conn, user) -> list:
     Phase 7 will need it; for now we emit the URL the future endpoint
     will live at so older clients keep parsing the manifest cleanly.
     """
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
-    from app.auth.session_principal import PRINCIPAL_TYPES
     from app.api.memory import (
+        _caller_upvoted_item_ids,
         resolve_distribution_mode,
         select_distributable_items,
-        _caller_upvoted_item_ids,
     )
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
     from src.repositories import knowledge_repo
 
     resolver = StackResolver(conn)
@@ -2276,7 +2308,15 @@ def _build_memory_domains_section(conn, user) -> list:
                 f"{it['id']}|{it.get('title', '')}|{it.get('status', '')}|"
                 f"{it.get('is_required', False)}|{it.get('content', '')}|".encode()
             )
-        required_count = sum(1 for it in items if (it.get("status") == "approved" and it.get("is_required")))
+        # Counted over the SAME set the md5 covers and the bundle renders
+        # (`renderable`), not over the raw domain rows with a second,
+        # independently-written status test. The two answers had already
+        # drifted: `select_distributable_items` delivers a required item in any
+        # status but `revoked`/`rejected`, so a `pending` or `expired` required
+        # rule shipped to every analyst while the manifest reported
+        # `required_count: 0` for its domain. A count that disagrees with the
+        # bundle it describes is worse than no count. (Devin Review on #2552.)
+        required_count = sum(1 for it in renderable if it.get("is_required"))
         out.append(
             {
                 "id": dom["id"],
@@ -2416,7 +2456,8 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # #607 registry-level flag OR'd with the v-next per-user
         # auto-membership flag: authorized+listed but not downloaded until
         # the user subscribes to a local copy of the owning data package.
-        server_only = bool(reg.get("server_only")) or table_id in non_download_table_names
+        registry_server_only = bool(reg.get("server_only"))
+        server_only = registry_server_only or table_id in non_download_table_names
         entry = {
             "hash": state.get("hash", ""),
             "updated": state.get("last_sync").isoformat() if state.get("last_sync") else None,
@@ -2426,6 +2467,19 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
             # #607 — distribution flag consumed by the cli/lib/pull.py
             # download-set loop: listed here but its parquet is not fetched.
             "server_only": server_only,
+            # #2536 (Devin review, PR #2618, round 5) — `server_only` above
+            # deliberately OR's two different reasons a table isn't
+            # downloaded: the registry row is INTRINSICALLY server_only
+            # (an access policy is attached, or an admin set it directly),
+            # vs. this caller merely hasn't subscribed to an auto-membership
+            # package yet (`entry.materialized=False`, a per-user overlay
+            # that flips back the moment they `agnes stack add`). Only the
+            # FIRST case is a real "never distributable, so auto-snapshot
+            # it instead" situation -- an unsubscribed table isn't supposed
+            # to land on disk in ANY form, including a filtered slice, so
+            # `agnes pull`'s auto-snapshot candidate check reads this
+            # narrower flag, not `server_only` itself.
+            "registry_server_only": registry_server_only,
             "source_type": reg.get("source_type") or "",
         }
         # Per-partition manifest — the cli/lib/pull.py download-set loop reads
@@ -2493,12 +2547,41 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     return {
         "tables": tables,
         "assets": assets,
-        "server_time": datetime.now(timezone.utc).isoformat(),
+        "server_time": datetime.now(UTC).isoformat(),
         "data_packages": data_packages,
         "memory_domains": memory_domains,
         "direct_tables": direct_tables,
         "knowledge_artifacts": knowledge_artifacts,
+        # #2536 (follow-up to #1979) — resolved cost cap for `agnes pull`'s
+        # auto-snapshot of an access-policied `server_only` table, mirroring
+        # `data_source.bigquery.max_bytes_per_materialize`'s own pattern
+        # (single source of truth: `app.instance_config.get_value`). The
+        # CLI runs on the analyst's laptop with no access to instance.yaml,
+        # so the resolved value rides the manifest instead of a config file
+        # lookup. `0` disables auto-snapshot entirely (today's plain skip,
+        # no scan attempted); a pre-this-feature CLI simply ignores the key.
+        "access_policy_auto_snapshot_max_bytes": _resolve_access_policy_auto_snapshot_max_bytes(),
     }
+
+
+def _resolve_access_policy_auto_snapshot_max_bytes() -> int:
+    """``access_policy_auto_snapshot_max_bytes`` switch (default 10 GiB),
+    resolved through the single ``app.switches.switch_value`` path (env var >
+    server-config overlay > instance.yaml base > default) so this cap is
+    live-editable from ``/admin/server-config`` like any other switch,
+    instead of a static instance.yaml-only key. A non-numeric override
+    (should be unreachable -- ``switch_value`` already coerces) falls back
+    to the switch's own default rather than raising, since a malformed
+    operator value must never break every subsequent ``agnes pull``.
+    """
+    from app.switches import switch_value
+
+    raw = switch_value("access_policy_auto_snapshot_max_bytes")
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        n = 10 * 2**30
+    return max(0, n)
 
 
 @router.get("/manifest")
@@ -2545,7 +2628,7 @@ def sync_manifest(
     if not isinstance(user, PRINCIPAL_TYPES):
         try:
             if not viewing_as:
-                users_repo().update(user["id"], last_pull_at=datetime.now(timezone.utc))
+                users_repo().update(user["id"], last_pull_at=datetime.now(UTC))
             # Also emit an audit_log row so /me/stats Sync activity has a
             # timeline of pulls (the column UPDATE only retains the most
             # recent one). Action `manifest.fetch` covers both `agnes pull`
@@ -2600,10 +2683,10 @@ class PullConfirmRequest(BaseModel):
     versions that don't track a section emit nothing for it.
     """
 
-    duration_ms: Optional[int] = None
-    direct_tables: Optional[PullConfirmTypeReport] = None
-    data_packages: Optional[PullConfirmTypeReport] = None
-    memory_domains: Optional[PullConfirmTypeReport] = None
+    duration_ms: int | None = None
+    direct_tables: PullConfirmTypeReport | None = None
+    data_packages: PullConfirmTypeReport | None = None
+    memory_domains: PullConfirmTypeReport | None = None
     errors: int = 0
 
 
@@ -2692,8 +2775,8 @@ _DATA_REFRESH_IDEMPOTENCY_KEY = "sync"
 
 @router.post("/trigger")
 def trigger_sync(
-    body: Optional[Any] = Body(None),
-    source: Optional[str] = Query(
+    body: Any | None = Body(None),
+    source: str | None = Query(
         None,
         description=(
             "Restrict the rebuild to one registered source_type (e.g. `keboola`, `bigquery`). Omit for a full sweep."
@@ -2757,7 +2840,7 @@ def trigger_sync(
     actually inserted (``deduped=False``) gets 200.
     """
     if body is None:
-        tables: Optional[List[str]] = None
+        tables: list[str] | None = None
     elif isinstance(body, list):
         tables = list(body)
     elif isinstance(body, dict):
@@ -2823,7 +2906,7 @@ def trigger_sync(
                 action="sync.trigger",
                 resource=resource,
                 params={
-                    "requested_at": datetime.now(timezone.utc).isoformat(),
+                    "requested_at": datetime.now(UTC).isoformat(),
                     "tables": tables,
                     "source": source,
                     "job_id": job["id"],
@@ -2854,7 +2937,7 @@ def trigger_sync(
             action="sync.trigger",
             resource=resource,
             params={
-                "requested_at": datetime.now(timezone.utc).isoformat(),
+                "requested_at": datetime.now(UTC).isoformat(),
                 "tables": tables,
                 "source": source,
                 "job_id": job["id"],
