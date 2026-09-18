@@ -27,3 +27,12 @@
   do — Compose ignores `COMPOSE_PROFILES` entirely once any `--profile` flag
   is passed, so a recovery that found Caddy and the apps-runner or egress
   proxy all down used to bring back only the base and TLS services.
+
+### Changed
+- **The upgrade tick now installs the TLS rotator onto the host**, alongside
+  the self-update it already does for itself. `agnes-tls-rotate.sh` runs from
+  `/usr/local/bin/`, which only the boot script ever wrote, so a fix to it
+  waited for a reboot while the compose overlays and the shared resolver
+  landed within five minutes. It is deliberately not part of `CONFIG_FILES`:
+  those are hashed as container config, and a host-script change must not
+  trigger a container recreate.

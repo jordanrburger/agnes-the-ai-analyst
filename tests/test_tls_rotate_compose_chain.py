@@ -585,3 +585,49 @@ def test_a_role_split_chain_is_not_a_valid_tls_profile_project():
     )
     assert result.returncode != 0
     assert "invalid compose project" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# Delivery: a fix to the rotator has to reach a running VM
+# ---------------------------------------------------------------------------
+
+UPGRADE = OPS / "agnes-auto-upgrade.sh"
+ROTATE_INSTALL_PATH = "/usr/local/bin/agnes-tls-rotate.sh"
+
+
+def test_the_image_ships_the_rotator_as_a_host_artifact():
+    body = Path("Dockerfile").read_text()
+    start = body.index("RUN mkdir -p /opt/agnes-host")
+    assert "agnes-tls-rotate.sh" in body[start : body.index("\n\n", start)]
+
+
+def test_the_upgrade_tick_installs_the_rotator():
+    """The systemd timer runs /usr/local/bin/agnes-tls-rotate.sh, which only
+    the BOOT script installs. Without this the fixes in this PR would wait for
+    a reboot while the compose overlays and the shared resolver land within
+    five minutes — and a stale rotator keeps recreating the stack from a stale
+    overlay chain, which is the whole defect."""
+    body = UPGRADE.read_text()
+    assert f'{ROTATE_INSTALL_PATH}.new' in body, (
+        "agnes-auto-upgrade.sh must extract the image's agnes-tls-rotate.sh onto the host"
+    )
+    assert '"$EXTRACT_CID:/opt/agnes-host/agnes-tls-rotate.sh"' in body
+
+
+def test_the_rotator_install_is_atomic_and_executable():
+    """Same contract as the script's own self-update: copy to .new, chmod,
+    rename — the running timer keeps reading its old inode."""
+    body = UPGRADE.read_text()
+    block = body[body.index('"$EXTRACT_CID:/opt/agnes-host/agnes-tls-rotate.sh"') :][:900]
+    assert f"chmod +x {ROTATE_INSTALL_PATH}.new" in block
+    assert f"mv -f {ROTATE_INSTALL_PATH}.new" in block
+    assert f"cmp -s {ROTATE_INSTALL_PATH}.new" in block, "only replace and log on an actual change"
+
+
+def test_the_rotator_is_not_hashed_as_container_config():
+    """CONFIG_FILES feeds hash_config_files, which decides whether containers
+    are recreated. A host-script change must not recreate containers."""
+    body = UPGRADE.read_text()
+    m = re.search(r"CONFIG_FILES=\((.*?)\)", body, re.DOTALL)
+    assert m, "agnes-auto-upgrade.sh must declare CONFIG_FILES"
+    assert "agnes-tls-rotate.sh" not in m.group(1)
