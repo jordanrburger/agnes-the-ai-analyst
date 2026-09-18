@@ -13,9 +13,10 @@
   engine-backed sandbox through the engine adapter instead of skipping it,
   and honoring what the session has already harvested.
 - **Two harvests of the same session can no longer file the same deliverable
-  twice.** A delete arriving while the turn-end harvest was still running let
+  twice.** A delete arriving while the turn-end harvest was still running — or
+  a one-shot `responses` run, whose completion harvests on its own path — let
   both list the session's outputs before either recorded anything, so every
-  file was stored — and counted against the session's file budget — twice.
+  file was stored, and counted against the session's file budget, twice.
 - **Deleting a session from a replica that is not hosting it no longer loses
   its output files.** The teardown was forwarded to the replica that owns the
   sandbox, but the harvest was not, so anything the session had produced

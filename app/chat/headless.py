@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, Optional
 
 from app.chat.types import Surface
@@ -67,6 +69,20 @@ class HeadlessSink:
         self.done_event.set()
 
 
+@asynccontextmanager
+async def _harvest_gate(manager: Any, chat_id: str) -> AsyncIterator[None]:
+    """The manager's per-session harvest mutex, or a no-op when the manager
+    shape has none (a fake, or one that predates ``harvest_gate``) — the same
+    degrade-rather-than-fail posture the rest of this module takes towards
+    duck-typed managers."""
+    gate = getattr(manager, "harvest_gate", None)
+    if gate is None:
+        yield
+        return
+    async with gate(chat_id):
+        yield
+
+
 async def _harvest_after_turn(
     manager,
     chat_id: str,
@@ -85,6 +101,15 @@ async def _harvest_after_turn(
     this session (already torn down, or never spawned — e.g. the sink's
     ``close()`` fired ``done_event`` without a real run). Never raises —
     a harvest failure must not turn a successful chat turn into a 500.
+
+    Runs under the manager's per-session harvest gate
+    (``ChatManager.harvest_gate``, PR #2487 review): the same ``done`` frame
+    that brings us here also fires the manager's own turn-end harvest, and a
+    delete can land on top of both. Without the shared gate all of them list
+    ``outputs/`` before any has written its rows and each inserts an
+    ``agent_artifacts`` row for the same object key — a duplicate deliverable
+    that also spends the session's file budget twice. The live lookup happens
+    INSIDE the gate so this path reads the sandbox only once it owns it.
     """
     if owner_user_id is None:
         return
@@ -92,18 +117,19 @@ async def _harvest_after_turn(
     if list_live is None:
         return
     try:
-        live = next((entry for entry in list_live() if entry.chat_id == chat_id), None)
-        if live is None or live.handle is None:
-            return
         from app.chat.artifact_harvest import caps_from_manager, harvest_session_artifacts
 
-        await harvest_session_artifacts(
-            chat_id,
-            agent_id,
-            owner_user_id,
-            live.handle,
-            **caps_from_manager(manager),
-        )
+        async with _harvest_gate(manager, chat_id):
+            live = next((entry for entry in list_live() if entry.chat_id == chat_id), None)
+            if live is None or live.handle is None:
+                return
+            await harvest_session_artifacts(
+                chat_id,
+                agent_id,
+                owner_user_id,
+                live.handle,
+                **caps_from_manager(manager),
+            )
     except Exception:
         logger.exception("headless: artifact harvest failed for %s — continuing", chat_id)
 

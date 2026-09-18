@@ -1191,3 +1191,48 @@ def test_two_concurrent_harvests_of_one_session_do_not_duplicate_artifact_rows(
         assert mgr._harvest_gates == {}
 
     asyncio.run(_run())
+
+
+def test_a_headless_turn_harvest_racing_a_delete_does_not_duplicate_artifact_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The headless one-shot path harvests on its own (`app/chat/headless.py`
+    ::`_harvest_after_turn`, with its own `agent_api_artifact_*` caps and its
+    own explicit attribution) — the SAME `done` frame also fires the manager's
+    turn-end harvest, and a delete can land on top. All of them must queue
+    behind one per-session gate, or each lists `outputs/` before any has
+    written its rows and files the same deliverable twice."""
+    from app.chat.headless import _harvest_after_turn
+
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    class _SlowFiles(_FakeFiles):
+        async def list(self, path: str):
+            await asyncio.sleep(0.05)
+            return await super().list(path)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.API)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _SlowFiles({"report.csv": b"one,two"}))
+
+        await asyncio.gather(
+            _harvest_after_turn(mgr, session.id, None, OWNER["id"]),
+            mgr.harvest_session_now(session.id),
+        )
+
+        assert [a["filename"] for a in fake_repo.list_for_session(session.id)] == ["report.csv"]
+        assert mgr._harvest_gates == {}
+
+    asyncio.run(_run())
+
+
+def test_the_headless_harvest_holds_the_managers_gate() -> None:
+    """One entry point for the mutex, not a second private copy: the headless
+    harvest must reach it through `ChatManager.harvest_gate`."""
+    import inspect
+
+    from app.chat import headless
+
+    assert "harvest_gate" in inspect.getsource(headless._harvest_after_turn)
+    assert 'getattr(manager, "harvest_gate", None)' in inspect.getsource(headless._harvest_gate)

@@ -13,6 +13,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -3529,6 +3530,28 @@ class ChatManager:
         skips what the first already stored instead of duplicating it. The
         registry entry is refcounted and dropped by its last caller.
         """
+        async with self.harvest_gate(session_id):
+            return await self._harvest_session_locked(session_id)
+
+    @contextlib.asynccontextmanager
+    async def harvest_gate(self, session_id: str) -> AsyncIterator[None]:
+        """Hold this session's harvest mutex for the duration of the block.
+
+        PUBLIC on purpose: :meth:`harvest_session_now` is not the only
+        harvest in the codebase. ``app.chat.headless._harvest_after_turn``
+        calls ``harvest_session_artifacts`` directly (it carries its own
+        ``agent_api_artifact_*`` caps and its own explicit attribution), and
+        a one-shot run's ``done`` frame reaches BOTH it and the manager's
+        turn-end hook — so without a gate they could list ``outputs/``
+        concurrently and each insert a row for the same object key, the
+        exact duplicate `harvest_session_now`'s own gate was added to stop
+        (PR #2487 review). One mutex, every harvest of a given session
+        behind it, whichever door it came in by.
+
+        The block must not call anything that re-enters this gate for the
+        same session; today's two holders (`_harvest_session_locked` and
+        the headless harvest) both hold it only around the listing + upload.
+        """
         gate = self._harvest_gates.get(session_id)
         if gate is None:
             gate = _HarvestGate()
@@ -3536,7 +3559,7 @@ class ChatManager:
         gate.waiters += 1
         try:
             async with gate.lock:
-                return await self._harvest_session_locked(session_id)
+                yield
         finally:
             gate.waiters -= 1
             if gate.waiters <= 0 and self._harvest_gates.get(session_id) is gate:
