@@ -1911,16 +1911,60 @@ class TestStdinBounds:
 
     def test_reader_blocks_once_the_queue_is_full(self):
         """The hand-off queue is bounded, so an idle consumer backpressures
-        the producer instead of letting it buffer stdin without limit."""
-        lines: queue.Queue = queue.Queue(maxsize=2)
+        the producer instead of letting it buffer stdin without limit.
+
+        Synchronised on the reader actually being parked in `put` — the queue
+        reports the attempt — rather than on "it is still alive after 0.5 s",
+        and drained with timeouts. The old shape hung for the full pytest
+        timeout on a loaded CI shard: it checked `t.is_alive()` and THEN did a
+        blocking `get()`, so once the reader had put its last item and was on
+        its way out, that `get()` waited forever for an item nobody would
+        send (CI run 35405872692, shard 3).
+        """
+
+        class _ReportingQueue(queue.Queue):
+            """Records every `put` ATTEMPT, so a test can tell "the reader is
+            parked trying to hand item N over" from "the reader has not got
+            there yet" without guessing at a duration."""
+
+            def __init__(self, maxsize: int) -> None:
+                super().__init__(maxsize=maxsize)
+                self.attempts = 0
+                self.attempted = threading.Condition()
+
+            def put(self, item, block=True, timeout=None):  # type: ignore[override]
+                with self.attempted:
+                    self.attempts += 1
+                    self.attempted.notify_all()
+                return super().put(item, block, timeout)
+
+            def wait_for_attempts(self, n: int, timeout: float = 10.0) -> bool:
+                with self.attempted:
+                    return self.attempted.wait_for(lambda: self.attempts >= n, timeout=timeout)
+
+        lines = _ReportingQueue(maxsize=2)
         stream = io.BytesIO(b'{"op":"history","op_id":"h1"}\n' * 10)
         t = threading.Thread(target=j._stdin_reader_thread, args=(stream, lines), daemon=True)
         t.start()
-        t.join(timeout=0.5)
-        assert t.is_alive()  # still blocked in `put`, not racing ahead into memory
-        assert lines.qsize() == 2
-        while t.is_alive():  # drain so the daemon thread finishes cleanly
-            lines.get()
+
+        # Two items fit; the THIRD put is the one that must block.
+        assert lines.wait_for_attempts(3), "the reader never reached its third hand-off"
+        assert t.is_alive(), "the reader exited instead of being held by the full queue"
+        assert lines.qsize() == 2, "the bounded queue accepted more than its maxsize"
+
+        # Drain until the EOF sentinel, never past it: the reader puts exactly
+        # one `None` and then returns, so a `get()` after it would be the hang
+        # this test used to have.
+        seen = 0
+        while True:
+            item = lines.get(timeout=10)
+            if item is None:
+                break
+            seen += 1
+        assert seen == 10, f"every queued line should have been drained, got {seen}"
+
+        t.join(timeout=10)
+        assert not t.is_alive(), "the reader thread outlived its stream"
 
     def test_run_jsonl_queue_is_bounded(self):
         assert j.STDIN_QUEUE_MAX > 0
