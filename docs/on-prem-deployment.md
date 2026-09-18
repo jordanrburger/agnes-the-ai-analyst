@@ -351,21 +351,39 @@ TLS_PRIVKEY_URL=                    # empty -> generate the key on this host
 TLS_CSR_SUBJECT=/C=../O=Example/CN=agnes.example.internal
 EOF
 
-# 1. Install the rotation scripts from the host bundle.
-install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
+# 1. Seed the key, the CSR and a bring-up certificate with openssl directly.
+#    Do NOT run agnes-tls-rotate.sh for this first seeding — see the defect
+#    note below. These are the same artefacts the rotator would create.
+CERTS=/data/state/certs; CN=agnes.example.internal
+mkdir -p "$CERTS"
+( umask 077
+  openssl req -newkey rsa:2048 -nodes \
+    -keyout "$CERTS/privkey.pem" -out "$CERTS/cert.csr" \
+    -subj "/C=../O=Example/CN=$CN" \
+    -addext "subjectAltName=DNS:$CN" )
+chmod 600 "$CERTS/privkey.pem"; chmod 644 "$CERTS/cert.csr"
 
-# 2. Run the rotator ONCE, before Caddy exists. It generates an RSA-2048 key
-#    and a CSR into /data/state/certs/ and writes a 30-day self-signed cert
-#    against that same key, so there is something for Caddy to serve.
-set -a; . /opt/agnes/.env; set +a
-/usr/local/bin/agnes-tls-rotate.sh
+#    A 30-day self-signed cert against that same key, so Caddy has something
+#    to serve until your CA signs the CSR.
+openssl req -x509 -new -key "$CERTS/privkey.pem" \
+  -out "$CERTS/fullchain.pem" -days 30 \
+  -subj "/C=../O=Example/CN=$CN" \
+  -addext "subjectAltName=DNS:$CN" \
+  -addext "basicConstraints=critical,CA:FALSE" \
+  -addext "keyUsage=digitalSignature,keyEncipherment" \
+  -addext "extendedKeyUsage=serverAuth"
+chmod 644 "$CERTS/fullchain.pem"
 
-# 3. Prove both PEMs exist BEFORE starting Caddy.
-ls -l /data/state/certs/fullchain.pem /data/state/certs/privkey.pem
+# 2. Prove both PEMs exist BEFORE starting Caddy.
+ls -l "$CERTS/fullchain.pem" "$CERTS/privkey.pem"
 
-# 4. Only now add TLS to the stack: append `:docker-compose.tls.yml` to the
+# 3. Add TLS to the stack: append `:docker-compose.tls.yml` to the
 #    COMPOSE_FILE line in .env and add COMPOSE_PROFILES=tls, then:
 docker compose up -d
+
+# 4. Caddy is now running, so the rotator will take its safe reload branch.
+#    Install it and its fetcher, and wire the daily timer.
+install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
 ```
 
 **The key never leaves the host.** Submit the CSR to your PKI:
@@ -380,17 +398,24 @@ is usable during the signing round-trip. Once your CA publishes the chain at
 `SIGUSR1` — no key churn, no downtime, and no reload when the URL content has
 not moved.
 
-> **Known defect in the shipped rotator, as of this writing.** When
-> `agnes-tls-rotate.sh` sees a changed chain and finds Caddy *not* running, it
-> brings the stack up itself using a **hardcoded** compose chain —
-> `base:prod:host-mount:tls`, with **both Postgres overlays missing**
-> ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):207).
-> On a Postgres-backed instance that can recreate `app` without `DATABASE_URL`
-> and without the Postgres host mount. Until it uses the shared resolver, either
-> keep Caddy running — the `SIGUSR1` reload branch is unaffected — or drive
-> rotation from a wrapper that passes your own full chain. After the first real
-> certificate lands, re-run check 4 in
-> [Phase 8](#phase-8--verify-before-you-hand-it-over).
+> **Known defect in the shipped rotator — and why step 1 above uses `openssl`
+> rather than it.** When `agnes-tls-rotate.sh` sees changed cert material and
+> finds Caddy *not* running, it brings the stack up itself using a **hardcoded**
+> compose chain — `base:prod:host-mount:tls`, with **both Postgres overlays
+> missing** ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):207).
+> That is not a rare path: on a fresh host the rotator writes the self-signed
+> fallback and therefore sets its own `CHANGED=1` (same file, line 195), so a
+> first manual run with Caddy still stopped lands in that branch **every time**.
+> It then recreates the already-running `app` from a chain with no
+> `DATABASE_URL` and no `postgres` service, and app-state continues in DuckDB
+> until a later full-chain `up` puts Postgres back — splitting your state across
+> two backends. Seeding the certificates with `openssl` and installing the
+> rotator only once Caddy is up keeps it on its safe `SIGUSR1` reload branch,
+> which is unaffected. If you would rather not hand-run `openssl`, drive rotation
+> from a wrapper that passes your own full chain instead. Either way, after the
+> first real certificate lands, re-run check 4 in
+> [Phase 8](#phase-8--verify-before-you-hand-it-over) to confirm app-state is
+> still Postgres.
 
 `TLS_FULLCHAIN_URL` accepts `https://` and `file://` as well as secret-manager
 and object-store schemes, so a host with no egress at all can still be fed from
@@ -399,8 +424,18 @@ a local path.
 **Wire the rotation timer yourself.** On a managed VM the startup script
 installs `agnes-tls-rotate.sh` and `scripts/tls-fetch.sh` under
 `/usr/local/bin/` and fires them from a systemd timer. On a self-provisioned
-host you copy both and create the timer:
+host you copy both (step 4 above) and create the timer:
 `OnBootSec=10min`, `OnUnitActiveSec=24h`, `Persistent=true`.
+
+> **Do not `source` the `.env` file to give the rotator its variables**, and do
+> not put `set -a; . /opt/agnes/.env` in your unit. The rotator reads the five
+> keys it needs out of that file with its own parser precisely to avoid this: a
+> compose `.env` is not a shell script, its free-text values legitimately contain
+> backticks, `$`, `>` and quotes, and sourcing it executes them with the
+> privileges of whoever ran it — then aborts under `set -e`, silently killing
+> daily rotation. The script's own header says exactly this
+> ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):32-45).
+> Run it with no environment prepared; it finds what it needs.
 
 ### What your analysts will see
 
@@ -544,12 +579,14 @@ introducing any git at all.
 
 ### Registering your own git host
 
-Any git host works, not only the public forges. The token reaches git through a
-per-invocation credential helper reading it from the subprocess environment —
-never argv, never `.git/config` — and it is stored in
-`${DATA_DIR}/state/.env_overlay` (mode `0600`) as
-`AGNES_MARKETPLACE_<SLUG>_TOKEN`, with the database holding only the variable
-*name*.
+Any git host works. The token reaches git through a per-invocation credential
+helper reading it from the subprocess environment — never argv, never
+`.git/config`. Where it is *stored* depends on your vault key, exactly as in
+[Phase 2](#phase-2--secrets-and-env): with a valid `AGNES_VAULT_KEY` it is
+Fernet-encrypted into the `system_secrets` table, and the plaintext
+`${DATA_DIR}/state/.env_overlay` (mode `0600`, as
+`AGNES_MARKETPLACE_<SLUG>_TOKEN`) is only the keyless fallback. Either way the
+registry row itself holds no secret — just the variable name.
 
 Two constraints to know before you try:
 
@@ -745,11 +782,22 @@ external dependency is the container registry, and it keeps working for private
 forks and egress-restricted hosts. Reuse the same idea, or accept that your
 host files and your image can drift apart.
 
-For reproducibility pin a **digest**, not a tag. `stable` and the other channel
-tags move by design, so "pinning `stable`" reproduces nothing; only
-`…@sha256:…`, or a tag your own registry enforces as immutable, does. Note too
-that upstream rollback tooling re-points tags in the upstream registry only, so a
-mirrored registry needs its own rollback path.
+For reproducibility pin a **digest**, not a tag. Channel tags move by design, so
+"pinning `stable`" reproduces nothing. The app image reference is assembled as
+`${AGNES_IMAGE_REPO}:${AGNES_TAG}`, so the digest goes in the tag half — Docker's
+reference grammar accepts `repo:tag@sha256:…`:
+
+```
+AGNES_IMAGE_REPO=<your-registry>/agnes
+AGNES_TAG=stable@sha256:<64-hex-digest>
+```
+
+Verified against `docker compose config`: that resolves to
+`<your-registry>/agnes:stable@sha256:…`, a valid pullable reference.
+`AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` are whole references instead, so
+for those a bare `image@sha256:…` goes straight in. Note too that upstream
+rollback tooling re-points tags in the upstream registry only, so a mirrored
+registry needs its own rollback path.
 
 ### Data sources — read this before you promise a date
 
@@ -828,12 +876,20 @@ Prerequisites, all yours to provide:
    HTTP API. Needs `APPS_RUNNER_TOKEN` and `DOCKER_GID`.
 3. The sandbox image, which **the release pipeline does not publish**:
 
+   On a source-less host there is no `app/` tree to build from, so use the
+   bundled helper, which extracts the build context out of the app image you are
+   already running and then builds it:
+
    ```bash
-   docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox
+   /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh \
+       "$AGNES_IMAGE_REPO:$AGNES_TAG" agnes-chat-sandbox:latest
    ```
 
-   This build pulls from npm and a Python index. Build it where that works and
-   move the image if your runtime host has no egress.
+   It takes any app-image reference — upstream, a mirror, a tag, or a
+   digest-pinned one. From a source checkout,
+   `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
+   is equivalent. Either way the build pulls from npm and a Python index, so run
+   it where that works and move the image if your runtime host has no egress.
 4. **A model credential on the Agnes server** — `ANTHROPIC_API_KEY`, or Vertex
    credentials if you set `chat.llm.provider: vertex`. Chat refuses to spawn
    without one. This is server-side, not in the sandbox: the sandbox's only
