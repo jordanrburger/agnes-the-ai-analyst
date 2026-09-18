@@ -56,3 +56,6 @@
 - `agnes chat --jsonl`: a `cancel` still queued when shutdown begins reports
   `request_sent: false`, so a client is no longer told the server was asked to
   stop a turn that is in fact still running.
+- `agnes chat --jsonl`: a `TURN_END` written while shutting down reports the SSE
+  records already dropped and `stream_complete: false`, instead of claiming a
+  complete stream for an answer the CLI knows is partial.

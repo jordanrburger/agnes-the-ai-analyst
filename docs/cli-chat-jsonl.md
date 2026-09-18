@@ -243,7 +243,12 @@ traceback to stderr).
 
 `stream_complete` is `false` when any SSE record was skipped as malformed or
 replaced for size (`dropped_records > 0`) — the client must then treat the
-answer as possibly incomplete even on `outcome=finished`.
+answer as possibly incomplete even on `outcome=finished`. It is also `false`
+on every `outcome=cancelled_locally`: shutdown claimed the turn before the
+stream reached a terminal event, so by definition the CLI does not have the
+whole answer. `dropped_records` is counted as records are dropped, not
+summarised at the end, so a `TURN_END` written by shutdown reports the drops
+that already happened rather than zero.
 
 | `outcome` | `request_state` | `remote_state` | Meaning |
 |---|---|---|---|
@@ -255,7 +260,7 @@ answer as possibly incomplete even on `outcome=finished`.
 | `transport_error` | `unknown` | `unknown` | httpx failure before the response headers: the request may or may not have been delivered |
 | `transport_error` | `admitted` | `unknown` | httpx failure after the stream started |
 | `truncated` | `admitted` | `unknown` | the stream closed without a terminal event |
-| `cancelled_locally` | `admitted` or `unknown` | `unknown` | shutdown began while this send was in flight |
+| `cancelled_locally` | `admitted` or `unknown` | `unknown` | shutdown began while this send was in flight (always `stream_complete: false`) |
 
 `TURN_END` means "the CLI has finished handling this send" — `remote_state:
 stopped` is asserted only on `RUN_FINISHED`; everything else is `unknown` or

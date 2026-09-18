@@ -290,6 +290,35 @@ class TestTurns:
         assert recs[-1]["stream_complete"] is False and recs[-1]["dropped_records"] == 4
         assert any(r["type"] == "EVENT" and r["event"].get("truncated") for r in recs)
 
+    def test_shutdown_reports_drops_already_seen(self, fake, child_factory):
+        """Devin round 5: a `TURN_END` written by shutdown used to hard-code
+        `dropped_records: 0` / `stream_complete: true`, so a client trusted
+        an answer the CLI already knew was incomplete. The oversized record
+        below is dropped, the server then holds the stream, and the `exit`
+        arrives before any terminal event."""
+        fake.script["turns"] = [
+            {
+                "events": [
+                    {"id": "s1:1", "data": {"type": "TOOL_CALL_END", "result": "y" * (4 * 1024 * 1024 + 1)}},
+                    {"id": "s1:2", "data": {"type": "RUN_FINISHED"}},
+                ],
+                "hold_after": 1,  # the second event is never written until `release`
+            }
+        ]
+        c = self._open(fake, child_factory)
+        try:
+            c.send({"op": "send", "op_id": "t1", "input": "x"})
+            # the placeholder EVENT is proof the drop was already counted
+            ev = c.read_until("EVENT", "t1", timeout=30)[-1]
+            assert ev["event"]["truncated"] is True
+            c.send({"op": "exit", "op_id": "e1"})
+            te = c.read_until("TURN_END", "t1", timeout=10)[-1]
+            assert te["outcome"] == "cancelled_locally"
+            assert te["dropped_records"] == 1 and te["stream_complete"] is False
+            assert c.read()["type"] == "CLI_EXIT" and c.exit_code() == 0
+        finally:
+            fake.release.set()  # let the held handler thread finish
+
 
 class TestCancel:
     def _open(self, fake, child_factory):
