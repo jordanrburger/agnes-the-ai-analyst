@@ -148,7 +148,7 @@
       <span class="obs-kpi-sub" id="skpi-rate-sub">—</span>
     </button>
     <button class="obs-kpi" data-quick="cost" type="button"
-            title="Priced per session on its own primary model — input, output and both cache kinds — by the same table the rest of Agnes bills with. A session that switched models mid-run is charged at its primary model's rates; the summary row keeps only that one model.">
+            title="Priced per session on its own primary model — input, output and both cache kinds — by the same table the rest of Agnes bills with. A session that switched models mid-run is charged at its primary model's rates; the summary row keeps only that one model. Cache tokens are stored as 0 when a transcript never recorded them, so a cost here is a floor.">
       <span class="obs-kpi-label">Cost</span>
       <span class="obs-kpi-value" id="skpi-cost">—</span>
       <span class="obs-kpi-sub" id="skpi-tokens">—</span>
@@ -227,6 +227,11 @@
       username:    p.get('username') || '',
       model:       p.get('model') || '',
       source:      p.get('source') || '',
+      // The window anchor the API takes on /list, /kpis AND /facets. The page
+      // has no control for it yet, but it is read here and sent on all three
+      // so a deep link (or a future control) can never leave the dropdowns
+      // windowed differently from the table they filter.
+      anchor:      p.get('anchor') === 'started' ? 'started' : 'uploaded',
       only_errors: p.get('only_errors') === '1',
       q:           p.get('q') || '',
       sort:        p.get('sort') || 'started_at:desc',
@@ -239,6 +244,7 @@
     if (state.username) p.set('username', state.username);
     if (state.model) p.set('model', state.model);
     if (state.source) p.set('source', state.source);
+    if (state.anchor !== 'uploaded') p.set('anchor', state.anchor);
     if (state.only_errors) p.set('only_errors', '1');
     if (state.q) p.set('q', state.q);
     if (state.sort && state.sort !== 'started_at:desc') p.set('sort', state.sort);
@@ -279,6 +285,7 @@
   function buildBase() {
     const p = new URLSearchParams();
     p.set('since_minutes', state.window);
+    p.set('anchor', state.anchor);
     if (state.username) p.set('username', state.username);
     if (state.model) p.set('model', state.model);
     if (state.source) p.set('source', state.source);
@@ -338,7 +345,9 @@
   }
 
   async function loadFacets() {
-    const d = await get('/api/admin/sessions/facets?since_minutes=' + state.window);
+    // Same window AND the same anchor as the listing these options filter.
+    const d = await get('/api/admin/sessions/facets?since_minutes=' + state.window
+                        + '&anchor=' + encodeURIComponent(state.anchor));
     fillSelect(fUser,  d.users  || [], state.username);
     fillSelect(fModel, d.models || [], state.model);
     fillSelect(fSource, d.sources || [], state.source, SOURCE_LABELS);
@@ -406,16 +415,16 @@
   // than reporting the `$0.00` those same sessions render as a dash.
   function costCoverageNote(d) {
     const tokens = fmtTokens(d.tokens_total) + ' tokens';
-    if (d.cost_coverage === 'complete' || d.cost_coverage == null) return tokens;
+    if (d.session_coverage === 'complete' || d.session_coverage == null) return tokens;
     const seen = (d.measured_sessions || 0) + (d.unmeasured_sessions || 0);
     return tokens + ' · ' + fmtN(d.measured_sessions) + ' of ' + fmtN(seen) + ' sessions measured';
   }
   function costPhrase(d) {
-    if (d.cost_coverage === 'none') {
+    if (d.session_coverage === 'none') {
       return 'spend <b>unknown</b> (no session in this window has usage recorded yet)';
     }
     // A partial window's total is a floor, not a bill — say "at least".
-    const lead = d.cost_coverage === 'partial' ? 'at least ' : '';
+    const lead = d.session_coverage === 'partial' ? 'at least ' : '';
     return lead + '<b>' + fmtCost(d.cost_usd_total) + '</b> spent';
   }
   function renderNarrative(d) {

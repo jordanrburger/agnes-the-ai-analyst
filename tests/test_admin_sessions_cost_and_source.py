@@ -302,7 +302,7 @@ class TestCostCoverage:
             params={"since_minutes": 60},
         ).json()
         assert d["cost_usd_total"] is None
-        assert d["cost_coverage"] == "none"
+        assert d["session_coverage"] == "none"
         assert (d["measured_sessions"], d["unmeasured_sessions"]) == (0, 2)
 
     def test_a_partly_measured_window_says_so_and_bills_the_measured_part(self, seeded_app):
@@ -323,7 +323,7 @@ class TestCostCoverage:
             params={"since_minutes": 60},
         ).json()
         assert d["cost_usd_total"] == pytest.approx(cost_usd(model="claude-haiku-4-5", input_tokens=10_000))
-        assert d["cost_coverage"] == "partial"
+        assert d["session_coverage"] == "partial"
         assert (d["measured_sessions"], d["unmeasured_sessions"]) == (1, 1)
 
     def test_a_fully_measured_window_is_complete(self, seeded_app):
@@ -341,7 +341,7 @@ class TestCostCoverage:
             headers=_auth(token),
             params={"since_minutes": 60},
         ).json()
-        assert d["cost_coverage"] == "complete"
+        assert d["session_coverage"] == "complete"
         assert d["unmeasured_sessions"] == 0
 
     def test_an_empty_window_is_complete_at_zero(self, seeded_app):
@@ -353,7 +353,7 @@ class TestCostCoverage:
             params={"since_minutes": 1},
         ).json()
         assert d["cost_usd_total"] == 0.0
-        assert d["cost_coverage"] == "complete"
+        assert d["session_coverage"] == "complete"
 
     def test_both_surfaces_name_the_rate_basis(self, seeded_app):
         """A summary row pools every model's tokens and keeps one
@@ -439,3 +439,53 @@ class TestFacetsFollowTheListingWindow:
             params={"since_minutes": 1440, "anchor": "started"},
         ).json()
         assert "late@example.com" not in {u["value"] for u in facets["users"]}
+
+
+class TestCacheAccountingIsNotClaimed:
+    """PR #2653 review: `usage_session_summary`'s cache columns are NOT NULL
+    with a 0 default, and `compute_summary` writes 0 for a transcript that
+    carries no `cache_*` keys at all — a chat exported from the DuckDB
+    backend, or any session older than prompt caching. The chat export goes
+    out of its way to keep "unknown" distinct from "measured zero"
+    (`app/chat/session_export.py`), and this table loses that distinction.
+    So the response must not imply the cache half was accounted for.
+    """
+
+    def test_a_cache_blind_session_is_counted_measured_but_not_certified(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            # Input + output only: indistinguishable here from a session that
+            # genuinely cached nothing.
+            _seed_session(conn, "cb/precache.jsonl", input_tokens=9_000, output_tokens=1_000)
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "cb/precache.jsonl")
+        assert row["cache_accounting"] == "unknown"
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        # The session IS measured — it has usage — so coverage is complete…
+        assert d["session_coverage"] == "complete"
+        assert d["measured_sessions"] == 1
+        # …but nothing here claims its cache tokens were accounted for, which
+        # is a different question and one this table cannot answer.
+        assert d["cache_accounting"] == "unknown"
+
+    def test_the_coverage_field_is_named_for_what_it_counts(self, seeded_app):
+        """It certifies SESSIONS (every one has usage recorded), never that
+        each one's four counters are complete."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 1},
+        ).json()
+        assert "session_coverage" in d
+        assert "cost_coverage" not in d

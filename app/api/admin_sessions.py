@@ -67,6 +67,21 @@ _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_cre
 #: follow-up on #2649 rather than smuggled in behind an unmarked number.
 _COST_BASIS = "primary_model"
 
+#: The second honesty marker, and the reason every figure here is a FLOOR.
+#:
+#: ``usage_session_summary``'s four counters are ``NOT NULL DEFAULT 0``, and
+#: ``compute_summary`` writes 0 for a transcript that carries no ``cache_*``
+#: keys — every session older than prompt caching, and every chat exported
+#: from the frozen DuckDB app-state backend, which has no cache columns to
+#: export. The chat export deliberately OMITS those keys rather than zeroing
+#: them (`app/chat/session_export.py`) precisely so "unknown" stays distinct
+#: from "measured zero"; this table then collapses the two. So a zero cache
+#: counter here means "not recorded, or genuinely none" and nothing can tell
+#: which — the cost is a floor with respect to cache, and no threshold on
+#: this side would be a measurement. `GET /api/admin/telemetry/chat-cost` is
+#: the surface that answers cache accounting per turn, for chat sessions.
+_CACHE_ACCOUNTING = "unknown"
+
 
 def _token_counts(row: dict) -> dict[str, int]:
     return {k: int(row.get(k) or 0) for k in _TOKEN_KINDS}
@@ -174,6 +189,7 @@ def list_sessions(
         # history on the next render instead of needing a backfill.
         d["total_tokens"], d["cost_usd"] = _tokens_and_cost(d)
         d["cost_basis"] = _COST_BASIS
+        d["cache_accounting"] = _CACHE_ACCOUNTING
         out.append(d)
     return {
         "rows": out,
@@ -223,10 +239,14 @@ def kpis(
     tokens_total = sum(sum(_token_counts(g).values()) for g in by_model)
     cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in by_model)
 
-    # How much of the window that figure actually covers. The rows already
+    # How many SESSIONS in the window carry usage at all. The rows already
     # price a session with no counters to `None`; summing the same sessions
     # into a confident `$0.00` here would say the opposite about the same
     # data. `none` -> the total is withheld; `partial` -> it is a floor.
+    #
+    # Named for what it counts. It certifies that every session was measured,
+    # never that each one's four counters are complete — see
+    # `_CACHE_ACCOUNTING` for the half this table cannot answer.
     measured = sum(int(g.get("measured_sessions") or 0) for g in by_model)
     sessions_seen = sum(int(g.get("sessions") or 0) for g in by_model)
     unmeasured = max(sessions_seen - measured, 0)
@@ -241,10 +261,11 @@ def kpis(
         "tool_error_rate": round(error_rate, 4),
         "tokens_total": tokens_total,
         "cost_usd_total": None if coverage == "none" else round(cost_total, 6),
-        "cost_coverage": coverage,
+        "session_coverage": coverage,
         "measured_sessions": measured,
         "unmeasured_sessions": unmeasured,
         "cost_basis": _COST_BASIS,
+        "cache_accounting": _CACHE_ACCOUNTING,
     }
 
 

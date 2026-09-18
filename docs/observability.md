@@ -241,11 +241,22 @@ Two honesty markers, both load-bearing, mirroring `chat-cost`'s:
   carries nothing that would distinguish them. Pricing each `(session,
   model)` pair exactly needs the per-turn `usage_turns` rows, which exist
   only on Postgres.
-- **`cost_coverage`** is `complete`, `partial` or `none`, with
+- **`session_coverage`** is `complete`, `partial` or `none`, with
   `measured_sessions` / `unmeasured_sessions` beside it. `none` withholds
   `cost_usd_total` entirely (a window of freshly uploaded, not-yet-summed
   sessions is unknown spend, not zero); `partial` marks the total as a
-  floor, which the page renders as "at least $X" and the CLI as "≥ $X".
+  floor, which the page renders as "at least $X" and the CLI as "≥ $X". It
+  is named for what it counts: every session was measured, never that each
+  one's four counters are complete — that is the next marker's question.
+- **`cache_accounting`** is `unknown`, and it is why every figure here is a
+  floor. `usage_session_summary`'s counters are `NOT NULL DEFAULT 0`, and
+  the processor writes 0 for a transcript with no `cache_*` keys — any
+  session older than prompt caching, and any chat exported from the DuckDB
+  app-state backend, which has no cache columns to export. The export
+  deliberately omits those keys rather than zeroing them so "unknown" stays
+  distinct from "measured zero"; this table collapses the two, and no
+  threshold on the read side would recover it. `chat-cost` above is the
+  surface that answers cache accounting per turn, for chat sessions.
 
 Cost is **derived per response, not stored**, so a correction to the price
 table reprices history on the next render with no backfill. The consequence

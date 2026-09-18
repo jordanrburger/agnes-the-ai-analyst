@@ -367,11 +367,11 @@ def kpis(
     typer.echo(f"Tool errors total:  {data.get('tool_errors_total', 0):,}")
     typer.echo(f"Tool error rate:    {data.get('tool_error_rate', 0) * 100:.2f}%")
     typer.echo(f"Tokens total:       {data.get('tokens_total', 0):,}")
-    # `cost_coverage` says what the figure covers: `none` -> the server
+    # `session_coverage` says how much of the window was measured: `none` -> the server
     # withheld it because no session in the window has usage recorded, and
     # `partial` -> it is a floor. Printing a bare number for either would
     # report unknown spend as a bill.
-    coverage = data.get("cost_coverage")
+    coverage = data.get("session_coverage")
     measured, unmeasured = data.get("measured_sessions", 0), data.get("unmeasured_sessions", 0)
     if coverage == "none":
         typer.echo(f"Cost total:         — (0 of {measured + unmeasured} sessions have usage recorded)")
@@ -384,3 +384,9 @@ def kpis(
         typer.echo(f"Cost total:         {_fmt_cost(data.get('cost_usd_total'))}")
     if data.get("cost_basis") == "primary_model":
         typer.echo("                    (each session priced at its primary model's rates)")
+    if data.get("cache_accounting") == "unknown":
+        # A transcript that never recorded cache tokens is stored as zero, so
+        # every figure above is a floor — say it rather than let the number
+        # read as a bill. `agnes admin usage chat-cost` answers per-turn cache
+        # accounting for chat sessions.
+        typer.echo("                    (cache tokens unrecorded on some sessions — costs are a floor)")
