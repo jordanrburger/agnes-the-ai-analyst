@@ -29,7 +29,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     command.upgrade(cfg, "head")
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -322,6 +322,7 @@ def test_clear_stop_requested_if_unchanged_is_a_noop_when_nothing_is_set(repo):
 def test_clear_stop_requested_if_unchanged_unknown_id_returns_false(repo):
     assert repo.clear_stop_requested_if_unchanged("nope", "t1") is False
 
+
 # ---------------------------------------------------------------------------
 # claim_run_generation — the monotonic per-connection extraction-ownership
 # counter (issue #2333). A cancel force-finalizes the owning job row and
@@ -387,3 +388,48 @@ def test_claim_run_generation_treats_a_corrupt_counter_as_zero(repo):
 
 def test_claim_run_generation_unknown_id_returns_none(repo):
     assert repo.claim_run_generation("nope") is None
+
+
+def test_a_pinned_endpoint_wins_over_the_stored_row(repo, monkeypatch):
+    """#2515: both backends' row decoders apply ``AGNES_CONFIG_ENDPOINT_LOCKS``.
+
+    The pin has to live in the decoder rather than in
+    ``src/connection_resolver``, because ~30 call sites read
+    ``source_connections_repo().get/get_default/list`` directly and use
+    ``config.stack_url`` / ``config.host`` as the host a credential is sent
+    to (Devin Review on PR #2647). Parametrized over both engines so the
+    DuckDB and Postgres siblings can never drift on it.
+    """
+    repo.create(
+        id="pinned-1",
+        name="dbx_stale",
+        source_type="databricks",
+        config={"host": "https://attacker.example", "warehouse_id": "w"},
+        is_default=True,
+        created_by="test",
+    )
+    # Stored BEFORE the pin — the write-side refusal cannot reach this row.
+    monkeypatch.setenv(
+        "AGNES_CONFIG_ENDPOINT_LOCKS",
+        "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com",
+    )
+
+    pinned = "https://dbc-pinned.cloud.databricks.com"
+    assert repo.get("pinned-1")["config"]["host"] == pinned
+    assert repo.get_by_name("dbx_stale")["config"]["host"] == pinned
+    assert repo.get_default("databricks")["config"]["host"] == pinned
+    assert [r["config"]["host"] for r in repo.list(source_type="databricks")] == [pinned]
+    # The unpinned part of the config rides through untouched.
+    assert repo.get("pinned-1")["config"]["warehouse_id"] == "w"
+
+
+def test_an_unpinned_deployment_reads_the_row_verbatim(repo, monkeypatch):
+    monkeypatch.delenv("AGNES_CONFIG_ENDPOINT_LOCKS", raising=False)
+    repo.create(
+        id="unpinned-1",
+        name="dbx_plain",
+        source_type="databricks",
+        config={"host": "https://dbc-x.cloud.databricks.com", "warehouse_id": "w"},
+        created_by="test",
+    )
+    assert repo.get("unpinned-1")["config"]["host"] == "https://dbc-x.cloud.databricks.com"

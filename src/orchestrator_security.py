@@ -1022,6 +1022,65 @@ def get_config_endpoint_locks() -> dict[tuple[str, ...], str]:
     return locks
 
 
+_pinned_row_warned: set[str] = set()
+
+
+def apply_pinned_endpoint(row: dict | None) -> dict | None:
+    """Return ``row`` with its endpoint replaced by the deployment's pin
+    (#2515), or ``row`` unchanged when nothing is pinned.
+
+    Called from the ONE row decoder each ``source_connections`` repository
+    funnels every read through (``_row_to_dict`` on DuckDB, ``_decode`` on
+    Postgres), because the readers are not funnelled: roughly thirty call
+    sites reach ``source_connections_repo().get/get_default/list`` directly
+    rather than through ``src.connection_resolver`` — ``app/api/sync.py``
+    reads ``sc["config"]["stack_url"]`` off the row and sends the Storage
+    token there. Pinning at the resolver alone left every one of those on the
+    row's own host (Devin Review on PR #2647).
+
+    ``src/connection_specs.py`` refuses to STORE a contradicting row, so this
+    is a no-op in the ordinary case. It exists for the row written BEFORE the
+    operator pinned the field, which would otherwise keep its old endpoint
+    forever.
+
+    Returns a COPY when it overrides — a caller may hold the row while another
+    reads it — and warns once per row, so a stale row is visible to the
+    operator instead of being silently corrected on every read. Never raises:
+    an unreadable policy leaves the row exactly as stored.
+    """
+    if not row:
+        return row
+    try:
+        pin = pinned_connection_endpoint(str(row.get("source_type") or ""))
+        if pin is None:
+            return row
+        field, pinned = pin
+        config = row.get("config")
+        if not isinstance(config, dict):
+            return row
+        stored = str(config.get(field) or "").strip().rstrip("/")
+        if stored == pinned.strip().rstrip("/"):
+            return row
+        row_id = str(row.get("id") or "")
+        if row_id not in _pinned_row_warned:
+            _pinned_row_warned.add(row_id)
+            logger.warning(
+                "%s connection %s stores config.%s=%r but the deployment pins it to %r "
+                "(%s) — resolving with the pinned value. Update or delete the stale row; "
+                "it was written before the pin.",
+                row.get("source_type"),
+                row_id or "<unnamed>",
+                field,
+                stored,
+                pinned,
+                _CONFIG_ENDPOINT_LOCKS_ENV,
+            )
+        return {**row, "config": {**config, field: pinned}}
+    except Exception:  # a row is never worth failing a read over
+        logger.exception("could not apply the pinned endpoint to a source_connections row")
+        return row
+
+
 def escape_sql_string_literal(value: str) -> str:
     """Double single-quotes for safe use inside DuckDB single-quoted literals.
 

@@ -36,7 +36,11 @@ class SourceConnectionsPgRepository:
                 d["config"] = json.loads(d["config"])
             except (json.JSONDecodeError, TypeError):
                 pass
-        return d
+        # Mirrors the DuckDB sibling's `_row_to_dict` — see the comment there
+        # for why the pin belongs in the decoder and not at the resolver.
+        from src.orchestrator_security import apply_pinned_endpoint
+
+        return apply_pinned_endpoint(d)
 
     def create(
         self,

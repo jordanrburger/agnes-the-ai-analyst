@@ -6,5 +6,3 @@
 ### Fixed
 
 - Every host allowlist in `src/orchestrator_security.py` — the connector ATTACH, semantic-git, anonymization-LLM and new `ai.base_url` matchers — now splits `host[:port]` through one IPv6-aware helper. Splitting at the first colon cut an IPv6 literal at its own address separator, so a bracketed endpoint an operator had allowlisted (`[2001:db8::1]:8443`) could never match and its client could not be built.
-- `AGNES_CONFIG_ENDPOINT_LOCKS` now reaches the connection registry, not only the `instance.yaml` leaf. The per-source settings resolvers are row-first — `resolve_databricks_settings` consults `instance.yaml` only when no `source_connections` row exists — so on any instance that had registered a connection the pin governed a field nothing read, and the credential could still be redirected by editing the admin-editable row. Storing a row whose `config.stack_url`/`config.host` contradicts the pin is now refused, and a row written before the pin resolves to the pinned value.
-

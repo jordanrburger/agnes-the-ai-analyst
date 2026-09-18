@@ -20,54 +20,11 @@ def resolve_connection(source_type: str, connection_id: Optional[str]) -> Option
     from src.repositories import source_connections_repo
 
     repo = source_connections_repo()
-    row = repo.get(connection_id) if connection_id else repo.get_default(source_type)
-    return _apply_pinned_endpoint(source_type, row)
-
-
-_warned_pinned_rows: set[str] = set()
-
-
-def _apply_pinned_endpoint(source_type: str, row: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Override a resolved row's endpoint with the deployment's pin (#2515).
-
-    ``src/connection_specs.py`` refuses to STORE a row that contradicts a pin,
-    so in the ordinary case this changes nothing. It still has to run: a row
-    written before the operator pinned the field would otherwise keep sending
-    its credential to the old host, and the settings resolvers are row-first —
-    ``resolve_databricks_settings`` reads ``instance.yaml`` only when no row
-    exists, so pinning the config leaf alone protected a field nothing read
-    (Devin Review on PR #2636).
-
-    Returns a COPY when it overrides, so the pin never mutates a repository's
-    cached row, and warns once per row so a stale row is visible to the
-    operator instead of being silently corrected forever.
-    """
-    if not row:
-        return row
-    from src.orchestrator_security import pinned_connection_endpoint
-
-    pin = pinned_connection_endpoint(source_type)
-    if pin is None:
-        return row
-    field, pinned = pin
-    config = row.get("config") or {}
-    stored = str(config.get(field) or "").strip().rstrip("/")
-    if stored == pinned.strip().rstrip("/"):
-        return row
-    row_id = str(row.get("id") or "")
-    if row_id not in _warned_pinned_rows:
-        _warned_pinned_rows.add(row_id)
-        logger.warning(
-            "%s connection %s stores config.%s=%r but the deployment pins it to %r "
-            "(AGNES_CONFIG_ENDPOINT_LOCKS) — resolving with the pinned value. Update or "
-            "delete the stale row; it was written before the pin.",
-            source_type,
-            row_id or "<unnamed>",
-            field,
-            stored,
-            pinned,
-        )
-    return {**row, "config": {**config, field: pinned}}
+    # The endpoint pin (#2515) is applied by the repository's own row decoder,
+    # not here: ~30 call sites read `source_connections_repo()` directly and
+    # never pass through this module, so a pin applied at the resolver left
+    # every one of them on the row's stored host (Devin Review on PR #2647).
+    return repo.get(connection_id) if connection_id else repo.get_default(source_type)
 
 
 def resolve_source_connection(source_type: str) -> Optional[Dict[str, Any]]:

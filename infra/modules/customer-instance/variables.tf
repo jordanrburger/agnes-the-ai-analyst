@@ -807,6 +807,18 @@ variable "keboola_stack_url" {
   description = "Keboola Stack URL (used when data_source = keboola)."
   type        = string
   default     = ""
+
+  # This value is written into `/opt/agnes/.env`, which the startup script
+  # later runs through `set -a; . .env` before `docker compose up` — and
+  # `pin_keboola_endpoints` additionally interpolates it into
+  # `config_endpoint_locks`. Either path would execute `$(...)` or a backtick
+  # as root during VM startup, so the same alphabet guard the two #2515
+  # inputs carry applies here: validating only those two left this one as the
+  # way around them (Devin Review on PR #2647).
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._:/-]*$", var.keboola_stack_url))
+    error_message = "keboola_stack_url may contain only letters, digits and . _ : / - — it is written into a sourced .env, so no quotes, backticks, $, ; | & or whitespace."
+  }
 }
 
 variable "pin_keboola_endpoints" {

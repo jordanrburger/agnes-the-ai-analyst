@@ -38,6 +38,7 @@ from _tf_template import render_template
 from src.orchestrator_security import (
     _LOCKABLE_ENDPOINT_PATHS,
     _split_host_port,
+    apply_pinned_endpoint,
     get_config_endpoint_locks,
     is_attach_host_allowed,
     is_llm_base_url_host_allowed,
@@ -572,37 +573,68 @@ def test_a_row_written_before_the_pin_resolves_to_the_pinned_host(monkeypatch):
     """The write refusal only covers rows stored after the pin. A row that
     predates it must not keep sending its credential to the old host."""
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    import src.connection_resolver as cr
-
     stale = {
         "id": "row-1",
         "source_type": "databricks",
         "config": {"host": "https://attacker.example", "warehouse_id": "w"},
     }
-    resolved = cr._apply_pinned_endpoint("databricks", stale)
+    resolved = apply_pinned_endpoint(stale)
     assert resolved["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
-    # The stored row is never mutated in place — a repository may be caching it.
+    # The stored row is never mutated in place — a caller may hold it while
+    # another reads it.
     assert stale["config"]["host"] == "https://attacker.example"
 
 
 def test_an_agreeing_row_is_returned_untouched(monkeypatch):
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
-    import src.connection_resolver as cr
-
     row = {
         "id": "row-1",
         "source_type": "databricks",
         "config": {"host": "https://dbc-pinned.cloud.databricks.com/", "warehouse_id": "w"},
     }
-    assert cr._apply_pinned_endpoint("databricks", row) is row
+    assert apply_pinned_endpoint(row) is row
 
 
 def test_an_unpinned_row_is_returned_untouched():
-    import src.connection_resolver as cr
-
     row = {"id": "row-1", "source_type": "databricks", "config": {"host": "https://x.example"}}
-    assert cr._apply_pinned_endpoint("databricks", row) is row
-    assert cr._apply_pinned_endpoint("databricks", None) is None
+    assert apply_pinned_endpoint(row) is row
+    assert apply_pinned_endpoint(None) is None
+
+
+def test_the_pin_is_applied_by_the_repository_not_only_the_resolver(monkeypatch, seeded_app):
+    """~30 call sites read `source_connections_repo().get/get_default/list`
+    directly and use `config.stack_url` / `config.host` as the host a
+    credential is sent to — `app/api/sync.py` is one. Pinning at
+    `src/connection_resolver` alone left every one of them on the row's own
+    host (Devin Review on PR #2647), so the pin lives in the decoder each
+    repository funnels every read through."""
+    import uuid
+
+    from src.repositories import source_connections_repo
+
+    repo = source_connections_repo()
+    row_id = str(uuid.uuid4())
+    # Stored WITHOUT a pin in force, i.e. the pre-pin row the write refusal
+    # cannot reach.
+    repo.create(
+        id=row_id,
+        name=f"databricks-{row_id[:8]}",
+        source_type="databricks",
+        config={"host": "https://attacker.example", "warehouse_id": "w"},
+        is_default=True,
+        created_by="test",
+    )
+
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
+
+    assert repo.get(row_id)["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
+    assert repo.get_default("databricks")["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
+    listed = [r for r in repo.list(source_type="databricks") if r["id"] == row_id]
+    assert listed and listed[0]["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
+
+    from src.connection_resolver import resolve_connection
+
+    assert resolve_connection("databricks", row_id)["config"]["host"] == "https://dbc-pinned.cloud.databricks.com"
 
 
 # ---------------------------------------------------------------------------
@@ -678,7 +710,7 @@ def test_terraform_refuses_a_shell_payload_in_either_control(payload):
     import re
 
     variables = (MODULE / "variables.tf").read_text()
-    for var in ("config_endpoint_locks", "llm_base_url_host_allowlist"):
+    for var in ("config_endpoint_locks", "llm_base_url_host_allowlist", "keboola_stack_url"):
         block = variables[variables.index(f'variable "{var}"') :]
         block = block[: block.index("\n}\n")]
         m = re.search(r'can\(regex\("(.+?)", var\.', block)
