@@ -62,7 +62,8 @@ import logging
 import mimetypes
 import os
 import uuid
-from typing import Any, Optional
+from dataclasses import dataclass, field
+from typing import Any
 
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo
@@ -171,7 +172,7 @@ def caps_from_manager(manager: Any) -> dict:
     return kwargs
 
 
-def chat_session_budget(session_id: str) -> Optional[tuple[int, int]]:
+def chat_session_budget(session_id: str) -> tuple[int, int] | None:
     """``(max_bytes, max_files)`` still available to an interactive chat
     session's harvest, or ``None`` when the session is already at its cap.
 
@@ -216,9 +217,43 @@ def chat_session_budget(session_id: str) -> Optional[tuple[int, int]]:
     return (remaining_bytes, remaining_files)
 
 
+#: Closed vocabulary for :attr:`HarvestSummary.skipped` — why a harvest read
+#: nothing out of the sandbox. A new reason belongs here AND in the caller's
+#: branch that produces it; a test asserting on a reason that is not in this
+#: tuple is asserting on a typo.
+HARVEST_SKIP_REASONS = (
+    "no_object_store",
+    "no_session_row",
+    "no_user_row",
+    "not_live",
+    "at_cap",
+    "no_files_handle",
+    "error",
+)
+
+
+@dataclass(frozen=True)
+class HarvestSummary:
+    """Outcome of one ``ChatManager.harvest_session_now`` call.
+
+    ``skipped`` is ``None`` when the harvest actually ran (``artifacts`` may
+    still be empty — an untouched ``outputs/`` dir is the common case);
+    otherwise it names the reason from :data:`HARVEST_SKIP_REASONS`. Both
+    harvest call sites — turn end and ``DELETE /api/v1/sessions/{id}`` —
+    return this same shape, which is what lets a caller (and a test) tell
+    "nothing to harvest" from "could not harvest".
+    """
+
+    session_id: str
+    agent_id: str | None
+    owner_user_id: str | None
+    artifacts: list[dict] = field(default_factory=list)
+    skipped: str | None = None
+
+
 async def harvest_session_artifacts(
     session_id: str,
-    agent_id: Optional[str],
+    agent_id: str | None,
     owner_user_id: str,
     handle: Any,
     *,
