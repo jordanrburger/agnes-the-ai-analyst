@@ -11,7 +11,7 @@ import pytest
 
 import cli.commands.chat as chat_mod
 import cli.commands.chat_jsonl as j
-from cli.client import AgnesTransportError
+from cli.client import AgnesTransportError, RedirectHardStop
 
 
 class TestParseCommand:
@@ -777,6 +777,55 @@ class TestRunJsonlStartup:
             "session_id": "s-new",
         }
         assert exits == [130] and code == 130
+
+
+class TestStartupHardStops:
+    """Devin review: the shared client's response hooks raise two deliberate
+    hard stops (`RedirectHardStop`, `SystemExit(2)` for the version floor).
+    Raised during session open/resume — before any `Coordinator` exists —
+    they used to escape `run_jsonl` entirely, so a client saw `HELLO` then
+    EOF instead of the `FATAL` + `CLI_EXIT` the same response produces
+    mid-turn.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _no_real_signal_handlers(self, monkeypatch):
+        monkeypatch.setattr(j, "_install_signal_handlers", lambda state: None)
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"")))
+
+    def _run(self, monkeypatch, capsys, exc, *, on_resume=False):
+        exits = []
+        monkeypatch.setattr(j, "_hard_exit", lambda code: exits.append(code))
+
+        def boom(*_a, **_kw):
+            raise exc
+
+        if on_resume:
+            monkeypatch.setattr("cli.commands.chat._open_session", lambda slug: ("s-new", None))
+            monkeypatch.setattr("cli.commands.chat._resume_session", boom)
+        else:
+            monkeypatch.setattr("cli.commands.chat._open_session", boom)
+        code = j.run_jsonl(slug="bot", session_id=None, expected_protocol=None)
+        return code, [json.loads(line) for line in capsys.readouterr().out.splitlines()], exits
+
+    def test_version_floor_during_create_is_framed(self, monkeypatch, capsys):
+        code, out, exits = self._run(monkeypatch, capsys, SystemExit(2))
+        assert [r["type"] for r in out] == ["HELLO", "FATAL", "CLI_EXIT"]
+        assert out[1]["code"] == "version_floor" and out[1]["session_id"] is None
+        assert out[2]["reason"] == "fatal" and out[2]["exit_code"] == 2
+        assert code == 2 and exits == [2]
+
+    def test_redirect_hard_stop_during_resume_reports_the_created_session(self, monkeypatch, capsys):
+        code, out, exits = self._run(monkeypatch, capsys, RedirectHardStop("moved"), on_resume=True)
+        assert [r["type"] for r in out] == ["HELLO", "FATAL", "CLI_EXIT"]
+        assert out[1]["code"] == "redirect_hard_stop" and out[1]["session_id"] == "s-new"
+        assert out[2]["exit_code"] == 2 and out[2]["session_id"] == "s-new"
+        assert code == 2 and exits == [2]
+
+    def test_unexpected_startup_exception_is_internal(self, monkeypatch, capsys):
+        code, out, exits = self._run(monkeypatch, capsys, RuntimeError("nope"))
+        assert out[1]["code"] == "internal" and out[1]["message"].startswith("RuntimeError")
+        assert out[2]["exit_code"] == 1 and code == 1 and exits == [1]
 
 
 class TestShutdownRaceGuards:

@@ -453,6 +453,30 @@ class _SignalState:
         self.reason: str | None = None
 
 
+def _fatal_for_exception(exc: BaseException) -> tuple[str, int, str]:
+    """Map an uncaught exception to its `FATAL` code, exit code and message.
+
+    `SystemExit` code 2 is the client's version-floor hard stop;
+    `RedirectHardStop` is a redirect the CLI refuses to follow — both
+    preserve their exit code 2. `BrokenPipeError` means the reader went
+    away (exit 1). Anything else is `internal` (exit 1), with its traceback
+    logged to stderr since this is the last-resort net and an operator
+    needs to be able to diagnose it after the fact.
+
+    Shared by `Coordinator.fatal_from_worker` and the startup-phase
+    `_startup_fatal`, so the same hard stop is framed identically whether
+    it is raised during session open/resume or in the middle of a turn.
+    """
+    if isinstance(exc, SystemExit) and exc.code == 2:
+        return "version_floor", 2, "the server enforced a hard version floor for this CLI version"
+    if isinstance(exc, RedirectHardStop):
+        return "redirect_hard_stop", 2, getattr(exc, "user_message", None) or str(exc) or "a redirect was refused"
+    if isinstance(exc, BrokenPipeError):
+        return "broken_pipe", 1, "the stdout pipe was closed by the reader"
+    traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+    return "internal", 1, f"{type(exc).__name__}: {exc}"
+
+
 class Coordinator:
     """Owns one session's `send`/`cancel`/pool/delete lifecycle and stdout.
 
@@ -1129,26 +1153,11 @@ class Coordinator:
     def fatal_from_worker(self, exc: BaseException) -> None:
         """Map a worker's uncaught exception to `FATAL` + `shutdown`.
 
-        `SystemExit` code 2 is the client's version-floor hard stop;
-        `RedirectHardStop` is a redirect the CLI refuses to follow — both
-        preserve their exit code 2. `BrokenPipeError` means the reader
-        went away (exit 1). Anything else is `internal` (exit 1), with its
-        traceback logged to stderr since this is the last-resort net and an
-        operator needs to be able to diagnose it after the fact.
+        The mapping itself lives in `_fatal_for_exception` because the
+        startup phase — before any `Coordinator` exists — has to frame the
+        very same exceptions the very same way (`_startup_fatal`).
         """
-        if isinstance(exc, SystemExit) and exc.code == 2:
-            code, exit_code = "version_floor", 2
-            message = "the server enforced a hard version floor for this CLI version"
-        elif isinstance(exc, RedirectHardStop):
-            code, exit_code = "redirect_hard_stop", 2
-            message = getattr(exc, "user_message", None) or str(exc) or "a redirect was refused"
-        elif isinstance(exc, BrokenPipeError):
-            code, exit_code = "broken_pipe", 1
-            message = "the stdout pipe was closed by the reader"
-        else:
-            code, exit_code = "internal", 1
-            message = f"{type(exc).__name__}: {exc}"
-            traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+        code, exit_code, message = _fatal_for_exception(exc)
         self.shutdown("fatal", exit_code, fatal=fatal(code, message))
 
 
@@ -1228,6 +1237,24 @@ def _startup_failed(out: Output, err: tuple[int, Any, str], created: str | None)
     out.write(cli_exit("fatal", 1, created))
     _hard_exit(1)
     return 1
+
+
+def _startup_fatal(out: Output, exc: BaseException, created: str | None) -> int:
+    """Frame a hard stop raised by a startup request as `FATAL` + `CLI_EXIT`.
+
+    The shared HTTP client's response hooks raise two deliberate hard stops
+    (`RedirectHardStop` for a moved server, `SystemExit(2)` for the version
+    floor) that no `Coordinator` exists yet to catch during session
+    open/resume. Without this the client would read `HELLO` and then get
+    EOF — the CLI's human-facing top-level handler writing prose to stderr
+    — while the identical response mid-turn produces `FATAL` + `CLI_EXIT`.
+    Same codes, same exit statuses, both phases.
+    """
+    code, exit_code, message = _fatal_for_exception(exc)
+    out.write(fatal(code, message, session_id=created))
+    out.write(cli_exit("fatal", exit_code, created))
+    _hard_exit(exit_code)
+    return exit_code
 
 
 def _signal_during_startup(out: Output, reason: str, created: str | None) -> int:
@@ -1537,6 +1564,8 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
             return _signal_during_startup(out, signal_state.reason, created)
     except AgnesTransportError as exc:
         return _startup_failed(out, (0, {"text": exc.user_message}, exc.user_message), created)
+    except BaseException as exc:  # noqa: BLE001 - framed as FATAL, never left to the human-facing handler
+        return _startup_fatal(out, exc, created)
 
     assert session_id is not None and body is not None
     messages, truncated = cap_messages(body.get("messages", []))
