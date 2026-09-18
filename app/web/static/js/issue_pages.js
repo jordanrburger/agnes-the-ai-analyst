@@ -116,14 +116,25 @@
   // so the newlines still survive. Read off `window` at call time rather
   // than captured at load, so the two `defer` scripts' order is not a thing
   // that can silently break the thread.
+  // The try/catch is not decoration. `renderComment` is called from inside
+  // `renderDetail` and from `submitComment`'s success path, both of which sit
+  // under a `.catch` meant for a DEAD CONNECTION — so a throw in here used to
+  // be reported as one. In the submit case that is a toast saying "Couldn't
+  // post the comment" about a comment the server answered 201 for and did
+  // store, which invites the reporter to post it again. One body that cannot
+  // be parsed must cost that body its formatting, nothing more.
   function renderMarkdownInto(target, text) {
     target.textContent = "";
     var md = window.AgnesIssueMarkdown;
-    if (!md) {
-      target.textContent = text || "";
-      return;
+    if (md) {
+      try {
+        target.appendChild(md.render(text || ""));
+        return;
+      } catch (e) {
+        target.textContent = "";
+      }
     }
-    target.appendChild(md.render(text || ""));
+    target.textContent = text || "";
   }
 
   function badge(text, accent) {

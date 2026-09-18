@@ -72,7 +72,13 @@
     // for a host the author picked, with no scheme on the page to judge it
     // by — refuse it and let the source text speak. Anything else is a
     // relative path or a fragment, which stays inside this instance.
-    if (probe.indexOf("//") === 0) return null;
+    //
+    // Two slashes, and a BACKSLASH counts as one: for a special scheme the
+    // URL parser's relative-slash state treats `\` exactly like `/`, so
+    // "/\evil.example" and "\\evil.example" both resolve to
+    // https://evil.example/ — verified on node. Testing only for "//" let
+    // the very destination this refuses through by typing it sideways.
+    if (/^[/\\][/\\]/.test(probe)) return null;
     return url;
   }
 
@@ -178,7 +184,9 @@
     return { label: text.slice(start + 1, labelEnd), href: dest, length: destEnd + 1 - start };
   }
 
-  /** `*em*` / `**strong**` / `_em_` / `__strong__` at `i`, or null.
+  /** `*em*` / `**strong**` / `***both***` / the `_` spellings, at `i`, or
+   *  null. `marks` on the result is how many delimiters matched: 1 em,
+   *  2 strong, 3 em wrapping strong.
    *
    *  Delimiters are matched as RUNS, not as single characters. That is the
    *  difference between this and the naive version: in "*.csv and **" the
@@ -189,14 +197,26 @@
    *  CommonMark gives. */
   function matchEmphasis(text, i) {
     var ch = text.charAt(i);
-    var strong = text.charAt(i + 1) === ch;
-    var delim = strong ? ch + ch : ch;
     // An underscore inside a word never opens emphasis, or every
     // snake_case_identifier in a bug report turns into italics.
     if (ch === "_" && /[0-9A-Za-z]/.test(text.charAt(i - 1) || "")) return null;
-    var from = i + delim.length;
+    // The OPENING run decides how many delimiters are in play. Taking only
+    // the first two made "***bold***" open one asterisk late and leave one
+    // behind: `<strong>*bold</strong>*` on screen.
+    // Read at most three: nothing above three changes the answer, and a
+    // body of 32 000 asterisks would otherwise scan to the end once per
+    // character (measured at 8 s before this bound).
+    var openEnd = i;
+    while (openEnd - i < 3 && text.charAt(openEnd) === ch) openEnd++;
+    var marks = openEnd - i;
+    var from = i + marks;
     var opener = text.charAt(from);
     if (!opener || /\s/.test(opener)) return null;
+    // A run longer than three opens nothing. Saying so here rather than
+    // discovering it in the search loop is what keeps a body of nothing but
+    // asterisks linear — each position answers in constant time instead of
+    // scanning its whole window.
+    if (opener === ch) return null;
     var limit = Math.min(text.length, from + MAX_INLINE_SCAN);
     var search = from;
     while (search < limit) {
@@ -205,15 +225,15 @@
       var runEnd = at;
       while (runEnd < limit && text.charAt(runEnd) === ch) runEnd++;
       var closes =
-        runEnd - at >= delim.length &&
+        runEnd - at >= marks &&
         at > from &&
         !/\s/.test(text.charAt(at - 1)) &&
-        !(ch === "_" && /[0-9A-Za-z]/.test(text.charAt(at + delim.length) || ""));
+        !(ch === "_" && /[0-9A-Za-z]/.test(text.charAt(at + marks) || ""));
       if (!closes) {
         search = runEnd;
         continue;
       }
-      return { strong: strong, text: text.slice(from, at), length: at + delim.length - i };
+      return { marks: marks, text: text.slice(from, at), length: at + marks - i };
     }
     return null;
   }
@@ -260,6 +280,12 @@
           i += 1 + img.length;
           continue;
         }
+        // Not an image, and `matchLink` has just said the `[` starts no link
+        // either — so take both characters rather than dropping back and
+        // asking the same question again one character later.
+        buf += text.slice(i, i + 2);
+        i += 2;
+        continue;
       } else if (ch === "[" && !inLink) {
         var link = matchLink(text, i);
         if (link) {
@@ -278,7 +304,10 @@
         var emph = matchEmphasis(text, i);
         if (emph) {
           flush();
-          out.push({ type: emph.strong ? "strong" : "em", children: parseInline(emph.text, inLink) });
+          var inner = parseInline(emph.text, inLink);
+          if (emph.marks === 1) out.push({ type: "em", children: inner });
+          else if (emph.marks === 2) out.push({ type: "strong", children: inner });
+          else out.push({ type: "em", children: [{ type: "strong", children: inner }] });
           i += emph.length;
           continue;
         }
@@ -408,9 +437,13 @@
 
       var para = [];
       while (i < lines.length && lines[i].trim() && !isFenceOpen(lines[i]) && !(nestable && ITEM.test(lines[i]))) {
-        // Leading indentation is dropped: the container is `pre-wrap`, so
-        // keeping it would show as a ragged left edge.
-        para.push(lines[i].replace(/^ +/, ""));
+        // Indentation is KEPT, verbatim. The container is `pre-wrap`, and a
+        // bug report's most common content is a pasted traceback, YAML or
+        // log whose shape is the information. Stripping it (the first
+        // version did) flattened all of that to a single left edge — worse
+        // than the plain-text rendering this replaced, which is not a
+        // trade markdown is allowed to make.
+        para.push(lines[i]);
         i++;
       }
       blocks.push({ type: "paragraph", children: parseInline(para.join("\n"), false) });

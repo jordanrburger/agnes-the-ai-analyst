@@ -202,6 +202,12 @@ def test_a_soft_line_break_stays_a_newline_in_the_text():
         "data:text/html;base64,PHNjcmlwdD4=",
         "vbscript:msgbox(1)",
         "//evil.example.com/landing",
+        # A backslash is a slash to the URL parser's relative-slash state, so
+        # each of these resolves to https://evil.example.com/ exactly as the
+        # protocol-relative form above does.
+        "/\\evil.example.com/landing",
+        "\\\\evil.example.com/landing",
+        "\\/evil.example.com/landing",
     ],
 )
 def test_an_unsafe_destination_never_becomes_a_link(destination: str):
@@ -291,6 +297,24 @@ def test_an_unmatched_delimiter_run_does_not_promote_italics_to_bold():
     tree_ = render("**bold* text")
     assert tags(tree_) == ["p", "em"]
     assert text_of(tree_) == "*bold text"
+
+
+def test_three_delimiters_are_emphasis_inside_strong():
+    """Reading only the first two delimiters of the opening run opened the
+    emphasis one asterisk late and left one behind, so "***bold***" showed
+    up as a stray asterisk, bold text, and another stray asterisk."""
+    tree_ = render("***bold***")
+    assert tags(tree_) == ["p", "em", "strong"]
+    assert text_of(tree_) == "bold"
+
+
+def test_indentation_inside_a_paragraph_is_preserved():
+    """A pasted traceback or YAML snippet is the most common thing in a bug
+    report, and its shape IS the information. The container is `pre-wrap`,
+    so the newlines and the spaces both render; flattening them would make
+    markdown a downgrade from the plain text it replaced."""
+    source = 'Traceback:\n  File "x.py", line 3\n    raise Boom\nSee above.'
+    assert text_of(render(source)) == source
 
 
 # ── Images are not rendered ───────────────────────────────────────────────
@@ -410,15 +434,42 @@ def test_the_renderer_is_loaded_before_the_page_script_on_both_pages():
         assert scripts.index("js/issue_markdown.js") < scripts.index("js/issue_pages.js"), name
 
 
-def test_the_page_still_shows_a_body_if_the_renderer_never_loaded():
-    """Both files are `defer`, so order is guaranteed — but a 404 on one of
-    them must degrade to the plain text this thread showed before markdown,
-    not to an empty comment."""
+def _fallback_text(renderer_js: str) -> str:
+    """What `renderMarkdownInto` puts on screen, given this `window`."""
     src = PAGES_JS.read_text(encoding="utf-8")
     fn = src[src.index("function renderMarkdownInto(") :]
-    fn = fn[: fn.index("\n  }")]
-    assert "window.AgnesIssueMarkdown" in fn, "read off window at call time, not captured at load"
-    assert "target.textContent = text" in fn
+    fn = fn[: fn.index("\n  }") + 4]
+    script = (
+        DOM_SHIM
+        + "globalThis.window = "
+        + renderer_js
+        + ";\n"
+        + fn
+        + """
+var box = document.createElement("div");
+renderMarkdownInto(box, "hello **world**");
+process.stdout.write(JSON.stringify(box.textContent));
+"""
+    )
+    return json.loads(_node_run(script))
+
+
+def test_a_missing_renderer_degrades_to_the_plain_text_thread():
+    """Both script tags are `defer`, so order is guaranteed — but a 404 on
+    one of them must leave the thread as the plain text it was before
+    markdown, not as empty comments."""
+    assert _fallback_text("{}") == "hello **world**"
+
+
+def test_a_throwing_renderer_costs_one_body_its_formatting_and_nothing_else():
+    """`renderComment` runs inside `renderDetail` and inside
+    `submitComment`'s success path, both under a `.catch` written for a dead
+    connection. An escaping throw was therefore reported as one — including
+    a toast saying the comment could not be posted about a comment the
+    server had already stored at 201."""
+    assert _fallback_text('{AgnesIssueMarkdown: {render: function () { throw new Error("boom"); }}}') == (
+        "hello **world**"
+    )
 
 
 # ── The hint under the reply box ──────────────────────────────────────────
