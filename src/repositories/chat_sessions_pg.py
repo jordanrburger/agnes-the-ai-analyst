@@ -53,6 +53,12 @@ def _row_to_session(row) -> ChatSession:
     )
 
 
+#: See ``app.chat.persistence._NULL_TS_SENTINEL`` — the same "below every
+#: real timestamp" stand-in for a NULL, tz-aware because these columns are
+#: ``timestamptz``.
+_NULL_TS_SENTINEL = datetime(1, 1, 1, tzinfo=timezone.utc)  # noqa: UP017 — module-wide style
+
+
 class ChatSessionPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -109,16 +115,42 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
-    def list_sessions(self, user_email: str, *, include_archived: bool = False) -> list[ChatSession]:
+    def list_sessions(
+        self,
+        user_email: str,
+        *,
+        include_archived: bool = False,
+        archived_only: bool = False,
+        after: tuple | None = None,
+        limit: int | None = None,
+    ) -> list[ChatSession]:
+        """See ``app.chat.persistence.ChatRepository.list_sessions`` — same
+        contract, same ordering, same keyset semantics (one page of work per
+        page of output). The NULL sentinel is tz-aware here because these
+        columns are ``timestamptz``."""
         sql = "SELECT * FROM chat_sessions WHERE user_email = :user_email"
-        if not include_archived:
+        params: dict = {"user_email": user_email, "null_ts": _NULL_TS_SENTINEL}
+        if archived_only:
+            sql += " AND archived = TRUE"
+        elif not include_archived:
             sql += " AND archived = FALSE"
-        # Pinned first, most-recently-pinned leading; then plain recency. The
-        # explicit NULLS LAST matters more here than on DuckDB: PG's default for
-        # DESC is NULLS FIRST, which would sort every unpinned row to the top.
-        sql += " ORDER BY pinned_at DESC NULLS LAST, last_message_at DESC NULLS LAST, started_at DESC"
+        if after is not None:
+            sql += (
+                " AND (COALESCE(pinned_at, :null_ts), COALESCE(last_message_at, :null_ts), started_at, id)"
+                " < (COALESCE(:a_pinned, :null_ts), COALESCE(:a_last, :null_ts), :a_started, :a_id)"
+            )
+            params["a_pinned"], params["a_last"], params["a_started"], params["a_id"] = after
+        # COALESCE rather than NULLS LAST so the ordering and the keyset
+        # predicate above are the same expression; `id` closes the order.
+        sql += (
+            " ORDER BY COALESCE(pinned_at, :null_ts) DESC, COALESCE(last_message_at, :null_ts) DESC,"
+            " started_at DESC, id DESC"
+        )
+        if limit is not None:
+            sql += " LIMIT :limit"
+            params["limit"] = int(limit)
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), {"user_email": user_email}).mappings().all()
+            rows = conn.execute(sa.text(sql), params).mappings().all()
         return [_row_to_session(r) for r in rows]
 
     def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:

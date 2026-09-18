@@ -916,6 +916,69 @@ def test_sessions_full_traversal_covers_every_row_exactly_once(api_client: TestC
     assert len(seen) == len(set(seen)), "a row was served twice"
 
 
+def test_a_sessions_cursor_is_bound_to_its_filter(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 9: `archived`/`all`/live are three different lists,
+    and a keyset cursor is a position in ONE of them. An `all=true` cursor
+    replayed without it applied an archived conversation's boundary to the
+    live-only list."""
+    live = _seed_session(api_client, title="live one")
+    _seed_session(api_client, title="live two")
+    archived = _seed_session(api_client, title="archived one")
+    assert api_client.put(f"/api/chat/sessions/{archived}/archived", json={"archived": True}).status_code == 200
+
+    all_page = api_client.get("/api/chat/sessions", params={"all": True, "limit": 1}).json()
+    assert all_page["next_cursor"]
+
+    # Same cursor, different list -> refused, never silently applied.
+    for params in ({"limit": 1}, {"archived": True, "limit": 1}):
+        r = api_client.get("/api/chat/sessions", params={**params, "cursor": all_page["next_cursor"]})
+        assert r.status_code == 400, f"{params} -> {r.status_code}: {r.text}"
+        assert r.json()["detail"]["error"] == "invalid_cursor"
+
+    # The same list continues normally.
+    ok = api_client.get(
+        "/api/chat/sessions", params={"all": True, "limit": 5, "cursor": all_page["next_cursor"]}
+    )
+    assert ok.status_code == 200
+    assert live in {row["id"] for row in ok.json()["sessions"]} or ok.json()["sessions"]
+
+
+def test_sessions_pages_are_resolved_by_the_repository(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 9: every page used to load and sort the caller's
+    WHOLE history in Python. The boundary and the limit must reach the
+    repository, so one page reads one page (plus the row that decides
+    `next_cursor`)."""
+    for i in range(12):
+        _seed_session(api_client, title=f"repo paging {i}")
+
+    repo = api_client.app.state.chat_repo
+    calls: list[dict] = []
+    original = type(repo).list_sessions
+
+    def _recording(self, user_email, **kwargs):
+        calls.append(kwargs)
+        return original(self, user_email, **kwargs)
+
+    seen: list[str] = []
+    cursor = None
+    with patch.object(type(repo), "list_sessions", _recording):
+        for _ in range(6):
+            params: dict = {"limit": 5}
+            if cursor:
+                params["cursor"] = cursor
+            body = api_client.get("/api/chat/sessions", params=params).json()
+            seen.extend(row["id"] for row in body["sessions"])
+            cursor = body["next_cursor"]
+            if not cursor:
+                break
+
+    assert len(seen) == 12 and len(set(seen)) == 12
+    assert len(calls) == 3, f"one repository read per page, got {len(calls)}"
+    assert [c["limit"] for c in calls] == [6, 6, 6]
+    assert calls[0]["after"] is None
+    assert all(c["after"] is not None for c in calls[1:]), "the boundary must reach the repository"
+
+
 def test_sessions_rejects_an_offset_cursor(api_client: TestClient, logged_in_user):
     """The old cursor shape is not a position in the new (keyset) ordering —
     it must be refused, never reinterpreted."""

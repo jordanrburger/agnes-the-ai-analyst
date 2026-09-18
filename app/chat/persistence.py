@@ -91,6 +91,13 @@ _SESSION_SELECT = (
     "FROM chat_sessions s "
     "LEFT JOIN chat_messages m ON m.session_id = s.id"
 )
+#: Stands in for a NULL `pinned_at` / `last_message_at` in both the
+#: ordering and the keyset predicate — below every real timestamp, so a
+#: NULL sorts last under DESC exactly as `NULLS LAST` did, while staying a
+#: plain comparable value a row comparison can use. Naive here to match the
+#: DuckDB columns; the Postgres sibling has its own, tz-aware.
+_NULL_TS_SENTINEL = datetime(1, 1, 1)  # noqa: DTZ001 — naive, matching this backend's TIMESTAMP columns
+
 _SESSION_GROUP = (
     " GROUP BY s.id, s.user_email, s.surface, s.slack_channel_id, s.slack_thread_ts, "
     "s.title, s.started_at, s.archived, s.is_co_session, s.ephemeral, "
@@ -197,23 +204,67 @@ class ChatRepository:
         ).fetchone()
         return _row_to_session(row) if row else None
 
-    def list_sessions(self, user_email: str, *, include_archived: bool = False) -> list[ChatSession]:
+    def list_sessions(
+        self,
+        user_email: str,
+        *,
+        include_archived: bool = False,
+        archived_only: bool = False,
+        after: tuple | None = None,
+        limit: int | None = None,
+    ) -> list[ChatSession]:
+        """The caller's conversations, pinned first then by last message.
+
+        `archived_only`, `after` and `limit` are the paging contract
+        `GET /api/chat/sessions` needs (Devin Review on #2529, round 9): one
+        page used to mean loading and sorting the caller's WHOLE history in
+        Python. `after` is the previous page's ordering key —
+        `(pinned_at, last_message_at, started_at, id)`, any of the first two
+        possibly `None` — and rows are returned strictly after it in this
+        list's own order.
+
+        The NULL handling is a COALESCE to a sentinel below every real
+        timestamp rather than `NULLS LAST`, so the boundary comparison and
+        the ordering are the SAME expression — with `NULLS LAST` in the
+        ORDER BY and a row comparison in the predicate the two would
+        disagree about where a NULL sits. `s.id` closes the order, which is
+        what makes a keyset cursor a position rather than a guess.
+        """
         if self._sessions_pg is not None:
-            return self._sessions_pg.list_sessions(user_email, include_archived=include_archived)
+            return self._sessions_pg.list_sessions(
+                user_email,
+                include_archived=include_archived,
+                archived_only=archived_only,
+                after=after,
+                limit=limit,
+            )
         where = " WHERE s.user_email = ?"
-        if not include_archived:
+        params: list = [user_email]
+        if archived_only:
+            where += " AND s.archived = TRUE"
+        elif not include_archived:
             where += " AND s.archived = FALSE"
-        # Pinned conversations lead the list, most-recently-pinned first; the
-        # rest keep the plain recency order. `NULLS LAST` is spelled out rather
-        # than left to the engine default because the PG sibling's default for
-        # DESC is NULLS FIRST — which would sort every *unpinned* row to the top.
-        q = (
-            _SESSION_SELECT
-            + where
-            + _SESSION_GROUP
-            + " ORDER BY s.pinned_at DESC NULLS LAST, MAX(m.created_at) DESC NULLS LAST, s.started_at DESC"
+        sentinel = _NULL_TS_SENTINEL
+        having = ""
+        if after is not None:
+            # `MAX(m.created_at)` is an aggregate here, so the keyset
+            # predicate belongs in HAVING, not WHERE.
+            having = (
+                " HAVING (COALESCE(s.pinned_at, ?), COALESCE(MAX(m.created_at), ?), s.started_at, s.id)"
+                " < (COALESCE(?, ?), COALESCE(?, ?), ?, ?)"
+            )
+            a_pinned, a_last, a_started, a_id = after
+            params += [sentinel, sentinel, a_pinned, sentinel, a_last, sentinel, a_started, a_id]
+        order = (
+            " ORDER BY COALESCE(s.pinned_at, ?) DESC, COALESCE(MAX(m.created_at), ?) DESC,"
+            " s.started_at DESC, s.id DESC"
         )
-        rows = self._conn.execute(q, [user_email]).fetchall()
+        params += [sentinel, sentinel]
+        q = _SESSION_SELECT + where + _SESSION_GROUP + having + order
+        if limit is not None:
+            q += " LIMIT ?"
+            params.append(int(limit))
+        rows = self._conn.execute(q, params).fetchall()
         return [_row_to_session(r) for r in rows]
 
     def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:

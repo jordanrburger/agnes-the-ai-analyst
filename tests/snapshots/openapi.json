@@ -57582,7 +57582,7 @@
     },
     "/api/memory/domains/{slug}": {
       "get": {
-        "description": "Public-ish detail view of a memory domain with its items.\n\nGated at the DOMAIN level only: `_require_access` below is the whole\nvisibility check, and `domain_detail_payload` (task-13 final-review M-7\n\u2014 this docstring previously and inaccurately claimed the items list\nitself was filtered per caller, \"mirroring `/api/memory` browse\"; it\ntakes no `user` and filters nothing) returns every item tagged into the\ndomain to any caller who can see the domain at all. `GET /api/library/\nmemory_domain/{id}` (`app/api/library.py`) is a second caller of the\nsame unfiltered payload, so this is not a per-route regression to fix\nhere \u2014 it is the existing, shared contract of `domain_detail_payload`.",
+        "description": "Public-ish detail view of a memory domain with its items.\n\nTWO gates, both required. `_require_access` below decides whether this\ncaller may see the DOMAIN at all; `domain_detail_payload` then filters\nthe items inside it with the same per-item rule `/api/memory`'s browse\napplies (`app.api.memory._can_view_item`), so a personal item stays with\nits contributor even inside a domain the caller can reach. Both callers\nof that payload \u2014 this route and `GET /api/library/memory_domain/{id}`\n\u2014 pass their caller, which is why the argument is positional (Devin\nReview on #2529, round 9: the payload used to take no `user` and filter\nnothing, and the Library route turned that into a second way to read\nrestricted knowledge).",
         "operationId": "view_memory_domain_api_memory_domains__slug__get",
         "parameters": [
           {

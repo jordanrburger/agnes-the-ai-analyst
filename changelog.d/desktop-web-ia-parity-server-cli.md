@@ -85,6 +85,9 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **A conversations page is now one page of work**, not a scan of the whole
+  history, and a paging token from "all conversations" can no longer be used
+  to continue the live-only or archived-only list (it says so instead).
 - **A memory domain's detail no longer shows other people's personal notes.**
   Reaching a domain is a domain-level grant, but a personal item inside it
   belongs to whoever contributed it; both the domain page's API and the new

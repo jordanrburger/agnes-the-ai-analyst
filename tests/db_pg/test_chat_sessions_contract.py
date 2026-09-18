@@ -362,3 +362,75 @@ def test_list_completed_between_leaves_out_a_kind_system_row_not_on_the_list(rep
 
     rows = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=50)
     assert [r["id"] for r in rows] == [person.id]
+
+
+# ── list_sessions: filters, keyset boundary and limit (Devin #2529 round 9) ──
+#
+# The route used to load the caller's WHOLE history and slice a page out of it
+# in Python. Both backends now answer one page per page, from the same
+# ordering, with the same NULL placement — which is exactly the kind of
+# dialect detail (`NULLS LAST` vs a COALESCE sentinel) this file exists to
+# keep identical.
+
+
+def _session_key(s) -> tuple:
+    return (s.pinned_at, s.last_message_at, s.started_at, s.id)
+
+
+def test_list_sessions_limit_returns_the_first_page_in_order(repo):
+    made = [repo.create_session(user_email="u@x.com", surface=Surface.WEB, title=f"s{i}") for i in range(5)]
+    assert len(made) == 5
+    page = repo.list_sessions("u@x.com", limit=2)
+    whole = repo.list_sessions("u@x.com")
+    assert [s.id for s in page] == [s.id for s in whole[:2]]
+
+
+def test_list_sessions_after_resumes_strictly_after_the_boundary(repo):
+    for i in range(5):
+        repo.create_session(user_email="u@x.com", surface=Surface.WEB, title=f"s{i}")
+    whole = repo.list_sessions("u@x.com")
+    boundary = whole[1]
+    rest = repo.list_sessions("u@x.com", after=_session_key(boundary))
+    assert [s.id for s in rest] == [s.id for s in whole[2:]]
+    assert boundary.id not in {s.id for s in rest}
+
+
+def test_list_sessions_pages_to_exhaustion_without_repeats(repo):
+    for i in range(7):
+        repo.create_session(user_email="u@x.com", surface=Surface.WEB, title=f"s{i}")
+    seen: list[str] = []
+    after = None
+    for _ in range(10):
+        page = repo.list_sessions("u@x.com", after=after, limit=3)
+        if not page:
+            break
+        seen.extend(s.id for s in page)
+        after = _session_key(page[-1])
+    assert len(seen) == 7
+    assert len(set(seen)) == 7
+    assert seen == [s.id for s in repo.list_sessions("u@x.com")]
+
+
+def test_list_sessions_orders_pinned_first_then_recency_on_both_backends(repo):
+    plain = repo.create_session(user_email="u@x.com", surface=Surface.WEB, title="plain")
+    pinned = repo.create_session(user_email="u@x.com", surface=Surface.WEB, title="pinned")
+    repo.set_pinned(pinned.id, True)
+    rows = repo.list_sessions("u@x.com")
+    assert rows[0].id == pinned.id, "a pinned conversation leads the list"
+    assert {s.id for s in rows} == {plain.id, pinned.id}
+    # And the keyset boundary agrees with that order: paging past the pinned
+    # row must yield the unpinned one, never the other way round.
+    assert [s.id for s in repo.list_sessions("u@x.com", after=_session_key(rows[0]))] == [plain.id]
+
+
+def test_list_sessions_archived_only_and_include_archived_are_distinct(repo):
+    live = repo.create_session(user_email="u@x.com", surface=Surface.WEB, title="live")
+    gone = repo.create_session(user_email="u@x.com", surface=Surface.WEB, title="gone")
+    repo.archive_session(gone.id)
+
+    assert {s.id for s in repo.list_sessions("u@x.com")} == {live.id}
+    assert {s.id for s in repo.list_sessions("u@x.com", include_archived=True)} == {live.id, gone.id}
+    assert {s.id for s in repo.list_sessions("u@x.com", archived_only=True)} == {gone.id}
+    # `archived_only` must not need `include_archived` to be passed as well —
+    # the route asks for exactly one of the three lists.
+    assert {s.id for s in repo.list_sessions("u@x.com", archived_only=True, include_archived=False)} == {gone.id}

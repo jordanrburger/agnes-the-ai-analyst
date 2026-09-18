@@ -3566,12 +3566,15 @@ field ever being non-empty.
 - /api/chat/journey
 - /api/chat/sessions — `GET`. `archived`/`all`/`limit`/`cursor` opt into the
   paged envelope `{sessions, next_cursor}`. The cursor is KEYSET over the
-  list's own ordering (pinned, last message, start, id): the list is rebuilt
-  per request, so an offset would repeat or skip rows whenever a conversation
-  was pinned or answered mid-traversal. Traversal is deliberately not a
-  snapshot — a conversation that moves ahead of the boundary between pages is
-  not chased — but no row is served twice. An offset cursor from an older
-  build answers `400 invalid_cursor`.
+  list's own ordering (pinned, last message, start, id) and is resolved by
+  the repository query, so one page costs one page rather than a scan of the
+  caller's whole history. It also carries WHICH list it is a position in
+  (live | archived | all): replaying an `all=true` cursor without `all`, an
+  offset cursor from an older build, or a cursor whose key is not a
+  timestamp, each answers `400 invalid_cursor` rather than applying a
+  boundary to a different list. Traversal is deliberately not a snapshot — a
+  conversation that moves ahead of the boundary between pages is not chased
+  — but no row is served twice.
 - /api/chat/sessions/{chat_id}
 - /api/chat/sessions/{chat_id}/archived
 - /api/chat/sessions/{chat_id}/cost

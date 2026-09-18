@@ -403,7 +403,22 @@ def _session_row(s: Any, agent_label_cache: dict[str, str]) -> dict:
 #: once because the paging cursor carries this key and `decode_key_cursor`
 #: refuses a cursor of a different width — a cursor minted by a version that
 #: ordered the list differently must not be applied to this one.
-_SESSION_KEY_FIELDS = ("pinned_at", "last_message_at", "started_at", "id")
+_SESSION_KEY_FIELDS = ("filter", "pinned_at", "last_message_at", "started_at", "id")
+
+
+def _sessions_filter_mode(archived: bool, all_: bool) -> str:
+    """Which LIST this request is paging — `all`, `archived` or `live`.
+
+    Rides inside the cursor (Devin Review on #2529, round 9): a keyset
+    cursor is a position in ONE result set, and `archived`/`all` choose
+    between three different ones. An `all=true` cursor replayed without it
+    used to apply an archived conversation's boundary to the live-only list
+    and skip rows; now it answers `invalid_cursor`, the same rule the
+    Library cursor's query fingerprint enforces.
+    """
+    if all_:
+        return "all"
+    return "archived" if archived else "live"
 
 
 def _session_sort_key(s) -> tuple[str, str, str, str]:
@@ -420,6 +435,29 @@ def _session_sort_key(s) -> tuple[str, str, str, str]:
         return value.isoformat() if value is not None else ""
 
     return (_iso(s.pinned_at), _iso(s.last_message_at), _iso(s.started_at), str(s.id))
+
+
+def _session_boundary(key: tuple[str, ...]) -> tuple:
+    """The cursor's ordering key as the repository wants it — real
+    datetimes (or `None` for the NULL the empty string stands for) plus the
+    row id. Raises nothing: `decode_key_cursor` already proved the width,
+    and a value that is not a timestamp answers `invalid_cursor` here
+    rather than paging from somewhere arbitrary."""
+    from datetime import datetime as _dt
+
+    _, pinned, last, started, row_id = key
+
+    def _ts(raw: str, *, required: bool):
+        if not raw:
+            if required:
+                raise_invalid_cursor()
+            return None
+        try:
+            return _dt.fromisoformat(raw)
+        except ValueError:
+            raise_invalid_cursor()
+
+    return (_ts(pinned, required=False), _ts(last, required=False), _ts(started, required=True), row_id)
 
 
 @router.get("/sessions")
@@ -455,24 +493,25 @@ async def list_sessions(
     _reject_restricted_principal(user, "list conversations")
     check_limit(limit, SESSIONS_MAX_PAGE_SIZE)
     repo = _get_repo(request)
-    rows = repo.list_sessions(user["email"], include_archived=archived or all_)
-    if archived and not all_:
-        rows = [s for s in rows if s.archived]
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        return [_session_row(s, agent_label_cache) for s in rows]
+        return [_session_row(s, agent_label_cache) for s in repo.list_sessions(user["email"])]
+
+    mode = _sessions_filter_mode(archived, all_)
     try:
-        boundary = decode_key_cursor(cursor, parts=len(_SESSION_KEY_FIELDS))
+        key = decode_key_cursor(cursor, parts=len(_SESSION_KEY_FIELDS))
     except ValueError:
         raise_invalid_cursor()
+    if key is not None and key[0] != mode:
+        # The cursor belongs to a different list (live vs archived vs all).
+        raise_invalid_cursor()
     size = limit or SESSIONS_DEFAULT_PAGE_SIZE
-    # KEYSET, not an offset (Devin Review on #2529, round 5). This list is
-    # rebuilt and re-sorted on every request, so an offset is not a position
-    # in it: a conversation pinned or answered between two pages shifts the
-    # whole list, and the next page repeated a row it had already returned.
-    # Comparing sort keys makes the next page "everything that sorts after
-    # this row", which does not depend on how many rows precede it.
+    # KEYSET, not an offset (round 5), and resolved BY THE REPOSITORY (round
+    # 9): this list is rebuilt and re-sorted per request, so an offset is not
+    # a position in it — and loading the caller's whole history to slice one
+    # page out of it in Python made every page cost the whole list. The
+    # boundary and the limit go into the query; a page costs a page.
     #
     # Traversal is deliberately NOT a snapshot: a conversation that moves
     # AHEAD of the boundary mid-traversal (it gets pinned, or answers) is
@@ -480,17 +519,21 @@ async def list_sessions(
     # caller is walking is live. What the keyset guarantees is that no row
     # is served twice and no row is skipped merely because its neighbours
     # moved.
-    rows = sorted(rows, key=_session_sort_key, reverse=True)
-    if boundary is not None:
-        rows = [s for s in rows if _session_sort_key(s) < boundary]
-    # Slice BEFORE projecting (task-5-review Important 4): `_session_row`
-    # does an agent-label lookup per distinct agent id, so projecting the
-    # whole result set before slicing did that work for every row a caller
-    # asked NOT to see on a `?limit=1` page over a large history.
-    window = rows[:size]
-    page = [_session_row(s, agent_label_cache) for s in window]
+    after = _session_boundary(key) if key is not None else None
+    # One row beyond the page decides `next_cursor` without counting the rest.
+    rows = repo.list_sessions(
+        user["email"],
+        include_archived=all_,
+        archived_only=archived and not all_,
+        after=after,
+        limit=size + 1,
+    )
     more = len(rows) > size
-    next_cursor = encode_key_cursor(_session_sort_key(window[-1])) if more and window else None
+    window = rows[:size]
+    # Project only the page (task-5-review Important 4): `_session_row` does
+    # an agent-label lookup per distinct agent id.
+    page = [_session_row(s, agent_label_cache) for s in window]
+    next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
     return {"sessions": page, "next_cursor": next_cursor}
 
 
