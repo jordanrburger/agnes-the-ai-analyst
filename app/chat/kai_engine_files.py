@@ -68,7 +68,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from app.chat.workdir import WORKSPACE_LINK_ENTRIES
+from app.chat.workdir import WORKSPACE_LINK_ENTRIES, workspace_template_entries
 
 logger = logging.getLogger(__name__)
 
@@ -105,25 +105,26 @@ _MAX_DEPTH = 6
 #: Streamed download chunk size.
 _CHUNK_BYTES = 64 * 1024
 
-#: Top-level workspace-TEMPLATE entries, skipped exactly as the host walk skips
-#: them (``app/api/chat_session_files.py``). The engine serves this instance's
-#: own workspace tarball into its sandbox, so the template lands there too —
-#: and the engine's browser filters only DOT-directories, which hides
-#: ``.claude`` but not ``scaffolds/`` or ``CLAUDE.md``. Without this the walk
-#: reported the operator's bundled scaffold as files the conversation
-#: produced: observed on a live kai-agent instance as a listing of
-#: ``scaffolds/nodejs-dashboard/{package.json,index.html,postcss.config.js,…}``
-#: with the user's actual document nowhere in sight.
-#:
-#: Derived from the same source of truth as the host side rather than
-#: re-typed, so a new template entry cannot be filtered on one surface and
-#: leak on the other.
-_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 
 class EngineFilesUnavailable(Exception):
     """The engine could not answer (network, 5xx, auth misconfig) — distinct
     from "the engine answered and has no files channel" (listing 404)."""
+
+
+def _template_entries_for(owner_email: str | None) -> frozenset[str]:
+    """Top-level names to drop from an engine listing.
+
+    Delegates to :func:`app.chat.workdir.workspace_template_entries` so this
+    walker and the host one cannot disagree about what counts as template —
+    a kai session and a host session must show the reader the same files.
+
+    ``None`` (a caller that does not know the owner) keeps the old static
+    behaviour rather than guessing, which shows more, never less.
+    """
+    if not owner_email:
+        return frozenset(WORKSPACE_LINK_ENTRIES)
+    return workspace_template_entries(owner_email)
 
 
 def _timeout() -> httpx.Timeout:
@@ -160,6 +161,7 @@ async def fetch_engine_listing(
     chat_id: str,
     token: str,
     max_files: int,
+    owner_email: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[list[dict], bool] | None:
     """List the engine sandbox's files for ``chat_id``, flattened.
@@ -171,6 +173,7 @@ async def fetch_engine_listing(
     docstring for why a 400 belongs in this bucket too). Raises
     :class:`EngineFilesUnavailable` on any other failure.
     """
+    _template_entries = _template_entries_for(owner_email)
     collected: list[dict] = []
     truncated = False
     # Breadth-first over directories; the engine returns one level per call.
@@ -219,8 +222,10 @@ async def fetch_engine_listing(
                         continue
                     # Template, not session output — drop the whole tree at the
                     # root (a directory the AGENT creates deeper keeps its name
-                    # whatever it is called).
-                    if depth == 0 and name in _TEMPLATE_ENTRIES:
+                    # whatever it is called). The set is resolved per owner, so
+                    # an operator's own workspace trees are dropped too and not
+                    # only the ones this repo ships.
+                    if depth == 0 and name in _template_entries:
                         continue
                     if kind == "dir":
                         if depth + 1 < _MAX_DEPTH:

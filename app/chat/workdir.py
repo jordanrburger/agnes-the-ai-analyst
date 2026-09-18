@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -262,6 +263,70 @@ def _prune_disabled_feature_skills(ws: Path) -> None:
             logger.info("workdir: pruned skill %s (%s.%s is off)", skill_name, section, key)
         except OSError:
             logger.warning("workdir: could not prune skill %s", skill_name, exc_info=True)
+
+
+#: Names a template uses to keep an empty directory in version control. A
+#: directory holding nothing else is scaffolding — a place to PUT something —
+#: so whatever a session has there came from the turn.
+_PLACEHOLDER_NAMES = frozenset({".gitkeep", ".keep"})
+
+#: Deliverables live in ``outputs/`` by convention — the workspace prompt says
+#: so and the agent-API harvest scans it — so it is never template, whatever a
+#: template puts there.
+_NEVER_TEMPLATE = frozenset({"outputs"})
+
+
+def _is_template_dir(path: Path) -> bool:
+    """Whether a workspace directory carries CONTENT the template provided.
+
+    A directory the template filled (a data reference tree, a docs tree) is
+    template: nothing in a session's copy of it came from the turn. A
+    directory the template only reserved — ``deliverables/`` holding one
+    ``.gitkeep`` — is the opposite: it exists precisely so a turn can write
+    there, and skipping it would hide the deliverable the listing is for.
+
+    Stops at the first real file rather than counting them, so an 800-file
+    reference tree costs one hit. Unreadable counts as template, which keeps
+    the previous behaviour rather than flooding the listing.
+    """
+    try:
+        for _root, _dirs, files in os.walk(path):
+            for name in files:
+                if name not in _PLACEHOLDER_NAMES:
+                    return True
+    except OSError:
+        return True
+    return False
+
+
+def workspace_template_entries(user_email: str) -> frozenset[str]:
+    """Top-level names a session inherits rather than produces.
+
+    Session-file listings skip these at the top level so the workspace does
+    not bury the deliverable the reader came for. The set used to be
+    ``WORKSPACE_LINK_ENTRIES`` alone — an inventory of the template THIS repo
+    ships — which silently assumed no operator adds to it. An
+    ``initial_workspace`` that ships its own trees (a data-package reference
+    tree, a docs tree) fell straight through and filled the drawer with files
+    no turn ever wrote.
+
+    So the shipped inventory is the floor and the workspace on disk supplies
+    the rest — minus the directories it only RESERVED (see
+    :func:`_is_template_dir`), which are where a turn puts things.
+
+    Fails toward showing MORE: an unreadable or absent workspace yields just
+    the shipped set, so the worst case is the old behaviour, never a hidden
+    deliverable.
+    """
+    from app.utils import get_data_dir
+
+    base = frozenset(WORKSPACE_LINK_ENTRIES)
+    try:
+        ws = get_data_dir() / "users" / _safe_email_dir(user_email) / "workspace"
+        found = {p.name for p in ws.iterdir() if not p.is_dir() or _is_template_dir(p)}
+    except (OSError, ValueError):
+        return base
+    return (base | found) - _NEVER_TEMPLATE
 
 
 def _safe_email_dir(email: str) -> str:

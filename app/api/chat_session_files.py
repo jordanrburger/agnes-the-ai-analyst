@@ -88,7 +88,7 @@ from app.chat.kai_engine_files import (
     fetch_engine_listing,
     open_engine_download,
 )
-from app.chat.workdir import WORKSPACE_LINK_ENTRIES, _safe_email_dir
+from app.chat.workdir import _safe_email_dir, workspace_template_entries
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
 from src.object_store import object_store
@@ -195,7 +195,6 @@ _SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "ve
 #: dot-directories for the same reason, so a deliverable under ``.claude/``
 #: was never going to be reachable there either. The workspace prompt now
 #: tells the agent to write deliverables to ``outputs/`` instead.
-_TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 #: Deliverables live here by convention (the workspace prompt says so, and the
 #: agent-API harvest scans the same directory). Sorted ahead of everything
@@ -513,7 +512,9 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     """Collect files reachable from the session dir (symlinks followed while
     they stay inside the containment bases), deliverables first, capped.
 
-    The workspace-template trees (``_TEMPLATE_ENTRIES``) are excluded at the
+    The workspace-template trees (:func:`workspace_template_entries` — the
+    inventory this repo ships PLUS whatever the operator's own
+    ``initial_workspace`` materialises) are excluded at the
     top level — they are the operator's bundled skills/scaffolds, present in
     every session for every provider, and listing them buried the actual
     deliverable. Within what remains, ``outputs/`` sorts ahead of everything
@@ -524,6 +525,10 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         return [], False
 
     bases = _containment_bases(email, chat_id)
+    # Resolved per caller, not read off the module constant: an operator's
+    # `initial_workspace` may ship top-level trees this repo has never heard
+    # of, and those are template too (see `workspace_template_entries`).
+    template_entries = workspace_template_entries(email)
     seen_dirs: set[Path] = set()
     collected: list[tuple[float, dict]] = []
     scanned = 0
@@ -536,7 +541,7 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         at_top = root_path == sdir
         kept_dirs = []
         for d in sorted(dirs):
-            if d in _SKIP_DIR_NAMES or (at_top and d in _TEMPLATE_ENTRIES):
+            if d in _SKIP_DIR_NAMES or (at_top and d in template_entries):
                 continue
             try:
                 real = (root_path / d).resolve()
@@ -552,7 +557,7 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
             if scanned >= _MAX_SCAN_FILES:
                 truncated = True
                 break
-            if at_top and fname in _TEMPLATE_ENTRIES:
+            if at_top and fname in template_entries:
                 continue
             scanned += 1
             fpath = root_path / fname
@@ -840,6 +845,9 @@ async def _list_engine_files(user: dict, chat_id: str, cfg: object) -> SessionFi
         chat_id=chat_id,
         token=token,
         max_files=_MAX_LIST_FILES,
+        # So the engine listing drops the same template trees the host walk
+        # does — including an operator's own, which is the whole point.
+        owner_email=user.get("email") or "",
         transport=_ENGINE_TRANSPORT,
     )
     if listing is None:
