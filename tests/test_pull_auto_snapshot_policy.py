@@ -1410,3 +1410,60 @@ class TestDevinReviewRound7Fixes:
         assert (snap_dir / "orders.parquet").read_bytes() == prior_content
         # No leftover backup file.
         assert list(snap_dir.glob("*.round7-backup.*.tmp")) == []
+
+
+class TestDevinReviewRound8Fixes:
+    """Regression coverage for the round-8 Devin review finding on this
+    same PR (#2618)."""
+
+    def test_an_orphaned_backup_from_a_crashed_replacement_is_self_healed(self, tmp_path, monkeypatch):
+        """Finding: a process killed between moving the prior parquet aside
+        and completing its replacement leaves an orphaned
+        `*.round7-backup.<pid>.tmp` file with nothing at the final path --
+        simulating exactly that crash state and then running a plain pull
+        must restore the backup instead of leaving it stranded forever."""
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        _write_real_parquet(snap_dir / "orders.parquet", 5)
+        prior_content = (snap_dir / "orders.parquet").read_bytes()
+        from cli.snapshot_meta import SnapshotMeta, write_meta
+
+        write_meta(
+            snap_dir,
+            SnapshotMeta(
+                name="orders",
+                table_id="orders",
+                select=None,
+                where=None,
+                limit=None,
+                order_by=None,
+                fetched_at="2026-01-01T00:00:00+00:00",
+                effective_as_of="2026-01-01T00:00:00+00:00",
+                rows=5,
+                bytes_local=1,
+                estimated_scan_bytes_at_fetch=1,
+                result_hash_md5="x",
+                policy_fingerprint="fp1",
+                policy_table_id="orders",
+            ),
+        )
+        # Simulate the crash: the final path is gone, an orphaned backup
+        # (matching the exact naming scheme `_auto_snapshot_policied_table`
+        # uses) holds the prior content instead.
+        (snap_dir / "orders.parquet").rename(snap_dir / "orders.parquet.round7-backup.99999.tmp")
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        def _fail(*a, **k):
+            pytest.fail("must not re-fetch once the orphaned backup self-heals the existing snapshot")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _fail, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert result.errors == []
+        assert (snap_dir / "orders.parquet").read_bytes() == prior_content
+        assert list(snap_dir.glob("*.round7-backup.*.tmp")) == []

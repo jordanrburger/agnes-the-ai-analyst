@@ -2162,6 +2162,49 @@ def _is_valid_parquet(path: Path) -> bool:
     return True
 
 
+def _recover_orphaned_parquet_backup(snap_dir: Path, table_id: str) -> None:
+    """Restore a round-7 replace-in-place backup left behind by a process
+    that crashed mid-swap (Devin review, PR #2618, round 8).
+
+    `_auto_snapshot_policied_table` moves an existing `<table_id>.parquet`
+    aside to `<table_id>.parquet.round7-backup.<pid>.tmp` before publishing
+    a replacement, and normally restores or deletes that backup within
+    the same call. A process killed (SIGKILL, power loss) in the narrow
+    window between the move and the replacement landing leaves an
+    orphaned backup with NOTHING at the final path -- candidate discovery
+    and view registration both only ever look at the final path, so
+    without this the stranded bytes would sit there, ignored, forever.
+
+    A no-op when the final path already has a file (nothing to recover)
+    or no backup exists (the ordinary case). When one does and the final
+    path is empty, the newest backup by mtime is restored and any OTHER
+    stray backups for this table are deleted -- there should never
+    legitimately be more than one at a time, since every write is
+    serialized by `snapshot_lock`, but cleaning up extras is cheap
+    insurance against a pathological repeat-crash history.
+    """
+    parquet_path = snap_dir / f"{table_id}.parquet"
+    if parquet_path.exists():
+        return
+    try:
+        backups = sorted(
+            snap_dir.glob(f"{table_id}.parquet.round7-backup.*.tmp"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        return
+    if not backups:
+        return
+    newest, *stale = backups
+    try:
+        os.replace(newest, parquet_path)
+    except OSError:
+        return
+    for p in stale:
+        p.unlink(missing_ok=True)
+
+
 def _local_snapshot_identity(snap_dir: Path, table_id: str) -> str | None:
     """The stored ``SnapshotMeta.table_id`` for an existing, STRUCTURALLY
     USABLE local snapshot named ``table_id`` under ``snap_dir`` -- or
@@ -2182,7 +2225,19 @@ def _local_snapshot_identity(snap_dir: Path, table_id: str) -> str | None:
     rather than as "already have it" (a deleted parquet with orphaned
     metadata would then never re-fetch) or an unhandled exception that
     aborts every OTHER table's pull too (a single corrupted sidecar).
+
+    Self-heals a round-7 backup first (Devin review, PR #2618, round 8):
+    `_auto_snapshot_policied_table`'s replace-in-place dance moves the
+    prior parquet aside to `<table_id>.parquet.round7-backup.<pid>.tmp`
+    before publishing the replacement, and normally restores or deletes it
+    within the same call -- but a process that dies (SIGKILL, power loss)
+    in the narrow window between that move and the replacement landing
+    leaves an orphaned backup with nothing at the final path, and neither
+    this check nor a future pull would ever look there again on its own.
+    Every call to this function is exactly the right moment to notice: it
+    is the FIRST thing any later pull does with this table's name.
     """
+    _recover_orphaned_parquet_backup(snap_dir, table_id)
     try:
         meta = read_meta(snap_dir, table_id)
     except (OSError, ValueError, TypeError):
