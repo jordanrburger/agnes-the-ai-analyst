@@ -1414,6 +1414,76 @@ def test_an_unknown_approval_id_is_dropped_locally():
     asyncio.run(_run())
 
 
+def test_the_card_is_retired_before_its_tool_result_can_arrive():
+    """A card must stop being live BEFORE the result of the call it gated
+    shows up — otherwise the reader sees a tool line complete under a card
+    that still has buttons, which is the exact failure the question path was
+    fixed for.
+
+    That ordering used to depend on scheduling luck: the resolution was fed
+    only after the approval POST came back, while the engine — released by
+    that same POST — could already be streaming the tool output, and the
+    reader task could win the race. It cost one flake of
+    `tests/test_kai_engine_stub.py::test_approval_scenario_blocks_the_turn_
+    until_a_decision_arrives` under parallel load. Reproduced here without
+    any timing luck: the POST's RESPONSE is gated open while the tool output
+    is allowed through first.
+    """
+
+    async def _run():
+        engine = FakeEngine()
+        stream_gate = asyncio.Event()
+        approval_response_gate = asyncio.Event()
+        engine.approval_gate = approval_response_gate
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "tool-input-available", "toolCallId": "call-a", "toolName": "t", "input": {}},
+                    {"type": "tool-approval-request", "toolCallId": "call-a"},
+                ],
+                "gate": stream_gate,
+                "post": [
+                    {"type": "tool-output-available", "toolCallId": "call-a", "output": "ran"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "approval_request")
+
+        await _send(handle, {"type": "approval_decision", "request_id": "call-a", "decision": "allow"})
+        # Synchronised on the POST actually reaching the engine (its response
+        # is still blocked), then on the tool output flowing — the exact
+        # interleaving load produced in CI, staged deterministically.
+        for _ in range(500):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.001)
+        assert engine.approvals, "the decision never reached the engine"
+        stream_gate.set()
+
+        seen: list[dict] = []
+        while True:
+            frame = json.loads(await asyncio.wait_for(handle.stdout.readline(), 5.0))
+            seen.append(frame)
+            if frame.get("type") == "tool_result":
+                break
+            if len(seen) > 20:
+                raise AssertionError(f"no tool_result arrived: {seen}")
+        approval_response_gate.set()
+
+        types = [f["type"] for f in seen]
+        assert "approval_resolved" in types, f"the card was still live when its tool result arrived: {types}"
+        assert types.index("approval_resolved") < types.index("tool_result"), types
+
+        await _drain_until_done(handle)
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
 def test_knows_approval_reports_pending_membership():
     async def _run():
         handle, _engine, gate = await _handle_with_pending_approval("call-1")
@@ -2837,11 +2907,15 @@ def test_allow_for_session_is_not_remembered_when_the_engine_refused_the_post():
         # and `ChatManager` pops `live.pending_approvals` only on
         # `approval_resolved` — a stale card would replay to every sink
         # attached for the rest of the session otherwise (Task 3 review,
-        # spec Decision 8).
+        # spec Decision 8). The resolution is now fed at CLAIM time, ahead of
+        # the POST, so it carries the decision the user actually took rather
+        # than `cancelled`; what says the decision never landed is the `error`
+        # frame, which is also what ends the stream. Order is unchanged, and
+        # is no longer scheduling-dependent.
         assert [f["type"] for f in seen] == ["approval_resolved", "error"], seen
         assert seen[0]["request_id"] == "call-a"
-        assert seen[0]["decision"] == "cancelled"
-        assert seen[0]["reason"] == "the decision could not be delivered to the engine"
+        assert seen[0]["decision"] == "allow_session"
+        assert "reason" not in seen[0]
         assert seen[1]["kind"] == "engine_approval_failed"
         assert handle.knows_approval("call-a") is False
         gate.set()

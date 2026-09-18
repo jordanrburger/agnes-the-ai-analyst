@@ -36,6 +36,10 @@
 - A duplicate approval decision on the embedded engine no longer terminates the
   stream: the request id is claimed once, and a second decision for it is
   dropped instead of being posted upstream a second time.
+- An approval card is retired the moment the decision is taken, ahead of the
+  round trip to the engine, so a tool line can never complete on screen under a
+  card that still has live buttons. A decision that then fails to reach the
+  engine still ends with the error frame that says so.
 - An answer that cannot be delivered to the engine now resolves its card BEFORE
   the terminal error, so the card is retired on screen instead of sitting there
   with live buttons over a tool call that will never be answered.

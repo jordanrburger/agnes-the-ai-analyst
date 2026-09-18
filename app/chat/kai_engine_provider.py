@@ -890,7 +890,7 @@ class KaiEngineHandle:
     async def _post_approval(
         self, request_id: str, decision: str, *, silent: bool = False, remembered: bool = False
     ) -> None:
-        """Forward a web approval decision, then resolve the card.
+        """Retire the card for a web approval decision, then forward it.
 
         ``request_id`` is the engine's ``toolCallId`` verbatim (that is what
         the approval_request frame carried). ``allow_session`` reaches the
@@ -942,6 +942,47 @@ class KaiEngineHandle:
                 )
                 return
             state.pending_approvals.discard(request_id)
+        # The resolution goes out BEFORE the POST, not after it.
+        #
+        # The claim above already retired this card locally, so the frame is
+        # true the moment it is fed; feeding it after the network round trip
+        # made the ORDER depend on scheduling instead. The engine is released
+        # by this very POST, so it can be streaming the gated call's output
+        # while this coroutine is still awaiting the response — and the reader
+        # task can win. The client then paints a completed tool line under a
+        # card that still has live buttons: the same defect the question path
+        # was fixed for, and one flake of
+        # `tests/test_kai_engine_stub.py::test_approval_scenario_blocks_the_
+        # turn_until_a_decision_arrives` under parallel CI load.
+        #
+        # It also subsumes the old failure-path ordering (resolution before
+        # the terminal `error`, which both the SSE stream and the CLI stop
+        # consuming at): there is now no path on which the card is retired
+        # late. What the failure branch below loses is the `cancelled`
+        # decision it used to show; the card now carries the decision the USER
+        # actually took, and the error frame — which is what ends the stream —
+        # is what says it never reached the engine. Built as ONE dict literal
+        # (never mutated afterwards): `tests/test_agent_sse.py`'s emitter/
+        # mapper drift guard parses this module's AST and only sees literal
+        # keys (spec Decision 8).
+        if not silent:
+            if remembered:
+                self.stdout.feed_frame(
+                    {
+                        "type": "approval_resolved",
+                        "request_id": request_id,
+                        "decision": "deny" if not approved else decision,
+                        "remembered": True,
+                    }
+                )
+            else:
+                self.stdout.feed_frame(
+                    {
+                        "type": "approval_resolved",
+                        "request_id": request_id,
+                        "decision": "deny" if not approved else decision,
+                    }
+                )
         try:
             token = await self._bearer()
             resp = await self._client.post(
@@ -950,29 +991,11 @@ class KaiEngineHandle:
                 json={"toolUseId": request_id, "approved": approved},
             )
             resp.raise_for_status()
-        # resolution frame must still go out
         except Exception:
             logger.warning("kai engine handle: approval post failed for %s", self._chat_id, exc_info=True)
-            # Resolution BEFORE the terminal error, not after — same ordering
-            # as `_resolve_question`'s failure path and for the same reason:
-            # `app.api.agent_sessions._event_stream` and `cli/commands/chat.py
-            # ::_send_turn` both stop consuming at the first RUN_ERROR, so an
-            # `approval_resolved` emitted after one never reaches the client.
-            # Worse here, because the claim above already discarded the id
-            # from `state.pending_approvals` — nothing else (not the
-            # `tool-output-*` branch, not the turn-end sweep) will ever retire
-            # it, so skipping this frame would leave the card replayed to
-            # every newly attached sink for the rest of the session with no
-            # way to answer it again (spec Decision 8).
-            if not claimed:
-                self.stdout.feed_frame(
-                    {
-                        "type": "approval_resolved",
-                        "request_id": request_id,
-                        "decision": "cancelled",
-                        "reason": "the decision could not be delivered to the engine",
-                    }
-                )
+            # No second resolution here — the card was retired above, and two
+            # resolutions for one card is exactly what the single-resolution
+            # claim exists to prevent.
             self.stdout.feed_frame(
                 {
                     "type": "error",
@@ -985,34 +1008,12 @@ class KaiEngineHandle:
         # (or was never in it, for the silent/remembered callers), so the
         # engine's later tool-output — or turn end — cannot resolve it a
         # second time with a contradicting decision.
+        # Remembered only once the engine has taken the decision: a post that
+        # failed approved nothing, so a later identical call must ask again.
         if state is not None and decision == "allow_session":
             key = state.approval_keys.get(request_id)
             if key:
                 self._session_approved.add(key)
-        if silent:
-            return
-        # Built as ONE dict literal (never `resolved["remembered"] = True`
-        # afterwards): `tests/test_agent_sse.py`'s emitter/mapper drift guard
-        # parses this module's AST and only sees literal keys, so a key set
-        # dynamically is invisible to it and the mapper could read a field no
-        # emitter appears to write (spec Decision 8).
-        if remembered:
-            self.stdout.feed_frame(
-                {
-                    "type": "approval_resolved",
-                    "request_id": request_id,
-                    "decision": "deny" if not approved else decision,
-                    "remembered": True,
-                }
-            )
-            return
-        self.stdout.feed_frame(
-            {
-                "type": "approval_resolved",
-                "request_id": request_id,
-                "decision": "deny" if not approved else decision,
-            }
-        )
 
     def knows_approval(self, request_id: str) -> bool:
         """Whether this handle still holds ``request_id`` parked and unresolved.
