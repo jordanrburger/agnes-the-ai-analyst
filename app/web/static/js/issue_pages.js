@@ -126,6 +126,12 @@
   function renderMarkdownInto(target, text) {
     target.textContent = "";
     var md = window.AgnesIssueMarkdown;
+    if (!md && window.console) {
+      // Both tags are `defer` in document order, so the only way to get here
+      // is a 404 or a syntax error on issue_markdown.js. The thread still
+      // reads, but somebody should know the asset is missing.
+      console.warn("issue_markdown.js did not load — comment bodies render as plain text.");
+    }
     if (md) {
       try {
         target.appendChild(md.render(text || ""));
@@ -322,7 +328,15 @@
       reporter.textContent = "Reported by " + (row.created_by_email || row.created_by || "—");
     }
 
-    document.getElementById("iss-detail-body").textContent = row.body || "";
+    // The report body is the reporter's own words in the same thread as their
+    // comments, written in the same dialect, so it renders the same way. The
+    // line between "support's reply renders and the reporter's does not" and
+    // "the reporter's comment renders and their own report does not" is the
+    // same drift, drawn one element higher: a reporter types repro steps as a
+    // list, sees them raw here, then types a follow-up in the box below and
+    // sees THAT rendered. The empty state still works — an empty body appends
+    // no nodes, so `.iss-detail-body:empty::before` still fires.
+    renderMarkdownInto(document.getElementById("iss-detail-body"), row.body);
 
     renderContext(row);
     renderScreenshot(row);

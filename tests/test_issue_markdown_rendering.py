@@ -33,6 +33,11 @@ PAGES_CSS = ROOT / "app" / "web" / "static" / "css" / "issue_pages.css"
 # Exactly the DOM surface issue_markdown.js touches, and nothing else — a
 # richer fake would let the renderer lean on something a browser gives it for
 # free and this suite would never notice.
+#
+# Deliberately NOT tests/fixtures/dom_shim.js, which is the full-fat fake for
+# modules that need classList, events and querySelector. It also implements an
+# `innerHTML` setter, and a file whose central claim is that it never touches
+# innerHTML should not be tested against a DOM that offers one.
 DOM_SHIM = """
 function Txt(value) { this.nodeType = 3; this.data = String(value); }
 function Frag() { this.nodeType = 11; this.childNodes = []; }
@@ -100,14 +105,22 @@ def render(source: str) -> dict:
     return json.loads(_node_run(script))
 
 
-def tags(node) -> list[str]:
-    """Every element tag in the tree, in document order."""
+def walk(node):
+    """Every ELEMENT in the tree, in document order (the fragment aside)."""
     if isinstance(node, str):
-        return []
-    found = [] if node["tag"] == "#fragment" else [node["tag"]]
+        return
+    if node["tag"] != "#fragment":
+        yield node
     for child in node["children"]:
-        found.extend(tags(child))
-    return found
+        yield from walk(child)
+
+
+def tags(node) -> list[str]:
+    return [element["tag"] for element in walk(node)]
+
+
+def elements(node, tag: str) -> list[dict]:
+    return [element for element in walk(node) if element["tag"] == tag]
 
 
 def text_of(node) -> str:
@@ -115,15 +128,6 @@ def text_of(node) -> str:
     if isinstance(node, str):
         return node
     return "".join(text_of(child) for child in node["children"])
-
-
-def elements(node, tag: str) -> list[dict]:
-    if isinstance(node, str):
-        return []
-    found = [node] if node.get("tag") == tag else []
-    for child in node["children"]:
-        found.extend(elements(child, tag))
-    return found
 
 
 # ── Each supported element renders to the right node type ─────────────────
@@ -290,7 +294,7 @@ def test_the_same_globs_unquoted_are_left_alone_too():
 
 
 def test_an_unmatched_delimiter_run_does_not_promote_italics_to_bold():
-    """"**bold* text" closes a ONE-asterisk emphasis: the opening run is two
+    """ "**bold* text" closes a ONE-asterisk emphasis: the opening run is two
     long, the closing run is one, and a closer shorter than its opener is not
     a closer. Dropping that length check turned the line into bold and ate
     the space after it."""
@@ -346,7 +350,13 @@ def test_the_literal_image_placeholder_is_left_exactly_as_it_arrives():
 
 
 def _render_timed(sources: list[str], timeout_s: int) -> list[float]:
-    """Milliseconds each source took, rendered in one node process."""
+    """Milliseconds each source took, rendered in ONE node process.
+
+    The verdict is the process finishing inside `timeout_s`, not any single
+    number: the same corpus measured 0.7 s and 3.4 s on one machine minutes
+    apart, so a per-body threshold tight enough to catch a regression would
+    also fire on a busy `-n auto` lane. What is being distinguished here is
+    seconds from minutes."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
@@ -364,9 +374,7 @@ var timings = sources.map(function (s) {
 process.stdout.write(JSON.stringify(timings));
 """
     )
-    out = subprocess.run(
-        [node, "-e", script], capture_output=True, text=True, check=False, timeout=timeout_s
-    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False, timeout=timeout_s)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -386,9 +394,12 @@ def test_no_scan_in_the_renderer_is_superlinear():
         "[a](" * 32000,
         "![" * 32000,
     ]
-    timings = _render_timed(hostile, timeout_s=60)
-    slowest = max(timings)
-    assert slowest < 5000, f"a hostile body took {slowest:.0f} ms to render: {timings}"
+    # Reaching the assertion at all means node finished inside the timeout.
+    # Before the bounds these six took about 150 s between them; they now
+    # take about two, and the total is asserted an order of magnitude below
+    # the first number rather than close to the second.
+    timings = _render_timed(hostile, timeout_s=120)
+    assert sum(timings) < 30000, f"the hostile corpus took {sum(timings):.0f} ms: {timings}"
 
 
 def test_a_deeply_nested_list_does_not_blow_the_stack():
@@ -423,6 +434,27 @@ def test_every_comment_goes_through_the_renderer_regardless_of_author():
     # A second reading is the branch this test exists to forbid.
     assert body.count("author_kind") == 1, "the renderer must not be chosen by who wrote the comment"
     assert 'c.author_kind === "admin" ? "Admin" : "Reporter"' in body, "sanity: that one reading is the badge"
+
+
+def test_the_report_body_renders_through_the_same_renderer():
+    """The reporter's report and the reporter's comment are the same words in
+    the same thread. Rendering one and not the other is the same drift the
+    test above forbids between AUTHORS, drawn one element higher."""
+    src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
+    detail = src[src.index("function renderDetail(") : src.index("function renderContext(")]
+    assert 'renderMarkdownInto(document.getElementById("iss-detail-body"), row.body)' in detail
+    assert 'iss-detail-body").textContent = row.body' not in detail
+
+    drawer = (ROOT / "app" / "web" / "templates" / "_issue_detail_drawer.html").read_text(encoding="utf-8")
+    assert 'class="iss-detail-body iss-md"' in drawer, "the body needs the rendered-markdown styles"
+
+
+def test_an_empty_report_body_still_shows_its_empty_state():
+    """`.iss-detail-body:empty::before` says "No description." — which only
+    fires while the element has NO child nodes. An empty body must therefore
+    render to nothing at all, not to an empty paragraph."""
+    assert render("")["children"] == []
+    assert render("   \n\n  ")["children"] == []
 
 
 def test_the_renderer_is_loaded_before_the_page_script_on_both_pages():

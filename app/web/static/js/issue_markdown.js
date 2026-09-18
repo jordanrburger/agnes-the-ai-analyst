@@ -2,15 +2,25 @@
  * /me/issues and /admin/issues renders (js/issue_pages.js is the only
  * caller).
  *
- * Why this exists rather than `marked` + a sanitizer, the way chat.js does
- * it: chat.js parses to an HTML STRING and assigns it to `innerHTML`, which
- * is only safe because a sanitizer walks the fragment afterwards. The issue
- * pages hold the opposite posture — every byte on screen is built with
- * createElement/textContent — and these bodies are the worst input in the
- * product: a comment synced from an external support tracker is written by
- * whoever can reach that tracker. So parse to an AST of plain objects and
- * build the nodes directly. There is no HTML string anywhere in this file,
- * so there is nothing for a sanitizer to miss.
+ * Why this exists rather than chat.js's `renderMarkdownSafe`, and the reason
+ * is not house style. `renderMarkdownSafe` is parse-to-string, sanitize,
+ * re-serialize: its safety rests on a blocklist of dangerous tags, attributes
+ * and URL schemes, and a blocklist is only ever as complete as the last
+ * bypass someone found. That one has been extended after a real one — SMIL
+ * (`<animate attributeName="href" values="javascript:…">` sets an attribute
+ * the sanitizer's attribute walk cannot inspect, and survived it intact; see
+ * CHANGELOG, "The chat sanitizer admitted SMIL"). This file parses to an AST
+ * of plain objects and builds nodes with createElement, so there is no HTML
+ * string and no blocklist that could be incomplete — a categorically
+ * stronger property, and the right one for the worst input in the product:
+ * a comment synced from a customer's own support tracker, written by whoever
+ * can reach it.
+ *
+ * The cheaper alternative was considered and rejected: `renderMarkdownSafe`
+ * already builds a sanitized fragment internally and throws it away to return
+ * a string, so a shared `renderMarkdownFragment()` was one refactor away. It
+ * still runs `marked.parse()` over tracker text, still leans on the blocklist,
+ * and puts 35 KB of vendored parser on two pages that load none today.
  *
  * The dialect, deliberately small — links, fenced code, inline code, bold,
  * italic, and lists (nested, ordered or not). Everything else, including a
@@ -114,6 +124,13 @@
     return v;
   }
 
+  /** How many of `ch` run consecutively from `i`, at most `cap`. */
+  function runLength(text, i, ch, cap) {
+    var end = i;
+    while (end - i < cap && text.charAt(end) === ch) end++;
+    return end - i;
+  }
+
   /** The code span opening at `start`, or null if its run never closes.
    *
    *  Scanned by hand rather than with the obvious ``/^(`+)([\s\S]*?)\1(?!`)/``
@@ -124,57 +141,47 @@
    *  parseInline runs it once per backtick. This scan reads each character a
    *  bounded number of times instead. */
   function matchCodeSpan(text, start) {
-    var open = start;
-    while (text.charAt(open) === "`") open++;
-    var openLength = open - start;
+    var openLength = runLength(text, start, "`", MAX_INLINE_SCAN);
+    var open = start + openLength;
+    // Bounded like every other scan here. Nothing needs it under the 8 000
+    // character cap both write paths enforce on a body (app/api/issues.py,
+    // app/api/support.py), but leaving one scanner unbounded makes that cap
+    // load-bearing, and a cap in another file is a poor place to keep a
+    // performance guarantee.
+    var limit = Math.min(text.length, open + MAX_INLINE_SCAN);
     var i = open;
-    while (i < text.length) {
+    while (i < limit) {
       if (text.charAt(i) !== "`") {
         i++;
         continue;
       }
-      var close = i;
-      while (text.charAt(close) === "`") close++;
+      var closeLength = runLength(text, i, "`", MAX_INLINE_SCAN);
       // Only a run of exactly the same length closes the span; a longer one
       // is ordinary text, as CommonMark has it.
-      if (close - i === openLength) return { value: text.slice(open, i), length: close - start };
-      i = close;
+      if (closeLength === openLength) return { value: text.slice(open, i), length: i + closeLength - start };
+      i += closeLength;
     }
     return null;
   }
 
+  /** Index of the `close` that balances the `open` at `from`, or -1 within
+   *  MAX_INLINE_SCAN characters. */
+  function matchBalanced(text, from, open, close) {
+    var depth = 0;
+    var limit = Math.min(text.length, from + MAX_INLINE_SCAN);
+    for (var i = from; i < limit; i++) {
+      var c = text.charAt(i);
+      if (c === open) depth++;
+      else if (c === close && --depth === 0) return i;
+    }
+    return -1;
+  }
+
   /** `[label](destination)` starting at `start`, or null. */
   function matchLink(text, start) {
-    var depth = 0;
-    var i = start;
-    var labelEnd = -1;
-    var labelLimit = Math.min(text.length, start + MAX_INLINE_SCAN);
-    for (; i < labelLimit; i++) {
-      var c = text.charAt(i);
-      if (c === "[") depth++;
-      else if (c === "]") {
-        depth--;
-        if (depth === 0) {
-          labelEnd = i;
-          break;
-        }
-      }
-    }
+    var labelEnd = matchBalanced(text, start, "[", "]");
     if (labelEnd < 0 || text.charAt(labelEnd + 1) !== "(") return null;
-    var parens = 0;
-    var destEnd = -1;
-    var destLimit = Math.min(text.length, labelEnd + 1 + MAX_INLINE_SCAN);
-    for (i = labelEnd + 1; i < destLimit; i++) {
-      var p = text.charAt(i);
-      if (p === "(") parens++;
-      else if (p === ")") {
-        parens--;
-        if (parens === 0) {
-          destEnd = i;
-          break;
-        }
-      }
-    }
+    var destEnd = matchBalanced(text, labelEnd + 1, "(", ")");
     if (destEnd < 0) return null;
     var inner = text.slice(labelEnd + 2, destEnd);
     var parts = /^\s*(\S*)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*$/.exec(inner);
@@ -206,9 +213,7 @@
     // Read at most three: nothing above three changes the answer, and a
     // body of 32 000 asterisks would otherwise scan to the end once per
     // character (measured at 8 s before this bound).
-    var openEnd = i;
-    while (openEnd - i < 3 && text.charAt(openEnd) === ch) openEnd++;
-    var marks = openEnd - i;
+    var marks = runLength(text, i, ch, 3);
     var from = i + marks;
     var opener = text.charAt(from);
     if (!opener || /\s/.test(opener)) return null;
@@ -222,8 +227,7 @@
     while (search < limit) {
       var at = text.indexOf(ch, search);
       if (at < 0 || at >= limit) return null;
-      var runEnd = at;
-      while (runEnd < limit && text.charAt(runEnd) === ch) runEnd++;
+      var runEnd = at + runLength(text, at, ch, limit - at);
       var closes =
         runEnd - at >= marks &&
         at > from &&
@@ -267,10 +271,9 @@
         // rather than one character at a time is what keeps a body of
         // nothing but backticks from re-scanning the rest of the text once
         // per backtick.
-        var runEnd = i;
-        while (text.charAt(runEnd) === "`") runEnd++;
-        buf += text.slice(i, runEnd);
-        i = runEnd;
+        var run = runLength(text, i, "`", MAX_INLINE_SCAN);
+        buf += text.slice(i, i + run);
+        i += run;
         continue;
       } else if (ch === "!" && text.charAt(i + 1) === "[") {
         // An image. Nothing to show and nothing to link to: keep the source.
@@ -333,7 +336,6 @@
   var MAX_LIST_DEPTH = 8;
 
   var FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-  var FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,}) *$/;
   var ITEM = /^( *)([-*+]|\d{1,9}[.)])( +)(.*)$/;
 
   function leadingSpaces(line) {
@@ -413,8 +415,14 @@
         var body = [];
         i++;
         while (i < lines.length) {
-          var close = FENCE_CLOSE.exec(lines[i]);
-          if (close && close[1].charAt(0) === fence[1].charAt(0) && close[1].length >= fence[1].length) {
+          // A closing fence is an opening one with nothing after it.
+          var close = FENCE.exec(lines[i]);
+          if (
+            close &&
+            !close[2].trim() &&
+            close[1].charAt(0) === fence[1].charAt(0) &&
+            close[1].length >= fence[1].length
+          ) {
             i++;
             break;
           }
@@ -479,45 +487,49 @@
         return;
       }
       if (node.type === "strong" || node.type === "em") {
-        var wrap = document.createElement(node.type === "strong" ? "strong" : "em");
+        var wrap = document.createElement(node.type);
         renderInlineInto(node.children, wrap);
         parent.appendChild(wrap);
       }
     });
   }
 
-  function renderBlocksInto(blocks, parent) {
-    blocks.forEach(function (block) {
-      if (block.type === "paragraph") {
-        var p = document.createElement("p");
-        renderInlineInto(block.children, p);
-        parent.appendChild(p);
-        return;
-      }
-      if (block.type === "code") {
-        var pre = document.createElement("pre");
-        var code = document.createElement("code");
-        code.textContent = block.value;
-        pre.appendChild(code);
-        parent.appendChild(pre);
-        return;
-      }
-      if (block.type === "list") {
-        var list = document.createElement(block.ordered ? "ol" : "ul");
-        if (block.ordered && block.start !== 1) list.setAttribute("start", String(block.start));
-        block.items.forEach(function (item) {
-          var li = document.createElement("li");
+  function renderBlockInto(block, parent) {
+    if (block.type === "paragraph") {
+      var p = document.createElement("p");
+      renderInlineInto(block.children, p);
+      parent.appendChild(p);
+      return;
+    }
+    if (block.type === "code") {
+      var pre = document.createElement("pre");
+      var code = document.createElement("code");
+      code.textContent = block.value;
+      pre.appendChild(code);
+      parent.appendChild(pre);
+      return;
+    }
+    if (block.type === "list") {
+      var list = document.createElement(block.ordered ? "ol" : "ul");
+      if (block.ordered && block.start !== 1) list.setAttribute("start", String(block.start));
+      block.items.forEach(function (item) {
+        var li = document.createElement("li");
+        item.forEach(function (child) {
           // A tight list drops the <p> around each item's prose, so a plain
           // bullet list does not get paragraph spacing between every row. A
           // nested list under the item is still a block and still rendered.
-          item.forEach(function (child) {
-            if (block.tight && child.type === "paragraph") renderInlineInto(child.children, li);
-            else renderBlocksInto([child], li);
-          });
-          list.appendChild(li);
+          if (block.tight && child.type === "paragraph") renderInlineInto(child.children, li);
+          else renderBlockInto(child, li);
         });
-        parent.appendChild(list);
-      }
+        list.appendChild(li);
+      });
+      parent.appendChild(list);
+    }
+  }
+
+  function renderBlocksInto(blocks, parent) {
+    blocks.forEach(function (block) {
+      renderBlockInto(block, parent);
     });
   }
 
