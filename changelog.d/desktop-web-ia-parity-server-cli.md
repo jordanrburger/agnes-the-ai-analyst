@@ -91,6 +91,9 @@
   different page.** Junk characters were discarded during decoding, so a
   damaged cursor could decode to a valid offset; it now answers
   `invalid_cursor`.
+- **An overwritten download keeps the file's own permissions** — a private
+  (0600) or executable (0755) destination came back with default
+  permissions after `--force`.
 - **A failed download no longer destroys the file it was replacing.** `agnes
   chat sessions files download --force` (and every other streamed download)
   wrote straight into the destination, so a connection dropped mid-transfer

@@ -225,9 +225,26 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, **params) -> int:
         # file with a partial one — with `--force` on a real download, that
         # is data loss for a file the caller already had.
         import os
+        import stat
         import tempfile
 
         directory = os.path.dirname(os.path.abspath(dest)) or "."
+        # The mode the replacement must end up with. `os.replace` swaps in
+        # the temp file's INODE, so unlike the old `open(dest, "wb")` — which
+        # truncated the existing inode and kept its mode — nothing carries
+        # the destination's permissions over by itself: an existing 0600
+        # secret or 0755 script came back world-readable / non-executable
+        # after `--force` (Devin Review on #2529). Existing destination →
+        # its own mode; new file → the umask-derived mode `open()` would
+        # have created (`mkstemp` alone makes it 0600).
+        try:
+            keep_mode: int | None = stat.S_IMODE(os.stat(dest).st_mode)
+        except OSError:
+            keep_mode = None
+        if keep_mode is None:
+            umask = os.umask(0)
+            os.umask(umask)
+            keep_mode = 0o666 & ~umask
         fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(dest)}.", suffix=".part")
         total = 0
         try:
@@ -235,13 +252,7 @@ def api_get_stream(path: str, dest: io.IOBase | str, /, **params) -> int:
                 for chunk in r.iter_bytes():
                     fh.write(chunk)
                     total += len(chunk)
-            # `mkstemp` creates the file 0600; the destination used to be
-            # created by `open(dest, "wb")`, i.e. umask-respecting 0644 on a
-            # normal machine. Restore that so an atomic download does not
-            # silently change the file's permissions.
-            umask = os.umask(0)
-            os.umask(umask)
-            os.chmod(tmp_path, 0o666 & ~umask)
+                os.fchmod(fh.fileno(), keep_mode)
             os.replace(tmp_path, dest)
         except BaseException:
             try:

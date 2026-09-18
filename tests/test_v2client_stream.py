@@ -120,3 +120,37 @@ def test_a_non_401_error_is_still_a_plain_client_error(tmp_path):
     assert exc.value.status_code == 404
     assert not isinstance(exc.value, (NotSignedIn, CredentialExpired))
     assert not (tmp_path / "f").exists(), "an error response must not create the destination"
+
+
+def test_an_overwritten_file_keeps_its_own_mode(tmp_path):
+    """Devin #2529 round 3: `os.replace` swaps in the temp file's inode, so
+    an existing destination's permissions are NOT carried over by itself —
+    a 0600 secret came back 0644 and a 0755 script lost its execute bits
+    after `--force`."""
+    import os
+    import stat
+
+    for mode in (0o600, 0o755):
+        dest = tmp_path / f"f{mode:o}"
+        dest.write_bytes(b"old")
+        os.chmod(dest, mode)
+        resp = _response(200, chunks=[b"new"])
+        with _stream(resp):
+            v2.api_get_stream("/api/x", str(dest))
+        assert dest.read_bytes() == b"new"
+        assert stat.S_IMODE(dest.stat().st_mode) == mode
+
+
+def test_a_new_file_gets_the_umask_derived_mode(tmp_path):
+    """No destination to inherit from — the download must land with the mode
+    `open(dest, "wb")` would have created, not `mkstemp`'s private 0600."""
+    import os
+    import stat
+
+    dest = tmp_path / "fresh.bin"
+    umask = os.umask(0)
+    os.umask(umask)
+    resp = _response(200, chunks=[b"data"])
+    with _stream(resp):
+        v2.api_get_stream("/api/x", str(dest))
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o666 & ~umask
