@@ -82,6 +82,23 @@
   // makes a glob in backticks survive; then images (refused), links, strong,
   // em. Anything unclaimed accumulates as literal text.
 
+  /** How far an unterminated `[`, `(` or emphasis run may be chased before
+   *  the construct is declared "not one".
+   *
+   *  It is here for cost, not for taste. Without it every opening delimiter
+   *  scans the whole remaining body, so a comment of nothing but "[" is
+   *  quadratic: 8 000 of them measured 0.6 s on node and 32 000 took 9.8 s,
+   *  which on this page is a frozen tab — and a comment synced from an
+   *  external tracker is not bounded by the reply box's maxlength. With the
+   *  bound each opener does a fixed amount of work and the pass is linear.
+   *
+   *  1000 is not arbitrary: CommonMark caps a link label at 999 characters
+   *  for the same reason. The cost is that a link whose label or destination
+   *  runs past it, or emphasis spanning more than a thousand characters,
+   *  renders as its own source text — which is what this renderer does with
+   *  everything it declines. */
+  var MAX_INLINE_SCAN = 1000;
+
   /** Content of a code span, CommonMark's stripping rules cut to size. */
   function stripCodeSpan(value) {
     var v = value.replace(/\n/g, " ");
@@ -91,12 +108,42 @@
     return v;
   }
 
+  /** The code span opening at `start`, or null if its run never closes.
+   *
+   *  Scanned by hand rather than with the obvious ``/^(`+)([\s\S]*?)\1(?!`)/``
+   *  because that regex is CUBIC on input an external tracker can hand us: a
+   *  long backtick run followed by single backticks makes the engine retry
+   *  every opening length against every closing position. Measured on node,
+   *  one 8 KB body of that shape took 27 SECONDS in a single `exec`, and
+   *  parseInline runs it once per backtick. This scan reads each character a
+   *  bounded number of times instead. */
+  function matchCodeSpan(text, start) {
+    var open = start;
+    while (text.charAt(open) === "`") open++;
+    var openLength = open - start;
+    var i = open;
+    while (i < text.length) {
+      if (text.charAt(i) !== "`") {
+        i++;
+        continue;
+      }
+      var close = i;
+      while (text.charAt(close) === "`") close++;
+      // Only a run of exactly the same length closes the span; a longer one
+      // is ordinary text, as CommonMark has it.
+      if (close - i === openLength) return { value: text.slice(open, i), length: close - start };
+      i = close;
+    }
+    return null;
+  }
+
   /** `[label](destination)` starting at `start`, or null. */
   function matchLink(text, start) {
     var depth = 0;
     var i = start;
     var labelEnd = -1;
-    for (; i < text.length; i++) {
+    var labelLimit = Math.min(text.length, start + MAX_INLINE_SCAN);
+    for (; i < labelLimit; i++) {
       var c = text.charAt(i);
       if (c === "[") depth++;
       else if (c === "]") {
@@ -110,7 +157,8 @@
     if (labelEnd < 0 || text.charAt(labelEnd + 1) !== "(") return null;
     var parens = 0;
     var destEnd = -1;
-    for (i = labelEnd + 1; i < text.length; i++) {
+    var destLimit = Math.min(text.length, labelEnd + 1 + MAX_INLINE_SCAN);
+    for (i = labelEnd + 1; i < destLimit; i++) {
       var p = text.charAt(i);
       if (p === "(") parens++;
       else if (p === ")") {
@@ -149,12 +197,13 @@
     var from = i + delim.length;
     var opener = text.charAt(from);
     if (!opener || /\s/.test(opener)) return null;
+    var limit = Math.min(text.length, from + MAX_INLINE_SCAN);
     var search = from;
-    while (search < text.length) {
+    while (search < limit) {
       var at = text.indexOf(ch, search);
-      if (at < 0) return null;
+      if (at < 0 || at >= limit) return null;
       var runEnd = at;
-      while (text.charAt(runEnd) === ch) runEnd++;
+      while (runEnd < limit && text.charAt(runEnd) === ch) runEnd++;
       var closes =
         runEnd - at >= delim.length &&
         at > from &&
@@ -185,16 +234,24 @@
 
     while (i < text.length) {
       var ch = text.charAt(i);
-      var m;
 
       if (ch === "`") {
-        m = /^(`+)([\s\S]*?)\1(?!`)/.exec(text.slice(i));
-        if (m) {
+        var span = matchCodeSpan(text, i);
+        if (span) {
           flush();
-          out.push({ type: "code", value: stripCodeSpan(m[2]) });
-          i += m[0].length;
+          out.push({ type: "code", value: stripCodeSpan(span.value) });
+          i += span.length;
           continue;
         }
+        // The run never closes, so all of it is literal. Skipping it WHOLE
+        // rather than one character at a time is what keeps a body of
+        // nothing but backticks from re-scanning the rest of the text once
+        // per backtick.
+        var runEnd = i;
+        while (text.charAt(runEnd) === "`") runEnd++;
+        buf += text.slice(i, runEnd);
+        i = runEnd;
+        continue;
       } else if (ch === "!" && text.charAt(i + 1) === "[") {
         // An image. Nothing to show and nothing to link to: keep the source.
         var img = matchLink(text, i + 1);
@@ -236,6 +293,16 @@
 
   // ── Blocks ────────────────────────────────────────────────────────────
 
+  /** Deepest list nesting the renderer will build.
+   *
+   *  `parseList` and `parseBlocks` recurse into each other once per level,
+   *  so without a cap a comment whose indentation nests a few thousand deep
+   *  overflows the JavaScript stack and `render` THROWS — taking the whole
+   *  comment thread with it, on input an external tracker chose. Past the
+   *  cap the deeper lines render as the text they are. Eight is far beyond
+   *  any list a person writes in a support reply. */
+  var MAX_LIST_DEPTH = 8;
+
   var FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
   var FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,}) *$/;
   var ITEM = /^( *)([-*+]|\d{1,9}[.)])( +)(.*)$/;
@@ -251,7 +318,7 @@
     return m && !(m[1].charAt(0) === "`" && m[2].indexOf("`") >= 0) ? m : null;
   }
 
-  function parseList(lines, start) {
+  function parseList(lines, start, depth) {
     var first = ITEM.exec(lines[start]);
     var ordered = /\d/.test(first[2].charAt(0));
     var startNumber = ordered ? parseInt(first[2], 10) : 1;
@@ -292,7 +359,7 @@
         buf.push(lines[i].slice(contentIndent));
         i++;
       }
-      items.push(parseBlocks(buf));
+      items.push(parseBlocks(buf, depth + 1));
     }
 
     return {
@@ -301,7 +368,8 @@
     };
   }
 
-  function parseBlocks(lines) {
+  function parseBlocks(lines, depth) {
+    var nestable = depth < MAX_LIST_DEPTH;
     var blocks = [];
     var i = 0;
 
@@ -331,15 +399,15 @@
         continue;
       }
 
-      if (ITEM.test(lines[i])) {
-        var list = parseList(lines, i);
+      if (nestable && ITEM.test(lines[i])) {
+        var list = parseList(lines, i, depth);
         blocks.push(list.node);
         i = list.next;
         continue;
       }
 
       var para = [];
-      while (i < lines.length && lines[i].trim() && !isFenceOpen(lines[i]) && !ITEM.test(lines[i])) {
+      while (i < lines.length && lines[i].trim() && !isFenceOpen(lines[i]) && !(nestable && ITEM.test(lines[i]))) {
         // Leading indentation is dropped: the container is `pre-wrap`, so
         // keeping it would show as a ragged left edge.
         para.push(lines[i].replace(/^ +/, ""));
@@ -426,7 +494,7 @@
       .replace(/\r\n?/g, "\n")
       .replace(/\t/g, "    ");
     var frag = document.createDocumentFragment();
-    renderBlocksInto(parseBlocks(source.split("\n")), frag);
+    renderBlocksInto(parseBlocks(source.split("\n"), 0), frag);
     return frag;
   }
 

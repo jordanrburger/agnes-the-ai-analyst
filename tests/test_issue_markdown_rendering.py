@@ -312,6 +312,79 @@ def test_the_literal_image_placeholder_is_left_exactly_as_it_arrives():
     assert text_of(render("see [image] above")) == "see [image] above"
 
 
+# ── Hostile input stays cheap ─────────────────────────────────────────────
+#
+# A comment synced from an external tracker is written by whoever can reach
+# that tracker and is not bounded by the reply box's maxlength, so every
+# scan in the renderer has to be bounded. Each input below took SECONDS
+# before it was: the cubic code-span regex, the unbounded `[` and emphasis
+# scans, and the uncapped list recursion.
+
+
+def _render_timed(sources: list[str], timeout_s: int) -> list[float]:
+    """Milliseconds each source took, rendered in one node process."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = (
+        DOM_SHIM
+        + MARKDOWN_JS.read_text(encoding="utf-8")
+        + "\nvar sources = "
+        + json.dumps(sources)
+        + """;
+var timings = sources.map(function (s) {
+  var t0 = process.hrtime.bigint();
+  globalThis.AgnesIssueMarkdown.render(s);
+  return Number(process.hrtime.bigint() - t0) / 1e6;
+});
+process.stdout.write(JSON.stringify(timings));
+"""
+    )
+    out = subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=False, timeout=timeout_s
+    )
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_no_scan_in_the_renderer_is_superlinear():
+    """Every one of these is a delimiter that never closes, which is the
+    shape that makes a naive scanner quadratic — and the backtick one made
+    the CommonMark code-span regex cubic: 27 s for a single 8 KB `exec`.
+
+    The budget is deliberately loose. The point is the difference between
+    milliseconds and tens of seconds, not a benchmark."""
+    hostile = [
+        "`" * 8000 + "a`" * 8000,  # cubic against /^(`+)([\s\S]*?)\1(?!`)/
+        "[" * 32000,  # every "[" chased the whole remaining body
+        "*" * 32000,
+        "_" * 32000,
+        "[a](" * 32000,
+        "![" * 32000,
+    ]
+    timings = _render_timed(hostile, timeout_s=60)
+    slowest = max(timings)
+    assert slowest < 5000, f"a hostile body took {slowest:.0f} ms to render: {timings}"
+
+
+def test_a_deeply_nested_list_does_not_blow_the_stack():
+    """`parseList` and `parseBlocks` recurse into each other per level, so
+    2 000 levels of indentation used to throw RangeError out of `render` and
+    take the whole comment thread with it. Past the cap the deeper lines are
+    text, which is the renderer's answer to everything it declines."""
+    source = "\n".join(" " * (level * 2) + "- x" for level in range(500))
+    tree_ = render(source)
+
+    def depth(node, seen=0):
+        if isinstance(node, str):
+            return seen
+        here = seen + 1 if node["tag"] in ("ul", "ol") else seen
+        return max([here] + [depth(child, here) for child in node["children"]])
+
+    assert depth(tree_) <= 8, "list nesting must be capped"
+    assert "x" in text_of(tree_), "the content itself must still be on screen"
+
+
 # ── Both halves of the thread use one renderer ────────────────────────────
 
 
