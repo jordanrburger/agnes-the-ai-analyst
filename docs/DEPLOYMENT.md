@@ -252,6 +252,8 @@ VM's tag list into the check's instance tags — scope Postgres monitors by
 
 For running Agnes on your own VM / bare metal without Terraform. You're responsible for provisioning and maintenance.
 
+> Doing this for the first time on your own infrastructure? [`on-prem-deployment.md`](on-prem-deployment.md) walks the same stack as an ordered runbook — the sequence, the traps that fail silently off the managed path (the `COMPOSE_FILE` chain, `/data` ownership, TLS bring-up order), a verification checklist and an egress inventory. This section stays the reference for the compose syntax itself.
+
 ### Prerequisites
 
 - Ubuntu 24.04 (or any Linux with Docker)
