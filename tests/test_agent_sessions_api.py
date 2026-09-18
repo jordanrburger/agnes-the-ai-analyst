@@ -1207,6 +1207,105 @@ def test_a_confirmed_loss_stops_the_stream_before_the_grace_period(monkeypatch):
     coordination().lease_release(lock_key, "competitor")
 
 
+def _drive_lease_loss_stream(monkeypatch, manager, *, turn_id, lock_suffix):
+    """Drive `_event_stream` to a CONFIRMED lease loss and return its body.
+
+    The lease is handed to a competitor before the first renewal, so the real
+    `_renew_turn_lease` observes `lease_renew -> False`. No sleeps: the state
+    is arranged before the stream starts.
+    """
+    import asyncio
+
+    from app.api import agent_sessions
+    from app.coordination.factory import coordination
+
+    monkeypatch.setattr(agent_sessions, "_SSE_HEARTBEAT_S", 0.01)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.0)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 3600.0)
+    monkeypatch.setattr(agent_sessions, "_IDLE_TIMEOUT_S", 3600.0)
+
+    lock_key = f"agent-session-turn:{lock_suffix}"
+    lock_holder = "holder-original"
+    assert coordination().lease_acquire(lock_key, lock_holder, ttl_s=600)
+    coordination().lease_release(lock_key, lock_holder)
+    assert coordination().lease_acquire(lock_key, "competitor", ttl_s=600)
+
+    class StallingSink:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.sleep(3600)
+            raise StopAsyncIteration
+
+    async def _drive():
+        chunks: list[bytes] = []
+        gen = agent_sessions._event_stream(
+            manager, lock_suffix, StallingSink(), lock_key, lock_holder, turn_id
+        )
+        async for chunk in gen:
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    try:
+        return asyncio.run(asyncio.wait_for(_drive(), timeout=10)).decode()
+    finally:
+        coordination().lease_release(lock_key, "competitor")
+
+
+class _LeaseLossManager:
+    """Manager stand-in that records cancels and reports a turn id."""
+
+    def __init__(self, current_turn: str | None):
+        self._current_turn = current_turn
+        self.detached: list[str] = []
+        self.cancelled: list[str] = []
+
+    def current_turn_id(self, chat_id: str) -> str | None:
+        return self._current_turn
+
+    async def cancel(self, chat_id: str) -> None:
+        self.cancelled.append(chat_id)
+
+    async def detach_sink(self, session_id, sink) -> None:
+        self.detached.append(session_id)
+
+
+def test_a_confirmed_lease_loss_cancels_the_runner_it_started(monkeypatch):
+    """Devin review round 4: closing the stream alone left the original runner
+    going while the new lease holder started a second turn on the same
+    session. The loss now cancels the runner too — the turn id still matches,
+    so the runner is provably still executing THIS stream's turn."""
+    manager = _LeaseLossManager(current_turn="turn-1")
+    body = _drive_lease_loss_stream(monkeypatch, manager, turn_id="turn-1", lock_suffix="sess-cancel-on-loss")
+
+    assert '"code": "lease_lost"' in body
+    assert manager.cancelled == ["sess-cancel-on-loss"], "the runner was left running after a confirmed loss"
+    assert manager.detached == ["sess-cancel-on-loss"]
+
+
+def test_a_confirmed_lease_loss_never_cancels_a_newer_holders_turn(monkeypatch):
+    """The other half, and the reason the cancel is conditional: the runner is
+    per SESSION. If it has already moved on to the new holder's turn, the loser
+    of the lease must not kill it — that would trade one overlap bug for a
+    worse one."""
+    manager = _LeaseLossManager(current_turn="turn-2")  # the runner moved on
+    body = _drive_lease_loss_stream(monkeypatch, manager, turn_id="turn-1", lock_suffix="sess-no-cross-cancel")
+
+    assert '"code": "lease_lost"' in body
+    assert manager.cancelled == [], "the loser of the lease cancelled someone else's turn"
+
+
+def test_a_lease_loss_with_no_live_turn_id_cancels_nothing(monkeypatch):
+    """No live session on this process (the runner is elsewhere, or gone):
+    there is nothing here to prove ownership of, so nothing is cancelled."""
+    manager = _LeaseLossManager(current_turn=None)
+    body = _drive_lease_loss_stream(monkeypatch, manager, turn_id=None, lock_suffix="sess-no-turn-id")
+
+    assert '"code": "lease_lost"' in body
+    assert manager.cancelled == []
+
+
 def test_a_renewal_blip_then_recovery_keeps_the_turn_alive(env, monkeypatch):
     """Review finding 3 (ruling): a failed renewal is retried every tick, and
     the turn is NOT ended as long as a subsequent renewal succeeds before the

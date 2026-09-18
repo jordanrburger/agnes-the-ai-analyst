@@ -49,7 +49,17 @@
   instead of racing an automatic decline.
 - `GET /api/v1/sessions/{id}/artifacts` is paged (`limit`, default 50/max 200,
   plus an opaque `cursor`). The per-harvest file cap never bounded a session's
-  total, so a long interactive session's listing grew without a ceiling.
+  total, so a long interactive session's listing grew without a ceiling. The
+  page is fetched by the database query, so one request costs one page rather
+  than the session's whole artifact history.
+- `agnes chat --jsonl`'s `artifacts` op takes the same `cursor` and `limit`, so
+  a client can read past the first page instead of seeing only its first 50
+  artifacts.
+- A question answered promptly on the embedded engine no longer leaves its
+  timeout backstop running for the rest of the (up to 30-minute) window.
+- An agent-session turn that provably loses its lease now also stops the runner
+  it started — but only while that runner is still on this turn, never a newer
+  holder's.
 - An approval or question answered the instant its card appears is no longer
   lost. The runner's gate now registers the pending request before it emits
   the card, and the session registers it before the card is sent to any

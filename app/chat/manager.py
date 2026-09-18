@@ -5981,6 +5981,19 @@ class ChatManager:
         live.current_wait = new_wait
         live.tasks.append(new_wait)
 
+    def current_turn_id(self, chat_id: str) -> str | None:
+        """The id of the turn this process's runner is executing for
+        ``chat_id``, or ``None`` when no live session/turn is held here.
+
+        Exists so a caller that started a turn can ask, later, whether the
+        runner is STILL running that same turn before acting on it — the
+        runner is per session, not per request, so "cancel the turn I started"
+        is only safe while this is unchanged (`app/api/agent_sessions.py`'s
+        lease-loss path, Devin review round 4).
+        """
+        live = self._live.get(chat_id)
+        return live.turn_id if live is not None else None
+
     async def cancel(self, chat_id: str) -> None:
         """Cancel ``chat_id``'s in-flight turn.
 
