@@ -78,9 +78,11 @@ def test_builtin_plugin_skills_are_discoverable():
     from src.marketplace_listing import list_inner_skills
 
     expected = {
-        # agnes-web-guide and agnes-data-apps-handoff are marketplace mirrors
-        # of bundled chat skills (tests/test_web_guide_skill_sync.py and this
-        # module's own byte-identical guard below pin each one).
+        # agnes-web-guide is a marketplace mirror of a bundled chat skill
+        # (tests/test_web_guide_skill_sync.py pins it byte-identical).
+        # agnes-data-apps-handoff has no bundled counterpart by design — it
+        # is local-workspace-only (see the "not bundled into the hosted chat
+        # template" guard below).
         "agnes-analyst": ["agnes-analyst", "agnes-data-apps-handoff", "agnes-web-guide"],
         "agnes-operator": ["agnes-operator"],
     }
@@ -89,25 +91,31 @@ def test_builtin_plugin_skills_are_discoverable():
         assert list_inner_skills(plugin_dir) == skills
 
 
-def test_data_apps_handoff_skill_is_byte_identical_to_the_bundled_copy():
+def test_data_apps_handoff_skill_is_not_bundled_into_the_hosted_chat_template():
     """The hand-off skill (issue #2554) targets the analyst's LOCAL Claude
-    Code workspace, which `agnes init`/`agnes update` never seeds a skills
-    tree for directly — the only path that reaches a laptop is the built-in
-    marketplace's `agnes-analyst` plugin, which `agnes refresh-marketplace`
-    installs. The bundled copy under `app/initial_workspace_default/` stays
-    the ORIGINAL (it's also what a hosted chat sandbox gets unconditionally);
-    this mirror must never fork from it. Same pattern as
-    `tests/test_web_guide_skill_sync.py::test_builtin_marketplace_copy_is_
-    byte_identical` — re-copy the bundled original on drift:
+    Code workspace — it walks the analyst through pulling a data app's
+    declared package(s) into their OWN stack via `agnes stack add` / `agnes
+    pull`, none of which exist in a hosted chat sandbox. `agnes init`/`agnes
+    update` never seeds a skills tree for a laptop directly — the only path
+    that reaches one is the built-in marketplace's `agnes-analyst` plugin,
+    which `agnes refresh-marketplace` installs — so this skill lives ONLY
+    there.
 
-        cp app/initial_workspace_default/.claude/skills/agnes-data-apps-handoff/SKILL.md \\
-           src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes-data-apps-handoff/SKILL.md
+    Regression guard for Devin Review on #2599 ("Local-only skill aborts
+    hosted chats"): an earlier revision also bundled this skill under
+    `app/initial_workspace_default/`, which `app/chat/workdir.py`'s
+    `WorkdirManager` copies into every hosted chat sandbox unconditionally.
+    Its own body tells the agent to detect it has no local Agnes CLI stack
+    and stop — exactly what a hosted sandbox has, so a normal hosted
+    question like "dig into the data behind this app" aborted instead of
+    following the hosted workflow (`agnes app show`, catalog, server-side
+    queries) that `app/initial_workspace_default/CLAUDE.md` already
+    documents for that case.
     """
-    original = Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-handoff/SKILL.md")
+    bundled = Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-handoff")
+    assert not bundled.exists(), f"{bundled} must not exist — see this test's docstring"
     mirror = Path("src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes-data-apps-handoff/SKILL.md")
-    assert original.is_file(), f"{original} is missing"
-    assert mirror.is_file(), f"{mirror} is missing — mirror {original} (see this test's docstring)"
-    assert mirror.read_bytes() == original.read_bytes(), f"{mirror} has drifted from {original} — re-copy it"
+    assert mirror.is_file(), f"{mirror} is missing — the local-only skill must still live in the marketplace"
 
 
 # ---------------------------------------------------------------------------

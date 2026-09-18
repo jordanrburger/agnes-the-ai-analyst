@@ -5618,20 +5618,22 @@ def register_foundation_tools(
     async def data_app_set_data_package_ids(
         slug: str, package_ids: list[str], confirm_broad_share: bool = False
     ) -> dict:
-        """Declare which data package(s) a LINKED data app is built on — app owner or Admin only.
+        """Declare which data package(s) a LINKED or EXTERNAL-hosted data app is built on — app owner or Admin only.
 
         Purely declarative metadata (issue #2554): it does not narrow what
         the app itself can read and nothing enforces it. It exists so
         ``data_app_get``/``data_apps_list`` can say what an app is built on
         without opening its source.
 
-        **Linked apps only** (no repo in Agnes). A **hosted** app declares
-        this in its own repo's ``agnes-config/tables.json`` instead, applied
-        automatically on every deploy — calling this on a hosted app is
-        refused with ``400 hosted_app_data_package_ids_via_deploy``.
+        **Linked and external-hosted apps only** — neither has a repo Agnes
+        ever reads, so this is their only write path. An **internal-hosted**
+        app declares this in its own repo's ``agnes-config/tables.json``
+        instead, applied automatically on every deploy — calling this on an
+        internal-hosted app is refused with ``400
+        hosted_app_data_package_ids_via_deploy``.
 
         Args:
-            slug:                The LINKED app's slug.
+            slug:                The linked or external-hosted app's slug.
             package_ids:         The full desired list of ``data_packages.id``
                                   values (replaces whatever was declared
                                   before; ``[]`` clears it).

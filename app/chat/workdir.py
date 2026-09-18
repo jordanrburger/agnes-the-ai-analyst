@@ -75,9 +75,6 @@ WORKSPACE_LINK_ENTRIES = (
 # flag — the common case — so each entry carries the default its own flag has.
 _FEATURE_GATED_SKILLS = {
     "agnes-data-apps-extras": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
-    # The hand-off flow (issue #2554) is pointless with data apps off — same
-    # gate as its authoring sibling above.
-    "agnes-data-apps-handoff": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     "connect-this-tool": ("mcp", "connector_ui_enabled", "AGNES_MCP_CONNECTOR_UI_ENABLED", True),
 }
 
