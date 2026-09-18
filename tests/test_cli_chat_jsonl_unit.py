@@ -162,7 +162,9 @@ class TestOpIdLifetimeIsShared:
         # a complete turn under `t1`
         self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "x"})
         h.coord.turn_headers("t1")
-        h.coord.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        h.coord.turn_done(
+            "t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0
+        )
         assert h.records()[-1]["type"] == "TURN_END" and h.coord.phase == "idle"
         # push `t1` out of the window with two unrelated ops
         monkeypatch.setattr(j, "api_get", lambda *a, **kw: _FakeResp(200, {"state": "active", "messages": []}))
@@ -175,7 +177,9 @@ class TestOpIdLifetimeIsShared:
         assert isinstance(parsed, j.Command)
         assert h.coord.current_op_id == "t1" and h.coord.phase == "turn:starting"
         h.coord.turn_headers("t1")
-        h.coord.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        h.coord.turn_done(
+            "t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0
+        )
         last = h.records()[-1]
         assert last["type"] == "TURN_END" and last["op_id"] == "t1" and last["outcome"] == "finished"
         assert h.coord.phase == "idle"  # never wedged in turn:starting
@@ -1376,6 +1380,39 @@ class TestStartupAbort:
         lines: queue.Queue = queue.Queue()
         lines.put(line)
         assert j._startup_abort_reason(lines) is None
+
+    def test_oversized_op_id_exit_is_not_an_abort(self):
+        """Devin (thread on the round-3 fix): the peek must enforce every
+        limit the parser does, including `op_id_bytes` — validity cannot
+        depend on whether the line arrived before or after `SESSION`."""
+        long_id = "x" * (j.LIMITS["op_id_bytes"] + 1)
+        lines: queue.Queue = queue.Queue()
+        lines.put(json.dumps({"op": "exit", "op_id": long_id}).encode() + b"\n")
+        assert j._startup_abort_reason(lines) is None
+
+    def test_oversized_op_id_exit_reaches_the_main_loop_as_bad_request(self):
+        long_id = "x" * (j.LIMITS["op_id_bytes"] + 1)
+        h = _Harness()
+        lines: queue.Queue = queue.Queue()
+        lines.put(json.dumps({"op": "exit", "op_id": long_id}).encode() + b"\n")
+        lines.put(None)
+        assert j._main_loop(h.coord, lines) == 0
+        recs = h.records()
+        assert recs[0]["code"] == "bad_request" and recs[0]["reason"] == "op_id_too_long"
+        assert recs[-1]["reason"] == "eof"  # EOF ended the loop, not the rejected exit
+
+    def test_the_peek_consumes_no_op_id(self):
+        """The peek parses with a throwaway `seen`, so the main loop's own
+        uniqueness bookkeeping is untouched by it."""
+        h = _Harness()
+        line = b'{"op":"exit","op_id":"e1"}\n'
+        lines: queue.Queue = queue.Queue()
+        lines.put(line)
+        assert j._startup_abort_reason(lines) == "exit"
+        assert j._startup_abort_reason(lines) == "exit"  # still an exit on a second peek
+        lines.put(None)
+        assert j._main_loop(h.coord, lines) == 0
+        assert h.records()[-1]["reason"] == "exit"  # the real loop still accepted the id
 
     def test_malformed_exit_reaches_the_main_loop_as_bad_request(self):
         h = _Harness()

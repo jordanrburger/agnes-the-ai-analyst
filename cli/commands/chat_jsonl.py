@@ -1670,24 +1670,23 @@ def _is_exit_line(raw: bytes) -> bool:
 
     Startup peeks at buffered lines before the main loop's parser sees
     them, so this predicate must not be laxer than that parser: a line
-    like `{"op":"exit"}` (no `op_id`) is a malformed command, and
-    accepting it here would turn a `bad_request reason=missing_op_id`
-    into a clean shutdown purely because of when it arrived. Everything
-    the main parser requires of an `exit` — a JSON object, a non-empty
-    string `op_id`, `op == "exit"` — is required here too (uniqueness is
-    the one check that cannot apply yet: no line has been consumed).
-    Anything else is left alone for the main loop to reject normally. A
-    `send` whose *input text* happens to contain `{"op":"exit"}` is
-    unaffected — that is a nested string, not this line's own `op`.
+    the parser would reject (no `op_id`, an `op_id` over `op_id_bytes`,
+    not JSON at all) must not shut the process down cleanly just because
+    it arrived during startup — and it must not: whether a command is
+    valid cannot depend on network timing.
+
+    It therefore *is* the parser: `parse_command` decides, against a
+    throwaway `seen` set so nothing is consumed here (the main loop
+    re-parses the same line later and owns uniqueness — the one check
+    that cannot apply yet). Every limit the parser enforces, including
+    ones added after this function was written, is enforced here by
+    construction. A line the parser rejects is left alone for the main
+    loop to answer with its ordinary `bad_request`. A `send` whose *input
+    text* happens to contain `{"op":"exit"}` is unaffected — that is a
+    nested string, not this line's own `op`.
     """
-    try:
-        obj = json.loads(raw)
-    except (ValueError, RecursionError):
-        return False
-    if not isinstance(obj, dict) or obj.get("op") != "exit":
-        return False
-    op_id = obj.get("op_id")
-    return isinstance(op_id, str) and bool(op_id)
+    parsed = parse_command(raw, set())
+    return isinstance(parsed, Command) and parsed.op == "exit"
 
 
 def _startup_abort_reason(lines: queue.Queue[StdinItem]) -> str | None:
