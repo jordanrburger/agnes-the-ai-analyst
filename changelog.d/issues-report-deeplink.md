@@ -7,7 +7,9 @@
   (`replaceState`, so Back still leaves the page), written from the canonical
   `iss_` id so one report has one link. A link to a report the caller cannot
   see lands on the list with "That report isn't available" — the same sentence
-  whether the report does not exist or belongs to someone else.
+  whether the report does not exist or belongs to someone else. Any other
+  failure (an expired session, a transient 5xx, no answer at all) settles
+  nothing about the report, so the drawer and the link both stay.
 
 ### Fixed
 

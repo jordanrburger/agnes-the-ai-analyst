@@ -261,6 +261,17 @@
 
   // ── Detail drawer ────────────────────────────────────────────────────
 
+  // Everything that is NOT a definite "this report is not yours / not there":
+  // a status that establishes nothing (401, 500, 501) and no answer at all.
+  // The drawer stays saying so and a link's own `?report=` is left where it
+  // is, because reloading it is the reader's move and it may well work. One
+  // function so the two cannot drift into describing the same situation
+  // differently.
+  function indeterminate(detail) {
+    document.getElementById("iss-detail-title").textContent = "Couldn't load";
+    document.getElementById("iss-detail-sub").textContent = detail;
+  }
+
   function openDetail(id) {
     currentDetailId = id;
     var generation = ++detailGeneration;
@@ -290,12 +301,13 @@
       // abandoned request through either (#2402).
       if (generation !== detailGeneration) return;
       loading.hidden = true;
-      if (res.status !== 200) {
-        // ONE answer, whichever way the drawer was opened: land on the list.
-        // There is nothing on this screen for the reader to act on, and a
-        // report that answers a definite "no" is not worth a panel. Keying
-        // this on how they arrived would mean the same id behaves one way
-        // clicked and another way reloaded from the address bar.
+      if (res.status === 404) {
+        // The one status that settles the question. ONE answer to it too,
+        // whichever way the drawer was opened: land on the list, and drop the
+        // dead `?report=` so a reload does not retry it. There is nothing on
+        // this screen for the reader to act on, and keying this on how they
+        // arrived would mean the same id behaves one way clicked and another
+        // way reloaded from the address bar.
         //
         // Deliberately the client's own sentence rather than the server's.
         // The 404 quotes the ref back ("No issue 'x' you can see."), and the
@@ -307,6 +319,15 @@
         // link being a way to find out which.
         closeDetail();
         toast("warn", "That report isn't available.");
+        return;
+      }
+      if (res.status !== 200) {
+        // Anything else establishes NOTHING about the report — a 401 is an
+        // expired session, a 500 is transient, a 501 is the backend. Closing
+        // on those would throw away a link that is still good, and a reload
+        // could no longer retry it (Devin Review). Same treatment as no
+        // answer at all, below: keep the drawer, keep the link, say so.
+        indeterminate(detailMessage(res.body, "This report could not be loaded — try again."));
         return;
       }
       content.hidden = false;
@@ -330,14 +351,7 @@
       // so without this the drawer sat on "Loading…" for good (#2402).
       if (generation !== detailGeneration) return;
       loading.hidden = true;
-      // Not the same as a miss above, and deliberately not treated as one: no
-      // answer came back at all, so nothing has been established about the
-      // report and the reader's move is to retry. The drawer stays saying so,
-      // and a link's own `?report=` is left where it is — still worth
-      // reloading, unlike a link to a report the server has refused.
-      document.getElementById("iss-detail-title").textContent = "Couldn't load";
-      document.getElementById("iss-detail-sub").textContent =
-        "The report could not be fetched — check your connection and try again.";
+      indeterminate("The report could not be fetched — check your connection and try again.");
     });
   }
 

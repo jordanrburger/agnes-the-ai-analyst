@@ -125,7 +125,8 @@ Opening a report by clicking it puts the same link in the address bar, ready
 to copy (as `?report=iss_...`, so one report has one link however you
 reached it). A link to a report you cannot see lands on the list with "That
 report isn't available" — the same sentence whether it does not exist or
-belongs to someone else, so a link is never a way to find out which.
+belongs to someone else, so a link is never a way to find out which. Any
+other failure leaves the panel and the link in place: it is worth reloading.
 
 ```bash
 agnes issue report "Tables render raw markdown while streaming" \

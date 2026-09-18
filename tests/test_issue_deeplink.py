@@ -345,6 +345,7 @@ def test_an_empty_param_is_not_a_report():
 
 
 def _miss(url: str = "https://x.example.com/me/issues?report=iss_nope") -> dict:
+    """A 404 — the one status that settles the question."""
     return _run(_BOOT, url=url, responses={_LIST_URL: _LIST_OK, "/api/issues/iss_nope": _MISS})
 
 
@@ -392,6 +393,32 @@ def test_a_clicked_miss_and_a_linked_miss_are_the_same_thing():
     assert [t["msg"] for t in res["toasts"]] == [_MISS_TOAST]
     assert res["url"] == "https://x.example.com/me/issues"
     assert res["scroll"] == ""
+
+
+@pytest.mark.parametrize(
+    "status,body",
+    [
+        (401, {"detail": "Not authenticated"}),
+        (500, {"detail": "boom"}),
+        (501, {"error": "requires_postgres_backend", "feature": "issue_reports"}),
+    ],
+)
+def test_a_status_that_settles_nothing_keeps_the_drawer_and_the_link(status, body):
+    """Only a 404 says the report is not there or not yours.
+
+    A 401 is an expired session, a 500 is transient, a 501 is the backend —
+    none of them establish anything about the report, so closing on them threw
+    away a link that was still good and left a reload unable to retry it.
+    (Devin Review.)"""
+    res = _run(
+        _BOOT,
+        url="https://x.example.com/me/issues?report=iss_abc123",
+        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": {"status": status, "body": body}},
+    )
+    assert res["open"] is True, "the drawer stays; there is something to retry"
+    assert res["title"] == "Couldn't load"
+    assert res["url"].endswith("?report=iss_abc123"), "and the link survives, because it may still be good"
+    assert res["toasts"] == []
 
 
 def test_a_dropped_connection_is_not_reported_as_a_missing_report():
