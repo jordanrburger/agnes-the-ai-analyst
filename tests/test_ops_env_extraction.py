@@ -43,6 +43,9 @@ _SCRIPTS: dict[str, set[str]] = {
         "TLS_CSR_SUBJECT",
         "DOMAIN",
         "STATE_DIR",
+        # The reconcile candidate for the shared compose resolver — see
+        # tests/test_tls_rotate_compose_chain.py.
+        "COMPOSE_FILE",
     },
 }
 

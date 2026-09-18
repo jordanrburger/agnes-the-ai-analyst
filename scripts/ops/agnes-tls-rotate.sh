@@ -50,7 +50,11 @@ TLS_PRIVKEY_URL="$(_env_get TLS_PRIVKEY_URL)"
 TLS_CSR_SUBJECT="$(_env_get TLS_CSR_SUBJECT)"
 DOMAIN="$(_env_get DOMAIN)"
 STATE_DIR="$(_env_get STATE_DIR)"
-export TLS_FULLCHAIN_URL TLS_PRIVKEY_URL TLS_CSR_SUBJECT DOMAIN STATE_DIR
+# COMPOSE_FILE is the reconcile CANDIDATE, not the answer — the deploy layer
+# writes overlays here that no resolver knows about (dispatcher, m-tier,
+# kai-agent). See the compose block at the bottom.
+COMPOSE_FILE="$(_env_get COMPOSE_FILE)"
+export TLS_FULLCHAIN_URL TLS_PRIVKEY_URL TLS_CSR_SUBJECT DOMAIN STATE_DIR COMPOSE_FILE
 
 [ -n "${TLS_FULLCHAIN_URL:-}" ] || { echo "TLS_FULLCHAIN_URL empty — nothing to rotate"; exit 0; }
 
@@ -199,16 +203,33 @@ if ! refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert; then
 fi
 
 if [ "$CHANGED" -eq 1 ]; then
-  # Array form (vs. word-split string) — quoted expansion is the
-  # modern bash idiom for arg lists, defensive against future filename
-  # weirdness. ps --status flag requires Compose v2.6.1+; if your VMs
-  # are older, replace with `ps --format '{{.Service}} {{.State}}'`
-  # and filter on the State column.
-  COMPOSE_FILES=( -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.host-mount.yml -f docker-compose.tls.yml )
-  if docker compose "${COMPOSE_FILES[@]}" --profile tls ps --status=running --format '{{.Service}}' 2>/dev/null | grep -q '^caddy$'; then
+  # The overlay chain comes from the single shared resolver, never from a
+  # list kept here: it is what knows whether this instance runs the
+  # postgres side-car, and reconciling it against /opt/agnes/.env keeps the
+  # deploy-layer overlays this script has no opinion about. Same sourcing
+  # contract as agnes-auto-upgrade.sh — absolute path, and an absent
+  # resolver ends the run rather than falling back to a guessed chain; the
+  # certs are already on disk, so the cost is one deferred Caddy reload.
+  RESOLVER="/opt/agnes/scripts/ops/agnes-compose-file.sh"
+  if [ ! -f "$RESOLVER" ]; then
+    echo "ERROR: $RESOLVER missing — certs are rotated, but the stack is left exactly as it is rather than recreated from a guessed compose overlay chain" >&2
+    exit 1
+  fi
+  # shellcheck source=./agnes-compose-file.sh
+  . "$RESOLVER"
+  COMPOSE_FILE="$(agnes_compose_file_reconcile \
+    "$(agnes_resolve_compose_file /opt/agnes "$STATE_DIR")" "${COMPOSE_FILE:-}")"
+  export COMPOSE_FILE
+  echo "$(date -Is) compose overlays: $COMPOSE_FILE"
+
+  # docker compose reads COMPOSE_FILE from the environment, so no -f flags.
+  # ps --status flag requires Compose v2.6.1+; if your VMs are older,
+  # replace with `ps --format '{{.Service}} {{.State}}'` and filter on the
+  # State column.
+  if docker compose --profile tls ps --status=running --format '{{.Service}}' 2>/dev/null | grep -q '^caddy$'; then
     # Caddy running — graceful reload via SIGUSR1 picks up the new
     # cert without dropping connections.
-    docker compose "${COMPOSE_FILES[@]}" --profile tls kill -s SIGUSR1 caddy >/dev/null 2>&1 \
+    docker compose --profile tls kill -s SIGUSR1 caddy >/dev/null 2>&1 \
       && echo "$(date -Is) caddy reloaded" \
       || echo "$(date -Is) caddy reload signal failed"
   else
@@ -217,6 +238,6 @@ if [ "$CHANGED" -eq 1 ]; then
     # in place so this script is self-sufficient: no separate manual
     # `docker compose up` step after seeding certs.
     echo "$(date -Is) caddy not running — bringing tls profile up"
-    docker compose "${COMPOSE_FILES[@]}" --profile tls up -d 2>&1 | tail -5
+    docker compose --profile tls up -d 2>&1 | tail -5
   fi
 fi

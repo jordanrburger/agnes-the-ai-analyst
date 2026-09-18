@@ -1,0 +1,15 @@
+### Fixed
+- **The daily TLS rotator no longer recreates the stack from a compose overlay
+  chain of its own.** When a new certificate landed while Caddy was not running
+  — the designed bring-up path on a corp-PKI VM, where the boot script leaves
+  the `tls` profile inactive until certs exist — `scripts/ops/agnes-tls-rotate.sh`
+  ran `docker compose up -d` against a hardcoded
+  `base:prod:host-mount:tls` list. That omitted both Postgres overlays, so
+  `app` and `scheduler` were recreated without `DATABASE_URL` (the overlay is
+  the only source of it on a self-hosted install — `config/.env.template` ships
+  it commented out), and it omitted every deploy-layer overlay, so on an m-tier
+  VM `docker-compose.mtier.yml` went with it and the monolithic `app` +
+  `scheduler` started alongside the running role-split replicas. The chain now
+  comes from the one shared resolver (`scripts/ops/agnes-compose-file.sh`),
+  reconciled against `/opt/agnes/.env` exactly as `agnes-auto-upgrade.sh` does
+  it; an absent resolver stops the run instead of guessing.
