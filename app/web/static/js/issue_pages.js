@@ -19,6 +19,14 @@
  * own email) — the same rule issue_report.js follows for its fallback
  * textarea. See docs/superpowers/specs/2026-09-09-issue-reporting-step1-
  * design.md.
+ *
+ * Comment bodies are the one exception to "plain text", and they keep the
+ * rule anyway: js/issue_markdown.js parses the small markdown dialect to an
+ * AST of plain objects and builds the nodes itself, so no HTML string is
+ * produced here either. Both halves of the thread go through it — a reply
+ * synced from the support tracker and the reporter's own comment are the
+ * same dialect, and rendering only one of them would leave one thread
+ * disagreeing with itself about what its own words mean.
  */
 (function () {
   "use strict";
@@ -97,6 +105,25 @@
       });
     }
     return e;
+  }
+
+  // Render one comment body through the markdown renderer, into a container
+  // that is emptied first (`renderDetail` repaints the same drawer).
+  //
+  // The fallback is plain text, never innerHTML: if issue_markdown.js failed
+  // to load, a thread of unrendered markdown is exactly what this page
+  // showed before it existed, and `.iss-comment-body` keeps its `pre-wrap`
+  // so the newlines still survive. Read off `window` at call time rather
+  // than captured at load, so the two `defer` scripts' order is not a thing
+  // that can silently break the thread.
+  function renderMarkdownInto(target, text) {
+    target.textContent = "";
+    var md = window.AgnesIssueMarkdown;
+    if (!md) {
+      target.textContent = text || "";
+      return;
+    }
+    target.appendChild(md.render(text || ""));
   }
 
   function badge(text, accent) {
@@ -421,7 +448,12 @@
     meta.appendChild(badge(c.author_kind === "admin" ? "Admin" : "Reporter"));
     meta.appendChild(el("span", { text: relTime(c.created_at) }));
     card.appendChild(meta);
-    card.appendChild(el("div", { className: "iss-comment-body", text: c.body || "" }));
+    // Deliberately NOT branched on `c.author_kind`: support's reply and the
+    // reporter's own comment are written in the same box, in the same
+    // dialect, and must render the same way.
+    var body = el("div", { className: "iss-comment-body iss-md" });
+    renderMarkdownInto(body, c.body);
+    card.appendChild(body);
     return card;
   }
 

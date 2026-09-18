@@ -1,0 +1,367 @@
+"""`js/issue_markdown.js` — the comment-thread markdown renderer on
+/me/issues and /admin/issues.
+
+These are BEHAVIOURAL tests, not source-shape ones: the shipped file is
+loaded into node against a ~40-line stand-in for the four DOM calls it makes
+(`createElement`, `createTextNode`, `createDocumentFragment`, `appendChild`,
+`setAttribute`, `textContent`), rendered, and the resulting node tree
+serialized to JSON. That matters more here than anywhere else in this page's
+suite — a grep can tell you the word "javascript" appears in a guard, it
+cannot tell you a `javascript:` URL never reaches an `href`. The repo carries
+no jsdom, hence the stand-in; the node-executes-the-shipped-source pattern
+itself is tests/test_tour_pure_functions.py's.
+
+The one thing still asserted on source text is the absence of `innerHTML`,
+which is a property of the FILE rather than of any single render.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+MARKDOWN_JS = ROOT / "app" / "web" / "static" / "js" / "issue_markdown.js"
+PAGES_JS = ROOT / "app" / "web" / "static" / "js" / "issue_pages.js"
+PAGES_CSS = ROOT / "app" / "web" / "static" / "css" / "issue_pages.css"
+
+# Exactly the DOM surface issue_markdown.js touches, and nothing else — a
+# richer fake would let the renderer lean on something a browser gives it for
+# free and this suite would never notice.
+DOM_SHIM = """
+function Txt(value) { this.nodeType = 3; this.data = String(value); }
+function Frag() { this.nodeType = 11; this.childNodes = []; }
+function Elem(tag) { this.nodeType = 1; this.tagName = String(tag).toUpperCase();
+                     this.attrs = {}; this.childNodes = []; }
+
+function adopt(parent, node) {
+  if (node instanceof Frag) {
+    node.childNodes.forEach(function (c) { parent.childNodes.push(c); });
+    node.childNodes = [];
+    return node;
+  }
+  parent.childNodes.push(node);
+  return node;
+}
+Frag.prototype.appendChild = function (n) { return adopt(this, n); };
+Elem.prototype.appendChild = function (n) { return adopt(this, n); };
+Elem.prototype.setAttribute = function (k, v) { this.attrs[String(k)] = String(v); };
+Object.defineProperty(Elem.prototype, "textContent", {
+  get: function () { return flatten(this); },
+  set: function (v) { this.childNodes = [new Txt(v)]; },
+});
+
+function flatten(node) {
+  if (node.nodeType === 3) return node.data;
+  return node.childNodes.map(flatten).join("");
+}
+
+globalThis.document = {
+  createElement: function (t) { return new Elem(t); },
+  createTextNode: function (v) { return new Txt(v); },
+  createDocumentFragment: function () { return new Frag(); },
+};
+
+function tree(node) {
+  if (node.nodeType === 3) return node.data;
+  var out = {
+    tag: node.nodeType === 11 ? "#fragment" : node.tagName.toLowerCase(),
+    children: node.childNodes.map(tree),
+  };
+  if (node.attrs && Object.keys(node.attrs).length) out.attrs = node.attrs;
+  return out;
+}
+"""
+
+
+def _node_run(script: str) -> str:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return out.stdout
+
+
+def render(source: str) -> dict:
+    """The shipped renderer's output for `source`, as a JSON node tree."""
+    script = (
+        DOM_SHIM
+        + MARKDOWN_JS.read_text(encoding="utf-8")
+        + "\nvar out = globalThis.AgnesIssueMarkdown.render("
+        + json.dumps(source)
+        + ");\nprocess.stdout.write(JSON.stringify(tree(out)));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+def tags(node) -> list[str]:
+    """Every element tag in the tree, in document order."""
+    if isinstance(node, str):
+        return []
+    found = [] if node["tag"] == "#fragment" else [node["tag"]]
+    for child in node["children"]:
+        found.extend(tags(child))
+    return found
+
+
+def text_of(node) -> str:
+    """All text in the tree, concatenated — what a reader actually sees."""
+    if isinstance(node, str):
+        return node
+    return "".join(text_of(child) for child in node["children"])
+
+
+def elements(node, tag: str) -> list[dict]:
+    if isinstance(node, str):
+        return []
+    found = [node] if node.get("tag") == tag else []
+    for child in node["children"]:
+        found.extend(elements(child, tag))
+    return found
+
+
+# ── Each supported element renders to the right node type ─────────────────
+
+
+def test_a_link_becomes_an_anchor_carrying_its_destination():
+    tree_ = render("See [our docs](https://example.com/docs) for more.")
+    anchors = elements(tree_, "a")
+    assert len(anchors) == 1
+    assert anchors[0]["attrs"]["href"] == "https://example.com/docs"
+    assert text_of(anchors[0]) == "our docs"
+    assert text_of(tree_) == "See our docs for more."
+
+
+def test_links_open_in_a_new_tab_and_cannot_reach_back():
+    """Decided, not inherited: the drawer holds an unsent reply in a
+    textarea, and a same-tab navigation throws it away. `noopener` denies the
+    opened page `window.opener`; `noreferrer` keeps this instance's own URL
+    off the wire when the destination was chosen by someone outside it."""
+    anchor = elements(render("[x](https://example.com/)"), "a")[0]
+    assert anchor["attrs"]["target"] == "_blank"
+    assert set(anchor["attrs"]["rel"].split()) == {"noopener", "noreferrer"}
+
+
+def test_bold_italic_and_inline_code_get_their_own_elements():
+    tree_ = render("A **bold** and *italic* and `code` line.")
+    assert tags(tree_) == ["p", "strong", "em", "code"]
+    assert text_of(elements(tree_, "strong")[0]) == "bold"
+    assert text_of(elements(tree_, "em")[0]) == "italic"
+    assert text_of(elements(tree_, "code")[0]) == "code"
+
+
+def test_underscores_are_emphasis_but_not_inside_a_word():
+    assert tags(render("an _emphasised_ word")) == ["p", "em"]
+    assert tags(render("snake_case_name stays")) == ["p"]
+
+
+def test_a_fenced_block_becomes_pre_code_with_its_body_intact():
+    tree_ = render("Try:\n\n```sh\nagnes pull --all\nagnes query 'SELECT 1'\n```")
+    assert tags(tree_) == ["p", "pre", "code"]
+    assert text_of(elements(tree_, "pre")[0]) == "agnes pull --all\nagnes query 'SELECT 1'"
+
+
+def test_bullets_and_numbers_become_ul_and_ol_with_one_li_each():
+    assert tags(render("- one\n- two\n- three")) == ["ul", "li", "li", "li"]
+    assert tags(render("1. one\n2. two")) == ["ol", "li", "li"]
+
+
+def test_an_indented_bullet_nests_rather_than_flattening():
+    tree_ = render("- one\n- two\n  - nested\n- three")
+    outer = elements(tree_, "ul")[0]
+    assert len(outer["children"]) == 3, "the nested item must not become a fourth sibling"
+    assert tags(outer["children"][1]) == ["li", "ul", "li"]
+
+
+def test_a_soft_line_break_stays_a_newline_in_the_text():
+    """Not a <br>: `.iss-comment-body` is `white-space: pre-wrap`, which is
+    what renders the newline — and what keeps the degraded path (renderer
+    absent, body set as plain textContent) looking identical."""
+    tree_ = render("first line\nsecond line")
+    assert tags(tree_) == ["p"]
+    assert text_of(tree_) == "first line\nsecond line"
+    assert "white-space: pre-wrap" in PAGES_CSS.read_text(encoding="utf-8")
+
+
+# ── A javascript: link is neutralised ─────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "java\u0001script:alert(1)",
+        "  javascript:alert(1)",
+        "data:text/html;base64,PHNjcmlwdD4=",
+        "vbscript:msgbox(1)",
+        "//evil.example.com/landing",
+    ],
+)
+def test_an_unsafe_destination_never_becomes_a_link(destination: str):
+    """No anchor at all, and the source text left standing where the link
+    would have been — a reader can then see exactly what was written rather
+    than a word that quietly lost its destination."""
+    source = "[click me](" + destination + ")"
+    tree_ = render(source)
+    assert elements(tree_, "a") == []
+    assert text_of(tree_) == source
+
+
+def test_a_safe_destination_next_to_a_refused_one_still_renders():
+    """The refusal is per link, not a whole-body bail-out."""
+    tree_ = render("[bad](javascript:alert(1)) and [good](https://example.com/ok)")
+    anchors = elements(tree_, "a")
+    assert len(anchors) == 1
+    assert anchors[0]["attrs"]["href"] == "https://example.com/ok"
+    assert "[bad](javascript:alert(1))" in text_of(tree_)
+
+
+def test_a_relative_destination_is_allowed():
+    """It resolves inside this instance, so there is nothing to refuse."""
+    assert elements(render("[chat](/chat?session=abc)"), "a")[0]["attrs"]["href"] == "/chat?session=abc"
+
+
+def test_markup_in_a_body_is_text_and_never_nodes():
+    tree_ = render("before <img src=x onerror=alert(1)> <script>alert(1)</script> after")
+    assert tags(tree_) == ["p"]
+    assert text_of(tree_) == "before <img src=x onerror=alert(1)> <script>alert(1)</script> after"
+
+
+def _code_only(source: str) -> str:
+    """`source` with its comments removed.
+
+    Both files explain in prose WHY they never touch `innerHTML`, so a plain
+    substring check over the whole file would fail on its own documentation.
+    Line comments are only stripped when the `//` opens the line, which is
+    this repo's style and sidesteps the `"//host"` string literals in
+    `safeUrl`."""
+    without_blocks = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+    return "\n".join(line for line in without_blocks.splitlines() if not line.lstrip().startswith("//"))
+
+
+def test_no_inner_html_anywhere_on_these_pages():
+    """The posture of this page, and the reason the renderer builds an AST
+    instead of reusing chat.js's marked + sanitizer: these bodies include
+    comments synced from an external tracker, written by whoever can reach
+    it."""
+    for path in (MARKDOWN_JS, PAGES_JS):
+        assert "innerHTML" not in _code_only(path.read_text(encoding="utf-8")), path
+
+
+def test_the_inner_html_guard_can_actually_fail():
+    """The stripper must not be so eager that it would swallow a real
+    assignment sitting next to a comment."""
+    assert "innerHTML" in _code_only("/* not this */\n// nor this\nel.innerHTML = x;  // but this line stays\n")
+
+
+# ── A glob pattern in backticks survives ──────────────────────────────────
+
+
+def test_a_glob_in_backticks_survives_whole():
+    tree_ = render("Ignore `*.csv` under `**/tmp/`.")
+    spans = [text_of(c) for c in elements(tree_, "code")]
+    assert spans == ["*.csv", "**/tmp/"]
+    assert text_of(tree_) == "Ignore *.csv under **/tmp/."
+
+
+def test_the_same_globs_unquoted_are_left_alone_too():
+    """CommonMark eats asterisks here in some arrangements and no renderer
+    can give them back, which is exactly why the hint points at backticks.
+    What this renderer must not do is invent emphasis a delimiter run cannot
+    open or close — the naive version closed on the second asterisk of the
+    trailing run, swallowing half the line into italics."""
+    source = "Ignore *.csv under **/tmp/"
+    tree_ = render(source)
+    assert tags(tree_) == ["p"]
+    assert text_of(tree_) == source
+
+
+# ── Images are not rendered ───────────────────────────────────────────────
+
+
+def test_an_image_renders_as_its_own_source_and_never_an_img():
+    """Attachments are not fetched, so there is nothing to show. Downgrading
+    it to a link would invent a destination the reader never asked to visit,
+    so the source text stands as written."""
+    source = "![screenshot](https://tracker.example.com/a.png)"
+    tree_ = render(source)
+    assert "img" not in tags(tree_)
+    assert elements(tree_, "a") == []
+    assert text_of(tree_) == source
+
+
+def test_the_literal_image_placeholder_is_left_exactly_as_it_arrives():
+    """An inline image from the tracker arrives as these seven characters."""
+    assert text_of(render("see [image] above")) == "see [image] above"
+
+
+# ── Both halves of the thread use one renderer ────────────────────────────
+
+
+def test_every_comment_goes_through_the_renderer_regardless_of_author():
+    """Rendering only the admin's replies would leave one thread disagreeing
+    with itself about what its own words mean: the same dialect, typed into
+    the same box, displayed two ways. draftgate shipped exactly that drift."""
+    src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
+    body = src[src.index("function renderComment(") : src.index("function submitComment(")]
+    assert "renderMarkdownInto(" in body, "the comment body must go through the markdown renderer"
+    # `author_kind` may be read exactly once, for the Admin/Reporter badge.
+    # A second reading is the branch this test exists to forbid.
+    assert body.count("author_kind") == 1, "the renderer must not be chosen by who wrote the comment"
+    assert 'c.author_kind === "admin" ? "Admin" : "Reporter"' in body, "sanity: that one reading is the badge"
+
+
+def test_the_renderer_is_loaded_before_the_page_script_on_both_pages():
+    """Both tags are `defer`, so document order IS execution order — and
+    issue_pages.js reads `window.AgnesIssueMarkdown` when it renders."""
+    for name in ("me_issues.html", "admin_issues.html"):
+        html = (ROOT / "app" / "web" / "templates" / name).read_text(encoding="utf-8")
+        scripts = html[html.index("{% block scripts %}") :]
+        assert scripts.index("js/issue_markdown.js") < scripts.index("js/issue_pages.js"), name
+
+
+def test_the_page_still_shows_a_body_if_the_renderer_never_loaded():
+    """Both files are `defer`, so order is guaranteed — but a 404 on one of
+    them must degrade to the plain text this thread showed before markdown,
+    not to an empty comment."""
+    src = PAGES_JS.read_text(encoding="utf-8")
+    fn = src[src.index("function renderMarkdownInto(") :]
+    fn = fn[: fn.index("\n  }")]
+    assert "window.AgnesIssueMarkdown" in fn, "read off window at call time, not captured at load"
+    assert "target.textContent = text" in fn
+
+
+# ── The hint under the reply box ──────────────────────────────────────────
+
+
+def _auth_client(seeded_app, token: str):
+    client = seeded_app["client"]
+    client.cookies.set("access_token", token)
+    return client
+
+
+@pytest.mark.parametrize(
+    "path,token_key",
+    [("/me/issues", "analyst_token"), ("/admin/issues", "admin_token")],
+)
+def test_the_reply_box_says_markdown_works(seeded_app, monkeypatch, path: str, token_key: str):
+    """One line, on both sides of the thread — the dialect does not depend on
+    who is typing, so neither does the hint."""
+    monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+    client = _auth_client(seeded_app, seeded_app[token_key])
+    try:
+        resp = client.get(path)
+    finally:
+        client.cookies.clear()
+    assert resp.status_code == 200, resp.text
+    assert "Markdown works here" in resp.text
+    # Backticks are the documented escape hatch, and the only one there is:
+    # the renderer has no backslash escapes.
+    assert "backticks" in resp.text
