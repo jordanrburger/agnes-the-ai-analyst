@@ -750,17 +750,40 @@ class Coordinator:
                 self.stale_cancel_locked(pc["op_id"])
                 return
             target = pc["target_op_id"]
-        try:
-            api_post(f"/api/v1/sessions/{self.session_id}/cancel", timeout=CANCEL_DEADLINE_S)
-        except AgnesTransportError as exc:
+        deadline = CANCEL_DEADLINE_S
+        completed, _resp, failure = _call_with_deadline(
+            lambda: api_post(f"/api/v1/sessions/{self.session_id}/cancel", timeout=deadline), deadline
+        )
+        if not completed:
+            # The published deadline is a wall clock from dispatch; httpx's
+            # scalar timeout is only a per-operation inactivity budget, so a
+            # response that keeps trickling would otherwise hold this slot
+            # (and, through `cancel_pending`, every later `send`) forever.
             with self.lock:
                 if self.pending_cancel is pc and not pc["resolved"]:
                     pc["resolved"] = True
                     self.emit_locked(
-                        cli_error(pc["op_id"], "cancel", "transport_error", getattr(exc, "user_message", str(exc)))
+                        cli_error(
+                            pc["op_id"],
+                            "cancel",
+                            "transport_error",
+                            f"cancel exceeded its {deadline:.0f}s deadline",
+                            reason="deadline",
+                            side_effects="possible",
+                        )
                     )
             return
-        except BaseException as exc:
+        if isinstance(failure, AgnesTransportError):
+            with self.lock:
+                if self.pending_cancel is pc and not pc["resolved"]:
+                    pc["resolved"] = True
+                    self.emit_locked(
+                        cli_error(
+                            pc["op_id"], "cancel", "transport_error", getattr(failure, "user_message", str(failure))
+                        )
+                    )
+            return
+        if failure is not None:
             # `api_post` only translates `httpx.HTTPError` into
             # `AgnesTransportError` — anything else (notably
             # `RedirectHardStop`, a deliberate `BaseException`, raised by
@@ -774,8 +797,10 @@ class Coordinator:
             with self.lock:
                 if self.pending_cancel is pc and not pc["resolved"]:
                     pc["resolved"] = True
-                    self.emit_locked(cli_error(pc["op_id"], "cancel", "transport_error", str(exc), reason="internal"))
-            raise
+                    self.emit_locked(
+                        cli_error(pc["op_id"], "cancel", "transport_error", str(failure), reason="internal")
+                    )
+            raise failure
         with self.lock:
             if self.pending_cancel is pc and not pc["resolved"]:
                 # Re-check against the *current* uncertain_op_id (not the
@@ -871,20 +896,39 @@ class Coordinator:
         `history` never clears `uncertain_op_id` — it is a snapshot of
         persisted messages, not proof the server-side run stopped.
         """
-        try:
-            resp = api_get(f"/api/v1/sessions/{self.session_id}", timeout=HISTORY_DEADLINE_S)
-        except AgnesTransportError as exc:
+        deadline = HISTORY_DEADLINE_S
+        completed, resp, failure = _call_with_deadline(
+            lambda: api_get(f"/api/v1/sessions/{self.session_id}", timeout=deadline), deadline
+        )
+        if not completed:
+            # Wall clock from dispatch, not httpx's per-operation inactivity
+            # budget: a trickling response would otherwise keep one of the
+            # two pool threads busy past the published deadline.
             return self._finish_pool_op(
                 op_id,
                 cli_error(
                     op_id,
                     "history",
                     "transport_error",
-                    getattr(exc, "user_message", str(exc)),
+                    f"history exceeded its {deadline:.0f}s deadline",
                     reason="deadline",
                     side_effects="possible",
                 ),
             )
+        if isinstance(failure, AgnesTransportError):
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "history",
+                    "transport_error",
+                    getattr(failure, "user_message", str(failure)),
+                    reason="deadline",
+                    side_effects="possible",
+                ),
+            )
+        if failure is not None:
+            raise failure  # the pool's own catch-all frames it as FATAL internal
         if resp.status_code != 200:
             return self._finish_pool_op(
                 op_id,
@@ -1075,11 +1119,23 @@ class Coordinator:
         call, must be skipped entirely, or they land after the `CLI_EXIT`
         that other trigger already wrote.
         """
-        try:
-            resp = api_delete(f"/api/v1/sessions/{self.session_id}", timeout=DELETE_DEADLINE_S)
-        except AgnesTransportError as exc:
+        deadline = DELETE_DEADLINE_S
+        completed, resp, failure = _call_with_deadline(
+            lambda: api_delete(f"/api/v1/sessions/{self.session_id}", timeout=deadline), deadline
+        )
+        error: dict[str, Any] | None
+        if not completed:
+            # A `delete` always ends the process, so its deadline resolves as
+            # an unconfirmed delete rather than a bare `CLI_ERROR`: the wall
+            # clock (not httpx's per-operation inactivity budget) is what
+            # guarantees the shutdown happens at all.
             confirmed = False
-            error: dict[str, Any] | None = {"message": getattr(exc, "user_message", str(exc))}
+            error = {"message": f"delete exceeded its {deadline:.0f}s deadline", "side_effects": "possible"}
+        elif isinstance(failure, AgnesTransportError):
+            confirmed = False
+            error = {"message": getattr(failure, "user_message", str(failure))}
+        elif failure is not None:
+            raise failure  # the control worker's own catch-all frames it as FATAL internal
         else:
             confirmed = 200 <= resp.status_code < 300
             error = None if confirmed else {"status": resp.status_code, "body": _response_body(resp)}

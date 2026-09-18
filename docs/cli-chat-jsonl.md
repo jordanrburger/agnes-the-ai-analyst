@@ -138,12 +138,11 @@ A command that would overflow its lane's queue is refused immediately with
 `bad_request reason=queue_full` rather than blocking the stdin reader.
 `upload` having exactly one thread is what makes "at most one upload in
 flight" hold without a separate semaphore — a second `upload` simply queues
-behind the first. Its `UPLOAD_DEADLINE_S` is a wall clock measured from
-dispatch (httpx's own timeout is a per-operation inactivity budget, so it
-cannot bound a slow-but-progressing upload): at expiry the lane is freed
-for the next queued upload and this one is abandoned, which is the one
-case where a previous upload's request may still be in flight — its late
-result is discarded and writes nothing. A `send` whose prompt depends on a file an `upload` is
+behind the first. At its deadline (see the env-var
+table below — every lane's deadline is a wall clock from dispatch) the lane
+is freed for the next queued upload and this one is abandoned, which is the
+one case where a previous upload's request may still be in flight — its
+late result is discarded and writes nothing. A `send` whose prompt depends on a file an `upload` is
 still registering as a table must wait for that upload's `OP_RESULT` first:
 `send` has no visibility into a still-running upload, so sequencing that
 dependency is the client's job.
@@ -364,10 +363,17 @@ current route.
 | `AGNES_CHAT_JSONL_HARD_EXIT_S` | `2.0` | the shutdown hard-deadline timer |
 | `AGNES_CHAT_JSONL_STDIN_POLL_S` | `0.25` | how often the main loop checks for a pending signal while stdin is idle (the stdin reader thread itself blocks in `readline`, not on this poll) |
 
-A deadline expiry yields `CLI_ERROR transport_error reason=deadline` with
-`side_effects: "possible"` — the underlying request is not cancelled
-(Python cannot kill a blocked thread), only abandoned; its late result is
-discarded.
+Every one of these deadlines is a **wall clock measured from dispatch**, not
+an httpx inactivity timeout (which a response that keeps trickling resets
+forever). A deadline expiry yields `CLI_ERROR transport_error
+reason=deadline` with `side_effects: "possible"` — the underlying request is
+not cancelled (Python cannot kill a blocked thread), only abandoned; its
+late result is discarded, and the lane (control worker, pool thread, upload
+lane) is freed for the next command immediately. `delete` is the one
+exception to the record shape: because a `delete` always ends the process,
+its expiry resolves as `OP_RESULT {confirmed: false, error: {message,
+side_effects}}` followed by `CLI_EXIT reason=deleted exit_code=1`, not a
+bare `CLI_ERROR`.
 
 ## Client obligations
 
