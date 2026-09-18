@@ -166,8 +166,7 @@
     // Both runs are measured in full. Capping them at MAX_INLINE_SCAN let a
     // run of 2 000 backticks read as two runs of 1 000 — an opener and a
     // closer of equal length — so the whole run vanished into an empty code
-    // span, taking 2 000 characters of the reader's text with it (Devin
-    // review on #2644).
+    // span, taking 2 000 characters of the reader's text with it (#2644).
     var openLength = runLength(text, start, "`", Infinity);
     var open = start + openLength;
     // Bounded like every other scan here. Nothing needs it under the 8 000

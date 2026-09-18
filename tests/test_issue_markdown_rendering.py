@@ -295,9 +295,9 @@ def test_a_long_backtick_run_never_swallows_the_text_around_it(run: int):
     """Measuring a delimiter run with the inline scan's 1000-character cap
     read 2 000 backticks as an opener and a closer of EQUAL length, so the
     whole run became an empty code span and took the reader's text with it:
-    "before <2000 backticks> after" rendered as "before  after" (Devin review
-    on #2644). Runs are measured in full now — the cap belongs on how far a
-    scan SEARCHES, never on how long a run is."""
+    "before <2000 backticks> after" rendered as "before  after" (#2644). Runs
+    are measured in full now — the cap belongs on how far a scan SEARCHES,
+    never on how long a run is."""
     source = "before " + "`" * run + " after"
     assert text_of(render(source)) == source
 
