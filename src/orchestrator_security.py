@@ -214,8 +214,24 @@ _ATTACH_HOST_ALLOWLIST_ENV = "AGNES_REMOTE_ATTACH_HOST_ALLOWLIST"
 
 def _parse_csv_env(name: str) -> set[str]:
     """Parse a comma-separated env var into a stripped set of non-empty tokens."""
+    return set(_parse_csv_env_ordered(name))
+
+
+def _parse_csv_env_ordered(name: str) -> list[str]:
+    """As :func:`_parse_csv_env`, but keeping the order the operator wrote and
+    every repeat.
+
+    Membership allowlists do not care — a set is the right shape for "is this
+    name/host on the list". A MAPPING built from the same syntax does:
+    collapsing to a set first throws away the fact that a key was given twice,
+    and then the last write wins in whatever order the set happens to iterate,
+    which Python randomizes per process. Two service roles booted from one
+    identical configuration could pin different endpoints (Devin Review on PR
+    #2636). :func:`get_config_endpoint_locks` parses from here so it can see
+    the duplicate and refuse it.
+    """
     raw = os.environ.get(name, "")
-    return {t.strip() for t in raw.split(",") if t.strip()}
+    return [t.strip() for t in raw.split(",") if t.strip()]
 
 
 def get_allowed_extensions() -> dict[str, set[str]]:
@@ -407,20 +423,23 @@ def _host_in_allowlist(url: str, allowlist_env: str) -> bool:
     """
     if not isinstance(url, str) or not url.strip():
         return False
-    allow = {h.lower() for h in _parse_csv_env(allowlist_env)}
+    allow = {_split_host_port(h) for h in _parse_csv_env(allowlist_env)}
+    allow.discard(("", ""))
     if not allow:
         return False
-    host = _url_host(url)
+    raw_host = _url_host(url)
+    if not raw_host:
+        return False
+    host, port = _split_host_port(raw_host)
     if not host:
         return False
-    bare = host.split(":", 1)[0]
-    if host in allow or bare in allow:
+    if (host, port) in allow or (host, "") in allow:
         return True
-    if ":" in host:
+    if port:
         return False
     scheme = url.split("://", 1)[0].lower() if "://" in url else ""
-    default_port = {"https": 443, "http": 80}.get(scheme)
-    return default_port is not None and f"{bare}:{default_port}" in allow
+    default_port = {"https": "443", "http": "80"}.get(scheme)
+    return default_port is not None and (host, default_port) in allow
 
 
 def is_llm_base_url_host_allowed(url: str) -> bool:
@@ -496,7 +515,15 @@ def attach_host_allowlist_configured() -> bool:
 
 
 def _url_host(url: str) -> str:
-    """Return the lowercase host[:port] of ``url``, or "" if unparseable."""
+    """Return the lowercase ``host[:port]`` of ``url``, or "" if unparseable.
+
+    An IPv6 literal comes back BRACKETED (``[2001:db8::1]:8443``), which is
+    the only form that survives a round-trip through
+    :func:`_split_host_port`. ``urlparse().hostname`` strips the brackets, so
+    an unbracketed return made ``2001:db8::1:8443`` — a string whose first
+    colon belongs to the address, not to a port, which every host/port split
+    in this module then got wrong (Devin Review on PR #2636).
+    """
     from urllib.parse import urlparse
 
     try:
@@ -504,6 +531,8 @@ def _url_host(url: str) -> str:
         if not parsed.hostname:
             return ""
         host = parsed.hostname.lower()
+        if ":" in host:  # IPv6 literal — urlparse hands it back unbracketed
+            host = f"[{host}]"
         # `.port` is a PROPERTY that parses lazily and raises ValueError on a
         # non-numeric or out-of-range port ("h:notaport", "h:99999") — so it
         # belongs inside this boundary, not after it. Outside, a malformed URL
@@ -513,6 +542,47 @@ def _url_host(url: str) -> str:
         return f"{host}:{parsed.port}" if parsed.port else host
     except Exception:  # noqa: BLE001 — unparseable is "no host", never a crash
         return ""
+
+
+def _split_host_port(value: str) -> tuple[str, str]:
+    """Split a ``host[:port]`` token into ``(host, port)``; ``port`` is "" when
+    the token carries none.
+
+    The one place this module decides where a host ends and a port begins, so
+    an allowlist ENTRY an operator typed and the host extracted from a URL are
+    read by the same rule. A naive ``split(":", 1)`` was wrong for every IPv6
+    endpoint — it cut ``[2001:db8::1]:8443`` at the address's own first colon
+    (Devin Review on PR #2636).
+
+    Three shapes, in the order they are recognized:
+
+      1. bracketed, ``[2001:db8::1]`` or ``[2001:db8::1]:8443`` — the
+         unambiguous IPv6 form and what :func:`_url_host` emits;
+      2. exactly one colon, ``h:8443`` — a host and its port;
+      3. anything else, including a BARE IPv6 literal with several colons —
+         all host, no port. An operator who writes ``2001:db8::1`` in an
+         allowlist means the address, not ``2001`` on port ``db8::1``.
+
+    The host is returned bracket-free and lowercased so the two sides compare
+    as written: an entry of ``[2001:db8::1]`` and one of ``2001:db8::1`` are
+    the same host, and both match a url on that address.
+    """
+    token = (value or "").strip().lower()
+    if not token:
+        return "", ""
+    if token.startswith("["):
+        closing = token.find("]")
+        if closing == -1:  # unterminated bracket — not a host we can vouch for
+            return "", ""
+        host = token[1:closing]
+        rest = token[closing + 1 :]
+        if rest.startswith(":"):
+            return host, rest[1:]
+        return host, ""
+    if token.count(":") == 1:
+        host, _, port = token.partition(":")
+        return host, port
+    return token, ""
 
 
 def is_attach_host_allowed(url: str) -> bool:
@@ -537,15 +607,22 @@ def is_attach_host_allowed(url: str) -> bool:
     correct trade-off for a security control (and the caller logs the refused
     url so the operator can act).
     """
-    allow = {h.lower() for h in _parse_csv_env(_ATTACH_HOST_ALLOWLIST_ENV)}
+    allow = {_split_host_port(h) for h in _parse_csv_env(_ATTACH_HOST_ALLOWLIST_ENV)}
+    allow.discard(("", ""))
     if not allow:
         return True
-    host = _url_host(url)
+    raw_host = _url_host(url)
+    if not raw_host:
+        return False
+    # Accept a bare-host allowlist entry matching a host[:port] url and vice
+    # versa. Split through `_split_host_port` rather than at the first colon,
+    # so a bracketed IPv6 endpoint an operator allowlisted actually matches
+    # (Devin Review on PR #2636 found this on the sibling below; it was the
+    # same one-line bug in all three matchers).
+    host, port = _split_host_port(raw_host)
     if not host:
         return False
-    # Accept a bare-host allowlist entry matching a host[:port] url and vice versa.
-    bare = host.split(":", 1)[0]
-    return host in allow or bare in allow
+    return (host, port) in allow or (host, "") in allow
 
 
 # ── Semantic-layer git sources ───────────────────────────────────────────
@@ -615,14 +692,17 @@ def is_semantic_git_host_allowed(url: str) -> bool:
     set, for the same reason: we cannot prove the credential is going
     somewhere approved.
     """
-    allow = {h.lower() for h in _parse_csv_env(_SEMANTIC_GIT_HOST_ALLOWLIST_ENV)}
+    allow = {_split_host_port(h) for h in _parse_csv_env(_SEMANTIC_GIT_HOST_ALLOWLIST_ENV)}
+    allow.discard(("", ""))
     if not allow:
         return True
-    host = _url_host(url)
+    raw_host = _url_host(url)
+    if not raw_host:
+        return False
+    host, port = _split_host_port(raw_host)
     if not host:
         return False
-    bare = host.split(":", 1)[0]
-    return host in allow or bare in allow
+    return (host, port) in allow or (host, "") in allow
 
 
 def get_allowed_semantic_git_token_envs() -> set[str]:
@@ -860,14 +940,26 @@ def get_config_endpoint_locks() -> dict[tuple[str, ...], str]:
     """
     locks: dict[tuple[str, ...], str] = {}
     malformed: list[str] = []
-    for entry in _parse_csv_env(_CONFIG_ENDPOINT_LOCKS_ENV):
+    conflicting: set[tuple[str, ...]] = set()
+    for entry in _parse_csv_env_ordered(_CONFIG_ENDPOINT_LOCKS_ENV):
         dotted, sep, value = entry.partition("=")
         path = tuple(part.strip() for part in dotted.strip().split(".") if part.strip())
         value = value.strip()
         if not sep or not value or path not in _LOCKABLE_ENDPOINT_PATHS:
             malformed.append(dotted.strip() or entry)
             continue
+        if path in locks and locks[path] != value:
+            # Two different values for one endpoint is an operator error with
+            # no safe reading. Picking either would make a credential's
+            # destination depend on parse order, so the pin is withdrawn for
+            # that path entirely: the field stays editable (the behaviour with
+            # no lock at all), and the warning below says which path to fix.
+            # A repeat of the SAME value is harmless and stays accepted.
+            conflicting.add(path)
+            continue
         locks[path] = value
+    for path in conflicting:
+        locks.pop(path, None)
     if malformed:
         logger.warning(
             "%s: ignoring entry/entries %s — each must be "
@@ -876,6 +968,14 @@ def get_config_endpoint_locks() -> dict[tuple[str, ...], str]:
             _CONFIG_ENDPOINT_LOCKS_ENV,
             sorted(malformed),
             sorted(".".join(p) for p in _LOCKABLE_ENDPOINT_PATHS),
+        )
+    if conflicting:
+        logger.warning(
+            "%s: %s given more than once with different values — the pin is "
+            "withdrawn for those path(s) and the field(s) stay editable. Give "
+            "each endpoint exactly one value.",
+            _CONFIG_ENDPOINT_LOCKS_ENV,
+            sorted(".".join(p) for p in conflicting),
         )
     return locks
 

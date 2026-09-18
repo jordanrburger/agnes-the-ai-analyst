@@ -893,6 +893,9 @@ ai:
   # case), which is why base_url is exempt from the private-range SSRF check
   # the other URL fields get.
   #   AGNES_LLM_BASE_URL_HOST_ALLOWLIST=litellm.example.com,vllm.internal:8443
+  # An entry with a port pins that port; a bare host accepts any. An IPv6
+  # endpoint is written bracketed, `[2001:db8::1]:8443` (a bare `2001:db8::1`
+  # is read as the whole address, never as a host plus port).
   model: "claude-haiku-4-5-20251001"       # any model available on your provider
   # --- Structured output quality control ---
   # AI models can return JSON in three ways, each with different reliability:

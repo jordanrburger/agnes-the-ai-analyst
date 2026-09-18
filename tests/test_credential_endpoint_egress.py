@@ -37,9 +37,11 @@ from _tf_template import render_template
 
 from src.orchestrator_security import (
     _LOCKABLE_ENDPOINT_PATHS,
+    _split_host_port,
     get_config_endpoint_locks,
     is_attach_host_allowed,
     is_llm_base_url_host_allowed,
+    is_semantic_git_host_allowed,
 )
 
 LOCK_ENV = "AGNES_CONFIG_ENDPOINT_LOCKS"
@@ -97,6 +99,55 @@ def test_port_matching_mirrors_the_anonymization_sibling(monkeypatch):
 
     monkeypatch.setenv(LLM_ENV, "default.internal:443")
     assert is_llm_base_url_host_allowed("https://default.internal/v1") is True
+
+
+@pytest.mark.parametrize(
+    ("token", "expected"),
+    [
+        ("[2001:db8::1]:8443", ("2001:db8::1", "8443")),
+        ("[2001:db8::1]", ("2001:db8::1", "")),
+        # A bare IPv6 literal is all address — an operator who writes it means
+        # the host, not `2001` on port `db8::1`.
+        ("2001:db8::1", ("2001:db8::1", "")),
+        ("host:8443", ("host", "8443")),
+        ("host", ("host", "")),
+        ("HOST:8443", ("host", "8443")),
+        ("  host:8443  ", ("host", "8443")),
+        # Nothing we can vouch for is nothing.
+        ("[2001:db8::1", ("", "")),
+        ("", ("", "")),
+    ],
+)
+def test_host_port_split_understands_ipv6(token, expected):
+    """One rule reads both sides of every allowlist in this module. Splitting
+    at the first colon cut an IPv6 literal at its own address separator, which
+    made every bracketed endpoint unmatchable (Devin Review on PR #2636)."""
+    assert _split_host_port(token) == expected
+
+
+def test_ipv6_endpoint_matches_its_allowlist_entry(monkeypatch):
+    monkeypatch.setenv(LLM_ENV, "[2001:db8::1]:8443")
+    assert is_llm_base_url_host_allowed("https://[2001:db8::1]:8443/v1") is True
+    assert is_llm_base_url_host_allowed("https://[2001:db8::1]:9999/v1") is False
+
+
+def test_bare_ipv6_entry_pins_the_address_not_a_port(monkeypatch):
+    monkeypatch.setenv(LLM_ENV, "2001:db8::1")
+    assert is_llm_base_url_host_allowed("https://[2001:db8::1]:8443/v1") is True
+    assert is_llm_base_url_host_allowed("https://[2001:db8::1]/v1") is True
+    assert is_llm_base_url_host_allowed("https://[2001:db8::2]/v1") is False
+
+
+def test_the_default_open_siblings_match_ipv6_too(monkeypatch):
+    """Same one-line bug lived in all three matchers; the fix is shared, so
+    the sweep is asserted rather than assumed."""
+    monkeypatch.setenv("AGNES_REMOTE_ATTACH_HOST_ALLOWLIST", "[2001:db8::1]:8443")
+    assert is_attach_host_allowed("https://[2001:db8::1]:8443") is True
+    assert is_attach_host_allowed("https://[2001:db8::2]:8443") is False
+
+    monkeypatch.setenv("AGNES_SEMANTIC_GIT_HOST_ALLOWLIST", "[2001:db8::1]")
+    assert is_semantic_git_host_allowed("https://[2001:db8::1]/org/repo.git") is True
+    assert is_semantic_git_host_allowed("https://[2001:db8::2]/org/repo.git") is False
 
 
 def test_unparseable_or_empty_url_fails_closed(monkeypatch):
@@ -266,6 +317,76 @@ def test_malformed_or_unknown_lock_entries_are_dropped(monkeypatch, entry):
     nothing while the operator believes it is pinned."""
     monkeypatch.setenv(LOCK_ENV, entry)
     assert get_config_endpoint_locks() == {}
+
+
+def test_one_path_given_twice_with_different_values_pins_nothing(monkeypatch):
+    """`_parse_csv_env` returns a SET, so two values for one path used to
+    resolve by set-iteration order, which Python randomizes per process — the
+    API, scheduler and worker could each pin a different endpoint from one
+    identical configuration (Devin Review on PR #2636). An ambiguous pin is
+    withdrawn instead: the field stays editable, as with no lock at all."""
+    monkeypatch.setenv(
+        LOCK_ENV,
+        "auth.keboola.oauth_host=https://old.example,auth.keboola.oauth_host=https://new.example",
+    )
+    assert get_config_endpoint_locks() == {}
+
+
+def test_a_conflicting_path_does_not_withdraw_its_neighbours(monkeypatch):
+    monkeypatch.setenv(
+        LOCK_ENV,
+        "auth.keboola.oauth_host=https://old.example,"
+        "auth.keboola.oauth_host=https://new.example,"
+        "data_source.keboola.stack_url=https://connection.example.com",
+    )
+    assert get_config_endpoint_locks() == {
+        ("data_source", "keboola", "stack_url"): "https://connection.example.com"
+    }
+
+
+def test_the_same_value_repeated_is_not_a_conflict(monkeypatch):
+    """A duplicate that says the same thing is harmless — two terraform inputs
+    can legitimately contribute the same pin."""
+    monkeypatch.setenv(
+        LOCK_ENV,
+        "auth.keboola.oauth_host=https://a.example,auth.keboola.oauth_host=https://a.example",
+    )
+    assert get_config_endpoint_locks() == {("auth", "keboola", "oauth_host"): "https://a.example"}
+
+
+def test_lock_parsing_is_deterministic_across_processes(monkeypatch):
+    """The property the fix is really about: identical configuration must
+    resolve identically no matter how the interpreter hashes its strings."""
+    import json
+    import subprocess
+    import sys
+
+    env_value = (
+        "data_source.keboola.stack_url=https://connection.example.com,"
+        "auth.keboola.stack_url=https://connection.example.com,"
+        "auth.keboola.oauth_host=https://connection.example.com"
+    )
+    repo = Path(__file__).resolve().parent.parent
+    code = (
+        "import json;from src.orchestrator_security import get_config_endpoint_locks as g;"
+        "print(json.dumps(sorted(('.'.join(k), v) for k, v in g().items())))"
+    )
+    seen = set()
+    for seed in ("0", "1", "2", "3"):
+        out = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=repo,
+            env={
+                **{k: v for k, v in __import__("os").environ.items() if k != LOCK_ENV},
+                "PYTHONHASHSEED": seed,
+                LOCK_ENV: env_value,
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        seen.add(json.dumps(json.loads(out.stdout)))
+    assert len(seen) == 1, f"lock resolution varied with PYTHONHASHSEED: {seen}"
 
 
 def test_every_lockable_path_is_a_renderable_known_field():
