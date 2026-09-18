@@ -1074,7 +1074,7 @@ def test_harvest_session_now_skip_reasons_are_all_in_the_closed_vocabulary() -> 
     from app.chat.artifact_harvest import HARVEST_SKIP_REASONS
     from app.chat.manager import ChatManager
 
-    source = inspect.getsource(ChatManager.harvest_session_now)
+    source = inspect.getsource(ChatManager._harvest_session_locked)
     emitted = set(re.findall(r'_skip\(\s*"([a-z_]+)"', source))
 
     assert emitted, "no _skip(...) calls found — did the method get renamed?"
@@ -1106,5 +1106,44 @@ def test_turn_end_harvest_still_goes_through_the_shared_helper(
 
         assert seen == [session.id]
         assert [r["filename"] for r in fake_repo.list_for_session(session.id)] == ["a.txt"]
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# PR #2487 review: two harvests racing each other
+# ---------------------------------------------------------------------------
+
+
+def test_two_concurrent_harvests_of_one_session_do_not_duplicate_artifact_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """A delete racing the turn-end harvest: both snapshot `outputs/` before
+    either writes its rows, so without a shared per-session gate each inserts
+    a row for the same file — a duplicate deliverable that also burns the
+    session's file budget."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    class _SlowFiles(_FakeFiles):
+        """Listing yields to the loop, so an ungated second caller reliably
+        gets inside before the first has written anything."""
+
+        async def list(self, path: str):
+            await asyncio.sleep(0.05)
+            return await super().list(path)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _SlowFiles({"report.docx": b"deliverable"}))
+
+        await asyncio.gather(
+            mgr.harvest_session_now(session.id),
+            mgr.harvest_session_now(session.id),
+        )
+
+        assert [a["filename"] for a in fake_repo.list_for_session(session.id)] == ["report.docx"]
+        # The gate registry is self-cleaning: no entry outlives its callers.
+        assert mgr._harvest_gates == {}
 
     asyncio.run(_run())

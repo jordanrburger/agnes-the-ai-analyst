@@ -648,6 +648,20 @@ _CARD_POSTER_ATTR = {
 }
 
 
+class _HarvestGate:
+    """Per-session mutex for ``ChatManager.harvest_session_now``, with a
+    waiter refcount so the registry entry can be dropped the moment the last
+    caller leaves (a plain ``not lock.locked()`` check after release would
+    race a woken-but-not-yet-resumed waiter into a SECOND lock object for the
+    same session — exactly the concurrency this gate exists to prevent)."""
+
+    __slots__ = ("lock", "waiters")
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.waiters = 0
+
+
 class ChatManager:
     def __init__(
         self,
@@ -806,6 +820,16 @@ class ChatManager:
         # running: one more harvest is due once that one finishes (a set, so
         # any number of deferrals collapse into a single re-run).
         self._harvest_rerun: set[str] = set()
+        # PR #2487 review: per-session mutex shared by EVERY
+        # `harvest_session_now` caller — the turn-end hook and the
+        # `DELETE /api/v1/sessions/{id}` route alike. `_harvest_tasks` above
+        # only serializes the turn-end path against itself; a delete racing
+        # an in-flight turn-end harvest used to let both list `outputs/`
+        # before either wrote its rows and insert a duplicate
+        # `agent_artifacts` row per file. Entries are refcounted and dropped
+        # by their last caller, so this never grows past the number of
+        # sessions harvesting right now.
+        self._harvest_gates: dict[str, _HarvestGate] = {}
 
     @staticmethod
     def _daily_token_keys(user_email: str) -> tuple[str, str]:
@@ -3496,6 +3520,29 @@ class ChatManager:
         task.add_done_callback(_forget)
 
     async def harvest_session_now(self, session_id: str) -> HarvestSummary:
+        """Serialized entry point for :meth:`_harvest_session_locked` — see
+        that method for what a harvest actually does.
+
+        The gate is per session and shared by both call sites (turn end and
+        ``DELETE /api/v1/sessions/{id}``), so two harvests for the same
+        session never list ``outputs/`` concurrently and the second one
+        skips what the first already stored instead of duplicating it. The
+        registry entry is refcounted and dropped by its last caller.
+        """
+        gate = self._harvest_gates.get(session_id)
+        if gate is None:
+            gate = _HarvestGate()
+            self._harvest_gates[session_id] = gate
+        gate.waiters += 1
+        try:
+            async with gate.lock:
+                return await self._harvest_session_locked(session_id)
+        finally:
+            gate.waiters -= 1
+            if gate.waiters <= 0 and self._harvest_gates.get(session_id) is gate:
+                del self._harvest_gates[session_id]
+
+    async def _harvest_session_locked(self, session_id: str) -> HarvestSummary:
         """Copy whatever this session wrote to ``outputs/`` out of the
         sandbox and into the object store + ``agent_artifacts`` — the ONE
         harvest both call sites run (#2268, spec 2026-09-15).
@@ -3504,24 +3551,16 @@ class ChatManager:
         ``DELETE /api/v1/sessions/{id}`` (``app/api/agent_sessions.py``),
         which awaits this BEFORE ``kill()`` tears the sandbox down.
 
-        NOT serialized against ``self._harvest_tasks``/``_schedule_artifact_
-        harvest`` (the turn-end path's own one-harvest-at-a-time lock, see
-        that method's docstring): the DELETE path calls this method
-        directly, so a delete racing an in-flight turn-end harvest for the
-        SAME session can both list ``outputs/`` before either has written
-        its rows and each insert a duplicate ``agent_artifacts`` row for the
-        same file. Deliberately not fixed by awaiting
-        ``self._harvest_tasks.get(session_id)`` here: that dict also holds
-        THIS coroutine's own in-flight call when it runs via the turn-end
-        path (registered by `_schedule_artifact_harvest` before
-        `_harvest_turn_artifacts` — and thus this method — ever runs), so
-        awaiting it unconditionally from inside `harvest_session_now` would
-        make that path await itself and deadlock. A real fix needs the
-        caller to distinguish "I am the tracked task" from "I am some other
-        caller", which belongs in `_schedule_artifact_harvest`'s bookkeeping,
-        not here. In practice the window is small (a `DELETE` typically
-        follows the triggering turn, not races it) and the failure mode is
-        an extra duplicate row, not corruption or a crash.
+        Serialized per session by ``self._harvest_gates`` (PR #2487 review):
+        ``_harvest_tasks``/``_schedule_artifact_harvest`` is the turn-end
+        path's own one-at-a-time gate and does not see the DELETE path,
+        which calls this method directly — so a delete racing an in-flight
+        turn-end harvest for the SAME session used to let both list
+        ``outputs/`` before either had written its rows and each insert a
+        duplicate ``agent_artifacts`` row for every file. The gate here is
+        held by whoever is actually running the body, never by an outer
+        caller, so the turn-end path can never await itself; the loser of
+        the race simply runs second and skips by ``object_key``.
 
         Attribution comes from the SESSION row, never from whoever is live or
         whoever is deleting: ``users_repo().get_by_email(session.user_email)``

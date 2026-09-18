@@ -12,3 +12,7 @@
   agent's owner, which mis-filed files on a shared agent), reading an
   engine-backed sandbox through the engine adapter instead of skipping it,
   and honoring what the session has already harvested.
+- **Two harvests of the same session can no longer file the same deliverable
+  twice.** A delete arriving while the turn-end harvest was still running let
+  both list the session's outputs before either recorded anything, so every
+  file was stored — and counted against the session's file budget — twice.
