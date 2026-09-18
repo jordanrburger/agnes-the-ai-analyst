@@ -1401,6 +1401,49 @@ class TestStartupAbort:
         assert recs[0]["code"] == "bad_request" and recs[0]["reason"] == "op_id_too_long"
         assert recs[-1]["reason"] == "eof"  # EOF ended the loop, not the rejected exit
 
+    @staticmethod
+    def _exit_line_of_exactly(n_bytes: int) -> bytes:
+        """A valid `exit` command padded (with an ignored field) to exactly
+        `n_bytes`, plus the reader's newline terminator."""
+        head = b'{"op":"exit","op_id":"e1","pad":"'
+        tail = b'"}'
+        line = head + b"p" * (n_bytes - len(head) - len(tail)) + tail
+        assert len(line) == n_bytes
+        return line + b"\n"
+
+    def test_exit_at_exactly_the_line_limit_aborts_startup(self, monkeypatch):
+        """Devin round 6: the peek parsed the terminator too, so a command
+        padded to exactly `stdin_line_bytes` was `line_too_long` at startup
+        and a valid `exit` in the main loop — one byte apart, and the
+        session was created anyway."""
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 128)
+        line = self._exit_line_of_exactly(128)
+        lines: queue.Queue = queue.Queue()
+        lines.put(line)
+        assert j._startup_abort_reason(lines) == "exit"
+
+    def test_the_same_line_is_an_exit_in_the_main_loop(self, monkeypatch):
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 128)
+        line = self._exit_line_of_exactly(128)
+        h = _Harness()
+        lines: queue.Queue = queue.Queue()
+        lines.put(line)
+        assert j._main_loop(h.coord, lines) == 0
+        assert h.records()[-1]["reason"] == "exit"  # identical verdict, both places
+
+    def test_one_byte_over_the_limit_is_neither(self, monkeypatch):
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 128)
+        line = self._exit_line_of_exactly(129)
+        lines: queue.Queue = queue.Queue()
+        lines.put(line)
+        assert j._startup_abort_reason(lines) is None
+        h = _Harness()
+        lines.put(None)
+        assert j._main_loop(h.coord, lines) == 0
+        recs = h.records()
+        assert recs[0]["code"] == "bad_request" and recs[0]["reason"] == "line_too_long"
+        assert recs[-1]["reason"] == "eof"
+
     def test_the_peek_consumes_no_op_id(self):
         """The peek parses with a throwaway `seen`, so the main loop's own
         uniqueness bookkeeping is untouched by it."""

@@ -121,6 +121,20 @@ class Rejected(NamedTuple):
     message: str
 
 
+def stdin_line(raw: bytes) -> bytes:
+    """The one normalisation of a raw stdin line before it is parsed.
+
+    The reader queues each line with its terminator, and everything that
+    parses a line must strip it the same way — otherwise the same bytes
+    mean different things depending on who looked: the startup peek used
+    to parse the terminator too, so a command padded to exactly
+    `stdin_line_bytes` was `line_too_long` there and a valid command in
+    the main loop, one byte apart. `_main_loop` and `_is_exit_line` both
+    go through here so that cannot drift again.
+    """
+    return raw.rstrip(b"\r\n")
+
+
 class _OpIdMemory(Protocol):
     """What `parse_command` needs of a duplicate-`op_id` memory: `in`, `.add`.
 
@@ -1675,7 +1689,8 @@ def _is_exit_line(raw: bytes) -> bool:
     it arrived during startup — and it must not: whether a command is
     valid cannot depend on network timing.
 
-    It therefore *is* the parser: `parse_command` decides, against a
+    It therefore *is* the parser: `parse_command` decides — on the same
+    `stdin_line`-normalised bytes `_main_loop` would hand it — against a
     throwaway `seen` set so nothing is consumed here (the main loop
     re-parses the same line later and owns uniqueness — the one check
     that cannot apply yet). Every limit the parser enforces, including
@@ -1685,7 +1700,7 @@ def _is_exit_line(raw: bytes) -> bool:
     text* happens to contain `{"op":"exit"}` is unaffected — that is a
     nested string, not this line's own `op`.
     """
-    parsed = parse_command(raw, set())
+    parsed = parse_command(stdin_line(raw), set())
     return isinstance(parsed, Command) and parsed.op == "exit"
 
 
@@ -2014,7 +2029,7 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
                     cli_error(None, None, "bad_request", "stdin line exceeds stdin_line_bytes", reason="line_too_long")
                 )
                 raw = b""
-            raw = raw.rstrip(b"\r\n")
+            raw = stdin_line(raw)
             if raw:
                 parsed = parse_command(raw, seen)
                 if isinstance(parsed, Rejected):
