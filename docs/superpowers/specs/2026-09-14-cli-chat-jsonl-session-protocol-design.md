@@ -226,7 +226,9 @@ closed list `line_too_long`, `invalid_utf8`, `not_json_object`,
 capped at `op_id_bytes` (128, published in `HELLO.limits`) and the
 duplicate check remembers a window of the last 4096 accepted ids, so
 neither the size nor the number of retained ids is client-controlled
-without limit. Lines failing before
+without limit. Eviction is shared with the coordinator's own per-op state
+(`consumed`/`finished_ops`), so a recycled id past the window is a fresh
+op end to end; an id still referenced by live state is not evicted. Lines failing before
 `op_id` is known produce an uncorrelated error (`op_id: null`). Rejected
 commands have exactly one `CLI_ERROR` and no lifecycle.
 

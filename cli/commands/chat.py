@@ -361,7 +361,12 @@ def chat_sessions(
         None,
         "--limit",
         min=1,
-        help="Show at most N rows (client-side slice in server order: pinned first, then recency).",
+        help=(
+            "Show at most N rows, in server order (pinned first, then recency). "
+            "Interim: this route returns the full list, so the cut is made locally and "
+            "the output says how many of how many it shows; it switches to server-side "
+            "paging once the server offers it."
+        ),
     ),
     as_json: bool = typer.Option(False, "--json", help="Print the server rows verbatim as a JSON array."),
 ) -> None:
@@ -370,7 +375,14 @@ def chat_sessions(
     Server-only: conversations live in the server's app-state and are never
     mirrored locally by `agnes pull`, so this command has no `--scope` —
     there is no local scope for it to select. Every run is server-side and
-    says so (`source: server`). See the command-UX playbook's server-only
+    says so (`source: server`).
+
+    `--limit` is a local cut of the full response for now: `GET /api/chat/
+    sessions` takes no limit/cursor yet, so the rows all arrive and the
+    command slices them, disclosing the cut (`showing N of M`) rather than
+    pretending the scope was complete. It moves to server-side paging as
+    soon as the route offers it; the flag's meaning to a user does not
+    change when it does. See the command-UX playbook's server-only
     exemption list.
 
     Rows with agent_id null are web conversations without an agent; they

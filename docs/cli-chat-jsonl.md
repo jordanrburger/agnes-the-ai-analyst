@@ -64,6 +64,12 @@ agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/
   CLI speaks its current major (`1`) and the client decides after `HELLO` —
   by then a session may already exist, so a client that cares should pass
   the flag.
+- `sessions --limit N` is, for now, a **local cut of the full response**:
+  `GET /api/chat/sessions` takes no limit/cursor parameters yet, so every
+  row is fetched and the command slices it — and says so (`source: server
+  (showing N of M)`, or a `note:` line on stderr with `--json`), because a
+  silent partial scope is forbidden. It switches to server-side paging when
+  the route gains it, with no change in what the flag means.
 - `sessions` is server-only and has no `--scope`: conversations live in the
   server's app-state and are never mirrored locally, so there is no local
   scope to select (see the command-UX playbook's server-only exemption
@@ -100,7 +106,12 @@ Every stdin command carries a required, non-empty, process-unique string
 a **window of the last 4096 accepted ids**, not the whole session: an id
 recycled after more than 4096 later commands is accepted again (it is no
 longer a correlation handle anything can be waiting on), which is what
-keeps the duplicate memory bounded on both axes. Records not caused by a command (`HELLO`, `SESSION`, `CLI_EXIT`,
+keeps the duplicate memory bounded on both axes. Forgetting is end to end —
+when the window drops an id the CLI drops every trace of that op with it,
+so the recycled command behaves exactly like a fresh one. An id still
+referenced by live state (the running turn, a queued `history`/`upload`,
+the uncertain turn, a pending cancel or its target) is never forgotten
+while it still means something, and stays a `duplicate_op_id`. Records not caused by a command (`HELLO`, `SESSION`, `CLI_EXIT`,
 `FATAL`, uncorrelated validation errors) carry `op_id: null`. `op_id` gives
 correlation only — it is not an idempotency key and never triggers a retry.
 Responses to different commands may arrive in any order; only records of one
@@ -387,6 +398,11 @@ stopped` is asserted only on `RUN_FINISHED`; everything else is `unknown` or
   where the CLI genuinely cannot tell either way.
 - While a pending cancel is unresolved, a new `send` is refused with
   `cancel_pending`.
+- If shutdown resolves a pending cancel, `request_sent` reports whether the
+  `POST /cancel` was actually going out — a cancel still queued behind
+  another control job (or still latched) resolves with
+  `request_sent: false`, so a client is never told the server was asked to
+  stop a turn that is in fact still running.
 - Target is the **uncertain** turn: dispatch `/cancel`, clear `uncertain`,
   `OP_RESULT{request_sent:true, applied:null}`.
 - Target was **rejected** (including a 409), already **finished**

@@ -1004,6 +1004,14 @@ class TestSessionsCommand:
         assert "Server-only" in out and "agnes pull" in out
         assert runner.invoke(app, ["chat", "sessions", "--scope", "server"]).exit_code != 0
 
+    def test_help_states_the_interim_local_slice(self):
+        """Devin round 4: `--limit` slices client-side because the route takes
+        no limit/cursor yet. That is a documented interim, not a silent
+        partial scope — the help says so and the output discloses the cut."""
+        result = runner.invoke(app, ["chat", "sessions", "--help"])
+        out = _clean(result.stdout)
+        assert "Interim" in out and "server-side paging" in out
+
     def test_empty_hints_next_step(self):
         with patch("cli.commands.chat.api_get", return_value=_resp(200, [])):
             result = runner.invoke(app, ["chat", "sessions"])

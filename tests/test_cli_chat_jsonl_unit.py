@@ -141,6 +141,67 @@ class TestOpIdBounds:
         assert j.hello("test")["limits"]["op_id_bytes"] == j.LIMITS["op_id_bytes"]
 
 
+class TestOpIdLifetimeIsShared:
+    """Devin round 4: the parser forgot an id after the window but the
+    coordinator's `consumed`/`finished_ops` never did, so a recycled id was
+    admitted by the parser and then silently dropped by the coordinator —
+    a `send` with no `EVENT`s, no `TURN_END`, and a session wedged in
+    `turn:starting`. One eviction now clears both sides.
+    """
+
+    def _feed(self, coord, seen, obj):
+        parsed = j.parse_command(json.dumps(obj).encode(), seen)
+        if isinstance(parsed, j.Rejected):
+            return parsed
+        coord.handle(parsed)
+        return parsed
+
+    def test_recycled_send_after_the_window_behaves_like_a_fresh_one(self, monkeypatch):
+        h = _Harness()
+        seen = j._SeenOpIds(window=2, forget=h.coord.forget_op)
+        # a complete turn under `t1`
+        self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "x"})
+        h.coord.turn_headers("t1")
+        h.coord.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        assert h.records()[-1]["type"] == "TURN_END" and h.coord.phase == "idle"
+        # push `t1` out of the window with two unrelated ops
+        monkeypatch.setattr(j, "api_get", lambda *a, **kw: _FakeResp(200, {"state": "active", "messages": []}))
+        for i in (1, 2):
+            self._feed(h.coord, seen, {"op": "history", "op_id": f"h{i}"})
+            h.run_pool()
+        assert "t1" not in seen and "t1" not in h.coord.consumed and "t1" not in h.coord.finished_ops
+        # the recycled id is a fresh command end to end
+        parsed = self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "again"})
+        assert isinstance(parsed, j.Command)
+        assert h.coord.current_op_id == "t1" and h.coord.phase == "turn:starting"
+        h.coord.turn_headers("t1")
+        h.coord.turn_done("t1", terminal={"type": "RUN_FINISHED"}, http_error=None, transport_error=None, dropped_records=0)
+        last = h.records()[-1]
+        assert last["type"] == "TURN_END" and last["op_id"] == "t1" and last["outcome"] == "finished"
+        assert h.coord.phase == "idle"  # never wedged in turn:starting
+
+    def test_an_id_still_in_use_is_not_forgotten(self, monkeypatch):
+        h = _Harness()
+        seen = j._SeenOpIds(window=1, forget=h.coord.forget_op)
+        self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "x"})  # running, never finished
+        self._feed(h.coord, seen, {"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
+        assert "t1" in seen  # pinned by the live turn, kept over the window
+        dup = self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "y"})
+        assert isinstance(dup, j.Rejected) and dup.reason == "duplicate_op_id"
+
+    def test_the_real_window_forgets_the_first_id_after_4096_more(self):
+        forgotten: list[str] = []
+        seen = j._SeenOpIds(forget=lambda op_id: (forgotten.append(op_id), True)[1])
+        assert isinstance(j.parse_command(b'{"op":"history","op_id":"first"}', seen), j.Command)
+        for i in range(j.OP_ID_WINDOW):
+            assert isinstance(
+                j.parse_command(json.dumps({"op": "history", "op_id": f"o{i}"}).encode(), seen), j.Command
+            )
+        assert forgotten == ["first"] and "first" not in seen
+        again = j.parse_command(b'{"op":"history","op_id":"first"}', seen)
+        assert isinstance(again, j.Command)  # accepted exactly like a fresh id
+
+
 class TestRecords:
     def test_hello_shape(self):
         h = j.hello("0.90.0")
@@ -1410,6 +1471,56 @@ class TestDelete:
         h.coord.handle(j.Command("delete", "d1", {}))
         te = next(r for r in h.records() if r["type"] == "TURN_END")
         assert te["outcome"] == "cancelled_locally" and te["request_state"] == "admitted"
+
+
+class TestQueuedCancelIsNotReportedAsSent:
+    """Devin round 4: `dispatched` meant "handed to the control worker", but
+    shutdown published it as `request_sent`. A cancel queued behind another
+    control job therefore claimed the server had been told to stop a turn
+    that was in fact still running.
+    """
+
+    def test_shutdown_before_the_worker_runs_reports_request_sent_false(self, monkeypatch):
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("the worker never ran"))
+        h = _Harness()  # `_Harness.control` queues control jobs instead of running them
+        h.coord.handle(j.Command("send", "t1", {"input": "x"}))
+        h.coord.turn_headers("t1")  # admitted: the cancel is dispatched, not latched
+        h.coord.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        assert len(h.control) == 1  # queued behind a busy worker, nothing sent
+        assert h.coord.pending_cancel["dispatched"] is True and h.coord.pending_cancel["sent"] is False
+        h.coord.shutdown("eof", 0)
+        ack = next(r for r in h.records() if r["type"] == "OP_RESULT" and r["op_id"] == "c1")
+        assert ack["result"] == {"request_sent": False, "applied": None}
+
+    def test_sent_flips_only_when_the_worker_reaches_the_request(self):
+        sent_states = []
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "x"}))
+        c.turn_headers("t1")
+
+        def fake_post(path, **kw):
+            sent_states.append(c.pending_cancel["sent"])  # already true: the POST is going out
+            return _FakeResp(202)
+
+        import cli.commands.chat_jsonl as mod
+
+        original = mod.api_post
+        mod.api_post = fake_post
+        try:
+            c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))  # inline control runner
+        finally:
+            mod.api_post = original
+        assert sent_states == [True]
+        assert _records(out)[-1]["result"] == {"request_sent": True, "applied": None}
+
+    def test_latched_cancel_is_still_not_sent(self):
+        h = _Harness()
+        h.coord.handle(j.Command("send", "t1", {"input": "x"}))  # turn:starting
+        h.coord.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))  # latched
+        assert h.coord.pending_cancel["dispatched"] is False and h.coord.pending_cancel["sent"] is False
+        h.coord.shutdown("exit", 0)
+        ack = next(r for r in h.records() if r["type"] == "OP_RESULT" and r["op_id"] == "c1")
+        assert ack["result"] == {"request_sent": False, "applied": None}
 
 
 class TestShutdown:
