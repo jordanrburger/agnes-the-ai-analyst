@@ -533,6 +533,15 @@ def _deliver_comment(comment: dict[str, Any]) -> bool:
 
     result = post_comment(comment)
     if result.ok and result.external_id:
+        # **No audit row here, unlike the report path, and that asymmetry is
+        # deliberate.** `issue.external_filed` records an AUTHORITY change —
+        # the tracker now owns that report's status and the local Resolve is
+        # refused from then on. Sending a comment transfers nothing and
+        # refuses nothing; it copies text the reporter wrote and can already
+        # read. The durable record that it went is the column written on the
+        # next line, not an event. Logging one per comment would add the
+        # feature's highest-volume write to the audit trail while recording
+        # no decision anybody made.
         repo.mark_comment_external(str(comment["id"]), external_comment_id=result.external_id)
         return True
     if result.permanent_error:
