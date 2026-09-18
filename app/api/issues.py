@@ -660,9 +660,11 @@ async def unlink_external(
     deliberate** — the page's Clear button ships disabled, prefills nothing,
     and arms only from what an admin has typed. The banner named the CLI
     command instead until a permanently-stamped report needed releasing from
-    the web: such a report resolves locally (the ``resolve()`` guard is
-    ``external_key``, which it never has), but nothing else puts it back in
-    the send queue once the cause is fixed.
+    the web. Such a report usually still resolves locally (``resolve()``
+    guards on ``external_key``, and ``mark_external_error`` will not stamp a
+    row that has one) — but nothing else puts it back in the send queue once
+    the cause is fixed, and an inbound push can COALESCE a key onto a parked
+    row without clearing the stamp, after which Resolve refuses it too.
 
     ``404`` when there is no such report, ``409 not_externally_managed``
     when nothing was linked — never a silent 200, which would put an audit

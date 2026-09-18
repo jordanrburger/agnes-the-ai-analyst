@@ -59,11 +59,14 @@
           `external_error` is the stamp with no automatic recovery behind it:
           a transient failure leaves the row in the outbound queue and the
           next tick re-sends, a permanent one stamps this column and NOTHING
-          clears it. Such a report still resolves locally — the resolve guard
-          is `external_key`, which a stamped report never has — but until
-          this panel existed nobody could see that it had never reached
-          support, or why, and nothing could put it back in the queue once
-          the cause was fixed.
+          clears it. A stamped report USUALLY still resolves locally, because
+          the resolve guard is `external_key` and the sender cannot stamp a
+          row that has one — but that is a tendency, not a guarantee: the
+          receiver's COALESCE above can land a key on a parked row, and then
+          Resolve is refused as well. Either way, until this panel existed
+          nobody could see that the report had never reached support, or why,
+          and nothing could put it back in the queue once the cause was
+          fixed.
 
           The reason is REQUIRED, starts empty, and is never defaulted or
           prefilled. The button ships disabled; `issue_pages.js` arms it from

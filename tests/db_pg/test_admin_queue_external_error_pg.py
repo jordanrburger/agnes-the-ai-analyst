@@ -105,3 +105,64 @@ def test_the_queue_still_carries_the_key_for_a_linked_report(state_backend, seed
 
     assert linked["external_key"] == "SUP-7"
     assert linked["external_error"] is None
+
+
+def test_a_parked_report_can_also_acquire_a_key_and_then_resolve_refuses_it(state_backend, seeded_app_both):
+    """The "both" state, and the limit on "a parked report still resolves".
+
+    `mark_external_error` refuses to stamp a row that already has a key, so
+    the SENDER cannot produce both. The RECEIVER can: `apply_external_change`
+    does `external_key = COALESCE(:external_key, external_key)` and never
+    touches `external_error`, so an inbound snapshot naming an `issue_key`
+    for a report Agnes has already parked lands the key on top of the stamp.
+
+    It matters because the two columns then disagree about what is holding
+    the report: it is out of the send queue (the stamp) AND refused by the
+    local Resolve (the key). This test pins that the page has something to
+    show for it and that the clear is still the route out — and it is the
+    counter-example to the flat claim "a stamped report never has a key",
+    which is what this file's prose said before.
+    """
+    _pg_only(state_backend)
+    from datetime import UTC, datetime
+
+    c, admin = seeded_app_both["client"], seeded_app_both["admin_token"]
+    repo = _repo()
+    row = _file(c, seeded_app_both["analyst_token"])
+    repo.mark_external_error(row["id"], error=_ERROR)
+
+    # Before the push: parked, no key, and Resolve works locally.
+    assert _queue_row(c, admin, row["id"])["external_key"] is None
+    probe = c.post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_auth(admin))
+    assert probe.status_code == 200, probe.text
+
+    # A second report, so the assertion below is about the push and not
+    # about the resolve just performed.
+    other = _file(c, seeded_app_both["analyst_token"])
+    repo.mark_external_error(other["id"], error=_ERROR)
+    repo.apply_external_change(
+        other["id"],
+        status="open",
+        external_key="SUP-9",
+        external_category="Bug",
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+    )
+
+    both = _queue_row(c, admin, other["id"])
+    assert both["external_error"] == _ERROR, "the push must not clear the stamp"
+    assert both["external_key"] == "SUP-9", "the push COALESCEs the key on regardless of the stamp"
+
+    refused = c.post(f"/api/admin/issues/{other['id']}/resolve", json={}, headers=_auth(admin))
+    assert refused.status_code == 409, "with a key present the local Resolve is refused, stamp or no stamp"
+    assert refused.json()["detail"]["error"] == "externally_managed"
+
+    cleared = c.post(
+        f"/api/admin/issues/{other['id']}/unlink-external",
+        json={"reason": "the tracker was decommissioned after it answered"},
+        headers=_auth(admin),
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["cleared_external_key"] == "SUP-9"
+    after = _queue_row(c, admin, other["id"])
+    assert after["external_error"] is None and after["external_key"] is None
