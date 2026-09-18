@@ -93,9 +93,13 @@ _BACKOFF_MAX_SECONDS = 6 * 3600
 #: secret, arriving through the URL instead.
 #:
 #: Cost of the other direction: a genuinely malformed payload the tracker
-#: rejects without a body retries once per tick for ever, logged each time.
-#: That is one wasted request against a stranded report, which is the trade
-#: this module makes everywhere else.
+#: rejects without a body is retried for ever, logged each time. This note
+#: used to call that "one wasted request", which was true per tick and wrong
+#: at scale — the window is ordered with a LIMIT, so before
+#: ``next_attempt_at`` existed enough such reports held the head of the queue
+#: and nothing behind them was ever attempted. The backoff is what keeps the
+#: cost proportional to the mistake: a report nobody can deliver is retried
+#: ever more rarely instead of crowding out the ones that would succeed.
 
 
 @dataclass(frozen=True)
