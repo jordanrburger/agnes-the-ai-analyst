@@ -416,6 +416,37 @@ def _arm_hard_deadline(code: int) -> None:
     timer.start()
 
 
+def _call_with_deadline(fn: Callable[[], Any], deadline_s: float) -> tuple[bool, Any, BaseException | None]:
+    """Run `fn` on a throwaway daemon thread, abandoning it at `deadline_s`.
+
+    Returns `(completed, value, exc)`; `completed=False` means the deadline
+    won and the call is abandoned — Python cannot kill a blocked thread, so
+    the request keeps running with its own per-operation httpx timeouts and
+    its late result is discarded (exactly the `side_effects: "possible"`
+    contract the protocol publishes for a deadline expiry).
+
+    Needed because httpx's `timeout=` is a per-operation inactivity limit —
+    connect, read, write, pool each get their own budget and every byte of
+    progress resets it — so a slow-but-progressing request can outlive any
+    scalar timeout indefinitely. The lane's published deadline is a wall
+    clock from dispatch, which is what this measures.
+    """
+    box: dict[str, Any] = {}
+
+    def body() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - handed back to the caller verbatim
+            box["exc"] = exc
+
+    worker = threading.Thread(target=body, daemon=True, name="agnes-chat-deadline-call")
+    worker.start()
+    worker.join(deadline_s)
+    if worker.is_alive():
+        return False, None, None
+    return True, box.get("value"), box.get("exc")
+
+
 class Output:
     """Serializes and writes one record at a time to the process's stdout.
 
@@ -918,26 +949,49 @@ class Coordinator:
         if as_table:
             data["register_as_table"] = "true"
             data["table_name"] = as_table
-        try:
-            with fh:
-                resp = api_post(
-                    "/api/chat/uploads",
-                    files={"file": (p.name, fh, _guess_content_type(p))},
-                    data=data,
-                    timeout=UPLOAD_DEADLINE_S,
-                )
-        except AgnesTransportError as exc:
+        deadline = UPLOAD_DEADLINE_S
+        completed, resp, failure = _call_with_deadline(
+            lambda: api_post(
+                "/api/chat/uploads",
+                files={"file": (p.name, fh, _guess_content_type(p))},
+                data=data,
+                timeout=deadline,
+            ),
+            deadline,
+        )
+        if completed:
+            fh.close()  # an abandoned call still owns the handle; only the finished one closes it
+        else:
+            # The wall-clock deadline the protocol publishes, measured from
+            # dispatch — not httpx's per-operation inactivity timeout, which
+            # a slow-but-progressing upload resets forever. The lane is freed
+            # for the next queued upload; this one is abandoned, so a late
+            # completion writes nothing.
             return self._finish_pool_op(
                 op_id,
                 cli_error(
                     op_id,
                     "upload",
                     "transport_error",
-                    getattr(exc, "user_message", str(exc)),
+                    f"upload exceeded its {deadline:.0f}s deadline",
                     reason="deadline",
                     side_effects="possible",
                 ),
             )
+        if isinstance(failure, AgnesTransportError):
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "upload",
+                    "transport_error",
+                    getattr(failure, "user_message", str(failure)),
+                    reason="deadline",
+                    side_effects="possible",
+                ),
+            )
+        if failure is not None:
+            raise failure  # the pool's own catch-all frames it as FATAL internal
         if resp.status_code != 200:
             return self._finish_pool_op(
                 op_id,

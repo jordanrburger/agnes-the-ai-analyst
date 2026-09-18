@@ -633,6 +633,59 @@ class TestHistoryAndUpload:
         }
 
 
+class TestUploadDeadline:
+    """Devin review: `UPLOAD_DEADLINE_S` was handed to httpx as a scalar
+    per-operation timeout (an inactivity budget every byte of progress
+    resets), not the wall-clock deadline from dispatch the protocol
+    publishes — so a slow-but-progressing upload could run past it forever
+    and hold the single upload lane with it.
+    """
+
+    def test_slow_upload_is_abandoned_at_the_deadline_and_frees_the_lane(self, monkeypatch, tmp_path):
+        f = tmp_path / "d.csv"
+        f.write_text("a,b\n1,2\n")
+        started = threading.Event()
+        release = threading.Event()
+
+        def crawling_post(path, **kw):
+            started.set()
+            assert release.wait(5), "the abandoned request was never released"
+            return _FakeResp(200, {"ok": True})
+
+        monkeypatch.setattr(j, "api_post", crawling_post)
+        monkeypatch.setattr(j, "UPLOAD_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("upload", "u1", {"path": str(f), "kind": "data", "as_table": None}))
+        try:
+            h.run_pool()  # returns only because the deadline, not the request, ended it
+            assert started.is_set()
+            r = h.records()[-1]
+            assert r["type"] == "CLI_ERROR" and r["op"] == "upload" and r["op_id"] == "u1"
+            assert r["code"] == "transport_error" and r["reason"] == "deadline"
+            assert r["side_effects"] == "possible"
+        finally:
+            release.set()
+
+    def test_deadline_is_read_from_the_module_at_dispatch_not_baked_into_httpx(self, monkeypatch, tmp_path):
+        """The per-operation httpx timeout stays as a safeguard, but the
+        record that resolves the op comes from the wall clock."""
+        f = tmp_path / "d.csv"
+        f.write_text("x\n")
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen["timeout"] = kw["timeout"]
+            return _FakeResp(200, {"ok": True})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        monkeypatch.setattr(j, "UPLOAD_DEADLINE_S", 12.0)
+        h = _Harness()
+        h.coord.handle(j.Command("upload", "u1", {"path": str(f), "kind": "data", "as_table": None}))
+        h.run_pool()
+        assert seen["timeout"] == 12.0
+        assert h.records()[-1]["type"] == "OP_RESULT"
+
+
 class TestDelete:
     def test_delete_is_exclusive_and_exits(self, monkeypatch):
         h = _Harness()

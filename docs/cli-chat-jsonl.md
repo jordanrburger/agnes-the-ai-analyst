@@ -134,7 +134,12 @@ A command that would overflow its lane's queue is refused immediately with
 `bad_request reason=queue_full` rather than blocking the stdin reader.
 `upload` having exactly one thread is what makes "at most one upload in
 flight" hold without a separate semaphore — a second `upload` simply queues
-behind the first. A `send` whose prompt depends on a file an `upload` is
+behind the first. Its `UPLOAD_DEADLINE_S` is a wall clock measured from
+dispatch (httpx's own timeout is a per-operation inactivity budget, so it
+cannot bound a slow-but-progressing upload): at expiry the lane is freed
+for the next queued upload and this one is abandoned, which is the one
+case where a previous upload's request may still be in flight — its late
+result is discarded and writes nothing. A `send` whose prompt depends on a file an `upload` is
 still registering as a table must wait for that upload's `OP_RESULT` first:
 `send` has no visibility into a still-running upload, so sequencing that
 dependency is the client's job.
