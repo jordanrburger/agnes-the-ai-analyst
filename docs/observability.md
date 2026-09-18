@@ -152,6 +152,19 @@ Mirrors `GET /api/admin/telemetry/chat-cost` (admin-only). One row per
 reported **separately**, priced by `src/llm_pricing.py` at the rates of the
 model that session actually ran on.
 
+**Self-service, for the caller's own conversation.** A user who wants to
+gauge whether their own ongoing/long-term use is worth its cost is not an
+admin, so this readout does not answer that on its own —
+`GET /api/chat/sessions/{chat_id}/cost` (`agnes chat cost <chat_id>`) does,
+narrowed by the SAME builder (`src/chat_cost.py::build_payload`, never a
+second, independently-computed cost figure) to one conversation the caller
+owns (404 for anyone else's, matching the sibling pin/rename/archive
+routes). Defaults to the whole conversation's lifetime (`--window all`)
+rather than this route's 7-day default, since "what has this cost so far"
+is the question it exists to answer; accepts the same `1d`/`7d`/`30d`/`all`
+vocabulary to narrow a long-running conversation to its recent activity.
+Same Postgres-only constraint as above.
+
 Why it is split that way: prompt caching is the largest single lever on the
 cost of a long agent session. A cached read costs ~0.1x the input rate and a
 cache write ~1.25x, so a workload built around one large stable prefix and

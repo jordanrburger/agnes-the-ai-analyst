@@ -317,6 +317,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/{issue_id}/comments": ("issue comment", "issue_comment"),
     "/api/admin/issues": ("admin issue list", "issue_queue_list"),
     "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
+    "/api/admin/issues/{issue_id}/unlink-external": ("admin issue unlink", "issue_unlink_external"),
     # App-owned tables (hosted data apps write-back path, task C) —
     # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
     # get one cohort row each; DELETE and the rows-append POST share their
@@ -929,7 +930,7 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/session-analysis/run": (
         "admin-console operator action behind /admin/session-analysis: "
-        "\"process a batch now\" so an operator who just enabled the feature "
+        '"process a batch now" so an operator who just enabled the feature '
         "sees rows without restarting a service. The scheduled path is the "
         "real runner -- this is the impatience button beside the toggle, not "
         "a scriptable task; and it SPENDS MONEY per conversation, so an agent "
@@ -2108,6 +2109,22 @@ _EXEMPT: dict[str, str] = {
         "/api/admin/telemetry/feedback with `agnes admin usage feedback`; no "
         "analyst CLI/MCP analogue — an agent rating its own answers is not a "
         "signal"
+    ),
+    # Self-service session cost (TEAG-28) — the caller's own conversation
+    # cost, scoped by ownership, mirroring the admin-only chat-cost route's
+    # shape. Reachable via `agnes chat cost <chat_id>`; no MCP analogue by
+    # design, same reasoning as the admin llm-cost/chat-cost family above
+    # (_EXEMPT further up): a cost readout is a human deciding whether to
+    # keep paying for something, not a lever an agent needs mid-task, and an
+    # agent already knows its own session id without a tool call to ask for
+    # it.
+    "/api/chat/sessions/{chat_id}/cost": (
+        "self-service session cost (TEAG-28) — the caller's own conversation, "
+        "ownership-gated like pin/rename/archive above; reachable via `agnes "
+        "chat cost <chat_id>`; no MCP analogue by design, same reasoning as "
+        "the admin chat-cost/llm-cost family — a cost readout is for a human "
+        "deciding whether continued use is worth it, not a lever an agent "
+        "needs mid-task"
     ),
     # The accept signal of the next-actions ↔ corporate-memory loop (spec
     # 2026-09-16 §1.2): a web-chat telemetry ping keyed on the live turn id.

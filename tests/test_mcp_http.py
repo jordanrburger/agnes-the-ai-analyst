@@ -529,6 +529,7 @@ class TestToolRegistration:
             "issue_queue_list",
             "issue_reply",
             "issue_resolve",
+            "issue_unlink_external",
             # Job management for scheduler — list, get, enqueue tasks.
             # Triple-surface with GET /api/jobs + GET /api/jobs/{job_id} +
             # POST /api/jobs + `agnes admin jobs`.

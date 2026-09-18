@@ -1757,6 +1757,28 @@
             "title": "Id",
             "type": "string"
           },
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "last_sync_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Status"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -6596,6 +6618,21 @@
           }
         },
         "title": "IssueResolve",
+        "type": "object"
+      },
+      "IssueUnlinkExternal": {
+        "description": "Why this report is being released from its external tracker.\n\nRequired, and the only field: clearing the key hands the report's status\nback to the local Resolve, so it has to be a deliberate act with\nsomething on the audit trail explaining it \u2014 not a convenience. The cap\nis generous because the useful answers (\"the tracker was decommissioned\",\n\"the sender filed this against the wrong report\") are sentences.",
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "IssueUnlinkExternal",
         "type": "object"
       },
       "ItemListResponse": {
@@ -24218,6 +24255,79 @@
           }
         },
         "summary": "Resolve Issue",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/admin/issues/{issue_id}/unlink-external": {
+      "post": {
+        "description": "Release a report from the external tracker that owns its status.\n\nThe counterpart to ``resolve()``'s ``409 externally_managed``. Setting\n``external_key`` hands a report's status to the tracker; until this\nroute existed nothing handed it back, so a key set wrongly \u2014 a sender\npushing the wrong ``issue_id``, a tracker that was decommissioned \u2014 left\nthe report unresolvable on REST, CLI, MCP and ``/admin/issues`` alike,\nwith SQL against the database as the only recovery.\n\n**Admin only, and a ``reason`` is required.** Clearing the key hands the\nreport's status back to the local Resolve, which is a deliberate act; the\nreason is the only thing the audit row can say about why.\n\n**It releases rather than severs.** A tracker that still holds the item\nre-asserts ownership on its next push, so an unnecessary unlink undoes\nitself \u2014 which is also why this is safe to offer at all.\n\n**No web button, deliberately.** ``/admin/issues`` names this command in\nthe banner instead: a button next to Resolve would make an act that\nhands status back a convenience click.\n\n``404`` when there is no such report, ``409 not_externally_managed``\nwhen nothing was linked \u2014 never a silent 200, which would put an audit\nrow on the record for an unlink that released nothing.",
+        "operationId": "unlink_external_api_admin_issues__issue_id__unlink_external_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueUnlinkExternal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink External",
         "tags": [
           "issues"
         ]
@@ -44841,6 +44951,79 @@
           }
         },
         "summary": "Set Session Archived",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/cost": {
+      "get": {
+        "description": "A conversation's own owner can see roughly what it has cost so far \u2014\nself-service TEAG-28: the measured chat-cost readout used to be\nadmin-only (``GET /api/admin/telemetry/chat-cost``), leaving a user with\nno way to gauge whether their own ongoing/long-term use is worth its\ncost.\n\nReuses the SAME pricing/aggregation builder that route uses\n(``src/chat_cost.py::build_payload``) narrowed with the new\n``session_id`` filter on ``ChatRepository.cost_breakdown`` \u2014 never a\nsecond, independently-computed cost figure for the same tokens.\n\nOwnership-gated like the sibling per-session routes (pin/rename/archive):\n404, never 403, when the session doesn't exist or belongs to someone\nelse, so this can't be used to probe for other users' session ids or\nspend. Unlike ``feedback``, a live co-drive participant is NOT granted\naccess here \u2014 a conversation's spend is the owner's business, not\nsomething rating an answer implies visibility into.\n\n``window`` defaults to ``all`` (the whole session's lifetime, the\nquestion this route exists to answer) rather than the admin route's\n``7d`` default, but accepts the same ``1d``/``7d``/``30d``/``all``\nvocabulary to narrow a long-running session to its recent activity.\n\nPostgres-only, like the admin route: a DuckDB-backed instance's\n``cost_breakdown`` raises ``RequiresPostgresBackend``, which the\napp-wide handler turns into a typed ``501`` \u2014 never cache-blind zeros.",
+        "operationId": "session_cost_api_chat_sessions__chat_id__cost_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Session Cost",
         "tags": [
           "chat"
         ]
@@ -72148,6 +72331,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "source_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Ref"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -72333,7 +72532,7 @@
     },
     "/semantic-layer/{slug}/{object_id}": {
       "get": {
-        "description": "Level 3 \u2014 one object, rendering everything the flat projection drops:\na dataset's ``fields[]`` as a Name/Type/Role/Description table, the\n``ai_context`` block in five groups (keywords, synonyms, anti_keywords,\nhints, warnings), a metric's SQL fragment(s) with their dialect, a\nrelationship with both sides linked.\n\n``object_id`` is ``\"<type>:<name>\"`` \u2014 a ``:path`` parameter, not a single\nsegment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like\n\"ARR/MRR\") is captured whole instead of 404ing; ``partition(\":\")`` splits\non the FIRST colon, so a colon in the name survives too. ``type`` one of\ndataset/metric/relationship/constraint/ glossary, ``name`` the object's\n``name`` (``term`` for glossary),\ncase-insensitively matched.",
+        "description": "Level 3 \u2014 one object, rendering everything the flat projection drops:\na dataset's ``fields[]`` as a Name/Type/Role/Description table, the\n``ai_context`` block in five groups (keywords, synonyms, anti_keywords,\nhints, warnings), a metric's SQL fragment(s) with their dialect, a\nrelationship with both sides linked.\n\n``object_id`` is ``\"<type>:<name>\"`` \u2014 a ``:path`` parameter, not a single\nsegment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like\n\"ARR/MRR\") is captured whole instead of 404ing; ``partition(\":\")`` splits\non the FIRST colon, so a colon in the name survives too. ``type`` one of\ndataset/metric/relationship/constraint/ glossary, ``name`` the object's\n``name`` (``term`` for glossary),\ncase-insensitively matched.\n\n``model_id`` (Devin review, #2534): the same pin the level-2 detail page\naccepts, via the same ``_readable_model_for_link`` resolver. That page's\nown object links now carry it forward whenever the row they resolved\nwas not simply \"the newest for this slug\" \u2014 without it, a model reached\nby pinning an OLDER same-slug row (two sources sharing a slug, one\nnarrowed via `source_ref`) would have every one of its object links\nsilently resolve back to the NEWEST row instead, opening a different\nsource's document or 404ing.",
         "operationId": "semantic_layer_object_semantic_layer__slug___object_id__get",
         "parameters": [
           {
@@ -72351,6 +72550,16 @@
             "required": true,
             "schema": {
               "title": "Object Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Model Id",
               "type": "string"
             }
           },

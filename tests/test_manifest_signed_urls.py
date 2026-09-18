@@ -38,8 +38,8 @@ def _reload_db_module(monkeypatch, tmp_path):
 
 def _ensure_admin1(conn):
     from src.db import SYSTEM_ADMIN_GROUP
-    from src.repositories.users import UserRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.users import UserRepository
 
     if UserRepository(conn).get_by_id("admin1") is None:
         UserRepository(conn).create(id="admin1", email="admin1@test.com", name="Admin")
@@ -252,6 +252,14 @@ def test_manifest_unchanged_when_object_store_is_none(tmp_path, monkeypatch):
             "rows",
             "query_mode",
             "server_only",
+            # #2536 (Devin review, PR #2618, round 5) — the narrower,
+            # registry-level-only flag `agnes pull`'s auto-snapshot
+            # candidate check reads, so it doesn't mistake an
+            # auto-membership "not subscribed yet" overlay for a genuine
+            # never-distributable table. Unrelated to the object-store
+            # path this test is actually about; included here because it's
+            # part of every flat manifest entry regardless.
+            "registry_server_only",
             "source_type",
         }
     finally:
@@ -265,10 +273,10 @@ def test_rbac_inaccessible_table_never_gets_signed_url(tmp_path, monkeypatch):
     db_module = _reload_db_module(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
     from src.distribution import write_mirror_index
-    from src.repositories.users import UserRepository
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.data_packages import DataPackagesRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+    from src.repositories.users import UserRepository
 
     conn = db_module.get_system_db()
     try:

@@ -638,6 +638,27 @@ theme:
   # error: "#EA580C"
 
 # --- Data source ---
+#
+# PINNING A CREDENTIAL ENDPOINT (#2515). Four of the URL fields below and
+# under `auth:` are where a server-held credential is SENT — the Keboola
+# Storage token, the Keboola OAuth client secret, the Databricks PAT — and
+# they are editable in /admin/server-config, so an admin could otherwise
+# point one at a host they control and collect a secret this file only ever
+# shows as `${VAR}`. Where the value is a fact about the deployment rather
+# than a knob, pin it from the environment:
+#
+#   AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.example.com,\
+#                                auth.keboola.stack_url=https://connection.example.com,\
+#                                auth.keboola.oauth_host=https://connection.example.com,\
+#                                data_source.databricks.host=https://dbc-xxxx.cloud.databricks.com"
+#
+# A pinned leaf wins over anything in this file or the admin overlay, the
+# editor renders it read-only ("Set by deployment (Terraform)") and refuses a
+# save that touches it (409 field_locked_by_deployment). OPT-IN — those are
+# the only four lockable paths, and an instance that sets nothing behaves
+# exactly as it did before. The related-but-different control for
+# `ai.base_url`, which stays editable, is AGNES_LLM_BASE_URL_HOST_ALLOWLIST
+# (see the `ai:` section).
 data_source:
   type: "keboola"                 # keboola | bigquery | local
   keboola:
@@ -858,6 +879,23 @@ ai:
   # base_url: "https://litellm.example.com"  # Required for provider='openai_compat' (LiteLLM,
                                               # OpenRouter, vLLM). Ignored when provider='anthropic'.
                                               # Configurable via /admin/server-config UI.
+  #
+  # CREDENTIAL EGRESS (#2515). `api_key` above is sent to this host as a
+  # bearer token, and both leaves are admin-editable through
+  # /admin/server-config — so the host must be named in
+  # AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the
+  # deployment, or both the editor and the client builder refuse it. The
+  # allowlist is DEFAULT-CLOSED: unset allows nothing. That costs a default
+  # instance nothing, because provider='anthropic' ignores base_url
+  # entirely — only a deployment that deliberately points at a proxy or a
+  # self-hosted endpoint has to name it, once. A private address is NOT the
+  # question here (a LiteLLM host on a private network is the legitimate
+  # case), which is why base_url is exempt from the private-range SSRF check
+  # the other URL fields get.
+  #   AGNES_LLM_BASE_URL_HOST_ALLOWLIST=litellm.example.com,vllm.internal:8443
+  # An entry with a port pins that port; a bare host accepts any. An IPv6
+  # endpoint is written bracketed, `[2001:db8::1]:8443` (a bare `2001:db8::1`
+  # is read as the whole address, never as a host plus port).
   model: "claude-haiku-4-5-20251001"       # any model available on your provider
   # --- Structured output quality control ---
   # AI models can return JSON in three ways, each with different reliability:

@@ -349,6 +349,69 @@ class TestCtrlC:
         assert mock_post.call_args_list[0].args[0] == "/api/v1/agents/myagent/sessions"
 
 
+class TestChatCost:
+    """`agnes chat cost <chat_id>` — the self-service CLI counterpart of
+    `GET /api/chat/sessions/{chat_id}/cost` (TEAG-28)."""
+
+    def test_cost_prints_the_summary_table(self):
+        payload = {
+            "window": "all",
+            "totals": {
+                "cost_usd": 3.0,
+                "input_tokens": 1_000_000,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_creation_tokens": 0,
+                "cached_input_share": 0.0,
+            },
+            "sessions": [
+                {
+                    "session_id": "chat_1",
+                    "model": "claude-sonnet-5",
+                    "messages": 2,
+                    "cost_usd": 3.0,
+                    "cache_accounting": "recorded",
+                }
+            ],
+            "notes": [],
+        }
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, payload)) as mock_get:
+            result = runner.invoke(app, ["chat", "cost", "chat_1"])
+
+        assert result.exit_code == 0, result.output
+        assert mock_get.call_args.args[0] == "/api/chat/sessions/chat_1/cost"
+        assert mock_get.call_args.kwargs["params"] == {"window": "all"}
+        assert "chat_1" in result.output
+        assert "$3.0000" in result.output
+
+    def test_cost_json_dumps_raw_payload(self):
+        payload = {"window": "all", "totals": {}, "sessions": [], "notes": []}
+        with patch("cli.commands.chat.api_get", return_value=_resp(200, payload)):
+            result = runner.invoke(app, ["chat", "cost", "chat_1", "--json"])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output) == payload
+
+    def test_cost_rejects_a_bad_window(self):
+        result = runner.invoke(app, ["chat", "cost", "chat_1", "--window", "forever"])
+        assert result.exit_code != 0
+        assert "window must be" in result.output
+
+    def test_cost_404_is_a_clean_error(self):
+        with patch("cli.commands.chat.api_get", return_value=_resp(404, {"detail": "not found"})):
+            result = runner.invoke(app, ["chat", "cost", "chat_nonexistent"])
+        assert result.exit_code != 0
+        assert "chat_nonexistent" in result.output
+
+    def test_cost_501_hints_at_postgres(self):
+        with patch(
+            "cli.commands.chat.api_get",
+            return_value=_resp(501, {"error": "requires_postgres_backend"}),
+        ):
+            result = runner.invoke(app, ["chat", "cost", "chat_1"])
+        assert result.exit_code != 0
+        assert "Postgres" in result.output
+
+
 class TestSkillsRegression:
     """`_ChatGroup.parse_args` redirects any unrecognized first token to
     the hidden `_repl` command — this locks down that a REGISTERED

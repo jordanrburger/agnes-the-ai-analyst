@@ -86,6 +86,7 @@ from src.repositories import (
     recipes_repo,
     resource_grants_repo,
     semantic_model_repo,
+    semantic_source_repo,
     store_entities_repo,
     store_lint_repo,
     store_submissions_repo,
@@ -594,8 +595,10 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
     # Same reasoning as memory_domain: /apps 302s into the Library under
-    # rail; apps live in the Files band, so back opens that section.
-    "data_app": ("/library?section=files", "Library"),
+    # rail. Apps USED to live in the Files band and this pointed there; they
+    # have had their own band since, so back now opens the band the reader
+    # actually came from.
+    "data_app": ("/library?section=data_app", "All apps"),
     "plugin": ("/library?section=plugin", "All plugins"),
     "skill": ("/library?section=skill", "All skills"),
     # "All agents" pointed at the templates band — the one link most likely
@@ -2451,6 +2454,45 @@ def _library_row_base(
         "owner_key": owner_key or "",
         "search": " ".join(s for s in (title, description, type_label, owner_label, extra_search) if s).lower(),
     }
+
+
+def _library_entry_tab(
+    *,
+    requested_tab: str | None,
+    requested_section: str | None,
+    scope: str,
+    section_tab: dict[str, str],
+    available_by_tab: dict[str, int],
+    default: str,
+) -> str:
+    """Which Library tab opens, in precedence order.
+
+    1. ``?tab=`` — the caller said so explicitly, and nothing outranks that.
+    2. ``?section=`` — a detail page's back link (``router._detail_back``)
+       must land on the tab that HOLDS that section, or "back" goes to a page
+       where the reader's row is filtered out.
+    3. ``?scope=available`` — the Marketplace entry. Its filter is "not added
+       yet", so a tab holding nothing addable cannot answer it. When the
+       default tab has no addable rows and the other one does, open there.
+    4. Otherwise the default.
+
+    Rule 3 exists because the product's front door opened on Knowledge while
+    every addable plugin sat in Capabilities, so a fully-stocked instance
+    greeted the reader with "Nothing matches these filters". It is deliberately
+    the narrowest possible rescue: it fires only for the acquisition entry,
+    only when the tab it would have picked is empty *of addable rows*, and
+    only when the other tab is not — so it can never override a real choice or
+    move a reader whose tab has something to show.
+    """
+    if requested_tab in available_by_tab:
+        return requested_tab  # type: ignore[return-value]
+    if requested_section in section_tab:
+        return section_tab[requested_section]  # type: ignore[index]
+    if scope == "available" and not available_by_tab.get(default, 0):
+        for key, n in available_by_tab.items():
+            if key != default and n:
+                return key
+    return default
 
 
 def _has_readable_semantic_model(user: dict, conn, *, surface: str, rows: list[dict] | None = None) -> bool:
@@ -4410,12 +4452,30 @@ async def library_page(
     # so what reaches the page's JS is never caller text.
     _requested_tab = request.query_params.get("tab")
     _requested_section = request.query_params.get("section")
-    if _requested_tab in _tab_counts:
-        library_active_tab = _requested_tab
-    elif _requested_section in _SECTION_TAB:
-        library_active_tab = _SECTION_TAB[_requested_section]
-    else:
-        library_active_tab = _TAB_KNOWLEDGE
+    #: The entry filter, validated against the two legal values so what
+    #: reaches the page's JS is one of ours and never caller text. Read here
+    #: rather than only in the context call below, because the tab choice
+    #: needs it too (see :func:`_library_entry_tab`).
+    _library_scope = request.query_params.get("scope") or ""
+    if _library_scope not in ("mine", "available"):
+        _library_scope = ""
+    #: Addable rows per tab — what the Marketplace entry's "not added yet"
+    #: filter can actually act on, which is NOT the same as the tab's
+    #: inventory: a tab can hold fifty rows and none of them addable.
+    _avail_by_tab: dict[str, int] = dict.fromkeys(_tab_counts, 0)
+    for _row in items:
+        if _row.get("stack_state") == "available":
+            _t = _SECTION_TAB.get(_row.get("type_key") or "")
+            if _t in _avail_by_tab:
+                _avail_by_tab[_t] += 1
+    library_active_tab = _library_entry_tab(
+        requested_tab=_requested_tab,
+        requested_section=_requested_section,
+        scope=_library_scope,
+        section_tab=_SECTION_TAB,
+        available_by_tab=_avail_by_tab,
+        default=_TAB_KNOWLEDGE,
+    )
 
     # WHICH emptiness, when there is nothing to list. The grant-backed kinds
     # this branch is about (data packages, memory, recipes, plugins) stay
@@ -4537,9 +4597,14 @@ async def library_page(
         # Validated against the two legal values, so what reaches the page's
         # JS is one of ours and never caller text; anything else falls back
         # to `all`, which is what the Library opens on.
-        library_scope=(
-            request.query_params.get("scope") if request.query_params.get("scope") in ("mine", "available") else ""
-        ),
+        library_scope=_library_scope,
+        #: What the named entry the reader came through is CALLED, so the page
+        #: can confirm the arrival. Resolved here from `_SECTION_LABELS` — the
+        #: same map the bands themselves are labelled from — rather than a
+        #: second copy in the template, so the eyebrow and the band it points
+        #: at can never disagree about a section's name. Empty for an
+        #: unrecognised value, so caller text never reaches the page.
+        library_section_label=_SECTION_LABELS.get(_requested_section or "", ""),
         # Default OFF (upgrade parity): an unverified Store item is marked by
         # the absence of a marker unless the instance opts into the positive
         # trust vocabulary. Must stay in step with the FEATURE_FLAGS registry
@@ -4956,8 +5021,14 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # touched by this feature. RBAC tier matches the rest of the read surface in
 # app/api/semantic_models.py: any authenticated user, filtered through
 # `_can_read_model` (a Data Package grant or a direct `semantic_model` grant
-# — never admin-only). Editing is a later increment; nothing on any of the
-# three pages below offers a write affordance.
+# — never admin-only). These three pages still render the stored document
+# read-only, with no INLINE editor anywhere on them — but the model detail
+# page does now offer a real write affordance: the F3 "detach & override"
+# escape hatch (commit 52d52e772), a `Detach to edit` button available to an
+# admin on Postgres (see semantic_layer_detail.html). It detaches the model
+# from its source's provenance and hands it to the manual editor rather than
+# editing in place, which is why the list and object-detail pages below
+# still carry none of it.
 # ---------------------------------------------------------------------------
 
 _SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
@@ -5116,6 +5187,7 @@ def _can_author_semantic_model(user: dict, conn: duckdb.DuckDBPyConnection) -> b
 async def semantic_layer_list(
     request: Request,
     tab: str = Query("models"),
+    source_ref: str | None = Query(None),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5157,13 +5229,91 @@ async def semantic_layer_list(
     # removes the misleading card. Full disambiguation (both reachable) needs a
     # unique-per-row URL, the follow-up noted on `_readable_model_by_slug`.
     readable_rows = readable_semantic_model_rows(user, conn, surface="/semantic-layer")
+    #: Unfiltered — every registry below (the flat metric/glossary tabs, and
+    #: the Model facet's labels) needs the FULL declaring-model index
+    #: regardless of `source_ref`, since a metric or term declared by a model
+    #: from a different source still has to attribute and link correctly even
+    #: while the Models tab itself is narrowed (Devin #2534: filtering this
+    #: set fed a half-populated index to `DeclaringModels`, so a metric from
+    #: the OTHER source silently lost its model link and read as "Defined
+    #: directly").
     newest_by_slug = newest_rows_by_slug(readable_rows)
 
+    # `source_ref` (#2534) narrows the Models tab to one CONFIGURED semantic
+    # source — the admin's `/admin/semantic-sources` "N models" link, which
+    # otherwise lands on every source's models with no way to tell them apart.
+    # Applied strictly on top of the RBAC-filtered rows above: it can only
+    # narrow what the caller could already read, never widen it. An unknown
+    # or empty-provenance value simply matches nothing, rendering the page's
+    # existing empty state rather than erroring.
+    #
+    # Filtered BEFORE the slug dedupe, not after (Devin #2534): a slug is
+    # unique only per (source, source_ref), so two different sources can own
+    # a same-slug model. Deduping first and filtering second would let a
+    # NEWER row from another source win the slug and then get discarded by
+    # the filter, silently hiding the requested source's own (older) row even
+    # though its own count on `/admin/semantic-sources` says it owns one.
+    source_ref_filter = (source_ref or "").strip() or None
+    #: Looked up once, reused below for both the fallback match and the
+    #: banner's display name — a source whose id happens to equal the
+    #: filter value, which is the common (non-legacy) case.
+    src_row = None
+    if source_ref_filter:
+        try:
+            src_row = semantic_source_repo().get(source_ref_filter)
+        except Exception:
+            src_row = None
+
+    if source_ref_filter:
+        # Ownership is the FULL `(source, source_ref)` pair
+        # (`counts_by_provenance`) — `source_ref` alone is not a safe filter
+        # key once `source_ref_filter` names a CONFIGURED source, because a
+        # different provenance label can legitimately reuse the same ref (a
+        # migrated legacy source's own resolved ref, in particular, is
+        # whatever `config.provenance.source_ref` claims — a Keboola
+        # connection id, say — which nothing stops a different adapter from
+        # also using). When `source_ref_filter` resolves to a configured
+        # source, match its FULL resolved pair; only fall back to a bare
+        # `source_ref` match when it does not name one at all — the
+        # `TestSourceRefFilter` cases that filter directly by a model's own
+        # stored `source_ref`, with no `semantic_sources` row behind it
+        # (Devin review, #2534: a ref-only match here also mishandled a
+        # legacy source's own resolved `None` source_ref, which no request
+        # can name directly as a query value — the pair match folds that
+        # case in too, since `resolve_provenance` returns it verbatim).
+        pair = None
+        if src_row:
+            try:
+                from src.semantic.transports import resolve_provenance
+
+                pair = resolve_provenance(src_row)
+            except (ValueError, KeyError):
+                pair = None
+        if pair is not None:
+            label, ref = pair
+            filtered_rows = [
+                row for row in readable_rows if row.get("source") == label and row.get("source_ref") == ref
+            ]
+        else:
+            filtered_rows = [row for row in readable_rows if row.get("source_ref") == source_ref_filter]
+        models_by_slug = newest_rows_by_slug(filtered_rows)
+    else:
+        models_by_slug = newest_by_slug
+
+    #: The banner's display name — the source's own name when `source_ref`
+    #: still names a configured source, the raw value otherwise (the legacy
+    #: `config.provenance` override case, where `source_ref` is not a source
+    #: id at all).
+    source_ref_name = source_ref_filter
+    if source_ref_filter and src_row and src_row.get("name"):
+        source_ref_name = str(src_row["name"])
+
     models = []
-    for row in newest_by_slug.values():
+    for row in models_by_slug.values():
         model = model_of(row)
         models.append(
             {
+                "id": row.get("id"),
                 "slug": row["slug"],
                 "name": row.get("name") or model.get("name") or row["slug"],
                 "description": row.get("description") or model.get("description"),
@@ -5493,6 +5643,8 @@ async def semantic_layer_list(
         glossary_count=glossary_count,
         glossary_count_label=_glossary_count_label(glossary_count),
         can_author_model=_can_author_semantic_model(user, conn),
+        source_ref_filter=source_ref_filter,
+        source_ref_name=source_ref_name,
     )
     return templates.TemplateResponse(request, "semantic_layer_list.html", ctx)
 
@@ -5709,11 +5861,17 @@ async def semantic_layer_detail(
         # accepts as either an id or a slug; a slug-only request on a
         # duplicate-slug model can mutate the newest same-slug row instead
         # of the one on screen (Devin Review on #2467). Passing the id here
-        # closes that for the toolbar; the broader "every cross-link on this
-        # page loses the pin" finding from the same review is the pre-
-        # existing "needs a unique-per-row URL" gap already tracked on
-        # `_readable_model_by_slug`, not fixed here.
+        # closes that for the toolbar.
         resolved_model_id=row.get("id"),
+        # The RAW query param, for every other in-page link (object rows,
+        # cross-links, the filter form, the filter chip's clear link). Devin
+        # review on #2534 closed the broader "every cross-link on this page
+        # loses the pin" finding this comment used to defer: additive only
+        # — a page reached without a pin keeps building plain links, since
+        # there is nothing to preserve — never invented from
+        # `resolved_model_id`, which is always set and would otherwise pin
+        # EVERY link even where the slug already identifies one row.
+        model_id=model_id,
     )
     # F3: the detach/re-attach toolbar buttons POST via fetch(). Their
     # targets are `/api/admin/**` JSON routes, so the CSRF defense that
@@ -5736,6 +5894,7 @@ async def semantic_layer_object(
     slug: str,
     object_id: str,
     request: Request,
+    model_id: str = Query(""),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5752,6 +5911,15 @@ async def semantic_layer_object(
     dataset/metric/relationship/constraint/ glossary, ``name`` the object's
     ``name`` (``term`` for glossary),
     case-insensitively matched.
+
+    ``model_id`` (Devin review, #2534): the same pin the level-2 detail page
+    accepts, via the same ``_readable_model_for_link`` resolver. That page's
+    own object links now carry it forward whenever the row they resolved
+    was not simply "the newest for this slug" — without it, a model reached
+    by pinning an OLDER same-slug row (two sources sharing a slug, one
+    narrowed via `source_ref`) would have every one of its object links
+    silently resolve back to the NEWEST row instead, opening a different
+    source's document or 404ing.
     """
     from app.web.semantic_layer_view import (
         OBJECT_TYPE_LABELS,
@@ -5766,7 +5934,7 @@ async def semantic_layer_object(
         source_label,
     )
 
-    row = _readable_model_by_slug(slug, user, conn)
+    row = _readable_model_for_link(slug, model_id, user, conn)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
 
@@ -5822,6 +5990,15 @@ async def semantic_layer_object(
         object_type=object_type,
         object_type_label=OBJECT_TYPE_LABELS[object_type],
         back_tab=OBJECT_TYPE_TAB[object_type],
+        # The RAW `model_id` query param this route itself resolved through
+        # — same reasoning as the level-2 page's own `model_id` context key:
+        # additive only, threaded into this page's own links (the back link,
+        # "see the model", a relationship's dataset links, the provenance
+        # rail's Model link) so a reader who arrived pinned does not lose it
+        # one hop further in. Never invented from the resolved row's own id,
+        # which is always set and would otherwise pin every link even where
+        # the slug already identifies one row (Devin review, #2534).
+        model_id=model_id,
         obj=obj,
         object_name=obj.get("name") or obj.get("term") or object_name,
         fields=dataset_field_rows(obj) if object_type == "dataset" else None,
@@ -7529,7 +7706,11 @@ async def data_apps_list_page(
             for r in data_apps_repo().list(include_drafts=False, limit=100000)
         )
         if _visible_any:
-            return RedirectResponse(url="/library?section=files", status_code=302)
+            # ``data_app`` is its own band (see `_SECTION_LABELS`); apps only
+            # lived in Files before that split. Pointing here at Files sent an
+            # Apps caller to a section that is not theirs — invisible while
+            # the page named nothing, and wrong the moment it names the entry.
+            return RedirectResponse(url="/library?section=data_app", status_code=302)
 
     cfg = get_data_apps_config()
     apps: list[dict] = []
@@ -10651,6 +10832,7 @@ def _source_inventory(user: dict | None = None) -> dict:
     corpus_status_counts: dict[str, dict[str, int]] = {}
     collection_grants_by_id: dict[str, set] = {}
     group_names_by_id: dict[str, str] = {}
+    latest_crawl_by_connection: dict[str, dict] = {}
     if sharepoint_conns:
         try:
             from src.repositories import corpus_files_repo
@@ -10669,6 +10851,20 @@ def _source_inventory(user: dict | None = None) -> dict:
             group_names_by_id = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
         except Exception as e:
             logger.warning("data-sources pipelines: group names unavailable: %s", e)
+        try:
+            # Issue #2595 — every SharePoint connection's newest top-level
+            # run in ONE indexed `DISTINCT ON` (never one round trip per
+            # card), so the card can say "last run 6 min ago" at render
+            # time instead of waiting on, and depending entirely on, the
+            # live status poll. PG-only (A3): a DuckDB-backed instance
+            # leaves this empty and every card's `last_crawl` stays `None`.
+            from src.repositories import extraction_runs_repo
+
+            latest_crawl_by_connection = extraction_runs_repo().list_latest_for_connections(
+                [str(c["id"]) for c in sharepoint_conns]
+            )
+        except Exception as e:
+            logger.debug("data-sources pipelines: latest extraction runs unavailable: %s", e)
 
     now = datetime.now(UTC)
     for conn in [*connections, *derived]:
@@ -10783,6 +10979,7 @@ def _source_inventory(user: dict | None = None) -> dict:
                 corpus_status_counts=corpus_status_counts,
                 collection_grants_by_id=collection_grants_by_id,
                 group_names_by_id=group_names_by_id,
+                latest_crawl_by_connection=latest_crawl_by_connection,
             )
 
         # ── Feeds: packages holding this source's tables → groups granted →
@@ -10891,6 +11088,42 @@ def _enrich_sharepoint_rejection_rows(rows: list[dict], doc_labels: dict[str, di
     return enriched
 
 
+def _crawl_liveness_status(run: dict) -> str:
+    """This run's status as the card may honestly CLAIM it, not as the row
+    happens to store it.
+
+    A worker killed outright finalizes nothing, so a row can sit at
+    ``running`` forever. `GET …/extraction/status` already refuses to repeat
+    that (``app/api/admin_extraction.py::_derived_outcome``) — but the source
+    card's own poll is gated on `document.visibilityState`, so a background
+    tab never reaches that endpoint and would keep rendering "Running" for a
+    crawl that died in the night. That is the same defect as issue #2595 with
+    its sign flipped, and it belongs to the server-rendered path too.
+
+    Deliberately the CHECKPOINT-AGE half of `_derived_outcome` only, reusing
+    its threshold (``_stall_after_s``) rather than a second copy of the
+    number. The other half asks the ``jobs`` table whether the owning job
+    failed, and that is one query PER CONNECTION on a page fold whose whole
+    cost contract is "one batched read" (this function's own history: a
+    per-scope loop here once took the app down). So: a quiet row is reported
+    ``stalled``, which is true and cheap; a row whose JOB failed while its
+    checkpoint is still fresh keeps reading ``running`` until the first poll
+    lands, which is a window of seconds on a visible tab and the narrower,
+    shorter-lived of the two claims. `_derived_outcome` remains the whole
+    rule; this is its cheap, strictly-weaker prefix, and it never contradicts
+    it — every status it returns is one that endpoint would also return.
+    """
+    stored = str(run.get("status") or "running")
+    if stored != "running":
+        return stored
+    from app.api.admin_extraction import _age_s, _stall_after_s
+
+    stale_s = _age_s(run.get("checkpoint_at"))
+    if stale_s is not None and stale_s > _stall_after_s():
+        return "stalled"
+    return "running"
+
+
 def _sharepoint_pipeline_cell(
     conn: dict,
     user: dict | None,
@@ -10898,6 +11131,7 @@ def _sharepoint_pipeline_cell(
     corpus_status_counts: dict[str, dict[str, int]] | None = None,
     collection_grants_by_id: dict[str, set] | None = None,
     group_names_by_id: dict[str, str] | None = None,
+    latest_crawl_by_connection: dict[str, dict] | None = None,
 ) -> dict:
     """The file-source pipeline strip + card rows for a SharePoint connection
     (spec §13.2 "Source card"): crawl → text extraction + scan transcription
@@ -10905,15 +11139,19 @@ def _sharepoint_pipeline_cell(
     above), the static schedule line, the certificate row (origin + set-date,
     never the value), the identity-matching row, and the LAST persisted
     ingest run's error badges — each carrying its itemized detail for the
-    admin's filtered drawer.
+    admin's filtered drawer — and `last_crawl`, the newest top-level
+    `extraction_runs` row (issue #2595; not to be confused with `last_run`
+    below, which is the newest FACTS-INGEST run report and a different
+    table entirely).
 
-    `corpus_status_counts`/`collection_grants_by_id`/`group_names_by_id` are
-    optional PRECOMPUTED batched reads: `_source_inventory` builds each ONCE
-    across every SharePoint connection on the page (rather than once per
-    connection, per scope) and passes them down. Omitting any (any direct/
-    isolated call, e.g. a unit test) falls back to computing it for just this
-    connection — the same answer, at the one-connection cost this function
-    used to pay for every connection on the page. `group_names_by_id` (id →
+    `corpus_status_counts`/`collection_grants_by_id`/`group_names_by_id`/
+    `latest_crawl_by_connection` are optional PRECOMPUTED batched reads:
+    `_source_inventory` builds each ONCE across every SharePoint connection
+    on the page (rather than once per connection, per scope) and passes them
+    down. Omitting any (any direct/isolated call, e.g. a unit test) falls
+    back to computing it for just this connection — the same answer, at the
+    one-connection cost this function used to pay for every connection on
+    the page. `group_names_by_id` (id →
     name, `user_groups_repo().list_all()`) is what lets `identity.
     group_names` name the matched groups without a second round-trip once
     the card is expanded (source-card redesign §8 — the head's `Shared
@@ -10991,6 +11229,50 @@ def _sharepoint_pipeline_cell(
             logger.warning("sharepoint pipeline cell: could not list corpus files: %s", e)
     cell["crawl"] = {"documents": documents}
     cell["extract"] = extracted
+
+    # ── last_crawl: the newest TOP-LEVEL `extraction_runs` row for this
+    # connection, or `None` when it has genuinely never run (issue #2595).
+    #
+    # Server-rendered on purpose. The card's state chip used to learn "has
+    # this ever run" ONLY from the live `…/extraction/status` poll, and its
+    # one healthy rung required `next_run_at` as well — which is `null`
+    # whenever the instance-wide sweep (`extraction.schedule`, shipped
+    # EMPTY) is unconfigured or this connection's own cadence is `off`. On a
+    # stock instance that rung was unreachable, so a connection with a
+    # finished crawl behind it read "Never run" forever: reported against an
+    # instance with 292k files indexed and an 805k-fact graph built out of
+    # them, which is the opposite of an empty state and invites a needless
+    # full re-crawl. The chip now reads this at first paint and the head's
+    # `Last run` tile prints its checkpoint; the poll still overrides both
+    # the moment it lands, being newer and richer.
+    #
+    # Batched by `_source_inventory` across every SharePoint connection on
+    # the page (`list_latest_for_connections`, one indexed `DISTINCT ON`)
+    # and passed in; a direct/isolated call (a unit test) falls back to the
+    # same method scoped to this connection alone. PG-only (A3 ratchet —
+    # `extraction_runs` has no DuckDB sibling), so a DuckDB-backed instance
+    # degrades to `None` here exactly like every other sub-block, never a
+    # 500 for the whole page.
+    cell["last_crawl"] = None
+    try:
+        by_connection = latest_crawl_by_connection
+        if by_connection is None:
+            from src.repositories import extraction_runs_repo
+
+            by_connection = extraction_runs_repo().list_latest_for_connections([str(conn["id"])])
+        run = by_connection.get(str(conn["id"]))
+        if run:
+            cell["last_crawl"] = {
+                "id": run.get("id"),
+                "status": _crawl_liveness_status(run),
+                "stored_status": run.get("status"),
+                "started_at": run.get("started_at"),
+                "finished_at": run.get("finished_at"),
+                "checkpoint_at": run.get("checkpoint_at"),
+                "files_done": run.get("files_done"),
+            }
+    except Exception as e:  # noqa: BLE001 — a status cell degrades, never a 500
+        logger.debug("sharepoint pipeline cell: last crawl unavailable for %s: %s", conn.get("id"), e)
 
     # ── facts / graph: NOT computed here (perf follow-up, 2026-09-03 live
     # finding). `count_visible_facts_for_collections`/`count_visible_edges_

@@ -1245,10 +1245,19 @@ class ChatRepository:
         *,
         since: Optional[datetime] = None,
         user_email: Optional[str] = None,
-        limit: int = 50,
+        session_id: Optional[str] = None,
+        limit: Optional[int] = 50,
     ) -> list[dict]:
         """Per-(session, model) token and completion-timing sums for the
         cost readout.
+
+        ``session_id`` narrows to one session — the self-service session-cost
+        route's use; the admin chat-cost readout leaves it unset.
+
+        ``limit`` caps the (session, model) groups after grouping; ``None``
+        means uncapped and needs ``session_id`` (see the repository method).
+        A lifetime total for one conversation must not be capped: the cap
+        would drop its oldest models and understate it silently.
 
         Postgres-only: the two prompt-cache columns the readout exists to
         expose have no DuckDB sibling (migration 0092, A3 freeze), and
@@ -1261,4 +1270,4 @@ class ChatRepository:
             from src.repositories import RequiresPostgresBackend
 
             raise RequiresPostgresBackend("chat cost breakdown")
-        return self._messages_pg.cost_breakdown(since=since, user_email=user_email, limit=limit)
+        return self._messages_pg.cost_breakdown(since=since, user_email=user_email, session_id=session_id, limit=limit)

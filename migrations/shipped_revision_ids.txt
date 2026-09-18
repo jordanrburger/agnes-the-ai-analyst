@@ -173,3 +173,8 @@
 0124_merge_dpids_kb_followups
 0124_issue_reports_external
 0125_merge_pkgids_issue_ext
+0125_issue_send_queue_indexes
+0126_issue_send_backoff
+0127_issue_comment_send_backoff
+0128_issue_comment_queue_index
+0129_merge_dpkg_issue_queue

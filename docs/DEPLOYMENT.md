@@ -130,6 +130,39 @@ match (`ALTER SYSTEM SET max_connections = ...; SELECT pg_reload_conf();` —
 reload) — the module's constant is a safe default for the common case, not a
 hard ceiling.
 
+### Pinning the proxy and Postgres images
+
+The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
+app-state `postgres`, plus `kai-agent-pg` and `dispatcher-pg` where enabled)
+runs `postgres:16-alpine`. To pin them by digest instead, typically to images
+in a registry you control, set the module variables `caddy_image` and
+`postgres_image`:
+
+```hcl
+caddy_image    = "<registry>/caddy@sha256:<digest>"
+postgres_image = "<registry>/postgres:16-alpine@sha256:<digest>"
+```
+
+Each lands in `/opt/agnes/.env` as `AGNES_CADDY_IMAGE` / `AGNES_POSTGRES_IMAGE`
+only when set; unset, compose keeps the literal defaults. Pins are by digest:
+a value must be a lowercase Docker reference ending in `@sha256:<digest>`,
+with or without a `:tag` before it, and is refused at plan time otherwise. A
+tag-only reference is refused because the auto-upgrade tick would pull a moved
+tag without recreating the container, so it would never be deployed. The last
+path component of `postgres_image` must be exactly `postgres` (so
+`<registry>/hardened-postgres@sha256:<digest>` is refused): the Datadog
+Postgres check finds the side-cars by that image name.
+
+The `postgres_image` digest must be of the Alpine variant of the official
+`postgres` image, or of an image with the same `postgres` user (uid 70) and
+the same entrypoint, at the major version the instance already runs. The
+module creates and owns the data directories of the `postgres`,
+`dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image whose
+`postgres` user has another uid (the Debian variants use 999) cannot open
+them, and Postgres does not start on a data directory from another major
+version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
+keys in `.env`, also by digest.
+
 ### Host monitoring with Datadog
 
 Off by default. `enable_datadog = true` makes the module install a pinned

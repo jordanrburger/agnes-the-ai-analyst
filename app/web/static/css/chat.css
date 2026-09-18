@@ -1390,6 +1390,34 @@ pre.code-block-wrap code .hljs-deletion {
 .cloud-chat-table thead th {
   cursor: pointer;
   user-select: none;
+  /* `.ds-table` sticks its header at `top: var(--app-header-height)` so a
+     long page table scrolls under the app header. That rule needs a scroll
+     container the header can stick INSIDE, and chat has two kinds of table
+     with opposite answers.
+
+     A table in the MESSAGE BODY has no scroller: the wrap scrolls
+     horizontally only and sets no height, so the header's nearest scrolling
+     ancestor is the conversation. It detached from its own table as the
+     reader scrolled and parked over whichever row sat at the app-header
+     line, hiding it. A transcript is read top to bottom and its tables are
+     short, so nothing here needs a sticky header while a row it covers is a
+     row the reader silently loses. */
+  position: static;
+}
+/* A TOOL-RESULT table is the other case, and it needs the opposite: its wrap
+   IS a 280px vertical scroller (below) and an expanded result runs to
+   `_TOOL_RESULT_FULL_ROWS_MAX` rows, so a header that scrolls away takes the
+   column names with it.
+
+   It stays sticky — but at `top: 0`. Inside a scroll container, `top` is
+   measured from that container, not the viewport, so `.ds-table`'s
+   `var(--app-header-height)` parked the header ~56px down inside a 280px box:
+   a gap above it and the first rows hidden behind it. This is the more
+   specific selector (four classes to `.cloud-chat-table`'s one), so it wins
+   over the `static` above without needing a `:not()` on it. */
+.cloud-chat-tool-result.is-table .cloud-chat-table-wrap .cloud-chat-table thead th {
+  position: sticky;
+  top: 0;
 }
 .cloud-chat-table thead th:hover {
   background: var(--ds-border-light);

@@ -2191,6 +2191,27 @@
          band, every other row stays on screen, so naming it here would
          claim a filtered view this page does not actually have. #}
       {% set _lib_entry_scope = 'mine' if (library_scope == 'mine' or (library_stack_only and not library_scope)) else (library_scope if library_scope == 'available' else '') %}
+      {# The three rail rows (Marketplace, Data Packages, Memory) and the two
+         scope entries are FIVE doors into one page. Every one of them has to
+         say where the reader landed, or clicking one name and arriving at
+         another reads as the wrong page — the reader has no way to tell a
+         section from a bug.
+
+         An EYEBROW, not the h1: `?section=` selects the tab but does not
+         filter within it — Data packages arrives on Knowledge, which also
+         holds Files, Memory and Recipes — so heading the page "Data packages"
+         would claim a narrowing that never happened (the rule
+         tests/test_web_library_entry_heading.py enforces, and it still
+         holds). What the reader was missing is not a different h1: it is any
+         confirmation that the name they clicked and the page they got are
+         the same place.
+
+         The NAME comes from the server, resolved out of `_SECTION_LABELS` —
+         the same map the bands are labelled from — so the eyebrow and the
+         band it points at cannot disagree, and an unrecognised value yields
+         an empty string rather than echoing caller text. #}
+      {% set _lib_section_name = library_section_label %}
+      {% if _lib_section_name %}<p class="page-eyebrow">{{ _lib_section_name }}</p>{% endif %}
       <h1 class="page-title">{% if _lib_entry_scope == 'available' %}Not added yet{% elif _lib_entry_scope == 'mine' %}{{ words.has }}{% else %}Library{% endif %}</h1>
       {# ONE sentence, permanent, not a dismissible banner. The page has two
          rules that look arbitrary until they are stated together — granted
@@ -2204,10 +2225,17 @@
          Swapped out, not appended to, when an entry filter is active: the
          default sentence describes the whole Library, which is exactly the
          claim a filtered arrival must not make. #}
+      {# Say what the reader can DO here, not how the page is built. These two
+         sentences used to end "— a filtered view of Library, not a separate
+         page", which answers an internal design argument rather than a
+         reader's question: to someone who came looking for the Marketplace it
+         reads as an apology, and as confirmation that the thing they wanted
+         was taken away. The relationship between the views is the navigation's
+         job to show, not this paragraph's to concede. #}
       {% if _lib_entry_scope == 'available' %}
-      <p class="page-lede">Items you can add to your Library, but haven't yet — a filtered view of Library, not a separate page.</p>
+      <p class="page-lede">Everything you can reach but your agents can't use yet. Add what you need — it syncs to your workspace the next time you start a session.</p>
       {% elif _lib_entry_scope == 'mine' %}
-      <p class="page-lede">What your agents can already use — a filtered view of Library, not a separate page.</p>
+      <p class="page-lede">What your agents can already use. This is what syncs to your workspace — add or remove anything here and the next session picks it up.</p>
       {% else %}
       <p class="page-lede">Everything here is what your agents can draw on. Your admin decides
         what data you can reach; you choose what your agents can do with it.</p>

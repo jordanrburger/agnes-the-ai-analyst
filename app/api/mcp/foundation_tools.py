@@ -668,6 +668,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "issue_queue_list",
     "issue_reply",
     "issue_resolve",
+    "issue_unlink_external",
     # Maintained digests (K4, #799) — admin CRUD, triple-surface with
     # /api/admin/knowledge-digests* + `agnes admin digest`.
     "admin_knowledge_digests_list",
@@ -4377,6 +4378,44 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/admin/issues/{_issue_ref(issue_id)}/resolve",
                 json={"resolution_note": resolution_note},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def issue_unlink_external(issue_id: str, reason: str) -> dict:
+        """Release a report from the external support tracker (admin only).
+
+        The recovery for ``409 externally_managed``. Once ``external_key`` is
+        set the tracker owns the report's status and the local Resolve is
+        refused everywhere, so a key set wrongly — the sender filed against
+        the wrong report, or the tracker was decommissioned — leaves the
+        report unresolvable. This clears the link so it resolves locally
+        again.
+
+        It RELEASES rather than severs: a tracker that still holds the item
+        re-asserts ownership on its next push. So do NOT call this to work
+        around a refusal on a report the tracker really does own — close it
+        there instead, and the change syncs back.
+
+        Args:
+            issue_id: The issue id, or its number.
+            reason: Why the link is being cleared. Required, and recorded on
+                the audit trail — it is the only record of why a report's
+                status was handed back.
+
+        Mirrors ``POST /api/admin/issues/{issue_id}/unlink-external`` and
+        ``agnes admin issue unlink``. A report with no link answers ``409
+        not_externally_managed``; do not retry it.
+
+        Requires an admin PAT and the Postgres app-state backend.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/admin/issues/{_issue_ref(issue_id)}/unlink-external",
+                json={"reason": reason},
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )

@@ -46,6 +46,29 @@ class IssueExternallyManaged(Exception):
         self.external_key = external_key
 
 
+class IssueNotExternallyManaged(Exception):
+    """``clear_external_link()`` on a report no external tracker holds.
+
+    Not a silent success: a no-op 200 would put an audit row on the record
+    describing an unlink that released nothing, and two admins racing on one
+    stuck report would both be told they fixed it.
+
+    Carries the report's ``status``, read inside the same locked transaction
+    that decided the refusal — the same reason
+    :class:`IssueExternallyManaged` carries the key rather than letting the
+    caller look it up. The caller's answer depends on the status (a report
+    already resolved must not be pointed at Resolve), and a status the
+    caller reads for itself afterwards can be overtaken by a concurrent
+    ``resolve()`` in EITHER direction, so re-reading narrows that window
+    without closing it. Reading it under the row lock leaves only the
+    irreducible part: the admin reads the message a moment later regardless.
+    """
+
+    def __init__(self, issue_id: str, *, status: str):
+        super().__init__(issue_id)
+        self.status = status
+
+
 def _row(mapping: Any) -> dict[str, Any]:
     d = dict(mapping)
     ctx = d.get("context_json")
@@ -103,7 +126,17 @@ class IssueReportsPgRepository:
         source_surface: str,
         page_url: str | None,
         context: dict[str, Any] | None,
+        screenshot_expected: bool = False,
     ) -> dict[str, Any]:
+        """File one report.
+
+        ``screenshot_expected`` records that the client said an attachment is
+        coming on a LATER request. It has to be persisted rather than left in
+        the request handler: the outbound send queue is the other reader, and
+        without it a worker tick cannot tell a report awaiting an upload from
+        an ordinary queued one and files the ticket without the screenshot —
+        permanently, because the attachment rides the file operation.
+        """
         issue_id = f"iss_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
             conn.execute(
@@ -111,13 +144,14 @@ class IssueReportsPgRepository:
                     """
                     INSERT INTO issue_reports
                       (id, title, body, kind, status, created_by, created_by_email, source_surface, page_url, context_json,
-                       created_at, updated_at, last_activity_at)
+                       screenshot_expected, created_at, updated_at, last_activity_at)
                     VALUES
                       (:id, :title, :body, :kind, 'open', :created_by, :created_by_email, :source_surface, :page_url,
-                       CAST(:context AS jsonb), current_timestamp, current_timestamp, current_timestamp)
+                       CAST(:context AS jsonb), :screenshot_expected, current_timestamp, current_timestamp, current_timestamp)
                     """
                 ),
                 {
+                    "screenshot_expected": bool(screenshot_expected),
                     "id": issue_id,
                     "title": title,
                     "body": body,
@@ -410,15 +444,535 @@ class IssueReportsPgRepository:
 
         return {"applied": True, "reason": "applied", "comments_added": added}
 
-    def mark_external_filed(self, issue_id: str, *, external_key: str) -> None:
+    def oldest_pending_comment_id(self, issue_id: str) -> str | None:
+        """The id of the oldest not-yet-sent reporter comment on one issue.
+
+        Answers "may this comment go now?" for the immediate send path, which
+        must not overtake an older unsent comment on the same issue — nothing
+        reorders a tracker thread after the fact.
+
+        **Per issue, deliberately, rather than filtering the shared queue.**
+        Scanning ``list_pending_comments``'s window and picking this issue out
+        in Python has a hole exactly where it matters: with a backlog longer
+        than the window, this issue's comments fall outside it, the caller
+        finds no earlier entry and sends — the overtake the check exists to
+        prevent, under precisely the conditions that make ordering matter. One
+        indexed row has no window to fall out of.
+
+        Served by the same partial index as the queue (migration 0125).
+        """
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    """
+                    SELECT c.id FROM issue_comments c
+                     WHERE c.issue_id = :id
+                       AND c.author_kind = 'reporter'
+                       AND c.external_comment_id IS NULL
+                       AND c.external_error IS NULL
+                     ORDER BY c.created_at, c.id
+                     LIMIT 1
+                    """
+                ),
+                {"id": issue_id},
+            ).scalar()
+
+    def mark_external_filed(self, issue_id: str, *, external_key: str) -> bool:
         """Record that this report now exists in the external tracker.
+
+        Returns whether the link was actually recorded.
+
+        **The guard is in the UPDATE, mirroring ``resolve()``\'s.** The sender
+        checks ``status`` before a request that may take 30 seconds, and
+        ``resolve()`` only refuses while ``external_key`` is set — which it is
+        not during that window. So an admin closing the report mid-flight won
+        the race, and this method then handed its status to the tracker
+        anyway: the next inbound snapshot reopened a report Agnes had closed,
+        and the resolution note was stranded. Making the two UPDATEs guard on
+        each other means exactly one of them wins.
+
+        What this does NOT undo is the ticket the tracker already created —
+        that request was made before either write. A pre-send claim could
+        prevent it, at the cost of a claim that leaks on a crash and blocks
+        the report for ever, which is a worse failure than an orphan ticket a
+        human can close. The caller logs loudly instead.
 
         Setting ``external_key`` is what hands the report's status over: from
         here the tracker is the system of record for it, and the local
         Resolve is refused (``app/api/issues.py``). Until it is set, the
         absence of the key IS the retry queue.
+
+        **A blank key is refused, not stored.** ``resolve()``'s guard is
+        ``external_key IS NULL``, so ``''`` reads as externally managed: it
+        would refuse the local Resolve on a report no tracker holds and name
+        the empty string as where to go and close it instead. The inbound
+        receiver already normalises a blank ``issue_key`` to NULL
+        (``app/api/support.py::_text``); this is the same guard on the
+        outbound side, which is the only other caller that could introduce
+        the state. It raises rather than no-ops because a sender handing over
+        a blank key is broken, and silence would leave the report looking
+        delivered while it sits unfiled for ever.
         """
-        self._update(issue_id, "external_key = :key, external_filed_at = current_timestamp", {"key": external_key})
+        key = (external_key or "").strip()
+        if not key:
+            raise ValueError(f"external_key must be a non-empty string (issue {issue_id})")
+        with self._engine.begin() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports "
+                        "   SET external_key = :key, external_filed_at = current_timestamp, "
+                        "       updated_at = current_timestamp "
+                        " WHERE id = :id AND status <> 'resolved' "
+                        "   AND external_key IS NULL AND external_error IS NULL"
+                    ),
+                    {"id": issue_id, "key": key},
+                ).rowcount
+            )
+
+    def mark_external_error(self, issue_id: str, *, error: str | None) -> bool:
+        """Record — or clear — a NON-RETRYABLE outbound failure on a report.
+
+        Setting it takes the row out of the send queue; passing ``None``
+        puts it back. Both directions matter: ``external_error`` exists for
+        the 400-class answers that retrying cannot fix, and a transient
+        failure misclassified as permanent would otherwise strand the report
+        with nothing left able to send it.
+
+        Returns whether the write applied.
+
+        **Setting an error requires that no key was recorded**, the mirror of
+        the guard :meth:`mark_external_filed` carries. Two senders can be in
+        flight at once — the write path's background task and a worker tick —
+        and if one is answered with a key while the other is refused
+        permanently, unguarded writes leave a row holding BOTH. That row is
+        filed, so the local Resolve is refused; and it carries an error, so
+        ``list_pending_comments`` drops its thread — every later reply from
+        that reporter would sit unsent for ever. The two outcomes are
+        mutually exclusive, and the database is what enforces it.
+
+        Clearing (``error=None``) is unguarded: that is the recovery path,
+        and a row holding both is exactly what it has to be able to repair.
+        """
+        if error is None:
+            self._update(issue_id, "external_error = NULL", {})
+            return True
+        with self._engine.begin() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports SET external_error = :err, updated_at = current_timestamp "
+                        " WHERE id = :id AND external_key IS NULL"
+                    ),
+                    {"id": issue_id, "err": error},
+                ).rowcount
+            )
+
+    def record_failed_send(self, issue_id: str, *, base_seconds: int, max_seconds: int) -> int:
+        """Count one transient failure and push the report's next attempt out.
+
+        Returns the new attempt count. This is what makes the queue FAIR: the
+        window is ``ORDER BY next_attempt_at LIMIT n``, so a report nobody can
+        deliver has to move out of the way or it occupies every future batch
+        and newer reports are never attempted at all.
+
+        **Bounded exponential, capped, and computed in SQL.** In Python the
+        delay would be measured against this process's clock while the column
+        is compared against the database's, which drift; and two workers
+        recording a failure on the same row would each write a count derived
+        from the value they read rather than from the value that is there.
+        ``external_attempts + 1`` in the UPDATE is both correct under
+        concurrency and one round trip.
+
+        The shift is clamped before it is used as an exponent — an unbounded
+        one overflows to an interval Postgres refuses, which would turn a
+        report that merely keeps failing into a write error every tick.
+        """
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_reports
+                           SET external_attempts = external_attempts + 1,
+                               next_attempt_at = current_timestamp + make_interval(
+                                   secs => LEAST(
+                                       :max_seconds,
+                                       :base_seconds * (2 ^ LEAST(external_attempts, 12))
+                                   )
+                               ),
+                               updated_at = current_timestamp
+                         WHERE id = :id
+                        RETURNING external_attempts
+                        """
+                    ),
+                    {
+                        "id": issue_id,
+                        "base_seconds": max(1, int(base_seconds)),
+                        "max_seconds": max(1, int(max_seconds)),
+                    },
+                ).scalar()
+                or 0
+            )
+
+    def record_failed_comment_send(self, comment_id: str, *, base_seconds: int, max_seconds: int) -> int:
+        """The comment-level counterpart of :meth:`record_failed_send`.
+
+        Same reason, same shape: the comment window is ordered with a LIMIT,
+        so threads whose oldest reply keeps failing would otherwise fill every
+        tick and a newer thread's reply would never be attempted. The
+        per-issue cap does not cover this — it bounds how many comments ONE
+        issue may take, not how many issues.
+
+        **What this does NOT do is reorder a thread.** The schedule decides
+        which threads the queue offers; within a thread
+        :meth:`oldest_pending_comment_id` still sees every unsent reporter
+        comment regardless of its schedule, because a comment that jumped an
+        older unsent sibling is wrong permanently rather than merely late.
+        """
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_comments
+                           SET external_attempts = external_attempts + 1,
+                               next_attempt_at = current_timestamp + make_interval(
+                                   secs => LEAST(
+                                       :max_seconds,
+                                       :base_seconds * (2 ^ LEAST(external_attempts, 12))
+                                   )
+                               )
+                         WHERE id = :id
+                        RETURNING external_attempts
+                        """
+                    ),
+                    {
+                        "id": comment_id,
+                        "base_seconds": max(1, int(base_seconds)),
+                        "max_seconds": max(1, int(max_seconds)),
+                    },
+                ).scalar()
+                or 0
+            )
+
+    def mark_comment_external_error(self, comment_id: str, *, error: str | None) -> None:
+        """The comment-level counterpart. Same clearable contract.
+
+        It exists separately because a comment whose issue answers 404 would
+        otherwise retry for ever on its own schedule.
+        """
+        self._update_comment(comment_id, "external_error = :err", {"err": error})
+
+    def list_pending_reports(
+        self,
+        *,
+        cutover_at: datetime | None,
+        limit: int = 50,
+        screenshot_deadline: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Reports filed at or after ``cutover_at`` that have not been sent.
+
+        **``cutover_at=None`` selects NOTHING.** Unset means "mirror
+        nothing", never "mirror everything" — and ``support_config.
+        cutover_at()`` also returns ``None`` for an UNPARSEABLE value, so a
+        typo in the operator's config must fail toward silence. The other
+        direction backfills a tenant that has run Agnes for months: one
+        ticket per historical report and one email per ticket, to people who
+        filed long ago. That is not a mistake anybody can take back.
+
+        **A locally resolved report is excluded.** ``resolve()`` deliberately
+        permits closing a report with no ``external_key`` — an instance with
+        no tracker, or one whose send has not landed, must still be able to
+        work its own queue. Filing such a report afterwards would raise a
+        ticket for something already closed, MAIL the reporter about it, and
+        hand the tracker ownership of its status, so the next inbound
+        snapshot would reopen it.
+
+        The comparison is ``>=`` so a report filed in the same instant the
+        operator named is mirrored. ``limit`` is what bounds one tick.
+
+        **Ordered by ``next_attempt_at``, which is oldest-first until
+        something fails.** A new report is eligible immediately, so on a
+        healthy instance this is exactly the filing order. What it adds is
+        fairness under failure: the window is ordered with a ``LIMIT``, and a
+        transient failure deliberately writes no marker, so ordering by
+        ``created_at`` let a report the tracker keeps refusing sit at the head
+        of the queue for ever. Fifty of those filled every future batch and
+        report fifty-one was never attempted — outbound support stopped
+        entirely, for the newest reports, silently. A failed attempt now pushes
+        the row into the future and it yields its slot.
+
+        **A report still waiting for its screenshot is held back**, until
+        ``screenshot_deadline``. The attachment rides the file operation and
+        there is no "attach it later", so a tick that files during the upload
+        window costs that report its screenshot permanently. The deadline is
+        what keeps the deferral from being unbounded: a capture that never
+        arrives costs a delay, never the report itself. ``None`` disables the
+        hold entirely, which is what a caller that does not care about
+        attachments passes.
+        """
+        if cutover_at is None:
+            return []
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        # Deliberately NOT `_ROW_SELECT`: that carries a
+                        # correlated COUNT(*) of comments per row, and the
+                        # send path never reads it — up to `limit` wasted
+                        # subqueries per tick for a discarded column.
+                        # Only the id: `deliver_report` takes one and
+                        # re-reads the row itself, so selecting more would
+                        # read every pending report twice per tick.
+                        """SELECT r.id FROM issue_reports r
+                             WHERE r.external_key IS NULL
+                                AND r.external_error IS NULL
+                                AND r.status <> 'resolved'
+                                AND r.created_at >= :cutover
+                                AND r.next_attempt_at <= current_timestamp
+                                AND (
+                                     NOT r.screenshot_expected
+                                     OR r.screenshot_path IS NOT NULL
+                                     OR CAST(:shot_deadline AS timestamptz) IS NULL
+                                     OR r.created_at <= CAST(:shot_deadline AS timestamptz)
+                                )
+                              ORDER BY r.next_attempt_at, r.number
+                              LIMIT :limit"""
+                    ),
+                    {
+                        "cutover": cutover_at,
+                        "limit": max(1, min(int(limit), 500)),
+                        "shot_deadline": screenshot_deadline,
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        return [{"id": r["id"]} for r in rows]
+
+    def list_pending_comments(self, *, limit: int = 100, per_issue_limit: int = 20) -> list[dict[str, Any]]:
+        """Reporter comments that are SENDABLE NOW, grouped by issue.
+
+        Three conditions, each load-bearing:
+
+        * ``author_kind = 'reporter'`` — an admin's reply in ``/admin/issues``
+          is excluded because the outbound attribution is built from the
+          reporter, so sending one would put an admin's words under the
+          reporter's name. Widening this needs an author on the contract
+          first, not just a different ``WHERE``.
+        * ``external_comment_id IS NULL`` — the echo guard. A comment that
+          ARRIVED from the tracker already carries its id, and authorship
+          cannot tell the two apart: both reply channels produce
+          reporter-authored comments.
+        * ``external_error IS NULL`` — same clearable non-retryable contract
+          as the report level.
+
+        **Joined to the report, so this means "sendable now" rather than
+        merely "unsent".** The tracker resolves the ticket from the Agnes
+        issue id, so a comment whose report has not filed has nowhere to land,
+        and one whose report carries a permanent error never will. Without the
+        join those comments stay queued for ever — and since the window is
+        capped, one chatty reporter on a report that failed to file would hold
+        a fixed slice of every tick indefinitely while other issues' replies
+        were never reached.
+
+        **A thread's eligibility is its OLDEST pending comment's schedule, not
+        each row's own.** Filtering `next_attempt_at` per row looks equivalent
+        and is not: it removes only the backed-off oldest comment, leaving its
+        later siblings in the window — where ``_deliver_comment`` refuses every
+        one of them, because they are not the thread's oldest unsent comment.
+        The thread would then occupy up to ``per_issue_limit`` rows per tick
+        while sending nothing, which is the starvation this schedule exists to
+        prevent, wearing a different hat. ``FIRST_VALUE`` carries the oldest
+        row's due time across the partition so the whole thread stands down
+        together.
+
+        **No one issue may take more than ``per_issue_limit`` of the
+        window.** Groups are ordered by their oldest pending comment, so a
+        thread whose OLDEST comment keeps failing sorts first for ever — and a
+        chatty one would then fill the whole window, leaving every tick to do
+        one failed send, ninety-nine skips and no useful work for anybody
+        else. That is the same starvation the report JOIN above prevents, one
+        level in; capping each issue's slice bounds what one stuck thread can
+        do to everyone else's replies.
+
+        **Ordered by each issue's OLDEST pending comment, then by time.**
+        Grouping is what lets the caller stop one issue at its first failure
+        without abandoning the rest of the batch. Ordering the GROUPS by
+        ``MIN(created_at)`` rather than by ``issue_id`` is what makes the
+        window time-fair: ids are ``iss_<random hex>``, so ordering by the id
+        picks which issues make the cut at random and starves the rest.
+        Within an issue it is strictly oldest-first, because a failed first
+        comment and a delivered second puts the conversation backwards in the
+        tracker permanently — nothing reorders a thread after the fact.
+        """
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT * FROM (
+                            SELECT c.*,
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY c.issue_id ORDER BY c.created_at, c.id
+                                   ) AS rn,
+                                   MIN(c.created_at) OVER (PARTITION BY c.issue_id) AS thread_started,
+                                   FIRST_VALUE(c.next_attempt_at) OVER (
+                                       PARTITION BY c.issue_id ORDER BY c.created_at, c.id
+                                   ) AS thread_due
+                              FROM issue_comments c
+                              JOIN issue_reports r ON r.id = c.issue_id
+                             WHERE c.author_kind = 'reporter'
+                               AND c.external_comment_id IS NULL
+                               AND c.external_error IS NULL
+                               AND r.external_key IS NOT NULL
+                               AND r.external_error IS NULL
+                        ) ranked
+                         WHERE rn <= :per_issue
+                           AND thread_due <= current_timestamp
+                         ORDER BY thread_started, issue_id, created_at, id
+                         LIMIT :limit
+                        """
+                    ),
+                    {
+                        "limit": max(1, min(int(limit), 500)),
+                        "per_issue": max(1, min(int(per_issue_limit), 100)),
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        # `rn` / `thread_started` are windowing scaffolding, not columns of
+        # the row the caller handles.
+        return [{k: v for k, v in dict(r).items() if k not in ("rn", "thread_started", "thread_due")} for r in rows]
+
+    #: Every column that describes the external link, cleared together. The
+    #: fence is in here for a reason of its own: left behind, a timestamp
+    #: from the link that was just removed keeps refusing every later
+    #: snapshot that is not newer than it, which is the same "stuck for
+    #: ever" failure the unlink exists to end, one layer down. A sender bug
+    #: that stamped a FUTURE timestamp is the worst version of it.
+    #:
+    #: ``issue_comments.external_comment_id`` is deliberately NOT in here:
+    #: repairing a thread merged onto the wrong report is a different
+    #: repair, and clearing those ids would orphan comments the tracker
+    #: still owns and re-arm them for sending.
+    _EXTERNAL_COLUMNS = (
+        "external_key",
+        "external_filed_at",
+        "external_updated_at",
+        "external_error",
+        "external_category",
+    )
+
+    def clear_external_link(self, issue_id: str) -> dict[str, Any] | None:
+        """Release a report from the external tracker that owns its status.
+
+        Returns the refreshed row plus ``cleared_external_key``; ``None``
+        when there is no such report; raises
+        :class:`IssueNotExternallyManaged` when the report is neither linked
+        NOR stamped with a send failure — when nothing is holding it.
+
+        **It releases a permanently-failed report too, not only a linked
+        one.** ``external_error`` is documented as clearable precisely so one
+        misclassified failure cannot strand a report for ever — but such a
+        report never got a key, so keying this on ``external_key`` alone
+        would leave the stranded rows with no route out at all. That is this
+        feature's own trap, one column over.
+
+        **The counterpart to ``resolve()``'s ``external_key IS NULL``
+        guard.** Setting the key hands a report's status to the tracker, and
+        until this existed nothing could hand it back: a sender pushing a
+        wrong ``issue_id``, or a tracker that no longer exists, left the
+        report unresolvable on every surface with SQL as the only recovery.
+
+        **It RELEASES rather than severs.** A tracker that still holds the
+        item re-asserts it on its next push (``apply_external_change``
+        COALESCEs the key back on), so an unnecessary unlink undoes itself.
+        Nothing tombstones the report against a re-link, on purpose: that
+        would trade this trap for a report that can never be linked again.
+
+        **``SELECT … FOR UPDATE`` first, which is the opposite of
+        ``resolve()``** and not an oversight. ``resolve()`` cannot read
+        first because two admins would both see ``status='open'`` and both
+        win; the guarded UPDATE is what makes the database the arbiter
+        there. Here the OLD key is the point — it is what the audit row and
+        the admin's confirmation name, and Postgres cannot ``RETURNING`` a
+        value the same statement overwrote. The row lock is what makes the
+        read-then-write atomic: a concurrent unlink, or an inbound push
+        re-linking, blocks until this transaction commits instead of
+        interleaving with it.
+        """
+        # Built from a class constant, never from caller input.
+        assignments = ", ".join(f"{column} = NULL" for column in self._EXTERNAL_COLUMNS)
+        with self._engine.begin() as conn:
+            # `status` rides along on the SAME locked read, so the refusal
+            # below can carry it. A caller that looked it up afterwards
+            # would be racing a concurrent `resolve()` in either direction.
+            current = (
+                conn.execute(
+                    sa.text("SELECT external_key, external_error, status FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if current is None:
+                return None
+            cleared = current["external_key"]
+            # `is None`, NOT falsiness. `resolve()`'s guard is `external_key
+            # IS NULL`, so an EMPTY STRING is externally managed as far as
+            # it is concerned — the report is refused there. Treating `''`
+            # as "nothing to clear" here would refuse the one route that
+            # can free it, which is this feature's own trap reappearing at
+            # the edge. The receiver already normalises a blank `issue_key`
+            # to NULL (`app/api/support.py::_text`), but
+            # `mark_external_filed` does not, so the state is one unguarded
+            # caller away rather than impossible.
+            # A report stamped with a permanent SEND failure is stuck in
+            # the same way and has the same one route out — and it never got
+            # a key, so keying this on `external_key` alone would refuse
+            # exactly the rows that most need releasing. Both states are
+            # "the external mirror is holding this report".
+            if cleared is None and current["external_error"] is None:
+                raise IssueNotExternallyManaged(issue_id, status=current["status"])
+            conn.execute(
+                sa.text(
+                    f"UPDATE issue_reports SET {assignments}, external_attempts = 0, "
+                    "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
+                ),
+                {"id": issue_id},
+            )
+            # **Release the report's COMMENTS from their own stamps too.**
+            # The operator is here because the link was wrong, and the send
+            # failures recorded against this thread were recorded through
+            # that same wrong link — a tracker that answered 404 for the
+            # report answered 404 for every reply on it. Leaving those
+            # stamped would release the report and leave its conversation
+            # stranded, with no route out but SQL.
+            #
+            # Only the failure stamp. `external_comment_id` stays, here as
+            # in `_EXTERNAL_COLUMNS`: it is the echo guard, and clearing it
+            # would re-send comments the tracker already holds.
+            released_comments = int(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comments SET external_error = NULL, external_attempts = 0, "
+                        "       next_attempt_at = current_timestamp "
+                        "WHERE issue_id = :id AND external_error IS NOT NULL"
+                    ),
+                    {"id": issue_id},
+                ).rowcount
+                or 0
+            )
+            # The backoff is reset with the rest: a report whose attempts
+            # pushed `next_attempt_at` hours out would otherwise be released
+            # into a queue that will not look at it until then.
+        row = self.get(issue_id)
+        if row is None:
+            return None
+        return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
 
     def mark_comment_external(self, comment_id: str, *, external_comment_id: str) -> None:
         """Record the id the tracker gave a comment Agnes sent.
@@ -426,11 +980,7 @@ class IssueReportsPgRepository:
         This is the echo guard: the next inbound snapshot carries that
         comment back and skips it on this id.
         """
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comments SET external_comment_id = :ext WHERE id = :id"),
-                {"ext": external_comment_id, "id": comment_id},
-            )
+        self._update_comment(comment_id, "external_comment_id = :ext", {"ext": external_comment_id})
 
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
         self._update(issue_id, "screenshot_path = :v", {"v": relative_path})
@@ -462,6 +1012,18 @@ class IssueReportsPgRepository:
             params = {**params, "status": status}
         with self._engine.connect() as conn:
             return int(conn.execute(sa.text(f"SELECT COUNT(*) FROM issue_reports WHERE {where}"), params).scalar() or 0)
+
+    def _update_comment(self, comment_id: str, set_clause: str, params: dict[str, Any]) -> None:
+        """Comment-level sibling of :meth:`_update`.
+
+        ``issue_comments`` has no ``updated_at``, which is the one reason this
+        is not the same helper.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(f"UPDATE issue_comments SET {set_clause} WHERE id = :id"),
+                {**params, "id": comment_id},
+            )
 
     def _update(self, issue_id: str, set_clause: str, params: dict[str, Any]) -> None:
         with self._engine.begin() as conn:
