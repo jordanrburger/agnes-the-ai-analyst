@@ -380,3 +380,48 @@ def test_the_send_is_not_gated_on_the_warehouse_attach_allowlist(monkeypatch):
 
     assert sender.post_file(_row()).ok
     assert sent["url"] == "https://intake.example.com/x1"
+
+
+def test_a_cleartext_intake_url_never_gets_the_secret(monkeypatch, caplog):
+    """A typo in the scheme must not put the bearer token on the wire.
+
+    Every request this module makes carries a >=32-character shared secret in
+    an `Authorization` header, and `support_config` does no scheme validation
+    at all — so `http://` in `instance.yaml` or the env would ship that secret
+    in cleartext on every send, for ever, with nothing in the failure path
+    noticing. The refusal is BEFORE the post, not a transport error after it.
+    """
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "http://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
+
+    with caplog.at_level("ERROR"):
+        result = sender.post_file(_row())
+
+    assert sent == {}, "the secret reached the wire over cleartext"
+    assert result.ok is False
+    # Retryable, never stamped: the fix is configuration, and the queued
+    # reports have to survive it.
+    assert result.permanent_error is None
+    assert "AGNES_SUPPORT_INTAKE_URL" in caplog.text
+    assert "s" * 40 not in caplog.text
+
+
+def test_the_pooled_client_refuses_to_downgrade_to_cleartext(monkeypatch):
+    """The other half, which no other test in this file reaches.
+
+    Every test here patches `_client()` itself, so the client's own
+    construction — and the `https_only` it is built with — was never
+    exercised by anything. `_refuse_cleartext` checks the CONFIGURED url; only
+    the transport can refuse a redirect that downgrades mid-chain, and that is
+    the hop an attacker controls.
+    """
+    monkeypatch.setattr(sender, "_shared_client", None)
+
+    client = sender._client()
+
+    try:
+        assert client._transport._https_only is True
+    finally:
+        # Do not leave a real client behind for the rest of the session.
+        sender._shared_client = None

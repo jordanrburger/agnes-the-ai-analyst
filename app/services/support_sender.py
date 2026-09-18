@@ -122,13 +122,21 @@ def _client() -> httpx.Client:
     worker tick draining up to 150 sends would pay 150 times, alongside 150
     fresh TLS handshakes to one host. Same pattern as
     ``src/marketplace_asset_mirror.py``.
+
+    **``https_only=True``, matching the only other credential-carrying egress
+    in this codebase** (``connectors/mcp/oauth_client.py``: "must never
+    downgrade to cleartext, even mid-redirect-chain"). Every request this
+    client makes carries a >=32-character bearer secret, and the flag rejects
+    a plain ``http://`` scheme on the initial request AND on every redirect
+    hop — which is the half ``_refuse_cleartext`` below cannot check, because
+    a redirect target is not the configured URL.
     """
     global _shared_client
     with _client_lock:
         if _shared_client is None:
             from src.net.ssrf_safe_client import build_client
 
-            _shared_client = build_client(timeout=_TIMEOUT_SECONDS, https_only=False)
+            _shared_client = build_client(timeout=_TIMEOUT_SECONDS, https_only=True)
         return _shared_client
 
 
@@ -213,6 +221,32 @@ def _classify(status: int, body: Any, url: str, op: str) -> SendResult:
     return SendResult()
 
 
+def _refuse_cleartext(url: str, *, op: str) -> bool:
+    """Whether this URL may carry the bearer secret. ``False`` = do not send.
+
+    The client is built ``https_only=True``, so a cleartext URL would be
+    refused by the transport anyway — but it would surface as the generic
+    "could not reach the tracker" of :func:`_post`'s transport handler, which
+    is exactly the wrong thing to tell an operator whose problem is a typo in
+    a scheme. This says what is wrong and names the variable to fix.
+
+    **Retryable, and nothing is stamped.** The fix is a configuration change,
+    after which the queued reports must still go — stamping ``external_error``
+    would strand the whole backlog behind a typo, the same blast radius
+    ``_classify`` refuses to accept for a bad secret.
+    """
+    if url.lower().startswith("https://"):
+        return True
+    logger.error(
+        "support %s refused: AGNES_SUPPORT_INTAKE_URL is not https (scheme %r). "
+        "The intake secret would go out in cleartext, so nothing was sent. "
+        "Nothing is stamped — fix the URL and the queue drains on the next tick.",
+        op,
+        url.split("://", 1)[0] if "://" in url else "<none>",
+    )
+    return False
+
+
 def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
     """POST one operation: the response body, or the failure to report.
 
@@ -229,6 +263,8 @@ def _post(payload: dict[str, Any], *, op: str) -> dict[str, Any] | SendResult:
         # Not an error: an instance that configures no tracker simply does
         # not mirror. Silent by design — logging per report would fill the
         # log of every instance that has never turned this on.
+        return SendResult()
+    if not _refuse_cleartext(url, op=op):
         return SendResult()
 
     # NOT gated on AGNES_REMOTE_ATTACH_HOST_ALLOWLIST, deliberately, though

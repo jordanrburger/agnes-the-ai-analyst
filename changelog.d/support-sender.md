@@ -26,3 +26,10 @@
   once sent, so the queue stays near-empty while `issue_reports` /
   `issue_comments` grow — without these, every retry tick was a full scan of
   both tables to find nothing.
+
+### Fixed
+- The admin unlink route (`POST /api/admin/issues/{id}/unlink-external`) now
+  also releases a report the outbound sender stamped with a permanent failure,
+  not only one holding a tracker key. Such a report never got a key, so the
+  old condition refused exactly the rows that most needed releasing — a
+  mistyped intake URL could stamp a backlog with raw SQL as the only way back.

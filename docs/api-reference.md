@@ -3177,7 +3177,17 @@ re-asserts ownership on its next push (`apply_external_change` restores the
 key), so an unnecessary unlink undoes itself and nothing tombstones the
 report against a re-link. `409 not_externally_managed` when there was no link
 — never a silent `200`, which would put an audit row on the record for an
-unlink that released nothing. The fence (`external_updated_at`) is cleared
+unlink that released nothing.
+
+It also releases a report the OUTBOUND sender stamped with a permanent
+failure (`external_error` set, no `external_key`). That stamp takes a report
+out of the send queue until a human clears it, and such a report never got a
+key — so keying the release on `external_key` alone would refuse exactly the
+rows that most need it, which is this feature's own trap one column over. The
+ordinary case is a mistyped intake URL stamping a backlog: the operator fixes
+the URL, and this is the route back into the queue that is not raw SQL. A
+report holding neither a key nor an error is still `409` —
+"nothing is holding this report" is unchanged. The fence (`external_updated_at`) is cleared
 with the rest for a reason of its own: left behind it would refuse every
 later snapshot that is not newer than it, which is the same "stuck for ever"
 failure one layer down.
