@@ -24,7 +24,11 @@
   background: var(--surface, #fff); font: inherit; }
 /* `.obs-btn` rules deleted — buttons render via `ds.button(variant=
    'secondary', size='sm')` carrying canonical .btn family. */
-.obs-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+/* auto-fit, not a fixed count: the row went from four cards to five when
+   cost joined it, and a hard `repeat(5, 1fr)` squeezes every card below
+   its own number at tablet width. */
+.obs-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px; margin-bottom: 16px; }
 .obs-kpi { text-align: left; padding: 14px 16px; border: 1px solid var(--border, #e5e7eb);
   border-radius: 8px; background: var(--surface, #fff); cursor: pointer;
   display: flex; flex-direction: column; gap: 4px; }
@@ -143,6 +147,12 @@
       <span class="obs-kpi-value" id="skpi-rate">—</span>
       <span class="obs-kpi-sub" id="skpi-rate-sub">—</span>
     </button>
+    <button class="obs-kpi" data-quick="cost" type="button"
+            title="Priced per session on its own model — input, output and both cache kinds — by the same table the rest of Agnes bills with.">
+      <span class="obs-kpi-label">Cost</span>
+      <span class="obs-kpi-value" id="skpi-cost">—</span>
+      <span class="obs-kpi-sub" id="skpi-tokens">—</span>
+    </button>
   </section>
 
   <section class="obs-filters" aria-label="Filter sessions">
@@ -160,6 +170,15 @@
       <label for="sx-model">Model</label>
       <select id="sx-model" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
       {{ ds.dropdown(id='sx-model-dd', target='sx-model', aria_label='Filter by model',
+                     options=[{'value': '', 'label': 'Any'}]) }}
+    </div>
+    <div class="obs-filter">
+      <label for="sx-source">Surface</label>
+      {# Options come from /api/admin/sessions/facets like the two above —
+         `chat` is an exported web-chat conversation, `cli` a Claude Code
+         session pushed from a laptop. #}
+      <select id="sx-source" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
+      {{ ds.dropdown(id='sx-source-dd', target='sx-source', aria_label='Filter by surface',
                      options=[{'value': '', 'label': 'Any'}]) }}
     </div>
     <div class="obs-filter">
@@ -182,7 +201,7 @@
     <table class="obs-table" id="sx-table">
       <thead id="sx-thead"></thead>
       <tbody id="sx-rows">
-        <tr><td colspan="7" class="obs-empty">Loading…</td></tr>
+        <tr><td colspan="9" class="obs-empty">Loading…</td></tr>
       </tbody>
     </table>
     <div class="obs-table-footer">
@@ -207,6 +226,7 @@
       window:      parseInt(p.get('window'), 10) || 10080,
       username:    p.get('username') || '',
       model:       p.get('model') || '',
+      source:      p.get('source') || '',
       only_errors: p.get('only_errors') === '1',
       q:           p.get('q') || '',
       sort:        p.get('sort') || 'started_at:desc',
@@ -218,6 +238,7 @@
     if (state.window !== 10080) p.set('window', state.window);
     if (state.username) p.set('username', state.username);
     if (state.model) p.set('model', state.model);
+    if (state.source) p.set('source', state.source);
     if (state.only_errors) p.set('only_errors', '1');
     if (state.q) p.set('q', state.q);
     if (state.sort && state.sort !== 'started_at:desc') p.set('sort', state.sort);
@@ -227,6 +248,7 @@
   }
   const $ = id => document.getElementById(id);
   const winSel = $('sx-window'), fUser = $('sx-user'), fModel = $('sx-model');
+  const fSource = $('sx-source');
   const fErr = $('sx-errors'), fQ = $('sx-q'), fReset = $('sx-reset');
   const thead = $('sx-thead'), tbody = $('sx-rows');
   const rowCount = $('sx-row-count'), prevBtn = $('sx-prev'), nextBtn = $('sx-next');
@@ -259,6 +281,7 @@
     p.set('since_minutes', state.window);
     if (state.username) p.set('username', state.username);
     if (state.model) p.set('model', state.model);
+    if (state.source) p.set('source', state.source);
     if (state.only_errors) p.set('only_errors', 'true');
     if (state.q) p.set('q', state.q);
     return p;
@@ -281,6 +304,25 @@
     if (n < 3600)   return Math.round(n / 60) + 'm';
     return (n / 3600).toFixed(1) + 'h';
   }
+  function fmtTokens(n) {
+    if (n == null) return '—';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+    return String(n);
+  }
+  // Sub-cent sessions are the common case on a short run, so a flat 2-dp
+  // format would print "$0.00" for most rows and lose the only signal the
+  // column carries. A null is a dash, never a zero — see `_tokens_and_cost`
+  // in app/api/admin_sessions.py for why the two are different statements.
+  function fmtCost(v) {
+    if (v == null) return '—';
+    const n = Number(v);
+    if (!isFinite(n)) return '—';
+    if (n === 0) return '$0';
+    if (n < 0.01) return '$' + n.toFixed(4);
+    if (n < 100) return '$' + n.toFixed(2);
+    return '$' + Math.round(n).toLocaleString();
+  }
   function fmtTime(iso) {
     if (!iso) return '—';
     const d = new Date(iso);
@@ -299,12 +341,17 @@
     const d = await get('/api/admin/sessions/facets?since_minutes=' + state.window);
     fillSelect(fUser,  d.users  || [], state.username);
     fillSelect(fModel, d.models || [], state.model);
+    fillSelect(fSource, d.sources || [], state.source, SOURCE_LABELS);
   }
-  function fillSelect(sel, items, current) {
+  //  The stored value is the file-shape discriminator; these are what an
+  //  operator calls the two surfaces.
+  const SOURCE_LABELS = { chat: 'Web chat', cli: 'Claude Code' };
+  function fillSelect(sel, items, current, labels) {
     while (sel.options.length > 1) sel.remove(1);
     items.forEach(it => {
       const o = document.createElement('option');
-      o.value = it.value; o.textContent = it.value + ' (' + it.count + ')';
+      o.value = it.value;
+      o.textContent = ((labels && labels[it.value]) || it.value) + ' (' + it.count + ')';
       sel.appendChild(o);
     });
     if (current) sel.value = current;
@@ -350,6 +397,8 @@
     $('skpi-rate').textContent     = (d.tool_error_rate * 100).toFixed(2) + '%';
     $('skpi-rate-sub').textContent = fmtN(d.tool_errors_total) + ' of '
       + fmtN(d.tool_calls_total) + ' tool calls';
+    $('skpi-cost').textContent   = fmtCost(d.cost_usd_total);
+    $('skpi-tokens').textContent = fmtTokens(d.tokens_total) + ' tokens';
     renderNarrative(d);
   }
   function renderNarrative(d) {
@@ -357,6 +406,7 @@
     const bits = [];
     if (state.username)    bits.push('user: ' + escapeHtml(state.username));
     if (state.model)       bits.push('model: ' + escapeHtml(state.model));
+    if (state.source)      bits.push('surface: ' + escapeHtml(SOURCE_LABELS[state.source] || state.source));
     if (state.only_errors) bits.push('errors only');
     if (state.q)           bits.push('search: "' + escapeHtml(state.q) + '"');
     const f = bits.length ? ' · filters: ' + bits.join(', ') : '';
@@ -368,11 +418,12 @@
       '<b>' + fmtN(d.sessions_total) + '</b> sessions in ' + win +
       ' · <b>' + fmtN(d.distinct_users) + '</b> users' +
       ' · <b>' + fmtN(d.error_sessions) + '</b> with errors' +
-      ' · tool error rate <b>' + (d.tool_error_rate * 100).toFixed(2) + '%</b>' + f + '.';
+      ' · tool error rate <b>' + (d.tool_error_rate * 100).toFixed(2) + '%</b>' +
+      ' · <b>' + fmtCost(d.cost_usd_total) + '</b> spent' + f + '.';
   }
 
   async function loadTable() {
-    tbody.innerHTML = '<tr><td colspan="7" class="obs-empty">Loading…</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="obs-empty">Loading…</td></tr>';
     const p = buildBase();
     p.set('sort', state.sort);
     p.set('limit', '50'); p.set('offset', state.offset);
@@ -387,13 +438,21 @@
       '<th data-sort="active_seconds" class="obs-num"><button type="button">Active <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="tool_calls" class="obs-num"><button type="button">Tool calls <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="tool_errors" class="obs-num"><button type="button">Errors <span class="obs-sort-arrow"></span></button></th>' +
+      '<th data-sort="total_tokens" class="obs-num"><button type="button">Tokens <span class="obs-sort-arrow"></span></button></th>' +
+      // Cost is derived from the row\'s tokens and its model, and pricing
+      // lives in src/llm_pricing.py — the one place token counts become
+      // USD. Sorting happens in SQL, so a sortable Cost header would mean
+      // restating that price table in SQL: a second definition of what a
+      // token costs, free to drift from the one that bills. Tokens sorts
+      // instead, and within a single model the two orders agree.
+      '<th class="obs-num" title="Priced on each session\'s own model. Not sortable — see the comment in this template.">Cost</th>' +
       '<th data-sort="primary_model"><button type="button">Model <span class="obs-sort-arrow"></span></button></th>' +
       '<th>Actions</th>' +
       '</tr>';
     wireSort();
 
     if (!d.rows.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="obs-empty">No sessions match these filters.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="9" class="obs-empty">No sessions match these filters.</td></tr>';
       rowCount.textContent = '0 of 0';
       prevBtn.hidden = state.offset === 0;
       nextBtn.hidden = true;
@@ -448,12 +507,24 @@
       const callsTotal = (r.tool_calls || 0) + (r.mcp_calls || 0) + (r.subagent_dispatches || 0);
       const callsTitle = (r.tool_calls || 0) + ' native · ' + (r.mcp_calls || 0)
                        + ' MCP · ' + (r.subagent_dispatches || 0) + ' subagent';
+      // The split matters for reading the cost beside it: a cache read is a
+      // tenth of an input token's price and a cache write a multiple of it.
+      const tokensTitle = r.total_tokens == null
+        ? ' title="No usage recorded for this session yet."'
+        : ' title="' + [
+            fmtN(Number(r.input_tokens) || 0) + ' in',
+            fmtN(Number(r.output_tokens) || 0) + ' out',
+            fmtN(Number(r.cache_read_tokens) || 0) + ' cache read',
+            fmtN(Number(r.cache_creation_tokens) || 0) + ' cache write',
+          ].join(' · ') + '"';
       tr.innerHTML =
         '<td' + whenTitle + '>' + escapeHtml(fmtTime(r.started_at)) + idHint + '</td>' +
         '<td>' + escapeHtml(r.username || '—') + '</td>' +
         '<td class="obs-num">' + escapeHtml(fmtDuration(r.active_seconds)) + '</td>' +
         '<td class="obs-num" title="' + callsTitle + '">' + fmtN(callsTotal) + '</td>' +
         '<td class="obs-num">' + errCell + '</td>' +
+        '<td class="obs-num"' + tokensTitle + '>' + escapeHtml(fmtTokens(r.total_tokens)) + '</td>' +
+        '<td class="obs-num">' + escapeHtml(fmtCost(r.cost_usd)) + '</td>' +
         '<td>' + escapeHtml(r.primary_model || '—') + '</td>' +
         '<td><a href="' + viewerHref + '">View transcript</a></td>';
       tr.addEventListener('click', e => {
@@ -489,12 +560,17 @@
       if (k === 'errors' || k === 'errrate') {
         state.only_errors = true; fErr.checked = true;
         state.sort = 'tool_errors:desc';
+      } else if (k === 'cost') {
+        // Tokens, not cost: the sort runs in SQL and only tokens exist
+        // there (see the Cost header comment). It is the same order for
+        // any one model and a close proxy across them.
+        state.sort = 'total_tokens:desc';
       } else if (k === 'users') {
         // no-op: user is already in the facet dropdown
         fUser.focus(); return;
       } else {
-        Object.assign(state, { username:'', model:'', only_errors:false, q:'' });
-        fUser.value=''; fModel.value=''; fErr.checked=false; fQ.value='';
+        Object.assign(state, { username:'', model:'', source:'', only_errors:false, q:'' });
+        fUser.value=''; fModel.value=''; fSource.value=''; fErr.checked=false; fQ.value='';
       }
       state.offset = 0; writeUrl(); refreshAll();
     });
@@ -503,6 +579,7 @@
   winSel.addEventListener('change', () => { state.window = parseInt(winSel.value, 10); state.offset = 0; writeUrl(); refreshAll(); });
   fUser.addEventListener('change',  () => { state.username = fUser.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fModel.addEventListener('change', () => { state.model = fModel.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
+  fSource.addEventListener('change', () => { state.source = fSource.value; state.offset = 0; writeUrl(); refreshOnFilter(); });
   fErr.addEventListener('change',   () => { state.only_errors = fErr.checked; state.offset = 0; writeUrl(); refreshOnFilter(); });
   let qDebounce;
   fQ.addEventListener('input', () => {
@@ -510,8 +587,8 @@
     qDebounce = setTimeout(() => { state.q = fQ.value; state.offset = 0; writeUrl(); refreshOnFilter(); }, 250);
   });
   fReset.addEventListener('click', () => {
-    Object.assign(state, { username:'', model:'', only_errors:false, q:'', offset:0 });
-    fUser.value=''; fModel.value=''; fErr.checked=false; fQ.value='';
+    Object.assign(state, { username:'', model:'', source:'', only_errors:false, q:'', offset:0 });
+    fUser.value=''; fModel.value=''; fSource.value=''; fErr.checked=false; fQ.value='';
     writeUrl(); refreshAll();
   });
   prevBtn.addEventListener('click', () => { state.offset = Math.max(0, state.offset - 50); writeUrl(); loadTable().catch(()=>{}); });

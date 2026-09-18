@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.admin_user_sessions import _SESSION_FILE_RE, _session_data_dir
 from app.auth.access import require_admin
 from services.session_pipeline.lib import parse_jsonl_text
+from src.llm_pricing import cost_usd
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -47,6 +48,47 @@ def _window_since(since_minutes: int) -> datetime:
     return datetime.now(UTC) - timedelta(minutes=since_minutes)
 
 
+#: The four token kinds a summary row records, in the order
+#: ``src.llm_pricing.cost_usd`` takes them.
+_TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+
+def _token_counts(row: dict) -> dict[str, int]:
+    return {k: int(row.get(k) or 0) for k in _TOKEN_KINDS}
+
+
+def _cost_of(model: str | None, counts: dict[str, int]) -> float:
+    return cost_usd(
+        model=model,
+        input_tokens=counts["input_tokens"],
+        output_tokens=counts["output_tokens"],
+        cache_read_tokens=counts["cache_read_tokens"],
+        cache_creation_tokens=counts["cache_creation_tokens"],
+    )
+
+
+def _tokens_and_cost(row: dict) -> tuple[int | None, float | None]:
+    """``(total tokens, USD)`` for one summary row — or ``(None, None)``.
+
+    A row whose four counters are all absent or zero has no measurement
+    behind it: the UsageProcessor has not summed this file's ``message.usage``
+    blocks yet, or the transcript carried none. That is not the same
+    statement as "this session cost nothing", so it prices to ``None`` and
+    the UI renders a dash — the same distinction the transcript viewer
+    already draws in its own header.
+
+    Cost comes from ``src.llm_pricing``, the one place token counts become
+    USD, priced on THIS row's model: an unrecognized or unrecorded model
+    resolves to that module's deliberately-expensive default rather than
+    being dropped.
+    """
+    counts = _token_counts(row)
+    total = sum(counts.values())
+    if total == 0:
+        return None, None
+    return total, round(_cost_of(row.get("primary_model"), counts), 6)
+
+
 # ---------------------------------------------------------------------------
 # GET /api/admin/sessions/list
 # ---------------------------------------------------------------------------
@@ -59,6 +101,13 @@ def list_sessions(
     model: str | None = None,
     only_errors: bool = False,
     q: str | None = None,
+    source: str | None = Query(
+        default=None,
+        pattern="^(chat|cli)$",
+        description="Surface the session came from: `chat` (an exported web-chat "
+        "conversation) or `cli` (a Claude Code session pushed from a laptop). "
+        "Omit for both.",
+    ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     sort: str = Query(default="started_at:desc"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -74,6 +123,7 @@ def list_sessions(
         "model": model,
         "only_errors": only_errors,
         "q": q,
+        "source": source,
         "anchor": anchor,
     }
     sort_col, _, sort_dir = sort.partition(":")
@@ -103,6 +153,11 @@ def list_sessions(
         # `<dir>/<file>` shape so the UI defaults to "_" instead of crashing.
         sf = d.get("session_file") or ""
         d["session_dir"] = sf.split("/", 1)[0] if "/" in sf else ""
+        # Tokens and USD are DERIVED here, not stored: the counters are on the
+        # row already, and pricing is model-aware (see `_tokens_and_cost`).
+        # Deriving per response also means a price-table correction reprices
+        # history on the next render instead of needing a backfill.
+        d["total_tokens"], d["cost_usd"] = _tokens_and_cost(d)
         out.append(d)
     return {
         "rows": out,
@@ -125,22 +180,33 @@ def kpis(
     model: str | None = None,
     only_errors: bool = False,
     q: str | None = None,
+    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
 ):
     since = _window_since(since_minutes)
-    k = usage_repo().sessions_kpis(
-        {
-            "since": since,
-            "username": username,
-            "model": model,
-            "only_errors": only_errors,
-            "q": q,
-            "anchor": anchor,
-        }
-    )
+    filters = {
+        "since": since,
+        "username": username,
+        "model": model,
+        "only_errors": only_errors,
+        "q": q,
+        "source": source,
+        "anchor": anchor,
+    }
+    repo = usage_repo()
+    k = repo.sessions_kpis(filters)
     tool_calls_total = k["tool_calls_total"]
     error_rate = (k["tool_errors_total"] / tool_calls_total) if tool_calls_total else 0.0
+
+    # Priced per model, then summed — never the other way round. The repo
+    # hands back one group per `primary_model` precisely so the window's cost
+    # is the sum of each model's own rate card; pooling the tokens first would
+    # charge a window of mixed models at whichever one won.
+    by_model = repo.sessions_token_totals_by_model(filters)
+    tokens_total = sum(sum(_token_counts(g).values()) for g in by_model)
+    cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in by_model)
+
     return {
         "sessions_total": k["sessions_total"],
         "distinct_users": k["distinct_users"],
@@ -148,6 +214,8 @@ def kpis(
         "tool_calls_total": tool_calls_total,
         "tool_errors_total": k["tool_errors_total"],
         "tool_error_rate": round(error_rate, 4),
+        "tokens_total": tokens_total,
+        "cost_usd_total": round(cost_total, 6),
     }
 
 

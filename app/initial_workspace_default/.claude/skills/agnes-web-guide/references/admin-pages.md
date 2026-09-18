@@ -129,7 +129,9 @@ anyone to one without checking `/admin/server-config` first. Each is one flag
 - `/admin/activity` — the audit log; also the cross-source "what failed
   today?" view.
 - `/admin/telemetry` — usage telemetry, query telemetry and the LLM cost table (every workload, priced at write time).
-- `/admin/sessions` — analyst (CLI) session transcripts.
+- `/admin/sessions` — session transcripts, with tokens and cost per session
+  and a Surface filter separating Claude Code (CLI) sessions from exported
+  web-chat ones.
 - `/admin/chat` — web-chat session transcripts.
 - `/admin/adoption` — adoption overview per user.
 - `/admin/session-analysis` — conversation facet analysis: task categories,

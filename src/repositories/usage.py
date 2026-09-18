@@ -553,6 +553,11 @@ class UsageRepository:
             where.append("(session_id LIKE ? OR session_file LIKE ?)")
             like = f"%{filters['q']}%"
             params.extend([like, like])
+        source = filters.get("source")
+        if source == "chat":
+            where.append(f"({UsageRepository._CHAT_FILE_PREDICATE})")
+        elif source == "cli":
+            where.append(f"NOT ({UsageRepository._CHAT_FILE_PREDICATE})")
         return " AND ".join(where), params
 
     # Any surface reporting "tool calls" to a user means ALL agent-initiated
@@ -561,6 +566,24 @@ class UsageRepository:
     # commands are user-typed, not tool calls.) COALESCE guards rows that
     # predate the columns. Mirrored in the sibling backend.
     _CALLS_SUM = "COALESCE(tool_calls, 0) + COALESCE(mcp_calls, 0) + COALESCE(subagent_dispatches, 0)"
+
+    # Every token a session was charged for, in one expression — the four
+    # counters the processor records, summed the way the transcript viewer's
+    # header sums them. Sortable, unlike the USD cost derived from it:
+    # pricing is model-aware and lives in `src/llm_pricing.py`, and restating
+    # that price table in SQL to sort on it would be a second definition of
+    # what a token costs. Mirrored in the sibling backend.
+    _TOKENS_SUM = (
+        "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) "
+        "+ COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)"
+    )
+
+    # An exported web-chat session is `<user_id>/chat-<chat_id>.jsonl`
+    # (app/chat/session_export.py); everything else in this table came off an
+    # analyst's laptop. Anchored at the BASENAME — a bare `LIKE '%chat-%'`
+    # would also claim a Claude Code session whose own id contains the
+    # string. Mirrored in the sibling backend.
+    _CHAT_FILE_PREDICATE = "(session_file LIKE 'chat-%' OR session_file LIKE '%/chat-%')"
 
     _SESSION_SORT_KEYS = {
         "started_at": "started_at",
@@ -571,6 +594,7 @@ class UsageRepository:
         "active_seconds": "active_seconds",
         "username": "username",
         "primary_model": "primary_model",
+        "total_tokens": f"({_TOKENS_SUM})",
     }
 
     _SESSION_COLS = [
@@ -646,6 +670,42 @@ class UsageRepository:
             "tool_errors_total": tool_errors_total,
         }
 
+    def sessions_token_totals_by_model(self, filters: dict) -> List[dict]:
+        """Token counters for the filtered window, GROUPED BY model.
+
+        Grouped rather than pooled because the caller turns these into USD,
+        and a token does not cost the same on every model: summing the
+        window's tokens first and pricing that total once would charge the
+        whole window at whichever model the caller happened to pick. The
+        grouping is tiny (an instance runs a handful of models) and pricing
+        stays where it belongs, in ``src/llm_pricing.py``.
+
+        ``model`` is ``None`` for rows whose ``primary_model`` was never
+        recorded — its own group, never folded into a neighbour, so the price
+        table's own "unknown model" guardrail is what decides it.
+        """
+        where_sql, params = self._sessions_where(filters)
+        rows = self.conn.execute(
+            f"""SELECT primary_model,
+                      SUM(COALESCE(input_tokens, 0)),
+                      SUM(COALESCE(output_tokens, 0)),
+                      SUM(COALESCE(cache_read_tokens, 0)),
+                      SUM(COALESCE(cache_creation_tokens, 0))
+               FROM usage_session_summary WHERE {where_sql}
+               GROUP BY primary_model""",
+            params,
+        ).fetchall()
+        return [
+            {
+                "model": r[0],
+                "input_tokens": int(r[1] or 0),
+                "output_tokens": int(r[2] or 0),
+                "cache_read_tokens": int(r[3] or 0),
+                "cache_creation_tokens": int(r[4] or 0),
+            }
+            for r in rows
+        ]
+
     def session_file_basenames_since(self, since: datetime) -> "set[str]":
         """Basenames of ``session_file`` for summaries whose arrival
         (``COALESCE(uploaded_at, started_at)``) is at/after *since* — the
@@ -657,7 +717,8 @@ class UsageRepository:
         return {r[0].rsplit("/", 1)[-1] for r in rows if r[0]}
 
     def sessions_facets(self, since: datetime) -> dict:
-        """Distinct usernames + models present in usage_session_summary for the window."""
+        """Distinct usernames + models + surfaces present in
+        usage_session_summary for the window."""
         users = self.conn.execute(
             "SELECT username, COUNT(*) AS n FROM usage_session_summary "
             "WHERE started_at >= ? AND username IS NOT NULL "
@@ -670,9 +731,16 @@ class UsageRepository:
             "GROUP BY primary_model ORDER BY n DESC LIMIT 30",
             [since],
         ).fetchall()
+        sources = self.conn.execute(
+            f"SELECT CASE WHEN {self._CHAT_FILE_PREDICATE} THEN 'chat' ELSE 'cli' END AS src, "
+            "COUNT(*) AS n FROM usage_session_summary "
+            "WHERE started_at >= ? GROUP BY src ORDER BY n DESC",
+            [since],
+        ).fetchall()
         return {
             "users": [{"value": r[0], "count": r[1]} for r in users],
             "models": [{"value": r[0], "count": r[1]} for r in models],
+            "sources": [{"value": r[0], "count": r[1]} for r in sources],
         }
 
     def get_session_summary(self, session_file: str) -> dict | None:

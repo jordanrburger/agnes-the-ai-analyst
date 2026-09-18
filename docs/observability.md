@@ -212,6 +212,31 @@ This endpoint stays the per-session chat view. For the cross-workload one —
 chat AND every server-side generation, priced the same way — see `llm-cost`
 in *LLM call ledger* below.
 
+### The sessions browser's own cost column
+
+`/admin/sessions` (`agnes admin sessions list` / `kpis`) shows **Tokens** and
+**Cost** per session and a **Cost** KPI for the filtered window. Same price
+table, different source: these are priced from `usage_session_summary`'s four
+token counters — what the UsageProcessor summed out of the session **JSONL**
+— whereas `chat-cost` above reads `chat_messages`, what the broker recorded
+live. For an exported chat conversation both describe the same turns, so
+treat a gap between them as a gap in one of the two *recordings*, not as two
+prices for one thing; `chat-cost`'s `cache_accounting` marker is usually
+what explains it.
+
+Each session is priced on its own `primary_model`, and the window's cost is
+the sum of per-model groups (`sessions_token_totals_by_model`) — never the
+window's pooled tokens charged at one rate, which would misprice any window
+that mixes models. A session whose counters are all absent shows a dash, not
+`$0.00`: the processor may simply not have summed that file yet, and that is
+not a measurement of zero spend.
+
+Cost is **derived per response, not stored**, so a correction to the price
+table reprices history on the next render with no backfill. The consequence
+is that it cannot be sorted on — sorting runs in SQL, and putting the price
+table there would be a second definition of what a token costs. Sort by
+`total_tokens` instead; within one model the two orders are the same.
+
 ## LLM call ledger — every call, priced once
 
 `llm_calls` (Postgres-only, migration `0117_llm_observability`, A3 ratchet —

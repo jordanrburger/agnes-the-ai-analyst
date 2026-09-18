@@ -71,6 +71,23 @@ _GROUP_BY_COLUMNS = {
 # columns. Mirrors the DuckDB sibling's `_CALLS_SUM`.
 _CALLS_SUM = "COALESCE(tool_calls, 0) + COALESCE(mcp_calls, 0) + COALESCE(subagent_dispatches, 0)"
 
+#: Every token a session was charged for, in one expression. Sortable, unlike
+#: the USD cost derived from it: pricing is model-aware and lives in
+#: `src/llm_pricing.py`, and restating that price table in SQL to sort on it
+#: would be a second definition of what a token costs. Mirrors the DuckDB
+#: sibling.
+_TOKENS_SUM = (
+    "COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0) "
+    "+ COALESCE(cache_read_tokens, 0) + COALESCE(cache_creation_tokens, 0)"
+)
+
+#: An exported web-chat session is `<user_id>/chat-<chat_id>.jsonl`
+#: (app/chat/session_export.py); everything else came off an analyst's laptop.
+#: Anchored at the BASENAME — a bare `LIKE '%chat-%'` would also claim a
+#: Claude Code session whose own id contains the string. Mirrors the DuckDB
+#: sibling.
+_CHAT_FILE_PREDICATE = "(session_file LIKE 'chat-%' OR session_file LIKE '%/chat-%')"
+
 _SESSION_SORT_KEYS = {
     "started_at": "started_at",
     "uploaded_at": "uploaded_at",
@@ -80,6 +97,7 @@ _SESSION_SORT_KEYS = {
     "active_seconds": "active_seconds",
     "username": "username",
     "primary_model": "primary_model",
+    "total_tokens": f"({_TOKENS_SUM})",
 }
 
 _SESSION_COLS = [
@@ -618,6 +636,11 @@ class UsagePgRepository:
         if filters.get("q"):
             where.append("(session_id LIKE :q OR session_file LIKE :q)")
             params["q"] = f"%{filters['q']}%"
+        source = filters.get("source")
+        if source == "chat":
+            where.append(f"({_CHAT_FILE_PREDICATE})")
+        elif source == "cli":
+            where.append(f"NOT ({_CHAT_FILE_PREDICATE})")
         return " AND ".join(where), params
 
     def sessions_count(self, filters: dict) -> int:
@@ -669,6 +692,36 @@ class UsagePgRepository:
             "tool_errors_total": tool_errors_total,
         }
 
+    def sessions_token_totals_by_model(self, filters: dict) -> List[dict]:
+        """Mirror of ``UsageRepository.sessions_token_totals_by_model`` — the
+        window's token counters GROUPED BY model, so the caller prices each
+        model's usage at its own rate instead of charging a pooled total at
+        whichever one it picked."""
+        where_sql, params = self._sessions_where(filters)
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT primary_model,
+                              SUM(COALESCE(input_tokens, 0)),
+                              SUM(COALESCE(output_tokens, 0)),
+                              SUM(COALESCE(cache_read_tokens, 0)),
+                              SUM(COALESCE(cache_creation_tokens, 0))
+                       FROM usage_session_summary WHERE {where_sql}
+                       GROUP BY primary_model"""
+                ),
+                params,
+            ).fetchall()
+        return [
+            {
+                "model": r[0],
+                "input_tokens": int(r[1] or 0),
+                "output_tokens": int(r[2] or 0),
+                "cache_read_tokens": int(r[3] or 0),
+                "cache_creation_tokens": int(r[4] or 0),
+            }
+            for r in rows
+        ]
+
     def session_file_basenames_since(self, since: datetime) -> "set[str]":
         """Mirror of ``UsageRepository.session_file_basenames_since``."""
         with self._engine.connect() as conn:
@@ -681,7 +734,8 @@ class UsagePgRepository:
         return {r[0].rsplit("/", 1)[-1] for r in rows if r[0]}
 
     def sessions_facets(self, since: datetime) -> dict:
-        """Distinct usernames + models present in usage_session_summary for the window."""
+        """Distinct usernames + models + surfaces present in
+        usage_session_summary for the window."""
         with self._engine.connect() as conn:
             users = conn.execute(
                 sa.text(
@@ -699,9 +753,18 @@ class UsagePgRepository:
                 ),
                 {"since": since},
             ).fetchall()
+            sources = conn.execute(
+                sa.text(
+                    f"SELECT CASE WHEN {_CHAT_FILE_PREDICATE} THEN 'chat' ELSE 'cli' END AS src, "
+                    "COUNT(*) AS n FROM usage_session_summary "
+                    "WHERE started_at >= :since GROUP BY 1 ORDER BY n DESC"
+                ),
+                {"since": since},
+            ).fetchall()
         return {
             "users": [{"value": r[0], "count": r[1]} for r in users],
             "models": [{"value": r[0], "count": r[1]} for r in models],
+            "sources": [{"value": r[0], "count": r[1]} for r in sources],
         }
 
     def get_session_summary(self, session_file: str) -> dict | None:

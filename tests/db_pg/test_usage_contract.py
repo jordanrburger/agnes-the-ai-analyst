@@ -1937,3 +1937,114 @@ def test_get_server_event_reads_one_row_by_its_idempotent_id(usage_repo):
     assert got is not None and got["id"] == "nao_one" and got["props"] == {"item_id": "km_1"} and got["user_id"] == "u1"
     assert repo.get_server_event("nao_missing") is None
     assert repo.get_server_event("") is None
+
+
+# ---------------------------------------------------------------------------
+# Stage 1 of #2649 — the surface filter, the token sort key, and the
+# per-model token totals the cost KPI is priced from. Both engines answer
+# these identically or the sessions page tells two different stories about
+# the same window depending on which backend an instance runs.
+# ---------------------------------------------------------------------------
+
+
+def test_the_source_filter_splits_chat_exports_from_cli_sessions(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="u1/chat-abc.jsonl", username="a@x", started_at=now)
+    _seed_summary(repo, session_file="u1/9f3c-claude.jsonl", username="a@x", started_at=now)
+    # The prefix is anchored at the BASENAME: a CLI session whose own id
+    # contains "chat-" is not a chat export.
+    _seed_summary(repo, session_file="u1/dead-chat-notes.jsonl", username="a@x", started_at=now)
+    since = now - timedelta(days=1)
+
+    def _files(source):
+        rows = repo.sessions_list(
+            {"since": since, "source": source},
+            sort_col="started_at",
+            direction="DESC",
+            limit=50,
+            offset=0,
+        )
+        return {r["session_file"] for r in rows}
+
+    assert _files("chat") == {"u1/chat-abc.jsonl"}
+    assert _files("cli") == {"u1/9f3c-claude.jsonl", "u1/dead-chat-notes.jsonl"}
+    assert _files(None) == _files("chat") | _files("cli")
+    # The counts and KPIs read through the same predicate.
+    assert repo.sessions_count({"since": since, "source": "chat"}) == 1
+    assert repo.sessions_kpis({"since": since, "source": "cli"})["sessions_total"] == 2
+
+
+def test_sorting_by_total_tokens_sums_all_four_counters(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    # Big only in CACHE — a sort over input + output alone reverses these.
+    _seed_summary(
+        repo, session_file="t/big.jsonl", username="a@x", started_at=now, input_tokens=1, cache_read_tokens=99_000
+    )
+    _seed_summary(
+        repo, session_file="t/small.jsonl", username="a@x", started_at=now, input_tokens=500, output_tokens=500
+    )
+
+    rows = repo.sessions_list(
+        {"since": now - timedelta(days=1)},
+        sort_col="total_tokens",
+        direction="DESC",
+        limit=10,
+        offset=0,
+    )
+    files = [r["session_file"] for r in rows]
+    assert files.index("t/big.jsonl") < files.index("t/small.jsonl")
+
+
+def test_token_totals_come_back_grouped_by_model(usage_repo):
+    """Grouped, never pooled: the caller prices each group on its own model,
+    so the grouping IS the correctness of the cost figure."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(
+        repo,
+        session_file="g/opus1.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-opus-5",
+        input_tokens=1_000,
+        cache_read_tokens=10,
+    )
+    _seed_summary(
+        repo,
+        session_file="g/opus2.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-opus-5",
+        input_tokens=2_000,
+        output_tokens=7,
+    )
+    _seed_summary(
+        repo,
+        session_file="g/haiku.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-haiku-4-5",
+        input_tokens=4_000,
+    )
+    groups = {g["model"]: g for g in repo.sessions_token_totals_by_model({"since": now - timedelta(days=1)})}
+    assert set(groups) == {"claude-opus-5", "claude-haiku-4-5"}
+    assert groups["claude-opus-5"]["input_tokens"] == 3_000
+    assert groups["claude-opus-5"]["output_tokens"] == 7
+    assert groups["claude-opus-5"]["cache_read_tokens"] == 10
+    assert groups["claude-haiku-4-5"]["input_tokens"] == 4_000
+    # The filters are the listing's own, so a narrowed window narrows the bill.
+    narrowed = repo.sessions_token_totals_by_model({"since": now - timedelta(days=1), "model": "claude-haiku-4-5"})
+    assert [g["model"] for g in narrowed] == ["claude-haiku-4-5"]
+
+
+def test_facets_report_the_surfaces_with_counts(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="f/chat-one.jsonl", username="a@x", started_at=now)
+    _seed_summary(repo, session_file="f/cli-one.jsonl", username="a@x", started_at=now)
+    _seed_summary(repo, session_file="f/cli-two.jsonl", username="b@x", started_at=now)
+
+    facets = repo.sessions_facets(now - timedelta(days=1))
+    assert {s["value"]: s["count"] for s in facets["sources"]} == {"chat": 1, "cli": 2}

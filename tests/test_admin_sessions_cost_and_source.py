@@ -1,0 +1,281 @@
+"""`/api/admin/sessions/*` — tokens, cost and the surface (chat vs CLI) facet.
+
+Stage 1 of #2649. Every number here is derived from counters the summary row
+already stored; nothing new is measured. What the tests pin is that the
+derivation is honest:
+
+- cost is priced per ROW's own model through ``src.llm_pricing`` — the one
+  place token counts become USD — never by pricing a cross-model token sum at
+  a single model's rate;
+- a row whose counters are all absent/zero prices to ``None``, not ``$0.00``:
+  the UsageProcessor not having run is not the same measurement as a session
+  that spent nothing (the transcript viewer draws the same distinction);
+- the surface filter keys on the exported chat file's ``chat-`` basename
+  prefix, which is the only thing that distinguishes an exported web-chat
+  session from a Claude Code one in this table.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _seed_session(
+    conn,
+    session_file: str,
+    username: str = "alice@example.com",
+    *,
+    model: str = "claude-sonnet-4-6",
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cache_read_tokens: int = 0,
+    cache_creation_tokens: int = 0,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO usage_session_summary
+          (session_file, session_id, username, started_at, ended_at,
+           active_seconds, wall_seconds, user_messages, assistant_messages,
+           tool_calls, tool_errors, skill_invocations, subagent_dispatches,
+           mcp_calls, slash_commands, distinct_tools, distinct_skills,
+           primary_model, input_tokens, output_tokens, cache_read_tokens,
+           cache_creation_tokens, processor_version)
+        VALUES (?, ?, ?, current_timestamp, current_timestamp,
+                10, 30, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, 2)
+        """,
+        [
+            session_file,
+            session_file,
+            username,
+            model,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_creation_tokens,
+        ],
+    )
+
+
+def _rows(client, token, **params) -> list[dict]:
+    resp = client.get(
+        "/api/admin/sessions/list",
+        headers=_auth(token),
+        params={"since_minutes": 60, **params},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["rows"]
+
+
+class TestCostAndTokensOnTheListing:
+    def test_row_carries_total_tokens_and_cost_priced_on_its_own_model(self, seeded_app):
+        from src.db import get_system_db
+        from src.llm_pricing import cost_usd
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(
+                conn,
+                "dir-a/priced.jsonl",
+                model="claude-sonnet-4-6",
+                input_tokens=1_000,
+                output_tokens=2_000,
+                cache_read_tokens=3_000,
+                cache_creation_tokens=4_000,
+            )
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "dir-a/priced.jsonl")
+        assert row["total_tokens"] == 1_000 + 2_000 + 3_000 + 4_000
+        assert row["cost_usd"] == pytest.approx(
+            cost_usd(
+                model="claude-sonnet-4-6",
+                input_tokens=1_000,
+                output_tokens=2_000,
+                cache_read_tokens=3_000,
+                cache_creation_tokens=4_000,
+            )
+        )
+        # Cache reads are a tenth of input and cache writes a multiple of it —
+        # a cost that ignored the cache split would land on a different number.
+        assert row["cost_usd"] != cost_usd(model="claude-sonnet-4-6", input_tokens=10_000)
+
+    def test_a_row_with_no_counters_prices_to_none_not_zero(self, seeded_app):
+        """The UsageProcessor not having recorded usage is not a measurement
+        of zero spend. The UI renders `None` as an em dash."""
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "dir-b/unpriced.jsonl")
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "dir-b/unpriced.jsonl")
+        assert row["total_tokens"] is None
+        assert row["cost_usd"] is None
+
+    def test_sort_by_total_tokens_orders_on_the_summed_counters(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            # The big row is big only in CACHE, so a sort that summed input +
+            # output alone would put them the other way round.
+            _seed_session(conn, "dir-c/big.jsonl", input_tokens=1, cache_read_tokens=99_000)
+            _seed_session(conn, "dir-c/small.jsonl", input_tokens=500, output_tokens=500)
+        finally:
+            conn.close()
+
+        files = [r["session_file"] for r in _rows(c, token, sort="total_tokens:desc")]
+        assert files.index("dir-c/big.jsonl") < files.index("dir-c/small.jsonl")
+
+
+class TestCostKpi:
+    def test_totals_price_each_model_separately(self, seeded_app):
+        """Two models, two price tiers. The total must be the sum of each
+        model's own priced usage — pricing the pooled token count at one
+        model's rate is the failure this pins."""
+        from src.db import get_system_db
+        from src.llm_pricing import cost_usd
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "k/opus.jsonl", model="claude-opus-5", input_tokens=10_000)
+            _seed_session(conn, "k/haiku.jsonl", model="claude-haiku-4-5", input_tokens=10_000)
+        finally:
+            conn.close()
+
+        resp = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+
+        expected = cost_usd(model="claude-opus-5", input_tokens=10_000) + cost_usd(
+            model="claude-haiku-4-5", input_tokens=10_000
+        )
+        assert data["tokens_total"] == 20_000
+        assert data["cost_usd_total"] == pytest.approx(expected)
+        # Both tiers are distinct, so a single-rate total cannot coincide.
+        assert data["cost_usd_total"] != pytest.approx(cost_usd(model="claude-haiku-4-5", input_tokens=20_000))
+
+    def test_empty_window_reports_zero_not_null(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 1},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["cost_usd_total"] == 0.0
+        assert resp.json()["tokens_total"] == 0
+
+
+class TestSurfaceFilter:
+    """Exported web-chat sessions are `<user_id>/chat-<chat_id>.jsonl`
+    (`app/chat/session_export.py`); everything else came off a laptop."""
+
+    def _seed_both(self, conn) -> None:
+        _seed_session(conn, "u-1/chat-abc123.jsonl", input_tokens=10)
+        _seed_session(conn, "u-1/1a2b3c4d-cli.jsonl", input_tokens=10)
+
+    def test_source_chat_keeps_only_exported_chat_files(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_both(conn)
+        finally:
+            conn.close()
+
+        files = [r["session_file"] for r in _rows(c, token, source="chat")]
+        assert "u-1/chat-abc123.jsonl" in files
+        assert "u-1/1a2b3c4d-cli.jsonl" not in files
+
+    def test_source_cli_is_the_exact_complement(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_both(conn)
+        finally:
+            conn.close()
+
+        files = [r["session_file"] for r in _rows(c, token, source="cli")]
+        assert "u-1/1a2b3c4d-cli.jsonl" in files
+        assert "u-1/chat-abc123.jsonl" not in files
+
+    def test_a_cli_file_merely_containing_chat_is_not_a_chat_session(self, seeded_app):
+        """The prefix is anchored at the BASENAME — a session whose id happens
+        to contain `chat-` is still a Claude Code session."""
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "u-2/deadbeef-chat-notes.jsonl", input_tokens=10)
+        finally:
+            conn.close()
+
+        assert "u-2/deadbeef-chat-notes.jsonl" not in [r["session_file"] for r in _rows(c, token, source="chat")]
+        assert "u-2/deadbeef-chat-notes.jsonl" in [r["session_file"] for r in _rows(c, token, source="cli")]
+
+    def test_an_unknown_source_is_refused(self, seeded_app):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        resp = c.get(
+            "/api/admin/sessions/list",
+            headers=_auth(token),
+            params={"since_minutes": 60, "source": "telegram"},
+        )
+        assert resp.status_code == 422, resp.text
+
+    def test_kpis_honour_the_same_filter(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_both(conn)
+        finally:
+            conn.close()
+
+        chat = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60, "source": "chat"},
+        ).json()
+        assert chat["sessions_total"] == 1
+
+    def test_facets_expose_the_sources_with_counts(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_both(conn)
+            _seed_session(conn, "u-3/another-cli.jsonl")
+        finally:
+            conn.close()
+
+        resp = c.get(
+            "/api/admin/sessions/facets",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        )
+        assert resp.status_code == 200, resp.text
+        sources = {s["value"]: s["count"] for s in resp.json()["sources"]}
+        assert sources["chat"] == 1
+        assert sources["cli"] == 2
