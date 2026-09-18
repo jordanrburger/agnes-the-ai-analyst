@@ -17,7 +17,9 @@
   `cancel`/`delete` control lane, so a burst of card answers can never delay
   those; an op past that lane's depth is refused with
   `CLI_ERROR reason="busy"` rather than queued. The protocol major stays
-  `1`. See `docs/cli-chat-jsonl.md`.
+  `1`. There is no live artifact event on any surface: artifacts are harvested
+  after the turn ends, so a client lists them once the turn's terminal event
+  has arrived. See `docs/cli-chat-jsonl.md`.
 
 ### Fixed
 - A long agent-session turn no longer loses its exclusivity: the per-session

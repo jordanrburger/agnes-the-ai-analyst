@@ -213,6 +213,47 @@ class TestFrameToAgui:
         }
 
 
+class TestNoArtifactEventExists:
+    """Devin review, "Artifact streaming claim is stale": the mapper's summary
+    must not promise an artifact event the vocabulary does not have. Spec
+    Decision 10 rules there is none — the harvest runs after `done`, so
+    clients fetch `GET /sessions/{id}/artifacts` after the terminal event.
+    This pins the decision on the code side so doc and behavior cannot drift
+    apart again."""
+
+    def test_no_frame_maps_to_an_artifact_event(self):
+        frames = [
+            {"type": "ready"},
+            {"type": "token", "text": "x"},
+            {"type": "assistant_message", "content": "x"},
+            {"type": "tool_call", "tool": "Bash", "args": {}},
+            {"type": "tool_result", "result": "x"},
+            {"type": "approval_request", "request_id": "appr-1"},
+            {"type": "approval_resolved", "request_id": "appr-1", "decision": "allow"},
+            {"type": "question_request", "request_id": "ques-1", "questions": []},
+            {"type": "question_resolved", "request_id": "ques-1", "decision": "answered"},
+            {"type": "confirmation_required", "reason": "tool_call_budget", "budget": 1},
+            {"type": "done"},
+            {"type": "error", "message": "x"},
+            {"type": "cancelled"},
+            {"type": "artifact"},
+            {"type": "artifacts_updated"},
+        ]
+        produced = {e["type"] for e in (frame_to_agui(f) for f in frames) if e is not None}
+        assert not any(t.startswith("ARTIFACT") for t in produced), (
+            "an artifact event exists on the stream — update the mapper docstring, "
+            "docs/api-reference.md and the changelog, which all say clients fetch "
+            "artifacts after the terminal event instead"
+        )
+
+    def test_the_mapper_docstring_says_artifacts_are_fetched_after_the_terminal_event(self):
+        import app.api.agent_sse as mod
+
+        doc = (mod.__doc__ or "").lower()
+        assert "no artifact event" in doc
+        assert "/artifacts" in doc
+
+
 class TestSseBytes:
     def test_sse_bytes_with_id(self):
         out = sse_bytes({"type": "RUN_FINISHED"}, "c1:5").decode()

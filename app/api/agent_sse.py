@@ -25,6 +25,16 @@ Internal frame -> AG-UI event mapping:
 - ``cancelled``         -> ``RUN_ERROR`` (message="cancelled", code="cancelled")
 - anything else (incl. ``session_renamed``) -> dropped (``None``)
 
+There is deliberately NO artifact event in this vocabulary, on this stream or
+any other. Sandbox artifacts are harvested by a detached task AFTER the turn's
+``done``, so an "artifacts updated" event emitted with the run would be a
+promise the harvest has not kept yet, and delaying the terminal event until it
+has is worse (spec ``docs/superpowers/specs/2026-09-15-agui-approvals-
+artifacts-design.md``, Decision 10). Clients therefore FETCH artifacts after
+the terminal event — ``GET /api/v1/sessions/{id}/artifacts`` with bounded
+backoff, plus a manual refresh. ``tests/test_agent_sse.py`` pins the absence
+of an ``ARTIFACT_*`` event so this stays a decision rather than an oversight.
+
 Note on ``tool_call`` field names: the real runner frame carries ``tool``
 and ``args`` (verified against ``app.chat.manager``'s audit-log block,
 which reads ``frame.get("tool")`` / ``frame.get("args", {})`` off the same
