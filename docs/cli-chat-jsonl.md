@@ -302,6 +302,11 @@ stopped` is asserted only on `RUN_FINISHED`; everything else is `unknown` or
   where the CLI genuinely cannot tell either way.
 - While a pending cancel is unresolved, a new `send` is refused with
   `cancel_pending`.
+- If shutdown resolves a pending cancel, `request_sent` reports whether the
+  `POST /cancel` was actually going out — a cancel still queued behind
+  another control job (or still latched) resolves with
+  `request_sent: false`, so a client is never told the server was asked to
+  stop a turn that is in fact still running.
 - Target is the **uncertain** turn: dispatch `/cancel`, clear `uncertain`,
   `OP_RESULT{request_sent:true, applied:null}`.
 - Target was **rejected** (including a 409), already **finished**

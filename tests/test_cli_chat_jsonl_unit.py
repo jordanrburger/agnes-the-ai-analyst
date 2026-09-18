@@ -993,6 +993,56 @@ class TestDelete:
         assert te["outcome"] == "cancelled_locally" and te["request_state"] == "admitted"
 
 
+class TestQueuedCancelIsNotReportedAsSent:
+    """Devin round 4: `dispatched` meant "handed to the control worker", but
+    shutdown published it as `request_sent`. A cancel queued behind another
+    control job therefore claimed the server had been told to stop a turn
+    that was in fact still running.
+    """
+
+    def test_shutdown_before_the_worker_runs_reports_request_sent_false(self, monkeypatch):
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("the worker never ran"))
+        h = _Harness()  # `_Harness.control` queues control jobs instead of running them
+        h.coord.handle(j.Command("send", "t1", {"input": "x"}))
+        h.coord.turn_headers("t1")  # admitted: the cancel is dispatched, not latched
+        h.coord.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))
+        assert len(h.control) == 1  # queued behind a busy worker, nothing sent
+        assert h.coord.pending_cancel["dispatched"] is True and h.coord.pending_cancel["sent"] is False
+        h.coord.shutdown("eof", 0)
+        ack = next(r for r in h.records() if r["type"] == "OP_RESULT" and r["op_id"] == "c1")
+        assert ack["result"] == {"request_sent": False, "applied": None}
+
+    def test_sent_flips_only_when_the_worker_reaches_the_request(self):
+        sent_states = []
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "x"}))
+        c.turn_headers("t1")
+
+        def fake_post(path, **kw):
+            sent_states.append(c.pending_cancel["sent"])  # already true: the POST is going out
+            return _FakeResp(202)
+
+        import cli.commands.chat_jsonl as mod
+
+        original = mod.api_post
+        mod.api_post = fake_post
+        try:
+            c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))  # inline control runner
+        finally:
+            mod.api_post = original
+        assert sent_states == [True]
+        assert _records(out)[-1]["result"] == {"request_sent": True, "applied": None}
+
+    def test_latched_cancel_is_still_not_sent(self):
+        h = _Harness()
+        h.coord.handle(j.Command("send", "t1", {"input": "x"}))  # turn:starting
+        h.coord.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))  # latched
+        assert h.coord.pending_cancel["dispatched"] is False and h.coord.pending_cancel["sent"] is False
+        h.coord.shutdown("exit", 0)
+        ack = next(r for r in h.records() if r["type"] == "OP_RESULT" and r["op_id"] == "c1")
+        assert ack["result"] == {"request_sent": False, "applied": None}
+
+
 class TestShutdown:
     def test_exit_writes_terminal_records_in_order_and_hard_exits(self):
         h = _Harness()

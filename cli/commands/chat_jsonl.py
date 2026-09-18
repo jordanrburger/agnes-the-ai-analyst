@@ -669,7 +669,7 @@ class Coordinator:
 
     `pending_cancel` is a single-slot dict (`op_id` — the *cancel* command's
     own op_id, `target_op_id` — the turn op_id it targets, `dispatched`,
-    `resolved`) because only one turn (or one uncertain turn)
+    `sent`, `resolved`) because only one turn (or one uncertain turn)
     can ever be cancellable at a time. `dispatched=False` means the cancel is
     "latched": issued while the turn was still `turn:starting`, so there is
     no admitted request to cancel yet; `turn_headers` promotes it to
@@ -858,7 +858,15 @@ class Coordinator:
             self.pending_cancel = {
                 "op_id": cmd.op_id,
                 "target_op_id": target,
+                # `dispatched`: handed to the control worker (or still
+                # latched, waiting for the turn's headers). `sent`: the
+                # POST is actually going out — only `_dispatch_cancel`,
+                # immediately before the call, may set that one. Shutdown
+                # publishes `sent` as `request_sent`, so a cancel that is
+                # merely queued behind another control job never claims
+                # the server heard about it.
                 "dispatched": kind != "starting",
+                "sent": False,
                 "resolved": False,
             }
             if kind == "starting":
@@ -885,6 +893,7 @@ class Coordinator:
                 self.stale_cancel_locked(pc["op_id"])
                 return
             target = pc["target_op_id"]
+            pc["sent"] = True  # the POST below is next; nothing between here and it can block
         deadline = CANCEL_DEADLINE_S
         canceller = _RequestCancel()
         status, _resp, failure = _call_with_deadline(
@@ -1380,7 +1389,10 @@ class Coordinator:
             if self.pending_cancel is not None and not self.pending_cancel["resolved"]:
                 pc = self.pending_cancel
                 pc["resolved"] = True
-                self._safe_write(op_result(pc["op_id"], "cancel", {"request_sent": pc["dispatched"], "applied": None}))
+                # `sent`, not `dispatched`: a cancel still queued behind
+                # another control job never reached the server, and saying
+                # otherwise would tell the client the turn was cancelled.
+                self._safe_write(op_result(pc["op_id"], "cancel", {"request_sent": pc["sent"], "applied": None}))
             for op_id, op in list(self.outstanding.items()):  # queued or running pool work, insertion order
                 self.consumed.add(op_id)
                 self._safe_write(
