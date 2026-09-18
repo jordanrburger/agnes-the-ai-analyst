@@ -50,3 +50,9 @@
   first operation with `FATAL internal`.
 - `agnes chat --jsonl`: only an actual deadline expiry is reported as
   `reason=deadline`; an immediate network failure is no longer disguised as one.
+- `agnes chat --jsonl`: an `op_id` reused after the duplicate-check window now
+  behaves like a fresh one end to end, instead of being accepted by the parser
+  and then silently ignored, which left the session unable to run further turns.
+- `agnes chat --jsonl`: a `cancel` still queued when shutdown begins reports
+  `request_sent: false`, so a client is no longer told the server was asked to
+  stop a turn that is in fact still running.
