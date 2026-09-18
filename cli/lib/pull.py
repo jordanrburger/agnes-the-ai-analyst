@@ -2605,6 +2605,22 @@ def _register_snapshot_views(conn, workspace: Path, blocked_names: set[str] | No
     for entry in sorted(snapshots_dir.glob("*.parquet")):
         view_name = entry.stem
         if view_name in taken:
+            # Devin review, PR #2618, round 6 — a base table (a chat "+"
+            # upload materialized above, or one the analyst created
+            # directly) claiming this name is a REAL namespace collision,
+            # not a benign no-op: a caller like `agnes pull`'s
+            # auto-snapshot can report this exact name as successfully
+            # fetched (design decision 4's whole point is that the bare
+            # name then resolves), while this loop -- correctly, by design
+            # ("a registered table always wins") -- never actually
+            # registers a competing view for it. Folding it into the same
+            # `withheld` list `blocked_names` already uses reuses the one
+            # disclosure channel every caller of `agnes pull` already
+            # reads (`snapshot_views_blocked` / `[scope]` note / the
+            # SessionStart-hook run report) instead of inventing a second
+            # one, so the analyst learns the name didn't resolve to what
+            # they expect either way.
+            withheld.append(view_name)
             continue
         if blocked_names and view_name in blocked_names:
             withheld.append(view_name)
@@ -2748,6 +2764,28 @@ def _auto_snapshot_policied_table(
         table, resp_headers = api_post_arrow_with_headers("/api/v2/scan", req)
     except Exception as exc:
         return False, {"table": table_id, "error": str(exc)}
+
+    # Devin review, PR #2618, round 6 — `/api/v2/scan` silently truncates
+    # its Arrow response near `api.scan.max_result_bytes` (default 2 GiB,
+    # independent of and often smaller than this feature's own cost cap,
+    # which can permit up to 10 GiB). Passing the cost check is NOT the
+    # same as getting the whole table back: without this check a
+    # truncated response would be published and reported as a normal
+    # successful fetch, and a local `COUNT(*)` would silently under-report
+    # forever (the manual-refresh-only cadence means nothing re-checks
+    # this later). This is treated as a genuine pull ERROR, never a
+    # silent skip -- refusing to auto-fetch is the only response given
+    # this class of failure was already flagged upstream as a real risk.
+    if resp_headers.get("X-Agnes-Scan-Truncated"):
+        return False, {
+            "table": table_id,
+            "error": (
+                f"the server truncated `{table_id}`'s scan result before auto-snapshot could "
+                f"fetch the whole table -- refusing to store an incomplete slice. Fetch a "
+                f"narrower shape yourself: agnes snapshot create {table_id} --select ... "
+                f'--where "..."'
+            ),
+        }
 
     # Table access policies §3.4/§10.3 — stamped exactly like a manual
     # `agnes snapshot create` (design decision 3), so the existing

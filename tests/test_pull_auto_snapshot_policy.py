@@ -1255,3 +1255,53 @@ class TestDevinReviewRound5Fixes:
 
         with final_path.open() as f:
             assert json_module.load(f)["name"] == "orders"
+
+
+class TestDevinReviewRound6Fixes:
+    """Regression coverage for the round-6 Devin review findings on this
+    same PR (#2618)."""
+
+    def test_a_truncated_scan_response_is_refused_not_silently_stored(self, tmp_path, monkeypatch):
+        """Finding: `/api/v2/scan` silently truncates near
+        `api.scan.max_result_bytes` (2 GiB default), independent of and
+        often smaller than this feature's own cost cap (up to 10 GiB).
+        Passing the cost check is not the same as getting the whole table
+        back -- a truncated response must never be published as if it
+        were complete."""
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers",
+            lambda path, payload: (table, {"X-Agnes-Scan-Truncated": "1"}),
+            raising=False,
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert result.access_policy_auto_snapshot_skipped == []
+        assert any(e.get("table") == "orders" for e in result.errors)
+        assert not (tmp_path / "user" / "snapshots" / "orders.parquet").exists()
+
+    def test_an_untruncated_scan_response_is_unaffected(self, tmp_path, monkeypatch):
+        """A response with no truncation header (the ordinary case) is
+        published exactly as before -- this is a regression guard against
+        the truncation check misfiring on a normal fetch."""
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert result.errors == []

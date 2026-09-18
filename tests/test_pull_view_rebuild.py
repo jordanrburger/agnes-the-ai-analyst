@@ -179,7 +179,7 @@ def test_snapshot_does_not_shadow_a_user_base_table(tmp_path):
     finally:
         conn.close()
 
-    _rebuild_duckdb_views(tmp_path, pq)
+    withheld = _rebuild_duckdb_views(tmp_path, pq)
 
     conn = _analytics(tmp_path)
     try:
@@ -188,6 +188,15 @@ def test_snapshot_does_not_shadow_a_user_base_table(tmp_path):
         assert kind == "BASE TABLE"
     finally:
         conn.close()
+
+    # Devin review, PR #2618, round 6 — the base table correctly wins the
+    # name (asserted above, unchanged), but a caller that fetched
+    # `scratch.parquet` believing it would resolve to that name (e.g.
+    # `agnes pull`'s auto-snapshot, which reports success once the write
+    # lands on disk) must be told this name did NOT actually take: silently
+    # skipping it here, with no signal anywhere, is exactly what let that
+    # caller report a misleading success.
+    assert "scratch" in withheld
 
 
 def test_missing_snapshots_dir_is_a_no_op(tmp_path):
