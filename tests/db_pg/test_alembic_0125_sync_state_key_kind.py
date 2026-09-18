@@ -1,19 +1,19 @@
 """Alembic 0125 — `sync_state.key_kind`, the provenance backfill (#2606).
 
-Only one of the two branches that write `sync_state.table_id` is provable
-after the fact, and the migration must claim exactly that much:
+Neither branch is provable after the fact, so the migration stamps `'name'`
+only where the label cannot attach the row to anything: a key matching
+NEITHER a `table_registry.id` NOR a `table_registry.name`. Such a row is an
+orphan under either reading, which is exactly what the manifest's and the
+mirror's omit-an-orphan policy keys on.
 
-- a key NO `table_registry.id` matches can only have come from the name
-  fallback -> `'name'`, which is what makes an orphan already on a deployed
-  instance stop resolving onto a live table;
-- a key a registry id DOES match is the ambiguous case the issue is about
-  (it is either that table's own row or an orphan named after its id), and is
-  left `'unknown'` — the reader behaviour it already had, until its next sync
-  rewrites it.
+Everything else stays `'unknown'` and keeps the resolution it has today:
 
-A migration that guessed on the second case would either delete a live
-table's manifest entry or launder the status quo into a claim. It does
-neither.
+- a key matching a registry ID is the ambiguous case the issue is about;
+- a key matching a registry NAME is not provably name-keyed either — a table
+  registered with `id != name` writes an ID-keyed row, and `unregister_table`
+  used to clear `sync_state` by name alone, so that row outlived its
+  registration. Stamping it `'name'` would hand it to whichever live table is
+  now NAMED that string (Devin Review on #2633).
 """
 
 from __future__ import annotations
@@ -38,11 +38,21 @@ def _alembic_config(db_url: str):
 
 
 def _seed(conn) -> None:
-    conn.execute(
-        sa.text("INSERT INTO table_registry (id, name, registered_at) VALUES (:id, :name, now())"),
-        {"id": "sales", "name": "Sales"},
-    )
-    for tid in ("sales", "Sales", "ghost"):
+    for rid, name in (("sales", "Sales"), ("sales_v2", "old_sales")):
+        conn.execute(
+            sa.text("INSERT INTO table_registry (id, name, registered_at) VALUES (:id, :name, now())"),
+            {"id": rid, "name": name},
+        )
+    # `sales`      matches a registry id   -> ambiguous.
+    # `Sales`      matches a registry name -> could be `sales`'s legacy
+    #                                         name-keyed row, or the id-keyed
+    #                                         row of a since-removed table.
+    # `old_sales`  matches a registry name -> the Devin counterexample: the
+    #                                         id-keyed leftover of a removed
+    #                                         `id='old_sales'` table, which
+    #                                         `sales_v2` is now NAMED.
+    # `ghost`      matches nothing         -> an orphan either way.
+    for tid in ("sales", "Sales", "old_sales", "ghost"):
         conn.execute(
             sa.text("INSERT INTO sync_state (table_id, rows, hash, status) VALUES (:t, 1, 'h', 'ok')"),
             {"t": tid},
@@ -68,11 +78,14 @@ def test_backfill_stamps_only_what_it_can_prove(pg_engine):
 
     # Matches a registry id -> ambiguous by construction, so no claim.
     assert kinds["sales"] == "unknown"
-    # Matches no registry id -> can only be the name fallback. `Sales` is the
-    # live table's own legacy name-keyed row; `ghost` is a true orphan. The
-    # migration cannot and need not tell them apart — `'name'` is true of
-    # both, and the readers resolve the difference.
-    assert kinds["Sales"] == "name"
+    # Matches a registry NAME -> also unprovable, and stamping it would be
+    # actively harmful for `old_sales`, whose label would attach a removed
+    # table's leftover row to the live `sales_v2`. Both stay unknown, which
+    # is the resolution they already have.
+    assert kinds["Sales"] == "unknown"
+    assert kinds["old_sales"] == "unknown"
+    # Matches nothing -> an orphan under either reading. Safe to label, and
+    # labelling it is what makes the manifest and the mirror drop it.
     assert kinds["ghost"] == "name"
 
 

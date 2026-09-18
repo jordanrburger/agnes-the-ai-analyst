@@ -32,13 +32,29 @@ resolution; its rows read back without the key, which every reader treats as
 Backfill
 --------
 
-Only one of the two branches is provable after the fact. A row whose key
-matches NO ``table_registry.id`` can only have come from the name fallback,
-so it is stamped ``'name'`` — which is what makes an existing orphan stop
-resolving onto a live table. A row whose key DOES match a registry id is
-exactly the ambiguous case the issue describes, and it is left ``'unknown'``
-rather than asserted: its reader behaviour is unchanged, and its next sync
-rewrites the provenance authoritatively.
+The backfill stamps ``'name'`` on exactly the rows where it changes nothing
+it could get wrong: those matching NEITHER a ``table_registry.id`` NOR a
+``table_registry.name``. Such a row resolves to no live table under either
+reading, so calling it name-keyed cannot hand it to one — it only marks it
+as the orphan it already is, which is what the manifest's and the
+distribution mirror's omit-an-orphan policy keys on.
+
+Every other row is left ``'unknown'``, which reads back as the pre-existing
+id-first/name-second resolution, and its next sync rewrites the provenance
+authoritatively. Two distinct histories make that necessary, and neither is
+distinguishable from the row:
+
+- a key matching a registry ID is the ambiguous case the issue describes (a
+  live table's own row, or an orphan named after that table's id);
+- a key matching a registry NAME is not provably name-keyed either. A table
+  registered with ``id != name`` writes an ID-keyed row, and
+  ``unregister_table`` used to clear ``sync_state`` by NAME only, so the
+  id-keyed row outlived the registration. Stamping such a key ``'name'``
+  would hand that stale row to whichever live table is now NAMED it — a
+  mis-attribution this migration would have created rather than found (Devin
+  Review on #2633). ``unregister_table`` now clears by both id and name, so
+  the orphan stops being produced; the ones already on disk stay
+  ``'unknown'`` and keep the behaviour they have today.
 
 Revision ID: 0125_sync_state_key_kind
 Revises: 0124_issue_reports_external
@@ -69,14 +85,16 @@ def upgrade() -> None:
         "sync_state",
         sa.Column("key_kind", sa.String(), nullable=False, server_default=sa.text("'unknown'")),
     )
-    # See "Backfill" above: 'name' only where it is provable, never asserted
-    # for the ambiguous id-matching row.
+    # See "Backfill" above: 'name' only where the key resolves to no live
+    # table under EITHER reading, so the stamp cannot attach the row to one.
     op.execute(
         """
         UPDATE sync_state
            SET key_kind = 'name'
          WHERE NOT EXISTS (
-                   SELECT 1 FROM table_registry r WHERE r.id = sync_state.table_id
+                   SELECT 1 FROM table_registry r
+                    WHERE r.id = sync_state.table_id
+                       OR r.name = sync_state.table_id
                )
         """
     )

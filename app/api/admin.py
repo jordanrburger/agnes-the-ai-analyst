@@ -6704,7 +6704,15 @@ def register_table(
                 # rebuild did fail for this row too.
                 if not failed_tables or request.name in failed_tables:
                     try:
-                        sync_state_repo().set_error(request.name, message)
+                        # #2606: through the resolver, so this row carries the
+                        # same key AND provenance the next successful rebuild
+                        # will write — a first-ever failure creates the row.
+                        from src.sync_state_key import resolve_sync_state_key_and_kind
+
+                        _key, _kind = resolve_sync_state_key_and_kind(
+                            request.name, table_registry_repo().get_by_name(request.name)
+                        )
+                        sync_state_repo().set_error(_key, message, key_kind=_kind)
                     except Exception as exc:
                         logger.warning(
                             "could not record rebuild failure for %s in sync_state (%s); the 500 "
@@ -10582,8 +10590,20 @@ async def unregister_table(
     # serves regardless of registry state). Pre-fix, the manifest still
     # advertised the dropped table to `agnes pull` because sync_state was
     # never cleaned up, and analysts kept getting it through the manifest.
+    #
+    # BOTH keys, because `sync_state.table_id` holds either (B1,
+    # `src.sync_state_key`): since writers resolve the registry id, a table
+    # with `id != name` has an ID-keyed row that a name-only clear left
+    # behind — an orphan under a string that is now free for any other table
+    # to be NAMED, which is how one table's stale bookkeeping ends up
+    # answering for another (#2606, Devin Review on #2633). Clearing by name
+    # as well keeps the legacy/pre-B1 row covered. `clear_for_table` is a
+    # keyed DELETE, so the second call is a no-op when id == name.
     try:
-        sync_state_repo().clear_for_table(name)
+        repo_ = sync_state_repo()
+        for _key in dict.fromkeys((table_id, name)):
+            if _key:
+                repo_.clear_for_table(_key)
     except Exception as e:
         logger.warning(
             "Failed to clear sync_state for unregistered table %s: %s — "

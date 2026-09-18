@@ -259,11 +259,25 @@ costs a live table its manifest entry and keeping it mis-advertises.
   no `source_type` and no RBAC gate of its own. `_build_manifest_for_user`
   omits it (one warning per build naming the keys) and the distribution mirror
   skips it, rather than serving a download the registry never authorised.
+- **Every surface, not just the loud ones.** A keyed `get_table_state(id)` is
+  the same collision on a quieter surface — the registry list refuses the
+  orphan and then the table page renders it. So the detail views (catalog page,
+  chat citation panel), the diagnostics (support bundle, `/api/v2` sample 404
+  detail), the Tables lens delivery map and the incremental-sync **watermark**
+  read all go through the same two helpers; the watermark one matters most,
+  since a foreign `last_sync` there moves `changedSince` forward and silently
+  skips rows rather than merely displaying something wrong.
 
 The migration's backfill (`0125_sync_state_key_kind`) stamps `'name'` only
-where it is provable — no `table_registry.id` matches the key — and leaves the
-ambiguous id-matching row `'unknown'` rather than asserting a branch it cannot
-determine.
+where the label cannot attach the row to anything: a key matching **neither** a
+`table_registry.id` **nor** a `table_registry.name`. Such a row is an orphan
+under either reading, which is what the omit-an-orphan policy keys on.
+Everything else stays `'unknown'` and keeps the resolution it has today,
+because neither branch is provable: a key matching an id is the ambiguous case
+itself, and a key matching a *name* is not provably name-keyed either — a table
+registered with `id != name` writes an id-keyed row, and `unregister_table` used
+to clear `sync_state` by name alone, so that row could outlive its registration.
+(It no longer can: unregister clears by both keys.)
 
 The parquet **filename** is a separate, unrelated convention: the extractor and
 the materialize pass name files after `table_registry.name`, never the id, so a

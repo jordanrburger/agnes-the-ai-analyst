@@ -11,11 +11,19 @@
   reader resolves through one shared helper that refuses a match the row's own
   provenance contradicts. A name-keyed row that no registered table backs is
   now omitted from the manifest and skipped by the mirror rather than
-  advertised under someone else's identity.
+  advertised under someone else's identity. The detail surfaces are covered
+  too — the catalog table page, the chat citation panel, the support bundle,
+  the Tables lens delivery map and the incremental-sync watermark read, where
+  a foreign row would have moved `changedSince` forward and silently skipped
+  rows rather than merely displaying the wrong number.
 - A row written before this release carries no provenance and keeps its
   previous id-first resolution, so nothing changes for it until its next sync
   — as does every row on the DuckDB app-state backend, where the column does
   not exist (Postgres-only under the PG-first ratchet; see
   `docs/migrations.md` -> "Extending an EXISTING (frozen pre-A3) pair"). The
-  migration's backfill stamps `name` only where it is provable from the
-  registry and never guesses on the ambiguous case.
+  migration's backfill labels only rows that match no registered table at all,
+  and never guesses on one that might belong to a live one.
+- **Unregistering a table now clears its sync bookkeeping under both its id
+  and its name.** Clearing by name alone left the id-keyed row of a table whose
+  `id` and `name` differ behind, under a string any later table is free to be
+  named — which is how these stale rows came to exist in the first place.

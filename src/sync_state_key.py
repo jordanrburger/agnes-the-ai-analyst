@@ -53,6 +53,7 @@ policy lives.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -141,13 +142,21 @@ def registry_row_for_sync_state_row(
     return registry_by_id.get(key) or registry_by_name.get(key)
 
 
-def sync_state_row_for_registry_row(
+def fetch_sync_state_row_for_registry_row(
     registry_row: dict[str, Any],
-    states_by_key: dict[str, dict[str, Any]],
+    fetch: "Callable[[str], Optional[dict[str, Any]]]",
+    *,
+    accept_unknown_by_id: bool = True,
 ) -> Optional[dict[str, Any]]:
     """:func:`registry_row_for_sync_state_row` in the other direction: given a
-    ``table_registry`` row and ``{sync_state.table_id: row}``, return that
-    table's own sync_state row, or ``None``.
+    ``table_registry`` row and a way to read one ``sync_state`` row by key,
+    return that table's own sync_state row, or ``None``.
+
+    ``fetch`` is any ``key -> row | None`` callable — ``states_by_key.get``
+    for a caller that already batched ``get_all_states()``, or
+    ``sync_state_repo().get_table_state`` for a detail view reading one
+    table. Both go through THIS function, so a keyed read and a batched read
+    can never disagree about whose row it is.
 
     The collision is symmetric, so the guard is too. Looking up by ``id``
     first and ``name`` second is what a reader must do (a writer may have
@@ -160,21 +169,48 @@ def sync_state_row_for_registry_row(
     A ``'unknown'`` row is accepted from either direction — the pre-#2606
     behaviour, kept for legacy rows and for the DuckDB app-state backend,
     which has no ``key_kind`` column.
+
+    ``accept_unknown_by_id=False`` narrows that last part on the ID side only:
+    an ``'unknown'`` row found by id is refused, and only one that PROVES it
+    is id-keyed is taken. It exists because the surfaces did not all start
+    from the same place. Most read id-then-name already, so accepting an
+    ``'unknown'`` row from either side is what "nothing changes until the row
+    is stamped" means for them. The support bundle deliberately read by NAME
+    alone (``app/services/support_bundle.py``) — it would rather say nothing
+    than attribute one source's failure to another, and
+    ``tests/test_admin_doctor_support.py`` pins that. For it, "nothing changes"
+    means the id side stays shut until provenance opens it. Same helper, same
+    refusals; only how much benefit of the doubt an unstamped row gets.
     """
     rid = registry_row.get("id")
     name = registry_row.get("name")
+    accepted_by_id = (KEY_KIND_ID,) if not accept_unknown_by_id else (KEY_KIND_ID, KEY_KIND_UNKNOWN)
     if rid:
-        state = states_by_key.get(rid)
-        if state is not None and (state.get("key_kind") or KEY_KIND_UNKNOWN) != KEY_KIND_NAME:
+        state = fetch(rid)
+        if state is not None and (state.get("key_kind") or KEY_KIND_UNKNOWN) in accepted_by_id:
             return state
     # No `name != rid` guard: when a table's id and name are the SAME string
     # (the common shape) the single row under that key is unambiguously its
     # own, whichever branch wrote it, so it must survive the id-side refusal.
     if name:
-        state = states_by_key.get(name)
+        state = fetch(name)
         if state is not None and (state.get("key_kind") or KEY_KIND_UNKNOWN) != KEY_KIND_ID:
             return state
     return None
+
+
+def sync_state_row_for_registry_row(
+    registry_row: dict[str, Any],
+    states_by_key: dict[str, dict[str, Any]],
+    *,
+    accept_unknown_by_id: bool = True,
+) -> Optional[dict[str, Any]]:
+    """:func:`fetch_sync_state_row_for_registry_row` over an already-batched
+    ``{sync_state.table_id: row}`` map — what a caller that read
+    ``get_all_states()`` once uses instead of an N+1 of keyed reads."""
+    return fetch_sync_state_row_for_registry_row(
+        registry_row, states_by_key.get, accept_unknown_by_id=accept_unknown_by_id
+    )
 
 
 def resolve_sync_state_key(name: str) -> str:

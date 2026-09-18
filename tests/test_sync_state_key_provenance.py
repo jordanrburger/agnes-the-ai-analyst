@@ -248,3 +248,84 @@ def test_manifest_keeps_legacy_behaviour_for_a_row_without_provenance(seeded_app
     tables = _manifest(client, auth, monkeypatch, None)
 
     assert "Sales" in tables
+
+
+# ---------------------------------------------------------------------------
+# Detail / diagnostic surfaces (Devin Review on #2633)
+#
+# The batched readers were the loud half. A keyed `get_table_state(id)` is the
+# same collision on a quieter surface: the registry list refuses the orphan,
+# then the table page renders it anyway. Both directions go through the one
+# helper, so a keyed read and a batched read can never disagree.
+# ---------------------------------------------------------------------------
+
+
+def test_keyed_and_batched_reads_agree_on_whose_row_it_is():
+    orphan = _state("sales", KEY_KIND_NAME)
+    by_key = {"sales": orphan}
+
+    from src.sync_state_key import fetch_sync_state_row_for_registry_row
+
+    assert fetch_sync_state_row_for_registry_row(LIVE, by_key.get) is None
+    assert sync_state_row_for_registry_row(LIVE, by_key) is None
+
+
+def test_a_removed_tables_id_keyed_row_is_not_handed_to_a_live_namesake():
+    """The migration must not create the mis-attribution it is fixing.
+
+    A table registered `id='old_sales', name='Sales Report'` writes an
+    id-keyed row and is then unregistered; the row outlives it. Another live
+    table is NAMED `old_sales`. Marking the leftover `'name'` would attach it
+    to that table — so the backfill leaves such a key `'unknown'`, where it
+    keeps exactly the resolution it has today.
+    """
+    namesake = {"id": "sales_v2", "name": "old_sales"}
+    leftover = _state("old_sales", KEY_KIND_UNKNOWN)
+
+    # 'unknown' resolves the legacy way (id first, then name) — unchanged.
+    assert sync_state_row_for_registry_row(namesake, {"old_sales": leftover}) is leftover
+    # Had the backfill guessed 'name', the same row would be claimed as this
+    # table's — the guess, not the resolver, is what would be wrong.
+    assert sync_state_row_for_registry_row(namesake, {"old_sales": _state("old_sales", KEY_KIND_NAME)}) is not None
+
+
+def test_unregister_clears_the_id_keyed_row_not_only_the_name_keyed_one(seeded_app):
+    """Where those leftovers came from: `unregister_table` cleared
+    `sync_state` by NAME alone, while every post-B1 writer keys by the
+    registry `id` — so a table with `id != name` left its row behind under a
+    string any other table is then free to be NAMED."""
+    client, auth = seeded_app["client"], _auth(seeded_app["admin_token"])
+    table_id = _register_sales_report(client, auth)
+
+    from src.repositories import sync_state_repo
+    from src.sync_state_key import resolve_sync_state_key
+
+    key = resolve_sync_state_key("Sales")
+    assert key == table_id != "Sales"
+    sync_state_repo().update_sync(table_id=key, rows=1, file_size_bytes=1, hash="h")
+    assert sync_state_repo().get_table_state(key) is not None
+
+    r = client.delete(f"/api/admin/registry/{table_id}", headers=auth)
+    assert r.status_code in (200, 204), r.text
+
+    assert sync_state_repo().get_table_state(key) is None
+
+
+def test_strict_mode_refuses_an_unstamped_row_from_the_id_side_only():
+    """`accept_unknown_by_id=False` — the support bundle's stance. An
+    unstamped row is not taken by id (that is the misattribution its
+    name-only lookup existed to prevent), but a stamped one is, and the name
+    side is untouched."""
+    from src.sync_state_key import fetch_sync_state_row_for_registry_row
+
+    def _strict(states):
+        return sync_state_row_for_registry_row(LIVE, states, accept_unknown_by_id=False)
+
+    assert _strict({"sales": _state("sales", None)}) is None
+    assert _strict({"sales": _state("sales", KEY_KIND_UNKNOWN)}) is None
+    assert _strict({"sales": _state("sales", KEY_KIND_ID)}) is not None
+    assert _strict({"Sales Report": _state("Sales Report", KEY_KIND_UNKNOWN)}) is not None
+    # And the default stays permissive, so the surfaces that already read
+    # id-then-name keep doing so for an unstamped row.
+    assert sync_state_row_for_registry_row(LIVE, {"sales": _state("sales", None)}) is not None
+    assert fetch_sync_state_row_for_registry_row(LIVE, {"sales": _state("sales", None)}.get) is not None

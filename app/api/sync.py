@@ -29,6 +29,7 @@ from src.rbac import get_accessible_tables
 from src.scheduler import filter_due_tables, is_table_due
 from src.sync_state_key import (
     KEY_KIND_NAME,
+    fetch_sync_state_row_for_registry_row,
     registry_row_for_sync_state_row,
     resolve_sync_state_key_and_kind,
     sync_state_row_for_registry_row,
@@ -911,7 +912,15 @@ def _invoke_keboola_extractor_subprocess(
     ws_repo = sync_state_repo()
     for tc in table_configs:
         if tc.get("sync_strategy") in ("incremental", "partitioned"):
-            state = ws_repo.get_table_state(tc.get("id") or tc.get("name"))
+            # #2606: through the shared resolver, not a raw id probe. This
+            # is the incremental WATERMARK, so a row belonging to an
+            # unregistered table whose NAME equals this table's id would not
+            # merely display wrong — it would move `changedSince` forward and
+            # silently skip rows. The resolver also restores the name
+            # fallback the raw probe never had, so a legacy name-keyed row is
+            # this table's watermark again (the same id-then-name order
+            # `filter_due_tables` already uses).
+            state = fetch_sync_state_row_for_registry_row(tc, ws_repo.get_table_state)
             if state and state.get("status") != "error":
                 ls = state.get("last_sync")
                 if ls is not None:
