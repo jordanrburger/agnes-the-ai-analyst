@@ -17,6 +17,7 @@ from typing import NoReturn
 
 import typer
 
+from cli.api_paths import encode_path_value, encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.query_hints import collection_name_conflict_hint
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json, api_post_multipart
@@ -276,7 +277,7 @@ def library_show(
 ):
     """Show one Library row — its detail fields and what your agents can do with it."""
     try:
-        body = api_get_json(f"/api/library/{kind}/{item_id}")
+        body = api_get_json(f"/api/library/{encode_segment(kind)}/{encode_path_value(item_id)}")
     except (V2ClientError, AuthError) as exc:
         _render_typed_error(exc, as_json=as_json)
 
@@ -307,7 +308,7 @@ def _membership(kind: str, item_id: str, *, adding: bool, as_json: bool) -> None
     """Shared body of `agnes library add|remove` — POST/DELETE the
     membership route and render the resulting row, the same wire shape
     `agnes library show` renders (spec §5.2)."""
-    path = f"/api/library/{kind}/{item_id}/membership"
+    path = f"/api/library/{encode_segment(kind)}/{encode_path_value(item_id)}/membership"
     try:
         body = api_post_json(path, {}) if adding else api_delete(path)
     except (V2ClientError, AuthError) as exc:
@@ -400,7 +401,7 @@ def _cleanup_orphan_collection(collection_id: str) -> bool:
     ORIGINAL upload failure, and the cleanup outcome is additive
     information folded into that report, never a reason to change it."""
     try:
-        api_delete(f"/api/collections/{collection_id}")
+        api_delete(f"/api/collections/{encode_segment(collection_id)}")
         return True
     except Exception:  # noqa: BLE001 — best-effort cleanup, never fatal
         return False
@@ -481,7 +482,7 @@ def library_upload(
 
         try:
             api_post_multipart(
-                f"/api/collections/{collection['id']}/files",
+                f"/api/collections/{encode_segment(collection['id'])}/files",
                 files={"files": (path.name, fh, "application/octet-stream")},
             )
         except (V2ClientError, AuthError) as exc:
@@ -501,7 +502,7 @@ def library_upload(
             _cleanup_orphan_collection(collection["id"])
             raise
 
-    body = api_get_json(f"/api/library/files/{collection['id']}")
+    body = api_get_json(f"/api/library/files/{encode_segment(collection['id'])}")
     row = body["row"]
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))

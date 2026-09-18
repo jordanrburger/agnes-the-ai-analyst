@@ -86,6 +86,11 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **CLI commands handle ids with awkward characters.** `agnes library
+  show|add|remove|upload` and the per-conversation `agnes chat sessions`
+  commands put the id straight into the request URL, so a collection or
+  conversation id containing a space, `/`, `?` or `#` failed or reached the
+  wrong endpoint — the MCP tools for the same actions already escaped it.
 - **Restoring a conversation while it is being permanently deleted now wins.**
   The "archived only" condition is applied by the delete itself, so a restore
   arriving during the sandbox teardown means the delete refuses instead of

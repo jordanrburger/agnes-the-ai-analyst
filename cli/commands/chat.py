@@ -48,6 +48,7 @@ from typing import Any
 import typer
 from typer.core import TyperGroup
 
+from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
 from cli.client import api_delete as _sandbox_api_delete
@@ -237,7 +238,7 @@ def chat_cost(
         typer.echo(f"Error: window must be 1d|7d|30d|all, got {window!r}", err=True)
         raise typer.Exit(1)
 
-    resp = api_get(f"/api/chat/sessions/{chat_id}/cost", params={"window": window})
+    resp = api_get(f"/api/chat/sessions/{encode_segment(chat_id)}/cost", params={"window": window})
     if resp.status_code == 404:
         typer.echo(
             f"Error (404): no such conversation, or it isn't yours: {chat_id}",
@@ -580,7 +581,7 @@ def _best_effort_cancel(session_id: str) -> None:
     Ctrl-D is the intentional way to leave the REPL.
     """
     try:
-        api_post(f"/api/v1/sessions/{session_id}/cancel", timeout=10.0)
+        api_post(f"/api/v1/sessions/{encode_segment(session_id)}/cancel", timeout=10.0)
     except BaseException:
         pass
 
@@ -591,7 +592,7 @@ def _best_effort_delete_session(session_id: str) -> None:
     network drop) does NOT do this — the session is left for the server's
     own idle/paused reaper to reclaim on its own schedule."""
     try:
-        _sandbox_api_delete(f"/api/v1/sessions/{session_id}", timeout=10.0)
+        _sandbox_api_delete(f"/api/v1/sessions/{encode_segment(session_id)}", timeout=10.0)
     except Exception:
         pass
 
@@ -610,7 +611,7 @@ def _open_session(slug: str) -> tuple[str, None] | tuple[None, tuple[int, Any, s
     rendered_message))`` where ``rendered_message`` already includes the
     404 "agent not found" hint.
     """
-    resp = api_post(f"/api/v1/agents/{slug}/sessions", json={})
+    resp = api_post(f"/api/v1/agents/{encode_segment(slug)}/sessions", json={})
     if resp.status_code == 201:
         return resp.json()["session_id"], None
     try:
@@ -628,7 +629,7 @@ def _resume_session(session_id: str) -> tuple[dict, None] | tuple[None, tuple[in
     it explains the several reasons a resume can fail (not yours, agent
     deleted, ...) and points at `agnes chat sessions`.
     """
-    resp = api_get(f"/api/v1/sessions/{session_id}")
+    resp = api_get(f"/api/v1/sessions/{encode_segment(session_id)}")
     if resp.status_code == 200:
         return resp.json(), None
     try:
@@ -653,7 +654,7 @@ def _iter_turn_events(session_id: str, text: str, *, with_ids: bool = False, on_
     global at call time rather than binding it at import time.
     """
     return api_post_sse(
-        f"/api/v1/sessions/{session_id}/messages",
+        f"/api/v1/sessions/{encode_segment(session_id)}/messages",
         json={"input": text},
         with_ids=with_ids,
         on_headers=on_headers,
@@ -1265,7 +1266,7 @@ def chat_sessions_pin(
     """Pin a conversation to the top of your list."""
     _mutate(
         as_json,
-        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/pin", {"pinned": True}),
+        lambda: api_put_json(f"/api/chat/sessions/{encode_segment(chat_id)}/pin", {"pinned": True}),
         lambda body: f"Pinned {body.get('id', chat_id)}.",
     )
 
@@ -1278,7 +1279,7 @@ def chat_sessions_unpin(
     """Unpin a conversation."""
     _mutate(
         as_json,
-        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/pin", {"pinned": False}),
+        lambda: api_put_json(f"/api/chat/sessions/{encode_segment(chat_id)}/pin", {"pinned": False}),
         lambda body: f"Unpinned {body.get('id', chat_id)}.",
     )
 
@@ -1292,7 +1293,7 @@ def chat_sessions_rename(
     """Rename a conversation."""
     _mutate(
         as_json,
-        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/title", {"title": title}),
+        lambda: api_put_json(f"/api/chat/sessions/{encode_segment(chat_id)}/title", {"title": title}),
         lambda body: f'Renamed {chat_id} to "{body.get("title", title)}".',
     )
 
@@ -1305,7 +1306,7 @@ def chat_sessions_archive(
     """Archive a conversation — it leaves your list; nothing is deleted."""
     _mutate(
         as_json,
-        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/archived", {"archived": True}),
+        lambda: api_put_json(f"/api/chat/sessions/{encode_segment(chat_id)}/archived", {"archived": True}),
         lambda body: f"Archived {body.get('id', chat_id)}.",
     )
 
@@ -1318,7 +1319,7 @@ def chat_sessions_unarchive(
     """Restore an archived conversation."""
     _mutate(
         as_json,
-        lambda: api_put_json(f"/api/chat/sessions/{chat_id}/archived", {"archived": False}),
+        lambda: api_put_json(f"/api/chat/sessions/{encode_segment(chat_id)}/archived", {"archived": False}),
         lambda body: f"Restored {body.get('id', chat_id)}.",
     )
 
@@ -1392,7 +1393,7 @@ def chat_sessions_delete(
                 f"Permanently delete conversation {chat_id}? This cannot be undone.",
                 abort=True,
             )
-        path = f"/api/chat/sessions/{chat_id}/permanent"
+        path = f"/api/chat/sessions/{encode_segment(chat_id)}/permanent"
         # `require_archived=true` is what actually enforces the rule: the
         # precheck above is only for the early, friendly message (and to
         # decide whether to prompt at all). Between that listing and this
@@ -1402,7 +1403,7 @@ def chat_sessions_delete(
         # `_render_chat_error` like every other typed refusal.
         params = {"require_archived": "true"}
     else:
-        path = f"/api/chat/sessions/{chat_id}"
+        path = f"/api/chat/sessions/{encode_segment(chat_id)}"
         params = {}
     try:
         body = api_delete(path, **params)
@@ -1445,7 +1446,7 @@ def chat_sessions_files_list(
 ) -> None:
     """Files in this conversation's workspace — the web's Files drawer."""
     try:
-        body = api_get_json(f"/api/chat/sessions/{chat_id}/files")
+        body = api_get_json(f"/api/chat/sessions/{encode_segment(chat_id)}/files")
     except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
@@ -1483,7 +1484,9 @@ def chat_sessions_files_download(
         )
         return
     try:
-        written = api_get_stream(f"/api/chat/sessions/{chat_id}/files/download", str(dest), path=file_id)
+        written = api_get_stream(
+            f"/api/chat/sessions/{encode_segment(chat_id)}/files/download", str(dest), path=file_id
+        )
     except (V2ClientError, AuthError) as exc:
         _render_chat_error(exc, as_json=as_json)
         return
@@ -1696,7 +1699,7 @@ def chat_transcript(
         if cursor:
             params["cursor"] = cursor
         try:
-            body = api_get_json(f"/api/chat/sessions/{chat_id}/messages", **params)
+            body = api_get_json(f"/api/chat/sessions/{encode_segment(chat_id)}/messages", **params)
         except (V2ClientError, AuthError) as exc:
             _render_chat_error(exc, as_json=as_json)
             return
