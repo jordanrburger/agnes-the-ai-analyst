@@ -1066,6 +1066,18 @@ def run_pull(
         # `_manifest_policy_fingerprints`), so the policied-name set is
         # resolved once, up front, from that section.
         policied_names = set(_policied_table_names_from_manifest(manifest))
+        # Devin review, PR #2618, round 2 finding 1 — the flat `tables{}`
+        # section (what `server_tables`/`tid` above is keyed by) uses the
+        # registry NAME, but `/api/v2/scan/estimate` and `/api/v2/scan`
+        # resolve `table_id` via an id-only registry lookup
+        # (`table_registry.get()`, `WHERE id = ?`, no name fallback). A
+        # policied row whose `id` and `name` differ would 404 on both
+        # calls. This map lets the candidate loop send the registry ID to
+        # the scan endpoints while still using the NAME (`tid`) for the
+        # local parquet filename, metadata name, and view registration --
+        # exactly what an ordinary distributed table's parquet stem
+        # already does.
+        policied_name_to_id = _policied_name_to_id_from_manifest(manifest)
         snap_dir = workspace / "user" / "snapshots"
         # Server-resolved cost cap (`access_policies.max_bytes_per_auto_
         # snapshot`), rides the manifest since the CLI has no access to
@@ -1089,7 +1101,7 @@ def run_pull(
         # `server_tables` above, same field the ordinary download path sizes
         # its own transfers by -- is the size signal that actually bounds
         # what this fetch will pull into memory and write to disk.
-        policied_auto_snapshot_candidates: dict[str, int | None] = {}
+        policied_auto_snapshot_candidates: dict[str, tuple[str, int | None]] = {}
         for tid, info in server_tables.items():
             if info.get("query_mode") == "remote":
                 continue
@@ -1161,7 +1173,15 @@ def run_pull(
                     and tid in policied_names
                     and not _has_recoverable_local_snapshot(snap_dir, tid)
                 ):
-                    policied_auto_snapshot_candidates[tid] = info.get("size_bytes")
+                    # Devin review, PR #2618, round 2 finding 1 — send the
+                    # registry ID (falling back to the name itself when the
+                    # typed section didn't carry one, e.g. a stale/legacy
+                    # manifest) to the scan endpoints; `tid` stays the NAME
+                    # for the local parquet/metadata/view.
+                    policied_auto_snapshot_candidates[tid] = (
+                        policied_name_to_id.get(tid, tid),
+                        info.get("size_bytes"),
+                    )
                 continue
             # Partitioned tables (partitioned distribution) are a directory of
             # parts under parquet_dir/{tid}/, synced per-part below — NOT via
@@ -1477,12 +1497,13 @@ def run_pull(
         # `access_policy_auto_snapshot_skipped`); any other failure
         # (transport error, 403 race, etc.) is a genuine pull error, same
         # posture as a failed ordinary table download above.
-        for tid, known_size_bytes in policied_auto_snapshot_candidates.items():
+        for tid, (registry_id, known_size_bytes) in policied_auto_snapshot_candidates.items():
             fetched, skip_info = _auto_snapshot_policied_table(
                 tid,
                 snap_dir=snap_dir,
                 max_bytes=access_policy_auto_snapshot_max_bytes,
                 known_size_bytes=known_size_bytes,
+                registry_id=registry_id,
             )
             if fetched:
                 result.access_policy_auto_snapshots.append(tid)
@@ -2492,6 +2513,7 @@ def _auto_snapshot_policied_table(
     snap_dir: Path,
     max_bytes: int,
     known_size_bytes: int | None = None,
+    registry_id: str | None = None,
 ) -> tuple[bool, dict | None]:
     """Fetch ``table_id``'s caller-scoped slice via the same ``/api/v2/scan``
     mechanism ``agnes snapshot create`` uses (#2536, follow-up to #1979),
@@ -2503,6 +2525,16 @@ def _auto_snapshot_policied_table(
     No ``--select``/``--where`` — the whole point is "give me what I'm
     allowed to see", and the access policy itself is the filter (design
     doc, "What changes" §1).
+
+    ``table_id`` is the NAME used for the local parquet filename, metadata
+    name, and view registration. ``registry_id`` (defaulting to
+    ``table_id`` when the caller has no better id) is what actually gets
+    sent to the scan endpoints: ``/api/v2/scan/estimate`` and
+    ``/api/v2/scan`` resolve their own ``table_id`` field via an id-only
+    registry lookup (no name fallback), so a policied row whose registry
+    `id` differs from its display `name` would 404 on both if the name
+    were sent (Devin review, PR #2618, round 2 finding 1). The common case
+    — id and name identical — is unaffected either way.
 
     ``known_size_bytes`` is the manifest's own ``size_bytes`` for this table
     (Devin review, PR #2618, finding 1): ``/api/v2/scan/estimate`` always
@@ -2517,6 +2549,10 @@ def _auto_snapshot_policied_table(
     Returns ``(fetched, skip_info)``:
     - ``(True, None)`` on success — the parquet + ``SnapshotMeta`` sidecar
       are written under ``snap_dir/<table_id>.{parquet,meta.json}``.
+    - ``(False, None)`` when a concurrent writer already landed a usable
+      copy under the lock (Devin review, PR #2618, round 2 finding 2): the
+      desired state (a local copy exists) is achieved, but NOT by this
+      call, so the caller must not count it as something THIS run fetched.
     - ``(False, {"table", "reason", "hint", ...})`` when the estimate
       exceeded ``max_bytes`` (``reason="cost_cap_exceeded"``) or neither
       signal could price the fetch at all
@@ -2527,7 +2563,7 @@ def _auto_snapshot_policied_table(
       the caller to fold into ``PullResult.errors`` exactly like a failed
       ordinary table download.
     """
-    req = {"table_id": table_id}
+    req = {"table_id": registry_id or table_id}
 
     try:
         est = api_post_json("/api/v2/scan/estimate", req)
@@ -2544,15 +2580,20 @@ def _auto_snapshot_policied_table(
     # cannot price (a local/materialized row, finding 1), not to second-guess
     # an estimate the endpoint already committed to.
     have_estimate = scan_bytes is not None
+    have_size = bool(known_size_bytes)
     effective_bytes = max(scan_bytes or 0, known_size_bytes or 0)
-    if (not have_estimate and not known_size_bytes) or effective_bytes > max_bytes:
+    # ONE value, reported consistently in both the skip-info dict and the
+    # human-facing hint -- previously the hint was built from raw
+    # `scan_bytes` while the dict reported `effective_bytes`, so a large
+    # LOCAL table (scan_bytes == 0) could say "0 bytes exceeded the cap"
+    # (Devin review, PR #2618, round 2 finding 4/analysis 1).
+    reported_estimate = effective_bytes if (have_estimate or have_size) else None
+    if (not have_estimate and not have_size) or effective_bytes > max_bytes:
         return False, {
             "table": table_id,
-            "reason": "estimate_unavailable" if not have_estimate and not known_size_bytes else "cost_cap_exceeded",
-            "estimated_scan_bytes": effective_bytes
-            if (scan_bytes is not None or known_size_bytes is not None)
-            else None,
-            "hint": policied_auto_snapshot_skip_hint(table_id, estimated_scan_bytes=scan_bytes),
+            "reason": "estimate_unavailable" if not have_estimate and not have_size else "cost_cap_exceeded",
+            "estimated_scan_bytes": reported_estimate,
+            "hint": policied_auto_snapshot_skip_hint(table_id, estimated_scan_bytes=reported_estimate),
         }
 
     try:
@@ -2578,25 +2619,24 @@ def _auto_snapshot_policied_table(
         # `agnes snapshot create <table_id>`) may have raced us to this
         # exact name between the caller's read and here. A winner having
         # already landed a USABLE copy IS the outcome this call exists to
-        # produce, so it is success, not an error to surface (Devin review,
-        # PR #2618, finding 6) — but this must be the SAME recoverability
-        # check the candidate selection uses (findings 2/4), not a bare
-        # `read_meta(...) is not None`: an orphaned or corrupt sidecar left
-        # by a still-in-flight concurrent write is not a real copy, and
-        # must fall through to actually fetch one rather than falsely
-        # reporting success with nothing on disk.
+        # produce, so `fetched=False, skip_info=None` — success in the
+        # sense that a local copy now exists, but not something THIS call
+        # fetched, so the caller must not record it in
+        # `access_policy_auto_snapshots` (Devin review, PR #2618, round 2
+        # finding 2 / round 1 finding 6). Gated on the SAME recoverability
+        # check candidate selection uses (findings 2/4 from round 1), not a
+        # bare `read_meta(...) is not None`: an orphaned or corrupt sidecar
+        # left by a still-in-flight concurrent write is not a real copy,
+        # and must fall through to actually fetch one.
         if _has_recoverable_local_snapshot(snap_dir, table_id):
-            return True, None
+            return False, None
         try:
             # Publish so no concurrent reader (another process's `agnes
             # query` against the DuckDB view this same directory backs)
             # ever observes a partial parquet — same protocol
             # `src/parquet_publish.py` requires for every non-connector
             # parquet writer (Devin review, PR #2618, finding 5;
-            # CONTRIBUTING.md sync-map). Metadata is written only after the
-            # parquet is fully committed, so a crash between the two leaves
-            # an orphaned-but-harmless sidecar-less parquet rather than
-            # metadata pointing at a partial file.
+            # CONTRIBUTING.md sync-map).
             with atomic_publish(parquet_path) as tmp:
                 pq.write_table(table, tmp)
                 result_hash = hashlib.md5(tmp.read_bytes()[:1_000_000]).hexdigest()
@@ -2625,9 +2665,16 @@ def _auto_snapshot_policied_table(
             # THIS table, never an unhandled exception that aborts every
             # other candidate and the rest of `run_pull` (the same "one bad
             # table can't take down the pull" posture as findings 2 and 4).
-            # `atomic_publish` has already cleaned up its own temp file on
-            # this path, so `parquet_path` is left exactly as it was before
-            # this call -- no partial file, no orphaned metadata.
+            # If the parquet was already committed by `atomic_publish`
+            # (i.e. `write_meta` itself is what failed), remove it too --
+            # otherwise a NEW parquet would be left paired with STALE
+            # metadata from a previous fetch (or no metadata at all), and
+            # `_has_recoverable_local_snapshot` cannot tell a matched pair
+            # from a mismatched one just by checking each file
+            # independently (Devin review, PR #2618, round 2 finding 3).
+            # A no-op when `atomic_publish` never committed (it already
+            # cleaned up its own temp file on that path).
+            parquet_path.unlink(missing_ok=True)
             return False, {"table": table_id, "error": str(exc)}
 
     return True, None
@@ -2651,6 +2698,24 @@ def _policied_table_names_from_manifest(manifest: dict) -> list[str]:
             if t.get("access_policy") and t.get("name"):
                 names.add(t["name"])
     return sorted(names)
+
+
+def _policied_name_to_id_from_manifest(manifest: dict) -> dict[str, str]:
+    """``name -> id`` for every access-policied table in the typed
+    ``data_packages[].tables[]`` sections (Devin review, PR #2618, round 2
+    finding 1) -- the same source `_policied_table_names_from_manifest`
+    reads, which is the only manifest section carrying BOTH a registry
+    `id` and a display `name` for a policied row. A row whose `id` and
+    `name` happen to be identical (the common case, and every test
+    fixture in this repo) still resolves correctly through this map; it
+    only matters when they differ.
+    """
+    mapping: dict[str, str] = {}
+    for pkg in manifest.get("data_packages") or []:
+        for t in pkg.get("tables") or []:
+            if t.get("access_policy") and t.get("name") and t.get("id"):
+                mapping[t["name"]] = t["id"]
+    return mapping
 
 
 def _write_access_policy_rules(manifest: dict, workspace: Path) -> int:

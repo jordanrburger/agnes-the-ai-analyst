@@ -730,6 +730,13 @@ def pull(skip_materialize: bool = False) -> dict:
         # stops resolving, and an MCP caller has no other way to learn why
         # (#1129 review).
         "snapshot_views_blocked": list(getattr(result, "snapshot_views_blocked", []) or []),
+        # #2536 (follow-up to #1979) — same reasoning as `snapshot_views_blocked`
+        # above: an MCP caller has no other way to learn that a
+        # policied table was auto-fetched (or declined for exceeding the
+        # cost cap) than through this response (Devin review, PR #2618,
+        # round 2 finding 2).
+        "access_policy_auto_snapshots": list(getattr(result, "access_policy_auto_snapshots", []) or []),
+        "access_policy_auto_snapshot_skipped": list(getattr(result, "access_policy_auto_snapshot_skipped", []) or []),
         "errors": result.errors,
         # `PullResult.duration_s` is the wall-clock duration of the call.
         # Was historically referenced here as `result.elapsed_s` with a

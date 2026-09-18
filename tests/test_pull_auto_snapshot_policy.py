@@ -609,9 +609,14 @@ class TestDevinReviewFixes:
 
         result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
 
-        assert result.access_policy_auto_snapshots == ["orders"]
+        # A local copy exists (the desired outcome) -- but THIS run did not
+        # fetch it, so it must not be counted in `access_policy_auto_snapshots`
+        # (round 2 finding 2: the earlier fix only addressed "not an error",
+        # not "not falsely counted as fetched by this run").
+        assert result.access_policy_auto_snapshots == []
         assert result.errors == []
         assert result.access_policy_auto_snapshot_skipped == []
+        assert (snap_dir / "orders.parquet").exists()
 
     def test_the_final_parquet_is_never_a_partial_file_on_disk(self, tmp_path, monkeypatch):
         """Finding 5: a crash mid-write must never leave a partial parquet
@@ -650,3 +655,180 @@ class TestDevinReviewFixes:
         assert written_paths and written_paths[0] != str(final_path)
         assert result.access_policy_auto_snapshots == []
         assert any(e.get("table") == "orders" for e in result.errors)
+
+
+class TestDevinReviewRound2Fixes:
+    """Regression coverage for the round-2 Devin review findings on this
+    same PR (#2618), surfaced by the round-1 fixes above."""
+
+    def test_a_display_name_that_differs_from_the_registry_id_still_resolves(self, tmp_path, monkeypatch):
+        """Finding 1: the flat manifest key (used for the local parquet
+        stem) is the registry NAME, but the scan endpoints resolve
+        `table_id` via an id-only registry lookup. The registry ID, not
+        the name, must be what's sent over the wire."""
+        manifest = {
+            "tables": {
+                "orders": {  # the display NAME -- this is what `tid` will be
+                    "hash": "",
+                    "rows": 0,
+                    "size_bytes": 0,
+                    "query_mode": "materialized",
+                    "server_only": True,
+                },
+            },
+            "data_packages": [
+                {
+                    "id": "pkg_1",
+                    "slug": "pkg-1",
+                    "name": "Pkg",
+                    "tables": [
+                        {
+                            "id": "orders_2026",  # the registry ID -- differs from the name
+                            "name": "orders",
+                            "access_policy": True,
+                            "access_policy_fingerprint": "fp1",
+                            "hash": "",
+                            "query_mode": "materialized",
+                        }
+                    ],
+                    "total_size_bytes": 0,
+                }
+            ],
+            "access_policy_auto_snapshot_max_bytes": 10 * 2**30,
+        }
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(manifest), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        sent_ids = []
+
+        def _estimate(path, payload):
+            sent_ids.append(payload["table_id"])
+            return {"estimated_scan_bytes": 1024}
+
+        def _scan(path, payload):
+            sent_ids.append(payload["table_id"])
+            return pa.table({"id": [1], "country": ["CZ"]}), {}
+
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _estimate, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _scan, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        # The registry ID went over the wire, both times...
+        assert sent_ids == ["orders_2026", "orders_2026"]
+        # ...but the local artifact still claims the DISPLAY NAME, exactly
+        # like an ordinarily-distributed table's parquet stem does.
+        assert result.access_policy_auto_snapshots == ["orders"]
+        assert (tmp_path / "user" / "snapshots" / "orders.parquet").exists()
+
+    def test_a_failed_metadata_write_does_not_strand_a_mismatched_parquet(self, tmp_path, monkeypatch):
+        """Finding 3: if `write_meta` fails after the parquet is already
+        committed, the new parquet must not be left paired with stale (or
+        no) metadata -- `_has_recoverable_local_snapshot` checks each file
+        independently and would otherwise accept the mismatched pair."""
+        from cli.snapshot_meta import SnapshotMeta, write_meta
+
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+        # A stale-but-individually-valid OLD metadata sidecar (no matching
+        # parquet yet -- this run will write a fresh one).
+        write_meta(
+            snap_dir,
+            SnapshotMeta(
+                name="orders",
+                table_id="orders",
+                select=None,
+                where=None,
+                limit=None,
+                order_by=None,
+                fetched_at="2020-01-01T00:00:00+00:00",
+                effective_as_of="2020-01-01T00:00:00+00:00",
+                rows=1,
+                bytes_local=1,
+                estimated_scan_bytes_at_fetch=1,
+                result_hash_md5="stale",
+                policy_fingerprint="old-fp",
+                policy_table_id="orders",
+            ),
+        )
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+        table = pa.table({"id": [1], "country": ["CZ"]})
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", lambda path, payload: (table, {}), raising=False
+        )
+
+        def _fail_write_meta(*a, **k):
+            raise OSError("simulated permission error writing metadata")
+
+        monkeypatch.setattr("cli.lib.pull.write_meta", _fail_write_meta, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert any(e.get("table") == "orders" for e in result.errors)
+        # The freshly-committed parquet must NOT survive the failed
+        # metadata write -- otherwise it would sit there paired with the
+        # STALE 2020 metadata (or, after a manual cleanup, no metadata at
+        # all), and `_has_recoverable_local_snapshot` would wrongly accept
+        # the mismatched pair on the next pull.
+        assert not (snap_dir / "orders.parquet").exists()
+
+    def test_a_local_tables_skip_hint_reports_the_known_size_not_the_unpriceable_zero_estimate(
+        self, tmp_path, monkeypatch
+    ):
+        """Finding 4/analysis 1: the skip-info dict and the human-facing
+        hint must report the SAME number. A large local/materialized table
+        (scan_bytes == 0, known_size_bytes over the cap) must not have its
+        hint claim "0 bytes exceeded the cap"."""
+        manifest = {
+            "tables": {
+                "orders": {
+                    "hash": "",
+                    "rows": 0,
+                    "size_bytes": 80 * 2**30,
+                    "query_mode": "materialized",
+                    "server_only": True,
+                },
+            },
+            "data_packages": [
+                {
+                    "id": "pkg_1",
+                    "slug": "pkg-1",
+                    "name": "Pkg",
+                    "tables": [
+                        {
+                            "id": "orders",
+                            "name": "orders",
+                            "access_policy": True,
+                            "access_policy_fingerprint": "fp1",
+                            "hash": "",
+                            "query_mode": "materialized",
+                        }
+                    ],
+                    "total_size_bytes": 0,
+                }
+            ],
+            "access_policy_auto_snapshot_max_bytes": 10 * 2**30,
+        }
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(manifest), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 0}, raising=False
+        )
+
+        def _fail_scan(*a, **k):
+            pytest.fail("must not run the actual scan once the known table size exceeds the cap")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail_scan, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        skipped = result.access_policy_auto_snapshot_skipped[0]
+        assert skipped["estimated_scan_bytes"] == 80 * 2**30
+        assert "(0 bytes)" not in skipped["hint"]
+        assert f"({80 * 2**30:,} bytes)" in skipped["hint"]
