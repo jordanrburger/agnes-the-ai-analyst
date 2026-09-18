@@ -87,7 +87,7 @@ async def get_me(
     rail to learn whether Agents or News exist for this account.
     """
     from app.auth_context import build_auth_context
-    from app.instance_config import get_instance_brand, get_instance_id, get_public_url
+    from app.instance_config import get_instance_brand, get_instance_id
     from app.services.journey import JOURNEY_STEP_KEYS
     from src.repositories import user_journey_repo
 
@@ -114,7 +114,7 @@ async def get_me(
         "credential": auth.credential,
         "features": auth.features,
         "brand": {"name": get_instance_brand()},
-        "instance": {"id": get_instance_id(), "web_url": get_public_url()},
+        "instance": {"id": get_instance_id(), "web_url": _web_url(request)},
         "journey": {
             "started": completed > 0,
             "completed_steps": completed,
@@ -122,6 +122,27 @@ async def get_me(
         },
         "external_identity": _external_identity_for(auth.account_id),
     }
+
+
+def _web_url(request: Request) -> str:
+    """The absolute base URL a client should use to open this instance in a
+    browser — never empty (Devin Review on #2529).
+
+    `PUBLIC_URL` / `server.public_url` wins when the operator configured it:
+    it is the only value that is right for a surface with no inbound request
+    at all (the Slack bot's deep links) and for an instance behind a proxy
+    whose public name differs from what any one request reports. When it is
+    unset, the caller's OWN request is the next best evidence of how this
+    instance is reachable — `app.auth.public_url.public_base_url` is the
+    same resolver every other absolute-link surface here uses (pinned
+    `AGNES_BASE_URL`/`SERVER_URL` first, then the request's proxy-aware
+    origin), so the desktop bootstrapping against a perfectly reachable
+    server no longer has to invent a URL from an empty string.
+    """
+    from app.auth.public_url import public_base_url
+    from app.instance_config import get_public_url
+
+    return get_public_url() or public_base_url(request=request)
 
 
 class OnboardedRequest(BaseModel):

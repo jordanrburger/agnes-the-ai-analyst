@@ -79,6 +79,9 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **`GET /api/me` always tells a client where to open this instance.**
+  `instance.web_url` was empty unless an operator had configured a public
+  URL; it now falls back to the address the request itself came in on.
 - **Two replicas starting at once cannot give one instance two identities**,
   including on storage that does not support hard links — the fallback used
   when publishing the id file was last-writer-wins.

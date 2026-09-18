@@ -4635,9 +4635,11 @@ matching `/api/library`'s ruling, so `agent_pat` documents the wire enum, not
 an observed response) — with what this instance offers them: the rail's own
 feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `password_auth`,
 `data_apps`), `brand.name`, `instance.id` / `instance.web_url` (the configured
-`PUBLIC_URL` / `server.public_url`, never the request host — empty when the
-operator has not set either, in which case a client should fall back to its
-own known base URL rather than treat it as an absolute link), onboarding
+`PUBLIC_URL` / `server.public_url` when set — the only value that is right for
+a proxy whose public name differs from what one request reports; when neither
+is set it falls back to this request's own proxy-aware origin
+(`app.auth.public_url.public_base_url`) rather than answering an empty string,
+so a client always has an absolute URL to open), onboarding
 `journey` progress (`started`, `completed_steps`, `total_steps`, the same
 counters `app.services.journey.resolve_journey_rail` gives the web rail's
 onboarding card), and `external_identity` (nullable — the same shape as

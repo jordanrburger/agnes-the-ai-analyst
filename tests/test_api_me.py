@@ -188,3 +188,18 @@ def test_journey_matches_the_rails_own_progress_ring(client):
     assert body["journey"]["total_steps"] == rail["total"]
     assert body["journey"]["completed_steps"] == rail["done"]
     assert (body["journey"]["completed_steps"] == body["journey"]["total_steps"]) == rail["complete"]
+
+
+def test_web_url_falls_back_to_the_requests_own_origin_when_unconfigured(client, monkeypatch):
+    """Devin #2529 round 5: `instance.web_url` was empty whenever the
+    operator had not set `PUBLIC_URL`/`server.public_url`, leaving a desktop
+    client bootstrapping against a perfectly reachable server with no URL to
+    open. It now falls back to the caller's own (proxy-aware) origin."""
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    body = _get(client, client["analyst_token"]).json()
+    web_url = body["instance"]["web_url"]
+    assert web_url, "web_url must never be empty"
+    assert web_url.startswith("http")
+    assert not web_url.endswith("/")
