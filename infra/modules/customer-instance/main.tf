@@ -1068,6 +1068,12 @@ resource "google_compute_instance" "vm" {
     google_secret_manager_secret_iam_member.vm_runtime,
     google_secret_manager_secret_iam_member.vm_runtime_env,
     google_secret_manager_secret_iam_member.vm_runtime_env_per_vm,
+    # Both can OWN the grant for a secret a per-VM plain map also names:
+    # per_vm_runtime_secret_env_keys subtracts them to avoid a duplicate
+    # binding, so without these the VM waits for an empty collection and the
+    # plain fetch loop can 403 into an empty value.
+    google_secret_manager_secret_iam_member.vm_runtime_env_multiline,
+    google_secret_manager_secret_iam_member.vm_otlp,
     google_secret_manager_secret_iam_member.vm_oauth,
     google_secret_manager_secret_iam_member.vm_dispatcher,
     google_secret_manager_secret_iam_member.vm_kai_agent,
