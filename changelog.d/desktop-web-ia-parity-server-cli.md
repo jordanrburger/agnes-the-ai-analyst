@@ -79,6 +79,9 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **Two replicas starting at once cannot give one instance two identities**,
+  including on storage that does not support hard links — the fallback used
+  when publishing the id file was last-writer-wins.
 - **An interrupted first boot can no longer leave this instance without an
   identity.** The instance id file was created and only then written to, so a
   crash in between left an empty file that every later start read as an empty

@@ -947,3 +947,71 @@ class TestPersistedInstanceId:
         call()
         leftovers = [p.name for p in path.parent.iterdir() if p.name != ".instance_id"]
         assert leftovers == [], f"publish must leave nothing behind: {leftovers}"
+
+    def test_concurrent_first_boots_converge_without_hard_links(self, tmp_path, monkeypatch):
+        """Devin #2529 round 5: the `os.link` fallback used to be a bare
+        `os.replace` (last-writer-wins), so on a filesystem that rejects hard
+        links two replicas could each publish and RETURN a different id — one
+        instance, two identities. The fallback must stay compare-and-set."""
+        import errno
+        import os as os_mod
+        import threading
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+
+        def _no_links(src, dst, **kwargs):
+            raise OSError(errno.EPERM, "hard links not supported here")
+
+        monkeypatch.setattr(os_mod, "link", _no_links)
+
+        n = 12
+        barrier = threading.Barrier(n)
+        results: list[str] = [""] * n
+        errors: list[BaseException] = []
+
+        def _call(i: int) -> None:
+            try:
+                barrier.wait(timeout=5)
+                results[i] = call()
+            except BaseException as exc:  # noqa: BLE001 - surfaced via `errors`
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_call, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+
+        assert not errors, errors
+        assert all(results)
+        assert len(set(results)) == 1, f"identity split without hard links: {set(results)}"
+        assert path.read_text().strip() == results[0]
+
+    def test_a_lost_link_race_reads_the_winners_id(self, tmp_path, monkeypatch):
+        """The other branch: `FileExistsError` from `os.link` means somebody
+        else published first, so this caller must report THAT id, never mint
+        its own."""
+        import os as os_mod
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        def _someone_else_won(src, dst, **kwargs):
+            path.write_text("winner-id")
+            raise FileExistsError(17, "File exists")
+
+        monkeypatch.setattr(os_mod, "link", _someone_else_won)
+        assert call() == "winner-id"
+        assert path.read_text().strip() == "winner-id"
+
+    def test_an_empty_remnant_is_repaired_without_hard_links_too(self, tmp_path, monkeypatch):
+        import errno
+        import os as os_mod
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+        monkeypatch.setattr(os_mod, "link", lambda src, dst, **kw: (_ for _ in ()).throw(OSError(errno.EPERM, "nope")))
+        value = call()
+        assert value
+        assert path.read_text().strip() == value

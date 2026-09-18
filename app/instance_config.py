@@ -1164,6 +1164,34 @@ def _read_instance_id_file(path) -> str:
         return ""
 
 
+def _exclusive_create_instance_id(path, value: str) -> str:
+    """Create `path` holding `value`, only if it does not exist yet.
+
+    The create-only primitive for filesystems where `os.link` is not
+    available (the `os.link` publish below is preferred because it also
+    closes the crash window). `O_CREAT | O_EXCL` is the compare-and-set:
+    exactly one of N concurrent processes creates the file and every other
+    one gets `FileExistsError` and reads the winner's value, so identity can
+    never split (Devin Review on #2529, round 5 — the earlier fallback was a
+    plain `os.replace`, which is last-writer-wins: two replicas could each
+    replace and each return their OWN id).
+
+    Returns the id now in the file — `value` when this call created it, the
+    winner's value when it lost the race, and `""` when the file exists but
+    is still the empty remnant of an interrupted boot (the caller repairs).
+    """
+    try:
+        fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return _read_instance_id_file(path)
+    try:
+        os.write(fd, value.encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return value
+
+
 def _publish_instance_id(path, value: str) -> str:
     """Put `value` in `path` atomically; return whichever id ended up there.
 
@@ -1176,12 +1204,14 @@ def _publish_instance_id(path, value: str) -> str:
     #2529) — identity and the Library answering with an empty instance id,
     until someone deleted the file by hand.
 
-    `os.link` keeps the concurrency guarantee the `O_EXCL` version had:
-    it is an atomic create-only publish, so exactly one of N racing first
-    boots wins and every loser reads the winner's id instead of overwriting
-    it with its own. A filesystem that cannot hard-link degrades to
-    `os.replace` — still atomic, still never an empty file, only
-    last-writer-wins instead of first.
+    `os.link` keeps the concurrency guarantee the `O_EXCL` version had: it
+    is an atomic create-only publish, so exactly one of N racing first boots
+    wins and every loser reads the winner's id instead of overwriting it.
+    ONLY `FileExistsError` means "someone else won"; any other `OSError`
+    (`EPERM`, `ENOTSUP`, a filesystem with no hard links at all) means the
+    publish mechanism is unavailable, and that falls back to the exclusive
+    create above — never to a bare `os.replace`, which would let two
+    replicas return two different ids for one instance.
     """
     import tempfile
 
@@ -1200,15 +1230,12 @@ def _publish_instance_id(path, value: str) -> str:
                 # Lost the race to a concurrent creator — its id is the
                 # instance's id, ours is thrown away.
                 return existing
-            # The file exists but is empty: the crash remnant above. Replace
-            # it (a create-only link cannot), then read back so a
-            # simultaneous repairer's value wins over ours rather than the
-            # two of us reporting different ids.
-            os.replace(tmp, path)
-            return _read_instance_id_file(path) or value
+            return _repair_empty_instance_id(path, tmp, value)
         except OSError:
-            os.replace(tmp, path)
-            return _read_instance_id_file(path) or value
+            # Hard links unavailable on this filesystem — fall back to the
+            # exclusive create, which is still compare-and-set.
+            published = _exclusive_create_instance_id(path, value)
+            return published or _repair_empty_instance_id(path, tmp, value)
     finally:
         # `os.link` leaves the temp name behind (the content now has two
         # names); `os.replace` consumed it. Either way nothing may be left
@@ -1217,6 +1244,31 @@ def _publish_instance_id(path, value: str) -> str:
             os.unlink(tmp)
         except OSError:
             pass
+
+
+def _repair_empty_instance_id(path, tmp, value: str) -> str:
+    """Replace the zero-byte remnant of an interrupted boot with a real id.
+
+    Not `os.replace(tmp, path)` on its own: that is last-writer-wins, so two
+    processes repairing the same remnant at once could each return their own
+    id. Removing the remnant first turns the repair back into the same
+    exclusive create every other path uses — one winner, everyone else reads
+    that winner. The `os.replace` remains only as the last resort for the
+    pathological case where the file is somehow empty again afterwards, so
+    this function can never return "".
+    """
+    existing = _read_instance_id_file(path)
+    if existing:
+        return existing
+    try:
+        os.unlink(str(path))
+    except OSError:
+        pass
+    published = _exclusive_create_instance_id(path, value)
+    if published:
+        return published
+    os.replace(tmp, path)
+    return _read_instance_id_file(path) or value
 
 
 def _persisted_instance_id() -> str:
