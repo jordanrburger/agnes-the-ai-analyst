@@ -48,6 +48,7 @@ _SCRIPTS: dict[str, set[str]] = {
         # tests/test_tls_rotate_compose_chain.py.
         "COMPOSE_FILE",
         "AGNES_EXTRACTION_WORKER_REPLICAS",
+        "COMPOSE_PROFILES",
     },
 }
 

@@ -21,4 +21,9 @@
   rather than collapsing a multi-replica extraction lane to one container, and
   it brings the base stack up without the optional `docker-compose.kai-agent.yml`
   overlay before retrying the full chain tolerantly, so a failing engine
-  migration can no longer leave Caddy down until someone notices.
+  migration can no longer leave Caddy down until someone notices. It also
+  folds `COMPOSE_PROFILES` and the derived `apps` / `chat-docker-egress`
+  profiles into explicit flags the way the boot script and the upgrade tick
+  do — Compose ignores `COMPOSE_PROFILES` entirely once any `--profile` flag
+  is passed, so a recovery that found Caddy and the apps-runner or egress
+  proxy all down used to bring back only the base and TLS services.

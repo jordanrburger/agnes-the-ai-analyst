@@ -57,6 +57,15 @@ def _compose_block() -> str:
     return text[text.index(marker) :]
 
 
+def _env_get_helper() -> str:
+    """Return the script's real `_env_get`, which the block calls for the
+    profile signals — imitating it here would test the imitation."""
+    lines = ROTATE.read_text().splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.startswith("_env_get()"))
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].rstrip() == "}")
+    return "\n".join(lines[start : end + 1])
+
+
 def _stub_docker(
     bin_dir: Path,
     log: Path,
@@ -94,6 +103,7 @@ def _run_block(
     running_services: str = "",
     replicas: str = "",
     fail_up_when_chain_has: str = "",
+    env_file: str = "",
 ) -> tuple[subprocess.CompletedProcess, list[dict[str, str]]]:
     compose_dir = tmp_path / "opt-agnes"
     state_dir = tmp_path / "state"
@@ -109,7 +119,9 @@ def _run_block(
         (state_dir / "instance.yaml").write_text(f"database:\n  backend: {backend}\n")
 
     shutil.copy(RESOLVER, compose_dir / "scripts" / "ops" / RESOLVER.name)
+    (compose_dir / ".env").write_text(env_file)
 
+    helper = _env_get_helper().replace("/opt/agnes", str(compose_dir))
     block = _compose_block().replace("/opt/agnes", str(compose_dir))
 
     log = tmp_path / "docker.log"
@@ -120,10 +132,15 @@ def _run_block(
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
     prog = (
         "set -euo pipefail\n"
+        f"{helper}\n"
         "CHANGED=1\n"
         f'STATE_DIR="{state_dir}"\n'
         f'COMPOSE_FILE="{env_compose_file}"\n'
         f'EXTRACTION_WORKER_REPLICAS="{replicas}"\n'
+        # Exactly the script's own header assignment — pinned by
+        # test_the_header_reads_the_configured_profiles below so this
+        # harness cannot drift from it.
+        'COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"\n'
         f"{block}\n"
     )
     result = subprocess.run([_BASH, "-c", prog], capture_output=True, text=True, env=env, timeout=60)
@@ -228,6 +245,89 @@ def test_a_role_split_chain_is_left_alone(tmp_path):
     assert calls == [], f"no docker command may run on a role-split chain, got {calls}"
 
 
+def _profiles(argv: str) -> list[str]:
+    """The --profile values in a recorded docker argv, in order."""
+    parts = argv.split()
+    return [parts[i + 1] for i, tok in enumerate(parts) if tok == "--profile" and i + 1 < len(parts)]
+
+
+def test_the_tls_profile_is_always_passed(tmp_path):
+    _result, calls = _run_block(tmp_path, backend="side_car")
+    assert "tls" in _profiles(calls[0]["argv"])
+
+
+def test_configured_compose_profiles_become_flags(tmp_path):
+    """Docker compose ignores COMPOSE_PROFILES the moment ANY --profile flag
+    is present, and this block always passes one — so a profile configured in
+    .env has to be converted, or it is silently dropped."""
+    _result, calls = _run_block(
+        tmp_path, backend="side_car", env_file="COMPOSE_PROFILES=custom-one,custom-two\n"
+    )
+
+    assert _profiles(calls[0]["argv"]) == ["custom-one", "custom-two", "tls"]
+
+
+def test_a_configured_tls_profile_is_not_passed_twice(tmp_path):
+    _result, calls = _run_block(tmp_path, backend="side_car", env_file="COMPOSE_PROFILES=tls\n")
+    assert _profiles(calls[0]["argv"]).count("tls") == 1
+
+
+@pytest.mark.parametrize(
+    "env_file",
+    [
+        "AGNES_DATA_APPS_ENABLED=true\n",
+        "AGNES_CHAT_PROVIDER=docker\n",
+        "KAI_SANDBOX_GATEWAY_KEY=some-key\n",
+    ],
+    ids=["data-apps", "chat-docker", "kai-sandbox-gateway"],
+)
+def test_every_apps_runner_consumer_keeps_the_sidecar_up(tmp_path, env_file):
+    """Three independent consumers of the one apps-runner sidecar. A recovery
+    that finds Caddy and the runner both down must bring both back."""
+    _result, calls = _run_block(tmp_path, backend="side_car", env_file=env_file)
+    assert "apps" in _profiles(calls[0]["argv"])
+
+
+def test_no_apps_profile_when_nothing_wants_the_sidecar(tmp_path):
+    _result, calls = _run_block(tmp_path, backend="side_car", env_file="AGNES_DATA_APPS_ENABLED=false\n")
+    assert "apps" not in _profiles(calls[0]["argv"])
+
+
+def test_the_egress_profile_is_derived_from_the_configured_mode(tmp_path):
+    """Allowlist mode puts chat sandboxes on a network whose only way out is
+    the proxy behind this profile; leaving it down is #1250."""
+    compose_dir = tmp_path / "opt-agnes"
+    state_dir = tmp_path / "state"
+    (compose_dir / "scripts" / "ops").mkdir(parents=True)
+    (state_dir / "certs").mkdir(parents=True)
+    (compose_dir / "Caddyfile").write_text(":443\n")
+    (state_dir / "certs" / "fullchain.pem").write_text("cert\n")
+    (state_dir / "certs" / "privkey.pem").write_text("key\n")
+    (state_dir / "instance.yaml").write_text(
+        "database:\n  backend: side_car\nchat:\n  docker_egress_mode: allowlist\n"
+    )
+    shutil.copy(RESOLVER, compose_dir / "scripts" / "ops" / RESOLVER.name)
+    (compose_dir / ".env").write_text("")
+
+    log = tmp_path / "docker.log"
+    bin_dir = tmp_path / "bin"
+    _stub_docker(bin_dir, log)
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    helper = _env_get_helper().replace("/opt/agnes", str(compose_dir))
+    block = _compose_block().replace("/opt/agnes", str(compose_dir))
+    prog = (
+        f'set -euo pipefail\n{helper}\nCHANGED=1\nSTATE_DIR="{state_dir}"\n'
+        f'COMPOSE_FILE=""\nEXTRACTION_WORKER_REPLICAS=""\n'
+        f'COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"\n{block}\n'
+    )
+    result = subprocess.run([_BASH, "-c", prog], capture_output=True, text=True, env=env, timeout=60)
+
+    assert result.returncode == 0, result.stderr
+    argv = log.read_text().splitlines()[1].removeprefix("ARGV=")
+    assert "chat-docker-egress" in _profiles(argv)
+
+
 def _run_without_resolver(tmp_path: Path, running_services: str = "") -> tuple[subprocess.CompletedProcess, list[dict[str, str]]]:
     compose_dir = tmp_path / "opt-agnes"
     state_dir = tmp_path / "state"
@@ -240,10 +340,13 @@ def _run_without_resolver(tmp_path: Path, running_services: str = "") -> tuple[s
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
 
+    (compose_dir / ".env").write_text("")
+    helper = _env_get_helper().replace("/opt/agnes", str(compose_dir))
     block = _compose_block().replace("/opt/agnes", str(compose_dir))
     prog = (
-        "set -euo pipefail\nCHANGED=1\n"
-        f'STATE_DIR="{state_dir}"\nCOMPOSE_FILE="docker-compose.yml:docker-compose.postgres.yml"\n{block}\n'
+        f"set -euo pipefail\n{helper}\nCHANGED=1\n"
+        f'STATE_DIR="{state_dir}"\nCOMPOSE_FILE="docker-compose.yml:docker-compose.postgres.yml"\n'
+        f'EXTRACTION_WORKER_REPLICAS=""\nCOMPOSE_PROFILES=""\n{block}\n'
     )
     result = subprocess.run([_BASH, "-c", prog], capture_output=True, text=True, env=env, timeout=60)
     calls: list[dict[str, str]] = []
@@ -385,7 +488,25 @@ def test_the_rotator_sources_the_shared_resolver_and_reconciles(tmp_path):
         "reconcile, not substitute — the resolver has no opinion about the "
         "deploy layer's own overlays (dispatcher / mtier / kai-agent)"
     )
-    assert "--profile tls" in body
+    assert "PROFILE_ARGS" in body
+
+
+def test_the_header_reads_the_configured_profiles():
+    """The harness above replicates this one line; if the script stops reading
+    the key, or reads it differently, the profile tests would silently pass
+    against a value nothing produces."""
+    body = ROTATE.read_text()
+    assert 'COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"' in body
+
+
+def test_the_sandbox_gateway_key_is_never_assigned_or_printed():
+    """It is a secret. agnes-auto-upgrade.sh only ever tests it inline, and so
+    must this script — no variable, no echo."""
+    body = ROTATE.read_text()
+    assert "KAI_SANDBOX_GATEWAY_KEY=" not in body
+    for line in body.splitlines():
+        if "KAI_SANDBOX_GATEWAY_KEY" in line:
+            assert line.strip().startswith("[ -n "), line
 
 
 @pytest.mark.parametrize("script", sorted(p.name for p in OPS.glob("*.sh")))
