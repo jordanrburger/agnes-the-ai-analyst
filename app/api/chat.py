@@ -1412,6 +1412,35 @@ def _message_row(m: Any, user: dict) -> dict:
     }
 
 
+#: Page size for `_all_messages`' walk over the repository — the
+#: repository's own `list_messages` default, so one page of this loop is
+#: one query of exactly the size that method was already tuned for.
+_MESSAGE_FETCH_PAGE_SIZE = 500
+
+
+def _all_messages(repo, chat_id: str, *, after_id: str | None = None) -> list:
+    """Every message in `chat_id` (after `after_id`), oldest first.
+
+    `ChatRepository.list_messages` caps at `limit=500` by default — and the
+    paged branch of the route below treated that capped slice as the WHOLE
+    thread, so `total`/`next_cursor` were computed over 500 rows and `agnes
+    chat transcript` silently exported 500 of a 650-message conversation
+    while documenting itself as never capped (Devin Review on #2529). This
+    walks the repository to exhaustion on its OWN keyset cursor — `after_id`
+    resumes on the full `(created_at, id)` pair, so a tie at a page boundary
+    cannot drop a row — rather than adding an offset/count surface to a
+    frozen DuckDB↔Postgres repository pair.
+    """
+    out: list = []
+    cursor_id = after_id
+    while True:
+        page = repo.list_messages(chat_id, after_id=cursor_id, limit=_MESSAGE_FETCH_PAGE_SIZE)
+        out.extend(page)
+        if len(page) < _MESSAGE_FETCH_PAGE_SIZE:
+            return out
+        cursor_id = page[-1].id
+
+
 @router.get("/sessions/{chat_id}/messages")
 async def list_messages(
     chat_id: str,
@@ -1444,16 +1473,22 @@ async def list_messages(
     passing either opts into the paged envelope `{"messages": [...],
     "next_cursor": ...}` — what `agnes chat transcript` uses to walk the
     whole thread without a cap, never the caller of a single in-memory page.
+    "Without a cap" is `_all_messages` above: the paged branch reads the
+    WHOLE thread from the repository (which caps one `list_messages` call
+    at 500) before slicing, so `total` and `next_cursor` describe the real
+    conversation rather than its first 500 rows.
     """
     check_limit(limit, MESSAGES_MAX_PAGE_SIZE)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or (s.user_email != user["email"] and not _is_live_participant(repo, s, user)):
         raise HTTPException(404)
-    msgs = repo.list_messages(chat_id, after_id=after_id)
     paged = limit is not None or cursor is not None
     if not paged:
-        return [_message_row(m, user) for m in msgs]
+        # The historical bare array keeps the repository's own default
+        # slice — it is the web reload's payload, deliberately bounded.
+        return [_message_row(m, user) for m in repo.list_messages(chat_id, after_id=after_id)]
+    msgs = _all_messages(repo, chat_id, after_id=after_id)
     try:
         offset = decode_cursor(cursor)
     except ValueError:

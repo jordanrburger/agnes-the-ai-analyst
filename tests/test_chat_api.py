@@ -988,6 +988,37 @@ def test_messages_limit_switches_to_the_paged_envelope(api_client: TestClient, l
     assert [m["content"] for m in body["messages"] + body2["messages"]] == ["msg 0", "msg 1", "msg 2"]
 
 
+def test_paged_messages_are_not_capped_at_the_repository_slice(api_client: TestClient, logged_in_user):
+    """Devin #2529: `ChatRepository.list_messages` caps at 500 by default,
+    and the paged branch treated that slice as the whole thread — so a
+    650-message conversation paged to exactly 500 and `agnes chat
+    transcript`, documented as never capped, exported 500 of them."""
+    import app.api.chat as chat_api
+
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    total = 620
+    for i in range(total):
+        repo.append_message(session_id=c["id"], role="user", content=f"m{i}", sender_email=None)
+
+    seen: list[str] = []
+    cursor = None
+    pages = 0
+    while True:
+        params = {"limit": chat_api.MESSAGES_MAX_PAGE_SIZE}
+        if cursor:
+            params["cursor"] = cursor
+        body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params=params).json()
+        seen.extend(m["content"] for m in body["messages"])
+        cursor = body["next_cursor"]
+        pages += 1
+        assert pages < 10, "paging must terminate"
+        if not cursor:
+            break
+    assert len(seen) == total
+    assert seen == [f"m{i}" for i in range(total)]
+
+
 def test_messages_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_in_user):
     c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     r = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 1, "cursor": "garbage"})
