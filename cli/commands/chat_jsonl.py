@@ -25,6 +25,7 @@ startup at the checkpoints around those calls, as the spec requires.
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import signal
@@ -60,11 +61,26 @@ _SIGNAL_EXIT_CODES = {"sigint": 130, "sigterm": 143}
 
 
 def _env_float(name: str, default: float) -> float:
+    """Read one `AGNES_CHAT_JSONL_*` deadline override, or the default.
+
+    Only a finite, strictly positive value is accepted. `nan` and `inf`
+    parse as floats, so the `ValueError` fallback alone let them through —
+    and `Thread.join(nan)` raises while an infinite timeout overflows the
+    platform clock conversion, which would surface to the client as
+    `FATAL code=internal` instead of the operation's own result. A bad
+    value is ignored exactly like an unparsable one: the documented
+    default wins.
+    """
     raw = os.environ.get(f"AGNES_CHAT_JSONL_{name}")
+    if not raw:
+        return default
     try:
-        return float(raw) if raw else default
+        value = float(raw)
     except ValueError:
         return default
+    if not math.isfinite(value) or value <= 0:
+        return default
+    return value
 
 
 CANCEL_DEADLINE_S = _env_float("CANCEL_DEADLINE_S", 10.0)

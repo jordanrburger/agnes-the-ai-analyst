@@ -633,6 +633,27 @@ class TestHistoryAndUpload:
         }
 
 
+class TestEnvFloat:
+    """Devin round 3: `nan`/`inf` parse as floats, so the old `ValueError`
+    fallback let them through — and `Thread.join(nan)` raises, turning a
+    misconfigured deadline into `FATAL internal` on the first operation.
+    """
+
+    @pytest.mark.parametrize("raw", ["nan", "NaN", "inf", "-inf", "Infinity", "0", "-5", "abc", ""])
+    def test_rejected_values_fall_back_to_the_default(self, monkeypatch, raw):
+        monkeypatch.setenv("AGNES_CHAT_JSONL_TEST_DEADLINE_S", raw)
+        assert j._env_float("TEST_DEADLINE_S", 7.5) == 7.5
+
+    @pytest.mark.parametrize("raw,expected", [("0.5", 0.5), ("60", 60.0), ("1e3", 1000.0)])
+    def test_finite_positive_values_are_used(self, monkeypatch, raw, expected):
+        monkeypatch.setenv("AGNES_CHAT_JSONL_TEST_DEADLINE_S", raw)
+        assert j._env_float("TEST_DEADLINE_S", 7.5) == expected
+
+    def test_unset_is_the_default(self, monkeypatch):
+        monkeypatch.delenv("AGNES_CHAT_JSONL_TEST_DEADLINE_S", raising=False)
+        assert j._env_float("TEST_DEADLINE_S", 7.5) == 7.5
+
+
 class TestOperationDeadlines:
     """Devin re-review: `cancel`, `history` and `delete` publish wall-clock
     deadlines but only passed httpx a scalar timeout — an inactivity budget

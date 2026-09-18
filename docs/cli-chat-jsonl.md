@@ -367,6 +367,10 @@ current route.
 | `AGNES_CHAT_JSONL_HARD_EXIT_S` | `2.0` | the shutdown hard-deadline timer |
 | `AGNES_CHAT_JSONL_STDIN_POLL_S` | `0.25` | how often the main loop checks for a pending signal while stdin is idle (the stdin reader thread itself blocks in `readline`, not on this poll) |
 
+Every override must be a finite, strictly positive number; anything else
+(`nan`, `inf`, `0`, a negative, unparsable text) is ignored and the default
+above applies.
+
 Every one of these deadlines is a **wall clock measured from dispatch**, not
 an httpx inactivity timeout (which a response that keeps trickling resets
 forever). A deadline expiry yields `CLI_ERROR transport_error
