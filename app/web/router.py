@@ -372,7 +372,10 @@ def _support_tracker_categorizes() -> bool:
         if support_config.configured():
             return True
     except Exception:
-        return False
+        # Fall through rather than answering "no": a config read that failed
+        # says nothing about what is already stored on the rows, and the
+        # second question can still be answered.
+        pass
     try:
         from src.repositories import issue_reports_repo
 

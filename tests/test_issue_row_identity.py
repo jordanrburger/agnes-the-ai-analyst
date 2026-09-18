@@ -443,6 +443,21 @@ class TestRetiringATrackerDoesNotHideWhatItAlreadyWrote:
         )
         assert _support_tracker_categorizes() is False
 
+    def test_an_unreadable_config_still_asks_what_is_stored(self, monkeypatch):
+        """The two questions are independent. A config read that raised says
+        nothing about the categories already on the rows, so it must not
+        short-circuit to "no" the way a missing secret does."""
+        from app.web.router import _support_tracker_categorizes
+
+        def _boom(*a, **k):
+            raise RuntimeError("config unreadable")
+
+        monkeypatch.setattr("app.support_config.configured", _boom)
+        monkeypatch.setattr(
+            "src.repositories.issue_reports_repo", lambda: type("R", (), {"any_external_category": lambda self: True})()
+        )
+        assert _support_tracker_categorizes() is True
+
     def test_an_unreadable_backend_hides_the_column_rather_than_breaking_the_page(self, monkeypatch):
         from app.web.router import _support_tracker_categorizes
 
