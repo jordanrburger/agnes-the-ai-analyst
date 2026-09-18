@@ -21,6 +21,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+import app.services.support_sender as sender
+
 pytestmark = pytest.mark.usefixtures("_support_env")
 
 
@@ -59,10 +61,9 @@ def _comment(**over):
 
 
 class _FakeResponse:
-    def __init__(self, status_code: int, payload=None, text: str = ""):
+    def __init__(self, status_code: int, payload=None):
         self.status_code = status_code
         self._payload = payload
-        self.text = text
 
     def json(self):
         if self._payload is None:
@@ -70,20 +71,28 @@ class _FakeResponse:
         return self._payload
 
 
+class _FakeClient:
+    def __init__(self, response, sent: dict):
+        self._response = response
+        self._sent = sent
+
+    def post(self, url, **kwargs):
+        self._sent["url"] = url
+        self._sent.update(kwargs)
+        if isinstance(self._response, Exception):
+            raise self._response
+        return self._response
+
+
 def _capture(monkeypatch, response):
-    """Patch the HTTP post and record what was sent."""
-    import app.services.support_sender as sender
+    """Patch the pooled client and record what was sent.
 
+    The seam is `_client()`, not `httpx.post`: sends go through the shared
+    SSRF-guarded client so this destination gets the same transport as every
+    other outbound fetch.
+    """
     sent: dict = {}
-
-    def _fake_post(url, **kwargs):
-        sent["url"] = url
-        sent.update(kwargs)
-        if isinstance(response, Exception):
-            raise response
-        return response
-
-    monkeypatch.setattr(sender.httpx, "post", _fake_post)
+    monkeypatch.setattr(sender, "_client", lambda: _FakeClient(response, sent))
     return sent
 
 
@@ -93,8 +102,6 @@ def _capture(monkeypatch, response):
 
 
 def test_the_file_payload_carries_the_contract_shape(monkeypatch):
-    import app.services.support_sender as sender
-
     sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
 
     result = sender.post_file(_row())
@@ -114,8 +121,6 @@ def test_timestamps_go_out_with_an_offset(monkeypatch):
     """The receiving side refuses a naive timestamp, and it is right to: the
     same instant sent without an offset orders differently depending on the
     reader's timezone."""
-    import app.services.support_sender as sender
-
     sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
     sender.post_file(_row())
 
@@ -127,8 +132,6 @@ def test_a_reporter_without_an_email_still_files(monkeypatch):
     """CLI and MCP reports can have no email. That means no notification on
     the tracker side, which is the tracker's business — refusing to file
     would lose the report entirely."""
-    import app.services.support_sender as sender
-
     sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
 
     result = sender.post_file(_row(created_by_email=None))
@@ -140,8 +143,6 @@ def test_a_reporter_without_an_email_still_files(monkeypatch):
 def test_the_secret_rides_the_authorization_header_never_the_url(monkeypatch):
     """`CONTRIBUTING.md` security invariants: never put a secret in a URL
     query string, where it lands in every access log along the way."""
-    import app.services.support_sender as sender
-
     sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
     sender.post_file(_row())
 
@@ -150,8 +151,6 @@ def test_the_secret_rides_the_authorization_header_never_the_url(monkeypatch):
 
 
 def test_the_comment_payload_carries_the_contract_shape(monkeypatch):
-    import app.services.support_sender as sender
-
     sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "external_comment_id": "120388"}))
 
     result = sender.post_comment(_comment())
@@ -173,8 +172,6 @@ def test_a_comment_response_without_an_id_is_not_a_success(monkeypatch):
     Retryable rather than permanent: the likeliest cause is a deployment
     still emitting the pre-rename field name, which a redeploy fixes.
     """
-    import app.services.support_sender as sender
-
     _capture(monkeypatch, _FakeResponse(200, {"ok": True, "replayed": False}))
 
     result = sender.post_comment(_comment())
@@ -186,8 +183,6 @@ def test_a_comment_response_without_an_id_is_not_a_success(monkeypatch):
 def test_a_file_response_without_a_key_is_not_a_success(monkeypatch):
     """Same reasoning one level up: no key means the report is not linked,
     and recording success would drop it out of the queue unfiled."""
-    import app.services.support_sender as sender
-
     _capture(monkeypatch, _FakeResponse(200, {"ok": True}))
 
     result = sender.post_file(_row())
@@ -200,11 +195,9 @@ def test_a_file_response_without_a_key_is_not_a_success(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("status", [400, 404, 409, 413, 422])
+@pytest.mark.parametrize("status", [400, 404, 413, 422])
 def test_a_4xx_is_permanent(monkeypatch, status):
     """Nothing about retrying a rejected payload makes it acceptable later."""
-    import app.services.support_sender as sender
-
     _capture(monkeypatch, _FakeResponse(status, {"error": "invalid_payload"}))
 
     result = sender.post_file(_row())
@@ -223,8 +216,6 @@ def test_an_auth_failure_is_NOT_permanent(monkeypatch, status):
     secret with a backlog that nothing retries and no indication why. The
     failure is the instance's configuration, not this report's content.
     """
-    import app.services.support_sender as sender
-
     _capture(monkeypatch, _FakeResponse(status, {"error": "unauthorized"}))
 
     result = sender.post_file(_row())
@@ -235,8 +226,6 @@ def test_an_auth_failure_is_NOT_permanent(monkeypatch, status):
 
 @pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
 def test_a_transient_status_stays_in_the_queue(monkeypatch, status):
-    import app.services.support_sender as sender
-
     _capture(monkeypatch, _FakeResponse(status, {"error": "nope"}))
 
     result = sender.post_file(_row())
@@ -247,8 +236,6 @@ def test_a_transient_status_stays_in_the_queue(monkeypatch, status):
 def test_a_transport_failure_stays_in_the_queue(monkeypatch):
     import httpx
 
-    import app.services.support_sender as sender
-
     _capture(monkeypatch, httpx.ConnectError("no route"))
 
     result = sender.post_file(_row())
@@ -258,9 +245,7 @@ def test_a_transport_failure_stays_in_the_queue(monkeypatch):
 
 def test_an_unparseable_2xx_stays_in_the_queue(monkeypatch):
     """A proxy returning an HTML success page is not a delivery."""
-    import app.services.support_sender as sender
-
-    _capture(monkeypatch, _FakeResponse(200, None, text="<html>ok</html>"))
+    _capture(monkeypatch, _FakeResponse(200, None))
 
     result = sender.post_file(_row())
 
@@ -275,10 +260,8 @@ def test_an_unparseable_2xx_stays_in_the_queue(monkeypatch):
 def test_nothing_is_sent_without_an_intake_url(monkeypatch):
     """An instance that configures no tracker never makes a request. The
     feature is absent, not failing."""
-    import app.services.support_sender as sender
-
     monkeypatch.delenv("AGNES_SUPPORT_INTAKE_URL", raising=False)
-    monkeypatch.setattr(sender, "_intake_url", lambda: "")
+    monkeypatch.setattr("app.support_config.intake_url", lambda: "")
     called = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
 
     result = sender.post_file(_row())
@@ -291,8 +274,6 @@ def test_nothing_is_sent_without_an_intake_secret(monkeypatch):
     """Unauthenticated delivery is not a fallback. A short secret already
     reads as unset (`support_config.MIN_SECRET_LENGTH`), so this also covers
     an operator who typed one by hand."""
-    import app.services.support_sender as sender
-
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "tooshort")
     called = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
 
@@ -307,8 +288,6 @@ def test_the_failure_log_never_carries_the_secret_or_the_path(monkeypatch, caplo
     token in its path, so only scheme+host is safe to log."""
     import logging
 
-    import app.services.support_sender as sender
-
     _capture(monkeypatch, _FakeResponse(500, {"error": "boom"}))
     with caplog.at_level(logging.WARNING):
         sender.post_file(_row())
@@ -317,3 +296,66 @@ def test_the_failure_log_never_carries_the_secret_or_the_path(monkeypatch, caplo
     assert "s" * 40 not in logged
     assert "/x1" not in logged
     assert "intake.example.com" in logged, "the host is what makes the line actionable"
+
+
+# ---------------------------------------------------------------------------
+# The tracker states its own intent
+# ---------------------------------------------------------------------------
+
+
+def test_the_trackers_retryable_flag_beats_the_status_table(monkeypatch):
+    """Its error contract carries `retryable`, so inferring from the number
+    would be second-guessing a peer that already said what it meant."""
+    _capture(monkeypatch, _FakeResponse(400, {"error": "jira_unavailable", "retryable": True}))
+
+    result = sender.post_file(_row())
+
+    assert not result.ok
+    assert result.permanent_error is None, "a 400 the tracker calls retryable must stay queued"
+
+
+def test_a_retryable_false_is_permanent_even_on_a_5xx(monkeypatch):
+    """The flag wins in both directions, or it is not the contract."""
+    _capture(monkeypatch, _FakeResponse(503, {"error": "invalid_payload", "retryable": False}))
+
+    result = sender.post_file(_row())
+
+    assert result.permanent_error and "invalid_payload" in result.permanent_error
+
+
+def test_409_is_retried_because_this_features_other_half_means_retry_by_it(monkeypatch):
+    """`app/api/support.py` answers 409 `apply_conflict` to mean "re-push".
+    One feature must not read one status two ways."""
+    _capture(monkeypatch, _FakeResponse(409, None))
+
+    result = sender.post_file(_row())
+
+    assert not result.ok and result.permanent_error is None
+
+
+def test_an_auth_failure_overrides_even_an_explicit_retryable_false(monkeypatch):
+    """The tracker marks `unauthorized` non-retryable, reasonably from where
+    it sits. Honoring it here would stamp `external_error` on every report on
+    the instance during a bad-secret window and leave a silent backlog after
+    the fix."""
+    _capture(monkeypatch, _FakeResponse(401, {"error": "unauthorized", "retryable": False}))
+
+    result = sender.post_file(_row())
+
+    assert not result.ok
+    assert result.permanent_error is None
+
+
+def test_a_destination_outside_the_egress_allowlist_is_not_sent_to(monkeypatch):
+    """Same gate the credentialed remote ATTACH and the conversation-export
+    sink use: `intake_url` falls back to an admin-writable config overlay, so
+    the destination is operator-controlled and a bearer secret is the payload.
+    Checked before the secret is attached."""
+    called = _capture(monkeypatch, _FakeResponse(200, {"ok": True, "issue_key": "SUP-7"}))
+    monkeypatch.setattr("src.orchestrator_security.is_attach_host_allowed", lambda url: False)
+
+    result = sender.post_file(_row())
+
+    assert not result.ok
+    assert result.permanent_error is None, "an allowlist not yet updated is config, not a bad report"
+    assert called == {}, "no request, and the secret never left the process"

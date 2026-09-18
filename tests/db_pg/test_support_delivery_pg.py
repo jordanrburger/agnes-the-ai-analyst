@@ -64,11 +64,11 @@ def _stub(monkeypatch, *, file_result=None, comment_result=None):
 
     def _f(row):
         calls["file"] += 1
-        return file_result if file_result is not None else sender.SendResult(ok=True, external_id="SUP-7")
+        return file_result if file_result is not None else sender.SendResult(external_id="SUP-7")
 
     def _c(comment):
         calls["comment"] += 1
-        return comment_result if comment_result is not None else sender.SendResult(ok=True, external_id="120388")
+        return comment_result if comment_result is not None else sender.SendResult(external_id="120388")
 
     monkeypatch.setattr(sender, "post_file", _f)
     monkeypatch.setattr(sender, "post_comment", _c)
@@ -153,7 +153,7 @@ def test_a_permanent_failure_is_recorded_and_stops_retrying(state_backend, seede
     import app.services.support_sender as sender
 
     row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
-    _stub(monkeypatch, file_result=sender.SendResult(ok=False, permanent_error="400 from support intake"))
+    _stub(monkeypatch, file_result=sender.SendResult(permanent_error="400 from support intake"))
 
     assert sender.deliver_report(row["id"]) is False
 
@@ -172,7 +172,7 @@ def test_a_transient_failure_records_nothing_and_stays_queued(state_backend, see
     import app.services.support_sender as sender
 
     row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
-    _stub(monkeypatch, file_result=sender.SendResult(ok=False))
+    _stub(monkeypatch, file_result=sender.SendResult())
 
     assert sender.deliver_report(row["id"]) is False
 
@@ -294,7 +294,7 @@ def test_a_permanent_comment_failure_is_recorded(state_backend, seeded_app_both,
     row = _file(c, seeded_app_both["analyst_token"])
     _repo().mark_external_filed(row["id"], external_key="SUP-7")
     cm = _comment(c, row["id"], seeded_app_both["analyst_token"])
-    _stub(monkeypatch, comment_result=sender.SendResult(ok=False, permanent_error="422 from support intake"))
+    _stub(monkeypatch, comment_result=sender.SendResult(permanent_error="422 from support intake"))
 
     assert sender.deliver_comment(cm) is False
     assert _repo().list_comments(row["id"])[0]["external_error"] == "422 from support intake"
@@ -308,7 +308,7 @@ def test_a_transient_comment_failure_records_nothing(state_backend, seeded_app_b
     row = _file(c, seeded_app_both["analyst_token"])
     _repo().mark_external_filed(row["id"], external_key="SUP-7")
     cm = _comment(c, row["id"], seeded_app_both["analyst_token"])
-    _stub(monkeypatch, comment_result=sender.SendResult(ok=False))
+    _stub(monkeypatch, comment_result=sender.SendResult())
 
     assert sender.deliver_comment(cm) is False
     stored = _repo().list_comments(row["id"])[0]

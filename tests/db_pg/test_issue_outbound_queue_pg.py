@@ -305,5 +305,4 @@ def test_comments_come_back_grouped_by_issue_oldest_first(state_backend, seeded_
     assert by_issue[b["id"]] == [b1["id"]]
     # Grouped: every comment of one issue is contiguous in the result.
     order = [q["issue_id"] for q in queued]
-    assert len(set(order)) == len({*order}), "sanity"
     assert order == sorted(order, key=order.index), "an issue's comments are contiguous"

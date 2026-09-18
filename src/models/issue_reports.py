@@ -93,6 +93,17 @@ class IssueReport(Base):
     __table_args__ = (
         Index("idx_issue_reports_status", "status"),
         Index("idx_issue_reports_created_by", "created_by"),
+        # The outbound send queue (migration 0125). Partial because a row
+        # leaves the pending set permanently once it is filed or stamped,
+        # so the indexed subset stays small while the table grows; the
+        # ORDER BY columns ride along in order so the retry tick's sort
+        # comes from the index rather than a sequential scan + sort.
+        Index(
+            "idx_issue_reports_send_pending",
+            "created_at",
+            "number",
+            postgresql_where=text("external_key IS NULL AND external_error IS NULL"),
+        ),
     )
 
 
@@ -149,6 +160,19 @@ class IssueComment(Base):
         # the endpoint's response to it in
         # `TestConcurrentInsertConflict`. Neither test runs two overlapping
         # transactions, and no test here should claim to.
+        # The outbound send queue's comment half (migration 0125). Note this
+        # is NOT served by the dedup index below: that one is partial on
+        # `external_comment_id IS NOT NULL`, i.e. exactly the rows this
+        # query excludes.
+        Index(
+            "idx_issue_comments_send_pending",
+            "issue_id",
+            "created_at",
+            "id",
+            postgresql_where=text(
+                "author_kind = 'reporter' AND external_comment_id IS NULL AND external_error IS NULL"
+            ),
+        ),
         Index(
             "uq_issue_comments_external_id",
             "issue_id",

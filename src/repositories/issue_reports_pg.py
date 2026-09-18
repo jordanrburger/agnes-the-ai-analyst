@@ -474,11 +474,7 @@ class IssueReportsPgRepository:
         It exists separately because a comment whose issue answers 404 would
         otherwise retry for ever on its own schedule.
         """
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comments SET external_error = :err WHERE id = :id"),
-                {"err": error, "id": comment_id},
-            )
+        self._update_comment(comment_id, "external_error = :err", {"err": error})
 
     def list_pending_reports(self, *, cutover_at: datetime | None, limit: int = 50) -> list[dict[str, Any]]:
         """Reports filed at or after ``cutover_at`` that have not been sent.
@@ -501,8 +497,12 @@ class IssueReportsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        _ROW_SELECT
-                        + """ WHERE r.external_key IS NULL
+                        # Deliberately NOT `_ROW_SELECT`: that carries a
+                        # correlated COUNT(*) of comments per row, and the
+                        # send path never reads it — up to `limit` wasted
+                        # subqueries per tick for a discarded column.
+                        """SELECT r.* FROM issue_reports r
+                             WHERE r.external_key IS NULL
                                 AND r.external_error IS NULL
                                 AND r.created_at >= :cutover
                               ORDER BY r.created_at, r.number
@@ -649,11 +649,7 @@ class IssueReportsPgRepository:
         This is the echo guard: the next inbound snapshot carries that
         comment back and skips it on this id.
         """
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE issue_comments SET external_comment_id = :ext WHERE id = :id"),
-                {"ext": external_comment_id, "id": comment_id},
-            )
+        self._update_comment(comment_id, "external_comment_id = :ext", {"ext": external_comment_id})
 
     def set_screenshot(self, issue_id: str, relative_path: str) -> None:
         self._update(issue_id, "screenshot_path = :v", {"v": relative_path})
@@ -685,6 +681,18 @@ class IssueReportsPgRepository:
             params = {**params, "status": status}
         with self._engine.connect() as conn:
             return int(conn.execute(sa.text(f"SELECT COUNT(*) FROM issue_reports WHERE {where}"), params).scalar() or 0)
+
+    def _update_comment(self, comment_id: str, set_clause: str, params: dict[str, Any]) -> None:
+        """Comment-level sibling of :meth:`_update`.
+
+        ``issue_comments`` has no ``updated_at``, which is the one reason this
+        is not the same helper.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(f"UPDATE issue_comments SET {set_clause} WHERE id = :id"),
+                {**params, "id": comment_id},
+            )
 
     def _update(self, issue_id: str, set_clause: str, params: dict[str, Any]) -> None:
         with self._engine.begin() as conn:
