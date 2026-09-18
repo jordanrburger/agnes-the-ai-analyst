@@ -112,7 +112,21 @@
    *  for the same reason. The cost is that a link whose label or destination
    *  runs past it, or emphasis spanning more than a thousand characters,
    *  renders as its own source text — which is what this renderer does with
-   *  everything it declines. */
+   *  everything it declines.
+   *
+   *  It bounds how far a scan SEARCHES, never how long a delimiter run IS —
+   *  `runLength` measures runs in full, and capping one there erased text
+   *  (see matchCodeSpan).
+   *
+   *  What this leaves is O(1000·n), not O(n): a body of "**a " repeated to
+   *  the 8 000-character cap both write paths enforce measures ~40 ms,
+   *  against ~0.5 ms for the same length of ordinary prose. Accepted rather
+   *  than fixed. The proper fix is CommonMark's own — one delimiter-run pass
+   *  per parseInline, recording each run's start, length and can-close flag,
+   *  with matchEmphasis walking that array — and it is a rewrite of the
+   *  function three separate defects have already been found in during this
+   *  change, for an input nobody writes by accident. Worth doing the day
+   *  emphasis needs another rule anyway. */
   var MAX_INLINE_SCAN = 1000;
 
   /** Content of a code span, CommonMark's stripping rules cut to size. */
@@ -124,7 +138,15 @@
     return v;
   }
 
-  /** How many of `ch` run consecutively from `i`, at most `cap`. */
+  /** How many of `ch` run consecutively from `i`, at most `cap`.
+   *
+   *  `cap` is `Infinity` everywhere the TRUE length is what matters, and a
+   *  small number only where the excess genuinely cannot change the answer
+   *  (emphasis reads at most three). Measuring a run costs one pass over the
+   *  run itself and each character belongs to exactly one run, so an honest
+   *  measurement is linear — the bound buys nothing here and, capped where
+   *  it did not belong, it silently split one run into two equal halves that
+   *  then matched each other (see matchCodeSpan). */
   function runLength(text, i, ch, cap) {
     var end = i;
     while (end - i < cap && text.charAt(end) === ch) end++;
@@ -141,7 +163,12 @@
    *  parseInline runs it once per backtick. This scan reads each character a
    *  bounded number of times instead. */
   function matchCodeSpan(text, start) {
-    var openLength = runLength(text, start, "`", MAX_INLINE_SCAN);
+    // Both runs are measured in full. Capping them at MAX_INLINE_SCAN let a
+    // run of 2 000 backticks read as two runs of 1 000 — an opener and a
+    // closer of equal length — so the whole run vanished into an empty code
+    // span, taking 2 000 characters of the reader's text with it (Devin
+    // review on #2644).
+    var openLength = runLength(text, start, "`", Infinity);
     var open = start + openLength;
     // Bounded like every other scan here. Nothing needs it under the 8 000
     // character cap both write paths enforce on a body (app/api/issues.py,
@@ -155,7 +182,7 @@
         i++;
         continue;
       }
-      var closeLength = runLength(text, i, "`", MAX_INLINE_SCAN);
+      var closeLength = runLength(text, i, "`", Infinity);
       // Only a run of exactly the same length closes the span; a longer one
       // is ordinary text, as CommonMark has it.
       if (closeLength === openLength) return { value: text.slice(open, i), length: i + closeLength - start };
@@ -227,7 +254,7 @@
     while (search < limit) {
       var at = text.indexOf(ch, search);
       if (at < 0 || at >= limit) return null;
-      var runEnd = at + runLength(text, at, ch, limit - at);
+      var runEnd = at + runLength(text, at, ch, Infinity);
       var closes =
         runEnd - at >= marks &&
         at > from &&
@@ -271,7 +298,7 @@
         // rather than one character at a time is what keeps a body of
         // nothing but backticks from re-scanning the rest of the text once
         // per backtick.
-        var run = runLength(text, i, "`", MAX_INLINE_SCAN);
+        var run = runLength(text, i, "`", Infinity);
         buf += text.slice(i, i + run);
         i += run;
         continue;

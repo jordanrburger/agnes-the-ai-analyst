@@ -290,6 +290,28 @@ def test_a_glob_in_backticks_survives_whole():
     assert text_of(tree_) == "Ignore *.csv under **/tmp/."
 
 
+@pytest.mark.parametrize("run", [3, 999, 1000, 1001, 2000, 2500])
+def test_a_long_backtick_run_never_swallows_the_text_around_it(run: int):
+    """Measuring a delimiter run with the inline scan's 1000-character cap
+    read 2 000 backticks as an opener and a closer of EQUAL length, so the
+    whole run became an empty code span and took the reader's text with it:
+    "before <2000 backticks> after" rendered as "before  after" (Devin review
+    on #2644). Runs are measured in full now — the cap belongs on how far a
+    scan SEARCHES, never on how long a run is."""
+    source = "before " + "`" * run + " after"
+    assert text_of(render(source)) == source
+
+
+def test_two_unequal_runs_are_not_made_equal_by_the_cap():
+    """The same fault from the closing side: a 1 000-long opener and a
+    1 500-long run later are not a pair, but measured under a 1 000 cap they
+    look like one, and the text between them becomes a code span while 1 000
+    of the reader's backticks disappear."""
+    source = "a" + "`" * 1000 + "mid" + "`" * 1500 + "b"
+    assert text_of(render(source)) == source
+    assert elements(render(source), "code") == []
+
+
 def test_the_same_globs_unquoted_are_left_alone_too():
     """CommonMark eats asterisks here in some arrangements and no renderer
     can give them back, which is exactly why the hint points at backticks.
