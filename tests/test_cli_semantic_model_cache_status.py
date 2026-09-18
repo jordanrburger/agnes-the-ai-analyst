@@ -119,6 +119,24 @@ class TestCacheStatus:
         assert payload[0]["status"] == "verification_failed"
         assert "connection refused" in payload[0]["error"]
 
+    def test_no_args_on_empty_workspace_reports_not_a_silent_success(self, tmp_path):
+        """Devin review (PR #2519): scanning a workspace with no `semantic/`
+        directory at all (no slugs passed, nothing to discover) must say so —
+        not exit 0 with zero output, which reads as a hang or a silent skip
+        rather than a "nothing here" verdict (command-ux "not found"
+        contract)."""
+        with patch("cli.commands.semantic_model.api_get") as m:
+            result = runner.invoke(app, ["semantic-model", "cache-status"])
+        assert result.exit_code == 0
+        assert "run `agnes pull`" in result.output
+        m.assert_not_called()
+
+        with patch("cli.commands.semantic_model.api_get") as m:
+            result = runner.invoke(app, ["semantic-model", "cache-status", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == []
+        m.assert_not_called()
+
     def test_no_local_cache_exits_zero(self, tmp_path):
         with patch("cli.commands.semantic_model.api_get") as m:
             result = runner.invoke(app, ["semantic-model", "cache-status", "retail"])

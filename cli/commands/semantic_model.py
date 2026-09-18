@@ -520,6 +520,18 @@ def cache_status(
     else:
         target_slugs = sorted(p.name for p in semantic_dir.iterdir() if p.is_dir()) if semantic_dir.is_dir() else []
 
+    # Devin review, PR #2519: an unscoped scan of a workspace with no local
+    # semantic cache at all previously exited 0 with zero output on both
+    # surfaces -- a "not found" result must still say so (command-ux
+    # contract), not look indistinguishable from a hung or silently-skipped
+    # command.
+    if not target_slugs:
+        if as_json:
+            typer.echo("[]")
+        else:
+            typer.echo("No local semantic cache — run `agnes pull`.")
+        return
+
     entries: list[dict] = []
     model_hashes: dict | None = None
     # Set once, the first (and only) time the live round trip fails — kept
