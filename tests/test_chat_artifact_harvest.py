@@ -26,6 +26,7 @@ import hashlib
 import logging
 import os
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -57,37 +58,54 @@ OTHER = {"id": "user_other", "email": "other@test.com", "is_admin": False}
 
 
 class _FakeEntry:
-    def __init__(self, name: str, is_dir: bool = False, size: int | None = None) -> None:
+    def __init__(
+        self, name: str, is_dir: bool = False, size: int | None = None, mtime: int | None = None
+    ) -> None:
         self.name = name
         self.type = "DIR" if is_dir else "FILE"
-        #: The sidecar reports a size on every listing entry (it is free from
-        #: the tar header) and the harvest uses it to skip re-reading a large
-        #: unchanged file — mirrored here so this fake behaves like the
+        #: The sidecar reports a size AND an mtime on every listing entry (both
+        #: free from the tar header); the harvest needs both to skip re-reading
+        #: a large unchanged file — mirrored here so this fake behaves like the
         #: provider it stands in for.
         self.size = size
+        self.mtime = mtime
 
 
 class _FakeFiles:
     """The sandbox file API surface the harvest consumes (``.list``/``.read``)."""
 
-    def __init__(self, outputs: dict[str, bytes] | None) -> None:
+    def __init__(self, outputs: dict[str, bytes] | None, *, mtime: float | None = None) -> None:
         self._outputs = dict(outputs) if outputs is not None else None
         self.list_calls: list[str] = []
         self.read_calls: list[str] = []
+        # A real listing carries an mtime per file; writing through `write`
+        # advances it, exactly as a rewrite inside the sandbox would.
+        base = mtime if mtime is not None else time.time() - 3600
+        self._mtimes: dict[str, float] = dict.fromkeys(self._outputs or {}, base)
 
     async def list(self, path: str) -> list[_FakeEntry]:
         self.list_calls.append(path)
         if self._outputs is None:
             raise FileNotFoundError(path)
-        return [_FakeEntry(name, size=len(data)) for name, data in self._outputs.items()]
+        return [
+            _FakeEntry(
+                name,
+                size=len(data),
+                # None, never 0: "this listing reports no mtime" and "the epoch"
+                # are different answers, and the harvest treats them differently.
+                mtime=int(self._mtimes[name]) if name in self._mtimes else None,
+            )
+            for name, data in self._outputs.items()
+        ]
 
     async def read(self, path: str, format: str = "bytes") -> bytes:
         self.read_calls.append(path)
         return self._outputs[path.rsplit("/", 1)[-1]]  # type: ignore[index]
 
-    def write(self, name: str, data: bytes) -> None:
+    def write(self, name: str, data: bytes, *, mtime: float | None = None) -> None:
         assert self._outputs is not None
         self._outputs[name] = data
+        self._mtimes[name] = mtime if mtime is not None else time.time() + 1
 
 
 class _FakeStore:
@@ -347,6 +365,79 @@ def test_a_large_unchanged_output_is_not_re_read_on_the_next_turn(
         await mgr._harvest_turn_artifacts(live)
         assert {r["filename"] for r in fake_repo.list_for_session(session.id)} == {"report.docx", "chart.png"}
         assert len(files.read_calls) == 2
+
+    asyncio.run(_run())
+
+
+def test_a_large_same_size_rewrite_is_still_harvested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 7: the cheap skip used to key on size alone, so a
+    rewrite of a LARGE file that preserved its length was never read again and
+    the download served the first version forever. Size is not identity — the
+    mtime is what says the file was touched, and both must look unchanged
+    before the bytes are trusted."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        from app.chat.artifact_harvest import _CHEAP_REREAD_BYTES
+
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        size = _CHEAP_REREAD_BYTES + 64
+        files = _FakeFiles({"report.csv": b"a" * size})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        await mgr._harvest_turn_artifacts(live)
+        assert len(files.read_calls) == 1
+
+        # Same length, different bytes, touched — as an in-place rewrite is.
+        files.write("report.csv", b"b" * size)
+        await mgr._harvest_turn_artifacts(live)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert len(rows) == 2, "the same-size rewrite was skipped — the download would stay stale"
+        keys = [r["object_key"] for r in rows]
+        assert fake_store.objects[keys[-1]][0] == b"b" * size
+        assert fake_store.objects[keys[0]][0] == b"a" * size
+
+        # Untouched since: the cheap skip applies again and nothing is re-read.
+        # The mtime is set back deliberately — a file nobody has touched since
+        # the last harvest is exactly what that looks like a minute later, and
+        # `_MTIME_SKEW_S` means a just-written file stays "touched" for a few
+        # seconds on purpose.
+        files._mtimes["report.csv"] = time.time() - 60
+        reads = len(files.read_calls)
+        await mgr._harvest_turn_artifacts(live)
+        assert len(files.read_calls) == reads, "an untouched large file was re-read"
+        assert len(fake_repo.list_for_session(session.id)) == 2
+
+    asyncio.run(_run())
+
+
+def test_a_listing_without_an_mtime_reads_every_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The cheap skip needs BOTH halves of the change token. A backend whose
+    listing reports no mtime (the engine adapter) therefore reads and hashes
+    every file, however large — correctness over a free listing, and the cost
+    is written down in `harvest_session_artifacts`'s docstring."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        from app.chat.artifact_harvest import _CHEAP_REREAD_BYTES
+
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"a" * (_CHEAP_REREAD_BYTES + 64)})
+        files._mtimes = {}  # a listing that carries no mtime at all
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        await mgr._harvest_turn_artifacts(live)
+        await mgr._harvest_turn_artifacts(live)
+
+        assert len(files.read_calls) == 2, "a file with no mtime must be re-read, not trusted"
+        assert len(fake_repo.list_for_session(session.id)) == 1, "unchanged bytes must not add a row"
 
     asyncio.run(_run())
 

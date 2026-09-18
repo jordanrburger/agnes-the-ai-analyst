@@ -113,10 +113,14 @@ class EntryInfo:
     path: str
     type: str
     #: Size in bytes when the backend reports one (the sidecar does), else
-    #: ``None``. The artifact harvest uses it to skip re-reading a large file
-    #: that has not changed; a backend that cannot report it just means the
-    #: harvest hashes the bytes instead.
+    #: ``None``. The artifact harvest pairs it with ``mtime`` to skip
+    #: re-reading a large file that has not changed; a backend that reports
+    #: neither just means the harvest hashes the bytes instead.
     size: int | None = None
+    #: Unix mtime when the backend reports one (the sidecar does), else
+    #: ``None``. Size alone cannot tell a same-length rewrite from the
+    #: original, so the harvest requires BOTH to look unchanged.
+    mtime: int | None = None
 
 
 class _SandboxFiles:
@@ -137,6 +141,7 @@ class _SandboxFiles:
                 path=str(r.get("path") or ""),
                 type=str(r.get("type") or "FILE"),
                 size=int(r["size"]) if isinstance(r.get("size"), (int, float)) else None,
+                mtime=int(r["mtime"]) if isinstance(r.get("mtime"), (int, float)) else None,
             )
             for r in rows
         ]

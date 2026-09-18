@@ -63,6 +63,7 @@ import mimetypes
 import os
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 from src.object_store import object_store
@@ -125,13 +126,41 @@ def sanitize_filename(raw: str) -> str:
     return name
 
 
-#: Below this, an unchanged-looking file is still read back and hashed, so a
-#: same-length rewrite is never missed; above it, a size match is taken as
-#: proof enough and the bytes are not re-read (harvest runs every turn — see
-#: `harvest_session_artifacts`). 256 KiB covers the deliverables that get
-#: edited in place (CSV, JSON, Markdown, a small XLSX) while keeping a
-#: multi-megabyte export off the wire.
+#: Below this, a file is always read back and hashed; above it, an unchanged
+#: size AND mtime are taken as proof enough and the bytes stay off the wire
+#: (the harvest runs every turn — see `harvest_session_artifacts`). 256 KiB
+#: covers the deliverables that get edited in place (CSV, JSON, Markdown, a
+#: small XLSX) while keeping a multi-megabyte export cheap.
 _CHEAP_REREAD_BYTES = 256 * 1024
+
+#: Allowance on the mtime comparison, because the file's mtime comes from the
+#: SANDBOX's clock and the harvest timestamp from this server's. Applied in the
+#: direction that re-reads: a file whose mtime lands within this window of the
+#: last harvest is treated as possibly rewritten.
+_MTIME_SKEW_S = 5.0
+
+
+def _newer(candidate: datetime | None, current: datetime | None) -> bool:
+    """Whether `candidate` is a later instant than `current` (None = older)."""
+    if candidate is None:
+        return False
+    if current is None:
+        return True
+    left = candidate if candidate.tzinfo is not None else candidate.replace(tzinfo=UTC)
+    right = current if current.tzinfo is not None else current.replace(tzinfo=UTC)
+    return left > right
+
+
+def _touched_since(entry_mtime: float, harvested_at: datetime | None) -> bool:
+    """Whether the file was modified at or after `harvested_at`.
+
+    An unknown harvest time means "assume touched": there is nothing to
+    compare against, and the safe answer is to read the bytes.
+    """
+    if harvested_at is None:
+        return True
+    stamp = harvested_at if harvested_at.tzinfo is not None else harvested_at.replace(tzinfo=UTC)
+    return float(entry_mtime) >= stamp.timestamp() - _MTIME_SKEW_S
 
 
 def _entry_type(entry: Any) -> str:
@@ -312,12 +341,20 @@ async def harvest_session_artifacts(
     one rather than over it, and the listing shows both with the newest last.
 
     Harvesting every turn still has to stay affordable, so a file is only
-    read back when it might have changed: an entry whose reported size still
-    matches a version this session stored, and which is larger than
-    :data:`_CHEAP_REREAD_BYTES`, is skipped unread. Smaller files are read and
-    hashed every time — that is what catches a same-length in-place edit,
-    which is the ordinary shape of "the agent rewrote the report". A backend
-    whose listing reports no size (the engine adapter) always reads.
+    read back when it might have changed. The cheap skip needs ALL of: the
+    file is larger than :data:`_CHEAP_REREAD_BYTES`, the listing reports a size
+    AND an mtime, the size equals the newest stored version's, and the mtime is
+    not newer than when that version was harvested (less
+    :data:`_MTIME_SKEW_S`, because the sandbox's clock is not the server's).
+    Anything else is read and hashed.
+
+    Size alone used to be enough, which meant a same-length rewrite of a large
+    file stayed stale forever (Devin review round 7): a rewrite touches the
+    mtime even when it preserves the length, which is what makes the pair a
+    usable change token and the size alone not one. The cost is that a backend
+    whose listing reports no mtime (the engine adapter) re-reads every file
+    every turn, bounded by ``max_files`` and the per-file cap — deliberate,
+    since serving last week's report as if it were today's is worse.
     """
     from app.chat.provider import SANDBOX_WORKDIR
 
@@ -351,18 +388,26 @@ async def harvest_session_artifacts(
         return []
 
     existing_digests: set[tuple[str, str]] = set()
-    stored_sizes: dict[str, set[int]] = {}
+    # filename -> (size of the newest stored version, when it was harvested).
+    # The harvest time stands in for "when we last saw this file's content":
+    # the rows carry no mtime of their own, and `created_at` is the instant we
+    # read those bytes.
+    stored_state: dict[str, tuple[int, datetime | None]] = {}
     try:
         for row in agent_artifacts_repo().list_for_session(session_id):
             existing_digests.add((row["filename"], row["md5"]))
-            stored_sizes.setdefault(row["filename"], set()).add(int(row["size_bytes"]))
+            created = row.get("created_at") if isinstance(row, dict) else None
+            stamp = created if isinstance(created, datetime) else None
+            previous = stored_state.get(row["filename"])
+            if previous is None or _newer(stamp, previous[1]):
+                stored_state[row["filename"]] = (int(row["size_bytes"]), stamp)
     except Exception:
         logger.exception(
             "harvest_session_artifacts: list_for_session failed for session %s — proceeding without dedupe",
             session_id,
         )
         existing_digests = set()
-        stored_sizes = {}
+        stored_state = {}
 
     results: list[dict] = []
     bytes_harvested = 0
@@ -382,22 +427,28 @@ async def harvest_session_artifacts(
 
         safe_name = sanitize_filename(raw_name)
 
-        # The cheap skip: a LARGE file whose size still matches a version this
-        # session already stored is taken as unchanged and never read back.
-        # Below `_CHEAP_REREAD_BYTES` the bytes are read and hashed instead,
-        # so an in-place edit that happens to keep the same length — the
-        # ordinary case for a small deliverable rewritten between turns — is
-        # still caught. See the module docstring for why "skip by name alone"
-        # was wrong and why "read everything every turn" is not the answer
-        # either.
+        # The cheap skip, for a LARGE file only, and only when the listing
+        # gives BOTH halves of a change token: the size must match the newest
+        # stored version AND the file must not have been touched since that
+        # version was harvested. Size alone is not identity — a rewrite can
+        # preserve length, and skipping on size alone kept such a file stale
+        # forever (Devin review round 7). Without an mtime the file is read and
+        # hashed however big it is; correctness wins over the listing being
+        # free, and `_MTIME_SKEW_S` biases even the comparison toward reading.
         entry_size = getattr(entry, "size", None)
+        entry_mtime = getattr(entry, "mtime", None)
+        stored = stored_state.get(safe_name)
         if (
-            isinstance(entry_size, int)
+            stored is not None
+            and isinstance(entry_size, int)
+            and isinstance(entry_mtime, (int, float))
             and entry_size > _CHEAP_REREAD_BYTES
-            and entry_size in stored_sizes.get(safe_name, ())
+            and entry_size == stored[0]
+            and not _touched_since(entry_mtime, stored[1])
         ):
             logger.debug(
-                "harvest_session_artifacts: %s unchanged in size (%d bytes) for session %s — not re-read",
+                "harvest_session_artifacts: %s unchanged (size %d, not modified since the last harvest) "
+                "for session %s — not re-read",
                 safe_name,
                 entry_size,
                 session_id,
@@ -479,7 +530,7 @@ async def harvest_session_artifacts(
 
         bytes_harvested += len(data)
         existing_digests.add((safe_name, md5))
-        stored_sizes.setdefault(safe_name, set()).add(len(data))
+        stored_state[safe_name] = (len(data), datetime.now(UTC))
         results.append(
             {
                 "id": artifact_id,
