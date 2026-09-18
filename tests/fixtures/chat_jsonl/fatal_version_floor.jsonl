@@ -7,5 +7,5 @@
 {"type":"EVENT","op_id":"t1","sse_id":"s1:5","event":{"type":"RUN_FINISHED"}}
 {"type":"TURN_END","op_id":"t1","outcome":"finished","request_state":"admitted","remote_state":"stopped","stream_complete":true,"dropped_records":0,"error":null}
 {"type":"FATAL","op_id":null,"code":"version_floor","message":"the server enforced a hard version floor for this CLI version"}
-{"type":"TURN_END","op_id":"t2","outcome":"cancelled_locally","request_state":"unknown","remote_state":"unknown","stream_complete":true,"dropped_records":0,"error":null}
+{"type":"TURN_END","op_id":"t2","outcome":"cancelled_locally","request_state":"unknown","remote_state":"unknown","stream_complete":false,"dropped_records":0,"error":null}
 {"type":"CLI_EXIT","op_id":null,"reason":"fatal","exit_code":2,"session_id":"s1"}

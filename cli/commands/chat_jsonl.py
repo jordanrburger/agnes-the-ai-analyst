@@ -785,6 +785,11 @@ class Coordinator:
         self.current_op_id: str | None = None
         self.current_interactive = False
         self.turn_admitted = False  # headers seen for the current turn
+        # SSE records the current turn dropped (malformed, or replaced
+        # because they exceeded `event_payload_bytes`). Lives here, not
+        # only in the worker's local, so a shutdown that claims the turn
+        # first still reports what the client already missed.
+        self.turn_dropped = 0
         self.uncertain_op_id: str | None = None
         self.finished_ops: dict[str, str] = {}  # op_id -> remote_state of past sends
         self.pending_cancel: dict[str, Any] | None = None
@@ -896,6 +901,7 @@ class Coordinator:
             # this key), and this mirrors `parse_command`'s own default.
             self.current_interactive = cmd.fields.get("interactive", False)
             self.turn_admitted = False
+            self.turn_dropped = 0
         threading.Thread(
             target=self.turn_runner,
             args=(self, cmd.op_id, cmd.fields["input"]),
@@ -1659,7 +1665,11 @@ class Coordinator:
         outcome, request_state, remote_state, error = classify_turn_end(
             terminal=None, admitted=admitted, http_error=None, transport_error=None, closing=True
         )
-        record = turn_end(op_id, outcome, request_state, remote_state, True, 0, error)
+        # A turn shutdown claims was, by definition, cut short: the stream
+        # never reached a terminal event, so `stream_complete` is false
+        # regardless of drops, and `dropped_records` reports what the
+        # worker had already thrown away before the trigger landed.
+        record = turn_end(op_id, outcome, request_state, remote_state, False, self.turn_dropped, error)
         self.consumed.add(op_id)
         self.current_op_id = None
         return record
@@ -1804,6 +1814,19 @@ class Coordinator:
         if control_runner is not None:
             control_runner(self._dispatch_cancel)
 
+    def turn_record_dropped(self, op_id: str) -> None:
+        """The turn worker dropped one SSE record (malformed or over-size).
+
+        Reported as it happens rather than only in `turn_done`'s summary,
+        because shutdown can claim the turn in between: `_end_turn_locked`
+        reads this counter so a `TURN_END cancelled_locally` still tells the
+        client the answer it has is incomplete.
+        """
+        with self.lock:
+            if op_id != self.current_op_id or op_id in self.consumed:
+                return
+            self.turn_dropped += 1
+
     def turn_event(self, op_id: str, sse_id: str | None, event: dict) -> None:
         """The turn worker forwards one already-capped SSE event."""
         with self.lock:
@@ -1847,6 +1870,11 @@ class Coordinator:
                 self.resolve_cancel_locked(False, applied)
             self.phase = "idle"
             self.current_op_id = None
+            # The worker's own tally and the live counter agree in the
+            # normal path; taking the larger keeps a direct `turn_done`
+            # call (tests, and any caller that never reported its drops)
+            # from under-reporting what the coordinator already saw.
+            dropped_records = max(dropped_records, self.turn_dropped)
             stream_complete = dropped_records == 0
             self.emit_locked(
                 turn_end(op_id, outcome, request_state, remote_state, stream_complete, dropped_records, error)
@@ -1921,14 +1949,17 @@ def run_turn(coord: Coordinator, op_id: str, text: str) -> None:
                     # just called out explicitly rather than relying on
                     # `event=None` also failing the `isinstance` check.
                     dropped += 1
+                    coord.turn_record_dropped(op_id)
                     continue
                 event = item["event"]
                 if not isinstance(event, dict) or not isinstance(event.get("type"), str):
                     dropped += 1
+                    coord.turn_record_dropped(op_id)
                     continue
                 event, was_capped = cap_event(event)
                 if was_capped:
                     dropped += 1
+                    coord.turn_record_dropped(op_id)
                 coord.turn_event(op_id, item["id"], event)
                 if event["type"] in ("RUN_FINISHED", "RUN_ERROR"):
                     terminal = event
