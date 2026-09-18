@@ -145,9 +145,12 @@ Responses to different commands may arrive in any order; only records of one
    There is no `startup_queue_full` response — `bad_request.reason` has no
    such value. `exit`, EOF and signals
    during startup abort it: startup is checked for a buffered **valid**
-   `exit` (a malformed one — no `op_id`, not JSON — is not a shutdown
-   trigger; it stays a `bad_request` the main loop emits once the session
-   is up) or EOF around each session call, signal first, and an abort emits `CLI_EXIT` (`reason=exit`
+   `exit` — valid by the very same parser the main loop uses, so every
+   limit applies (a line with no `op_id`, an `op_id` over `op_id_bytes`,
+   or one that is not JSON is not a shutdown trigger; it stays a
+   `bad_request` the main loop emits once the session is up, and a
+   command's validity never depends on when it arrived) — or EOF around
+   each session call, signal first, and an abort emits `CLI_EXIT` (`reason=exit`
    or `eof`, exit code 0) with **no** `SESSION` record — the created
    session, if any, is reported in `CLI_EXIT.session_id` so the client can
    resume or delete it rather than leak it. An abort supersedes anything

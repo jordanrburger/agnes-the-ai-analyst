@@ -137,6 +137,20 @@ class Rejected(NamedTuple):
     message: str
 
 
+def stdin_line(raw: bytes) -> bytes:
+    """The one normalisation of a raw stdin line before it is parsed.
+
+    The reader queues each line with its terminator, and everything that
+    parses a line must strip it the same way — otherwise the same bytes
+    mean different things depending on who looked: the startup peek used
+    to parse the terminator too, so a command padded to exactly
+    `stdin_line_bytes` was `line_too_long` there and a valid command in
+    the main loop, one byte apart. `_main_loop` and `_is_exit_line` both
+    go through here so that cannot drift again.
+    """
+    return raw.rstrip(b"\r\n")
+
+
 class _OpIdMemory(Protocol):
     """What `parse_command` needs of a duplicate-`op_id` memory: `in`, `.add`.
 
@@ -2060,24 +2074,24 @@ def _is_exit_line(raw: bytes) -> bool:
 
     Startup peeks at buffered lines before the main loop's parser sees
     them, so this predicate must not be laxer than that parser: a line
-    like `{"op":"exit"}` (no `op_id`) is a malformed command, and
-    accepting it here would turn a `bad_request reason=missing_op_id`
-    into a clean shutdown purely because of when it arrived. Everything
-    the main parser requires of an `exit` — a JSON object, a non-empty
-    string `op_id`, `op == "exit"` — is required here too (uniqueness is
-    the one check that cannot apply yet: no line has been consumed).
-    Anything else is left alone for the main loop to reject normally. A
-    `send` whose *input text* happens to contain `{"op":"exit"}` is
-    unaffected — that is a nested string, not this line's own `op`.
+    the parser would reject (no `op_id`, an `op_id` over `op_id_bytes`,
+    not JSON at all) must not shut the process down cleanly just because
+    it arrived during startup — and it must not: whether a command is
+    valid cannot depend on network timing.
+
+    It therefore *is* the parser: `parse_command` decides — on the same
+    `stdin_line`-normalised bytes `_main_loop` would hand it — against a
+    throwaway `seen` set so nothing is consumed here (the main loop
+    re-parses the same line later and owns uniqueness — the one check
+    that cannot apply yet). Every limit the parser enforces, including
+    ones added after this function was written, is enforced here by
+    construction. A line the parser rejects is left alone for the main
+    loop to answer with its ordinary `bad_request`. A `send` whose *input
+    text* happens to contain `{"op":"exit"}` is unaffected — that is a
+    nested string, not this line's own `op`.
     """
-    try:
-        obj = json.loads(raw)
-    except (ValueError, RecursionError):
-        return False
-    if not isinstance(obj, dict) or obj.get("op") != "exit":
-        return False
-    op_id = obj.get("op_id")
-    return isinstance(op_id, str) and bool(op_id)
+    parsed = parse_command(stdin_line(raw), set())
+    return isinstance(parsed, Command) and parsed.op == "exit"
 
 
 def _startup_abort_reason(lines: queue.Queue[StdinItem]) -> str | None:
@@ -2454,7 +2468,7 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
                     cli_error(None, None, "bad_request", "stdin line exceeds stdin_line_bytes", reason="line_too_long")
                 )
                 raw = b""
-            raw = raw.rstrip(b"\r\n")
+            raw = stdin_line(raw)
             if raw:
                 parsed = parse_command(raw, seen)
                 if isinstance(parsed, Rejected):
