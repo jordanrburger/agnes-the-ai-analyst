@@ -1176,7 +1176,27 @@ def run_pull(
                 # it forever" or an unhandled exception that would abort
                 # every other table's pull too (Devin review, PR #2618,
                 # findings 2 and 4).
-                if access_policy_auto_snapshot_max_bytes > 0 and tid in policied_names:
+                # Devin review, PR #2618, round 5 — `info["server_only"]`
+                # deliberately OR's two different reasons a table isn't
+                # downloaded: the registry row is INTRINSICALLY
+                # server_only (what the comment above is about), vs. this
+                # analyst merely hasn't subscribed to an auto-membership
+                # package yet (a per-user "not materialized" overlay the
+                # server also folds into this same flag). Only the FIRST
+                # is a genuine "never distributable, auto-snapshot it
+                # instead" situation -- an unsubscribed table is supposed
+                # to have NO local copy in any form, filtered or not, so
+                # gate on the narrower `registry_server_only` the manifest
+                # now carries specifically for this distinction. A legacy
+                # manifest without the field (an older server) omits it
+                # entirely, which resolves here to `None`/falsy -- safe by
+                # construction: auto-snapshot simply stays off rather than
+                # guessing at ambiguous pre-fix data.
+                if (
+                    access_policy_auto_snapshot_max_bytes > 0
+                    and tid in policied_names
+                    and info.get("registry_server_only")
+                ):
                     resolved_id = policied_name_to_id.get(tid, tid)
                     if not _has_recoverable_local_snapshot(snap_dir, tid, expected_registry_id=resolved_id):
                         # Devin review, PR #2618, round 4 — a structurally
@@ -1552,7 +1572,13 @@ def run_pull(
                 # `tables_updated`, not just of signed-URL downloads.
                 result.tables_via_app += 1
             elif skip_info is not None:
-                if skip_info.get("reason") in ("cost_cap_exceeded", "estimate_unavailable"):
+                # Devin review, PR #2618, round 5 — `name_occupied` from
+                # the in-lock recheck (a manual snapshot claimed this name
+                # between candidate discovery and lock acquisition) is the
+                # SAME advisory outcome the discovery-time check above
+                # already classifies this way, not a pull error: the
+                # existing snapshot was safely preserved, nothing failed.
+                if skip_info.get("reason") in ("cost_cap_exceeded", "estimate_unavailable", "name_occupied"):
                     result.access_policy_auto_snapshot_skipped.append(skip_info)
                 else:
                     result.errors.append({"table": tid, "error": skip_info.get("error") or skip_info.get("reason")})

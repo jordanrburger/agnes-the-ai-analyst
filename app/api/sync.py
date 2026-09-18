@@ -2456,7 +2456,8 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # #607 registry-level flag OR'd with the v-next per-user
         # auto-membership flag: authorized+listed but not downloaded until
         # the user subscribes to a local copy of the owning data package.
-        server_only = bool(reg.get("server_only")) or table_id in non_download_table_names
+        registry_server_only = bool(reg.get("server_only"))
+        server_only = registry_server_only or table_id in non_download_table_names
         entry = {
             "hash": state.get("hash", ""),
             "updated": state.get("last_sync").isoformat() if state.get("last_sync") else None,
@@ -2466,6 +2467,19 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
             # #607 — distribution flag consumed by the cli/lib/pull.py
             # download-set loop: listed here but its parquet is not fetched.
             "server_only": server_only,
+            # #2536 (Devin review, PR #2618, round 5) — `server_only` above
+            # deliberately OR's two different reasons a table isn't
+            # downloaded: the registry row is INTRINSICALLY server_only
+            # (an access policy is attached, or an admin set it directly),
+            # vs. this caller merely hasn't subscribed to an auto-membership
+            # package yet (`entry.materialized=False`, a per-user overlay
+            # that flips back the moment they `agnes stack add`). Only the
+            # FIRST case is a real "never distributable, so auto-snapshot
+            # it instead" situation -- an unsubscribed table isn't supposed
+            # to land on disk in ANY form, including a filtered slice, so
+            # `agnes pull`'s auto-snapshot candidate check reads this
+            # narrower flag, not `server_only` itself.
+            "registry_server_only": registry_server_only,
             "source_type": reg.get("source_type") or "",
         }
         # Per-partition manifest — the cli/lib/pull.py download-set loop reads

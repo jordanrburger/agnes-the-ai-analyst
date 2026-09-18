@@ -27,6 +27,7 @@ POLICIED_MANIFEST = {
             "size_bytes": 0,
             "query_mode": "materialized",
             "server_only": True,
+            "registry_server_only": True,
         },
     },
     "data_packages": [
@@ -380,6 +381,7 @@ class TestDevinReviewFixes:
                     "size_bytes": 80 * 2**30,  # 80 GiB, over the 10 GiB default cap
                     "query_mode": "materialized",
                     "server_only": True,
+                    "registry_server_only": True,
                 },
             },
             "data_packages": [
@@ -507,6 +509,7 @@ class TestDevinReviewFixes:
                     "size_bytes": 1024,
                     "query_mode": "materialized",
                     "server_only": True,
+                    "registry_server_only": True,
                 },
             },
             "data_packages": [
@@ -674,6 +677,7 @@ class TestDevinReviewRound2Fixes:
                     "size_bytes": 0,
                     "query_mode": "materialized",
                     "server_only": True,
+                    "registry_server_only": True,
                 },
             },
             "data_packages": [
@@ -793,6 +797,7 @@ class TestDevinReviewRound2Fixes:
                     "size_bytes": 80 * 2**30,
                     "query_mode": "materialized",
                     "server_only": True,
+                    "registry_server_only": True,
                 },
             },
             "data_packages": [
@@ -910,6 +915,7 @@ class TestDevinReviewRound3Fixes:
                     "size_bytes": 0,
                     "query_mode": "materialized",
                     "server_only": True,
+                    "registry_server_only": True,
                 },
             },
             "data_packages": [
@@ -1101,3 +1107,151 @@ class TestDevinReviewRound4Fixes:
 
         assert result.access_policy_auto_snapshots == ["orders"]
         assert result.tables_via_app == 1
+
+
+class TestDevinReviewRound5Fixes:
+    """Regression coverage for the round-5 Devin review findings on this
+    same PR (#2618)."""
+
+    def test_an_unsubscribed_available_packages_policied_table_never_auto_snapshots(self, tmp_path, monkeypatch):
+        """Finding: `server_only=True` on the flat manifest entry is an OR
+        of two different things -- the registry row genuinely being
+        server_only (an access policy interlock), vs. this caller simply
+        not having subscribed to an auto-membership package yet
+        (`entry.materialized=False`). Only the FIRST is a real "never
+        distributable, auto-snapshot instead" situation; an unsubscribed
+        table must get NO local copy in any form, including a filtered
+        auto-snapshot."""
+        manifest = {
+            "tables": {
+                "orders": {
+                    "hash": "",
+                    "rows": 0,
+                    "size_bytes": 0,
+                    "query_mode": "materialized",
+                    "server_only": True,  # OR'd true because unsubscribed...
+                    "registry_server_only": False,  # ...but NOT intrinsically server_only
+                },
+            },
+            "data_packages": [
+                {
+                    "id": "pkg_1",
+                    "slug": "pkg-1",
+                    "name": "Pkg",
+                    "tables": [
+                        {
+                            "id": "orders",
+                            "name": "orders",
+                            "access_policy": True,
+                            "access_policy_fingerprint": "fp1",
+                            "hash": "",
+                            "query_mode": "materialized",
+                        }
+                    ],
+                    "total_size_bytes": 0,
+                }
+            ],
+            "access_policy_auto_snapshot_max_bytes": 10 * 2**30,
+        }
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(manifest), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+
+        def _fail(*a, **k):
+            pytest.fail("an unsubscribed available package's policied table must never trigger a scan/estimate call")
+
+        monkeypatch.setattr("cli.lib.pull.api_post_json", _fail, raising=False)
+        monkeypatch.setattr("cli.lib.pull.api_post_arrow_with_headers", _fail, raising=False)
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert result.access_policy_auto_snapshot_skipped == []
+        assert not (tmp_path / "user" / "snapshots" / "orders.parquet").exists()
+
+    def test_a_raced_name_collision_is_an_advisory_skip_not_a_pull_error(self, tmp_path, monkeypatch):
+        """Finding: the discovery-time collision check classifies
+        `name_occupied` as an advisory skip, but the SAME reason from the
+        in-lock recheck (a manual snapshot claims the name between
+        discovery and lock acquisition) used to fall through to the
+        generic error branch instead -- despite the existing snapshot
+        having been safely preserved either way."""
+        from cli.snapshot_meta import SnapshotMeta, write_meta
+
+        snap_dir = tmp_path / "user" / "snapshots"
+        snap_dir.mkdir(parents=True)
+
+        monkeypatch.setattr("cli.lib.pull.api_get", _canned_manifest_api_get(POLICIED_MANIFEST), raising=False)
+        monkeypatch.setattr("cli.lib.pull.stream_download", _no_stream_download, raising=False)
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_json", lambda path, payload: {"estimated_scan_bytes": 1024}, raising=False
+        )
+
+        def _scan_but_a_manual_alias_wins_first(path, payload):
+            # Simulate a concurrent `agnes snapshot create customers --as
+            # orders` landing between this call's discovery-time check
+            # (which saw nothing at "orders") and its own lock acquisition.
+            write_meta(
+                snap_dir,
+                SnapshotMeta(
+                    name="orders",
+                    table_id="customers",
+                    select=["id"],
+                    where=None,
+                    limit=None,
+                    order_by=None,
+                    fetched_at="2026-01-01T00:00:00+00:00",
+                    effective_as_of="2026-01-01T00:00:00+00:00",
+                    rows=1,
+                    bytes_local=28,
+                    estimated_scan_bytes_at_fetch=1,
+                    result_hash_md5="x",
+                ),
+            )
+            (snap_dir / "orders.parquet").write_bytes(b"PAR1" + b"\x00" * 20 + b"PAR1")
+            return pa.table({"id": [1], "country": ["CZ"]}), {}
+
+        monkeypatch.setattr(
+            "cli.lib.pull.api_post_arrow_with_headers", _scan_but_a_manual_alias_wins_first, raising=False
+        )
+
+        result = run_pull(server_url="http://x", token="t", workspace=tmp_path)
+
+        assert result.access_policy_auto_snapshots == []
+        assert result.errors == []
+        skipped = result.access_policy_auto_snapshot_skipped[0]
+        assert skipped["table"] == "orders"
+        assert skipped["reason"] == "name_occupied"
+
+    def test_write_meta_is_atomic(self, tmp_path):
+        """Finding (analysis): the sidecar JSON write goes through the same
+        atomic-publish protocol as the parquet next to it -- a crash
+        mid-write must never leave a partial/malformed `*.meta.json` at
+        the final path."""
+        from cli.snapshot_meta import SnapshotMeta, write_meta
+
+        snap_dir = tmp_path / "snapshots"
+        meta = SnapshotMeta(
+            name="orders",
+            table_id="orders",
+            select=None,
+            where=None,
+            limit=None,
+            order_by=None,
+            fetched_at="2026-01-01T00:00:00+00:00",
+            effective_as_of="2026-01-01T00:00:00+00:00",
+            rows=1,
+            bytes_local=1,
+            estimated_scan_bytes_at_fetch=1,
+            result_hash_md5="x",
+        )
+
+        write_meta(snap_dir, meta)
+        final_path = snap_dir / "orders.meta.json"
+        assert final_path.exists()
+        # No leftover temp file after a clean publish.
+        assert list(snap_dir.glob("*.tmp")) == []
+
+        import json as json_module
+
+        with final_path.open() as f:
+            assert json_module.load(f)["name"] == "orders"
