@@ -6,4 +6,5 @@
 
 ### Internal
 
-- The exhaustiveness-gate tests that spawn mypy get a 300s timeout instead of the suite-wide 60s. They measure ~1.3s, but one blew the default on a contended CI runner and failed a shard — the work is bounded, the runner's spare capacity is not.
+- `scripts/typecheck-core.sh` runs mypy with `--follow-imports=silent`, so the typed-core gate judges the modules it lists rather than whatever they happen to import. Adding one import to a core module pulled ~20 unrelated files into its verdict and failed CI on pre-existing errors nobody had touched; it also made the result depend on how far imports resolved, which differs between a local checkout and CI.
+- The exhaustiveness-gate tests that spawn mypy get a 300s timeout instead of the suite-wide 60s. They measure ~1.3s, but one blew the default on a contended CI runner, which truncated the real mypy output into a bare timeout.

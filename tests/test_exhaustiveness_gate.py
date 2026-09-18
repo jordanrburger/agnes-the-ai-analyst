@@ -164,7 +164,7 @@ def test_a_missing_dispatch_arm_is_actually_rejected(tmp_path):
     )
 
     result = subprocess.run(
-        [*mypy, str(snippet), "--ignore-missing-imports"],
+        [*mypy, str(snippet), "--ignore-missing-imports", "--follow-imports=silent"],
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
@@ -213,7 +213,7 @@ def test_a_complete_dispatch_is_accepted(tmp_path):
     )
 
     result = subprocess.run(
-        [*mypy, str(snippet), "--ignore-missing-imports"],
+        [*mypy, str(snippet), "--ignore-missing-imports", "--follow-imports=silent"],
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
