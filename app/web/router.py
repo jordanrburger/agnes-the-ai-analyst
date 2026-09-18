@@ -345,6 +345,49 @@ def _issue_reporting_available() -> bool:
         return False
 
 
+def _support_tracker_categorizes() -> bool:
+    """Whether a report's Category column can ever fill on this instance.
+
+    ``issue_reports.external_category`` has exactly one writer: the inbound
+    push at ``POST /api/support/changes``, which needs
+    ``support.push_secret``. With no tracker pushing, every row's category is
+    null for ever and the column would ship permanently blank.
+
+    Deliberately an INSTANCE-WIDE answer rather than a property of the rows
+    on screen: deciding it from the current page would make the column appear
+    and disappear as the reporter changes the status filter — on **Open**,
+    where nothing has been triaged yet, the table would silently lose a
+    column.
+
+    Two ways to be true, because the configuration alone answers the wrong
+    question: it says whether a category can arrive NEXT, not whether one is
+    already stored. An operator who retires the tracker turns the push off,
+    and every category it wrote stays on its rows — hiding the column then
+    would take real, still-true data off the page. So: a tracker can still
+    push, OR something already has one. Read live, same reasoning as
+    ``_issue_reporting_available``.
+    """
+    try:
+        from app import support_config
+
+        if support_config.configured():
+            return True
+    except Exception:
+        # Fall through rather than answering "no": a config read that failed
+        # says nothing about what is already stored on the rows, and the
+        # second question can still be answered.
+        pass
+    try:
+        from src.repositories import issue_reports_repo
+
+        return bool(issue_reports_repo().any_external_category())
+    except Exception:
+        # Unreadable app state is not a reason to render a broken table; the
+        # column is the smaller loss, and the per-row badge in the detail
+        # drawer still shows a category this page could not.
+        return False
+
+
 def _admin_setup_rail() -> object:
     """The admin's setup chain for the rail, or None.
 
@@ -7832,7 +7875,11 @@ async def me_issues_page(
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "me_issues.html", _chrome_ctx(request, user))
+    return templates.TemplateResponse(
+        request,
+        "me_issues.html",
+        {**_chrome_ctx(request, user), "support_tracker_categorizes": _support_tracker_categorizes()},
+    )
 
 
 @router.get("/admin/store/lint", response_class=HTMLResponse)
@@ -7899,7 +7946,11 @@ async def admin_issues_page(
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "admin_issues.html", _chrome_ctx(request, user))
+    return templates.TemplateResponse(
+        request,
+        "admin_issues.html",
+        {**_chrome_ctx(request, user), "support_tracker_categorizes": _support_tracker_categorizes()},
+    )
 
 
 @router.get("/admin/studio", response_class=HTMLResponse)

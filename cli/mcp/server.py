@@ -792,18 +792,15 @@ def _issue_ref(issue_id: str) -> str:
 def report_issue(
     title: str,
     body: str | None = None,
-    kind: str = "bug",
     page_url: str | None = None,
     context: dict | None = None,
 ) -> dict:
-    """Report a problem to this Agnes instance (bug | wrong_answer | request | question | other).
+    """Report a problem to this Agnes instance.
 
     Same tool as the server's `report_issue`; the report goes to the same queue.
     """
     payload = {
-        k: v
-        for k, v in {"title": title, "body": body, "kind": kind, "page_url": page_url, "context": context}.items()
-        if v is not None
+        k: v for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items() if v is not None
     }
     try:
         return api_post_json("/api/issues", payload, headers=_ISSUE_HEADERS)

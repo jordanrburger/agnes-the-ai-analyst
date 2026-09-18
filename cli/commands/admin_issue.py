@@ -22,6 +22,8 @@ import typer
 
 from cli.client import api_get, api_post
 from cli.error_render import render_error
+from cli.issue_render import fit as _fit
+from cli.issue_render import header_line as _header_line
 from cli.query_hints import issue_not_found_hint
 
 admin_issue_app = typer.Typer(help="Issue reports from users: the queue, replies, resolution", no_args_is_help=True)
@@ -84,11 +86,12 @@ def list_queue(
         typer.echo("No issues in the queue.")
         return
 
-    typer.echo(f"{'#':<6}{'KIND':<14}{'STATUS':<10}{'REPORTER':<28}TITLE")
+    typer.echo(f"{'#':<6}{'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPORTER':<28}TITLE")
     for r in rows:
         reporter = r.get("created_by_email") or r.get("created_by") or ""
         typer.echo(
-            f"{'#' + str(r.get('number')):<6}{r.get('kind', ''):<14}{r.get('status', ''):<10}"
+            f"{'#' + str(r.get('number')):<6}{_fit(r.get('external_key'), 12):<12}"
+            f"{_fit(r.get('external_category'), 18):<18}{r.get('status', ''):<10}"
             f"{reporter:<28}{r.get('title', '')}"
         )
     truncated = body.get("truncated")
@@ -110,10 +113,7 @@ def show_issue(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
 
-    typer.echo(
-        f"#{row.get('number')} · {row.get('kind')} · {row.get('status')} · filed {row.get('created_at')} "
-        f"by {row.get('created_by_email') or row.get('created_by')}"
-    )
+    typer.echo(_header_line(row))
     if row.get("body"):
         typer.echo("")
         typer.echo(row["body"])
