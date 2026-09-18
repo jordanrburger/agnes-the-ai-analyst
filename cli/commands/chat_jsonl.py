@@ -47,6 +47,11 @@ LIMITS = {
 CAPABILITIES = ["send", "cancel", "upload", "history", "delete", "exit"]
 POOL_QUEUE_MAX = 8
 POOL_SIZE = 2
+# Bounded hand-off between the stdin reader thread and `_main_loop`: once
+# this many unprocessed lines are queued the reader stops reading, so an
+# over-eager client backs up in the OS pipe (where the kernel bounds it)
+# instead of in this process's heap.
+STDIN_QUEUE_MAX = 64
 UPLOAD_QUEUE_MAX = POOL_QUEUE_MAX  # upload gets its own dedicated single-thread lane, same backpressure
 
 # reason -> exit code for a signal-triggered shutdown; the single source of
@@ -1348,7 +1353,49 @@ def _install_signal_handlers(state: _SignalState) -> None:
     signal.signal(signal.SIGTERM, make("sigterm"))
 
 
-def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[bytes | None]) -> None:
+class _LineTooLong:
+    """Queue marker standing in for a line that exceeded `stdin_line_bytes`.
+
+    The over-long bytes are never handed to `_main_loop` (nor even fully
+    read into memory): the reader discards them chunk by chunk through the
+    next newline and enqueues this one-word marker, which the loop turns
+    into the protocol's `bad_request reason=line_too_long`.
+    """
+
+    __slots__ = ()
+
+
+TOO_LONG = _LineTooLong()
+
+StdinItem = bytes | _LineTooLong | None
+
+
+def _read_bounded_line(stream: BinaryIO, limit: int) -> tuple[bytes | None, bool]:
+    """Read one stdin line, never allocating more than `limit + 1` bytes of it.
+
+    Returns `(line, too_long)`. `line` is `None` at EOF and whenever
+    `too_long` is `True` — an over-long line is drained through its
+    terminating newline and dropped without ever being materialized, so a
+    client that writes gigabytes without a newline costs this process a
+    bounded buffer rather than its whole heap.
+
+    `readline(limit + 1)` is the size-capped form every `BufferedReader`
+    supports: a short read that ends in `b"\n"` (or the unterminated final
+    line at EOF) is a complete line; exactly `limit + 1` bytes with no
+    newline means the line's own content is already over the cap.
+    """
+    chunk = stream.readline(limit + 1)
+    if not chunk:
+        return None, False
+    if len(chunk) <= limit or chunk.endswith(b"\n"):
+        return chunk, False
+    while True:  # discard the remainder of the over-long line, bounded slice at a time
+        more = stream.readline(limit + 1)
+        if not more or more.endswith(b"\n"):
+            return None, True
+
+
+def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[StdinItem]) -> None:
     """Daemon thread body: push raw stdin lines into `lines`, then `None` for EOF.
 
     Exists so the main thread (`_main_loop`) never blocks on `readline()`
@@ -1358,20 +1405,33 @@ def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[bytes | None]) -> 
     otherwise produce no terminal records at all until the hard deadline
     kills the process 2 s later).
 
+    Memory is bounded on both axes: `_read_bounded_line` caps one line at
+    `stdin_line_bytes` (over-long lines become a `TOO_LONG` marker), and
+    `lines` is a bounded queue, so a client that floods stdin faster than
+    the loop consumes it is held by `put` — backpressure the kernel then
+    applies to the writer through the pipe itself.
+
     The `finally` guarantees the `None` EOF sentinel is put even when
     `stream.readline()` itself raises (`OSError` from a closing pty,
     `ValueError` on an already-closed stream) instead of returning `b""` —
     without it `_main_loop` would poll `coord.signal_reason` forever with
     no sentinel ever coming and no deadline of its own to fall back on.
     """
+    limit = LIMITS["stdin_line_bytes"]
     try:
-        for raw in iter(stream.readline, b""):
+        while True:
+            raw, too_long = _read_bounded_line(stream, limit)
+            if too_long:
+                lines.put(TOO_LONG)
+                continue
+            if raw is None:
+                return
             lines.put(raw)
     finally:
         lines.put(None)
 
 
-def _main_loop(coord: Coordinator, lines: queue.Queue[bytes | None]) -> int:
+def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
     """Drive `coord` from a queue of raw stdin lines (`None` means EOF).
 
     Runs on the main thread, fed by `_stdin_reader_thread`. Polls `lines`
@@ -1390,6 +1450,11 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[bytes | None]) -> int:
             if raw is None:  # EOF
                 coord.shutdown("eof", 0)
                 return 0
+            if isinstance(raw, _LineTooLong):
+                coord.emit(
+                    cli_error(None, None, "bad_request", "stdin line exceeds stdin_line_bytes", reason="line_too_long")
+                )
+                raw = b""
             raw = raw.rstrip(b"\r\n")
             if raw:
                 parsed = parse_command(raw, seen)
@@ -1504,7 +1569,7 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     control.coord = coord
     pool.coord = coord
 
-    lines: queue.Queue[bytes | None] = queue.Queue()
+    lines: queue.Queue[StdinItem] = queue.Queue(maxsize=STDIN_QUEUE_MAX)
     threading.Thread(
         target=_stdin_reader_thread, args=(sys.stdin.buffer, lines), daemon=True, name="agnes-chat-stdin"
     ).start()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import queue
@@ -1041,6 +1042,72 @@ class TestParseCommandRecursionError:
         assert r.reason == "not_json_object"
 
 
+class TestStdinBounds:
+    """Devin review: the 1 MiB `stdin_line_bytes` limit used to apply only
+    *after* `readline()` had already allocated the whole line into an
+    unbounded queue, so an unterminated multi-GiB write could exhaust
+    memory before `parse_command` ever got to reject it.
+    """
+
+    def test_over_long_line_is_never_materialized_and_next_line_still_parses(self, monkeypatch):
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 64)
+
+        class CountingStream:
+            """Yields an over-long line in slices, then one valid command."""
+
+            def __init__(self):
+                self.rest = b"x" * 500 + b"\n" + b'{"op":"exit","op_id":"e1"}\n'
+                self.max_returned = 0
+
+            def readline(self, size=-1):
+                assert size != -1, "the reader must always cap its read size"
+                nl = self.rest.find(b"\n")
+                end = size if nl == -1 else min(size, nl + 1)
+                chunk, self.rest = self.rest[:end], self.rest[end:]
+                self.max_returned = max(self.max_returned, len(chunk))
+                return chunk
+
+        stream = CountingStream()
+        lines: queue.Queue = queue.Queue()
+        j._stdin_reader_thread(stream, lines)
+        items = list(lines.queue)
+        assert stream.max_returned <= 65  # limit + 1, never the 500-byte line
+        assert isinstance(items[0], j._LineTooLong)
+        assert items[1] == b'{"op":"exit","op_id":"e1"}\n'
+        assert items[2] is None
+
+        h = _Harness()
+        code = j._main_loop(h.coord, lines)
+        assert code == 0
+        recs = h.records()
+        assert recs[0]["type"] == "CLI_ERROR" and recs[0]["reason"] == "line_too_long" and recs[0]["op_id"] is None
+        assert recs[-1]["type"] == "CLI_EXIT" and recs[-1]["reason"] == "exit"
+
+    def test_exactly_at_the_limit_is_a_normal_line(self, monkeypatch):
+        monkeypatch.setitem(j.LIMITS, "stdin_line_bytes", 32)
+        payload = b"a" * 32 + b"\n"
+        lines: queue.Queue = queue.Queue()
+        j._stdin_reader_thread(io.BytesIO(payload), lines)
+        assert list(lines.queue) == [payload, None]
+
+    def test_reader_blocks_once_the_queue_is_full(self):
+        """The hand-off queue is bounded, so an idle consumer backpressures
+        the producer instead of letting it buffer stdin without limit."""
+        lines: queue.Queue = queue.Queue(maxsize=2)
+        stream = io.BytesIO(b'{"op":"history","op_id":"h1"}\n' * 10)
+        t = threading.Thread(target=j._stdin_reader_thread, args=(stream, lines), daemon=True)
+        t.start()
+        t.join(timeout=0.5)
+        assert t.is_alive()  # still blocked in `put`, not racing ahead into memory
+        assert lines.qsize() == 2
+        while t.is_alive():  # drain so the daemon thread finishes cleanly
+            lines.get()
+
+    def test_run_jsonl_queue_is_bounded(self):
+        assert j.STDIN_QUEUE_MAX > 0
+        assert "maxsize=STDIN_QUEUE_MAX" in inspect.getsource(j.run_jsonl)
+
+
 class TestStdinReaderThreadRobustness:
     @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
     def test_readline_error_still_yields_eof_sentinel_and_main_loop_exits(self):
@@ -1049,7 +1116,7 @@ class TestStdinReaderThreadRobustness:
         # a daemon thread and nothing needs to catch it. That makes this an
         # *expected* unhandled-thread-exception, hence the filter above.
         class FlakyStream:
-            def readline(self):
+            def readline(self, size=-1):
                 raise OSError("boom")
 
         lines: queue.Queue = queue.Queue()
