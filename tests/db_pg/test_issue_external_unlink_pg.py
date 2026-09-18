@@ -611,3 +611,69 @@ def test_unlinking_keeps_the_echo_guard_on_comments_already_sent(state_backend, 
     assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
 
     assert repo.list_comments(row["id"])[0]["external_comment_id"] == "120388", "the echo guard was dropped"
+
+
+def test_unlinking_an_open_report_returns_it_to_the_send_queue(state_backend, seeded_app_both):
+    """The interaction the sender creates, pinned as intended behaviour.
+
+    Clearing the key returns an open post-cutover report to the outbound
+    queue, so the next tick files it again. That is this endpoint's documented
+    "an unnecessary unlink undoes itself", arriving from the other direction —
+    the tracker keys idempotency on the Agnes issue id, which the unlink does
+    not change, so the send is answered as a replay carrying the ORIGINAL key
+    rather than raising a second ticket.
+
+    It is pinned rather than prevented because the merged contract for this
+    route is release-not-tombstone: "nothing tombstones the report against a
+    re-link". Suppressing the refile would make the endpoint mean something
+    else. The one case that genuinely differs — a tracker that no longer holds
+    the idempotency record — is answered by turning the mirror off, and is
+    documented on the route.
+    """
+    _pg_only(state_backend)
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import issue_reports_repo
+
+    c = seeded_app_both["client"]
+    r = issue_reports_repo()
+    row = _file(c, seeded_app_both["analyst_token"])
+    r.mark_external_filed(row["id"], external_key="SUP-7")
+    since = datetime.now(UTC) - timedelta(days=7)
+    assert row["id"] not in [x["id"] for x in r.list_pending_reports(cutover_at=since, limit=50)], (
+        "a filed report is out of the queue"
+    )
+
+    assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
+
+    assert row["id"] in [x["id"] for x in r.list_pending_reports(cutover_at=since, limit=50)]
+
+
+def test_unlinking_a_resolved_report_does_not_refile_it(state_backend, seeded_app_both):
+    """The limit on the above, and the case that would actually be wrong.
+
+    `list_pending_reports` excludes a locally resolved report, so releasing one
+    hands its status back to Agnes without handing it straight to the tracker
+    again. Filing a closed report would raise a ticket for it, mail the
+    reporter, and let the next snapshot reopen it.
+    """
+    _pg_only(state_backend)
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import issue_reports_repo
+
+    c = seeded_app_both["client"]
+    r = issue_reports_repo()
+    row = _file(c, seeded_app_both["analyst_token"])
+    r.mark_external_error(row["id"], error="422 unprocessable")
+    resolved = c.post(
+        f"/api/admin/issues/{row['id']}/resolve",
+        json={"resolution_note": "handled by hand"},
+        headers=_auth(seeded_app_both["admin_token"]),
+    )
+    assert resolved.status_code == 200, resolved.text
+
+    assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
+
+    since = datetime.now(UTC) - timedelta(days=7)
+    assert row["id"] not in [x["id"] for x in r.list_pending_reports(cutover_at=since, limit=50)]

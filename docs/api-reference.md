@@ -3175,7 +3175,22 @@ banner rather than offering a button beside Resolve.
 It **releases rather than severs**: a tracker that still holds the item
 re-asserts ownership on its next push (`apply_external_change` restores the
 key), so an unnecessary unlink undoes itself and nothing tombstones the
-report against a re-link. `409 not_externally_managed` when there was no link
+report against a re-link.
+
+**Since the outbound sender exists, that re-link also happens from this side**,
+and usually within one retry interval: clearing the key returns an open
+post-cutover report to the send queue, and the next tick files it. That is the
+same "undoes itself", arriving by the other direction — the tracker keys
+idempotency on the Agnes issue id, which the unlink does not change, so the
+send is answered as a REPLAY carrying the original key rather than raising a
+second ticket. The report ends up linked to the ticket it was unlinked from.
+
+The exception is a tracker that no longer holds that idempotency record — a
+decommissioned instance, or a ticket deleted along with it. There the refile
+is a genuine new ticket. If that is the situation, turn the mirror off for the
+instance (unset `AGNES_SUPPORT_INTAKE_URL`) before unlinking; the unlink alone
+is a release, deliberately, and is not a way to keep a report away from a
+tracker that is still configured. `409 not_externally_managed` when there was no link
 — never a silent `200`, which would put an audit row on the record for an
 unlink that released nothing.
 
