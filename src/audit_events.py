@@ -1619,6 +1619,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    "issue.external_filed": AuditEvent(
+        "issue.external_filed",
+        "mutation",
+        "An issue report was mirrored to the external support tracker and is now owned by it",
+    ),
     "issue.external_unlinked": AuditEvent(
         "issue.external_unlinked",
         "mutation",

@@ -3175,9 +3175,42 @@ banner rather than offering a button beside Resolve.
 It **releases rather than severs**: a tracker that still holds the item
 re-asserts ownership on its next push (`apply_external_change` restores the
 key), so an unnecessary unlink undoes itself and nothing tombstones the
-report against a re-link. `409 not_externally_managed` when there was no link
+report against a re-link.
+
+**Since the outbound sender exists, that re-link also happens from this side**,
+and usually within one retry interval: clearing the key returns an open
+post-cutover report to the send queue, and the next tick files it. That is the
+same "undoes itself", arriving by the other direction — the tracker keys
+idempotency on the Agnes issue id, which the unlink does not change, so the
+send is answered as a REPLAY carrying the original key rather than raising a
+second ticket. The report ends up linked to the ticket it was unlinked from.
+
+The exception is a tracker that no longer holds that idempotency record — a
+decommissioned instance, or a ticket deleted along with it. There the refile
+is a genuine new ticket. If that is the situation, turn the mirror off for the
+instance (unset `AGNES_SUPPORT_INTAKE_URL`) before unlinking; the unlink alone
+is a release, deliberately, and is not a way to keep a report away from a
+tracker that is still configured. `409 not_externally_managed` when there was no link
 — never a silent `200`, which would put an audit row on the record for an
-unlink that released nothing. The fence (`external_updated_at`) is cleared
+unlink that released nothing.
+
+It also releases a report the OUTBOUND sender stamped with a permanent
+failure (`external_error` set, no `external_key`). That stamp takes a report
+out of the send queue until a human clears it, and such a report never got a
+key — so keying the release on `external_key` alone would refuse exactly the
+rows that most need it, which is this feature's own trap one column over. The
+ordinary case is a mistyped intake URL stamping a backlog: the operator fixes
+the URL, and this is the route back into the queue that is not raw SQL. A
+report holding neither a key nor an error is still `409` —
+"nothing is holding this report" is unchanged.
+
+It releases the report's **comments** from their own send failures at the same
+time, and answers how many in `released_comments`. The operator is here
+because the link was wrong, and the failures recorded against that thread were
+recorded through the same wrong link — a tracker answering 404 for the report
+answered 404 for every reply on it. `issue_comments.external_comment_id` is
+still untouched: that is the echo guard, and clearing it would re-send
+comments the tracker already holds. The fence (`external_updated_at`) is cleared
 with the rest for a reason of its own: left behind it would refuse every
 later snapshot that is not newer than it, which is the same "stuck for ever"
 failure one layer down.

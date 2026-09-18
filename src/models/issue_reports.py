@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Sequence, String, Text, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, Sequence, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -90,9 +90,57 @@ class IssueReport(Base):
     #: every inbound change would be ignored from then on.
     external_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # -- outbound send scheduling (migration 0126) ---------------------
+    #
+    # NOT NULL with a default, unlike every column above, and for a reason:
+    # these three are read by the send queue's WHERE and ORDER BY on every
+    # tick, and a nullable scheduling column means `COALESCE` in the
+    # ordering, which no plain index can satisfy.
+    #
+    #: When this report may next be attempted. Defaults to now, so a new
+    #: report is eligible immediately and ordering by this column reduces to
+    #: oldest-first until something actually fails.
+    #:
+    #: **This is what stops a wedged prefix starving the queue.** The window
+    #: is `ORDER BY next_attempt_at LIMIT n`, so without it 50 reports that
+    #: fail retryably for ever occupy every future batch and report 51 is
+    #: never attempted — outbound support stops entirely, silently, for
+    #: exactly the newest reports. A transient failure pushes the row into
+    #: the future and it yields its slot.
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    #: How many send attempts have failed transiently. Drives the backoff
+    #: above, and is the only record of a report that keeps failing without
+    #: ever earning an `external_error`.
+    external_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    #: Whether the reporter's client said a screenshot is coming.
+    #:
+    #: The attachment rides the file operation and there is no "attach it
+    #: later", while the upload is a SEPARATE request the client cannot start
+    #: until it holds the 201 — so a send that happens in between files a
+    #: ticket whose screenshot can never be added. The write path already
+    #: waits, but that wait is in-process: without this column the queue
+    #: cannot tell a report awaiting an upload from any other, and a worker
+    #: tick landing in the gap files it bare. Bounded by
+    #: `support_sender._SCREENSHOT_GIVE_UP_SECONDS` so a capture that never
+    #: arrives costs a delay, never the report.
+    screenshot_expected: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+
     __table_args__ = (
         Index("idx_issue_reports_status", "status"),
         Index("idx_issue_reports_created_by", "created_by"),
+        # The outbound send queue (migration 0125). Partial because a row
+        # leaves the pending set permanently once it is filed or stamped,
+        # so the indexed subset stays small while the table grows; the
+        # ORDER BY columns ride along in order so the retry tick's sort
+        # comes from the index rather than a sequential scan + sort.
+        Index(
+            "idx_issue_reports_send_pending",
+            "next_attempt_at",
+            "number",
+            postgresql_where=text("external_key IS NULL AND external_error IS NULL"),
+        ),
     )
 
 
@@ -124,6 +172,15 @@ class IssueComment(Base):
     #: re-push of the same thread inserts nothing. Authorship cannot do this
     #: job: both reply channels produce reporter-authored comments.
     external_comment_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Outbound send scheduling (migration 0127) — the mirror of the report
+    #: columns, for the same starvation. It governs which THREADS the queue
+    #: offers, never the order within one: ordering inside a thread is a
+    #: correctness property (nothing reorders a tracker thread afterwards),
+    #: so `oldest_pending_comment_id` ignores this column by design.
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    external_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     external_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Who wrote it, as the tracker names them. ``author_kind`` only decides
     #: which side of the conversation a comment renders on; this is the
@@ -155,5 +212,19 @@ class IssueComment(Base):
             "external_comment_id",
             unique=True,
             postgresql_where=text("external_comment_id IS NOT NULL"),
+        ),
+        # The outbound send queue's comment half (migration 0125). Note this
+        # is NOT served by the dedup index below: that one is partial on
+        # `external_comment_id IS NOT NULL`, i.e. exactly the rows this
+        # query excludes.
+        Index(
+            "idx_issue_comments_send_pending",
+            "issue_id",
+            "created_at",
+            "id",
+            "next_attempt_at",
+            postgresql_where=text(
+                "author_kind = 'reporter' AND external_comment_id IS NULL AND external_error IS NULL"
+            ),
         ),
     )
