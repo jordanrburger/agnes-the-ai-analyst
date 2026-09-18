@@ -252,6 +252,8 @@ VM's tag list into the check's instance tags — scope Postgres monitors by
 
 For running Agnes on your own VM / bare metal without Terraform. You're responsible for provisioning and maintenance.
 
+> Doing this for the first time on your own infrastructure? [`on-prem-deployment.md`](on-prem-deployment.md) walks the same stack as an ordered runbook — the sequence, the traps that fail silently off the managed path (the `COMPOSE_FILE` chain, `/data` ownership, TLS bring-up order), a verification checklist and an egress inventory. This section stays the reference for the compose syntax itself.
+
 ### Prerequisites
 
 - Ubuntu 24.04 (or any Linux with Docker)
@@ -1481,7 +1483,7 @@ curl -X POST https://<your-host>/api/marketplaces \
 `name`, `slug`, `url` (must be `https://`; the host is SSRF-checked before any
 clone), `curator_name`, and `curator_email` are required on create.
 `branch`/`ref` optionally pin a fixed ref (mutually exclusive with each
-other); `token` persists a PAT to `.env_overlay` for a private fork — not
+other); `token` persists a PAT server-side for a private fork — not
 needed for the public repo. The first nightly sync (or a manual
 `POST /api/marketplaces/ai-kit/sync`) populates `marketplace_plugins`,
 including the `dataapp-developer` plugin.

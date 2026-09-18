@@ -14,7 +14,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, NamedTuple
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import uuid4
 
 # `runner` is imported for the stdin-protocol constants it defines (the
@@ -53,6 +54,9 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+
+if TYPE_CHECKING:  # import cost only where it is free
+    from app.chat.artifact_harvest import HarvestSummary
 
 logger = logging.getLogger(__name__)
 
@@ -817,6 +821,20 @@ _CARD_POSTER_ATTR = {
 }
 
 
+class _HarvestGate:
+    """Per-session mutex for ``ChatManager.harvest_session_now``, with a
+    waiter refcount so the registry entry can be dropped the moment the last
+    caller leaves (a plain ``not lock.locked()`` check after release would
+    race a woken-but-not-yet-resumed waiter into a SECOND lock object for the
+    same session — exactly the concurrency this gate exists to prevent)."""
+
+    __slots__ = ("lock", "waiters")
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.waiters = 0
+
+
 class ChatManager:
     def __init__(
         self,
@@ -975,6 +993,16 @@ class ChatManager:
         # running: one more harvest is due once that one finishes (a set, so
         # any number of deferrals collapse into a single re-run).
         self._harvest_rerun: set[str] = set()
+        # PR #2487 review: per-session mutex shared by EVERY
+        # `harvest_session_now` caller — the turn-end hook and the
+        # `DELETE /api/v1/sessions/{id}` route alike. `_harvest_tasks` above
+        # only serializes the turn-end path against itself; a delete racing
+        # an in-flight turn-end harvest used to let both list `outputs/`
+        # before either wrote its rows and insert a duplicate
+        # `agent_artifacts` row per file. Entries are refcounted and dropped
+        # by their last caller, so this never grows past the number of
+        # sessions harvesting right now.
+        self._harvest_gates: dict[str, _HarvestGate] = {}
 
     @staticmethod
     def _daily_token_keys(user_email: str) -> tuple[str, str]:
@@ -2568,7 +2596,7 @@ class ChatManager:
         async def _run() -> None:
             try:
                 await prepare(chat_id=chat_id, user_email=user_email)
-            except Exception:  # noqa: BLE001 - speculative work never surfaces
+            except Exception:
                 logger.debug("chat %s: pre-warm failed", chat_id, exc_info=True)
             finally:
                 self._prewarm_inflight.discard(chat_id)
@@ -4176,9 +4204,173 @@ class ChatManager:
 
         task.add_done_callback(_forget)
 
+    async def harvest_session_now(self, session_id: str) -> HarvestSummary:
+        """Serialized entry point for :meth:`_harvest_session_locked` — see
+        that method for what a harvest actually does.
+
+        The gate is per session and shared by both call sites (turn end and
+        ``DELETE /api/v1/sessions/{id}``), so two harvests for the same
+        session never list ``outputs/`` concurrently and the second one
+        skips what the first already stored instead of duplicating it. The
+        registry entry is refcounted and dropped by its last caller.
+        """
+        async with self.harvest_gate(session_id):
+            return await self._harvest_session_locked(session_id)
+
+    @contextlib.asynccontextmanager
+    async def harvest_gate(self, session_id: str) -> AsyncIterator[None]:
+        """Hold this session's harvest mutex for the duration of the block.
+
+        PUBLIC on purpose: :meth:`harvest_session_now` is not the only
+        harvest in the codebase. ``app.chat.headless._harvest_after_turn``
+        calls ``harvest_session_artifacts`` directly (it carries its own
+        ``agent_api_artifact_*`` caps and its own explicit attribution), and
+        a one-shot run's ``done`` frame reaches BOTH it and the manager's
+        turn-end hook — so without a gate they could list ``outputs/``
+        concurrently and each insert a row for the same object key, the
+        exact duplicate `harvest_session_now`'s own gate was added to stop
+        (PR #2487 review). One mutex, every harvest of a given session
+        behind it, whichever door it came in by.
+
+        The block must not call anything that re-enters this gate for the
+        same session; today's two holders (`_harvest_session_locked` and
+        the headless harvest) both hold it only around the listing + upload.
+        """
+        gate = self._harvest_gates.get(session_id)
+        if gate is None:
+            gate = _HarvestGate()
+            self._harvest_gates[session_id] = gate
+        gate.waiters += 1
+        try:
+            async with gate.lock:
+                yield
+        finally:
+            gate.waiters -= 1
+            if gate.waiters <= 0 and self._harvest_gates.get(session_id) is gate:
+                del self._harvest_gates[session_id]
+
+    async def _harvest_session_locked(self, session_id: str) -> HarvestSummary:
+        """Copy whatever this session wrote to ``outputs/`` out of the
+        sandbox and into the object store + ``agent_artifacts`` — the ONE
+        harvest both call sites run (#2268, spec 2026-09-15).
+
+        Callers: the turn-end hook (``_harvest_turn_artifacts``) and
+        ``DELETE /api/v1/sessions/{id}`` (``app/api/agent_sessions.py``),
+        which awaits this BEFORE ``kill()`` tears the sandbox down.
+
+        Serialized per session by ``self._harvest_gates`` (PR #2487 review):
+        ``_harvest_tasks``/``_schedule_artifact_harvest`` is the turn-end
+        path's own one-at-a-time gate and does not see the DELETE path,
+        which calls this method directly — so a delete racing an in-flight
+        turn-end harvest for the SAME session used to let both list
+        ``outputs/`` before either had written its rows and each insert a
+        duplicate ``agent_artifacts`` row for every file. The gate here is
+        held by whoever is actually running the body, never by an outer
+        caller, so the turn-end path can never await itself; the loser of
+        the race simply runs second and skips by ``object_key``.
+
+        Attribution comes from the SESSION row, never from whoever is live or
+        whoever is deleting: ``users_repo().get_by_email(session.user_email)``
+        for the owner, ``session.agent_id`` (nullable) for the agent. A
+        creator email that no longer resolves to a user row skips the harvest
+        and logs — it is never re-attributed to another identity.
+
+        Budget is the remaining PER-SESSION one (``chat_session_budget``), so
+        calling this again at delete time neither re-reads what an earlier
+        turn already stored nor re-opens a cap the session has already spent.
+
+        Never raises: a delivered answer must not become an error, and a
+        delete must not fail, because a harvest did. This includes
+        ``self._repo.get_session`` itself (the DB call most likely to fail,
+        e.g. an unreachable system DB) — it runs INSIDE the try below, same
+        as every other step, so ``agent_id`` starts at ``None`` and is only
+        ever read back out through the ``_skip`` closure (never captured by
+        value ahead of time).
+        """
+        from app.chat.artifact_harvest import HarvestSummary
+
+        agent_id: str | None = None
+
+        def _skip(reason: str, owner_user_id: str | None = None) -> HarvestSummary:
+            return HarvestSummary(
+                session_id=session_id,
+                agent_id=agent_id,
+                owner_user_id=owner_user_id,
+                skipped=reason,
+            )
+
+        try:
+            from app.chat import artifact_harvest
+            from app.chat.artifact_harvest import chat_session_budget, harvest_session_artifacts
+
+            if artifact_harvest.object_store() is None:
+                # Nowhere to put the bytes (signed-URL distribution not
+                # configured). Checked FIRST — before even reading the
+                # session row — so an instance without an object store
+                # spends no DB read per turn, let alone a user lookup, an
+                # engine token mint, or a listing round trip. `agent_id` is
+                # still `None` here (the session row was never read), which
+                # is why `_skip` reads it lazily rather than by value.
+                logger.debug(
+                    "artifact harvest: object store not configured — skipping session %s",
+                    session_id,
+                )
+                return _skip("no_object_store")
+
+            session = self._repo.get_session(session_id)
+            agent_id = getattr(session, "agent_id", None)
+
+            owner_email = getattr(session, "user_email", None)
+            if not owner_email:
+                logger.debug("artifact harvest: no session row for %s — skipping", session_id)
+                return _skip("no_session_row")
+
+            owner_user_id = (users_repo().get_by_email(owner_email) or {}).get("id")
+            if not owner_user_id:
+                logger.debug(
+                    "artifact harvest: no user row for %s — skipping session %s",
+                    owner_email,
+                    session_id,
+                )
+                return _skip("no_user_row")
+
+            live = self._live.get(session_id)
+            if live is None:
+                # Already torn down, paused with no handle, or never spawned a
+                # sandbox at all (a session created but never messaged).
+                return _skip("not_live", owner_user_id)
+
+            budget = chat_session_budget(session_id)
+            if budget is None:
+                # At the session cap. chat_session_budget already logged it;
+                # nothing already harvested is touched.
+                return _skip("at_cap", owner_user_id)
+            max_bytes, max_files = budget
+
+            handle = await self._artifact_files_handle(live)
+            if handle is None:
+                return _skip("no_files_handle", owner_user_id)
+
+            artifacts = await harvest_session_artifacts(
+                session_id,
+                agent_id,
+                owner_user_id,
+                handle,
+                max_bytes=max_bytes,
+                max_files=max_files,
+            )
+            return HarvestSummary(
+                session_id=session_id,
+                agent_id=agent_id,
+                owner_user_id=owner_user_id,
+                artifacts=artifacts,
+            )
+        except Exception:
+            logger.exception("artifact harvest failed for %s — the caller is unaffected", session_id)
+            return _skip("error")
+
     async def _harvest_turn_artifacts(self, live: LiveSession) -> None:
-        """Copy the files this session wrote to ``outputs/`` out of the
-        sandbox and into the object store + ``agent_artifacts`` (#2268).
+        """Turn-end hook: harvest this session's ``outputs/`` (#2268).
 
         A chat deliverable used to live only inside the sandbox, so once the
         idle reaper paused the session its files were gone — for
@@ -4192,56 +4384,10 @@ class ChatManager:
         are read (``harvest_session_artifacts``), so an unchanged
         ``outputs/`` costs exactly that listing.
 
-        Never raises: this hangs off a completed chat turn, and no failure
-        here — object store down, system DB unreachable, engine timeout —
-        may turn a delivered answer into an error.
+        A thin wrapper on purpose: ``harvest_session_now`` is the shared
+        implementation the delete path runs too, so a fix here reaches both.
         """
-        try:
-            from app.chat import artifact_harvest
-
-            if artifact_harvest.object_store() is None:
-                # Nowhere to put the bytes (signed-URL distribution not
-                # configured). Checked FIRST so an instance without an object
-                # store spends nothing per turn — no user lookup, no engine
-                # token mint, no listing round trip.
-                logger.debug(
-                    "artifact harvest: object store not configured — skipping session %s",
-                    live.chat_id,
-                )
-                return
-
-            owner_user_id = (users_repo().get_by_email(live.user_email) or {}).get("id")
-            if not owner_user_id:
-                logger.debug(
-                    "artifact harvest: no user row for %s — skipping session %s",
-                    live.user_email,
-                    live.chat_id,
-                )
-                return
-
-            from app.chat.artifact_harvest import chat_session_budget, harvest_session_artifacts
-
-            budget = chat_session_budget(live.chat_id)
-            if budget is None:
-                # At the session cap. chat_session_budget already logged it;
-                # nothing already harvested is touched.
-                return
-            max_bytes, max_files = budget
-
-            handle = await self._artifact_files_handle(live)
-            if handle is None:
-                return
-            session = self._repo.get_session(live.chat_id)
-            await harvest_session_artifacts(
-                live.chat_id,
-                getattr(session, "agent_id", None),
-                owner_user_id,
-                handle,
-                max_bytes=max_bytes,
-                max_files=max_files,
-            )
-        except Exception:
-            logger.exception("artifact harvest failed for %s — the turn is unaffected", live.chat_id)
+        await self.harvest_session_now(live.chat_id)
 
     async def _artifact_files_handle(self, live: LiveSession):
         """The sandbox file API the harvest reads ``outputs/`` through, or
@@ -5527,7 +5673,7 @@ class ChatManager:
                         live.inbound_last_seq = seq
                         command = entry.get("command")
                         if command == "kill":
-                            await self.kill(chat_id, reason=entry.get("reason") or "remote_kill")
+                            await self._remote_kill(chat_id, reason=entry.get("reason") or "remote_kill")
                             # kill() just cancelled this very task (see
                             # LiveSession.inbound_task) — stop consuming
                             # instead of racing the pending cancellation.
@@ -6078,6 +6224,28 @@ class ChatManager:
         self._note_turn_outcome(live, "cancelled")
         self._publish_status(live)
         return CANCEL_DELIVERED
+
+    async def _remote_kill(self, chat_id: str, *, reason: str) -> None:
+        """Execute a ``control:kill`` forwarded by a NON-owning gateway.
+
+        Harvest FIRST, then tear down (PR #2487 review): a delete (or any
+        other teardown request) that lands on a replica which does not own
+        the routing lease cannot reach the sandbox at all — its own
+        ``harvest_session_now`` sees no local ``LiveSession`` and returns
+        ``not_live`` — after which :meth:`kill` merely forwards the control
+        here. Without this harvest the owner destroys the sandbox and every
+        unharvested file in ``outputs/`` is gone for good, with no path that
+        could ever recover it.
+
+        Same best-effort posture as the rest of teardown: the harvest never
+        raises (see :meth:`harvest_session_now`), and a skipped one (no
+        object store, no sandbox handle, already at the session cap) still
+        proceeds straight to the kill. Already-harvested files are skipped
+        by ``object_key``, so the common case — a session whose last turn
+        already harvested — costs one directory listing.
+        """
+        await self.harvest_session_now(chat_id)
+        await self.kill(chat_id, reason=reason)
 
     async def kill(self, chat_id: str, *, reason: str) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).

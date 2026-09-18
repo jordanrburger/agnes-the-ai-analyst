@@ -363,9 +363,17 @@ class QuestionAnswerBody(BaseModel):
 
 
 class SessionRuntimePrincipal:
-    """Resolved (user, agent, session) triple for one `/api/v1/sessions/{id}/...` call."""
+    """Resolved (user, agent, session) triple for one `/api/v1/sessions/{id}/...` call.
 
-    def __init__(self, user: dict, agent: dict, session: Any) -> None:
+    ``agent`` is ``None`` exactly when ``session.agent_id is None`` — a SOLO
+    agent-less session (Slack DM, headless ``run_one_shot`` without an agent, a
+    web row created before ``_resolve_agent_id`` landed). Every route that
+    reads ``principal.agent`` must handle that; the only one that cannot
+    proceed without an agent is the memory write, which answers `409
+    no_agent` (`app/api/agent_memory.py`).
+    """
+
+    def __init__(self, user: dict, agent: dict | None, session: Any) -> None:
         self.user = user
         self.agent = agent
         self.session = session
@@ -406,24 +414,50 @@ def require_session_principal(
     pulled after session creation could keep driving `/messages` forever.
     `403 chat_access_denied` here matches what `/responses` returns for the
     same condition.
+
+    Agent-less sessions (spec 2026-09-15): a SOLO session with ``agent_id
+    IS NULL`` — a Slack DM, a headless ``run_one_shot`` without an agent, a
+    web row created before ``_resolve_agent_id`` landed — is driveable by
+    its CREATOR (``session.user_email == user["email"]``), with
+    ``principal.agent = None``. Three exclusions come first and are not
+    negotiable: a CO-session (different authority model — the broker mints a
+    participant-intersection JWT), an agent PAT (an agent credential must
+    never drive a session outside its binding, and ``/api/v1/sessions/`` is
+    in ``_AGENT_PAT_ALLOWED_PREFIXES``), and any non-creator. No default
+    agent is substituted and no persona/memories are materialized: the
+    runtime keeps running the session exactly as the web/Slack/headless
+    surface ran it.
     """
     if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     session = chat_session_repo().get_session(session_id)
-    if session is None or session.agent_id is None:
-        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
-
-    agent = agents_repo().get_by_id(session.agent_id)
-    if agent is None or agent.get("deleted_at") is not None:
+    if session is None:
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     pat_agent_id = agent_id_from_request(request)
-    if pat_agent_id is not None:
-        if pat_agent_id != agent["id"]:
+
+    if session.agent_id is None:
+        # SOLO agent-less session: the creator, and only the creator, may
+        # drive it. Ordered deliberately — a co-session and an agent PAT are
+        # refused BEFORE the creator comparison, so neither can be reached by
+        # a caller who happens to also be the creator.
+        if session.is_co_session:
             raise HTTPException(status_code=404, detail={"code": "session_not_found"})
-    elif agent["owner_user_id"] != user["id"] and session.user_email != user["email"]:
-        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+        if pat_agent_id is not None:
+            raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+        if session.user_email != user["email"]:
+            raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+        agent: dict | None = None
+    else:
+        agent = agents_repo().get_by_id(session.agent_id)
+        if agent is None or agent.get("deleted_at") is not None:
+            raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+        if pat_agent_id is not None:
+            if pat_agent_id != agent["id"]:
+                raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+        elif agent["owner_user_id"] != user["id"] and session.user_email != user["email"]:
+            raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
@@ -623,6 +657,15 @@ async def _event_stream(
                 frame = task.result()
             except StopAsyncIteration:
                 break
+            except TimeoutError:
+                # `main`'s guard: a sink that raises its own idle timeout out
+                # of `__anext__` ends the stream with the same terminal record
+                # this loop's own idle check produces.
+                yield sse_bytes(
+                    {"type": "RUN_ERROR", "message": "stream idle timeout", "code": "idle_timeout"},
+                    None,
+                )
+                break
             last_frame_at = loop.time()
             event = frame_to_agui(frame)
             if event is None:
@@ -745,7 +788,7 @@ async def post_session_message(
         user_id=principal.user["id"],
         action="agent.session.message",
         resource=f"session:{session_id}",
-        params={"chars": len(effective_input)},
+        params={"chars": len(effective_input), "agent_id": principal.session.agent_id},
     )
 
     request_id = request_id_var.get() or uuid.uuid4().hex
@@ -934,36 +977,40 @@ async def cancel_session(
         user_id=principal.user["id"],
         action="agent.session.cancel",
         resource=f"session:{session_id}",
+        params={"agent_id": principal.session.agent_id},
     )
     return {}
 
 
-async def _harvest_before_kill(manager: Any, session_id: str, agent: dict) -> None:
-    """Best-effort artifact harvest on `DELETE /api/v1/sessions/{id}` (V1b
-    Task 5, C4) — runs BEFORE `manager.kill()` tears the sandbox down,
-    since the handle is only reachable while the session is still live.
+async def _harvest_before_kill(manager: Any, session_id: str) -> None:
+    """Best-effort artifact harvest on `DELETE /api/v1/sessions/{id}`, run
+    BEFORE `manager.kill()` tears the sandbox down (the handle is only
+    reachable while the session is still live).
 
-    No-ops (never raises) when the manager has no live handle for this
-    session — already torn down, paused with no active handle, or the
-    session never actually spawned a sandbox (e.g. a session created but
-    never sent a message).
+    Delegates to `ChatManager.harvest_session_now` — the SAME helper the
+    turn-end harvest runs (spec 2026-09-15). That is what makes the two paths
+    agree on the three things this route used to get wrong on its own:
+    artifacts belong to the SESSION's creator (not the agent's owner, and not
+    the deleting actor), an engine-backed handle is read through the engine
+    adapter rather than skipped, and the remaining per-session budget is
+    respected instead of a fresh per-call cap.
+
+    No-ops (never raises) when the manager has no such helper — a fake or a
+    manager shape that predates it — or when the helper itself fails.
     """
-    list_live = getattr(manager, "list_live", None)
-    if list_live is None:
+    harvest = getattr(manager, "harvest_session_now", None)
+    if harvest is None:
         return
     try:
-        live = next((entry for entry in list_live() if entry.chat_id == session_id), None)
-        if live is None or live.handle is None:
-            return
-        from app.chat.artifact_harvest import caps_from_manager, harvest_session_artifacts
-
-        await harvest_session_artifacts(
-            session_id,
-            agent["id"],
-            agent["owner_user_id"],
-            live.handle,
-            **caps_from_manager(manager),
-        )
+        summary = await harvest(session_id)
+        if getattr(summary, "skipped", None) is not None:
+            logger.info(
+                "delete_session: artifact harvest skipped for %s (%s)",
+                session_id,
+                summary.skipped,
+            )
+        else:
+            logger.debug("delete_session: artifact harvest completed for %s", session_id)
     except Exception:
         logger.exception("delete_session: artifact harvest failed for %s", session_id)
 
@@ -975,7 +1022,7 @@ async def delete_session(
 ) -> None:
     manager = get_current_chat_manager()
     if manager is not None:
-        await _harvest_before_kill(manager, session_id, principal.agent)
+        await _harvest_before_kill(manager, session_id)
         try:
             await manager.kill(session_id, reason="agent_api_delete")
         except Exception:
@@ -985,6 +1032,7 @@ async def delete_session(
         user_id=principal.user["id"],
         action="agent.session.delete",
         resource=f"session:{session_id}",
+        params={"agent_id": principal.session.agent_id},
     )
 
 

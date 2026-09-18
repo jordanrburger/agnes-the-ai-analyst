@@ -3126,7 +3126,13 @@ webhook.
 `POST /api/issues` (**any signed-in caller**, deliberately not admin) files
 one: `{title, body?, kind?, page_url?, context?}`. Only `title` is required.
 `kind` is one of `bug | wrong_answer | request | question | other`, default
-`bug`. `context` is free-form JSON the client captured (browser, chat
+`bug` — **nothing sends it**: the web dialog, `agnes issue report` and the
+`report_issue` MCP tool have no picker, and the outbound support-tracker
+payload no longer carries it either, because reporters chose it unreliably
+and the classification that matters is the one triage applies in the tracker
+(`external_category`). It stays on the model, and the column stays
+`NOT NULL`, for programmatic callers that set it deliberately.
+`context` is free-form JSON the client captured (browser, chat
 session id, recent client-side errors) — every string leaf is capped at 300
 chars and the whole payload at 32 KB server-side; the server merges in its
 own `app_version` / `app_commit` / `request_id`. `source_surface` (`web` /
@@ -3169,8 +3175,20 @@ linkage on the report (`external_key`, `external_filed_at`,
 refreshed row plus `cleared_external_key`; `issue_comments.external_comment_id`
 is deliberately untouched. `reason` is required and recorded on the audit
 trail (`issue.external_unlinked`) — clearing the key is a deliberate act, not
-a convenience, which is also why `/admin/issues` names the CLI command in its
-banner rather than offering a button beside Resolve.
+a convenience.
+
+`/admin/issues` offers it, in the detail drawer's **External tracker** panel,
+and the required reason is what keeps it deliberate: the Clear button ships
+disabled, nothing prefills or defaults the reason, and it arms only from what
+an admin has typed. The page named the CLI command in its banner instead
+until then. A report parked by `external_error` usually still resolves
+locally, because `resolve()` guards on `external_key` and `mark_external_error`
+refuses to stamp a row that has one — but nothing else shows a web-only admin
+that it never reached support, or returns it to the send queue once the cause
+is fixed. "Usually" is exact: `apply_external_change` COALESCEs an inbound
+`issue_key` onto whatever row it names and never touches `external_error`, so
+a parked report can end up holding both, and there Resolve is refused as well.
+The clear is the one route out of either state.
 
 It **releases rather than severs**: a tracker that still holds the item
 re-asserts ownership on its next push (`apply_external_change` restores the
@@ -3195,9 +3213,14 @@ tracker that is still configured. `409 not_externally_managed` when there was no
 unlink that released nothing.
 
 It also releases a report the OUTBOUND sender stamped with a permanent
-failure (`external_error` set, no `external_key`). That stamp takes a report
-out of the send queue until a human clears it, and such a report never got a
-key — so keying the release on `external_key` alone would refuse exactly the
+failure (`external_error` set, no `external_key`). `/admin/issues` marks such
+a report **Parked** in its Status column (the stamp's own text on the chip's
+tooltip) and shows the tracker's refusal verbatim in the drawer, since a
+paraphrase of a refusal is how an operator ends up fixing the wrong thing.
+That stamp takes a report
+out of the send queue until a human clears it, and a report the SENDER
+stamped never got a key (`mark_external_error` refuses a row that has one)
+— so keying the release on `external_key` alone would refuse exactly the
 rows that most need it, which is this feature's own trap one column over. The
 ordinary case is a mistyped intake URL stamping a backlog: the operator fixes
 the URL, and this is the route back into the queue that is not raw SQL. A
@@ -3226,7 +3249,7 @@ which exist on Postgres only (see `docs/migrations.md` → "Adding a PG-only
 feature"); on an instance still running the frozen DuckDB app-state backend
 they answer `501` with `error: "requires_postgres_backend"`.
 
-CLI: `agnes issue report "<title>" [-m …] [--kind …] [--url …]
+CLI: `agnes issue report "<title>" [-m …] [--url …]
 [--screenshot <path>]`, `agnes issue list [--status open] [--json]`, `agnes
 issue show <id>`, `agnes issue comment <id> "<text>"` (any signed-in caller
 — placement follows authority, same split as `semantic-model feedback
@@ -4909,7 +4932,7 @@ Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]
 
 ### `/api/v1/agents/{slug}/sessions` and `/api/v1/sessions/{id}` — Agent-as-API multi-turn sessions, SSE (V1b Task 4)
 
-Multi-turn counterpart to the one-shot runtime above: create a session bound to an agent, then stream one turn at a time as Server-Sent Events. Auth is owner/agent-PAT scoped exactly like `/responses` (`403 agent_pat_wrong_agent` on the create-session call; every `/api/v1/sessions/{id}/*` route instead collapses ANY mismatch — wrong owner, or an agent PAT bound to a different agent — to a uniform `404 session_not_found`, never leaking cross-owner existence).
+Multi-turn counterpart to the one-shot runtime above: create a session bound to an agent, then stream one turn at a time as Server-Sent Events. Auth is owner/agent-PAT scoped exactly like `/responses` (`403 agent_pat_wrong_agent` on the create-session call; every `/api/v1/sessions/{id}/*` route instead collapses ANY mismatch — wrong owner, or an agent PAT bound to a different agent — to a uniform `404 session_not_found`, never leaking cross-owner existence). A SOLO session with `agent_id` null (e.g. a Slack DM, or a pre-2026-08-18 web conversation) is driveable the same way by its CREATOR on every one of these routes; a co-session and an agent PAT are both refused with that same `404`, and `POST /sessions/{id}/memories` answers `409 no_agent` there instead of running.
 
 `POST /api/v1/agents/{slug}/sessions` — `{}` → `201 {"session_id": "..."}`. Creates an API-surface (`Surface.API`) chat session bound to the agent; no prompt is sent yet. `429 {"code": "concurrency_cap"}` on the same per-user concurrency cap `/responses` and the web chat UI enforce.
 
@@ -4961,7 +4984,7 @@ While the response is open the server emits an SSE comment line `: keepalive` ev
 
 ### `/api/v1/sessions/{id}/artifacts` — sandbox artifact harvest + download (V1b Task 5)
 
-The chat sandbox is a separate per-session environment (a container under the docker provider); files an agent writes under `/work/outputs` inside it are harvested into the object store + `agent_artifacts` registry at two points: when a one-shot `/responses` (or `/jobs`) turn completes, and when `DELETE /api/v1/sessions/{id}` tears the sandbox down. Harvest is best-effort — a store that isn't configured, a missing `outputs/` dir, or a single file's read/write failure are all logged and skipped, never surfaced as an error on the run/delete path they piggyback on. Filenames are agent-chosen (an injection surface) and are sanitized to a flat, CR/LF-free basename before use — both as the object-store key (`agent-artifacts/{session_id}/{safe_filename}`) and in the download response's `Content-Disposition` header. Per-session caps (`agent_api_artifact_max_bytes`, default 25 MiB per file; `agent_api_artifact_max_files`, default 20 per harvest call) bound how much a single run can push into the store. Auth on both routes is the same `require_session_principal` every `/api/v1/sessions/{id}/*` route uses (owner or an agent PAT bound to this exact session's agent; any mismatch is `404`, never `403`).
+The chat sandbox is a separate per-session environment (a container under the docker provider); files an agent writes under `/work/outputs` inside it are harvested into the object store + `agent_artifacts` registry at two points: when a one-shot `/responses` (or `/jobs`) turn completes, and when `DELETE /api/v1/sessions/{id}` tears the sandbox down. Harvest is best-effort — a store that isn't configured, a missing `outputs/` dir, or a single file's read/write failure are all logged and skipped, never surfaced as an error on the run/delete path they piggyback on. Filenames are agent-chosen (an injection surface) and are sanitized to a flat, CR/LF-free basename before use — both as the object-store key (`agent-artifacts/{session_id}/{safe_filename}`) and in the download response's `Content-Disposition` header. The one-shot `/responses`/`/jobs` harvest is bounded per call by `agent_api_artifact_max_bytes` (default 25 MiB per file) and `agent_api_artifact_max_files` (default 20 per harvest call); `DELETE /api/v1/sessions/{id}` and the multi-turn per-turn harvest instead share one PER-SESSION budget (`CHAT_ARTIFACT_MAX_BYTES` = 100 MiB, `CHAT_ARTIFACT_MAX_FILES` = 100, minus whatever the session has already stored) — so `agent_api_artifact_*` governs only the one-shot path. Auth on both routes is the same `require_session_principal` every `/api/v1/sessions/{id}/*` route uses (owner or an agent PAT bound to this exact session's agent; any mismatch is `404`, never `403`). The creator of a solo agent-less session (`agent_id` null) is accepted the same way, with the delete-time harvest attributed to that creator rather than to whoever is deleting the session or to an agent's owner; an agent PAT and a co-session still get the same `404`.
 
 `GET /api/v1/sessions/{id}/artifacts` — `200 {data: [{id, filename, size_bytes, content_type, created_at}], has_more, next_cursor}` — one page of the artifacts harvested for this session, oldest first. `limit` (default 50, max 200) and `cursor` page it: `agent_api_artifact_max_files` bounds a single harvest, not a session, and an interactive session harvests every turn, so the listing is paged rather than unbounded. `next_cursor` is opaque — carry it back verbatim as `cursor`, never construct one; a cursor that cannot be decoded is `400 invalid_cursor` rather than a silent restart from the first page. Paging is a keyset over `(created_at, id)` pushed into the database query, so a request costs one page and a cursor still resumes correctly after the row it names has been deleted.
 

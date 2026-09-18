@@ -120,6 +120,12 @@ class DatabricksStatementClient:
         request_timeout_s: float = 60.0,
     ):
         self.host = validate_workspace_host(host)
+        # See `connectors/keboola/client.py` — the endpoint pin (#2515) is
+        # enforced at every client constructor, the one unbypassable point
+        # where an endpoint and a credential are paired.
+        from src.orchestrator_security import assert_endpoint_pin_allows
+
+        assert_endpoint_pin_allows("databricks", self.host)
         if not token:
             raise ValueError("Databricks token is empty")
         if not warehouse_id:

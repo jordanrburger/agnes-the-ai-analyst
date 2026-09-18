@@ -45,6 +45,11 @@ class TestRailReportButton:
         assert 'id="rail-report-issue-menu"' in html
         assert 'id="issue-dialog"' in html
         assert "Include a screenshot of this page" in html
+        # ...and no kind picker. Reporters chose it unreliably; the
+        # classification that counts is the one triage applies in the support
+        # tracker (`external_category`), which the /me/issues row renders.
+        assert 'name="issue-kind"' not in html
+        assert "issue-dialog__kind" not in html
         assert "client_diag.js" in html
         assert "issue_report.js" in html
 
@@ -270,8 +275,8 @@ class TestOperatorWidgetHandOff:
             'var big = "x".repeat(300); var errs = [];'
             'for (var i = 0; i < 7; i++) errs.push({ts: "t" + i, kind: "error", message: big, source: big, status: 500});'
             "var out = boundedErrorsJson(errs); var parsed = JSON.parse(out);"
-            'console.log(JSON.stringify({len: out.length, kept: parsed.length, newest: parsed[parsed.length - 1].ts,'
-            ' empty: boundedErrorsJson([])}));'
+            "console.log(JSON.stringify({len: out.length, kept: parsed.length, newest: parsed[parsed.length - 1].ts,"
+            " empty: boundedErrorsJson([])}));"
         )
         result = json.loads(subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True).stdout)
         assert result["len"] <= 2000

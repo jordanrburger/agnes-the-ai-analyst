@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -793,3 +794,445 @@ def test_a_harvested_file_previews_after_the_sandbox_is_gone(tmp_path: Path, mon
     body = client.get(f"/api/chat/sessions/{CHAT_ID}/files/preview", params={"path": "outputs/notes.md"}).json()
     assert body["kind"] == "text"
     assert "heading" in body["text"]
+
+
+# ---------------------------------------------------------------------------
+# `harvest_session_now` — the ONE helper both the turn end and
+# `DELETE /api/v1/sessions/{id}` run (spec 2026-09-15)
+# ---------------------------------------------------------------------------
+
+
+def _stub_owner_lookup_by_email(monkeypatch: pytest.MonkeyPatch, table: dict[str, str | None]) -> None:
+    """`users_repo().get_by_email` over an explicit email -> user_id table, so
+    a test can prove WHICH email the harvest attributed to."""
+    import app.chat.manager as mgr_mod
+
+    def _get_by_email(email: str):
+        if email not in table:
+            return None
+        user_id = table[email]
+        return {"id": user_id} if user_id else None
+
+    monkeypatch.setattr(mgr_mod, "users_repo", lambda: SimpleNamespace(get_by_email=_get_by_email))
+
+
+def test_harvest_session_now_attributes_to_the_session_creator_not_the_live_email(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Alice owns the agent, Bob created the session: the files are Bob's.
+    Attribution comes from the SESSION row, never from whoever is live or
+    whoever is deleting."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"], OTHER["email"]: OTHER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OTHER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        # Seat the live entry under a DIFFERENT email than the session's
+        # creator — the exact skew the old `live.user_email` attribution got
+        # wrong.
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped is None
+        assert summary.owner_user_id == OTHER["id"]
+        assert summary.agent_id is None
+        assert [a["filename"] for a in summary.artifacts] == ["report.docx"]
+        assert [r["owner_user_id"] for r in fake_repo.list_for_session(session.id)] == [OTHER["id"]]
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_carries_the_sessions_agent_id_when_there_is_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.API, agent_id="agent-7")
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"a.txt": b"x"}))
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.agent_id == "agent-7"
+        assert [r["agent_id"] for r in fake_repo.list_for_session(session.id)] == ["agent-7"]
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_skips_when_the_creator_has_no_user_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Never fall back to some other identity: no row, no harvest."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: None})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"bytes"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "no_user_row"
+        assert summary.artifacts == []
+        assert fake_repo.list_for_session(session.id) == []
+        assert files.list_calls == []
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_checks_the_object_store_before_reading_the_session_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """An instance with no object store configured must spend no DB read
+    per turn — the check runs BEFORE `self._repo.get_session`, so `agent_id`
+    on the skip summary is `None` (the session row was never read)."""
+    import app.chat.artifact_harvest as ah
+
+    monkeypatch.setattr(ah, "object_store", lambda: None)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+
+        def _tripwire(session_id: str):
+            raise AssertionError("get_session must not be called when there is no object store")
+
+        monkeypatch.setattr(mgr._repo, "get_session", _tripwire)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "no_object_store"
+        assert summary.agent_id is None
+        assert summary.owner_user_id is None
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_skips_a_session_that_is_not_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Already torn down / never spawned a sandbox — a no-op, never a raise."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "not_live"
+        assert summary.artifacts == []
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_on_a_session_at_its_cap_harvests_nothing_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The per-SESSION budget is what makes this helper safe to call again at
+    delete time: already-harvested rows are subtracted, and at the cap nothing
+    is read and nothing already stored is touched."""
+    from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_FILES
+
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        for i in range(CHAT_ARTIFACT_MAX_FILES):
+            fake_repo.create(
+                id=f"old{i}",
+                session_id=session.id,
+                agent_id=None,
+                owner_user_id=OWNER["id"],
+                filename=f"old{i}.txt",
+                object_key=f"agent-artifacts/{session.id}/old{i}.txt",
+                size_bytes=1,
+                content_type="text/plain",
+                md5="d",
+            )
+        files = _FakeFiles({"new.txt": b"new"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "at_cap"
+        assert files.list_calls == []
+        assert len(fake_repo.list_for_session(session.id)) == CHAT_ARTIFACT_MAX_FILES
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_uses_the_engine_adapter_for_a_handle_without_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Under `provider: kai-agent` the live handle has no `.files` at all —
+    the shared helper must go through `EngineFilesHandle`, which is precisely
+    what the old DELETE-only harvest (reading `live.handle` directly) could
+    not do."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/sandbox/files"):
+            return httpx.Response(
+                200,
+                json={"entries": [{"name": "deck.pptx", "path": "outputs/deck.pptx", "type": "file", "size": 4}]},
+            )
+        return httpx.Response(200, content=b"deck")
+
+    import app.chat.kai_engine_files as kef
+    from app.api import kai
+
+    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, chat_id: ("engine-jwt", 0))
+    real_cls = kef.EngineFilesHandle
+    monkeypatch.setattr(
+        kef,
+        "EngineFilesHandle",
+        lambda **kw: real_cls(**{**kw, "transport": httpx.MockTransport(handler)}),
+    )
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path, provider="kai-agent")
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), None)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped is None
+        assert [a["filename"] for a in summary.artifacts] == ["deck.pptx"]
+        assert fake_store.objects[f"agent-artifacts/{session.id}/deck.pptx"][0] == b"deck"
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_never_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """It hangs off a completed turn and off a delete — neither may become an
+    error because a harvest blew up."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"a.txt": b"x"}))
+
+        async def _explode(*args, **kwargs):
+            raise RuntimeError("store exploded")
+
+        import app.chat.artifact_harvest as ah
+
+        monkeypatch.setattr(ah, "harvest_session_artifacts", _explode)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "error"
+        assert summary.artifacts == []
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_survives_get_session_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The DB call most likely to fail (an unreachable system DB) must not
+    escape `harvest_session_now` — this is what a DELETE route (Task 4) will
+    `await` before tearing the sandbox down, and an escaped exception there
+    would turn a delete into a 500."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"a.txt": b"x"}))
+
+        def _boom(session_id: str):
+            raise RuntimeError("system DB unreachable")
+
+        monkeypatch.setattr(mgr._repo, "get_session", _boom)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "error"
+        assert summary.artifacts == []
+        assert summary.agent_id is None
+        assert summary.owner_user_id is None
+
+    asyncio.run(_run())
+
+
+def test_harvest_session_now_skip_reasons_are_all_in_the_closed_vocabulary() -> None:
+    """Every literal `_skip(...)` reason `harvest_session_now` can emit must
+    be in `HARVEST_SKIP_REASONS` — the reviewer's own check for the closed
+    vocabulary the module docstring promises."""
+    import inspect
+
+    from app.chat.artifact_harvest import HARVEST_SKIP_REASONS
+    from app.chat.manager import ChatManager
+
+    source = inspect.getsource(ChatManager._harvest_session_locked)
+    emitted = set(re.findall(r'_skip\(\s*"([a-z_]+)"', source))
+
+    assert emitted, "no _skip(...) calls found — did the method get renamed?"
+    assert emitted <= set(HARVEST_SKIP_REASONS), emitted - set(HARVEST_SKIP_REASONS)
+
+
+def test_turn_end_harvest_still_goes_through_the_shared_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """One code path, not two: the turn-end wrapper must delegate, so a fix in
+    the helper reaches both call sites."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"a.txt": b"x"}))
+
+        seen: list[str] = []
+        real = mgr.harvest_session_now
+
+        async def _spy(session_id: str):
+            seen.append(session_id)
+            return await real(session_id)
+
+        monkeypatch.setattr(mgr, "harvest_session_now", _spy)
+
+        await mgr._harvest_turn_artifacts(live)
+
+        assert seen == [session.id]
+        assert [r["filename"] for r in fake_repo.list_for_session(session.id)] == ["a.txt"]
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# PR #2487 review: cross-replica teardown, and two harvests racing each other
+# ---------------------------------------------------------------------------
+
+
+def test_a_forwarded_kill_harvests_on_the_owner_before_tearing_the_sandbox_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """A DELETE landing on a NON-owning replica harvests nothing there (no
+    local `LiveSession` — `not_live`) and only forwards a `control:kill`. The
+    OWNER must therefore harvest before it destroys the sandbox, or every
+    unharvested file in `outputs/` is lost with it."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _FakeFiles({"report.docx": b"deliverable"}))
+
+        killed: list[tuple[str, str]] = []
+
+        async def _spy_kill(chat_id: str, *, reason: str) -> None:
+            killed.append((chat_id, reason))
+            mgr._live.pop(chat_id, None)
+
+        monkeypatch.setattr(mgr, "kill", _spy_kill)
+
+        await mgr._remote_kill(session.id, reason="agent_api_delete")
+
+        # The row exists, which can only be true if the harvest ran while the
+        # session was still live — i.e. BEFORE the kill.
+        assert [a["filename"] for a in fake_repo.list_for_session(session.id)] == ["report.docx"]
+        assert killed == [(session.id, "agent_api_delete")]
+
+    asyncio.run(_run())
+
+
+def test_the_inbound_consumer_routes_a_control_kill_through_the_harvesting_path() -> None:
+    """The dispatch itself, not just the helper: a `control:kill` entry must
+    not reach the bare `kill()` that skips the harvest."""
+    import inspect
+
+    from app.chat.manager import ChatManager
+
+    source = inspect.getsource(ChatManager._inbound_consumer_loop)
+    assert "await self._remote_kill(chat_id" in source
+    assert "await self.kill(chat_id" not in source
+
+
+def test_two_concurrent_harvests_of_one_session_do_not_duplicate_artifact_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """A delete racing the turn-end harvest: both snapshot `outputs/` before
+    either writes its rows, so without a shared per-session gate each inserts
+    a row for the same file — a duplicate deliverable that also burns the
+    session's file budget."""
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    class _SlowFiles(_FakeFiles):
+        """Listing yields to the loop, so an ungated second caller reliably
+        gets inside before the first has written anything."""
+
+        async def list(self, path: str):
+            await asyncio.sleep(0.05)
+            return await super().list(path)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _SlowFiles({"report.docx": b"deliverable"}))
+
+        await asyncio.gather(
+            mgr.harvest_session_now(session.id),
+            mgr.harvest_session_now(session.id),
+        )
+
+        assert [a["filename"] for a in fake_repo.list_for_session(session.id)] == ["report.docx"]
+        # The gate registry is self-cleaning: no entry outlives its callers.
+        assert mgr._harvest_gates == {}
+
+    asyncio.run(_run())
+
+
+def test_a_headless_turn_harvest_racing_a_delete_does_not_duplicate_artifact_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """The headless one-shot path harvests on its own (`app/chat/headless.py`
+    ::`_harvest_after_turn`, with its own `agent_api_artifact_*` caps and its
+    own explicit attribution) — the SAME `done` frame also fires the manager's
+    turn-end harvest, and a delete can land on top. All of them must queue
+    behind one per-session gate, or each lists `outputs/` before any has
+    written its rows and files the same deliverable twice."""
+    from app.chat.headless import _harvest_after_turn
+
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    class _SlowFiles(_FakeFiles):
+        async def list(self, path: str):
+            await asyncio.sleep(0.05)
+            return await super().list(path)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.API)
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), _SlowFiles({"report.csv": b"one,two"}))
+
+        await asyncio.gather(
+            _harvest_after_turn(mgr, session.id, None, OWNER["id"]),
+            mgr.harvest_session_now(session.id),
+        )
+
+        assert [a["filename"] for a in fake_repo.list_for_session(session.id)] == ["report.csv"]
+        assert mgr._harvest_gates == {}
+
+    asyncio.run(_run())
+
+
+def test_the_headless_harvest_holds_the_managers_gate() -> None:
+    """One entry point for the mutex, not a second private copy: the headless
+    harvest must reach it through `ChatManager.harvest_gate`."""
+    import inspect
+
+    from app.chat import headless
+
+    assert "harvest_gate" in inspect.getsource(headless._harvest_after_turn)
+    assert 'getattr(manager, "harvest_gate", None)' in inspect.getsource(headless._harvest_gate)
