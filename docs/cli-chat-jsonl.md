@@ -207,8 +207,9 @@ previous record's value.
 `cancel_pending`, `upload_failed`, `http_error`, `transport_error`.
 `status`/`body` accompany `http_error` and any code that wraps a server
 response. A `transport_error`'s `reason` distinguishes *why* the op ended:
-`deadline` only when the wall-clock deadline expired, `internal` for an
-unexpected exception, `closing` for shutdown — a plain httpx failure
+`deadline` only when the wall-clock deadline expired, `abandoned_backlog`
+when the op was refused without being sent, `internal` for an unexpected
+exception, `closing` for shutdown — a plain httpx failure
 (connection refused, reset, DNS) carries **no** `reason`, so a client can
 tell an immediate network failure from an abandoned one. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
 `CLI_ERROR code=transport_error reason="internal"` is a narrower case than
@@ -385,10 +386,16 @@ above applies.
 Every one of these deadlines is a **wall clock measured from dispatch**, not
 an httpx inactivity timeout (which a response that keeps trickling resets
 forever). A deadline expiry yields `CLI_ERROR transport_error
-reason=deadline` with `side_effects: "possible"` — the underlying request is
-not cancelled (Python cannot kill a blocked thread), only abandoned; its
-late result is discarded, and the lane (control worker, pool thread, upload
-lane) is freed for the next command immediately. `delete` is the one
+reason=deadline` with `side_effects: "possible"`: the request is cancelled
+as far as a client can cancel one — that call's own HTTP connection is
+closed so the blocked request unwinds instead of holding a thread, a socket
+and (for `upload`) an open file — but the server may already have acted on
+it, so its late result is discarded rather than trusted, and the lane
+(control worker, pool thread, upload lane) is freed for the next command
+immediately. If a request somehow survives even that, it is counted: once
+8 such calls are still unwinding, the next command on any lane is refused
+outright with `CLI_ERROR transport_error reason=abandoned_backlog` and
+nothing is sent. `delete` is the one
 exception to the record shape: because a `delete` always ends the process,
 its expiry resolves as `OP_RESULT {confirmed: false, error: {message,
 side_effects}}` followed by `CLI_EXIT reason=deleted exit_code=1`, not a

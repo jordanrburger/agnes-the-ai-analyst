@@ -698,6 +698,102 @@ class TestEnvFloat:
         assert j._env_float("TEST_DEADLINE_S", 7.5) == 7.5
 
 
+class TestAbandonedCallCancellation:
+    """Devin round 3: an expired call used to be abandoned outright — its
+    thread, socket and (for `upload`) open file stayed alive, one per
+    command, until the server finally answered. The deadline now cancels
+    the underlying request by closing that call's own httpx client, and a
+    bounded registry refuses new work if threads survive even that.
+    """
+
+    def test_expired_call_cancels_and_its_thread_terminates(self):
+        blocked = threading.Event()
+        entered = threading.Event()
+        threads: list[threading.Thread] = []
+
+        def fn():
+            entered.set()
+            threads.append(threading.current_thread())
+            assert blocked.wait(5), "cancel never released the call"
+            raise RuntimeError("connection closed")  # what a closed client does to a blocked request
+
+        status, _value, _exc = j._call_with_deadline(fn, 0.05, cancel=blocked.set)
+        assert status == j.CALL_DEADLINE
+        assert entered.is_set()
+        threads[0].join(timeout=2)
+        assert not threads[0].is_alive()  # unwound, not leaked
+        assert j._ABANDONED_CALLS.live() == 0  # nothing left registered
+
+    def test_uncancellable_call_is_registered_and_later_refused(self, monkeypatch):
+        registry = j._AbandonedCalls(2)
+        monkeypatch.setattr(j, "_ABANDONED_CALLS", registry)
+        monkeypatch.setattr(j, "ABANDON_GRACE_S", 0.01)
+        stuck = threading.Event()
+        try:
+            for _ in range(2):
+                assert j._call_with_deadline(lambda: stuck.wait(5), 0.01)[0] == j.CALL_DEADLINE
+            assert registry.live() == 2
+            # at capacity: the next call is refused outright, nothing dispatched
+            dispatched = []
+            status, _v, _e = j._call_with_deadline(lambda: dispatched.append(1), 0.5)
+            assert status == j.CALL_REFUSED and dispatched == []
+        finally:
+            stuck.set()
+
+    def test_capacity_returns_when_the_threads_finally_exit(self, monkeypatch):
+        registry = j._AbandonedCalls(1)
+        monkeypatch.setattr(j, "_ABANDONED_CALLS", registry)
+        monkeypatch.setattr(j, "ABANDON_GRACE_S", 0.01)
+        stuck = threading.Event()
+        assert j._call_with_deadline(lambda: stuck.wait(5), 0.01)[0] == j.CALL_DEADLINE
+        assert registry.at_capacity() is True
+        stuck.set()
+        deadline = time.monotonic() + 2
+        while registry.at_capacity() and time.monotonic() < deadline:
+            pass
+        assert registry.at_capacity() is False
+        assert j._call_with_deadline(lambda: "done", 1.0) == (j.CALL_OK, "done", None)
+
+    def test_history_deadline_closes_the_calls_own_client(self, monkeypatch):
+        """The wiring: `api_*` hands the call's client to `on_client`, and the
+        expiry closes exactly that client."""
+        closed = threading.Event()
+        released = threading.Event()
+
+        class FakeClient:
+            def close(self):
+                closed.set()
+                released.set()
+
+        def fake_get(path, **kw):
+            kw["on_client"](FakeClient())
+            assert released.wait(5), "the deadline never closed the client"
+            raise AgnesTransportError("closed")
+
+        monkeypatch.setattr(j, "api_get", fake_get)
+        monkeypatch.setattr(j, "HISTORY_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.run_pool()
+        assert closed.is_set()
+        assert h.records()[-1]["reason"] == "deadline"
+
+    def test_refused_call_is_a_typed_error_per_lane(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(j, "_ABANDONED_CALLS", j._AbandonedCalls(0))  # always at capacity
+        monkeypatch.setattr(j, "api_get", lambda *a, **kw: pytest.fail("nothing may be dispatched"))
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("nothing may be dispatched"))
+        h = _Harness()
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and r["reason"] == "abandoned_backlog"
+        f = tmp_path / "d.csv"
+        f.write_text("x\n")
+        h.coord.handle(j.Command("upload", "u1", {"path": str(f), "kind": "data", "as_table": None}))
+        h.run_pool()
+        assert h.records()[-1]["reason"] == "abandoned_backlog"
+
+
 class TestOperationDeadlines:
     """Devin re-review: `cancel`, `history` and `delete` publish wall-clock
     deadlines but only passed httpx a scalar timeout — an inactivity budget

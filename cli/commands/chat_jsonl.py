@@ -24,6 +24,7 @@ startup at the checkpoints around those calls, as the spec requires.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
@@ -53,6 +54,15 @@ POOL_SIZE = 2
 # bounds one id; this bounds how many are retained, so neither axis of
 # `seen_op_ids` is client-controlled without limit.
 OP_ID_WINDOW = 4096
+# `_call_with_deadline` statuses.
+CALL_OK = "ok"
+CALL_DEADLINE = "deadline"
+CALL_REFUSED = "refused"
+# How many abandoned calls may still be unwinding before a new one is
+# refused outright, and how long an expired call gets to unwind after its
+# request was cancelled before it counts as abandoned.
+MAX_ABANDONED_CALLS = 8
+ABANDON_GRACE_S = 0.25
 # Bounded hand-off between the stdin reader thread and `_main_loop`: once
 # this many unprocessed lines are queued the reader stops reading, so an
 # over-eager client backs up in the OS pipe (where the kernel bounds it)
@@ -459,14 +469,89 @@ def _arm_hard_deadline(code: int) -> None:
     timer.start()
 
 
-def _call_with_deadline(fn: Callable[[], Any], deadline_s: float) -> tuple[bool, Any, BaseException | None]:
-    """Run `fn` on a throwaway daemon thread, abandoning it at `deadline_s`.
+def _close_quietly(client: Any) -> None:
+    """Close an httpx client, swallowing whatever a mid-request close raises."""
+    if client is None:
+        return
+    with contextlib.suppress(BaseException):  # best-effort: the call is already abandoned
+        client.close()
 
-    Returns `(completed, value, exc)`; `completed=False` means the deadline
-    won and the call is abandoned — Python cannot kill a blocked thread, so
-    the request keeps running with its own per-operation httpx timeouts and
-    its late result is discarded (exactly the `side_effects: "possible"`
-    contract the protocol publishes for a deadline expiry).
+
+class _RequestCancel:
+    """Handle that lets an expired deadline actually stop its request.
+
+    `adopt` is handed to `api_*` as `on_client`, so this object holds the
+    call's own (per-call) httpx client; `cancel` closes it, which makes the
+    blocked request raise and the worker thread unwind instead of sitting
+    on a socket — and, for `upload`, instead of holding the open file
+    until the server finally answers. `adopt` after `cancel` (the request
+    started in the same instant the deadline fired) closes immediately, so
+    no client can slip through unclosed.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._client: Any = None
+        self._cancelled = False
+
+    def adopt(self, client: Any) -> None:
+        with self._lock:
+            if not self._cancelled:
+                self._client = client
+                return
+        _close_quietly(client)
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancelled = True
+            client, self._client = self._client, None
+        _close_quietly(client)
+
+
+class _AbandonedCalls:
+    """Process-wide cap on calls whose thread outlived even its cancellation.
+
+    Cancellation makes an expired call unwind in practice, but nothing can
+    guarantee it: a thread blocked somewhere a close does not reach would
+    otherwise accumulate one thread (and its socket) per command. Threads
+    are registered here when they survive the post-cancel grace period and
+    capacity is released when they actually exit — checked lazily on the
+    next call, which is the only moment it matters.
+    """
+
+    def __init__(self, maximum: int) -> None:
+        self._lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        self._max = maximum
+
+    def register(self, worker: threading.Thread) -> None:
+        with self._lock:
+            self._threads.append(worker)
+
+    def at_capacity(self) -> bool:
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
+            return len(self._threads) >= self._max
+
+    def live(self) -> int:
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
+            return len(self._threads)
+
+
+_ABANDONED_CALLS = _AbandonedCalls(MAX_ABANDONED_CALLS)
+
+
+def _call_with_deadline(
+    fn: Callable[[], Any], deadline_s: float, *, cancel: Callable[[], None] | None = None
+) -> tuple[str, Any, BaseException | None]:
+    """Run `fn` on a throwaway daemon thread under a wall-clock deadline.
+
+    Returns `(status, value, exc)` where `status` is `CALL_OK` (the call
+    finished — `exc` carries whatever it raised), `CALL_DEADLINE` (the
+    deadline won; `cancel` was invoked to unwind the request and the late
+    result, if any, is discarded) or `CALL_REFUSED` (too many earlier
+    abandoned calls are still unwinding; nothing was dispatched at all).
 
     Needed because httpx's `timeout=` is a per-operation inactivity limit —
     connect, read, write, pool each get their own budget and every byte of
@@ -474,6 +559,8 @@ def _call_with_deadline(fn: Callable[[], Any], deadline_s: float) -> tuple[bool,
     scalar timeout indefinitely. The lane's published deadline is a wall
     clock from dispatch, which is what this measures.
     """
+    if _ABANDONED_CALLS.at_capacity():
+        return CALL_REFUSED, None, None
     box: dict[str, Any] = {}
 
     def body() -> None:
@@ -485,9 +572,14 @@ def _call_with_deadline(fn: Callable[[], Any], deadline_s: float) -> tuple[bool,
     worker = threading.Thread(target=body, daemon=True, name="agnes-chat-deadline-call")
     worker.start()
     worker.join(deadline_s)
+    if not worker.is_alive():
+        return CALL_OK, box.get("value"), box.get("exc")
+    if cancel is not None:
+        cancel()
+        worker.join(ABANDON_GRACE_S)  # the cancelled request normally unwinds well inside this
     if worker.is_alive():
-        return False, None, None
-    return True, box.get("value"), box.get("exc")
+        _ABANDONED_CALLS.register(worker)
+    return CALL_DEADLINE, None, None
 
 
 class Output:
@@ -794,10 +886,27 @@ class Coordinator:
                 return
             target = pc["target_op_id"]
         deadline = CANCEL_DEADLINE_S
-        completed, _resp, failure = _call_with_deadline(
-            lambda: api_post(f"/api/v1/sessions/{self.session_id}/cancel", timeout=deadline), deadline
+        canceller = _RequestCancel()
+        status, _resp, failure = _call_with_deadline(
+            lambda: api_post(f"/api/v1/sessions/{self.session_id}/cancel", timeout=deadline, on_client=canceller.adopt),
+            deadline,
+            cancel=canceller.cancel,
         )
-        if not completed:
+        if status == CALL_REFUSED:
+            with self.lock:
+                if self.pending_cancel is pc and not pc["resolved"]:
+                    pc["resolved"] = True
+                    self.emit_locked(
+                        cli_error(
+                            pc["op_id"],
+                            "cancel",
+                            "transport_error",
+                            "too many abandoned requests are still unwinding; nothing was sent",
+                            reason="abandoned_backlog",
+                        )
+                    )
+            return
+        if status == CALL_DEADLINE:
             # The published deadline is a wall clock from dispatch; httpx's
             # scalar timeout is only a per-operation inactivity budget, so a
             # response that keeps trickling would otherwise hold this slot
@@ -940,10 +1049,24 @@ class Coordinator:
         persisted messages, not proof the server-side run stopped.
         """
         deadline = HISTORY_DEADLINE_S
-        completed, resp, failure = _call_with_deadline(
-            lambda: api_get(f"/api/v1/sessions/{self.session_id}", timeout=deadline), deadline
+        canceller = _RequestCancel()
+        status, resp, failure = _call_with_deadline(
+            lambda: api_get(f"/api/v1/sessions/{self.session_id}", timeout=deadline, on_client=canceller.adopt),
+            deadline,
+            cancel=canceller.cancel,
         )
-        if not completed:
+        if status == CALL_REFUSED:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "history",
+                    "transport_error",
+                    "too many abandoned requests are still unwinding; nothing was sent",
+                    reason="abandoned_backlog",
+                ),
+            )
+        if status == CALL_DEADLINE:
             # Wall clock from dispatch, not httpx's per-operation inactivity
             # budget: a trickling response would otherwise keep one of the
             # two pool threads busy past the published deadline.
@@ -1041,18 +1164,35 @@ class Coordinator:
             data["register_as_table"] = "true"
             data["table_name"] = as_table
         deadline = UPLOAD_DEADLINE_S
-        completed, resp, failure = _call_with_deadline(
+        canceller = _RequestCancel()
+        status, resp, failure = _call_with_deadline(
             lambda: api_post(
                 "/api/chat/uploads",
                 files={"file": (p.name, fh, _guess_content_type(p))},
                 data=data,
                 timeout=deadline,
+                on_client=canceller.adopt,
             ),
             deadline,
+            cancel=canceller.cancel,
         )
-        if completed:
-            fh.close()  # an abandoned call still owns the handle; only the finished one closes it
-        else:
+        if status != CALL_DEADLINE:
+            # Only this thread may close the handle while a call could still
+            # be reading it; an abandoned call keeps it until its (now
+            # cancelled) request unwinds and drops the last reference.
+            fh.close()
+        if status == CALL_REFUSED:
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "upload",
+                    "transport_error",
+                    "too many abandoned requests are still unwinding; nothing was sent",
+                    reason="abandoned_backlog",
+                ),
+            )
+        if status == CALL_DEADLINE:
             # The wall-clock deadline the protocol publishes, measured from
             # dispatch — not httpx's per-operation inactivity timeout, which
             # a slow-but-progressing upload resets forever. The lane is freed
@@ -1166,11 +1306,17 @@ class Coordinator:
         that other trigger already wrote.
         """
         deadline = DELETE_DEADLINE_S
-        completed, resp, failure = _call_with_deadline(
-            lambda: api_delete(f"/api/v1/sessions/{self.session_id}", timeout=deadline), deadline
+        canceller = _RequestCancel()
+        status, resp, failure = _call_with_deadline(
+            lambda: api_delete(f"/api/v1/sessions/{self.session_id}", timeout=deadline, on_client=canceller.adopt),
+            deadline,
+            cancel=canceller.cancel,
         )
         error: dict[str, Any] | None
-        if not completed:
+        if status == CALL_REFUSED:
+            confirmed = False
+            error = {"message": "too many abandoned requests are still unwinding; nothing was sent"}
+        elif status == CALL_DEADLINE:
             # A `delete` always ends the process, so its deadline resolves as
             # an unconfirmed delete rather than a bare `CLI_ERROR`: the wall
             # clock (not httpx's per-operation inactivity budget) is what
