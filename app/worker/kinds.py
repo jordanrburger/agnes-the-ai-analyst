@@ -1766,8 +1766,9 @@ def register_all_kinds() -> None:
     register_kind(
         JobKind(
             # LIGHT: network-bound, one request per queued item, no DuckDB
-            # rebuild. The handler bounds its own wall-clock (a tick's
-            # deadline) so the lease does not need to cover a full drain.
+            # rebuild. A tick's budget can exceed this lease; the worker's
+            # heartbeat is what renews it mid-run, not the handler's own
+            # deadline.
             name="support-sync",
             handler=_run_support_sync,
             lane=LIGHT_LANE,

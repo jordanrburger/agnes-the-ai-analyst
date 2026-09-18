@@ -25,6 +25,7 @@ corruption:
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -284,3 +285,118 @@ def test_one_exploding_row_does_not_end_the_tick(state_backend, seeded_app_both,
 
     assert _repo().get(good["id"])["external_key"] == "SUP-7"
     assert _repo().get(bad["id"])["external_key"] is None, "still queued, not stranded"
+
+
+def test_one_chatty_stuck_thread_cannot_fill_the_window(state_backend, seeded_app_both, configured, monkeypatch):
+    """The starvation the report JOIN prevents, one level in.
+
+    Groups come back ordered by their oldest pending comment, so a thread
+    whose oldest comment keeps failing sorts FIRST for ever. With no per-issue
+    cap, a chatty one fills the whole window and every tick becomes: one
+    failed send, N skips, and no useful work for anybody else — indefinitely,
+    with nothing in the log to say so.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+    import app.worker.kinds_support_sync as worker_mod
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    stuck = _file(c, token, title="chatty and stuck")
+    _repo().mark_external_filed(stuck["id"], external_key="SUP-1")
+    for n in range(25):
+        _comment(c, stuck["id"], token, f"reply {n}")
+
+    # A second reporter files later, so their thread sorts after the stuck one.
+    other = _file(c, token, title="the other reporter")
+    _repo().mark_external_filed(other["id"], external_key="SUP-2")
+    theirs = _comment(c, other["id"], token, "please help")
+
+    sent: list[str] = []
+
+    def _only_the_other_issue_works(cm):
+        if cm["issue_id"] == stuck["id"]:
+            return sender.SendResult()
+        sent.append(cm["id"])
+        return sender.SendResult(external_id="120388")
+
+    monkeypatch.setattr(sender, "post_comment", _only_the_other_issue_works)
+    # Shrink the window AND the per-issue cap together — they are a ratio,
+    # and shrinking only the window leaves the cap inert. With a window of 5,
+    # a cap of 2 and 25 pending replies on the stuck thread, an uncapped query
+    # returns nothing but that thread and the other reporter is never
+    # reached.
+    monkeypatch.setattr(worker_mod, "_COMMENT_BATCH", 5)
+    monkeypatch.setattr(worker_mod, "_COMMENT_PER_ISSUE", 2)
+    _run()
+
+    assert sent == [theirs["id"]], "the stuck thread crowded out the other reporter"
+
+
+def test_comments_still_run_when_reports_use_their_whole_slice(state_backend, seeded_app_both, configured, monkeypatch):
+    """A tracker can refuse new tickets while still accepting comments on
+    existing ones. With one shared deadline the report loop burns the budget
+    on refusals every tick and comments never run — starving replies on
+    reports that were already filed and perfectly deliverable.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+    import app.worker.kinds_support_sync as worker
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    filed = _file(c, token, title="already filed")
+    _repo().mark_external_filed(filed["id"], external_key="SUP-1")
+    reply = _comment(c, filed["id"], token, "a reply that can go")
+    for n in range(3):
+        _file(c, token, title=f"cannot file {n}")
+
+    sent: list[str] = []
+
+    def _slow_refusal(row):
+        # The report phase must actually SPEND its slice, or the mutation
+        # "comments inherit the report deadline" passes for free.
+        time.sleep(0.05)
+        return sender.SendResult()
+
+    monkeypatch.setattr(sender, "post_file", _slow_refusal)  # tracker refuses new tickets
+    monkeypatch.setattr(
+        sender, "post_comment", lambda cm: sent.append(cm["id"]) or sender.SendResult(external_id="120388")
+    )
+    # A tiny budget the slow refusals exhaust within the report phase;
+    # comments must still get their reserved share.
+    monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 0.1)
+
+    _run()
+
+    assert sent == [reply["id"]], "comments were starved by the report phase"
+
+
+def test_the_handler_skips_rather_than_fails_on_a_duckdb_instance(state_backend, seeded_app_both, monkeypatch):
+    """`issue_reports` is Postgres-only (A3).
+
+    Without this the handler raises, the worker records a failure, and the
+    scheduler enqueues a fresh one every interval — a permanently red job on
+    an instance whose only mistake was inheriting AGNES_SUPPORT_INTAKE_URL
+    from a fleet-wide env template. The scheduler already omits the row on
+    DuckDB; this is the belt to that braces, for a stale or manual enqueue.
+    """
+    if state_backend != "duckdb":
+        # The param VALUE is "duckdb" (the pytest ID is "duck") — comparing
+        # against the id skips both halves and tests nothing.
+        pytest.skip("this is the DuckDB-side contract")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+
+    assert _run() == {"skipped": "requires_postgres_backend"}
+
+
+def test_a_url_without_a_secret_reads_as_unconfigured(state_backend, seeded_app_both, monkeypatch):
+    """`_post` needs both and is silent without the secret, so a URL-only
+    instance would read up to 150 rows a tick, send nothing, and log nothing
+    after the boot warning."""
+    _pg_only(state_backend)
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.delenv("AGNES_SUPPORT_INTAKE_SECRET", raising=False)
+
+    assert _run() == {"skipped": "not_configured"}

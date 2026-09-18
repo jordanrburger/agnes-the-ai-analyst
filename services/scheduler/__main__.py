@@ -439,8 +439,17 @@ def _support_sync_schedule() -> "str | None":
     """
     try:
         from app import support_config
+        from src.repositories import use_pg
 
-        if not support_config.intake_url():
+        # Both halves of the config, and the backend. `issue_reports` is
+        # Postgres-only (A3), so on a DuckDB instance the handler can only
+        # skip — and a row that enqueues a job every interval to be told that
+        # is a standing red mark for nothing. A backend mismatch must not be
+        # attempted, the same reason `_session_facets_schedule` gates on
+        # `use_pg()`.
+        if not (support_config.intake_url() and support_config.intake_secret()):
+            return None
+        if not use_pg():
             return None
         return _seconds_to_schedule(support_config.retry_interval_seconds())
     except Exception:
@@ -766,15 +775,15 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # an endpoint IS configured (see _conversation_export_schedule below),
     # unlike ducklake-maintenance/sharepoint-acl, which enqueue
     # unconditionally and rely solely on the handler's own no-op.
-    # The outbound support mirror's retry half. The write paths deliver
-    # immediately; this picks up whatever they did not finish. Registered
-    # only when a tracker is configured (see _support_sync_schedule), and
-    # the handler re-checks that itself against a stale enqueue.
-    "support-sync": {"kind": "support-sync", "idempotency_key": "support-sync"},
     "conversation-export": {
         "kind": "conversation-export",
         "idempotency_key": "conversation-export",
     },
+    # The outbound support mirror's retry half. The write paths deliver
+    # immediately; this picks up whatever they did not finish. Registered only
+    # when a tracker is configured AND the app-state backend is Postgres (see
+    # _support_sync_schedule); the handler re-checks both itself.
+    "support-sync": {"kind": "support-sync", "idempotency_key": "support-sync"},
     # design 2026-09-14: chat-corpus conversation facet extraction. The
     # handler (app/worker/kinds_session_facets.py) no-ops when
     # session_analysis is off, when the chat corpus is excluded, or on a
@@ -1201,19 +1210,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     # (see `_ENQUEUE_BODIES`) rather than running inline — the handler can
     # legitimately walk the whole conversation history on a cold-start
     # backfill.
-    support_sync_sched = _support_sync_schedule()
-    if support_sync_sched is not None:
-        jobs.append(
-            (
-                "support-sync",
-                support_sync_sched,
-                "/api/jobs",
-                "POST",
-                _ENQUEUE_TIMEOUT_SEC,
-                _ENQUEUE_BODIES["support-sync"],
-            )
-        )
-
     conversation_export_sched = _conversation_export_schedule()
     if conversation_export_sched is not None:
         jobs.append(
@@ -1224,6 +1220,22 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["conversation-export"],
+            )
+        )
+
+    # The outbound support mirror's retry half. `_support_sync_schedule()` ->
+    # None omits this row entirely — no tracker configured, or a DuckDB
+    # app-state backend the PG-only tables cannot live on.
+    support_sync_sched = _support_sync_schedule()
+    if support_sync_sched is not None:
+        jobs.append(
+            (
+                "support-sync",
+                support_sync_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["support-sync"],
             )
         )
 

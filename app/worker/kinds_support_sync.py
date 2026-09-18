@@ -38,6 +38,7 @@ import time
 from typing import Any
 
 from app import support_config
+from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +47,24 @@ logger = logging.getLogger(__name__)
 _REPORT_BATCH = 50
 _COMMENT_BATCH = 100
 
+#: The most of one tick's comment window a SINGLE issue may occupy. Groups are
+#: ordered by their oldest pending comment, so a thread whose oldest comment
+#: keeps failing sorts first for ever — without a cap a chatty one fills the
+#: window and every tick becomes one failed send, N skips, and nothing for
+#: anybody else. Owned here rather than left to the repository's default so
+#: the two numbers are visibly a ratio.
+_COMMENT_PER_ISSUE = 20
+
 #: Fraction of the retry interval one tick may spend. Below 1.0 so a tick
 #: finishes before the next is due; the remainder absorbs the last send's
 #: timeout overrunning the check.
 _BUDGET_FRACTION = 0.6
+
+#: How much of a tick's budget the report phase may take before comments get
+#: their turn. Reports go first because a comment cannot land until its report
+#: has filed — but "first" must not mean "instead of", so the rest of the
+#: budget is reserved for comments whatever reports did with theirs.
+_REPORT_SHARE = 0.5
 
 
 def _tick_budget_seconds() -> float:
@@ -63,7 +78,12 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     Returns a summary for the job row: how many of each kind went, and
     whether the deadline cut the batch short.
     """
-    if not support_config.intake_url():
+    # BOTH halves, not just the URL: `_post` needs the secret too and returns
+    # a silent no-result without it, so a URL-only instance would register the
+    # row, run every tick, read up to 150 rows and send nothing, with no log
+    # line after the boot warning. A configuration that cannot send is not
+    # configured.
+    if not (support_config.intake_url() and support_config.intake_secret()):
         # Belt to the scheduler's braces: the row is not registered at all on
         # an instance with no tracker, so this only catches a stale or manual
         # enqueue. Same posture as `_run_ducklake_maintenance`'s backend
@@ -73,20 +93,42 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     from app.services.support_sender import deliver_comment, deliver_report
     from src.repositories import issue_reports_repo
 
-    repo = issue_reports_repo()
-    deadline = time.monotonic() + _tick_budget_seconds()
+    try:
+        repo = issue_reports_repo()
+    except RequiresPostgresBackend:
+        # `issue_reports` is Postgres-only (A3). Without this the handler
+        # raises, the worker records a failure, and the scheduler enqueues a
+        # fresh one every interval — a permanently red job on an instance
+        # whose only mistake was inheriting AGNES_SUPPORT_INTAKE_URL from a
+        # fleet-wide env template. Skipping says the same thing without the
+        # alarm. Same shape as `app/worker/kinds_session_facets.py`, which
+        # gates its scheduler row on `use_pg()` AND catches this here.
+        logger.info("support-sync needs the Postgres app-state backend; skipping on this instance")
+        return {"skipped": "requires_postgres_backend"}
+    budget = _tick_budget_seconds()
+    started = time.monotonic()
+    # **Each phase gets its own slice, rather than comments inheriting
+    # whatever reports left.** The two are independent against a partial
+    # outage: a tracker can refuse new tickets while still accepting comments
+    # on existing ones, and with one shared deadline the report loop would
+    # burn the whole budget on refusals every tick and the comment block
+    # would never run at all — starving replies on reports that were already
+    # filed and perfectly deliverable.
+    report_deadline = started + budget * _REPORT_SHARE
+    overall_deadline = started + budget
     summary: dict[str, Any] = {"reports_sent": 0, "comments_sent": 0, "deadline_reached": False}
 
     # Reports first: a comment cannot land until its report has filed, so
     # doing comments first would spend the window on sends refused locally.
     for row in repo.list_pending_reports(cutover_at=support_config.cutover_at(), limit=_REPORT_BATCH):
-        if time.monotonic() >= deadline:
+        if time.monotonic() >= report_deadline:
             summary["deadline_reached"] = True
             break
         if deliver_report(str(row["id"])):
             summary["reports_sent"] += 1
 
-    if not summary["deadline_reached"]:
+    # Comments run even when reports used their whole slice — see above.
+    if time.monotonic() < overall_deadline:
         # Grouped by issue, oldest first within each.
         #
         # **`stalled` is an optimization, NOT the ordering guarantee.** That
@@ -98,8 +140,8 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
         # costs fifty `oldest_pending_comment_id` round trips to be told the
         # same thing. Removing it is safe; removing the guard below is not.
         stalled: set[str] = set()
-        for comment in repo.list_pending_comments(limit=_COMMENT_BATCH):
-            if time.monotonic() >= deadline:
+        for comment in repo.list_pending_comments(limit=_COMMENT_BATCH, per_issue_limit=_COMMENT_PER_ISSUE):
+            if time.monotonic() >= overall_deadline:
                 summary["deadline_reached"] = True
                 break
             issue_id = str(comment["issue_id"])

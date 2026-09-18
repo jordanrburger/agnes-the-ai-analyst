@@ -1805,9 +1805,6 @@ def declared_read_action(method: str, path_template: str, *, posture: dict[str, 
 # ---------------------------------------------------------------------------
 
 JOB_POSTURE: dict[str, str] = {
-    # Sends only what the write paths already recorded; each successful
-    # send writes its own `issue.external_filed` row.
-    "support-sync": "job.run",
     # Every kind here reuses the generic `job.run` row `dispatch_job` already
     # writes for every execution (params carry `kind`) -- no handler below
     # writes a second, kind-specific row of its own, so there is nothing
@@ -1850,6 +1847,9 @@ JOB_POSTURE: dict[str, str] = {
     # across these three transports), so `job.run` remains the correct
     # declaration here.
     "sharepoint-acl-sync": "job.run",
+    # Like sharepoint-acl-sync above: the generic row, but the handler also
+    # writes its own `issue.external_filed` per successful send.
+    "support-sync": "job.run",
     "sharepoint-subtree-sweep": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager

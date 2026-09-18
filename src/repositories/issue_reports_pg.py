@@ -560,7 +560,7 @@ class IssueReportsPgRepository:
             )
         return [{"id": r["id"]} for r in rows]
 
-    def list_pending_comments(self, *, limit: int = 100) -> list[dict[str, Any]]:
+    def list_pending_comments(self, *, limit: int = 100, per_issue_limit: int = 20) -> list[dict[str, Any]]:
         """Reporter comments that are SENDABLE NOW, grouped by issue.
 
         Three conditions, each load-bearing:
@@ -586,6 +586,15 @@ class IssueReportsPgRepository:
         a fixed slice of every tick indefinitely while other issues' replies
         were never reached.
 
+        **No one issue may take more than ``per_issue_limit`` of the
+        window.** Groups are ordered by their oldest pending comment, so a
+        thread whose OLDEST comment keeps failing sorts first for ever — and a
+        chatty one would then fill the whole window, leaving every tick to do
+        one failed send, ninety-nine skips and no useful work for anybody
+        else. That is the same starvation the report JOIN above prevents, one
+        level in; capping each issue's slice bounds what one stuck thread can
+        do to everyone else's replies.
+
         **Ordered by each issue's OLDEST pending comment, then by time.**
         Grouping is what lets the caller stop one issue at its first failure
         without abandoning the rest of the batch. Ordering the GROUPS by
@@ -601,24 +610,36 @@ class IssueReportsPgRepository:
                 conn.execute(
                     sa.text(
                         """
-                        SELECT c.* FROM issue_comments c
-                          JOIN issue_reports r ON r.id = c.issue_id
-                         WHERE c.author_kind = 'reporter'
-                           AND c.external_comment_id IS NULL
-                           AND c.external_error IS NULL
-                           AND r.external_key IS NOT NULL
-                           AND r.external_error IS NULL
-                         ORDER BY MIN(c.created_at) OVER (PARTITION BY c.issue_id),
-                                  c.issue_id, c.created_at, c.id
+                        SELECT * FROM (
+                            SELECT c.*,
+                                   ROW_NUMBER() OVER (
+                                       PARTITION BY c.issue_id ORDER BY c.created_at, c.id
+                                   ) AS rn,
+                                   MIN(c.created_at) OVER (PARTITION BY c.issue_id) AS thread_started
+                              FROM issue_comments c
+                              JOIN issue_reports r ON r.id = c.issue_id
+                             WHERE c.author_kind = 'reporter'
+                               AND c.external_comment_id IS NULL
+                               AND c.external_error IS NULL
+                               AND r.external_key IS NOT NULL
+                               AND r.external_error IS NULL
+                        ) ranked
+                         WHERE rn <= :per_issue
+                         ORDER BY thread_started, issue_id, created_at, id
                          LIMIT :limit
                         """
                     ),
-                    {"limit": max(1, min(int(limit), 500))},
+                    {
+                        "limit": max(1, min(int(limit), 500)),
+                        "per_issue": max(1, min(int(per_issue_limit), 100)),
+                    },
                 )
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        # `rn` / `thread_started` are windowing scaffolding, not columns of
+        # the row the caller handles.
+        return [{k: v for k, v in dict(r).items() if k not in ("rn", "thread_started")} for r in rows]
 
     #: Every column that describes the external link, cleared together. The
     #: fence is in here for a reason of its own: left behind, a timestamp
