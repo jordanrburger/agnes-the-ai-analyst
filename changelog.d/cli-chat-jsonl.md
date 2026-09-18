@@ -31,6 +31,8 @@
 - `agnes chat --jsonl`: a `SIGINT`/`SIGTERM` during a startup request slower
   than the shutdown deadline now still writes `CLI_EXIT`, instead of exiting
   silently as if the process had died.
-- `agnes chat --jsonl`: `upload` enforces `AGNES_CHAT_JSONL_UPLOAD_DEADLINE_S`
-  as a wall clock from dispatch, so a slow upload can no longer run past it
-  and hold the upload lane against later uploads.
+- `agnes chat --jsonl`: every published operation deadline (`cancel`,
+  `history`, `delete`, `upload`) is enforced as a wall clock from dispatch,
+  so a slowly progressing response can no longer leave a cancel pending
+  (blocking later sends), occupy a worker, or leave a `delete` that never
+  ends the process.

@@ -897,6 +897,147 @@ class TestApproveAnswerArtifacts:
         assert _records(out)[-1]["reason"] == "unavailable"
 
 
+class TestOperationDeadlines:
+    """Devin re-review: `cancel`, `history` and `delete` publish wall-clock
+    deadlines but only passed httpx a scalar timeout — an inactivity budget
+    every response byte resets. A trickling response left a cancel pending
+    (and every later `send` refused `cancel_pending`), a pool thread busy,
+    or a `delete` that never ended the process. All three now go through the
+    same `_call_with_deadline` wrapper `upload` uses.
+    """
+
+    @staticmethod
+    def _crawling(started, release, result=None):
+        def call(*_a, **_kw):
+            started.set()
+            assert release.wait(5), "the abandoned request was never released"
+            return result if result is not None else _FakeResp(200, {})
+
+        return call
+
+    def test_cancel_deadline_resolves_the_pending_slot_and_frees_later_sends(self, monkeypatch):
+        started, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(j, "api_post", self._crawling(started, release, _FakeResp(202)))
+        monkeypatch.setattr(j, "CANCEL_DEADLINE_S", 0.05)
+        c, out, _ = _coord()
+        c.handle(j.Command("send", "t1", {"input": "a"}))
+        c.turn_headers("t1")
+        try:
+            c.handle(j.Command("cancel", "c1", {"target_op_id": "t1"}))  # inline control runner
+            assert started.is_set()
+            r = _records(out)[-1]
+            assert r["type"] == "CLI_ERROR" and r["op"] == "cancel" and r["op_id"] == "c1"
+            assert r["code"] == "transport_error" and r["reason"] == "deadline" and r["side_effects"] == "possible"
+            assert c.pending_cancel["resolved"] is True  # a later send is no longer refused cancel_pending
+        finally:
+            release.set()
+
+    def test_history_deadline_frees_the_pool_thread(self, monkeypatch):
+        started, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(j, "api_get", self._crawling(started, release))
+        monkeypatch.setattr(j, "HISTORY_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("history", "h1", {}))
+        try:
+            h.run_pool()  # returns because the deadline ended it, not the response
+            assert started.is_set()
+            r = h.records()[-1]
+            assert r["type"] == "CLI_ERROR" and r["op"] == "history" and r["op_id"] == "h1"
+            assert r["code"] == "transport_error" and r["reason"] == "deadline" and r["side_effects"] == "possible"
+            assert "h1" not in h.coord.outstanding
+        finally:
+            release.set()
+
+    def test_delete_deadline_still_ends_the_process_unconfirmed(self, monkeypatch):
+        started, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(j, "api_delete", self._crawling(started, release, _FakeResp(204)))
+        monkeypatch.setattr(j, "DELETE_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("delete", "d1", {}))
+        try:
+            h.run_control()
+            assert started.is_set()
+            recs = h.records()
+            result = recs[-2]
+            assert result["type"] == "OP_RESULT" and result["op"] == "delete"
+            assert result["result"]["confirmed"] is False
+            assert "deadline" in result["result"]["error"]["message"]
+            assert recs[-1]["type"] == "CLI_EXIT" and recs[-1]["reason"] == "deleted" and recs[-1]["exit_code"] == 1
+            assert h.exits == [1]
+        finally:
+            release.set()
+
+
+class TestAnswerLaneDeadlines:
+    """The answer lane publishes deadlines too, so it gets the same
+    `_call_with_deadline` wall clock `cancel`/`history`/`delete`/`upload`
+    got — and it needs it most: the lane is single-flight, so a trickling
+    `approve`/`answer`/`artifacts` response holds the ONLY answer thread
+    past its published deadline and every card queued behind it is refused
+    `busy` while the user watches an answered card do nothing.
+    """
+
+    @staticmethod
+    def _crawling(started, release, result):
+        def call(*_a, **_kw):
+            started.set()
+            assert release.wait(5), "the abandoned request was never released"
+            return result
+
+        return call
+
+    def test_approve_deadline_frees_the_single_answer_thread(self, monkeypatch):
+        started, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(j, "api_post", self._crawling(started, release, _FakeResp(202, {})))
+        monkeypatch.setattr(j, "CANCEL_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "appr-1", "decision": "allow"}))
+        try:
+            h.run_answer()  # returns because the deadline ended it, not the response
+            assert started.is_set()
+            r = h.records()[-1]
+            assert r["type"] == "CLI_ERROR" and r["op"] == "approve" and r["op_id"] == "a1"
+            assert r["code"] == "transport_error" and r["reason"] == "deadline"
+            assert r["side_effects"] == "possible"
+            assert "a1" not in h.coord.outstanding
+        finally:
+            release.set()
+
+    def test_answer_deadline_is_read_from_the_module_at_dispatch(self, monkeypatch):
+        """The per-operation httpx timeout stays as a safeguard, but the
+        record that resolves the op comes from the wall clock."""
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen["timeout"] = kw["timeout"]
+            return _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        monkeypatch.setattr(j, "CANCEL_DEADLINE_S", 9.0)
+        h = _Harness()
+        h.coord.handle(j.Command("answer", "q1", {"request_id": "ques-1", "answers": {"Q": "A"}, "dismissed": False}))
+        h.run_answer()
+        assert seen["timeout"] == 9.0
+        assert h.records()[-1]["type"] == "OP_RESULT"
+
+    def test_artifacts_deadline_frees_the_single_answer_thread(self, monkeypatch):
+        started, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(j, "api_get", self._crawling(started, release, _FakeResp(200, {})))
+        monkeypatch.setattr(j, "HISTORY_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        try:
+            h.run_answer()
+            assert started.is_set()
+            r = h.records()[-1]
+            assert r["type"] == "CLI_ERROR" and r["op"] == "artifacts" and r["op_id"] == "f1"
+            assert r["code"] == "transport_error" and r["reason"] == "deadline"
+            assert r["side_effects"] == "possible"
+            assert "f1" not in h.coord.outstanding
+        finally:
+            release.set()
+
+
 class TestUploadDeadline:
     """Devin review: `UPLOAD_DEADLINE_S` was handed to httpx as a scalar
     per-operation timeout (an inactivity budget every byte of progress

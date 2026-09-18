@@ -524,8 +524,10 @@ class TestStartup:
         fake.script["create_hold"] = threading.Event()  # server blocks POST /sessions until set
         c = child_factory("bot", "--jsonl")
         c.read()
-        c.send({"op": "exit", "op_id": "e"})
-        # the CLI has not read stdin yet (SESSION not out); SIGTERM is the client's way to abort a slow startup
+        # SIGTERM is the client's way to abort a slow startup. Nothing is
+        # written to stdin here on purpose: `exit` is also a startup-abort
+        # trigger now, so sending both would make which one ends startup
+        # (and therefore `CLI_EXIT.reason`) a race.
         c.proc.send_signal(signal.SIGTERM)
         # Signal handlers are installed BEFORE HELLO is written (and before
         # any network call), so reading HELLO above is proof they are armed.

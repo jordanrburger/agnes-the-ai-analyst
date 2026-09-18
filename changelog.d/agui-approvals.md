@@ -49,3 +49,8 @@
 - `RUN_ERROR` carries the frame's `code` (falling back to its `kind`) instead of
   dropping both. Informational and unstable — clients must tolerate unknown
   values.
+- `agnes chat --jsonl`: `approve`, `answer` and `artifacts` enforce their
+  published deadline as a wall clock from dispatch too. Their lane is
+  single-flight, so a slowly progressing response used to hold the only
+  answer thread indefinitely and every card behind it was refused
+  `CLI_ERROR reason="busy"`.
