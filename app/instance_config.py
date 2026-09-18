@@ -1189,7 +1189,14 @@ def _exclusive_create_instance_id(path, value: str) -> str:
         os.fsync(fd)
     finally:
         os.close(fd)
-    return value
+    # Verified by re-reading the FINAL path, never by assuming our own write
+    # won (Devin Review on #2529, round 6): between the exclusive create and
+    # this write the name existed but was zero bytes, and a repairer that
+    # sampled it in that window could have replaced the file underneath us —
+    # we would then have written into an unlinked inode and reported an id
+    # nobody can read back. Reading the path is what makes both sides report
+    # the id that is actually persisted.
+    return _read_instance_id_file(path) or value
 
 
 def _publish_instance_id(path, value: str) -> str:
@@ -1223,7 +1230,9 @@ def _publish_instance_id(path, value: str) -> str:
             os.fsync(fh.fileno())
         try:
             os.link(tmp, path)
-            return value
+            # Same read-back verification as the exclusive create above: the
+            # persisted value is the answer, never our own assumption.
+            return _read_instance_id_file(path) or value
         except FileExistsError:
             existing = _read_instance_id_file(path)
             if existing:
@@ -1246,29 +1255,89 @@ def _publish_instance_id(path, value: str) -> str:
             pass
 
 
+#: How long a repairer waits for another process's in-progress publish
+#: before treating the zero-byte file as a genuine crash remnant, and how
+#: long a caller that lost the repair lock waits for the winner's value.
+#: Generous on purpose: the wait costs nothing when the file really is an
+#: abandoned remnant (nobody else is publishing, so the first re-read after
+#: the grace period still shows empty), while a real in-progress creator
+#: publishes within microseconds.
+_REPAIR_WAIT_SECONDS = 2.0
+#: The shorter of the two: how long a repairer HOLDING the lock waits for a
+#: possible in-progress exclusive creator to write its bytes. An exclusive
+#: creator publishes within microseconds of taking the name, so this is four
+#: orders of magnitude of headroom — and it is paid at most once per
+#: instance, only when a genuine remnant is being repaired.
+_CREATE_GRACE_SECONDS = 0.5
+_REPAIR_POLL_SECONDS = 0.02
+
+
+def _await_instance_id(path, deadline: float) -> str:
+    """Poll `path` until it holds an id or `deadline` passes."""
+    import time
+
+    while True:
+        existing = _read_instance_id_file(path)
+        if existing or time.monotonic() >= deadline:
+            return existing
+        time.sleep(_REPAIR_POLL_SECONDS)
+
+
 def _repair_empty_instance_id(path, tmp, value: str) -> str:
     """Replace the zero-byte remnant of an interrupted boot with a real id.
 
-    Not `os.replace(tmp, path)` on its own: that is last-writer-wins, so two
-    processes repairing the same remnant at once could each return their own
-    id. Removing the remnant first turns the repair back into the same
-    exclusive create every other path uses — one winner, everyone else reads
-    that winner. The `os.replace` remains only as the last resort for the
-    pathological case where the file is somehow empty again afterwards, so
-    this function can never return "".
+    Every hard rule here comes from one failure mode (Devin Review on #2529,
+    round 6 — "concurrent repair splits instance identity"):
+
+    - **Never unlink the id file.** A lock-free read seeing zero bytes does
+      not prove the file is abandoned: it may belong to an exclusive creator
+      that has not written yet, and deleting it makes that creator write
+      into an orphaned inode and report an id that was never persisted. The
+      replacement is published OVER the remnant with `os.replace`.
+    - **Only one repairer at a time.** `os.replace` on its own is
+      last-writer-wins, so the repair is serialized by an `O_EXCL` lock file
+      beside the id — the same create-only primitive the publish uses.
+      Everyone who loses the lock waits for the winner's value instead of
+      publishing one of their own.
+    - **Wait before concluding "remnant".** Under the lock the file is
+      re-read, and then polled for a grace period: an in-progress creator
+      publishes in microseconds, whereas a real remnant stays empty for the
+      whole wait (and only costs that wait once per instance, ever).
     """
+    import time
+
     existing = _read_instance_id_file(path)
     if existing:
         return existing
+    lock = path.with_name(path.name + ".repair.lock")
     try:
-        os.unlink(str(path))
-    except OSError:
-        pass
-    published = _exclusive_create_instance_id(path, value)
-    if published:
-        return published
-    os.replace(tmp, path)
-    return _read_instance_id_file(path) or value
+        lock_fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        # Another process is repairing right now — its value is the
+        # instance's id. If it dies holding the lock, the wait expires and
+        # this caller breaks the lock and repairs itself.
+        waited = _await_instance_id(path, time.monotonic() + _REPAIR_WAIT_SECONDS)
+        if waited:
+            return waited
+        try:
+            os.unlink(str(lock))
+        except OSError:
+            pass
+        return _repair_empty_instance_id(path, tmp, value)
+    try:
+        # Re-read UNDER the lock: the previous holder may have just
+        # published, in which case there is nothing left to repair.
+        existing = _await_instance_id(path, time.monotonic() + _CREATE_GRACE_SECONDS)
+        if existing:
+            return existing
+        os.replace(tmp, path)
+        return _read_instance_id_file(path) or value
+    finally:
+        os.close(lock_fd)
+        try:
+            os.unlink(str(lock))
+        except OSError:
+            pass
 
 
 def _persisted_instance_id() -> str:

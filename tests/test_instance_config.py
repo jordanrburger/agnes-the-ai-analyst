@@ -1015,3 +1015,135 @@ class TestPersistedInstanceId:
         value = call()
         assert value
         assert path.read_text().strip() == value
+
+    def test_concurrent_repairs_of_one_empty_file_converge(self, tmp_path, monkeypatch):
+        """Devin #2529 round 6: the repair used to unlink the remnant before
+        creating its own file, so two repairers could each delete the other's
+        just-created (still zero-byte) file and each return their own id —
+        one instance, two identities. The repair is serialized and never
+        unlinks the id file."""
+        import threading
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")  # the remnant every caller sees
+
+        n = 12
+        barrier = threading.Barrier(n)
+        results: list[str] = [""] * n
+        errors: list[BaseException] = []
+
+        def _call(i: int) -> None:
+            try:
+                barrier.wait(timeout=5)
+                results[i] = call()
+            except BaseException as exc:  # noqa: BLE001 - surfaced via `errors`
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_call, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=20)
+
+        assert not errors, errors
+        assert all(results), "every caller must get a non-empty id"
+        assert len(set(results)) == 1, f"concurrent repairs split identity: {set(results)}"
+        assert path.read_text().strip() == results[0]
+
+    def test_a_concurrent_reader_never_sees_a_second_id(self, tmp_path, monkeypatch):
+        """The other half of the same guarantee: while the repair runs, a
+        reader may still see the pre-existing EMPTY file (that is the state
+        it is repairing), but it must never see two different ids — no
+        caller may publish an id that another caller's publish then
+        overwrites."""
+        import threading
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+
+        observed: set[str] = set()
+        stop = threading.Event()
+
+        def _watch() -> None:
+            while not stop.is_set():
+                try:
+                    seen = path.read_text().strip()
+                except OSError:
+                    seen = ""
+                if seen:
+                    observed.add(seen)
+
+        watcher = threading.Thread(target=_watch, daemon=True)
+        watcher.start()
+
+        n = 8
+        barrier = threading.Barrier(n)
+        results: list[str] = [""] * n
+
+        def _call(i: int) -> None:
+            barrier.wait(timeout=5)
+            results[i] = call()
+
+        threads = [threading.Thread(target=_call, args=(i,)) for i in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=20)
+        stop.set()
+        watcher.join(timeout=5)
+
+        assert len(set(results)) == 1
+        assert observed <= set(results), f"a reader saw an id nobody returned: {observed}"
+        assert len(observed) <= 1, f"more than one id was ever published: {observed}"
+
+    def test_the_repair_lock_is_not_left_behind(self, tmp_path, monkeypatch):
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+        call()
+        leftovers = [p.name for p in path.parent.iterdir() if p.name != ".instance_id"]
+        assert leftovers == [], f"the repair must clean up after itself: {leftovers}"
+
+    def test_a_stale_repair_lock_does_not_wedge_the_instance(self, tmp_path, monkeypatch):
+        """A process that died holding the lock must not leave every later
+        boot without an identity — the wait expires, the lock is broken and
+        the repair happens."""
+        import app.instance_config as mod
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+        (path.parent / ".instance_id.repair.lock").write_text("")  # abandoned
+        monkeypatch.setattr(mod, "_REPAIR_WAIT_SECONDS", 0.1)
+        monkeypatch.setattr(mod, "_CREATE_GRACE_SECONDS", 0.05)
+
+        value = call()
+        assert value
+        assert path.read_text().strip() == value
+
+    def test_the_repair_never_unlinks_the_id_file(self, tmp_path, monkeypatch):
+        """The deterministic form of the race above (the concurrent test can
+        only catch it probabilistically): a zero-byte read does not prove the
+        file is abandoned — it may belong to an exclusive creator that has
+        not written yet — so the repair must publish OVER it, never delete
+        it first."""
+        import os as os_mod
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+
+        unlinked: list[str] = []
+        real_unlink = os_mod.unlink
+
+        def _recording_unlink(target, **kwargs):
+            unlinked.append(str(target))
+            return real_unlink(target, **kwargs)
+
+        monkeypatch.setattr(os_mod, "unlink", _recording_unlink)
+        value = call()
+
+        assert value and path.read_text().strip() == value
+        assert str(path) not in unlinked, f"the id file must never be unlinked: {unlinked}"

@@ -93,8 +93,9 @@
   `instance.web_url` was empty unless an operator had configured a public
   URL; it now falls back to the address the request itself came in on.
 - **Two replicas starting at once cannot give one instance two identities**,
-  including on storage that does not support hard links — the fallback used
-  when publishing the id file was last-writer-wins.
+  including on storage that does not support hard links (the fallback used
+  when publishing the id file was last-writer-wins) and including when both
+  are repairing the same leftover empty file at the same time.
 - **An interrupted first boot can no longer leave this instance without an
   identity.** The instance id file was created and only then written to, so a
   crash in between left an empty file that every later start read as an empty
