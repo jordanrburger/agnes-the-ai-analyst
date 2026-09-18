@@ -50,6 +50,10 @@ agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/
   CLI speaks its current major (`1`) and the client decides after `HELLO` —
   by then a session may already exist, so a client that cares should pass
   the flag.
+- `sessions` is server-only and has no `--scope`: conversations live in the
+  server's app-state and are never mirrored locally, so there is no local
+  scope to select (see the command-UX playbook's server-only exemption
+  list). Output ends with `source: server`.
 - `sessions` is a subcommand name, like `skills` and `upload`; an agent whose
   slug collides with a subcommand name is addressed with `--agent <slug>`.
   Rows with `agent_id: null` are web conversations that cannot be resumed
