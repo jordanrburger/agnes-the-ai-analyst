@@ -3187,7 +3187,15 @@ rows that most need it, which is this feature's own trap one column over. The
 ordinary case is a mistyped intake URL stamping a backlog: the operator fixes
 the URL, and this is the route back into the queue that is not raw SQL. A
 report holding neither a key nor an error is still `409` —
-"nothing is holding this report" is unchanged. The fence (`external_updated_at`) is cleared
+"nothing is holding this report" is unchanged.
+
+It releases the report's **comments** from their own send failures at the same
+time, and answers how many in `released_comments`. The operator is here
+because the link was wrong, and the failures recorded against that thread were
+recorded through the same wrong link — a tracker answering 404 for the report
+answered 404 for every reply on it. `issue_comments.external_comment_id` is
+still untouched: that is the echo guard, and clearing it would re-send
+comments the tracker already holds. The fence (`external_updated_at`) is cleared
 with the rest for a reason of its own: left behind it would refuse every
 later snapshot that is not newer than it, which is the same "stuck for ever"
 failure one layer down.

@@ -126,7 +126,17 @@ class IssueReportsPgRepository:
         source_surface: str,
         page_url: str | None,
         context: dict[str, Any] | None,
+        screenshot_expected: bool = False,
     ) -> dict[str, Any]:
+        """File one report.
+
+        ``screenshot_expected`` records that the client said an attachment is
+        coming on a LATER request. It has to be persisted rather than left in
+        the request handler: the outbound send queue is the other reader, and
+        without it a worker tick cannot tell a report awaiting an upload from
+        an ordinary queued one and files the ticket without the screenshot —
+        permanently, because the attachment rides the file operation.
+        """
         issue_id = f"iss_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
             conn.execute(
@@ -134,13 +144,14 @@ class IssueReportsPgRepository:
                     """
                     INSERT INTO issue_reports
                       (id, title, body, kind, status, created_by, created_by_email, source_surface, page_url, context_json,
-                       created_at, updated_at, last_activity_at)
+                       screenshot_expected, created_at, updated_at, last_activity_at)
                     VALUES
                       (:id, :title, :body, :kind, 'open', :created_by, :created_by_email, :source_surface, :page_url,
-                       CAST(:context AS jsonb), current_timestamp, current_timestamp, current_timestamp)
+                       CAST(:context AS jsonb), :screenshot_expected, current_timestamp, current_timestamp, current_timestamp)
                     """
                 ),
                 {
+                    "screenshot_expected": bool(screenshot_expected),
                     "id": issue_id,
                     "title": title,
                     "body": body,
@@ -501,6 +512,53 @@ class IssueReportsPgRepository:
         """
         self._update(issue_id, "external_error = :err", {"err": error})
 
+    def record_failed_send(self, issue_id: str, *, base_seconds: int, max_seconds: int) -> int:
+        """Count one transient failure and push the report's next attempt out.
+
+        Returns the new attempt count. This is what makes the queue FAIR: the
+        window is ``ORDER BY next_attempt_at LIMIT n``, so a report nobody can
+        deliver has to move out of the way or it occupies every future batch
+        and newer reports are never attempted at all.
+
+        **Bounded exponential, capped, and computed in SQL.** In Python the
+        delay would be measured against this process's clock while the column
+        is compared against the database's, which drift; and two workers
+        recording a failure on the same row would each write a count derived
+        from the value they read rather than from the value that is there.
+        ``external_attempts + 1`` in the UPDATE is both correct under
+        concurrency and one round trip.
+
+        The shift is clamped before it is used as an exponent — an unbounded
+        one overflows to an interval Postgres refuses, which would turn a
+        report that merely keeps failing into a write error every tick.
+        """
+        with self._engine.begin() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        """
+                        UPDATE issue_reports
+                           SET external_attempts = external_attempts + 1,
+                               next_attempt_at = current_timestamp + make_interval(
+                                   secs => LEAST(
+                                       :max_seconds,
+                                       :base_seconds * (2 ^ LEAST(external_attempts, 12))
+                                   )
+                               ),
+                               updated_at = current_timestamp
+                         WHERE id = :id
+                        RETURNING external_attempts
+                        """
+                    ),
+                    {
+                        "id": issue_id,
+                        "base_seconds": max(1, int(base_seconds)),
+                        "max_seconds": max(1, int(max_seconds)),
+                    },
+                ).scalar()
+                or 0
+            )
+
     def mark_comment_external_error(self, comment_id: str, *, error: str | None) -> None:
         """The comment-level counterpart. Same clearable contract.
 
@@ -509,7 +567,13 @@ class IssueReportsPgRepository:
         """
         self._update_comment(comment_id, "external_error = :err", {"err": error})
 
-    def list_pending_reports(self, *, cutover_at: datetime | None, limit: int = 50) -> list[dict[str, Any]]:
+    def list_pending_reports(
+        self,
+        *,
+        cutover_at: datetime | None,
+        limit: int = 50,
+        screenshot_deadline: datetime | None = None,
+    ) -> list[dict[str, Any]]:
         """Reports filed at or after ``cutover_at`` that have not been sent.
 
         **``cutover_at=None`` selects NOTHING.** Unset means "mirror
@@ -529,8 +593,27 @@ class IssueReportsPgRepository:
         snapshot would reopen it.
 
         The comparison is ``>=`` so a report filed in the same instant the
-        operator named is mirrored. Oldest first, so a backlog drains in the
-        order people filed it; ``limit`` is what bounds one tick.
+        operator named is mirrored. ``limit`` is what bounds one tick.
+
+        **Ordered by ``next_attempt_at``, which is oldest-first until
+        something fails.** A new report is eligible immediately, so on a
+        healthy instance this is exactly the filing order. What it adds is
+        fairness under failure: the window is ordered with a ``LIMIT``, and a
+        transient failure deliberately writes no marker, so ordering by
+        ``created_at`` let a report the tracker keeps refusing sit at the head
+        of the queue for ever. Fifty of those filled every future batch and
+        report fifty-one was never attempted — outbound support stopped
+        entirely, for the newest reports, silently. A failed attempt now pushes
+        the row into the future and it yields its slot.
+
+        **A report still waiting for its screenshot is held back**, until
+        ``screenshot_deadline``. The attachment rides the file operation and
+        there is no "attach it later", so a tick that files during the upload
+        window costs that report its screenshot permanently. The deadline is
+        what keeps the deferral from being unbounded: a capture that never
+        arrives costs a delay, never the report itself. ``None`` disables the
+        hold entirely, which is what a caller that does not care about
+        attachments passes.
         """
         if cutover_at is None:
             return []
@@ -550,10 +633,21 @@ class IssueReportsPgRepository:
                                 AND r.external_error IS NULL
                                 AND r.status <> 'resolved'
                                 AND r.created_at >= :cutover
-                              ORDER BY r.created_at, r.number
+                                AND r.next_attempt_at <= current_timestamp
+                                AND (
+                                     NOT r.screenshot_expected
+                                     OR r.screenshot_path IS NOT NULL
+                                     OR CAST(:shot_deadline AS timestamptz) IS NULL
+                                     OR r.created_at <= CAST(:shot_deadline AS timestamptz)
+                                )
+                              ORDER BY r.next_attempt_at, r.number
                               LIMIT :limit"""
                     ),
-                    {"cutover": cutover_at, "limit": max(1, min(int(limit), 500))},
+                    {
+                        "cutover": cutover_at,
+                        "limit": max(1, min(int(limit), 500)),
+                        "shot_deadline": screenshot_deadline,
+                    },
                 )
                 .mappings()
                 .all()
@@ -732,11 +826,40 @@ class IssueReportsPgRepository:
             if cleared is None and current["external_error"] is None:
                 raise IssueNotExternallyManaged(issue_id, status=current["status"])
             conn.execute(
-                sa.text(f"UPDATE issue_reports SET {assignments}, updated_at = current_timestamp WHERE id = :id"),
+                sa.text(
+                    f"UPDATE issue_reports SET {assignments}, external_attempts = 0, "
+                    "next_attempt_at = current_timestamp, updated_at = current_timestamp WHERE id = :id"
+                ),
                 {"id": issue_id},
             )
+            # **Release the report's COMMENTS from their own stamps too.**
+            # The operator is here because the link was wrong, and the send
+            # failures recorded against this thread were recorded through
+            # that same wrong link — a tracker that answered 404 for the
+            # report answered 404 for every reply on it. Leaving those
+            # stamped would release the report and leave its conversation
+            # stranded, with no route out but SQL.
+            #
+            # Only the failure stamp. `external_comment_id` stays, here as
+            # in `_EXTERNAL_COLUMNS`: it is the echo guard, and clearing it
+            # would re-send comments the tracker already holds.
+            released_comments = int(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comments SET external_error = NULL "
+                        "WHERE issue_id = :id AND external_error IS NOT NULL"
+                    ),
+                    {"id": issue_id},
+                ).rowcount
+                or 0
+            )
+            # The backoff is reset with the rest: a report whose attempts
+            # pushed `next_attempt_at` hours out would otherwise be released
+            # into a queue that will not look at it until then.
         row = self.get(issue_id)
-        return None if row is None else {**row, "cleared_external_key": cleared}
+        if row is None:
+            return None
+        return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
 
     def mark_comment_external(self, comment_id: str, *, external_comment_id: str) -> None:
         """Record the id the tracker gave a comment Agnes sent.

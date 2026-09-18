@@ -298,6 +298,10 @@ async def create_issue(
         source_surface=_surface(request),
         page_url=_clean(body.page_url),
         context=context,
+        # Persisted, because the send queue is the other reader: without it a
+        # worker tick cannot tell a report awaiting an upload from any other
+        # and files the ticket bare, losing the screenshot for good.
+        screenshot_expected=bool(body.expect_screenshot),
     )
 
     from src.audit_helpers import log_safe

@@ -45,6 +45,7 @@ retry, and an auth failure is explicitly NOT one of them — see
 
 from __future__ import annotations
 
+import atexit
 import base64
 import logging
 from dataclasses import dataclass
@@ -66,6 +67,20 @@ CONTRACT_VERSION = 1
 #: Generous enough for the file call, which creates a ticket and may upload an
 #: attachment on the far side.
 _TIMEOUT_SECONDS = 30.0
+
+#: How long a report that expects a screenshot is held back from the queue.
+#: The upload is a separate request the client makes right after its 201, so
+#: this is generous for a slow link and still bounded — past it the report is
+#: filed WITHOUT the attachment, because a report support never sees is worse
+#: than one whose screenshot is missing.
+_SCREENSHOT_GIVE_UP_SECONDS = 900
+
+#: Backoff after a transient failure. The first retry is quick because most
+#: transient failures are brief; the cap stops a permanently-unreachable
+#: tracker from being retried every tick for ever. Neither number is a
+#: delivery guarantee — the schedule only decides who goes FIRST.
+_BACKOFF_BASE_SECONDS = 60
+_BACKOFF_MAX_SECONDS = 6 * 3600
 
 #: **There is no status fallback, and that is the point.** A report leaves the
 #: queue permanently only when the tracker EXPLICITLY said so — its error
@@ -138,6 +153,28 @@ def _client() -> httpx.Client:
 
             _shared_client = build_client(timeout=_TIMEOUT_SECONDS, https_only=True)
         return _shared_client
+
+
+def close_client() -> None:
+    """Close the pooled client and clear the slot. Safe to call twice.
+
+    Registered with :mod:`atexit`, the same lifecycle ``cli/client.py``'s
+    shared client has. Without it the connection pool is only ever released by
+    the process dying, which is fine for a server and not fine for a test
+    suite that builds and discards app lifespans: each one strands a pool of
+    open sockets.
+    """
+    global _shared_client
+    with _client_lock:
+        if _shared_client is not None:
+            try:
+                _shared_client.close()
+            except Exception:  # shutdown must not raise
+                logger.debug("closing the support client failed; the process is going away anyway", exc_info=True)
+            _shared_client = None
+
+
+atexit.register(close_client)
 
 
 def _redact(url: str) -> str:
@@ -472,6 +509,17 @@ def _deliver_report(issue_id: str) -> bool:
     # which is the one outcome the cutover exists to prevent.
     if cutover is None or row["created_at"] < cutover:
         return False
+    if _screenshot_still_coming(row):
+        # Re-checked HERE, not only in the queue, for the same reason every
+        # other precondition is: this is the function BOTH triggers call, and
+        # the write path never goes through `list_pending_reports` at all. A
+        # tick that read the row a moment ago is also working from older facts
+        # than this.
+        logger.info(
+            "issue %s: waiting for the screenshot its client announced; not filing yet",
+            row["id"],
+        )
+        return False
 
     result = post_file(row)
     if result.ok and result.external_id:
@@ -487,7 +535,45 @@ def _deliver_report(issue_id: str) -> bool:
         return True
     if result.permanent_error:
         repo.mark_external_error(issue_id, error=result.permanent_error)
+        return False
+    # Transient. **Record the attempt and stand down for a while.** Writing
+    # nothing was the original design — the absence of a marker is the queue —
+    # but it also meant a report nobody can deliver kept its place at the head
+    # of an ordered, LIMITed window for ever, and newer reports behind it were
+    # never attempted at all. The row still has no delivery marker and is
+    # still queued; it just stops being first.
+    attempts = repo.record_failed_send(
+        issue_id,
+        base_seconds=_BACKOFF_BASE_SECONDS,
+        max_seconds=_BACKOFF_MAX_SECONDS,
+    )
+    logger.info("support file for %s failed transiently (attempt %d); backing off", issue_id, attempts)
     return False
+
+
+def _screenshot_still_coming(row: dict[str, Any]) -> bool:
+    """Whether this report is waiting for an attachment that may yet arrive.
+
+    True only while all three hold: the client SAID one is coming, none has
+    landed, and the deadline has not passed. Filing in that window costs the
+    report its screenshot permanently — the attachment rides the file
+    operation, and recording ``external_key`` takes the row out of the queue
+    for good — so this defers instead.
+
+    **Bounded, because the alternative failure is worse.** A capture that
+    crashes, or a client that closes the tab, would otherwise leave the report
+    deferred for ever and support would never see it at all. Past the deadline
+    it files without the attachment.
+    """
+    if not row.get("screenshot_expected") or row.get("screenshot_path"):
+        return False
+    created = row.get("created_at")
+    if not isinstance(created, datetime):
+        # Unreadable timestamp: do not hold the report hostage to it.
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - created).total_seconds() < _SCREENSHOT_GIVE_UP_SECONDS
 
 
 def _deliver_comment(comment: dict[str, Any]) -> bool:

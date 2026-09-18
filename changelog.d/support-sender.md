@@ -33,3 +33,19 @@
   not only one holding a tracker key. Such a report never got a key, so the
   old condition refused exactly the rows that most needed releasing — a
   mistyped intake URL could stamp a backlog with raw SQL as the only way back.
+
+- **A report that keeps failing no longer blocks the ones behind it.** A
+  transient send failure now records the attempt and schedules the next one
+  with bounded exponential backoff (migration `0126_issue_send_backoff`).
+  Before this the window was oldest-first with a limit and a transient failure
+  wrote nothing, so reports the tracker kept refusing held the head of the
+  queue indefinitely and newer reports were never attempted at all — outbound
+  support stopped entirely, silently.
+- **A report whose screenshot is still uploading is no longer filed without
+  it.** The expectation is persisted, so the retry worker defers the same way
+  the write path does instead of racing the upload and recording a key the
+  attachment can never be added to. Bounded, so a capture that never arrives
+  costs a delay rather than the report.
+- The admin unlink route also releases the report's comments from their own
+  permanent send failures (`released_comments` in the response). That stamp was
+  documented as clearable and had no route back short of SQL.

@@ -423,5 +423,25 @@ def test_the_pooled_client_refuses_to_downgrade_to_cleartext(monkeypatch):
     try:
         assert client._transport._https_only is True
     finally:
-        # Do not leave a real client behind for the rest of the session.
-        sender._shared_client = None
+        # Close it rather than orphaning the slot — dropping the reference
+        # leaks the connection pool, which is the whole point of `close_client`.
+        sender.close_client()
+
+
+def test_closing_the_client_releases_it_and_is_safe_to_repeat():
+    """The pooled client outlives every request, so something has to end it.
+
+    Without this the pool is released only by the process dying — fine for a
+    server, not fine for a test suite that builds and discards app lifespans,
+    where each one strands a pool of open sockets. Same lifecycle as
+    `cli/client.py`'s shared client, which registers the same hook.
+    """
+    sender.close_client()  # from a clean slot: must not raise
+    client = sender._client()
+    assert sender._shared_client is client
+
+    sender.close_client()
+
+    assert sender._shared_client is None
+    assert client.is_closed
+    sender.close_client()  # twice in a row is a no-op, not an error

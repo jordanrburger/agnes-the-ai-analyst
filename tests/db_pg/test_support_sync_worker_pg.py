@@ -32,6 +32,7 @@ import pytest
 
 from tests.db_pg._issue_helpers import add_comment as _comment
 from tests.db_pg._issue_helpers import file_report as _file
+from tests.db_pg._issue_helpers import make_due as _make_due
 from tests.db_pg._issue_helpers import repo as _repo
 
 
@@ -61,7 +62,14 @@ def _run():
 
 
 def _quiet_write_path(monkeypatch):
-    """Stop the write paths from mirroring, so the worker has work to do."""
+    """Stop the write paths from mirroring, so the worker has work to do.
+
+    The immediate send still RUNS and still fails transiently, which is what
+    these tests are staging — and a transient report failure now schedules the
+    row into the future so it cannot occupy the head of the window for ever.
+    So every test here that stages a failed send and then runs the worker in
+    the same millisecond has to say time passed: `_make_due()`.
+    """
     import app.services.support_sender as sender
 
     monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult())
@@ -98,6 +106,7 @@ def test_it_sends_what_the_write_path_could_not(state_backend, seeded_app_both, 
     assert _repo().get(row["id"])["external_key"] is None, "the write path left it queued"
 
     monkeypatch.setattr(sender, "post_file", lambda r: sender.SendResult(external_id="SUP-7"))
+    _make_due()
     result = _run()
 
     assert result["reports_sent"] == 1
@@ -120,6 +129,7 @@ def test_reports_are_sent_before_comments(state_backend, seeded_app_both, config
     monkeypatch.setattr(
         sender, "post_comment", lambda cm: order.append("comment") or sender.SendResult(external_id="120388")
     )
+    _make_due()
     _run()
 
     assert order == ["file", "comment"], "the comment had nothing to attach to until the report filed"
@@ -166,6 +176,7 @@ def test_one_issue_stops_at_its_first_failed_comment(state_backend, seeded_app_b
 
     monkeypatch.setattr(sender, "post_comment", _fail_the_first)
     monkeypatch.setattr(sender, "deliver_comment", _counting_deliver)
+    _make_due()
     _run()
 
     assert sent == [], "the second must not overtake the first"
@@ -197,6 +208,7 @@ def test_a_stuck_issue_does_not_hold_up_another(state_backend, seeded_app_both, 
         return sender.SendResult(external_id="120388")
 
     monkeypatch.setattr(sender, "post_comment", _fail_only_the_stuck_issue)
+    _make_due()
     _run()
 
     assert sent == [ok_comment["id"]]
@@ -235,6 +247,7 @@ def test_a_tick_stops_at_its_deadline_instead_of_overrunning(state_backend, seed
     # A deadline already spent: the loop must stop before the second send.
     monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 0.0)
 
+    _make_due()
     result = _run()
 
     assert len(attempts) <= 1, f"kept sending past the deadline: {len(attempts)} attempts"
@@ -256,9 +269,11 @@ def test_what_a_deadline_leaves_behind_is_sent_by_the_next_tick(
 
     monkeypatch.setattr(sender, "post_file", lambda r: sender.SendResult(external_id="SUP-7"))
     monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 0.0)
+    _make_due()
     _run()
 
     monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 900.0)
+    _make_due()
     _run()
 
     assert all(_repo().get(r["id"])["external_key"] == "SUP-7" for r in rows)
@@ -281,6 +296,7 @@ def test_one_exploding_row_does_not_end_the_tick(state_backend, seeded_app_both,
         return sender.SendResult(external_id="SUP-7")
 
     monkeypatch.setattr(sender, "post_file", _explode_on_one)
+    _make_due()
     _run()
 
     assert _repo().get(good["id"])["external_key"] == "SUP-7"
@@ -328,6 +344,7 @@ def test_one_chatty_stuck_thread_cannot_fill_the_window(state_backend, seeded_ap
     # reached.
     monkeypatch.setattr(worker_mod, "_COMMENT_BATCH", 5)
     monkeypatch.setattr(worker_mod, "_COMMENT_PER_ISSUE", 2)
+    _make_due()
     _run()
 
     assert sent == [theirs["id"]], "the stuck thread crowded out the other reporter"
@@ -367,6 +384,7 @@ def test_comments_still_run_when_reports_use_their_whole_slice(state_backend, se
     # comments must still get their reserved share.
     monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 0.1)
 
+    _make_due()
     _run()
 
     assert sent == [reply["id"]], "comments were starved by the report phase"
@@ -450,9 +468,121 @@ def test_the_comment_phase_stops_at_the_deadline_too(state_backend, seeded_app_b
     # all and the whole budget is the comment phase's to overrun.
     monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 1.0)
 
+    _make_due()
     result = _run()
 
     assert result["deadline_reached"] is True, "the comment loop ran past its deadline"
     assert len(sent) == 3, f"expected the fourth send to be cut off, got {len(sent)} of 4"
     # Durable: what the deadline left behind is still queued, not lost.
     assert len(_repo().list_pending_comments()) == 1
+
+
+def test_a_wedged_prefix_does_not_starve_newer_reports(state_backend, seeded_app_both, configured, monkeypatch):
+    """The starvation the comment phase's per-issue cap prevents, one level up.
+
+    The window is ordered with a LIMIT and a transient failure writes no
+    delivery marker, so ordering purely by age let reports the tracker keeps
+    refusing sit at the head for ever: every tick re-attempted the same wedged
+    prefix and the newest reports — the ones somebody is waiting on — were
+    never attempted at all. Silently, because nothing about it is an error.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+    import app.worker.kinds_support_sync as worker
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    wedged = [_file(c, token, title=f"wedged {n}") for n in range(3)]
+    wedged_ids = {r["id"] for r in wedged}
+    newer = _file(c, token, title="filed after them, and perfectly deliverable")
+
+    sent: list[str] = []
+
+    def _only_the_newer_one_works(row):
+        if row["id"] in wedged_ids:
+            return sender.SendResult()  # transient, for ever
+        sent.append(row["id"])
+        return sender.SendResult(external_id="SUP-9")
+
+    monkeypatch.setattr(sender, "post_file", _only_the_newer_one_works)
+    # A window smaller than the wedged prefix: without backoff the prefix
+    # fills it on every tick and `newer` is never reached.
+    monkeypatch.setattr(worker, "_REPORT_BATCH", 3)
+
+    _make_due()
+    _run()  # tick 1: spends the window on the wedged prefix
+    _run()  # tick 2: they are backed off, so the newer report gets a turn
+
+    assert sent == [newer["id"]], "the wedged prefix starved the newer report"
+    assert _repo().get(newer["id"])["external_key"] == "SUP-9"
+    for row in wedged:
+        stored = _repo().get(row["id"])
+        assert stored["external_key"] is None and stored["external_error"] is None, "still queued, never stamped"
+
+
+def test_a_report_still_waiting_for_its_screenshot_is_not_filed(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """The worker must not file what the write path deliberately deferred.
+
+    The attachment rides the file operation and there is no "attach it later",
+    while the upload is a separate request the client cannot start until it
+    holds the 201. Filing in that gap records `external_key`, which takes the
+    row out of the queue for good — so the screenshot is lost permanently, and
+    the write path's own wait cannot prevent it because the worker is a
+    different process.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token, expect_screenshot=True)
+
+    sent: list[str] = []
+    monkeypatch.setattr(sender, "post_file", lambda r: sent.append(r["id"]) or sender.SendResult(external_id="SUP-7"))
+    _make_due()
+    _run()
+
+    assert sent == [], "filed without the screenshot that was still coming"
+    assert _repo().get(row["id"])["external_key"] is None
+
+    # The upload lands, and the very next tick files it WITH the attachment.
+    _repo().set_screenshot(row["id"], f"issues/{row['id']}/screenshot.png")
+    _make_due()
+    _run()
+
+    assert sent == [row["id"]]
+
+
+def test_the_screenshot_wait_is_bounded(state_backend, seeded_app_both, configured, monkeypatch):
+    """A capture that never arrives must cost a delay, not the report.
+
+    The deferral above is the whole reason this bound exists: without it a
+    client that crashed after its 201, or a user who closed the tab, would
+    leave the report deferred for ever and support would never see it at all.
+    Past the deadline it files WITHOUT the attachment, because a report nobody
+    sees is worse than one missing its screenshot.
+    """
+    _pg_only(state_backend)
+    import sqlalchemy as sa
+
+    import app.services.support_sender as sender
+    from src.db_pg import get_engine
+
+    _quiet_write_path(monkeypatch)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token, expect_screenshot=True)
+
+    # Age the report past the give-up window. The upload never came.
+    stale = datetime.now(UTC) - timedelta(seconds=sender._SCREENSHOT_GIVE_UP_SECONDS + 60)
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET created_at = :t WHERE id = :id"), {"t": stale, "id": row["id"]})
+
+    sent: list[str] = []
+    monkeypatch.setattr(sender, "post_file", lambda r: sent.append(r["id"]) or sender.SendResult(external_id="SUP-7"))
+    _make_due()
+    _run()
+
+    assert sent == [row["id"]], "a screenshot that never arrived stranded the report"
+    assert _repo().get(row["id"])["external_key"] == "SUP-7"

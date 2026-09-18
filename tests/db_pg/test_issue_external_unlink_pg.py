@@ -558,3 +558,56 @@ def test_a_report_with_neither_a_key_nor_an_error_is_still_409(state_backend, se
     r = _unlink(c, row["id"], seeded_app_both["admin_token"])
 
     assert r.status_code == 409 and r.json()["detail"]["error"] == "not_externally_managed"
+
+
+def test_unlinking_releases_the_reports_stranded_comments_too(state_backend, seeded_app_both):
+    """A comment stamped permanently had no route back before this.
+
+    `mark_comment_external_error` is documented as clearable for the same
+    reason the report-level stamp is — one misclassified failure must not
+    strand a reply for ever — but the unlink cleared report columns only and
+    nothing else wrote that column at all. The promise was real and the route
+    was missing, so recovery meant SQL.
+
+    The operator is here because the LINK was wrong, and the failures recorded
+    against this thread were recorded through that same wrong link, so
+    releasing the report without its conversation releases half the damage.
+    """
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    repo = issue_reports_repo()
+    row = _file(c, token)
+    repo.mark_external_filed(row["id"], external_key="SUP-7")
+    stranded = c.post(f"/api/issues/{row['id']}/comments", json={"body": "hi"}, headers=_auth(token)).json()
+    repo.mark_comment_external_error(stranded["id"], error="404 no_such_issue")
+
+    released = _unlink(c, row["id"], seeded_app_both["admin_token"])
+
+    assert released.status_code == 200, released.text
+    assert released.json()["released_comments"] == 1
+    assert repo.list_comments(row["id"])[0]["external_error"] is None, "the thread is still stranded"
+
+
+def test_unlinking_keeps_the_echo_guard_on_comments_already_sent(state_backend, seeded_app_both):
+    """Releasing the failure stamp must not release the delivery marker.
+
+    `external_comment_id` is what stops the next inbound push re-importing a
+    comment this instance sent. Clearing it here would re-send comments the
+    tracker already holds and the reporter would read their own words twice —
+    which is exactly why `_EXTERNAL_COLUMNS` leaves it out on the report side.
+    """
+    _pg_only(state_backend)
+    from src.repositories import issue_reports_repo
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    repo = issue_reports_repo()
+    row = _file(c, token)
+    repo.mark_external_filed(row["id"], external_key="SUP-7")
+    delivered = c.post(f"/api/issues/{row['id']}/comments", json={"body": "sent"}, headers=_auth(token)).json()
+    repo.mark_comment_external(delivered["id"], external_comment_id="120388")
+
+    assert _unlink(c, row["id"], seeded_app_both["admin_token"]).status_code == 200
+
+    assert repo.list_comments(row["id"])[0]["external_comment_id"] == "120388", "the echo guard was dropped"

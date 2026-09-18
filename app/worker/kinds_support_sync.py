@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import support_config
@@ -120,7 +121,18 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
 
     # Reports first: a comment cannot land until its report has filed, so
     # doing comments first would spend the window on sends refused locally.
-    for row in repo.list_pending_reports(cutover_at=support_config.cutover_at(), limit=_REPORT_BATCH):
+    # The deadline is computed ONCE per tick rather than per row: every row in
+    # this window is judged against the same instant, so a long tick cannot
+    # let a report qualify part-way through the scan it would have failed at
+    # the start.
+    from app.services.support_sender import _SCREENSHOT_GIVE_UP_SECONDS
+
+    screenshot_deadline = datetime.now(UTC) - timedelta(seconds=_SCREENSHOT_GIVE_UP_SECONDS)
+    for row in repo.list_pending_reports(
+        cutover_at=support_config.cutover_at(),
+        limit=_REPORT_BATCH,
+        screenshot_deadline=screenshot_deadline,
+    ):
         if time.monotonic() >= report_deadline:
             summary["deadline_reached"] = True
             break

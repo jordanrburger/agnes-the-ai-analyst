@@ -21,6 +21,7 @@ import pytest
 
 from tests.db_pg._issue_helpers import add_comment as _comment
 from tests.db_pg._issue_helpers import file_report as _file
+from tests.db_pg._issue_helpers import make_due as _make_due
 from tests.db_pg._issue_helpers import repo as _repo
 
 
@@ -167,10 +168,17 @@ def test_a_permanent_failure_is_recorded_and_stops_retrying(state_backend, seede
     assert row["id"] not in [r["id"] for r in _repo().list_pending_reports(cutover_at=since, limit=50)]
 
 
-def test_a_transient_failure_records_nothing_and_stays_queued(state_backend, seeded_app_both, configured, monkeypatch):
-    """The other half of the asymmetry: an auth failure or a 503 must leave
-    the row exactly as it was, or the queue drains itself into errors on one
-    bad afternoon."""
+def test_a_transient_failure_writes_no_marker_and_backs_off(state_backend, seeded_app_both, configured, monkeypatch):
+    """The other half of the asymmetry: an auth failure or a 503 must not
+    stamp the row, or the queue drains itself into errors on one bad
+    afternoon.
+
+    It does record the ATTEMPT, which is a different thing from a delivery
+    marker. Neither `external_key` nor `external_error` is written, so the
+    report is still queued and still deliverable — it just stops being first
+    in an ordered, LIMITed window, which is what keeps a report nobody can
+    deliver from occupying every future batch and starving the newer ones.
+    """
     _pg_only(state_backend)
     import app.services.support_sender as sender
 
@@ -180,8 +188,17 @@ def test_a_transient_failure_records_nothing_and_stays_queued(state_backend, see
     assert sender.deliver_report(row["id"]) is False
 
     stored = _repo().get(row["id"])
-    assert stored["external_error"] is None and stored["external_key"] is None
+    assert stored["external_error"] is None and stored["external_key"] is None, "a transient failure must not stamp"
+    assert stored["external_attempts"] == 1
+    assert stored["next_attempt_at"] > datetime.now(UTC), "it must yield its place in the window"
+
     since = datetime.now(UTC) - timedelta(days=7)
+    pending = [r["id"] for r in _repo().list_pending_reports(cutover_at=since, limit=50)]
+    assert row["id"] not in pending, "not due yet"
+
+    # Still queued, not stranded: once the backoff elapses it comes straight
+    # back. This is the assertion that tells a deferral from a silent drop.
+    _make_due(row["id"])
     assert row["id"] in [r["id"] for r in _repo().list_pending_reports(cutover_at=since, limit=50)]
 
 
@@ -378,3 +395,29 @@ def test_a_stranded_comment_does_not_freeze_the_rest_of_its_thread(
     assert sender.deliver_comment(later) is True, "held up by a comment nothing will ever send"
     assert calls["comment"] == 1
     assert _repo().list_comments(row["id"])[1]["external_comment_id"] == "120388"
+
+
+def test_the_delivery_layer_refuses_a_report_still_awaiting_its_screenshot(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """Pinned at the DELIVERY level, on its own.
+
+    The queue holds these rows back too, so an end-to-end test passes with
+    either guard removed — each masks the other. This one calls
+    `deliver_report` directly, which is the path the WRITE side takes and
+    which never goes through the queue at all.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token, expect_screenshot=True)
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_report(row["id"]) is False
+    assert calls["file"] == 0, "filed while the attachment was still coming"
+
+    # Once it lands, the same call goes through.
+    _repo().set_screenshot(row["id"], f"issues/{row['id']}/screenshot.png")
+    assert sender.deliver_report(row["id"]) is True
+    assert calls["file"] == 1

@@ -360,3 +360,58 @@ def test_a_locally_resolved_report_is_never_filed(state_backend, seeded_app_both
 
     since = datetime.now(UTC) - timedelta(days=1)
     assert row["id"] not in _ids(_repo().list_pending_reports(cutover_at=since, limit=50))
+
+
+def test_a_report_awaiting_its_screenshot_is_held_out_of_the_queue(state_backend, seeded_app_both):
+    """Pinned at the QUEUE level, on its own.
+
+    `_deliver_report` re-checks this too, so an end-to-end test passes with
+    either guard removed — each masks the other and a mutation of one proves
+    nothing. This one calls the query directly.
+    """
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    waiting = _file(c, token, expect_screenshot=True)
+    ordinary = _file(c, token)
+    since = datetime.now(UTC) - timedelta(days=7)
+    deadline = datetime.now(UTC) - timedelta(seconds=900)
+
+    queued = _ids(_repo().list_pending_reports(cutover_at=since, limit=50, screenshot_deadline=deadline))
+
+    assert ordinary["id"] in queued
+    assert waiting["id"] not in queued, "a worker tick would file it without the attachment"
+
+
+def test_the_hold_lifts_once_the_screenshot_lands(state_backend, seeded_app_both):
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token, expect_screenshot=True)
+    _repo().set_screenshot(row["id"], f"issues/{row['id']}/screenshot.png")
+    since = datetime.now(UTC) - timedelta(days=7)
+
+    queued = _ids(_repo().list_pending_reports(cutover_at=since, limit=50, screenshot_deadline=None))
+
+    assert row["id"] in queued
+
+
+def test_the_backoff_grows_but_never_past_its_cap(state_backend, seeded_app_both):
+    """The cap is what stops an unreachable tracker pushing a report years out.
+
+    Growth alone is not enough to test: a mutation that drops the cap still
+    produces a `next_attempt_at` in the future, so any assertion that only
+    checks "later than now" passes with the bound removed.
+    """
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    repo = _repo()
+
+    delays = []
+    for expected_attempt in range(1, 9):
+        assert repo.record_failed_send(row["id"], base_seconds=60, max_seconds=600) == expected_attempt
+        stored = repo.get(row["id"])
+        delays.append((stored["next_attempt_at"] - datetime.now(UTC)).total_seconds())
+
+    assert delays[1] > delays[0], "the backoff must grow"
+    assert max(delays) <= 601, f"the cap was not applied: {delays}"
+    assert delays[-1] > 500, "it should reach the cap, not stay tiny"

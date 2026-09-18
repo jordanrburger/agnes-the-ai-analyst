@@ -55,3 +55,25 @@ def backdate(issue_id: str, when: datetime) -> None:
 
 def ids(rows) -> list[str]:
     return [r["id"] for r in rows]
+
+
+def make_due(issue_id: str | None = None) -> None:
+    """Pretend the backoff has elapsed on one report, or on all of them.
+
+    A transient send failure now schedules the row into the future
+    (`record_failed_send`) so a report nobody can deliver stops occupying the
+    head of an ordered, LIMITed window. Tests that stage a failed write-path
+    send and then run the worker in the same millisecond have to say that time
+    passed; this is how they say it.
+    """
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    sql = "UPDATE issue_reports SET next_attempt_at = current_timestamp"
+    params: dict = {}
+    if issue_id is not None:
+        sql += " WHERE id = :id"
+        params["id"] = issue_id
+    with get_engine().begin() as conn:
+        conn.execute(sa.text(sql), params)
