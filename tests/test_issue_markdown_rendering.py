@@ -30,9 +30,9 @@ MARKDOWN_JS = ROOT / "app" / "web" / "static" / "js" / "issue_markdown.js"
 PAGES_JS = ROOT / "app" / "web" / "static" / "js" / "issue_pages.js"
 PAGES_CSS = ROOT / "app" / "web" / "static" / "css" / "issue_pages.css"
 
-# Exactly the DOM surface issue_markdown.js touches, and nothing else — a
-# richer fake would let the renderer lean on something a browser gives it for
-# free and this suite would never notice.
+# Exactly the DOM surface issue_markdown.js and issue_pages.js's `el()` touch,
+# and nothing else — a richer fake would let the renderer lean on something a
+# browser gives it for free and this suite would never notice.
 #
 # Deliberately NOT tests/fixtures/dom_shim.js, which is the full-fat fake for
 # modules that need classList, events and querySelector. It also implements an
@@ -58,7 +58,16 @@ Elem.prototype.appendChild = function (n) { return adopt(this, n); };
 Elem.prototype.setAttribute = function (k, v) { this.attrs[String(k)] = String(v); };
 Object.defineProperty(Elem.prototype, "textContent", {
   get: function () { return flatten(this); },
-  set: function (v) { this.childNodes = [new Txt(v)]; },
+  // The empty string leaves ZERO children, which is what the spec says and
+  // what `.iss-detail-body:empty::before` depends on — a stand-in that left
+  // an empty text node behind would answer the empty-state question wrong.
+  set: function (v) { this.childNodes = String(v) === "" ? [] : [new Txt(v)]; },
+});
+// Reflected onto the `class` attribute, as a real element does — the shim
+// also stands in for issue_pages.js's `el()`, which sets `className`.
+Object.defineProperty(Elem.prototype, "className", {
+  get: function () { return this.attrs["class"] || ""; },
+  set: function (v) { this.attrs["class"] = String(v); },
 });
 
 function flatten(node) {
@@ -423,15 +432,55 @@ def test_a_deeply_nested_list_does_not_blow_the_stack():
 # ── Both halves of the thread use one renderer ────────────────────────────
 
 
-def test_every_comment_goes_through_the_renderer_regardless_of_author():
-    """Rendering only the admin's replies would leave one thread disagreeing
-    with itself about what its own words mean: the same dialect, typed into
-    the same box, displayed two ways. draftgate shipped exactly that drift."""
+def _function_source(name: str) -> str:
+    """One top-level function of issue_pages.js, verbatim — never a copy."""
+    src = PAGES_JS.read_text(encoding="utf-8")
+    at = src.index("\n  function " + name + "(")
+    rest = src[at + 1 :]
+    return rest[: rest.index("\n  }\n") + 5]
+
+
+def _render_comment(comment: dict) -> dict:
+    """The card the SHIPPED `renderComment` builds for one comment."""
+    script = (
+        DOM_SHIM
+        + MARKDOWN_JS.read_text(encoding="utf-8")
+        + "globalThis.window = {AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown};\n"
+        + "".join(_function_source(name) for name in ("relTime", "el", "renderMarkdownInto", "badge", "renderComment"))
+        + "\nprocess.stdout.write(JSON.stringify(tree(renderComment("
+        + json.dumps(comment)
+        + "))));\n"
+    )
+    return json.loads(_node_run(script))
+
+
+@pytest.mark.parametrize("author_kind", ["admin", "reporter"])
+def test_every_comment_renders_the_same_whoever_wrote_it(author_kind: str):
+    """Not a wiring assertion: this runs the shipped `renderComment` and
+    looks at the card it builds. Rendering only support's replies would leave
+    one thread disagreeing with itself about what its own words mean — the
+    same dialect, typed into the same box, displayed two ways. draftgate
+    shipped exactly that drift."""
+    card = _render_comment(
+        {
+            "author_kind": author_kind,
+            "author_display_name": "Someone",
+            "created_at": "2026-09-18T10:00:00Z",
+            "body": "See [our docs](https://example.com/docs) and run `agnes pull`.",
+        }
+    )
+    body = [e for e in walk(card) if "iss-comment-body" in (e.get("attrs") or {}).get("class", "")]
+    assert len(body) == 1, "one comment, one body element"
+    assert [a["attrs"]["href"] for a in elements(body[0], "a")] == ["https://example.com/docs"]
+    assert [text_of(c) for c in elements(body[0], "code")] == ["agnes pull"]
+
+
+def test_the_comment_body_is_not_chosen_by_who_wrote_it():
+    """The behavioural test above would still pass if the branch existed and
+    both arms happened to render — this is the branch itself. `author_kind`
+    may be read exactly once, for the Admin/Reporter badge."""
     src = _code_only(PAGES_JS.read_text(encoding="utf-8"))
     body = src[src.index("function renderComment(") : src.index("function submitComment(")]
-    assert "renderMarkdownInto(" in body, "the comment body must go through the markdown renderer"
-    # `author_kind` may be read exactly once, for the Admin/Reporter badge.
-    # A second reading is the branch this test exists to forbid.
     assert body.count("author_kind") == 1, "the renderer must not be chosen by who wrote the comment"
     assert 'c.author_kind === "admin" ? "Admin" : "Reporter"' in body, "sanity: that one reading is the badge"
 
@@ -449,12 +498,34 @@ def test_the_report_body_renders_through_the_same_renderer():
     assert 'class="iss-detail-body iss-md"' in drawer, "the body needs the rendered-markdown styles"
 
 
+def _render_into(text: str, prior: str = "") -> dict:
+    """The target element after `renderMarkdownInto`, `prior` in it first.
+
+    Goes through the WHOLE clear-then-append sequence rather than calling the
+    renderer directly, because the empty state depends on the clear as much as
+    on the render."""
+    script = (
+        DOM_SHIM
+        + MARKDOWN_JS.read_text(encoding="utf-8")
+        + "globalThis.window = {AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown};\n"
+        + _function_source("renderMarkdownInto")
+        + "\nvar box = document.createElement('div');\n"
+        + "box.textContent = " + json.dumps(prior) + ";\n"
+        + "renderMarkdownInto(box, " + json.dumps(text) + ");\n"
+        + "process.stdout.write(JSON.stringify(tree(box)));\n"
+    )
+    return json.loads(_node_run(script))
+
+
 def test_an_empty_report_body_still_shows_its_empty_state():
     """`.iss-detail-body:empty::before` says "No description." — which only
-    fires while the element has NO child nodes. An empty body must therefore
-    render to nothing at all, not to an empty paragraph."""
-    assert render("")["children"] == []
-    assert render("   \n\n  ")["children"] == []
+    fires while the element has NO child nodes. So an empty body has to leave
+    the element empty even when the drawer is repainting over a previous
+    report's text, which is the case the clear exists for."""
+    assert _render_into("", prior="the previous report's body")["children"] == []
+    assert _render_into("   \n\n  ", prior="the previous report's body")["children"] == []
+    # And a non-empty one really does replace what was there.
+    assert text_of(_render_into("new body", prior="old body")) == "new body"
 
 
 def test_the_renderer_is_loaded_before_the_page_script_on_both_pages():
