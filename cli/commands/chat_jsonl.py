@@ -439,8 +439,8 @@ class _SignalState:
     to observe a signal — `run_jsonl`'s pre-`Coordinator` startup checks,
     and, once a `Coordinator` exists, its `signal_reason` property (a thin
     wrapper over this same object, so both sides always see one value).
-    Installed immediately after `HELLO`, before any network call, so a
-    signal delivered during the open/resume-session round trips — before
+    Installed before `HELLO` and before any network call, so a signal
+    delivered during the open/resume-session round trips — before
     any `Coordinator` exists to catch it any other way — is still caught.
     """
 
@@ -1325,8 +1325,8 @@ class _Pool:
 def _install_signal_handlers(state: _SignalState) -> None:
     """SIGINT/SIGTERM only set a flag and arm the hard deadline — never a lock or a write.
 
-    Installed by `run_jsonl` immediately after `HELLO`, before any network
-    call — well before any `Coordinator` exists — against a `_SignalState`
+    Installed by `run_jsonl` before `HELLO` and before any network call —
+    well before any `Coordinator` exists — against a `_SignalState`
     rather than a `Coordinator` directly, so a signal during the startup
     (open/resume-session) window is still caught: `run_jsonl` checks
     `state.reason` itself at that point. Once a `Coordinator` exists, its
@@ -1420,13 +1420,25 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
 
     out = Output(sys.stdout.buffer)
     cli_version = _cli_version()
-    out.write(hello(cli_version))
 
-    # Installed immediately, before any network call — well before any
-    # `Coordinator` exists — so a signal during the open/resume-session
-    # round trips below is still caught (see `_signal_during_startup`).
+    # Installed BEFORE `HELLO` is written, and before any network call —
+    # well before any `Coordinator` exists — so a signal during the
+    # open/resume-session round trips below is still caught (see
+    # `_signal_during_startup`). The order matters and is not cosmetic:
+    # `HELLO` is the first thing a client can observe, and a client that
+    # signals the moment it reads `HELLO` (the documented way to abort a
+    # slow startup) would otherwise race the install and hit the default
+    # disposition, killing the process with the raw signal instead of the
+    # protocol's `CLI_EXIT` + exit code. Installing first makes `HELLO` on
+    # stdout a real happens-after proof that the handlers are armed. Safe
+    # because a handler only sets a flag and arms the hard deadline — it
+    # writes no record, so `HELLO` is still the first record out.
     signal_state = _SignalState()
     _install_signal_handlers(signal_state)
+
+    out.write(hello(cli_version))
+    if signal_state.reason is not None:
+        return _signal_during_startup(out, signal_state.reason, None)
 
     if expected_protocol is not None and expected_protocol != PROTOCOL:
         out.write(

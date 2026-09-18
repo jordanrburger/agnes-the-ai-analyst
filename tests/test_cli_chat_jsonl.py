@@ -197,8 +197,9 @@ class TestStartup:
         # the CLI has not read stdin yet (SESSION not out); SIGTERM is the client's way to abort a slow startup
         c.proc.send_signal(signal.SIGTERM)
         # `exit_code()` is the raw, unnormalized return code: signal
-        # handlers are installed right after HELLO (before any network
-        # call), so the handler runs immediately, and since `_open_session`
+        # handlers are installed BEFORE HELLO is written (and before any
+        # network call), so reading HELLO above is proof they are already
+        # armed — the handler runs immediately, and since `_open_session`
         # is still blocked on the held POST, it's the hard deadline that
         # forces a real `os._exit(143)` — a positive 143. An unhandled raw
         # kill (handler never installed, or never ran) would show up as the
