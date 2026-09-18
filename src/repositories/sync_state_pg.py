@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.repositories.sync_state import _deserialize_parts
-from src.sync_state_key import KEY_KIND_UNKNOWN
+from src.sync_state_key import KEY_KIND_UNKNOWN, key_kind_upsert_sql
 
 
 class SyncStatePgRepository:
@@ -79,9 +79,12 @@ class SyncStatePgRepository:
         table name (``src.sync_state_key``). ``None`` from a caller that has
         not been taught to thread it writes ``'unknown'``, which reads back
         as the legacy id-first/name-second resolution rather than as a claim.
-        It is rewritten on every upsert, so a row whose provenance was
-        indeterminate becomes authoritative at its next sync. The DuckDB
-        sibling has no such column (A3 ratchet) and ignores this argument.
+        On conflict it moves only upwards — see
+        :func:`src.sync_state_key.key_kind_upsert_sql` — so a row whose
+        provenance was indeterminate becomes authoritative at its next sync
+        and a resolved claim is never downgraded by a writer that could not
+        resolve one. The DuckDB sibling has no such column (A3 ratchet) and
+        ignores this argument.
         """
         now = datetime.now(timezone.utc) if bump_last_sync else None
         parts_json = json.dumps(parts) if parts is not None else None
@@ -104,7 +107,8 @@ class SyncStatePgRepository:
                          parts = EXCLUDED.parts,
                          status = EXCLUDED.status,
                          error = EXCLUDED.error,
-                         key_kind = EXCLUDED.key_kind"""
+                         key_kind = """
+                    + key_kind_upsert_sql()
                 ),
                 {
                     "table_id": table_id,
@@ -185,11 +189,19 @@ class SyncStatePgRepository:
         """Mirrors ``SyncStateRepository.set_error``.
 
         ``key_kind`` (#2606) is written on INSERT — this upsert can be the
-        first thing that ever creates the row, and a row born here must carry
-        its provenance like any other. It is deliberately NOT updated on
-        conflict: this method flips a STATUS on a row whose identity an
-        earlier real sync already established, and a status flip has no
-        business rewriting identity.
+        first thing that ever creates the row — and on conflict follows the
+        same upgrade-only rule as ``update_sync``
+        (:func:`src.sync_state_key.key_kind_upsert_sql`).
+
+        It has to. A live table's FIRST failure can land on a primary key an
+        orphan already occupies: the caller resolved this table's registry
+        row, so it passes ``'id'``, but leaving the row stamped ``'name'``
+        means every provenance-aware reader then refuses it and the failure
+        is invisible — the table shows "pending" after failing (Devin Review
+        on #2633). The orphan's own bookkeeping is already withheld from the
+        manifest, so there is nothing of value to preserve under that key.
+        The rule is one-way precisely so the reverse cannot happen: a writer
+        that could NOT resolve a registry row never downgrades one that did.
         """
         with self._engine.begin() as conn:
             conn.execute(
@@ -198,7 +210,9 @@ class SyncStatePgRepository:
                        VALUES (:t, 'error', :err, :key_kind)
                        ON CONFLICT (table_id) DO UPDATE SET
                          status = 'error',
-                         error = EXCLUDED.error"""
+                         error = EXCLUDED.error,
+                         key_kind = """
+                    + key_kind_upsert_sql()
                 ),
                 {"t": table_id, "err": error_message, "key_kind": key_kind or KEY_KIND_UNKNOWN},
             )
@@ -207,8 +221,8 @@ class SyncStatePgRepository:
         """Mirrors ``SyncStateRepository.set_skipped`` — see its docstring
         for the reasoning (#754) on which skip reasons are worth persisting.
 
-        ``key_kind`` (#2606) follows ``set_error``'s rule: written on INSERT,
-        left alone on conflict.
+        ``key_kind`` (#2606) follows ``set_error``'s rule exactly: written on
+        INSERT, and upgraded (never downgraded) on conflict.
         """
         with self._engine.begin() as conn:
             conn.execute(
@@ -217,7 +231,9 @@ class SyncStatePgRepository:
                        VALUES (:t, 'skipped', :reason, :key_kind)
                        ON CONFLICT (table_id) DO UPDATE SET
                          status = 'skipped',
-                         error = EXCLUDED.error"""
+                         error = EXCLUDED.error,
+                         key_kind = """
+                    + key_kind_upsert_sql()
                 ),
                 {"t": table_id, "reason": reason, "key_kind": key_kind or KEY_KIND_UNKNOWN},
             )

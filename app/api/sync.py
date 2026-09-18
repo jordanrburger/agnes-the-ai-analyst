@@ -543,7 +543,15 @@ def _run_materialized_pass(
             state.set_skipped(sync_key, "not_in_target", key_kind=sync_kind)
             continue
 
-        last = state.get_last_sync(sync_key)
+        # #2606: resolve the ROW, not a bare keyed read. This is the
+        # materialized pass's OWN cadence gate — `filter_due_tables` guards
+        # the connector path, this one guards this path — so the same
+        # collision has the same teeth here: an orphan named after this
+        # table's id, stamped `key_kind='name'`, would keep supplying a
+        # recent `last_sync` and the table's parquet would never be
+        # rematerialized. `row` IS the registry row, so the resolver takes
+        # the id branch and refuses a row that says it is not ours.
+        last = (fetch_sync_state_row_for_registry_row(row, state.get_table_state) or {}).get("last_sync")
         last_iso = last.isoformat() if last else None
         # Per-table schedule wins; fall through to AGNES_DEFAULT_SYNC_SCHEDULE
         # (operator override), then to ``every 1h`` (OSS-historical default).

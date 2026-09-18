@@ -42,6 +42,11 @@ def fake_registry_with_one_materialized(monkeypatch, tmp_path):
         def get_last_sync(self, _id):
             return None
 
+        def get_table_state(self, _id):
+            # #2606: the cadence gate resolves the whole ROW now, so it can
+            # honour `key_kind`. Never-synced double: no row.
+            return None
+
         def set_error(self, table_id, msg, key_kind=None):
             self.set_error_calls.append((table_id, msg))
 
@@ -196,6 +201,11 @@ def fake_registry_with_three_materialized(monkeypatch, tmp_path):
             pass
 
         def get_last_sync(self, _id):
+            return None
+
+        def get_table_state(self, _id):
+            # #2606: the cadence gate resolves the whole ROW now, so it can
+            # honour `key_kind`. Never-synced double: no row.
             return None
 
         def set_error(self, *a, **kw):

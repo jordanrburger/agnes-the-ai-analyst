@@ -415,17 +415,55 @@ def test_set_error_stamps_key_kind_on_the_row_it_creates(sync_repo):
         assert state["key_kind"] == KEY_KIND_ID
 
 
-def test_set_error_does_not_rewrite_the_key_kind_of_an_existing_row(sync_repo):
-    """A status flip is not an identity claim: the kind an actual sync
-    established survives a later failure."""
+def test_key_kind_is_never_downgraded_from_id_to_name(sync_repo):
+    """`'id'` is a proof — a resolver found the registry row. `'name'` is the
+    absence of one, so a writer whose lookup missed must not overwrite a
+    claim someone did prove."""
     repo, _, backend = sync_repo
     from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
 
     repo.update_sync(table_id="orders", rows=1, file_size_bytes=1, hash="h", key_kind=KEY_KIND_ID)
     repo.set_error("orders", "boom", key_kind=KEY_KIND_NAME)
+    repo.set_skipped("orders", "in_flight", key_kind=KEY_KIND_NAME)
+    repo.update_sync(table_id="orders", rows=2, file_size_bytes=2, hash="h2", key_kind=KEY_KIND_NAME)
 
     if backend == "pg":
         assert repo.get_table_state("orders")["key_kind"] == KEY_KIND_ID
+
+
+def test_set_error_upgrades_a_name_keyed_row_to_the_callers_proof(sync_repo):
+    """The other direction, and why the rule cannot simply be "never touch
+    it": a live table's FIRST failure can land on a key an orphan already
+    holds. The caller resolved this table's registry row, so it passes
+    `'id'`; leaving the row `'name'` makes every provenance-aware reader
+    refuse it and the failure is invisible — the table reads "pending" after
+    failing."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    repo.update_sync(table_id="sales", rows=9, file_size_bytes=9, hash="orphan", key_kind=KEY_KIND_NAME)
+    repo.set_error("sales", "first materialize failed", key_kind=KEY_KIND_ID)
+
+    state = repo.get_table_state("sales")
+    assert state["error"] == "first materialize failed"
+    if backend == "pg":
+        assert state["key_kind"] == KEY_KIND_ID
+
+
+def test_key_kind_is_never_downgraded_to_unknown(sync_repo):
+    """A writer that has not been taught to thread provenance leaves an
+    established claim alone rather than erasing it."""
+    repo, _, backend = sync_repo
+    from src.sync_state_key import KEY_KIND_ID, KEY_KIND_NAME
+
+    for established in (KEY_KIND_ID, KEY_KIND_NAME):
+        repo.clear_for_table("orders")
+        repo.update_sync(table_id="orders", rows=1, file_size_bytes=1, hash="h", key_kind=established)
+        repo.update_sync(table_id="orders", rows=2, file_size_bytes=2, hash="h2")
+        repo.set_error("orders", "boom")
+
+        if backend == "pg":
+            assert repo.get_table_state("orders")["key_kind"] == established
 
 
 def test_set_skipped_stamps_key_kind_on_the_row_it_creates(sync_repo):

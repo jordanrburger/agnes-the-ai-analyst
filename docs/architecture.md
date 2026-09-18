@@ -267,14 +267,27 @@ costs a live table its manifest entry and keeping it mis-advertises.
   manifest build now names the collision in a warning so an operator can end
   it deliberately — syncing that table rewrites its row with real provenance.
   `id == name` rows are not ambiguous and are not reported.
+- **Writes, not just reads.** `key_kind` moves only *upwards* on an upsert
+  (`key_kind_upsert_sql`): `'id'` always wins because it is a proof (a
+  resolver found the registry row), `'name'` is taken only over `'unknown'`
+  because it is the absence of that proof. Both directions of one collision
+  force the asymmetry — a live table's first failure can land on a key an
+  orphan holds, and leaving it `'name'` makes every reader refuse it so the
+  failure is invisible; letting `'name'` win the other way lets a writer whose
+  lookup missed downgrade a healthy resolved row. Unregistering a table
+  likewise clears a key only when no still-registered table resolves to the
+  row under it — `clear_for_table` drops the whole `sync_history` trail, and
+  the id and name namespaces overlap.
 - **Every surface, not just the loud ones.** A keyed `get_table_state(id)` is
   the same collision on a quieter surface — the registry list refuses the
   orphan and then the table page renders it. So the detail views (catalog page,
   chat citation panel), the diagnostics (support bundle, `/api/v2` sample 404
-  detail), the Tables lens delivery map and the incremental-sync **watermark**
-  read all go through the same two helpers; the watermark one matters most,
-  since a foreign `last_sync` there moves `changedSince` forward and silently
-  skips rows rather than merely displaying something wrong.
+  detail), the Tables lens delivery map, the incremental-sync **watermark**
+  read and both **cadence gates** (`filter_due_tables` for the connector path,
+  the materialized pass's own) all go through the same two helpers. The last
+  three matter most: those are not display surfaces. A foreign `last_sync`
+  moves `changedSince` forward and silently skips rows, or suppresses the sync
+  outright so the table is never synced at all.
 
 The migration's backfill (`0125_sync_state_key_kind`) stamps `'name'` only
 where the label cannot attach the row to anything: a key matching **neither** a

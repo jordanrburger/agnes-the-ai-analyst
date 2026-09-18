@@ -10600,29 +10600,72 @@ async def unregister_table(
     # as well keeps the legacy/pre-B1 row covered. `clear_for_table` is a
     # keyed DELETE, so the second call is a no-op when id == name.
     #
-    # Each key is attempted on its own, because they are independent deletes
-    # and this whole block is already best-effort: the registry row is
-    # dropped whether or not the cleanup succeeds, deliberately — a stuck
-    # registry row is worse than a leftover sync_state row, which the very
-    # next unregister (or the same one retried) clears. Wrapping both keys in
-    # ONE try meant a failure on the first silently skipped the second, which
-    # is the partial state this is trying to avoid (Devin Review on #2633).
-    # The log names the key that failed, so a retry is a decision and not a
-    # guess.
-    for _key in dict.fromkeys((table_id, name)):
-        if not _key:
-            continue
-        try:
-            sync_state_repo().clear_for_table(_key)
-        except Exception as e:
-            logger.warning(
-                "Failed to clear sync_state keyed %r for unregistered table %s: %s — "
-                "manifest may still advertise the dropped row to agnes pull; re-running "
-                "the unregister clears it",
-                _key,
-                table_id,
-                e,
-            )
+    # But a key is not a deed. The id and name namespaces are not disjoint —
+    # table A (`id='sales_report'`, `name='sales'`) and table B (`id='sales'`)
+    # can coexist — and `clear_for_table` deletes `sync_state` AND the whole
+    # `sync_history` trail, so clearing A's NAME would destroy B's current
+    # state and its entire history while B is still registered (Devin Review
+    # on #2633). So each candidate key is checked before it is deleted: if
+    # any STILL-REGISTERED table resolves to the row under that key, the row
+    # is that table's and is left alone. The registry row being unregistered
+    # is already gone by this point, so its own rows resolve to nothing and
+    # are cleared; an unresolvable key is at worst an orphan, which the
+    # manifest already withholds.
+    #
+    # Each key is attempted on its own, because they are independent and this
+    # block is best-effort by design: the registry row drops whether or not
+    # the cleanup succeeds — a stuck registry row is worse than a leftover
+    # sync_state row, which re-running the unregister clears. Wrapping both
+    # keys in ONE try meant a failure on the first silently skipped the
+    # second, which is the partial state this is trying to avoid.
+    from src.sync_state_key import registry_row_for_sync_state_row
+
+    try:
+        _live_tables = table_registry_repo().list_all()
+        _live_by_id = {t["id"]: t for t in _live_tables}
+        _live_by_name = {t["name"]: t for t in _live_tables}
+    except Exception as e:
+        # Fail CLOSED: without the registry we cannot prove a row is ours,
+        # and deleting another table's history is not recoverable while
+        # leaving ours behind is.
+        logger.warning(
+            "Could not read the table registry to clear sync_state for unregistered "
+            "table %s: %s — leaving its sync_state rows in place rather than risking "
+            "another table's; re-running the unregister clears them",
+            table_id,
+            e,
+        )
+        _live_by_id = _live_by_name = None
+
+    if _live_by_id is not None and _live_by_name is not None:
+        for _key in dict.fromkeys((table_id, name)):
+            if not _key:
+                continue
+            try:
+                repo_ = sync_state_repo()
+                _row = repo_.get_table_state(_key)
+                if _row is None:
+                    continue
+                _owner = registry_row_for_sync_state_row(_row, _live_by_id, _live_by_name)
+                if _owner is not None:
+                    logger.info(
+                        "Not clearing sync_state keyed %r while unregistering %s — that row "
+                        "belongs to the still-registered table %r (see #2606)",
+                        _key,
+                        table_id,
+                        _owner.get("id"),
+                    )
+                    continue
+                repo_.clear_for_table(_key)
+            except Exception as e:
+                logger.warning(
+                    "Failed to clear sync_state keyed %r for unregistered table %s: %s — "
+                    "manifest may still advertise the dropped row to agnes pull; re-running "
+                    "the unregister clears it",
+                    _key,
+                    table_id,
+                    e,
+                )
 
     audit_repo().log(
         user_id=user.get("id"),

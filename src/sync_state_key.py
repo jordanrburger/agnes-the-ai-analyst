@@ -142,6 +142,37 @@ def registry_row_for_sync_state_row(
     return registry_by_id.get(key) or registry_by_name.get(key)
 
 
+def key_kind_upsert_sql(table: str = "sync_state", excluded: str = "EXCLUDED") -> str:
+    """The ``ON CONFLICT DO UPDATE SET key_kind = <this>`` expression every
+    ``sync_state`` writer shares. Provenance moves only UPWARDS:
+
+    ``'id'``      always wins — it is a PROOF, written by a resolver that
+                  found the table's ``table_registry`` row.
+    ``'name'``    is taken only over ``'unknown'`` — it is the ABSENCE of
+                  that proof (the fallback branch), so it must never
+                  overwrite a claim someone did prove.
+    ``'unknown'`` never overwrites anything.
+
+    Both directions of one collision force this asymmetry. A live table's
+    first failure can land on a primary key an orphan already holds: the
+    caller resolved the registry row and passes ``'id'``, and leaving the row
+    ``'name'`` makes every provenance-aware reader refuse it, so the failure
+    is invisible and the table reads "pending" after failing. Letting
+    ``'name'`` win the other way is the mirror bug — a writer whose registry
+    lookup MISSED (which is exactly what puts it on the name branch) would
+    downgrade a healthy resolved row and make readers refuse THAT. One-way
+    settles both (Devin Review on #2633).
+
+    Postgres-only, like the column: the frozen DuckDB sibling has neither.
+    """
+    return (
+        f"CASE WHEN {excluded}.key_kind = '{KEY_KIND_ID}' THEN '{KEY_KIND_ID}' "
+        f"WHEN {excluded}.key_kind = '{KEY_KIND_NAME}' "
+        f"AND {table}.key_kind <> '{KEY_KIND_ID}' THEN '{KEY_KIND_NAME}' "
+        f"ELSE {table}.key_kind END"
+    )
+
+
 def fetch_sync_state_row_for_registry_row(
     registry_row: dict[str, Any],
     fetch: "Callable[[str], Optional[dict[str, Any]]]",

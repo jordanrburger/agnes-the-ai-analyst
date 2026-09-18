@@ -16,8 +16,9 @@
   the Tables lens delivery map and the incremental-sync watermark read, where
   a foreign row would have moved `changedSince` forward and silently skipped
   rows rather than merely displaying the wrong number — and the per-table
-  **sync schedule** gate, where a foreign `last_sync` suppressed the sync
-  outright, so the live table was never synced at all.
+  **cadence gates** — both the connector path's and the materialized pass's
+  own — where a foreign `last_sync` suppressed the sync outright, so the live
+  table was never synced at all.
 - **The manifest now names the one collision it cannot decide** instead of
   resolving it silently. A row with no provenance keyed by the `id` of a
   differently-named table is either that table's row or an orphan named after
@@ -32,6 +33,11 @@
   migration's backfill labels only rows that match no registered table at all,
   and never guesses on one that might belong to a live one.
 - **Unregistering a table now clears its sync bookkeeping under both its id
-  and its name.** Clearing by name alone left the id-keyed row of a table whose
-  `id` and `name` differ behind, under a string any later table is free to be
-  named — which is how these stale rows came to exist in the first place.
+  and its name, and only where it can prove the row is that table's.**
+  Clearing by name alone left the id-keyed row of a table whose `id` and `name`
+  differ behind, under a string any later table is free to be named — which is
+  how these stale rows came to exist. Clearing blindly by both, however, would
+  delete the current state *and the whole sync history* of a different table
+  that is still registered, since the id and name namespaces are allowed to
+  overlap; a candidate row any still-registered table resolves to is now left
+  alone.

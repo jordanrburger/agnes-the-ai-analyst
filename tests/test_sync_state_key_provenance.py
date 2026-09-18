@@ -389,3 +389,47 @@ def test_manifest_does_not_warn_when_id_equals_name(seeded_app, monkeypatch, cap
         assert client.get("/api/sync/manifest", headers=auth).status_code == 200
 
     assert not [m for m in caplog.messages if "carry no provenance" in m]
+
+
+def test_unregister_does_not_delete_a_still_registered_tables_state(seeded_app):
+    """The id and name namespaces are not disjoint, and `clear_for_table`
+    drops the whole `sync_history` trail as well — so unregistering table A
+    (`name='sales'`) must not erase table B (`id='sales'`), which is still
+    registered. A key is not a deed (Devin Review on #2633).
+    """
+    client, auth = seeded_app["client"], _auth(seeded_app["admin_token"])
+
+    # B first, so its id is the plain slug.
+    rb = client.post(
+        "/api/admin/register-table",
+        headers=auth,
+        json={
+            "name": "Sales",
+            "source_type": "keboola",
+            "bucket": "in.c-crm",
+            "source_table": "s",
+            "query_mode": "local",
+        },
+    )
+    assert rb.status_code == 201, rb.text
+    b_id = rb.json()["id"]
+    assert b_id == "sales"
+
+    from src.repositories import sync_state_repo, table_registry_repo
+    from src.sync_state_key import KEY_KIND_ID
+
+    # A is registered directly: its NAME has to be `sales`, which the
+    # slugifying register-table endpoint would turn into B's id.
+    table_registry_repo().register(id="sales_report", name="sales", source_type="keboola")
+
+    repo = sync_state_repo()
+    repo.update_sync(table_id=b_id, rows=7, file_size_bytes=7, hash="bhash", key_kind=KEY_KIND_ID)
+    assert repo.get_table_state(b_id) is not None
+
+    r = client.delete("/api/admin/registry/sales_report", headers=auth)
+    assert r.status_code in (200, 204), r.text
+
+    surviving = repo.get_table_state(b_id)
+    assert surviving is not None, "unregistering another table erased this one's sync state"
+    assert surviving["hash"] == "bhash"
+    assert repo.get_sync_history(b_id) != []
