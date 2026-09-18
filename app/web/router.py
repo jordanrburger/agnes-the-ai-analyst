@@ -86,6 +86,7 @@ from src.repositories import (
     recipes_repo,
     resource_grants_repo,
     semantic_model_repo,
+    semantic_source_repo,
     store_entities_repo,
     store_lint_repo,
     store_submissions_repo,
@@ -5020,8 +5021,14 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # touched by this feature. RBAC tier matches the rest of the read surface in
 # app/api/semantic_models.py: any authenticated user, filtered through
 # `_can_read_model` (a Data Package grant or a direct `semantic_model` grant
-# — never admin-only). Editing is a later increment; nothing on any of the
-# three pages below offers a write affordance.
+# — never admin-only). These three pages still render the stored document
+# read-only, with no INLINE editor anywhere on them — but the model detail
+# page does now offer a real write affordance: the F3 "detach & override"
+# escape hatch (commit 52d52e772), a `Detach to edit` button available to an
+# admin on Postgres (see semantic_layer_detail.html). It detaches the model
+# from its source's provenance and hands it to the manual editor rather than
+# editing in place, which is why the list and object-detail pages below
+# still carry none of it.
 # ---------------------------------------------------------------------------
 
 _SEMANTIC_LAYER_TABS = ("datasets", "metrics", "constraints", "relationships", "glossary")
@@ -5180,6 +5187,7 @@ def _can_author_semantic_model(user: dict, conn: duckdb.DuckDBPyConnection) -> b
 async def semantic_layer_list(
     request: Request,
     tab: str = Query("models"),
+    source_ref: str | None = Query(None),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5221,13 +5229,91 @@ async def semantic_layer_list(
     # removes the misleading card. Full disambiguation (both reachable) needs a
     # unique-per-row URL, the follow-up noted on `_readable_model_by_slug`.
     readable_rows = readable_semantic_model_rows(user, conn, surface="/semantic-layer")
+    #: Unfiltered — every registry below (the flat metric/glossary tabs, and
+    #: the Model facet's labels) needs the FULL declaring-model index
+    #: regardless of `source_ref`, since a metric or term declared by a model
+    #: from a different source still has to attribute and link correctly even
+    #: while the Models tab itself is narrowed (Devin #2534: filtering this
+    #: set fed a half-populated index to `DeclaringModels`, so a metric from
+    #: the OTHER source silently lost its model link and read as "Defined
+    #: directly").
     newest_by_slug = newest_rows_by_slug(readable_rows)
 
+    # `source_ref` (#2534) narrows the Models tab to one CONFIGURED semantic
+    # source — the admin's `/admin/semantic-sources` "N models" link, which
+    # otherwise lands on every source's models with no way to tell them apart.
+    # Applied strictly on top of the RBAC-filtered rows above: it can only
+    # narrow what the caller could already read, never widen it. An unknown
+    # or empty-provenance value simply matches nothing, rendering the page's
+    # existing empty state rather than erroring.
+    #
+    # Filtered BEFORE the slug dedupe, not after (Devin #2534): a slug is
+    # unique only per (source, source_ref), so two different sources can own
+    # a same-slug model. Deduping first and filtering second would let a
+    # NEWER row from another source win the slug and then get discarded by
+    # the filter, silently hiding the requested source's own (older) row even
+    # though its own count on `/admin/semantic-sources` says it owns one.
+    source_ref_filter = (source_ref or "").strip() or None
+    #: Looked up once, reused below for both the fallback match and the
+    #: banner's display name — a source whose id happens to equal the
+    #: filter value, which is the common (non-legacy) case.
+    src_row = None
+    if source_ref_filter:
+        try:
+            src_row = semantic_source_repo().get(source_ref_filter)
+        except Exception:
+            src_row = None
+
+    if source_ref_filter:
+        # Ownership is the FULL `(source, source_ref)` pair
+        # (`counts_by_provenance`) — `source_ref` alone is not a safe filter
+        # key once `source_ref_filter` names a CONFIGURED source, because a
+        # different provenance label can legitimately reuse the same ref (a
+        # migrated legacy source's own resolved ref, in particular, is
+        # whatever `config.provenance.source_ref` claims — a Keboola
+        # connection id, say — which nothing stops a different adapter from
+        # also using). When `source_ref_filter` resolves to a configured
+        # source, match its FULL resolved pair; only fall back to a bare
+        # `source_ref` match when it does not name one at all — the
+        # `TestSourceRefFilter` cases that filter directly by a model's own
+        # stored `source_ref`, with no `semantic_sources` row behind it
+        # (Devin review, #2534: a ref-only match here also mishandled a
+        # legacy source's own resolved `None` source_ref, which no request
+        # can name directly as a query value — the pair match folds that
+        # case in too, since `resolve_provenance` returns it verbatim).
+        pair = None
+        if src_row:
+            try:
+                from src.semantic.transports import resolve_provenance
+
+                pair = resolve_provenance(src_row)
+            except (ValueError, KeyError):
+                pair = None
+        if pair is not None:
+            label, ref = pair
+            filtered_rows = [
+                row for row in readable_rows if row.get("source") == label and row.get("source_ref") == ref
+            ]
+        else:
+            filtered_rows = [row for row in readable_rows if row.get("source_ref") == source_ref_filter]
+        models_by_slug = newest_rows_by_slug(filtered_rows)
+    else:
+        models_by_slug = newest_by_slug
+
+    #: The banner's display name — the source's own name when `source_ref`
+    #: still names a configured source, the raw value otherwise (the legacy
+    #: `config.provenance` override case, where `source_ref` is not a source
+    #: id at all).
+    source_ref_name = source_ref_filter
+    if source_ref_filter and src_row and src_row.get("name"):
+        source_ref_name = str(src_row["name"])
+
     models = []
-    for row in newest_by_slug.values():
+    for row in models_by_slug.values():
         model = model_of(row)
         models.append(
             {
+                "id": row.get("id"),
                 "slug": row["slug"],
                 "name": row.get("name") or model.get("name") or row["slug"],
                 "description": row.get("description") or model.get("description"),
@@ -5557,6 +5643,8 @@ async def semantic_layer_list(
         glossary_count=glossary_count,
         glossary_count_label=_glossary_count_label(glossary_count),
         can_author_model=_can_author_semantic_model(user, conn),
+        source_ref_filter=source_ref_filter,
+        source_ref_name=source_ref_name,
     )
     return templates.TemplateResponse(request, "semantic_layer_list.html", ctx)
 
@@ -5773,11 +5861,17 @@ async def semantic_layer_detail(
         # accepts as either an id or a slug; a slug-only request on a
         # duplicate-slug model can mutate the newest same-slug row instead
         # of the one on screen (Devin Review on #2467). Passing the id here
-        # closes that for the toolbar; the broader "every cross-link on this
-        # page loses the pin" finding from the same review is the pre-
-        # existing "needs a unique-per-row URL" gap already tracked on
-        # `_readable_model_by_slug`, not fixed here.
+        # closes that for the toolbar.
         resolved_model_id=row.get("id"),
+        # The RAW query param, for every other in-page link (object rows,
+        # cross-links, the filter form, the filter chip's clear link). Devin
+        # review on #2534 closed the broader "every cross-link on this page
+        # loses the pin" finding this comment used to defer: additive only
+        # — a page reached without a pin keeps building plain links, since
+        # there is nothing to preserve — never invented from
+        # `resolved_model_id`, which is always set and would otherwise pin
+        # EVERY link even where the slug already identifies one row.
+        model_id=model_id,
     )
     # F3: the detach/re-attach toolbar buttons POST via fetch(). Their
     # targets are `/api/admin/**` JSON routes, so the CSRF defense that
@@ -5800,6 +5894,7 @@ async def semantic_layer_object(
     slug: str,
     object_id: str,
     request: Request,
+    model_id: str = Query(""),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -5816,6 +5911,15 @@ async def semantic_layer_object(
     dataset/metric/relationship/constraint/ glossary, ``name`` the object's
     ``name`` (``term`` for glossary),
     case-insensitively matched.
+
+    ``model_id`` (Devin review, #2534): the same pin the level-2 detail page
+    accepts, via the same ``_readable_model_for_link`` resolver. That page's
+    own object links now carry it forward whenever the row they resolved
+    was not simply "the newest for this slug" — without it, a model reached
+    by pinning an OLDER same-slug row (two sources sharing a slug, one
+    narrowed via `source_ref`) would have every one of its object links
+    silently resolve back to the NEWEST row instead, opening a different
+    source's document or 404ing.
     """
     from app.web.semantic_layer_view import (
         OBJECT_TYPE_LABELS,
@@ -5830,7 +5934,7 @@ async def semantic_layer_object(
         source_label,
     )
 
-    row = _readable_model_by_slug(slug, user, conn)
+    row = _readable_model_for_link(slug, model_id, user, conn)
     if row is None:
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
 
@@ -5886,6 +5990,15 @@ async def semantic_layer_object(
         object_type=object_type,
         object_type_label=OBJECT_TYPE_LABELS[object_type],
         back_tab=OBJECT_TYPE_TAB[object_type],
+        # The RAW `model_id` query param this route itself resolved through
+        # — same reasoning as the level-2 page's own `model_id` context key:
+        # additive only, threaded into this page's own links (the back link,
+        # "see the model", a relationship's dataset links, the provenance
+        # rail's Model link) so a reader who arrived pinned does not lose it
+        # one hop further in. Never invented from the resolved row's own id,
+        # which is always set and would otherwise pin every link even where
+        # the slug already identifies one row (Devin review, #2534).
+        model_id=model_id,
         obj=obj,
         object_name=obj.get("name") or obj.get("term") or object_name,
         fields=dataset_field_rows(obj) if object_type == "dataset" else None,
