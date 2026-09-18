@@ -533,12 +533,25 @@ class UsageRepository:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _anchor_col(anchor: str | None) -> str:
+        """The column the sessions browser windows on.
+
+        'started' windows on when the analyst ran the session; 'uploaded'
+        (the browser's default) on when it ARRIVED, so late queue catch-ups
+        stay visible in recent windows. COALESCE guards rows that predate the
+        v105 backfill. Shared by `_sessions_where` and `sessions_facets` —
+        a facet computed on a different anchor than the listing it filters
+        can offer a value with no rows, or omit one whose rows are on screen.
+        """
+        return "COALESCE(uploaded_at, started_at)" if anchor == "uploaded" else "started_at"
+
+    @staticmethod
     def _sessions_where(filters: dict) -> tuple[str, list]:
         # anchor: 'started' windows on when the analyst ran the session;
         # 'uploaded' (browser default) on when it ARRIVED — late queue
         # catch-ups stay visible in recent windows (spec Phase C).
         # COALESCE guards rows that predate the v105 backfill.
-        anchor_col = "COALESCE(uploaded_at, started_at)" if filters.get("anchor") == "uploaded" else "started_at"
+        anchor_col = UsageRepository._anchor_col(filters.get("anchor"))
         where = [f"{anchor_col} >= ?"]
         params: list = [filters["since"]]
         if filters.get("username"):
@@ -683,6 +696,13 @@ class UsageRepository:
         ``model`` is ``None`` for rows whose ``primary_model`` was never
         recorded — its own group, never folded into a neighbour, so the price
         table's own "unknown model" guardrail is what decides it.
+
+        Each group also reports ``sessions`` and ``measured_sessions`` (those
+        with a non-zero token total). Without that count a window whose
+        summaries carry no usage yet sums to a perfectly ordinary ``0.0``,
+        and the caller cannot tell "spent nothing" from "nothing recorded" —
+        the same distinction the per-row projection makes by pricing an
+        all-zero row to ``None``.
         """
         where_sql, params = self._sessions_where(filters)
         rows = self.conn.execute(
@@ -690,7 +710,9 @@ class UsageRepository:
                       SUM(COALESCE(input_tokens, 0)),
                       SUM(COALESCE(output_tokens, 0)),
                       SUM(COALESCE(cache_read_tokens, 0)),
-                      SUM(COALESCE(cache_creation_tokens, 0))
+                      SUM(COALESCE(cache_creation_tokens, 0)),
+                      COUNT(*),
+                      SUM(CASE WHEN ({self._TOKENS_SUM}) > 0 THEN 1 ELSE 0 END)
                FROM usage_session_summary WHERE {where_sql}
                GROUP BY primary_model""",
             params,
@@ -702,6 +724,8 @@ class UsageRepository:
                 "output_tokens": int(r[2] or 0),
                 "cache_read_tokens": int(r[3] or 0),
                 "cache_creation_tokens": int(r[4] or 0),
+                "sessions": int(r[5] or 0),
+                "measured_sessions": int(r[6] or 0),
             }
             for r in rows
         ]
@@ -716,25 +740,33 @@ class UsageRepository:
         ).fetchall()
         return {r[0].rsplit("/", 1)[-1] for r in rows if r[0]}
 
-    def sessions_facets(self, since: datetime) -> dict:
+    def sessions_facets(self, since: datetime, anchor: str | None = "uploaded") -> dict:
         """Distinct usernames + models + surfaces present in
-        usage_session_summary for the window."""
+        usage_session_summary for the window.
+
+        Windowed on the SAME anchor as the listing these dropdowns filter
+        (default: arrival). A facet on `started_at` beside a listing on
+        arrival drops a value whose sessions are on screen — a chat exported
+        today from a month-old conversation vanishes from the Surface
+        dropdown while its row is in the table.
+        """
+        anchor_col = self._anchor_col(anchor)
         users = self.conn.execute(
             "SELECT username, COUNT(*) AS n FROM usage_session_summary "
-            "WHERE started_at >= ? AND username IS NOT NULL "
+            f"WHERE {anchor_col} >= ? AND username IS NOT NULL "
             "GROUP BY username ORDER BY n DESC LIMIT 50",
             [since],
         ).fetchall()
         models = self.conn.execute(
             "SELECT primary_model, COUNT(*) AS n FROM usage_session_summary "
-            "WHERE started_at >= ? AND primary_model IS NOT NULL "
+            f"WHERE {anchor_col} >= ? AND primary_model IS NOT NULL "
             "GROUP BY primary_model ORDER BY n DESC LIMIT 30",
             [since],
         ).fetchall()
         sources = self.conn.execute(
             f"SELECT CASE WHEN {self._CHAT_FILE_PREDICATE} THEN 'chat' ELSE 'cli' END AS src, "
             "COUNT(*) AS n FROM usage_session_summary "
-            "WHERE started_at >= ? GROUP BY src ORDER BY n DESC",
+            f"WHERE {anchor_col} >= ? GROUP BY src ORDER BY n DESC",
             [since],
         ).fetchall()
         return {

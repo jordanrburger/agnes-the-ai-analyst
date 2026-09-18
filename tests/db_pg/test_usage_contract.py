@@ -2048,3 +2048,64 @@ def test_facets_report_the_surfaces_with_counts(usage_repo):
 
     facets = repo.sessions_facets(now - timedelta(days=1))
     assert {s["value"]: s["count"] for s in facets["sources"]} == {"chat": 1, "cli": 2}
+
+
+def test_token_totals_report_how_many_sessions_were_actually_measured(usage_repo):
+    """A window of unprocessed summaries sums to a perfectly ordinary 0.0.
+    The counts are what let the caller tell that from "spent nothing"."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    _seed_summary(repo, session_file="m/measured.jsonl", username="a@x", started_at=now,
+                  primary_model="claude-haiku-4-5", input_tokens=10)
+    _seed_summary(repo, session_file="m/blank1.jsonl", username="a@x", started_at=now,
+                  primary_model="claude-haiku-4-5")
+    _seed_summary(repo, session_file="m/blank2.jsonl", username="a@x", started_at=now,
+                  primary_model="claude-haiku-4-5")
+
+    (group,) = repo.sessions_token_totals_by_model({"since": now - timedelta(days=1)})
+    assert group["sessions"] == 3
+    assert group["measured_sessions"] == 1
+
+
+def test_facets_window_on_the_same_anchor_as_the_listing(usage_repo):
+    """A chat exported today from a month-old conversation is IN the default
+    (arrival-anchored) listing, so its surface has to be offerable for that
+    window — a facet on `started_at` alone would drop it."""
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=30)
+    repo.upsert_summary(
+        {
+            "session_file": "u-9/chat-late.jsonl",
+            "session_id": "late",
+            "username": "late@example.com",
+            "started_at": old,
+            "ended_at": old,
+            "uploaded_at": now,
+            "active_seconds": 10,
+            "wall_seconds": 20,
+            "user_messages": 1,
+            "tool_calls": 0,
+            "tool_errors": 0,
+            "primary_model": "claude-sonnet-4-6",
+        },
+        processor_version=1,
+    )
+    since = now - timedelta(days=1)
+
+    arrival = repo.sessions_facets(since)
+    assert "late@example.com" in {u["value"] for u in arrival["users"]}
+    assert "chat" in {s["value"] for s in arrival["sources"]}
+    # …and the listing it filters agrees, which is the whole point.
+    rows = repo.sessions_list(
+        {"since": since, "anchor": "uploaded"},
+        sort_col="started_at",
+        direction="DESC",
+        limit=10,
+        offset=0,
+    )
+    assert "u-9/chat-late.jsonl" in {r["session_file"] for r in rows}
+
+    # The session's own clock still excludes it under the 'started' anchor.
+    started = repo.sessions_facets(since, anchor="started")
+    assert "late@example.com" not in {u["value"] for u in started["users"]}

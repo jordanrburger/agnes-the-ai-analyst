@@ -52,6 +52,21 @@ def _window_since(since_minutes: int) -> datetime:
 #: ``src.llm_pricing.cost_usd`` takes them.
 _TOKEN_KINDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
+#: Honesty marker on every cost this module reports, in the spirit of
+#: `chat-cost`'s `cache_accounting` / `priced_as`.
+#:
+#: A summary row pools the whole transcript's tokens into four counters and
+#: keeps ONE `primary_model` — the model that wrote the most assistant
+#: messages (`services/session_processors/usage_lib.py::compute_summary`).
+#: So a session that switched models mid-run is charged entirely at its
+#: primary model's rates: exact for the overwhelmingly common single-model
+#: session, an approximation for a mixed one, and the summary carries
+#: nothing that would let this layer tell the two apart. Pricing each
+#: (session, model) pair exactly needs the per-turn `usage_turns` rows,
+#: which exist only on the Postgres app-state backend — tracked as a
+#: follow-up on #2649 rather than smuggled in behind an unmarked number.
+_COST_BASIS = "primary_model"
+
 
 def _token_counts(row: dict) -> dict[str, int]:
     return {k: int(row.get(k) or 0) for k in _TOKEN_KINDS}
@@ -158,6 +173,7 @@ def list_sessions(
         # Deriving per response also means a price-table correction reprices
         # history on the next render instead of needing a backfill.
         d["total_tokens"], d["cost_usd"] = _tokens_and_cost(d)
+        d["cost_basis"] = _COST_BASIS
         out.append(d)
     return {
         "rows": out,
@@ -207,6 +223,15 @@ def kpis(
     tokens_total = sum(sum(_token_counts(g).values()) for g in by_model)
     cost_total = sum(_cost_of(g.get("model"), _token_counts(g)) for g in by_model)
 
+    # How much of the window that figure actually covers. The rows already
+    # price a session with no counters to `None`; summing the same sessions
+    # into a confident `$0.00` here would say the opposite about the same
+    # data. `none` -> the total is withheld; `partial` -> it is a floor.
+    measured = sum(int(g.get("measured_sessions") or 0) for g in by_model)
+    sessions_seen = sum(int(g.get("sessions") or 0) for g in by_model)
+    unmeasured = max(sessions_seen - measured, 0)
+    coverage = "complete" if not unmeasured else ("partial" if measured else "none")
+
     return {
         "sessions_total": k["sessions_total"],
         "distinct_users": k["distinct_users"],
@@ -215,17 +240,25 @@ def kpis(
         "tool_errors_total": k["tool_errors_total"],
         "tool_error_rate": round(error_rate, 4),
         "tokens_total": tokens_total,
-        "cost_usd_total": round(cost_total, 6),
+        "cost_usd_total": None if coverage == "none" else round(cost_total, 6),
+        "cost_coverage": coverage,
+        "measured_sessions": measured,
+        "unmeasured_sessions": unmeasured,
+        "cost_basis": _COST_BASIS,
     }
 
 
 @router.get("/facets")
 def facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
+    anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
     _user: dict = Depends(require_admin),
 ):
+    """Dropdown options for the listing — windowed on the listing's OWN
+    anchor (arrival by default), so a value can never be missing from a
+    dropdown while its sessions are in the table below it."""
     since = _window_since(since_minutes)
-    return usage_repo().sessions_facets(since)
+    return usage_repo().sessions_facets(since, anchor=anchor)
 
 
 # ---------------------------------------------------------------------------

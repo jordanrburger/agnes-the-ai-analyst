@@ -231,6 +231,22 @@ that mixes models. A session whose counters are all absent shows a dash, not
 `$0.00`: the processor may simply not have summed that file yet, and that is
 not a measurement of zero spend.
 
+Two honesty markers, both load-bearing, mirroring `chat-cost`'s:
+
+- **`cost_basis`** is `primary_model`. A summary row pools the whole
+  transcript's tokens into four counters and keeps one model — the one that
+  wrote the most assistant messages — so a session that switched models
+  mid-run is charged entirely at that model's rates. Exact for a
+  single-model session, an approximation for a mixed one, and the summary
+  carries nothing that would distinguish them. Pricing each `(session,
+  model)` pair exactly needs the per-turn `usage_turns` rows, which exist
+  only on Postgres.
+- **`cost_coverage`** is `complete`, `partial` or `none`, with
+  `measured_sessions` / `unmeasured_sessions` beside it. `none` withholds
+  `cost_usd_total` entirely (a window of freshly uploaded, not-yet-summed
+  sessions is unknown spend, not zero); `partial` marks the total as a
+  floor, which the page renders as "at least $X" and the CLI as "≥ $X".
+
 Cost is **derived per response, not stored**, so a correction to the price
 table reprices history on the next render with no backfill. The consequence
 is that it cannot be sorted on — sorting runs in SQL, and putting the price

@@ -148,7 +148,7 @@
       <span class="obs-kpi-sub" id="skpi-rate-sub">—</span>
     </button>
     <button class="obs-kpi" data-quick="cost" type="button"
-            title="Priced per session on its own model — input, output and both cache kinds — by the same table the rest of Agnes bills with.">
+            title="Priced per session on its own primary model — input, output and both cache kinds — by the same table the rest of Agnes bills with. A session that switched models mid-run is charged at its primary model's rates; the summary row keeps only that one model.">
       <span class="obs-kpi-label">Cost</span>
       <span class="obs-kpi-value" id="skpi-cost">—</span>
       <span class="obs-kpi-sub" id="skpi-tokens">—</span>
@@ -398,8 +398,25 @@
     $('skpi-rate-sub').textContent = fmtN(d.tool_errors_total) + ' of '
       + fmtN(d.tool_calls_total) + ' tool calls';
     $('skpi-cost').textContent   = fmtCost(d.cost_usd_total);
-    $('skpi-tokens').textContent = fmtTokens(d.tokens_total) + ' tokens';
+    $('skpi-tokens').textContent = costCoverageNote(d);
     renderNarrative(d);
+  }
+  // What the window's cost figure actually covers. `none` means no session in
+  // it carries token counters at all — the server withholds the total rather
+  // than reporting the `$0.00` those same sessions render as a dash.
+  function costCoverageNote(d) {
+    const tokens = fmtTokens(d.tokens_total) + ' tokens';
+    if (d.cost_coverage === 'complete' || d.cost_coverage == null) return tokens;
+    const seen = (d.measured_sessions || 0) + (d.unmeasured_sessions || 0);
+    return tokens + ' · ' + fmtN(d.measured_sessions) + ' of ' + fmtN(seen) + ' sessions measured';
+  }
+  function costPhrase(d) {
+    if (d.cost_coverage === 'none') {
+      return 'spend <b>unknown</b> (no session in this window has usage recorded yet)';
+    }
+    // A partial window's total is a floor, not a bill — say "at least".
+    const lead = d.cost_coverage === 'partial' ? 'at least ' : '';
+    return lead + '<b>' + fmtCost(d.cost_usd_total) + '</b> spent';
   }
   function renderNarrative(d) {
     const win = winLabel(state.window);
@@ -419,7 +436,7 @@
       ' · <b>' + fmtN(d.distinct_users) + '</b> users' +
       ' · <b>' + fmtN(d.error_sessions) + '</b> with errors' +
       ' · tool error rate <b>' + (d.tool_error_rate * 100).toFixed(2) + '%</b>' +
-      ' · <b>' + fmtCost(d.cost_usd_total) + '</b> spent' + f + '.';
+      ' · ' + costPhrase(d) + f + '.';
   }
 
   async function loadTable() {

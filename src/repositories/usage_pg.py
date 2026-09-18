@@ -620,9 +620,18 @@ class UsagePgRepository:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _anchor_col(anchor: str | None) -> str:
+        """Anchor mirror of the DuckDB sibling (browser default: uploaded).
+
+        Shared by `_sessions_where` and `sessions_facets`: a facet windowed
+        on a different anchor than the listing it filters can omit a value
+        whose rows are on screen.
+        """
+        return "COALESCE(uploaded_at, started_at)" if anchor == "uploaded" else "started_at"
+
+    @staticmethod
     def _sessions_where(filters: dict) -> tuple[str, dict]:
-        # anchor mirror of the DuckDB sibling (browser default: uploaded)
-        anchor_col = "COALESCE(uploaded_at, started_at)" if filters.get("anchor") == "uploaded" else "started_at"
+        anchor_col = UsagePgRepository._anchor_col(filters.get("anchor"))
         where = [f"{anchor_col} >= :since"]
         params: dict = {"since": filters["since"]}
         if filters.get("username"):
@@ -696,7 +705,9 @@ class UsagePgRepository:
         """Mirror of ``UsageRepository.sessions_token_totals_by_model`` — the
         window's token counters GROUPED BY model, so the caller prices each
         model's usage at its own rate instead of charging a pooled total at
-        whichever one it picked."""
+        whichever one it picked. Each group also carries ``sessions`` and
+        ``measured_sessions`` so the caller can tell a cheap window from an
+        unrecorded one."""
         where_sql, params = self._sessions_where(filters)
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -705,7 +716,9 @@ class UsagePgRepository:
                               SUM(COALESCE(input_tokens, 0)),
                               SUM(COALESCE(output_tokens, 0)),
                               SUM(COALESCE(cache_read_tokens, 0)),
-                              SUM(COALESCE(cache_creation_tokens, 0))
+                              SUM(COALESCE(cache_creation_tokens, 0)),
+                              COUNT(*),
+                              SUM(CASE WHEN ({_TOKENS_SUM}) > 0 THEN 1 ELSE 0 END)
                        FROM usage_session_summary WHERE {where_sql}
                        GROUP BY primary_model"""
                 ),
@@ -718,6 +731,8 @@ class UsagePgRepository:
                 "output_tokens": int(r[2] or 0),
                 "cache_read_tokens": int(r[3] or 0),
                 "cache_creation_tokens": int(r[4] or 0),
+                "sessions": int(r[5] or 0),
+                "measured_sessions": int(r[6] or 0),
             }
             for r in rows
         ]
@@ -733,14 +748,16 @@ class UsagePgRepository:
             ).fetchall()
         return {r[0].rsplit("/", 1)[-1] for r in rows if r[0]}
 
-    def sessions_facets(self, since: datetime) -> dict:
+    def sessions_facets(self, since: datetime, anchor: str | None = "uploaded") -> dict:
         """Distinct usernames + models + surfaces present in
-        usage_session_summary for the window."""
+        usage_session_summary for the window, on the SAME anchor as the
+        listing these dropdowns filter (default: arrival)."""
+        anchor_col = self._anchor_col(anchor)
         with self._engine.connect() as conn:
             users = conn.execute(
                 sa.text(
                     "SELECT username, COUNT(*) AS n FROM usage_session_summary "
-                    "WHERE started_at >= :since AND username IS NOT NULL "
+                    f"WHERE {anchor_col} >= :since AND username IS NOT NULL "
                     "GROUP BY username ORDER BY n DESC LIMIT 50"
                 ),
                 {"since": since},
@@ -748,7 +765,7 @@ class UsagePgRepository:
             models = conn.execute(
                 sa.text(
                     "SELECT primary_model, COUNT(*) AS n FROM usage_session_summary "
-                    "WHERE started_at >= :since AND primary_model IS NOT NULL "
+                    f"WHERE {anchor_col} >= :since AND primary_model IS NOT NULL "
                     "GROUP BY primary_model ORDER BY n DESC LIMIT 30"
                 ),
                 {"since": since},
@@ -757,7 +774,7 @@ class UsagePgRepository:
                 sa.text(
                     f"SELECT CASE WHEN {_CHAT_FILE_PREDICATE} THEN 'chat' ELSE 'cli' END AS src, "
                     "COUNT(*) AS n FROM usage_session_summary "
-                    "WHERE started_at >= :since GROUP BY 1 ORDER BY n DESC"
+                    f"WHERE {anchor_col} >= :since GROUP BY 1 ORDER BY n DESC"
                 ),
                 {"since": since},
             ).fetchall()

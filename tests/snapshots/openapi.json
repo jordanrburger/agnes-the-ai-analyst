@@ -34731,6 +34731,7 @@
     },
     "/api/admin/sessions/facets": {
       "get": {
+        "description": "Dropdown options for the listing \u2014 windowed on the listing's OWN\nanchor (arrival by default), so a value can never be missing from a\ndropdown while its sessions are in the table below it.",
         "operationId": "facets_api_admin_sessions_facets_get",
         "parameters": [
           {
@@ -34743,6 +34744,17 @@
               "minimum": 1,
               "title": "Since Minutes",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "default": "uploaded",
+              "pattern": "^(started|uploaded)$",
+              "title": "Anchor",
+              "type": "string"
             }
           },
           {

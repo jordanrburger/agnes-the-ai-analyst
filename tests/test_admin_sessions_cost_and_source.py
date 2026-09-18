@@ -279,3 +279,163 @@ class TestSurfaceFilter:
         sources = {s["value"]: s["count"] for s in resp.json()["sources"]}
         assert sources["chat"] == 1
         assert sources["cli"] == 2
+
+
+class TestCostCoverage:
+    """PR #2653 review: the rows call an all-zero session unmeasured, so the
+    KPI must not quietly present the same window as a complete bill."""
+
+    def test_a_window_with_nothing_measured_reports_null_not_zero(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "cov/a.jsonl")
+            _seed_session(conn, "cov/b.jsonl")
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["cost_usd_total"] is None
+        assert d["cost_coverage"] == "none"
+        assert (d["measured_sessions"], d["unmeasured_sessions"]) == (0, 2)
+
+    def test_a_partly_measured_window_says_so_and_bills_the_measured_part(self, seeded_app):
+        from src.db import get_system_db
+        from src.llm_pricing import cost_usd
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "cov/measured.jsonl", model="claude-haiku-4-5", input_tokens=10_000)
+            _seed_session(conn, "cov/blank.jsonl")
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["cost_usd_total"] == pytest.approx(cost_usd(model="claude-haiku-4-5", input_tokens=10_000))
+        assert d["cost_coverage"] == "partial"
+        assert (d["measured_sessions"], d["unmeasured_sessions"]) == (1, 1)
+
+    def test_a_fully_measured_window_is_complete(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "cov/one.jsonl", input_tokens=5)
+        finally:
+            conn.close()
+
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert d["cost_coverage"] == "complete"
+        assert d["unmeasured_sessions"] == 0
+
+    def test_an_empty_window_is_complete_at_zero(self, seeded_app):
+        """Nothing to measure is not the same as something unmeasured."""
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        d = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 1},
+        ).json()
+        assert d["cost_usd_total"] == 0.0
+        assert d["cost_coverage"] == "complete"
+
+    def test_both_surfaces_name_the_rate_basis(self, seeded_app):
+        """A summary row pools every model's tokens and keeps one
+        `primary_model`, so a session that switched models is charged at one
+        rate. Say so rather than letting the figure pass as exact."""
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "basis/one.jsonl", input_tokens=100)
+        finally:
+            conn.close()
+
+        row = next(r for r in _rows(c, token) if r["session_file"] == "basis/one.jsonl")
+        assert row["cost_basis"] == "primary_model"
+        kpis = c.get(
+            "/api/admin/sessions/kpis",
+            headers=_auth(token),
+            params={"since_minutes": 60},
+        ).json()
+        assert kpis["cost_basis"] == "primary_model"
+
+
+class TestFacetsFollowTheListingWindow:
+    """PR #2653 review: the listing windows on ARRIVAL by default, so a facet
+    computed on `started_at` can omit a value whose sessions are on screen."""
+
+    def _seed_late_upload(self, conn) -> None:
+        conn.execute(
+            """
+            INSERT INTO usage_session_summary
+              (session_file, session_id, username, started_at, ended_at, uploaded_at,
+               active_seconds, wall_seconds, user_messages, assistant_messages,
+               tool_calls, tool_errors, skill_invocations, subagent_dispatches,
+               mcp_calls, slash_commands, distinct_tools, distinct_skills,
+               primary_model, input_tokens, output_tokens, cache_read_tokens,
+               cache_creation_tokens, processor_version)
+            VALUES ('u-9/chat-late.jsonl', 'late', 'late@example.com',
+                    current_timestamp - INTERVAL 30 DAY,
+                    current_timestamp - INTERVAL 30 DAY,
+                    current_timestamp,
+                    10, 30, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'claude-sonnet-4-6', 1, 1, 0, 0, 2)
+            """
+        )
+
+    def test_a_late_upload_keeps_its_surface_in_the_dropdown(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_late_upload(conn)
+        finally:
+            conn.close()
+
+        # It is IN the listing for a 24h window (arrival anchor, the default)…
+        files = [r["session_file"] for r in _rows(c, token, since_minutes=1440)]
+        assert "u-9/chat-late.jsonl" in files
+
+        # …so the surface it belongs to has to be offerable for that window.
+        facets = c.get(
+            "/api/admin/sessions/facets",
+            headers=_auth(token),
+            params={"since_minutes": 1440},
+        ).json()
+        assert "chat" in {s["value"] for s in facets["sources"]}
+        assert "late@example.com" in {u["value"] for u in facets["users"]}
+
+    def test_the_started_anchor_still_windows_on_the_session_itself(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            self._seed_late_upload(conn)
+        finally:
+            conn.close()
+
+        facets = c.get(
+            "/api/admin/sessions/facets",
+            headers=_auth(token),
+            params={"since_minutes": 1440, "anchor": "started"},
+        ).json()
+        assert "late@example.com" not in {u["value"] for u in facets["users"]}
