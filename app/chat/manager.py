@@ -993,6 +993,12 @@ class ChatManager:
         # running: one more harvest is due once that one finishes (a set, so
         # any number of deferrals collapse into a single re-run).
         self._harvest_rerun: set[str] = set()
+        # Sessions being torn down: no further turn-end harvest may be
+        # scheduled for them (`quiesce_harvests`). Without this a `done`
+        # frame arriving between the delete's own harvest and `kill()` could
+        # start a background harvest that then reads a sandbox being
+        # destroyed under it (Devin review round 6 on #2489).
+        self._harvest_closed: set[str] = set()
         # PR #2487 review: per-session mutex shared by EVERY
         # `harvest_session_now` caller — the turn-end hook and the
         # `DELETE /api/v1/sessions/{id}` route alike. `_harvest_tasks` above
@@ -1852,6 +1858,15 @@ class ChatManager:
         # nothing in practice; it is bounded anyway rather than trusted to.
         await self._cancel_prewarms(_remaining())
 
+        # Harvests next, and AWAITED rather than cancelled (Devin review round
+        # 6): a harvest is mid-upload to the object store with its
+        # `agent_artifacts` row not yet written, so killing it can leave bytes
+        # with no row — and it reads the very sandboxes the loop below is
+        # about to pause or kill. Bounded by the same drain budget: a harvest
+        # that outlives it is cancelled, which is still better than holding
+        # the lifespan open until SIGKILL drains nothing at all.
+        await self._settle_harvests(_remaining())
+
         # The idle reaper pauses/kills sessions on its own 60s tick. Leaving
         # it running across the drain lets it mutate the very sessions this
         # loop is walking (and leaves a task pending when the loop closes),
@@ -1906,6 +1921,32 @@ class ChatManager:
                     # one was cancelled mid-drain, so it counts as undrained.
                     self._log_drain_budget_exhausted(handled - {chat_id})
                     return
+
+    async def _settle_harvests(self, remaining: float | None) -> None:
+        """Wait for in-flight artifact harvests, then stop scheduling more.
+
+        Called once, at the top of the drain. Every harvest in
+        ``_harvest_tasks`` is awaited within ``remaining``; whatever is left
+        running past it is cancelled and logged, and deferred re-runs are
+        dropped — the process is going away, and a harvest that starts now
+        would read a sandbox the drain is tearing down.
+        """
+        tasks = [t for t in self._harvest_tasks.values() if not t.done()]
+        self._harvest_rerun.clear()
+        self._harvest_closed.update(self._harvest_tasks.keys())
+        if not tasks:
+            return
+        logger.info("shutdown: waiting for %d in-flight artifact harvest(s)", len(tasks))
+        _done, pending = await asyncio.wait(tasks, timeout=remaining)
+        for task in pending:
+            task.cancel()
+        if pending:
+            logger.warning(
+                "shutdown: %d artifact harvest(s) did not finish within the drain budget — cancelled",
+                len(pending),
+            )
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait(pending, timeout=1.0)
 
     async def _cancel_prewarms(self, remaining: float | None) -> None:
         """Cancel every in-flight pre-warm and wait for them to settle.
@@ -4186,6 +4227,10 @@ class ChatManager:
         so it is re-run once when it finishes. Deferrals collapse (a flag,
         not a queue), so a chatty session can never build a backlog.
         """
+        if live.chat_id in self._harvest_closed:
+            # The session is being deleted; its final harvest is the delete
+            # path's own, which runs before the sandbox goes away.
+            return
         existing = self._harvest_tasks.get(live.chat_id)
         if existing is not None and not existing.done():
             self._harvest_rerun.add(live.chat_id)
@@ -4203,6 +4248,29 @@ class ChatManager:
                 self._schedule_artifact_harvest(live)
 
         task.add_done_callback(_forget)
+
+    async def quiesce_harvests(self, session_id: str) -> None:
+        """Stop this session's turn-end harvesting and wait for one in flight.
+
+        Called by `DELETE /api/v1/sessions/{id}` BEFORE its own harvest and
+        before `kill()`. The harvest gate alone is not enough there: it
+        serializes two harvests against each other, but nothing stopped a
+        background turn-end harvest from starting (or resuming from its
+        deferred re-run) after the delete's harvest returned and then reading
+        a sandbox `kill()` was already tearing down — a truncated harvest, and
+        rows for files whose bytes never made it (Devin review round 6).
+
+        Idempotent, and never raises: a delete must not fail because a
+        harvest did. The flag is cleared by `kill()`, by which point the
+        session's pump is gone and nothing can schedule another.
+        """
+        self._harvest_closed.add(session_id)
+        self._harvest_rerun.discard(session_id)
+        task = self._harvest_tasks.get(session_id)
+        if task is not None and not task.done():
+            logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
 
     async def harvest_session_now(self, session_id: str) -> HarvestSummary:
         """Serialized entry point for :meth:`_harvest_session_locked` — see
@@ -6376,6 +6444,11 @@ class ChatManager:
         except Exception:
             logger.warning("preview-token revocation failed for %s on kill (non-fatal)", chat_id)
         live = self._live.pop(chat_id, None)
+        # The session is gone from `_live`, so nothing can schedule another
+        # turn-end harvest for it; the `quiesce_harvests` flag has done its
+        # job and is dropped rather than accumulating one entry per deleted
+        # session for the process's lifetime.
+        self._harvest_closed.discard(chat_id)
         if live is None:
             # Multi-replica gate lift: kill() used to be process-local — a
             # DELETE /api/chat/sessions/{id}, /agnes-new, or New-session

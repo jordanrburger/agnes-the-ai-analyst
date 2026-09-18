@@ -998,6 +998,17 @@ async def _harvest_before_kill(manager: Any, session_id: str) -> None:
     No-ops (never raises) when the manager has no such helper — a fake or a
     manager shape that predates it — or when the helper itself fails.
     """
+    # Stop (and join) the turn-end harvest FIRST: the gate below serializes
+    # two harvests against each other, but nothing else stopped a background
+    # one from starting after ours returned and reading a sandbox `kill()` was
+    # already destroying (Devin review round 6).
+    quiesce = getattr(manager, "quiesce_harvests", None)
+    if quiesce is not None:
+        try:
+            await quiesce(session_id)
+        except Exception:
+            logger.exception("delete_session: quiescing harvests failed for %s", session_id)
+
     harvest = getattr(manager, "harvest_session_now", None)
     if harvest is None:
         return
@@ -1070,8 +1081,9 @@ def _artifact_cursor_decode(cursor: str) -> tuple:
     Opaque on purpose (`command-ux.md`): callers carry it verbatim and never
     construct one, which keeps the pagination key an implementation detail.
     It carries BOTH halves of the key because the repository pages on the key
-    itself — so resuming does not depend on the row it names still existing
-    (artifacts are deleted with their agent).
+    itself; the caller additionally checks that the row still exists in this
+    session before paging from it (see the route), so a token for a row that
+    is gone is refused rather than silently resumed from.
     """
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
@@ -1093,17 +1105,29 @@ async def list_session_artifacts(
 
     The response is the project's standard cursor envelope (`command-ux.md`):
     `{data, has_more, next_cursor}`. `next_cursor` is opaque — carry it back
-    verbatim as `cursor` for the next page, never build one. An unknown or
-    malformed cursor is `400 invalid_cursor` rather than a silent restart from
-    the beginning, which would loop a polling client forever.
+    verbatim as `cursor` for the next page, never build one. A cursor that cannot
+    be decoded, or that names a row this session does not (or no longer) have,
+    is `400 invalid_cursor` — never a silent restart from the beginning, and
+    never a page from a position that means nothing.
 
     Paging is over `(created_at, id)` — `created_at` alone ties within a single
     harvest, and an unstable order would skip or repeat rows across pages. The
     keyset and the limit are pushed into the repository query (both backends),
     so the work per request is one page, never the session's whole history.
     """
-    after = _artifact_cursor_decode(cursor) if cursor is not None else None
-    page, has_more = agent_artifacts_repo().page_for_session(principal.session.id, limit=limit, after=after)
+    repo = agent_artifacts_repo()
+    after = None
+    if cursor is not None:
+        after = _artifact_cursor_decode(cursor)
+        # Syntax is not enough (Devin review round 6): a well-formed token for
+        # a key this session never issued would silently page from a made-up
+        # position. One lookup proves it is a cursor we handed out, for THIS
+        # session; anything else is the documented `invalid_cursor` rather
+        # than a plausible-looking wrong page.
+        row = repo.get(after[1])
+        if row is None or row.get("session_id") != principal.session.id:
+            raise HTTPException(status_code=400, detail={"code": "invalid_cursor"})
+    page, has_more = repo.page_for_session(principal.session.id, limit=limit, after=after)
     return {
         "data": [
             {
