@@ -41,3 +41,20 @@ def test_wrong_prefix_raises():
     junk = base64.urlsafe_b64encode(b"x:7").decode().rstrip("=")
     with pytest.raises(ValueError):
         decode_cursor(junk)
+
+
+def test_a_corrupted_cursor_is_rejected_not_silently_repaired():
+    """Devin #2529: the permissive base64 decoder DISCARDS out-of-alphabet
+    characters, so `bzox!!` decoded to `o:1` and was accepted as a valid
+    page-two cursor. A cursor is opaque server-issued state — corruption
+    must surface as `invalid_cursor`, not as a different page."""
+    with pytest.raises(ValueError):
+        decode_cursor("bzox!!")
+
+
+def test_urlsafe_alphabet_still_round_trips():
+    """`-`/`_` are the URL-safe alphabet's own characters — strict decoding
+    must keep accepting them, which is why the decoder passes `altchars`
+    rather than dropping to the standard alphabet."""
+    for offset in (0, 1, 62, 63, 1000, 987654321):
+        assert decode_cursor(encode_cursor(offset)) == offset

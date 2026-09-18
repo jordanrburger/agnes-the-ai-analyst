@@ -69,7 +69,14 @@ def decode_cursor(cursor: str | None) -> int:
         return 0
     padded = cursor + "=" * (-len(cursor) % 4)
     try:
-        raw = base64.urlsafe_b64decode(padded.encode()).decode()
+        # `validate=True`, and therefore `b64decode(..., altchars=...)`
+        # rather than `urlsafe_b64decode` (which cannot be strict): the
+        # permissive decoder DISCARDS characters outside the alphabet, so a
+        # corrupted cursor like `bzox!!` decoded cleanly to `o:1` and was
+        # accepted as page two instead of answering `invalid_cursor`
+        # (Devin Review on #2529). A cursor is opaque server-issued state —
+        # anything that is not exactly what this module emitted is junk.
+        raw = base64.b64decode(padded.encode(), altchars=b"-_", validate=True).decode()
     except Exception as exc:
         raise ValueError("malformed cursor") from exc
     if not raw.startswith(_PREFIX):
