@@ -565,3 +565,81 @@ class TestUnknownModelsAreNotAssertedSpend:
             params={"since_minutes": 60},
         ).json()
         assert d["default_priced_sessions"] == 0
+
+
+class TestTheWindowSaysWhenItGuessed:
+    """PR #2653 review: the KPI reported a constant `cost_basis` while rows
+    vary it, so a window containing fallback-priced sessions still claimed
+    every token was charged at a session's own model."""
+
+    def test_a_window_with_one_guess_reports_mixed(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "mx/known.jsonl", model="claude-opus-5", input_tokens=1_000)
+            _seed_session(conn, "mx/alias.jsonl", model="vendor-alias-x", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        d = c.get("/api/admin/sessions/kpis", headers=_auth(token), params={"since_minutes": 60}).json()
+        assert d["cost_basis"] == "mixed"
+        assert d["default_priced_sessions"] == 1
+
+    def test_all_recognized_reports_primary_model(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "mx/only-known.jsonl", model="claude-haiku-4-5", input_tokens=1_000)
+        finally:
+            conn.close()
+
+        d = c.get("/api/admin/sessions/kpis", headers=_auth(token), params={"since_minutes": 60}).json()
+        assert d["cost_basis"] == "primary_model"
+
+    def test_all_guessed_reports_default_rate(self, seeded_app):
+        from src.db import get_system_db
+
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        conn = get_system_db()
+        try:
+            _seed_session(conn, "mx/alias-a.jsonl", model="vendor-alias-a", input_tokens=1_000)
+            _seed_session(conn, "mx/alias-b.jsonl", model=None, input_tokens=1_000)
+        finally:
+            conn.close()
+
+        d = c.get("/api/admin/sessions/kpis", headers=_auth(token), params={"since_minutes": 60}).json()
+        assert d["cost_basis"] == "default_rate"
+        assert d["default_priced_sessions"] == 2
+
+
+class TestThePageSurvivesAHostileUrl:
+    """PR #2653 review: an unsupported `?source=` reached the API verbatim,
+    which answers 422 — and every loader swallows its error, so the page sat
+    on "Loading…" forever. The page filters the value, and a request that
+    fails anyway says so instead of pretending to still be working."""
+
+    def test_the_source_param_is_whitelisted_client_side(self, seeded_app):
+        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        assert "['chat', 'cli'].includes(" in text
+
+    def test_a_failed_load_renders_an_error_row_not_an_endless_loading(self, seeded_app):
+        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        assert "renderTableError" in text and "renderKpiError" in text
+
+    def test_facet_responses_are_sequenced(self, seeded_app):
+        """Rapid window changes overlap; only the newest response may paint."""
+        text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+        assert "requestSeq" in text
+
+    def test_the_server_still_refuses_a_bad_source(self, seeded_app):
+        """The client filter is a courtesy; the API stays the boundary."""
+        resp = seeded_app["client"].get(
+            "/api/admin/sessions/list",
+            headers=_auth(seeded_app["admin_token"]),
+            params={"since_minutes": 60, "source": "../etc"},
+        )
+        assert resp.status_code == 422

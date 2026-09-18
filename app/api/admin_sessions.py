@@ -277,6 +277,16 @@ def kpis(
     default_priced = sum(
         int(g.get("measured_sessions") or 0) for g in by_model if not resolve_price_key(g.get("model"))
     )
+    # The window's basis is the honest summary of its groups': a window that
+    # priced even one session at the guardrail rate is `mixed`, and one where
+    # nothing resolved is `default_rate`. Reporting a constant `primary_model`
+    # here — as this did — said every token was charged at a session's own
+    # model while `default_priced_sessions` said otherwise two lines down.
+    window_basis = (
+        _COST_BASIS
+        if not default_priced
+        else (_COST_BASIS_DEFAULT if default_priced == measured else "mixed")
+    )
     unmeasured = max(sessions_seen - measured, 0)
     coverage = "complete" if not unmeasured else ("partial" if measured else "none")
 
@@ -292,7 +302,7 @@ def kpis(
         "session_coverage": coverage,
         "measured_sessions": measured,
         "unmeasured_sessions": unmeasured,
-        "cost_basis": _COST_BASIS,
+        "cost_basis": window_basis,
         "default_priced_sessions": default_priced,
         "cache_accounting": _CACHE_ACCOUNTING,
     }

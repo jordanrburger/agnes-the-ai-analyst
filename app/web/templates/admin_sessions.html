@@ -226,7 +226,11 @@
       window:      parseInt(p.get('window'), 10) || 10080,
       username:    p.get('username') || '',
       model:       p.get('model') || '',
-      source:      p.get('source') || '',
+      // Whitelisted, not passed through: the API answers 422 for anything
+      // else, and every loader below swallows its error — so one bad link
+      // used to leave the page on "Loading…" for good. Same treatment the
+      // anchor gets two lines down.
+      source:      ['chat', 'cli'].includes(p.get('source')) ? p.get('source') : '',
       // The window anchor the API takes on /list, /kpis AND /facets. The page
       // has no control for it yet, but it is read here and sent on all three
       // so a deep link (or a future control) can never leave the dropdowns
@@ -293,6 +297,17 @@
     if (state.q) p.set('q', state.q);
     return p;
   }
+  // Monotonic request token, PER LOADER. Each loader captures its own before
+  // fetching and drops its result if a newer call to THAT loader has started
+  // since — otherwise a slow reply for an old window lands last and wins.
+  //
+  // Per loader, not one shared counter: `refreshAll()` fires all three at
+  // once, so a single counter has each of them invalidate the others and the
+  // page never paints. (It did exactly that for one commit.)
+  const requestSeq = { facets: 0, kpis: 0, table: 0 };
+  function nextSeq(kind) { return ++requestSeq[kind]; }
+  function isStale(kind, seq) { return seq !== requestSeq[kind]; }
+
   async function get(url) {
     const r = await fetch(url, { credentials: 'same-origin' });
     if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
@@ -348,6 +363,7 @@
     // Same window AND the same anchor as the listing these options filter.
     const d = await get('/api/admin/sessions/facets?since_minutes=' + state.window
                         + '&anchor=' + encodeURIComponent(state.anchor));
+    if (isStale('facets', seq)) return;
     fillSelect(fUser,  d.users  || [], state.username);
     fillSelect(fModel, d.models || [], state.model);
     fillSelect(fSource, d.sources || [], state.source, SOURCE_LABELS);
@@ -397,7 +413,9 @@
   }
 
   async function loadKpis() {
+    const seq = nextSeq('kpis');
     const d = await get('/api/admin/sessions/kpis?' + buildBase().toString());
+    if (isStale('kpis', seq)) return;
     $('skpi-sessions').textContent = fmtN(d.sessions_total);
     $('skpi-users').textContent    = fmtN(d.distinct_users);
     $('skpi-errsess').textContent  = fmtN(d.error_sessions);
@@ -452,11 +470,13 @@
   }
 
   async function loadTable() {
+    const seq = nextSeq('table');
     tbody.innerHTML = '<tr><td colspan="9" class="obs-empty">Loading…</td></tr>';
     const p = buildBase();
     p.set('sort', state.sort);
     p.set('limit', '50'); p.set('offset', state.offset);
     const d = await get('/api/admin/sessions/list?' + p.toString());
+    if (isStale('table', seq)) return;
     renderTable(d);
   }
   function renderTable(d) {
@@ -579,6 +599,24 @@
     nextBtn.hidden = d.next_offset == null;
   }
 
+  // Each area owns its own failure. One shared handler had a successful KPI
+  // load overwrite the table's error line with a confident summary sentence
+  // while the table underneath said it had loaded nothing.
+  function renderTableError() {
+    tbody.innerHTML = '<tr><td colspan="9" class="obs-empty">'
+      + 'Could not load these sessions. Check the filters in the URL, or reload.'
+      + '</td></tr>';
+    rowCount.textContent = '—';
+    prevBtn.hidden = true;
+    nextBtn.hidden = true;
+  }
+  function renderKpiError() {
+    narrative.textContent = 'Could not load the summary for this window.';
+    ['skpi-sessions', 'skpi-users', 'skpi-errsess', 'skpi-rate', 'skpi-cost'].forEach(id => {
+      $(id).textContent = '—';
+    });
+  }
+
   function wireSort() {
     document.querySelectorAll('#sx-thead th[data-sort]').forEach(th => {
       const key = th.dataset.sort;
@@ -588,7 +626,7 @@
       th.addEventListener('click', () => {
         const [k, d] = (state.sort || 'started_at:desc').split(':');
         state.sort = key + ':' + (k === key && d === 'desc' ? 'asc' : 'desc');
-        state.offset = 0; writeUrl(); loadTable().catch(()=>{});
+        state.offset = 0; writeUrl(); loadTable().catch(renderTableError);
       });
     });
   }
@@ -630,11 +668,17 @@
     fUser.value=''; fModel.value=''; fSource.value=''; fErr.checked=false; fQ.value='';
     writeUrl(); refreshAll();
   });
-  prevBtn.addEventListener('click', () => { state.offset = Math.max(0, state.offset - 50); writeUrl(); loadTable().catch(()=>{}); });
-  nextBtn.addEventListener('click', () => { state.offset = state.offset + 50; writeUrl(); loadTable().catch(()=>{}); });
+  prevBtn.addEventListener('click', () => { state.offset = Math.max(0, state.offset - 50); writeUrl(); loadTable().catch(renderTableError); });
+  nextBtn.addEventListener('click', () => { state.offset = state.offset + 50; writeUrl(); loadTable().catch(renderTableError); });
 
-  function refreshOnFilter() { loadKpis().catch(()=>{}); loadTable().catch(()=>{}); }
-  function refreshAll() { loadKpis().catch(()=>{}); loadFacets().catch(()=>{}); loadTable().catch(()=>{}); }
+  // A failed load paints an error instead of leaving the spinner up. Facets
+  // fail quietly — an empty dropdown is a degraded filter, not a dead page.
+  function refreshOnFilter() { loadKpis().catch(renderKpiError); loadTable().catch(renderTableError); }
+  function refreshAll() {
+    loadKpis().catch(renderKpiError);
+    loadFacets().catch(()=>{});
+    loadTable().catch(renderTableError);
+  }
   refreshAll();
 })();
 </script>

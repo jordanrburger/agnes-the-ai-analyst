@@ -231,9 +231,11 @@ that mixes models. A session whose counters are all absent shows a dash, not
 `$0.00`: the processor may simply not have summed that file yet, and that is
 not a measurement of zero spend.
 
-Two honesty markers, both load-bearing, mirroring `chat-cost`'s:
+Honesty markers, all load-bearing, mirroring `chat-cost`'s. The first two
+are about the same field, `cost_basis`, from different angles: what a
+session's rate card IS, and which one was available.
 
-- **`cost_basis`** is `primary_model`. A summary row pools the whole
+- **What `primary_model` means.** A summary row pools the whole
   transcript's tokens into four counters and keeps one model — the one that
   wrote the most assistant messages — so a session that switched models
   mid-run is charged entirely at that model's rates. Exact for a
@@ -248,15 +250,18 @@ Two honesty markers, both load-bearing, mirroring `chat-cost`'s:
   floor, which the page renders as "at least $X" and the CLI as "≥ $X". It
   is named for what it counts: every session was measured, never that each
   one's four counters are complete — that is the next marker's question.
-- **`cost_basis`** is `primary_model` when the price table recognized the
-  session's model, and `default_rate` when it did not — a missing or
-  unrecognized model is charged at `DEFAULT_PRICE`, which is a spend-CAP
-  guardrail (guess in the direction that stops sooner), not a measured rate.
-  Rows also carry **`priced_as`**, the price-table key the figure came from,
-  `null` exactly in the fallback case; the KPI carries
-  **`default_priced_sessions`**, counted over measured sessions only. The
-  page marks such a row `~$0.42` and the CLI prefixes it the same way, so a
-  guardrail guess is never read as spend.
+- **`cost_basis`** says which rate card produced the figure. On a ROW it is
+  `primary_model` when the price table recognized that session's model and
+  `default_rate` when it did not — a missing or unrecognized model is charged
+  at `DEFAULT_PRICE`, which is a spend-CAP guardrail (guess in the direction
+  that stops sooner), not a measured rate. On the KPI it summarises the
+  window's groups with the same vocabulary plus one more value: `mixed`, when
+  some of the window priced at the fallback and some did not. Rows also carry
+  **`priced_as`**, the price-table key the figure came from, `null` exactly in
+  the fallback case; the KPI carries **`default_priced_sessions`**, counted
+  over measured sessions only, which sizes the `mixed` case. The page marks
+  such a row `~$0.42` and the CLI prefixes it the same way, so a guardrail
+  guess is never read as spend.
 - **`cache_accounting`** is `unknown`, and it is why every figure here is a
   floor. `usage_session_summary`'s counters are `NOT NULL DEFAULT 0`, and
   the processor writes 0 for a transcript with no `cache_*` keys — any
