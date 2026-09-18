@@ -288,6 +288,12 @@ class _TurnState:
         #: approvals: the two retire through different frames, and membership
         #: here is also the single-resolution claim (see ``_resolve_question``).
         self.pending_questions: set[str] = set()
+        #: request_id → its `_expire_question` sleeper, so a question answered
+        #: promptly does not leave a task asleep for the rest of its timeout
+        #: (30 minutes by default). Without this the handle held one live task
+        #: per question asked, for as long as each question's window lasted,
+        #: however fast the person answered (Devin review round 4).
+        self.question_expiries: dict[str, asyncio.Task] = {}
         #: SSE payloads that failed to parse — counted so a contract drift
         #: does not degrade into a silently empty answer (the same reason
         #: the CLI's SSE consumer keeps a drop counter).
@@ -634,7 +640,7 @@ class KaiEngineHandle:
                 "timeout_seconds": self._question_timeout_seconds,
             }
         )
-        self._spawn_side_task(self._expire_question(state, tool_call_id))
+        state.question_expiries[tool_call_id] = self._spawn_side_task(self._expire_question(state, tool_call_id))
 
     async def _expire_question(self, state: _TurnState, request_id: str) -> None:
         """Backstop for a question nobody answers.
@@ -655,6 +661,9 @@ class KaiEngineHandle:
         ``runner.TurnStopSignal.request_stop``.
         """
         await asyncio.sleep(self._question_timeout_seconds)
+        # Past the sleep this task IS the resolution path — drop its own
+        # registry entry so nothing tries to cancel it mid-flight.
+        state.question_expiries.pop(request_id, None)
         if request_id not in state.pending_questions:
             # Answered (or retired) in the moment before this woke — the user
             # IS there, and nothing needs stopping.
@@ -726,6 +735,9 @@ class KaiEngineHandle:
         if request_id not in state.pending_questions:
             return
         state.pending_questions.discard(request_id)
+        # The card is retired, so its backstop has nothing left to do.
+        # The card is retired, so its backstop has nothing left to do.
+        self._cancel_question_expiry(state, request_id)
         answered = decision == "answered"
         body: dict = {"toolUseId": request_id, "approved": answered}
         if answered:
@@ -825,10 +837,24 @@ class KaiEngineHandle:
             logger.warning("kai engine handle: %s stop did not complete for %s", why, self._chat_id)
             return False
 
-    def _spawn_side_task(self, coro) -> None:
+    def _spawn_side_task(self, coro) -> asyncio.Task:
         task = asyncio.create_task(coro)
         self._side_tasks.add(task)
         task.add_done_callback(self._side_tasks.discard)
+        return task
+
+    @staticmethod
+    def _cancel_question_expiry(state: _TurnState, request_id: str) -> None:
+        """Drop `request_id`'s expiry sleeper, cancelling it if it is still
+        asleep.
+
+        Never cancels the CURRENT task: the timeout path runs inside that very
+        sleeper (`_expire_question` → `_resolve_question`), and cancelling
+        itself there would abort the resolution it is in the middle of.
+        """
+        task = state.question_expiries.pop(request_id, None)
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            task.cancel()
 
     def _start_turn(self, text: str) -> None:
         self._stop_requested = False
@@ -1305,8 +1331,13 @@ class KaiEngineHandle:
             self._spawn_side_task(self._deny_abandoned_question(request_id))
         # Cleared, not merely reported: a pending expiry task holds this same
         # state object and must find the id gone, or it would post a timeout
-        # decision for a card that is already retired.
+        # decision for a card that is already retired. The sleepers themselves
+        # are cancelled rather than left to wake into a finished turn.
         state.pending_questions.clear()
+        for expiry in list(state.question_expiries.values()):
+            if expiry is not asyncio.current_task() and not expiry.done():
+                expiry.cancel()
+        state.question_expiries.clear()
         content = state.text()
         if content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
@@ -1396,6 +1427,7 @@ class KaiEngineHandle:
                 # tool has an outcome while the card is still on screen with
                 # live buttons. Retire it, exactly as the approval branch does.
                 state.pending_questions.discard(tool_call_id)
+                self._cancel_question_expiry(state, tool_call_id)
                 self.stdout.feed_frame(
                     {
                         "type": "question_resolved",

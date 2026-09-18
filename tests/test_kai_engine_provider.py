@@ -1926,6 +1926,77 @@ def test_ask_user_question_raises_a_question_card_not_a_bare_allow():
     asyncio.run(_run())
 
 
+def test_an_answered_question_leaves_no_sleeping_expiry_task():
+    """Devin review round 4: every question started an `_expire_question`
+    sleeper for its FULL timeout (30 minutes by default), and answering
+    promptly left that task asleep to the very end — one live task per
+    question asked, for as long as its window lasted. Resolving a card must
+    retire its backstop with it."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+
+        state = handle._turn_state
+        expiry = state.question_expiries["call-q"]
+        assert not expiry.done(), "the backstop should be armed while the card is open"
+
+        await _send(
+            handle,
+            {"type": "question_answer", "request_id": "call-q", "answers": {"Which region?": "EU"}},
+        )
+        await _await_frame(handle, "question_resolved")
+
+        assert "call-q" not in state.question_expiries, "the resolved card kept its expiry registered"
+        for _ in range(100):
+            if expiry.done():
+                break
+            await asyncio.sleep(0.01)
+        assert expiry.done(), "an answered question left its expiry task asleep for the full timeout"
+        assert expiry.cancelled()
+        assert not [t for t in handle._side_tasks if not t.done()], "a sleeping side task outlived its card"
+
+        gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_turn_end_cancels_the_expiry_of_a_question_nobody_answered():
+    """The other half: a card retired by turn-end teardown must not leave its
+    sleeper behind either."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+
+        state = handle._turn_state
+        expiry = state.question_expiries["call-q"]
+        gate.set()  # the turn finishes with the question still parked
+        await _await_frame(handle, "question_resolved")
+        for _ in range(100):
+            if expiry.done():
+                break
+            await asyncio.sleep(0.01)
+
+        assert expiry.done(), "turn teardown left the question's expiry task asleep"
+        assert not state.question_expiries
+
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
 def test_an_answered_question_reaches_the_engine_as_the_approval_answers():
     """The answer's wire shape: ``approved: true`` plus the ``{question:
     label}`` map the engine merges into the SDK's ``updatedInput``. Without the
