@@ -964,7 +964,11 @@ def _repl(
     jsonl: bool = typer.Option(
         False,
         "--jsonl",
-        help=("Machine mode: JSON commands on stdin, JSON records on stdout, one per line. For clients, not people."),
+        help=(
+            "Machine mode: JSON commands on stdin, JSON records on stdout, one per line. "
+            "Commands sent before the session is up are backpressured, never rejected. "
+            "For clients, not people; protocol reference: docs/cli-chat-jsonl.md."
+        ),
     ),
     protocol: int | None = typer.Option(
         None,

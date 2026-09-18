@@ -106,10 +106,14 @@ Responses to different commands may arrive in any order; only records of one
      the following GET failed, so the client can resume it later instead of
      leaking it.
 3. Commands may be sent from the moment `HELLO` is read. The CLI reads
-   stdin from before the first session call, so early commands buffer (in
-   a bounded in-process queue behind the OS pipe, which keeps applying
-   backpressure) and are executed in order, exactly as if they had been
-   typed after `SESSION`, once the session is up. `exit`, EOF and signals
+   stdin from before the first session call, so early commands buffer and
+   are executed in order, exactly as if they had been typed after
+   `SESSION`, once the session is up. An over-eager client is
+   **backpressured, never rejected**: the reader's hand-off queue is
+   bounded (64 lines) and, once it is full, the reader stops reading, so
+   the writer blocks on the OS pipe like it would on any slow consumer.
+   There is no `startup_queue_full` response — `bad_request.reason` has no
+   such value. `exit`, EOF and signals
    during startup abort it: startup is checked for a buffered `exit`/EOF
    around each session call, and an abort emits `CLI_EXIT` (`reason=exit`
    or `eof`, exit code 0) with **no** `SESSION` record — the created
