@@ -932,6 +932,11 @@ class Coordinator:
                 ),
             )
         if isinstance(failure, AgnesTransportError):
+            # A real transport failure, NOT the deadline: `reason` is what
+            # tells a client whether the request died immediately or was
+            # abandoned after its full budget, so only the deadline path
+            # may claim `deadline`. `side_effects` stays "possible" — the
+            # request may still have reached the server.
             return self._finish_pool_op(
                 op_id,
                 cli_error(
@@ -939,7 +944,6 @@ class Coordinator:
                     "history",
                     "transport_error",
                     getattr(failure, "user_message", str(failure)),
-                    reason="deadline",
                     side_effects="possible",
                 ),
             )
@@ -1039,14 +1043,13 @@ class Coordinator:
                 ),
             )
         if isinstance(failure, AgnesTransportError):
-            return self._finish_pool_op(
+            return self._finish_pool_op(  # a transport failure, not the deadline — see `_run_history`
                 op_id,
                 cli_error(
                     op_id,
                     "upload",
                     "transport_error",
                     getattr(failure, "user_message", str(failure)),
-                    reason="deadline",
                     side_effects="possible",
                 ),
             )

@@ -201,7 +201,11 @@ previous record's value.
 `session_uncertain`, `session_archived`, `session_deleting`, `stale_target`,
 `cancel_pending`, `upload_failed`, `http_error`, `transport_error`.
 `status`/`body` accompany `http_error` and any code that wraps a server
-response. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
+response. A `transport_error`'s `reason` distinguishes *why* the op ended:
+`deadline` only when the wall-clock deadline expired, `internal` for an
+unexpected exception, `closing` for shutdown — a plain httpx failure
+(connection refused, reset, DNS) carries **no** `reason`, so a client can
+tell an immediate network failure from an abandoned one. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
 `CLI_ERROR code=transport_error reason="internal"` is a narrower case than
 the ordinary `transport_error` (`AgnesTransportError`, an httpx failure): it
 is a `cancel` whose `POST /cancel` call raised some other unexpected

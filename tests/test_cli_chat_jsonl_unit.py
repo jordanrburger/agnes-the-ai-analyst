@@ -725,6 +725,48 @@ class TestOperationDeadlines:
             release.set()
 
 
+class TestTransportFailureReason:
+    """Devin round 3: `history`/`upload` labelled every `AgnesTransportError`
+    `reason="deadline"`, so a client could not tell an immediate network
+    failure from an operation abandoned after its full budget. Only the
+    deadline path may say `deadline`.
+    """
+
+    def _boom(self, *_a, **_kw):
+        raise AgnesTransportError("connection refused")
+
+    def test_history_transport_failure_is_not_labelled_deadline(self, monkeypatch):
+        monkeypatch.setattr(j, "api_get", self._boom)
+        h = _Harness()
+        h.coord.handle(j.Command("history", "h1", {}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and r["message"] == "connection refused"
+        assert "reason" not in r and r["side_effects"] == "possible"
+
+    def test_upload_transport_failure_is_not_labelled_deadline(self, monkeypatch, tmp_path):
+        f = tmp_path / "d.csv"
+        f.write_text("x\n")
+        monkeypatch.setattr(j, "api_post", self._boom)
+        h = _Harness()
+        h.coord.handle(j.Command("upload", "u1", {"path": str(f), "kind": "data", "as_table": None}))
+        h.run_pool()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and "reason" not in r
+
+    def test_deadline_path_still_says_deadline(self, monkeypatch):
+        started, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(j, "api_get", TestOperationDeadlines._crawling(started, release))
+        monkeypatch.setattr(j, "HISTORY_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("history", "h1", {}))
+        try:
+            h.run_pool()
+            assert h.records()[-1]["reason"] == "deadline"
+        finally:
+            release.set()
+
+
 class TestUploadDeadline:
     """Devin review: `UPLOAD_DEADLINE_S` was handed to httpx as a scalar
     per-operation timeout (an inactivity budget every byte of progress
