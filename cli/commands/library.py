@@ -135,9 +135,55 @@ def _render_typed_error(
     raise typer.Exit(1)
 
 
+def _continuation_command(
+    cursor: str,
+    search: str,
+    tab: str | None,
+    section: str | None,
+    filters: list[str],
+    sort: str | None,
+    in_stack: bool,
+    limit: int | None,
+) -> str:
+    """The `agnes library list ...` line that fetches the NEXT page of THIS
+    result set — every option that shaped the current page, plus the cursor.
+
+    A cursor is an offset into one exact ordered result set. Printing it
+    alone (the original form) told the caller to apply page two's offset to
+    a different, unfiltered list: duplicated, skipped or unrelated rows
+    (Devin Review on #2529). Quoted with `shlex.quote` so a term with
+    spaces, or a filter value with shell metacharacters, survives being
+    pasted back into a shell.
+    """
+    import shlex
+
+    parts = ["agnes", "library", "list"]
+    if search:
+        parts.append(shlex.quote(search))
+    if tab:
+        parts += ["--tab", shlex.quote(tab)]
+    if section:
+        parts += ["--section", shlex.quote(section)]
+    for f in filters:
+        parts += ["--filter", shlex.quote(f)]
+    if sort:
+        parts += ["--sort", shlex.quote(sort)]
+    if in_stack:
+        parts.append("--in-stack")
+    if limit is not None:
+        parts += ["--limit", str(limit)]
+    parts += ["--cursor", shlex.quote(cursor)]
+    return " ".join(parts)
+
+
 @library_app.command("list")
 def library_list(
-    query: str = typer.Option("", "--query", help="Search the caller's Library rows server-side"),
+    # The canonical search-term shape for a read/find command
+    # (`.claude/skills/agnes-conventions/references/command-ux.md` → Flag
+    # vocabulary: "search term | positional argument"). `--query` stays as
+    # the option form every existing caller and doc already uses.
+    term: str = typer.Argument("", help="Search your Library (the same thing --query passes)"),
+    query: str = typer.Option("", "--query", help="Option form of the positional search term"),
     tab: str | None = typer.Option(None, "--tab", help="knowledge | capabilities"),
     section: str | None = typer.Option(None, "--section", help="Section key, e.g. data_package, plugin"),
     filters: list[str] = typer.Option([], "--filter", help="kind=<k> | not_added | yours | shared (repeatable)"),
@@ -151,8 +197,19 @@ def library_list(
     cursor: str | None = typer.Option(None, "--cursor", help="Continue from a previous page's next_cursor"),
     as_json: bool = typer.Option(False, "--json", help="Emit the server body verbatim"),
 ):
-    """List your Library — Knowledge and Capabilities, as the web groups them."""
-    params: dict = {"query": query, "filter": list(filters), "in_stack": in_stack}
+    """List your Library — Knowledge and Capabilities, as the web groups them.
+
+    Server-only, like every Library read: these rows are server app-state
+    (grants, stack membership, store/marketplace registries), never
+    something `agnes pull` mirrors locally, so there is no `--scope` to
+    offer — see the command-UX playbook's "Server-only reads" table.
+
+    The search term is positional (`agnes library list plugin`); `--query`
+    is the same thing in option form, and the positional wins if both are
+    given.
+    """
+    search = term or query
+    params: dict = {"query": search, "filter": list(filters), "in_stack": in_stack}
     if limit is not None:
         params["limit"] = limit
     if tab:
@@ -200,7 +257,13 @@ def library_list(
                     f"{owner_label:16.16s} {sharing_label:14.14s} {state}"
                 )
     if body.get("next_cursor"):
-        typer.echo(f"\nMore rows: agnes library list --cursor {body['next_cursor']}", err=True)
+        # The continuation must carry EVERY option that defined this result
+        # set, not just the cursor (Devin Review on #2529): the cursor is an
+        # offset into the exact ordered set the first request computed, so a
+        # bare `--cursor` would apply it to the UNFILTERED Library and hand
+        # back rows from a different list entirely.
+        more = _continuation_command(body["next_cursor"], search, tab, section, filters, sort, in_stack, limit)
+        typer.echo(f"\nMore rows: {more}", err=True)
 
 
 @library_app.command("show")

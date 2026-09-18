@@ -941,6 +941,32 @@ class TestSessionsDelete:
         assert json.loads(result.stdout)["error"] == "not_found"
 
 
+def test_sessions_continuation_repeats_the_flags_that_shaped_the_page():
+    """Devin #2529 round 3: `agnes chat sessions --archived --cursor <x>`
+    printed as a bare `--cursor` applied page two's offset to the DEFAULT
+    (live-only) list — a different result set."""
+    body = {"sessions": [_ROW], "next_cursor": "o:5"}
+    with patch("cli.commands.chat.api_get_json", return_value=body):
+        result = runner.invoke(app, ["chat", "sessions", "--archived", "--limit", "5"])
+    assert result.exit_code == 0
+    line = next(ln for ln in result.output.splitlines() if ln.startswith("More:"))
+    assert "--archived" in line and "--limit 5" in line and "--cursor o:5" in line
+
+    with patch("cli.commands.chat.api_get_json", return_value=body):
+        result = runner.invoke(app, ["chat", "sessions", "--all"])
+    line = next(ln for ln in result.output.splitlines() if ln.startswith("More:"))
+    assert "--all" in line and "--cursor o:5" in line
+
+
+def test_sessions_help_says_it_is_server_only():
+    """Conversations are server app-state, never pulled locally, so this
+    read has no `--scope` — the command-UX playbook's one sanctioned
+    exemption, which must be stated in the help text."""
+    result = runner.invoke(app, ["chat", "sessions", "--help"])
+    assert result.exit_code == 0
+    assert "server-only" in result.output.lower()
+
+
 class TestFindSessionRow:
     """task-13 brief parked item (task 5): `_find_session_row` pages the
     FULL `all=true` listing to exhaustion rather than stopping at one page

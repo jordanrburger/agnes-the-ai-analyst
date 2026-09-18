@@ -26,6 +26,20 @@ same way:
    the default (offline mode, one marketplace tab, a client-side filter over a
    paginated list), the output must say so explicitly.
 
+### Server-only reads (the only sanctioned `--scope` exemption)
+
+A read command omits `--scope` only when there is nothing to scope: the data
+lives exclusively in server app-state and no local copy can exist (`agnes
+pull` mirrors table data, never app-state). Such a command must still label
+its origin, must say in its help text that it is server-only and why, and
+must be listed here. Never grow a fake `--scope` whose `local` value cannot
+work — that is worse than not having the flag.
+
+| command | why no `--scope` |
+|---|---|
+| `agnes chat sessions` | conversations are server app-state, never pulled locally. |
+| `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
+
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
 local→server fallback), `cli/commands/search.py` (source labeling + offline
 warning), `app/web/static/js/global_search.js` (origin badges).

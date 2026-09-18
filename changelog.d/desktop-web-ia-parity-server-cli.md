@@ -15,6 +15,9 @@
   upload <path>` composes the same two calls the web's "+ Add -> Upload a
   file" modal posts to (`POST /api/collections` + `POST /api/collections/{id}
   /files`), distinct from the chat composer's per-conversation file attach.
+  `agnes library list` takes its search term positionally (`agnes library
+  list plugin`), with `--query` as the option form, and is server-only (no
+  `--scope`: Library rows are never pulled locally).
   Reference: `docs/cli-library.md`.
 - **Conversation management from the CLI.** `agnes chat sessions` lists your
   conversations (pinned first, then by last message; rows now also carry
@@ -76,6 +79,11 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **"More rows" now prints a command that actually continues the same list.**
+  The continuation for a filtered or searched page carried only the cursor,
+  so running it paged the unfiltered list instead; it now repeats every
+  option that shaped the page (`agnes chat sessions` likewise keeps
+  `--archived`/`--all`/`--limit`).
 - **`agnes auth logout` now really revokes the server-side token.** The
   revocation request was sent after the local credential was cleared and
   therefore carried no credential of its own, so it always failed and the

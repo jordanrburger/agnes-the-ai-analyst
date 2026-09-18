@@ -14,7 +14,7 @@ on" without knowing which of four registries a row lives in.
 ## `agnes library list`
 
 ```
-agnes library list [--query TEXT] [--tab knowledge|capabilities]
+agnes library list [TERM] [--query TEXT] [--tab knowledge|capabilities]
                     [--section KEY] [--filter kind=<k>|not_added|yours|shared]
                     [--sort KEY] [--in-stack] [--limit N] [--cursor TOKEN]
                     [--json]
@@ -24,8 +24,8 @@ Lists your Library — Knowledge and Capabilities, exactly as the web groups
 them, paged with an opaque `--cursor` token (from a previous page's
 `next_cursor`; the human output prints the next command to run).
 
-- `--query` searches server-side over names/descriptions of the caller's own
-  rows.
+- `TERM` / `--query` searches server-side over names/descriptions of the
+  caller's own rows.
 - `--tab` narrows to `knowledge` or `capabilities`; omit for both.
 - `--section` narrows to one section key (e.g. `data_package`, `plugin`,
   `recipe`).
@@ -37,6 +37,17 @@ them, paged with an opaque `--cursor` token (from a previous page's
   `owner_asc`, `owner_desc`, `sharing_asc`, `sharing_desc`. Any other value
   answers a typed `400 invalid_query`.
 - `--in-stack` restricts to rows already in what your agents use.
+- The search term is POSITIONAL (`agnes library list plugin`); `--query` is
+  the same thing in option form, and the positional wins when both are given.
+- Library reads are server-only — these rows are grants, stack membership and
+  registry state, never something `agnes pull` mirrors locally — so there is
+  no `--scope` (see the command-UX playbook's "Server-only reads" table).
+- When a page has more rows, the printed continuation command repeats every
+  option that shaped it (term, `--tab`, `--section`, each `--filter`,
+  `--sort`, `--in-stack`, `--limit`) alongside `--cursor`: the cursor is a
+  position inside THAT result set, so running it with the flags dropped
+  would page a different list. `agnes chat sessions` prints its
+  `--archived`/`--all`/`--limit` the same way.
 - `--limit` caps rows per page; omitted, the server picks its own default —
   the CLI never hardcodes that number so a server-side change reaches every
   caller automatically. The server also caps it at 200 (`LIBRARY_MAX_PAGE_SIZE`)

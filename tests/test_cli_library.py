@@ -250,6 +250,92 @@ def test_next_cursor_hint_printed_on_stderr(monkeypatch):
     assert "agnes library list --cursor o:2" in result.output
 
 
+def test_the_continuation_command_repeats_every_option_that_shaped_the_page(monkeypatch):
+    """Devin #2529 round 3: a cursor is an offset INTO one exact ordered
+    result set, so a continuation printed with `--cursor` alone applied
+    page two's offset to the unfiltered Library — duplicated, skipped or
+    unrelated rows. The printed command must rebuild the same set."""
+    body = dict(_SAMPLE_BODY, next_cursor="o:10")
+    monkeypatch.setattr("cli.commands.library.api_get_json", lambda path, **params: body)
+    result = runner.invoke(
+        app,
+        [
+            "library",
+            "list",
+            "quarterly sales",
+            "--tab",
+            "capabilities",
+            "--section",
+            "plugin",
+            "--filter",
+            "kind=plugin",
+            "--filter",
+            "not_added",
+            "--sort",
+            "name_asc",
+            "--in-stack",
+            "--limit",
+            "10",
+        ],
+    )
+    assert result.exit_code == 0
+    line = next(ln for ln in result.output.splitlines() if ln.startswith("More rows:"))
+    for fragment in (
+        "'quarterly sales'",
+        "--tab capabilities",
+        "--section plugin",
+        "--filter kind=plugin",
+        "--filter not_added",
+        "--sort name_asc",
+        "--in-stack",
+        "--limit 10",
+        "--cursor o:10",
+    ):
+        assert fragment in line, f"{fragment!r} missing from the continuation: {line}"
+
+
+def test_a_filtered_continuation_fetches_the_next_page_of_the_same_set(monkeypatch):
+    """Running the printed command must hit the server with the SAME
+    filters plus the cursor — the property the finding is about, checked
+    end to end rather than only on the printed text."""
+    import shlex
+
+    seen: list[dict] = []
+
+    def _fake(path, **params):
+        seen.append(params)
+        return dict(_SAMPLE_BODY, next_cursor="o:10" if len(seen) == 1 else None)
+
+    monkeypatch.setattr("cli.commands.library.api_get_json", _fake)
+    first = runner.invoke(app, ["library", "list", "sales", "--filter", "kind=plugin", "--limit", "10"])
+    line = next(ln for ln in first.output.splitlines() if ln.startswith("More rows:"))
+    argv = shlex.split(line.split("More rows:", 1)[1].strip())
+    assert argv[:2] == ["agnes", "library"]
+    assert runner.invoke(app, argv[1:]).exit_code == 0
+    assert seen[1]["query"] == seen[0]["query"] == "sales"
+    assert seen[1]["filter"] == seen[0]["filter"] == ["kind=plugin"]
+    assert seen[1]["limit"] == seen[0]["limit"] == 10
+    assert seen[1]["cursor"] == "o:10"
+
+
+def test_the_search_term_is_positional_and_query_is_its_option_form(monkeypatch):
+    """Command-UX playbook, Flag vocabulary: a read/find command's search
+    term is a positional argument; `--query` is the option form."""
+    seen: list[dict] = []
+
+    def _fake(path, **params):
+        seen.append(params)
+        return dict(_SAMPLE_BODY, next_cursor=None)
+
+    monkeypatch.setattr("cli.commands.library.api_get_json", _fake)
+    assert runner.invoke(app, ["library", "list", "revenue", "--json"]).exit_code == 0
+    assert runner.invoke(app, ["library", "list", "--query", "revenue", "--json"]).exit_code == 0
+    assert seen[0]["query"] == seen[1]["query"] == "revenue"
+    # Both given: the positional wins (documented in the command's help).
+    runner.invoke(app, ["library", "list", "positional", "--query", "option", "--json"])
+    assert seen[2]["query"] == "positional"
+
+
 _SAMPLE_SHOW_BODY = {
     "row": {
         "key": "plugin:mkt-x/alpha",

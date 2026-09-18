@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -966,7 +967,15 @@ def _mutate(as_json: bool, fn, summary) -> None:
 
 
 sessions_app = typer.Typer(
-    help="Your conversations — list, or act on one via a subcommand (spec §5.3).",
+    # Server-only is stated HERE, not only in the callback's docstring: a
+    # Typer group renders this string as its help, so the docstring below
+    # never reaches `agnes chat sessions --help` (command-UX playbook, the
+    # one sanctioned `--scope` exemption: say it in the help text).
+    help=(
+        "Your conversations — list, or act on one via a subcommand (spec §5.3). "
+        "Server-only: conversations are server app-state, never pulled locally, "
+        "so there is no --scope to choose."
+    ),
 )
 chat_app.add_typer(sessions_app, name="sessions")
 
@@ -1015,6 +1024,13 @@ def chat_sessions(
 ) -> None:
     """Your conversations, pinned first then by last message.
 
+    Server-only: a conversation lives in server app-state and is never
+    mirrored locally by `agnes pull`, so there is nothing for a `--scope`
+    to choose between — see the command-UX playbook's "Server-only reads"
+    table (`.claude/skills/agnes-conventions/references/command-ux.md`).
+    `--archived`/`--all` widen WHICH conversations are listed, never where
+    they are read from.
+
     Bare `agnes chat sessions --json` keeps the historical bare-array shape
     (spec §8 backward compatibility) — nothing here changed for an existing
     caller that passes none of the flags below. Passing `--archived`,
@@ -1043,7 +1059,20 @@ def chat_sessions(
     rows, next_cursor = _paged_rows(body, "sessions")
     _render_sessions_table(rows)
     if next_cursor:
-        typer.echo(f"\nMore: agnes chat sessions --cursor {next_cursor}", err=True)
+        # Carry the flags that defined this result set, not the cursor
+        # alone (Devin Review on #2529): the cursor is an offset into the
+        # exact list the first request computed, so `--cursor` without
+        # `--archived`/`--all`/`--limit` applies page two's offset to the
+        # DEFAULT (live-only) list and hands back the wrong rows.
+        more = ["agnes", "chat", "sessions"]
+        if archived:
+            more.append("--archived")
+        if all_:
+            more.append("--all")
+        if limit is not None:
+            more += ["--limit", str(limit)]
+        more += ["--cursor", shlex.quote(next_cursor)]
+        typer.echo(f"\nMore: {' '.join(more)}", err=True)
 
 
 @sessions_app.command("pin")
