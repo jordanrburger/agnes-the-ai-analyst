@@ -1,12 +1,17 @@
 ### Changed
-- **`/me/issues` and `/admin/issues` now name a report by its support-tracker
-  key and show the tracker's category.** The identifier column carries
-  `external_key` once the outbound send has landed, and falls back to `#42`
-  until then, so nothing on the row implies a ticket exists while the report
-  is still in the outbound queue. The old **Kind** column is now
-  **Category** and renders `external_category` (the classification triage
-  applied); a row that has not been pushed since the tracker started sending
-  one renders nothing rather than a default.
+- **A report is now named by its support-tracker key and classified by the
+  tracker's triage category, on every surface.** `/me/issues` and
+  `/admin/issues` show `external_key` once the outbound send has landed and
+  fall back to `#42` until then, so nothing implies a ticket exists while the
+  report is still in the outbound queue; the old **Kind** column is now
+  **Category** and renders `external_category`, staying off the table
+  entirely on an instance with no tracker connected. `agnes issue list` and
+  `agnes admin issue list` gained `TICKET` and `CATEGORY` columns in place of
+  `KIND`, and both `show` commands lead with the local `#42` (the only id a
+  lookup accepts) before naming the key and category.
+- **The operator chat mirror no longer prints a classification.** Its
+  headline was `New issue #42 (bug) …` on every message once no caller sent a
+  kind; it now reads `New issue #42 from <reporter>`.
 
 ### Removed
 - **The kind picker is gone from every input surface** — the four radios in

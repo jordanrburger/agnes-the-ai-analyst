@@ -162,6 +162,8 @@ def test_list_table_and_truncation(runner, fake_api):
                 {
                     "number": 42,
                     "kind": "bug",
+                    "external_key": "SUP-123",
+                    "external_category": "Technical issues",
                     "status": "open",
                     "comment_count": 1,
                     "created_at": "2026-09-09T10:00:00Z",
@@ -175,7 +177,11 @@ def test_list_table_and_truncation(runner, fake_api):
     r = runner.invoke(app, ["issue", "list", "--limit", "1"])
     assert r.exit_code == 0, r.stderr
     assert "#42" in r.stdout
-    assert "bug" in r.stdout
+    assert "SUP-123" in r.stdout
+    assert "Technical issues" in r.stdout
+    # The stored `kind` is still on the row and is still `bug`; it is just not
+    # what the table says any more.
+    assert "bug" not in r.stdout
     assert "1 reply" in r.stdout
     assert "showing 1 of 3" in r.stdout
 
@@ -254,6 +260,8 @@ def test_admin_list_shows_reporter_column(runner, fake_api):
                 {
                     "number": 7,
                     "kind": "request",
+                    "external_key": None,
+                    "external_category": None,
                     "status": "open",
                     "created_by_email": "a@example.com",
                     "title": "Add a filter",
@@ -267,6 +275,10 @@ def test_admin_list_shows_reporter_column(runner, fake_api):
     assert r.exit_code == 0, r.stderr
     assert "#7" in r.stdout
     assert "a@example.com" in r.stdout
+    # Nothing filed it yet, so neither the ticket nor the category column
+    # invents one.
+    assert "request" not in r.stdout
+    assert "None" not in r.stdout
 
 
 def test_admin_reply_posts_and_confirms(runner, fake_api):

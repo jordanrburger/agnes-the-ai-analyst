@@ -70,6 +70,27 @@
     return row.external_category || "";
   }
 
+  // Whether the Category column has anything to say at all. `external_category`
+  // is written only by an inbound push from a configured support tracker, so
+  // on an instance that has never connected one it is null on every row for
+  // ever — and a column that is permanently blank is worse than no column.
+  function anyCategory(rows) {
+    for (var i = 0; i < rows.length; i++) {
+      if (categoryLabel(rows[i])) return true;
+    }
+    return false;
+  }
+
+  // Applied to the header cell AND every body cell, because hiding one
+  // without the other shifts the whole table one column out of its heading.
+  function applyCategoryColumn(rows) {
+    var hide = !anyCategory(rows);
+    var th = document.getElementById("iss-col-category");
+    if (th) th.hidden = hide;
+    var cells = document.querySelectorAll('#iss-tbody [data-field="category"]');
+    for (var i = 0; i < cells.length; i++) cells[i].hidden = hide;
+  }
+
   function toast(kind, msg) {
     if (window.appToast) window.appToast({ kind: kind, msg: msg });
   }
@@ -174,6 +195,7 @@
       rows.forEach(function (row) {
         tbody.appendChild(renderRow(row));
       });
+      applyCategoryColumn(rows);
       wrap.hidden = false;
     }).catch(function () {
       // `getJson` turns a malformed BODY into {status, body: null} but lets a
@@ -278,7 +300,13 @@
 
   function renderDetail(row) {
     document.getElementById("iss-detail-title").textContent = issueRef(row) + " " + (row.title || "");
+    // The title names the tracker's key once there is one, and no lookup
+    // surface accepts that key: `repo.get()` resolves a number or an `iss_…`
+    // id, never `SUP-123`. So when the key is on screen the local number goes
+    // here — otherwise the identifier a reporter reads is one no command they
+    // can run will take.
     document.getElementById("iss-detail-sub").textContent =
+      (row.external_key ? "#" + row.number + " · " : "") +
       "Reported " + relTime(row.created_at) + " · " + row.source_surface + " · last activity " + relTime(row.last_activity_at);
 
     var badges = document.getElementById("iss-detail-badges");

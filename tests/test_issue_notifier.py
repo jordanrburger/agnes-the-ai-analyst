@@ -29,7 +29,11 @@ def _row(**over):
 
 def test_text_names_number_kind_title_page_version_and_links():
     text = n.build_text(_row(), public_base_url="https://agnes.example.com")
-    assert text.startswith("New issue #42 (bug) from analyst@example.com")
+    assert text.startswith("New issue #42 from analyst@example.com")
+    # The kind is deliberately absent: nothing sets it any more, so printing
+    # it would put a constant "(bug)" on every message an operator reads as a
+    # classification.
+    assert "(bug)" not in text
     assert "Tables render raw while streaming" in text
     assert "https://agnes.example.com/chat?session=35b6" in text
     assert "0.98.3 (95bc14b)" in text

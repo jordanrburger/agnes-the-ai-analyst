@@ -92,8 +92,8 @@ The context envelope sent with every report:
 **Privacy.** The report body, the context envelope, and the screenshot (when
 attached) stay in the instance — they are not sent to any third party. The
 optional operator webhook mirror (below) carries only a short text summary:
-issue number, kind, title, an excerpt of the body, the page URL, the app
-version, and a link to the screenshot (which still requires login to view) —
+issue number, title, an excerpt of the body, the page URL, the app version,
+and a link to the screenshot (which still requires login to view) —
 never the full body, the raw context JSON, or the screenshot image itself.
 
 The screenshot, when included, is a same-page render of `document.body`
@@ -121,11 +121,19 @@ tracker's own key (`external_key`) is the identifier shown on the list and in
 the detail drawer; until then — and for every report filed before a tracker
 was connected — it is the local `#42`. Nothing in between: a report still
 sitting in the outbound queue has no ticket, so nothing on the row claims one.
+The drawer keeps the local `#42` in its sub-line whenever the title is showing
+a tracker key, because `agnes issue show` and the `get_issue` MCP tool resolve
+a number or an `iss_…` id and never a tracker key.
+
 The **Category** column is the tracker's classification after triage
 (`external_category`); a row that has not been pushed since the tracker
-started sending one renders it empty rather than guessing a default. There is
-no kind picker on any surface — the classification is the tracker's, applied
-by whoever triages.
+started sending one renders it empty rather than guessing a default, and the
+column is left off the table altogether while no row on the page has one —
+an instance with no tracker connected never fills it. There is no kind picker
+on any surface: the classification is the tracker's, applied by whoever
+triages. `agnes issue list` mirrors both as `TICKET` and `CATEGORY` columns,
+keeping `#` as its first column because that is the id its own `show` and
+`comment` subcommands take.
 
 ```bash
 agnes issue report "Tables render raw markdown while streaming" \
@@ -178,8 +186,8 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 
 Configure an incoming webhook URL that accepts `{"text": "..."}` (Slack,
 Mattermost, Google Chat, Discord, or anything with that shape) and every
-filed report posts a one-message summary there — issue number, kind, title,
-a short excerpt, the page and version, a login-gated link to the screenshot
+filed report posts a one-message summary there — issue number, title, a
+short excerpt, the page and version, a login-gated link to the screenshot
 when there is one, and the CLI command to look it up.
 
 ```yaml

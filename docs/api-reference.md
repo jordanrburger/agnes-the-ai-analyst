@@ -3231,7 +3231,7 @@ which exist on Postgres only (see `docs/migrations.md` → "Adding a PG-only
 feature"); on an instance still running the frozen DuckDB app-state backend
 they answer `501` with `error: "requires_postgres_backend"`.
 
-CLI: `agnes issue report "<title>" [-m …] [--kind …] [--url …]
+CLI: `agnes issue report "<title>" [-m …] [--url …]
 [--screenshot <path>]`, `agnes issue list [--status open] [--json]`, `agnes
 issue show <id>`, `agnes issue comment <id> "<text>"` (any signed-in caller
 — placement follows authority, same split as `semantic-model feedback

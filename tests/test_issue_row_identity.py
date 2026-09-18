@@ -71,11 +71,29 @@ function openDetail() {}
 """
 
 
-def _render_rows(rows: list[dict], *, is_admin: bool) -> list[dict]:
-    """Run the shipped `renderRow` over `rows` and report each cell."""
+def _node() -> str:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
+    return node
+
+
+def _any_category(rows: list[dict]) -> bool:
+    """Run the shipped `anyCategory` over `rows`."""
+    src = _pages_js()
+    harness = (
+        _slice(src, "function issueRef(row)", "function anyCategory(rows)")
+        + _slice(src, "function anyCategory(rows)", "// Applied to the header cell")
+        + "console.log(JSON.stringify(anyCategory(" + json.dumps(rows) + ")));"
+    )
+    proc = subprocess.run([_node(), "-e", harness], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+def _render_rows(rows: list[dict], *, is_admin: bool) -> list[dict]:
+    """Run the shipped `renderRow` over `rows` and report each cell."""
+    node = _node()
     src = _pages_js()
     harness = (
         _FAKE_DOM
@@ -191,7 +209,11 @@ class TestTheDetailDrawerAgrees:
             "the drawer must name the report the same way the row does, or the same "
             "report reads as two different tickets depending on where you look"
         )
-        assert '"#" + row.number' not in body
+        # The one remaining `#42` in the drawer is the sub-line's, and it is
+        # conditional: it appears only to keep the local number reachable when
+        # the TITLE is showing a tracker key (see TestTheLocalNumberStaysReachable).
+        assert body.count('"#" + row.number') == 1
+        assert 'row.external_key ? "#" + row.number' in body
 
     def test_the_category_badge_is_omitted_rather_than_defaulted(self):
         body = _slice(_pages_js(), "function renderDetail(row)", "function renderContext(row)")
@@ -269,3 +291,109 @@ class TestTheMcpToolsNoLongerAsk:
         ]
         assert len(found) == 1, f"{path}: expected exactly one report_issue tool"
         assert "kind" not in [a.arg for a in found[0].args.args]
+
+
+class TestAColumnThatCanNeverFillStaysOffTheTable:
+    """`external_category` is written only by an inbound push from a
+    configured support tracker. An instance that never connected one — the
+    default — would otherwise ship a Category column blank on every row for
+    ever, which is worse than no column.
+    """
+
+    def test_no_row_carries_a_category(self):
+        assert _any_category([_QUEUED, dict(_QUEUED, id="iss_c", number=44)]) is False
+
+    def test_an_empty_page_is_not_a_reason_to_show_it(self):
+        assert _any_category([]) is False
+
+    def test_one_triaged_row_is_enough(self):
+        assert _any_category([_QUEUED, _FILED]) is True
+
+    def test_the_header_and_the_body_cells_move_together(self):
+        """Hiding one without the other shifts the table a column out of its
+        heading — a worse lie than the blank column it was fixing."""
+        body = _slice(_pages_js(), "function applyCategoryColumn(rows)", "function toast(")
+        assert 'getElementById("iss-col-category")' in body
+        assert '[data-field="category"]' in body
+        assert body.count("hidden = hide") == 2, "the header cell and the body cells must both move"
+        assert "cells[i].hidden = hide" in body
+
+    def test_the_header_cell_is_addressable_on_both_pages(self):
+        for page in ("me_issues.html", "admin_issues.html"):
+            html = (_ROOT / "app" / "web" / "templates" / page).read_text(encoding="utf-8")
+            assert '<th id="iss-col-category">Category</th>' in html, page
+
+    def test_the_list_decides_after_the_rows_are_in_the_dom(self):
+        """`applyCategoryColumn` reads the rendered cells, so it has to run
+        after the append loop, not before it."""
+        body = _slice(_pages_js(), "function loadList()", "function renderRow(row)")
+        assert body.index("tbody.appendChild(renderRow(row))") < body.index("applyCategoryColumn(rows)")
+
+
+class TestTheLocalNumberStaysReachable:
+    """`repo.get()` resolves a number or an `iss_…` id — never `SUP-123`. So
+    a page that shows only the tracker's key hands the reporter an identifier
+    `agnes issue show` and the `get_issue` MCP tool both answer 404 for.
+    """
+
+    def test_the_drawer_sub_carries_the_number_when_the_title_carries_the_key(self):
+        body = _slice(_pages_js(), "function renderDetail(row)", "function renderContext(row)")
+        assert '(row.external_key ? "#" + row.number + " \u00b7 " : "")' in body
+
+    def test_the_cli_header_leads_with_the_number_not_the_key(self):
+        from cli.commands.issue import _header_line
+
+        filed = _header_line(
+            {
+                "number": 42,
+                "external_key": "SUP-123",
+                "external_category": "Technical issues",
+                "status": "open",
+                "created_at": "2026-09-09T10:00:00Z",
+                "created_by_email": "a@example.com",
+            }
+        )
+        assert filed.startswith("#42 \u00b7 SUP-123 \u00b7 Technical issues \u00b7 open \u00b7 filed")
+
+    def test_the_cli_header_names_no_ticket_and_no_category_when_there_is_none(self):
+        from cli.commands.issue import _header_line
+
+        queued = _header_line(
+            {
+                "number": 43,
+                "external_key": None,
+                "external_category": None,
+                "status": "open",
+                "created_at": "2026-09-09T10:00:00Z",
+                "created_by": "u1",
+            }
+        )
+        assert queued.startswith("#43 \u00b7 open \u00b7 filed")
+        assert "None" not in queued
+
+    def test_both_cli_groups_share_one_header_and_one_truncation(self):
+        """`agnes issue show` and `agnes admin issue show` print the same
+        report; a second copy of the rule is how they drift."""
+        from cli.commands.admin_issue import _fit as admin_fit
+        from cli.commands.admin_issue import _header_line as admin_header
+        from cli.commands.issue import _fit, _header_line
+
+        row = {"number": 7, "external_key": "SUP-9", "status": "open", "created_at": "t", "created_by": "u"}
+        assert admin_header(row) == _header_line(row)
+        assert admin_fit("Technical issues", 12) == _fit("Technical issues", 12) == "Technical \u2026"
+
+
+class TestTheOperatorMirrorStatesNoClassification:
+    """The chat summary used to open "New issue #42 (bug)". With no caller
+    sending a kind the parenthetical was a constant, printed in the one place
+    an operator reads it as a verdict."""
+
+    def test_the_headline_carries_no_kind(self):
+        from app.services.issue_notifier import build_text
+
+        text = build_text(
+            {"id": "iss_a", "number": 42, "title": "Tables render raw", "created_by_email": "a@example.com"},
+            public_base_url="https://example.com",
+        )
+        assert text.startswith("New issue #42 from a@example.com")
+        assert "bug" not in text

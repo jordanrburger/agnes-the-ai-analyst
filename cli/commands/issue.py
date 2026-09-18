@@ -107,6 +107,34 @@ def _replies_label(count: int) -> str:
     return f"{count} reply" if count == 1 else f"{count} replies"
 
 
+def _fit(value: object, width: int) -> str:
+    """A column value, truncated so one long cell cannot shear the table.
+
+    `external_category` is the tracker's own free text — nothing on this side
+    bounds it to a column width.
+    """
+    text = str(value or "")
+    return text if len(text) < width else text[: width - 2] + "\u2026"
+
+
+def _header_line(row: dict) -> str:
+    """The one-line header `show` prints, carrying only what is true.
+
+    The local `#42` always leads: it is the id every lookup surface accepts
+    (`get()` matches a number or an `iss_\u2026` id, never a tracker key). The
+    tracker's key and its triage category are appended only once they exist
+    \u2014 a report still in the outbound queue has neither, and naming one
+    would promise a ticket that has not been filed.
+    """
+    parts = [f"#{row.get('number')}"]
+    for optional in (row.get("external_key"), row.get("external_category")):
+        if optional:
+            parts.append(str(optional))
+    parts.append(str(row.get("status")))
+    who = row.get("created_by_email") or row.get("created_by")
+    return " \u00b7 ".join(parts) + f" \u00b7 filed {row.get('created_at')} by {who}"
+
+
 @issue_app.command("report")
 def report(
     title: str = typer.Argument(..., help="One line: what is wrong"),
@@ -217,10 +245,16 @@ def list_issues(
         typer.echo('No issues yet. Report one with: agnes issue report "<what is wrong>"')
         return
 
-    typer.echo(f"{'#':<6}{'KIND':<14}{'STATUS':<10}{'REPLIES':<10}{'AGE':<6}TITLE")
+    # TICKET and CATEGORY are both blank until the support tracker has the
+    # report: `external_key` lands when the outbound send does, the category
+    # when triage classifies it. The KIND column these replaced was a
+    # reporter's own guess, and since no client sends one any more it would
+    # read `bug` on every row for ever.
+    typer.echo(f"{'#':<6}{'TICKET':<12}{'CATEGORY':<18}{'STATUS':<10}{'REPLIES':<10}{'AGE':<6}TITLE")
     for r in rows:
         typer.echo(
-            f"{'#' + str(r.get('number')):<6}{r.get('kind', ''):<14}{r.get('status', ''):<10}"
+            f"{'#' + str(r.get('number')):<6}{_fit(r.get('external_key'), 12):<12}"
+            f"{_fit(r.get('external_category'), 18):<18}{r.get('status', ''):<10}"
             f"{_replies_label(r.get('comment_count', 0)):<10}{_age(r.get('created_at')):<6}{r.get('title', '')}"
         )
     truncated = body.get("truncated")
@@ -242,10 +276,7 @@ def show_issue(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
 
-    typer.echo(
-        f"#{row.get('number')} · {row.get('kind')} · {row.get('status')} · filed {row.get('created_at')} "
-        f"by {row.get('created_by_email') or row.get('created_by')}"
-    )
+    typer.echo(_header_line(row))
     if row.get("body"):
         typer.echo("")
         typer.echo(row["body"])
