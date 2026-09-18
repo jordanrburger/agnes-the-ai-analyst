@@ -952,6 +952,49 @@ _CONNECTION_ENDPOINT_FIELDS: dict[str, tuple[tuple[str, ...], str]] = {
 }
 
 
+def normalize_endpoint(url: str) -> str:
+    """Canonical form of a credential-endpoint URL, for comparing a pin
+    against a stored or supplied value (#2515).
+
+    Both sides of every pin comparison go through here, because the two are
+    not always the same text for the same destination: the Databricks client
+    runs its host through ``validate_workspace_host``, which LOWERCASES the
+    hostname, so a pin written ``https://DBC-X.cloud.databricks.com`` and a
+    row storing that exact text passed the write check and were then refused
+    by the constructor (Devin Review on PR #2647).
+
+    Normalizes what genuinely does not distinguish an HTTPS destination —
+    surrounding whitespace, scheme and host case (both case-insensitive per
+    RFC 3986), an explicit default port, and trailing slashes. It does NOT
+    touch the path, query or fragment: those are case-sensitive, and a pinned
+    endpoint is a bare host anyway.
+
+    Never raises: an unparseable value falls back to the stripped, trailing-
+    slash-free original, so two equal strings still compare equal and the
+    caller's fail-closed behaviour is unchanged.
+    """
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parts = urlsplit(raw if "://" in raw else f"//{raw}")
+        host = (parts.hostname or "").lower()
+        if not host:
+            return raw.rstrip("/")
+        if ":" in host:  # IPv6 literal — urlsplit hands it back unbracketed
+            host = f"[{host}]"
+        scheme = parts.scheme.lower()
+        port = parts.port
+        if port is not None and port == {"https": 443, "http": 80}.get(scheme):
+            port = None
+        netloc = host if port is None else f"{host}:{port}"
+        return urlunsplit((scheme, netloc, parts.path, parts.query, parts.fragment)).rstrip("/")
+    except Exception:  # noqa: BLE001 — an unparseable endpoint is compared as written
+        return raw.rstrip("/")
+
+
 def pinned_connection_endpoint(source_type: str) -> tuple[str, str] | None:
     """``(config field, pinned value)`` for ``source_type``'s connection rows,
     or ``None`` when that type's endpoint is not pinned (#2515).
@@ -1061,8 +1104,8 @@ def endpoint_pin_refusal(source_type: str, url: str) -> str:
         if pin is None:
             return ""
         _field, pinned = pin
-        given = str(url or "").strip().rstrip("/")
-        if not given or given == pinned.strip().rstrip("/"):
+        given = normalize_endpoint(url)
+        if not given or given == normalize_endpoint(pinned):
             return ""
         return (
             f"refusing to send a {source_type} credential to {given!r}: this deployment pins "

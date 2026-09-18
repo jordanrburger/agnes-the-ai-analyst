@@ -43,6 +43,7 @@ from src.orchestrator_security import (
     is_attach_host_allowed,
     is_llm_base_url_host_allowed,
     is_semantic_git_host_allowed,
+    normalize_endpoint,
     pinned_connection_endpoint,
 )
 
@@ -579,6 +580,68 @@ def test_an_off_pin_host_is_refused(monkeypatch):
 def test_the_pinned_host_is_allowed(monkeypatch):
     monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com")
     assert endpoint_pin_refusal("databricks", "https://dbc-pinned.cloud.databricks.com/") == ""
+
+
+@pytest.mark.parametrize(
+    "equivalent",
+    [
+        "https://dbc-pinned.cloud.databricks.com",
+        "https://DBC-PINNED.cloud.databricks.com",
+        "HTTPS://dbc-pinned.cloud.databricks.com",
+        "https://dbc-pinned.cloud.databricks.com/",
+        "https://dbc-pinned.cloud.databricks.com:443",
+        "  https://dbc-pinned.cloud.databricks.com  ",
+    ],
+)
+def test_forms_of_the_same_destination_all_satisfy_the_pin(monkeypatch, equivalent):
+    """A hostname is case-insensitive and `:443` is https's default, so none
+    of these distinguishes a destination. `validate_workspace_host`
+    lowercases the host before the constructor re-checks it, so a pin written
+    in uppercase used to store fine and then be refused at construction
+    (Devin Review on PR #2647)."""
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://DBC-PINNED.cloud.databricks.com")
+    assert endpoint_pin_refusal("databricks", equivalent) == ""
+
+
+def test_an_uppercase_pin_still_refuses_a_different_host(monkeypatch):
+    """Normalizing must not blur two genuinely different destinations."""
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://DBC-PINNED.cloud.databricks.com")
+    assert endpoint_pin_refusal("databricks", "https://attacker.example")
+    assert endpoint_pin_refusal("databricks", "https://dbc-pinned.cloud.databricks.com:8443")
+
+
+def test_an_uppercase_pin_accepts_the_client_constructor(monkeypatch):
+    """The end-to-end shape of the bug: store, then build."""
+    monkeypatch.setenv(LOCK_ENV, "data_source.databricks.host=https://DBC-PINNED.cloud.databricks.com")
+    from src.connection_specs import validate_connection_config
+
+    cfg = validate_connection_config(
+        "databricks",
+        {"host": "https://DBC-PINNED.cloud.databricks.com", "warehouse_id": "w"},
+    )
+    from connectors.databricks.client import DatabricksStatementClient
+
+    assert DatabricksStatementClient(host=cfg["host"], token="tok", warehouse_id="w") is not None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("https://Host.Example:443/", "https://host.example"),
+        ("http://Host.Example:80", "http://host.example"),
+        ("https://host.example:8443", "https://host.example:8443"),
+        ("https://[2001:DB8::1]:8443", "https://[2001:db8::1]:8443"),
+        ("", ""),
+        ("   ", ""),
+    ],
+)
+def test_endpoint_normalization_table(raw, expected):
+    assert normalize_endpoint(raw) == expected
+
+
+def test_normalization_leaves_the_path_case_alone():
+    """Only the scheme and host are case-insensitive."""
+    assert normalize_endpoint("https://Host.Example/Some/Path") == "https://host.example/Some/Path"
 
 
 def test_an_unpinned_deployment_allows_every_host():

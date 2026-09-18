@@ -313,17 +313,22 @@ def _reject_pinned_endpoint_override(source_type: str, config: dict[str, Any]) -
     ``ValueError`` is the contract this module's validators already raise, and
     what the admin API turns into a 4xx.
     """
-    from src.orchestrator_security import pinned_connection_endpoint
+    from src.orchestrator_security import normalize_endpoint, pinned_connection_endpoint
 
     pin = pinned_connection_endpoint(source_type)
     if pin is None:
         return
     field, pinned = pin
-    given = str(config.get(field) or "").strip().rstrip("/")
-    if not given or given == pinned.strip().rstrip("/"):
+    raw = str(config.get(field) or "").strip()
+    # Compared canonically, so a row that a connector's own normalization
+    # would accept is not refused here for case or a default port — the two
+    # ends disagreeing is what let a valid pin store a row the client then
+    # rejected (Devin Review on PR #2647).
+    given = normalize_endpoint(raw)
+    if not given or given == normalize_endpoint(pinned):
         return
     raise ValueError(
         f"{source_type} connection config.{field} is pinned to {pinned} by the deployment "
-        f"(AGNES_CONFIG_ENDPOINT_LOCKS) and cannot be set to {given!r} — it is where this "
+        f"(AGNES_CONFIG_ENDPOINT_LOCKS) and cannot be set to {raw!r} — it is where this "
         "connection's credential is sent. Remove the lock on the deployment side first."
     )
