@@ -367,6 +367,12 @@ def chat_sessions(
 ) -> None:
     """List your conversations (GET /api/chat/sessions), the same rows the web history rail shows.
 
+    Server-only: conversations live in the server's app-state and are never
+    mirrored locally by `agnes pull`, so this command has no `--scope` —
+    there is no local scope for it to select. Every run is server-side and
+    says so (`source: server`). See the command-UX playbook's server-only
+    exemption list.
+
     Rows with agent_id null are web conversations without an agent; they
     cannot be resumed with `agnes chat --session` yet. An agent literally
     named 'sessions' is addressed with `agnes chat --agent sessions`.

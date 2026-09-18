@@ -64,6 +64,10 @@ agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/
   CLI speaks its current major (`1`) and the client decides after `HELLO` —
   by then a session may already exist, so a client that cares should pass
   the flag.
+- `sessions` is server-only and has no `--scope`: conversations live in the
+  server's app-state and are never mirrored locally, so there is no local
+  scope to select (see the command-UX playbook's server-only exemption
+  list). Output ends with `source: server`.
 - `sessions` is a subcommand name, like `skills` and `upload`; an agent whose
   slug collides with a subcommand name is addressed with `--agent <slug>`.
   Rows with `agent_id: null` are web conversations that cannot be resumed
@@ -115,16 +119,20 @@ Responses to different commands may arrive in any order; only records of one
      reason=fatal`. `session_id` is set when the POST created a session but
      the following GET failed, so the client can resume it later instead of
      leaking it.
-3. Commands may be sent from the moment `HELLO` is read; until `SESSION` is
-   out, `run_jsonl` has not started reading stdin yet, so anything written
-   in the meantime simply sits in the OS pipe buffer (64 KiB+, far beyond
-   any realistic burst of early commands) and is executed in order, exactly
-   as if it had been typed after `SESSION`, once the session is up — there
-   is no separate bounded queue on the CLI side. `exit`, EOF and signals
-   during startup abort it (the created session, if any, is reported in
-   `CLI_EXIT.session_id`). Clients should wait for `SESSION` before ordinary
-   work — early submission exists only so a client need not special-case the
-   startup window.
+3. Commands may be sent from the moment `HELLO` is read. The CLI reads
+   stdin from before the first session call, so early commands buffer (in
+   a bounded in-process queue behind the OS pipe, which keeps applying
+   backpressure) and are executed in order, exactly as if they had been
+   typed after `SESSION`, once the session is up. `exit`, EOF and signals
+   during startup abort it: startup is checked for a buffered `exit`/EOF
+   around each session call, and an abort emits `CLI_EXIT` (`reason=exit`
+   or `eof`, exit code 0) with **no** `SESSION` record — the created
+   session, if any, is reported in `CLI_EXIT.session_id` so the client can
+   resume or delete it rather than leak it. An abort supersedes anything
+   else buffered: commands queued before the `exit` get no records at all.
+   Clients should wait for `SESSION` before ordinary work — early
+   submission exists only so a client need not special-case the startup
+   window.
 
 ## stdin commands
 
@@ -156,7 +164,12 @@ A command that would overflow its lane's queue is refused immediately with
 `bad_request reason=queue_full` rather than blocking the stdin reader.
 `upload` having exactly one thread is what makes "at most one upload in
 flight" hold without a separate semaphore — a second `upload` simply queues
-behind the first. A `send` whose prompt depends on a file an `upload` is
+behind the first. Its `UPLOAD_DEADLINE_S` is a wall clock measured from
+dispatch (httpx's own timeout is a per-operation inactivity budget, so it
+cannot bound a slow-but-progressing upload): at expiry the lane is freed
+for the next queued upload and this one is abandoned, which is the one
+case where a previous upload's request may still be in flight — its late
+result is discarded and writes nothing. A `send` whose prompt depends on a file an `upload` is
 still registering as a table must wait for that upload's `OP_RESULT` first:
 `send` has no visibility into a still-running upload, so sequencing that
 dependency is the client's job.
@@ -375,7 +388,10 @@ Triggers: `exit`, `delete`, stdin EOF, `SIGINT`, `SIGTERM`, `EPIPE` on
 stdout, and any `FATAL`. A daemon hard-deadline timer (`AGNES_CHAT_JSONL_
 HARD_EXIT_S`, default 2.0s) is armed the instant a trigger fires and force-
 exits regardless of a stuck writer or lock — final records are therefore
-best-effort under backpressure. `exit`/EOF/signals **keep the session** and
+best-effort under backpressure. During startup that same deadline writes
+`CLI_EXIT` itself before exiting, so a signal sent while a session call is
+still in flight (which can outlast the deadline by a lot) is framed rather
+than looking like an unhandled process death. `exit`/EOF/signals **keep the session** and
 do **not** cancel a running turn (a REPL disconnect does the same today); a
 client that wants the run stopped sends `cancel` with the turn's `op_id`,
 waits for that turn's `TURN_END`, then `exit`.

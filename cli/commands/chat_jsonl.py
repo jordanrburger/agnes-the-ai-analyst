@@ -16,10 +16,10 @@ server's state after a dropped connection are reported as `unknown`/`null`
 rather than guessed.
 
 Startup-phase command queuing (spec: commands are accepted right after
-`HELLO`, before `SESSION`) is satisfied by construction: `run_jsonl` does
-not start reading stdin until `SESSION` has been written, and the OS pipe
-buffers whatever the client sent in the meantime (64 KiB+, far beyond any
-realistic burst of early commands) — no separate queue is built for it.
+`HELLO`, before `SESSION`) is handled by starting the stdin reader thread
+before the session calls: early commands buffer in its bounded queue and
+run in order once `SESSION` is out, while a buffered `exit` or EOF aborts
+startup at the checkpoints around those calls, as the spec requires.
 """
 
 from __future__ import annotations
@@ -48,6 +48,11 @@ LIMITS = {
 CAPABILITIES = ["send", "cancel", "upload", "history", "delete", "exit", "approve", "answer", "artifacts"]
 POOL_QUEUE_MAX = 8
 POOL_SIZE = 2
+# Bounded hand-off between the stdin reader thread and `_main_loop`: once
+# this many unprocessed lines are queued the reader stops reading, so an
+# over-eager client backs up in the OS pipe (where the kernel bounds it)
+# instead of in this process's heap.
+STDIN_QUEUE_MAX = 64
 UPLOAD_QUEUE_MAX = POOL_QUEUE_MAX  # upload gets its own dedicated single-thread lane, same backpressure
 # `approve`/`answer`/`artifacts` get their own bounded, single-flight lane
 # (task-9 review round 1, Finding 1) so a burst of them can never delay a
@@ -469,6 +474,37 @@ def _arm_hard_deadline(code: int) -> None:
     timer.start()
 
 
+def _call_with_deadline(fn: Callable[[], Any], deadline_s: float) -> tuple[bool, Any, BaseException | None]:
+    """Run `fn` on a throwaway daemon thread, abandoning it at `deadline_s`.
+
+    Returns `(completed, value, exc)`; `completed=False` means the deadline
+    won and the call is abandoned — Python cannot kill a blocked thread, so
+    the request keeps running with its own per-operation httpx timeouts and
+    its late result is discarded (exactly the `side_effects: "possible"`
+    contract the protocol publishes for a deadline expiry).
+
+    Needed because httpx's `timeout=` is a per-operation inactivity limit —
+    connect, read, write, pool each get their own budget and every byte of
+    progress resets it — so a slow-but-progressing request can outlive any
+    scalar timeout indefinitely. The lane's published deadline is a wall
+    clock from dispatch, which is what this measures.
+    """
+    box: dict[str, Any] = {}
+
+    def body() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - handed back to the caller verbatim
+            box["exc"] = exc
+
+    worker = threading.Thread(target=body, daemon=True, name="agnes-chat-deadline-call")
+    worker.start()
+    worker.join(deadline_s)
+    if worker.is_alive():
+        return False, None, None
+    return True, box.get("value"), box.get("exc")
+
+
 class Output:
     """Serializes and writes one record at a time to the process's stdout.
 
@@ -504,6 +540,35 @@ class _SignalState:
 
     def __init__(self) -> None:
         self.reason: str | None = None
+        # Set by `run_jsonl` for the duration of the startup phase only:
+        # while a session call blocks the main thread, a signal's deadline
+        # timer calls this instead of `os._exit`, so the abort still gets
+        # its `CLI_EXIT`. `None` again once a `Coordinator` owns shutdown.
+        self.startup_exit: Callable[[str, int], None] | None = None
+
+
+def _fatal_for_exception(exc: BaseException) -> tuple[str, int, str]:
+    """Map an uncaught exception to its `FATAL` code, exit code and message.
+
+    `SystemExit` code 2 is the client's version-floor hard stop;
+    `RedirectHardStop` is a redirect the CLI refuses to follow — both
+    preserve their exit code 2. `BrokenPipeError` means the reader went
+    away (exit 1). Anything else is `internal` (exit 1), with its traceback
+    logged to stderr since this is the last-resort net and an operator
+    needs to be able to diagnose it after the fact.
+
+    Shared by `Coordinator.fatal_from_worker` and the startup-phase
+    `_startup_fatal`, so the same hard stop is framed identically whether
+    it is raised during session open/resume or in the middle of a turn.
+    """
+    if isinstance(exc, SystemExit) and exc.code == 2:
+        return "version_floor", 2, "the server enforced a hard version floor for this CLI version"
+    if isinstance(exc, RedirectHardStop):
+        return "redirect_hard_stop", 2, getattr(exc, "user_message", None) or str(exc) or "a redirect was refused"
+    if isinstance(exc, BrokenPipeError):
+        return "broken_pipe", 1, "the stdout pipe was closed by the reader"
+    traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+    return "internal", 1, f"{type(exc).__name__}: {exc}"
 
 
 class Coordinator:
@@ -1184,26 +1249,49 @@ class Coordinator:
         if as_table:
             data["register_as_table"] = "true"
             data["table_name"] = as_table
-        try:
-            with fh:
-                resp = api_post(
-                    "/api/chat/uploads",
-                    files={"file": (p.name, fh, _guess_content_type(p))},
-                    data=data,
-                    timeout=UPLOAD_DEADLINE_S,
-                )
-        except AgnesTransportError as exc:
+        deadline = UPLOAD_DEADLINE_S
+        completed, resp, failure = _call_with_deadline(
+            lambda: api_post(
+                "/api/chat/uploads",
+                files={"file": (p.name, fh, _guess_content_type(p))},
+                data=data,
+                timeout=deadline,
+            ),
+            deadline,
+        )
+        if completed:
+            fh.close()  # an abandoned call still owns the handle; only the finished one closes it
+        else:
+            # The wall-clock deadline the protocol publishes, measured from
+            # dispatch — not httpx's per-operation inactivity timeout, which
+            # a slow-but-progressing upload resets forever. The lane is freed
+            # for the next queued upload; this one is abandoned, so a late
+            # completion writes nothing.
             return self._finish_pool_op(
                 op_id,
                 cli_error(
                     op_id,
                     "upload",
                     "transport_error",
-                    getattr(exc, "user_message", str(exc)),
+                    f"upload exceeded its {deadline:.0f}s deadline",
                     reason="deadline",
                     side_effects="possible",
                 ),
             )
+        if isinstance(failure, AgnesTransportError):
+            return self._finish_pool_op(
+                op_id,
+                cli_error(
+                    op_id,
+                    "upload",
+                    "transport_error",
+                    getattr(failure, "user_message", str(failure)),
+                    reason="deadline",
+                    side_effects="possible",
+                ),
+            )
+        if failure is not None:
+            raise failure  # the pool's own catch-all frames it as FATAL internal
         if resp.status_code != 200:
             return self._finish_pool_op(
                 op_id,
@@ -1424,26 +1512,11 @@ class Coordinator:
     def fatal_from_worker(self, exc: BaseException) -> None:
         """Map a worker's uncaught exception to `FATAL` + `shutdown`.
 
-        `SystemExit` code 2 is the client's version-floor hard stop;
-        `RedirectHardStop` is a redirect the CLI refuses to follow — both
-        preserve their exit code 2. `BrokenPipeError` means the reader
-        went away (exit 1). Anything else is `internal` (exit 1), with its
-        traceback logged to stderr since this is the last-resort net and an
-        operator needs to be able to diagnose it after the fact.
+        The mapping itself lives in `_fatal_for_exception` because the
+        startup phase — before any `Coordinator` exists — has to frame the
+        very same exceptions the very same way (`_startup_fatal`).
         """
-        if isinstance(exc, SystemExit) and exc.code == 2:
-            code, exit_code = "version_floor", 2
-            message = "the server enforced a hard version floor for this CLI version"
-        elif isinstance(exc, RedirectHardStop):
-            code, exit_code = "redirect_hard_stop", 2
-            message = getattr(exc, "user_message", None) or str(exc) or "a redirect was refused"
-        elif isinstance(exc, BrokenPipeError):
-            code, exit_code = "broken_pipe", 1
-            message = "the stdout pipe was closed by the reader"
-        else:
-            code, exit_code = "internal", 1
-            message = f"{type(exc).__name__}: {exc}"
-            traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+        code, exit_code, message = _fatal_for_exception(exc)
         self.shutdown("fatal", exit_code, fatal=fatal(code, message))
 
 
@@ -1516,7 +1589,42 @@ def run_turn(coord: Coordinator, op_id: str, text: str) -> None:
 # --------------------------------------------------------------------------
 
 
-def _startup_failed(out: Output, err: tuple[int, Any, str], created: str | None) -> int:
+class _StartupExit:
+    """Writes the startup phase's one terminal record, from whichever thread.
+
+    Two threads can end startup: the main thread (a request came back, a
+    checkpoint fired, a hard stop was raised) and the timer a SIGINT/
+    SIGTERM arms while a session call still blocks the main thread. The
+    first to `claim()` writes; the other writes nothing, so a client never
+    sees two `CLI_EXIT`s or a record after one. `created` is kept current
+    so the timer can name the session the POST already opened.
+
+    Once startup is over, `run_jsonl` claims the guard itself and clears
+    `_SignalState.startup_exit`: a still-pending timer then degenerates to
+    the plain hard deadline it was before, and the `Coordinator` owns
+    every later record.
+    """
+
+    def __init__(self, out: Output) -> None:
+        self._out = out
+        self._lock = threading.Lock()
+        self._claimed = False
+        self.created: str | None = None
+
+    def claim(self) -> bool:
+        with self._lock:
+            if self._claimed:
+                return False
+            self._claimed = True
+            return True
+
+    def on_signal(self, reason: str, code: int) -> None:
+        if self.claim():
+            self._out.write(cli_exit(reason, code, self.created))
+        _hard_exit(code)
+
+
+def _startup_failed(guard: _StartupExit, out: Output, err: tuple[int, Any, str], created: str | None) -> int:
     """Write `FATAL startup_failed` + `CLI_EXIT` and hard-exit with code 1.
 
     `created` is set when a fresh session was already opened before the
@@ -1525,13 +1633,82 @@ def _startup_failed(out: Output, err: tuple[int, Any, str], created: str | None)
     or the freshly created session is unreachable through this process.
     """
     status, body, message = err
-    out.write(fatal("startup_failed", message, status=status, body=body, session_id=created))
-    out.write(cli_exit("fatal", 1, created))
+    if guard.claim():
+        out.write(fatal("startup_failed", message, status=status, body=body, session_id=created))
+        out.write(cli_exit("fatal", 1, created))
     _hard_exit(1)
     return 1
 
 
-def _signal_during_startup(out: Output, reason: str, created: str | None) -> int:
+def _startup_fatal(guard: _StartupExit, out: Output, exc: BaseException, created: str | None) -> int:
+    """Frame a hard stop raised by a startup request as `FATAL` + `CLI_EXIT`.
+
+    The shared HTTP client's response hooks raise two deliberate hard stops
+    (`RedirectHardStop` for a moved server, `SystemExit(2)` for the version
+    floor) that no `Coordinator` exists yet to catch during session
+    open/resume. Without this the client would read `HELLO` and then get
+    EOF — the CLI's human-facing top-level handler writing prose to stderr
+    — while the identical response mid-turn produces `FATAL` + `CLI_EXIT`.
+    Same codes, same exit statuses, both phases.
+    """
+    code, exit_code, message = _fatal_for_exception(exc)
+    if guard.claim():
+        out.write(fatal(code, message, session_id=created))
+        out.write(cli_exit("fatal", exit_code, created))
+    _hard_exit(exit_code)
+    return exit_code
+
+
+def _is_exit_line(raw: bytes) -> bool:
+    """True when a buffered stdin line is a well-formed `exit` command.
+
+    Deliberately shallow: only the top-level `op` matters, and anything
+    that does not parse as a JSON object is not an `exit` (it will be
+    rejected as an ordinary `bad_request` once the main loop owns it). A
+    `send` whose *input text* happens to contain `{"op":"exit"}` is
+    unaffected — that is a nested string, not this line's own `op`.
+    """
+    try:
+        obj = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(obj, dict) and obj.get("op") == "exit"
+
+
+def _startup_abort_reason(lines: queue.Queue[StdinItem]) -> str | None:
+    """`"eof"`/`"exit"` when a shutdown trigger is already buffered, else `None`.
+
+    The spec says `exit`, EOF and signals during startup abort it. Signals
+    reach `_SignalState` directly; EOF and `exit` arrive as ordinary stdin
+    items, so the startup checkpoints peek at the reader's queue — without
+    consuming anything, so an ordinary command sent early still executes
+    in order once `SESSION` is out.
+    """
+    with lines.mutex:
+        pending = list(lines.queue)
+    for item in pending:
+        if item is None:
+            return "eof"
+        if isinstance(item, bytes) and _is_exit_line(item):
+            return "exit"
+    return None
+
+
+def _abort_during_startup(guard: _StartupExit, out: Output, reason: str, created: str | None) -> int:
+    """`exit`/EOF arrived before `SESSION`: `CLI_EXIT` only, exit code 0.
+
+    No `SESSION` and no `FATAL` — the client asked to stop, which is not an
+    error. A session the POST had already created is reported in
+    `CLI_EXIT.session_id` so the client can resume or delete it rather than
+    leak it.
+    """
+    if guard.claim():
+        out.write(cli_exit(reason, 0, created))
+    _hard_exit(0)
+    return 0
+
+
+def _signal_during_startup(guard: _StartupExit, out: Output, reason: str, created: str | None) -> int:
     """A SIGINT/SIGTERM landed before any `Coordinator` existed to catch it.
 
     No `FATAL` — a signal isn't an error — just `CLI_EXIT{reason, exit_code,
@@ -1542,7 +1719,8 @@ def _signal_during_startup(out: Output, reason: str, created: str | None) -> int
     the signal landed before `_open_session` even returned).
     """
     code = _SIGNAL_EXIT_CODES[reason]
-    out.write(cli_exit(reason, code, created))
+    if guard.claim():
+        out.write(cli_exit(reason, code, created))
     _hard_exit(code)
     return code
 
@@ -1695,7 +1873,17 @@ def _install_signal_handlers(state: _SignalState) -> None:
 
         def handler(signum: int, frame: Any) -> None:
             state.reason = reason
-            _arm_hard_deadline(code)
+            startup_exit = state.startup_exit
+            if startup_exit is None:
+                _arm_hard_deadline(code)
+            else:
+                # Startup phase: the main thread is (or may be) blocked in a
+                # session call and cannot reach its own signal checkpoint, so
+                # the deadline writes the framed `CLI_EXIT` itself instead of
+                # force-exiting silently.
+                timer = threading.Timer(HARD_EXIT_S, startup_exit, [reason, code])
+                timer.daemon = True
+                timer.start()
 
         return handler
 
@@ -1703,7 +1891,49 @@ def _install_signal_handlers(state: _SignalState) -> None:
     signal.signal(signal.SIGTERM, make("sigterm"))
 
 
-def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[bytes | None]) -> None:
+class _LineTooLong:
+    """Queue marker standing in for a line that exceeded `stdin_line_bytes`.
+
+    The over-long bytes are never handed to `_main_loop` (nor even fully
+    read into memory): the reader discards them chunk by chunk through the
+    next newline and enqueues this one-word marker, which the loop turns
+    into the protocol's `bad_request reason=line_too_long`.
+    """
+
+    __slots__ = ()
+
+
+TOO_LONG = _LineTooLong()
+
+StdinItem = bytes | _LineTooLong | None
+
+
+def _read_bounded_line(stream: BinaryIO, limit: int) -> tuple[bytes | None, bool]:
+    """Read one stdin line, never allocating more than `limit + 1` bytes of it.
+
+    Returns `(line, too_long)`. `line` is `None` at EOF and whenever
+    `too_long` is `True` — an over-long line is drained through its
+    terminating newline and dropped without ever being materialized, so a
+    client that writes gigabytes without a newline costs this process a
+    bounded buffer rather than its whole heap.
+
+    `readline(limit + 1)` is the size-capped form every `BufferedReader`
+    supports: a short read that ends in `b"\n"` (or the unterminated final
+    line at EOF) is a complete line; exactly `limit + 1` bytes with no
+    newline means the line's own content is already over the cap.
+    """
+    chunk = stream.readline(limit + 1)
+    if not chunk:
+        return None, False
+    if len(chunk) <= limit or chunk.endswith(b"\n"):
+        return chunk, False
+    while True:  # discard the remainder of the over-long line, bounded slice at a time
+        more = stream.readline(limit + 1)
+        if not more or more.endswith(b"\n"):
+            return None, True
+
+
+def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[StdinItem]) -> None:
     """Daemon thread body: push raw stdin lines into `lines`, then `None` for EOF.
 
     Exists so the main thread (`_main_loop`) never blocks on `readline()`
@@ -1713,20 +1943,33 @@ def _stdin_reader_thread(stream: BinaryIO, lines: queue.Queue[bytes | None]) -> 
     otherwise produce no terminal records at all until the hard deadline
     kills the process 2 s later).
 
+    Memory is bounded on both axes: `_read_bounded_line` caps one line at
+    `stdin_line_bytes` (over-long lines become a `TOO_LONG` marker), and
+    `lines` is a bounded queue, so a client that floods stdin faster than
+    the loop consumes it is held by `put` — backpressure the kernel then
+    applies to the writer through the pipe itself.
+
     The `finally` guarantees the `None` EOF sentinel is put even when
     `stream.readline()` itself raises (`OSError` from a closing pty,
     `ValueError` on an already-closed stream) instead of returning `b""` —
     without it `_main_loop` would poll `coord.signal_reason` forever with
     no sentinel ever coming and no deadline of its own to fall back on.
     """
+    limit = LIMITS["stdin_line_bytes"]
     try:
-        for raw in iter(stream.readline, b""):
+        while True:
+            raw, too_long = _read_bounded_line(stream, limit)
+            if too_long:
+                lines.put(TOO_LONG)
+                continue
+            if raw is None:
+                return
             lines.put(raw)
     finally:
         lines.put(None)
 
 
-def _main_loop(coord: Coordinator, lines: queue.Queue[bytes | None]) -> int:
+def _main_loop(coord: Coordinator, lines: queue.Queue[StdinItem]) -> int:
     """Drive `coord` from a queue of raw stdin lines (`None` means EOF).
 
     Runs on the main thread, fed by `_stdin_reader_thread`. Polls `lines`
@@ -1745,6 +1988,11 @@ def _main_loop(coord: Coordinator, lines: queue.Queue[bytes | None]) -> int:
             if raw is None:  # EOF
                 coord.shutdown("eof", 0)
                 return 0
+            if isinstance(raw, _LineTooLong):
+                coord.emit(
+                    cli_error(None, None, "bad_request", "stdin line exceeds stdin_line_bytes", reason="line_too_long")
+                )
+                raw = b""
             raw = raw.rstrip(b"\r\n")
             if raw:
                 parsed = parse_command(raw, seen)
@@ -1789,11 +2037,17 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     # because a handler only sets a flag and arms the hard deadline — it
     # writes no record, so `HELLO` is still the first record out.
     signal_state = _SignalState()
+    guard = _StartupExit(out)
+    # While startup owns the process, a signal's deadline must still write
+    # the framed `CLI_EXIT` (the main thread can be blocked in a session
+    # call far longer than `HARD_EXIT_S`); `_main_loop` takes that duty
+    # back below, where the plain force-exit deadline is right again.
+    signal_state.startup_exit = guard.on_signal
     _install_signal_handlers(signal_state)
 
     out.write(hello(cli_version))
     if signal_state.reason is not None:
-        return _signal_during_startup(out, signal_state.reason, None)
+        return _signal_during_startup(guard, out, signal_state.reason, None)
 
     if expected_protocol is not None and expected_protocol != PROTOCOL:
         out.write(
@@ -1802,33 +2056,62 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
                 f"this CLI speaks protocol {PROTOCOL}, client expects {expected_protocol}",
             )
         )
+        guard.claim()
         out.write(cli_exit("fatal", 2, None))
         _hard_exit(2)
         return 2
 
     from cli.commands import chat as chat_mod
 
+    # Started BEFORE the session calls, not after `SESSION`: the spec says
+    # `exit` and EOF during startup abort it, and stdin that nobody reads
+    # cannot abort anything. The reader only buffers — `_startup_abort_
+    # reason` peeks without consuming, so an ordinary command sent early
+    # still runs in order once `_main_loop` takes over.
+    lines: queue.Queue[StdinItem] = queue.Queue(maxsize=STDIN_QUEUE_MAX)
+    threading.Thread(
+        target=_stdin_reader_thread, args=(sys.stdin.buffer, lines), daemon=True, name="agnes-chat-stdin"
+    ).start()
+
     created: str | None = None
     body: dict[str, Any] | None = None
     try:
+        abort = _startup_abort_reason(lines)
+        if abort is not None:
+            return _abort_during_startup(guard, out, abort, None)
         if session_id is None:
             assert slug is not None  # typer's own option validation guarantees one of the two
             created, err = chat_mod._open_session(slug)
             if err is not None:
-                return _startup_failed(out, err, None)
+                return _startup_failed(guard, out, err, None)
+            guard.created = created  # a signal timer firing from here on can name it
             session_id = created
         if signal_state.reason is not None:
-            return _signal_during_startup(out, signal_state.reason, created)
+            return _signal_during_startup(guard, out, signal_state.reason, created)
+        abort = _startup_abort_reason(lines)
+        if abort is not None:
+            return _abort_during_startup(guard, out, abort, created)
         assert session_id is not None
         body, err = chat_mod._resume_session(session_id)
         if err is not None:
-            return _startup_failed(out, err, created)
+            return _startup_failed(guard, out, err, created)
         if signal_state.reason is not None:
-            return _signal_during_startup(out, signal_state.reason, created)
+            return _signal_during_startup(guard, out, signal_state.reason, created)
+        abort = _startup_abort_reason(lines)
+        if abort is not None:
+            return _abort_during_startup(guard, out, abort, created)
     except AgnesTransportError as exc:
-        return _startup_failed(out, (0, {"text": exc.user_message}, exc.user_message), created)
+        return _startup_failed(guard, out, (0, {"text": exc.user_message}, exc.user_message), created)
+    except BaseException as exc:  # noqa: BLE001 - framed as FATAL, never left to the human-facing handler
+        return _startup_fatal(guard, out, exc, created)
 
     assert session_id is not None and body is not None
+    # Startup is over: claim the guard so a signal timer armed moments ago
+    # can no longer write a second terminal record (it degenerates to the
+    # ordinary force-exit deadline), and hand later signals back to the
+    # plain `_arm_hard_deadline` path the `Coordinator` is built around.
+    guard.claim()
+    signal_state.startup_exit = None
     messages, truncated = cap_messages(body.get("messages", []))
     out.write(
         session_record(
@@ -1862,10 +2145,6 @@ def run_jsonl(*, slug: str | None, session_id: str | None, expected_protocol: in
     pool.coord = coord
     answer_worker.coord = coord
 
-    lines: queue.Queue[bytes | None] = queue.Queue()
-    threading.Thread(
-        target=_stdin_reader_thread, args=(sys.stdin.buffer, lines), daemon=True, name="agnes-chat-stdin"
-    ).start()
     try:
         return _main_loop(coord, lines)
     except BaseException as exc:  # noqa: BLE001 - handed to fatal_from_worker, never swallowed

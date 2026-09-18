@@ -995,6 +995,15 @@ class TestSessionsCommand:
         assert "s-web" in out and "(none)" in out  # agent_id null rendered as (none)
         assert out.rstrip().endswith("source: server")
 
+    def test_help_documents_the_server_only_scope_exemption(self):
+        """Devin review: a read command without `--scope` must document the
+        exemption (command-UX playbook, "Server-only reads") rather than
+        grow a scope flag whose `local` value could never work."""
+        result = runner.invoke(app, ["chat", "sessions", "--help"])
+        out = _clean(result.stdout)
+        assert "Server-only" in out and "agnes pull" in out
+        assert runner.invoke(app, ["chat", "sessions", "--scope", "server"]).exit_code != 0
+
     def test_empty_hints_next_step(self):
         with patch("cli.commands.chat.api_get", return_value=_resp(200, [])):
             result = runner.invoke(app, ["chat", "sessions"])
