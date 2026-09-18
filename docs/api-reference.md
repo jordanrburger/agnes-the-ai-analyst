@@ -4564,9 +4564,12 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   fingerprint of the query that produced it), not an offset: the Library is
   rebuilt per request, so a row installed or removed mid-traversal would
   otherwise duplicate or skip rows. Continue with the SAME query parameters
-  plus `cursor` — a cursor replayed against a different `tab`/`section`/
-  `query`/`filter`/`sort`/`in_stack`, or an offset cursor from an older
-  build, answers `400 invalid_cursor`. Traversal is not a snapshot: a row
+  plus `cursor`. The token fails CLOSED: a cursor replayed against a
+  different `tab`/`section`/`query`/`filter`/`sort`/`in_stack`, an offset
+  cursor from an older build, and one that is corrupt, short, or carries
+  unusable coordinates all answer `400 invalid_cursor` — never a silent
+  restart at page one, which a paging client cannot distinguish from a
+  legitimate first page. Traversal is not a snapshot: a row
   that moves ahead of the boundary between pages is not chased, but no row
   is served twice.
 - `GET /api/library/{kind}/{item_id}` — one row's detail model plus its

@@ -20,21 +20,21 @@ from fastapi.responses import JSONResponse
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth_context import AuthContext, build_auth_context
-from app.cursor import check_limit, decode_key_cursor, raise_invalid_cursor
+from app.cursor import check_limit, raise_invalid_cursor
 from app.instance_config import get_instance_id
 from app.library_model import (
-    LIBRARY_CURSOR_PARTS,
     LIBRARY_DEFAULT_PAGE_SIZE,
     LIBRARY_MAX_PAGE_SIZE,
     REASON_ALREADY_MEMBER,
     REASON_INTERACTIVE_SESSION_REQUIRED,
     REASON_NOT_MEMBER,
     REASON_UNSUPPORTED_KIND,
+    InvalidLibraryCursorError,
     LibraryQuery,
     LibraryRowModel,
     UnsupportedLibraryQueryError,
     build_library_model,
-    library_cursor_scope,
+    decode_library_cursor,
 )
 
 router = APIRouter(prefix="/api/library", tags=["library"])
@@ -215,24 +215,25 @@ async def get_library(
         limit=limit,
         cursor=cursor,
     )
-    if cursor:
-        # The cursor is a KEYSET position inside ONE ordered list (Devin
-        # Review on #2529, round 7), so it is refused here — with the typed
-        # `400 invalid_cursor` — when it is malformed, when it is an older
-        # build's offset cursor, or when it was issued for a differently
-        # filtered/sorted Library. `build_library_model` re-decodes it and
-        # fails soft to "from the start", which is right for the web route
-        # (it never passes one) and unreachable for this one.
-        try:
-            key = decode_key_cursor(cursor, parts=LIBRARY_CURSOR_PARTS)
-        except ValueError:
-            raise_invalid_cursor()
-        if not key or key[0] != library_cursor_scope(library_query):
-            raise_invalid_cursor()
+    # The cursor is a KEYSET position inside ONE ordered list (Devin Review
+    # on #2529, round 7), and it fails CLOSED (round 8): malformed base64,
+    # an older build's offset cursor, the wrong number of fields,
+    # non-numeric coordinates, or a fingerprint from a differently
+    # filtered/sorted Library all answer the typed `400 invalid_cursor` —
+    # never a silent restart at page one, which is the one wrong answer a
+    # paging client cannot detect. Decoded here so the refusal happens
+    # before any row work; `build_library_model` decodes again (the same
+    # function) so no caller can reach it with a half-checked cursor.
+    try:
+        decode_library_cursor(cursor, library_query)
+    except InvalidLibraryCursorError:
+        raise_invalid_cursor()
 
     auth = build_auth_context(user, request=request, conn=conn)
     try:
         model = build_library_model(auth, library_query, conn)
+    except InvalidLibraryCursorError:
+        raise_invalid_cursor()
     except UnsupportedLibraryQueryError as exc:
         raise HTTPException(status_code=400, detail={"error": "invalid_query", "message": str(exc)}) from exc
 

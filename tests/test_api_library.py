@@ -313,6 +313,66 @@ def test_the_same_cursor_still_works_for_the_same_query(client):
     assert _page_keys(page2) != _page_keys(page1)
 
 
+def _library_cursor(client, **params) -> str:
+    page = _get(client, limit=1, **params)
+    assert page["next_cursor"], "fixture must produce a second page"
+    return page["next_cursor"]
+
+
+def test_a_cursor_with_malformed_coordinates_is_refused_not_silently_restarted(client):
+    """Devin #2529 round 8: a cursor carrying the RIGHT query fingerprint but
+    unusable coordinates used to fall back to "from the start" — the one
+    wrong answer a paging client cannot detect, because it looks like a
+    perfectly good page one and re-serves rows already processed. An opaque
+    token fails closed."""
+    from app.cursor import encode_key_cursor
+    from app.library_model import LibraryQuery, library_cursor_scope
+
+    scope = library_cursor_scope(LibraryQuery(limit=1))
+    broken = {
+        "non_numeric_section_rank": (scope, "files", "not-a-number", "0", "files:col_1"),
+        "non_numeric_index": (scope, "files", "0", "NaN", "files:col_1"),
+        "negative_rank": (scope, "files", "-3", "0", "files:col_1"),
+        "negative_index": (scope, "files", "0", "-1", "files:col_1"),
+        "empty_row_key": (scope, "files", "0", "0", ""),
+        "empty_section_key": (scope, "", "0", "0", "files:col_1"),
+    }
+    for name, parts in broken.items():
+        r = client["client"].get(
+            "/api/library",
+            params={"limit": 1, "cursor": encode_key_cursor(parts)},
+            headers={"Authorization": f"Bearer {client['analyst_token']}"},
+        )
+        assert r.status_code == 400, f"{name} -> {r.status_code}: {r.text}"
+        assert r.json()["detail"]["error"] == "invalid_cursor", name
+
+
+def test_a_cursor_with_the_wrong_number_of_fields_is_refused(client):
+    from app.cursor import encode_key_cursor
+    from app.library_model import LibraryQuery, library_cursor_scope
+
+    scope = library_cursor_scope(LibraryQuery(limit=1))
+    for parts in ((scope, "files", "0", "0"), (scope, "files", "0", "0", "files:col_1", "extra"), (scope,)):
+        r = client["client"].get(
+            "/api/library",
+            params={"limit": 1, "cursor": encode_key_cursor(parts)},
+            headers={"Authorization": f"Bearer {client['analyst_token']}"},
+        )
+        assert r.status_code == 400, f"{parts} -> {r.status_code}"
+        assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_a_corrupted_cursor_is_refused(client):
+    for junk in ("bzox!!", "not-a-cursor", "%%%%"):
+        r = client["client"].get(
+            "/api/library",
+            params={"limit": 1, "cursor": junk},
+            headers={"Authorization": f"Bearer {client['analyst_token']}"},
+        )
+        assert r.status_code == 400, f"{junk} -> {r.status_code}"
+        assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
 def test_a_degraded_section_is_recorded_in_load_errors(client, monkeypatch):
     """task-2-review Finding 3 (ruling): a backing-service failure must be
     visible on the wire, not silently dropped — an API caller whose read

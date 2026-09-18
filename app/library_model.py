@@ -771,7 +771,7 @@ class LibraryQuery:
 LIBRARY_CURSOR_PARTS = 5
 
 
-def library_cursor_scope(query: "LibraryQuery") -> str:
+def library_cursor_scope(query: LibraryQuery) -> str:
     """A short fingerprint of everything that SHAPES the result set.
 
     A cursor is a position inside one particular ordered list. Replaying it
@@ -794,6 +794,50 @@ def library_cursor_scope(query: "LibraryQuery") -> str:
         ]
     )
     return hashlib.sha256(shape.encode()).hexdigest()[:12]
+
+
+class InvalidLibraryCursorError(ValueError):
+    """`LibraryQuery.cursor` is not a position in THIS list.
+
+    Raised for every way a cursor can be wrong — corrupt base64, the wrong
+    kind of cursor, the wrong number of fields, coordinates that are not
+    numbers, an empty row key, or a fingerprint from a differently shaped
+    query. An opaque token fails CLOSED (Devin Review on #2529, round 8):
+    silently restarting at page one is the one answer a paging client
+    cannot detect, and it re-serves rows it has already processed.
+    `GET /api/library` turns this into the typed `400 invalid_cursor` every
+    other paged route in this family answers with.
+    """
+
+
+def decode_library_cursor(cursor: str | None, query: LibraryQuery) -> tuple[str, int, int, str] | None:
+    """The validated position in `cursor`, or `None` when there is none.
+
+    One decoder for both callers — the route (which turns a failure into
+    `400 invalid_cursor` before any row work happens) and
+    `build_library_model` (which must not be handed a half-checked tuple) —
+    so there is no shape the two disagree about.
+    """
+    if not cursor:
+        return None
+    try:
+        key = decode_key_cursor(cursor, parts=LIBRARY_CURSOR_PARTS)
+    except ValueError as exc:
+        raise InvalidLibraryCursorError("malformed cursor") from exc
+    if key is None:
+        return None
+    scope, section_key, section_rank_raw, index_raw, row_key = key
+    if scope != library_cursor_scope(query):
+        raise InvalidLibraryCursorError("cursor was issued for a different query")
+    if not section_key or not row_key:
+        raise InvalidLibraryCursorError("malformed cursor")
+    try:
+        section_rank, index_in_section = int(section_rank_raw), int(index_raw)
+    except ValueError as exc:
+        raise InvalidLibraryCursorError("malformed cursor") from exc
+    if section_rank < 0 or index_in_section < 0:
+        raise InvalidLibraryCursorError("malformed cursor")
+    return (section_key, section_rank, index_in_section, row_key)
 
 
 class UnsupportedLibraryQueryError(ValueError):
@@ -981,7 +1025,7 @@ def _build_wire(c: dict) -> dict:
     }
 
 
-def _resume_index(key: tuple[str, ...] | None, scope: str, coords: list[tuple[str, int, int, str]]) -> int:
+def _resume_index(position: tuple[str, int, int, str] | None, coords: list[tuple[str, int, int, str]]) -> int:
     """Where the next page starts, given the previous page's last row.
 
     KEYSET, not an offset (Devin Review on #2529, round 7): the Library is
@@ -998,30 +1042,22 @@ def _resume_index(key: tuple[str, ...] | None, scope: str, coords: list[tuple[st
     3. its whole section is gone -> resume at the first row of the first
        section that ranked after it.
 
-    A cursor from a differently shaped query (`scope`) is not a position in
-    this list at all and is ignored here — `GET /api/library` refuses it
-    with a typed `400 invalid_cursor` before this function is reached; the
-    web route never passes a cursor, so failing soft to "from the start" is
-    the right behaviour for the one caller that can get here with a stale
-    one.
+    `position` is already validated (`decode_library_cursor`) — every way a
+    cursor can be wrong raised before this, so nothing here falls back to
+    "start from the top" for a cursor the caller believed in (round 8).
     """
-    if not key or key[0] != scope:
+    if position is None:
         return 0
-    _, section_key, section_rank_raw, index_raw, row_key = key
-    try:
-        section_rank, index_in_section = int(section_rank_raw), int(index_raw)
-    except ValueError:
-        return 0
-    if row_key:
-        for pos, (_skey, _srank, _i, _key) in enumerate(coords):
-            if _key == row_key:
-                return pos + 1
+    section_key, section_rank, index_in_section, row_key = position
+    for pos, (_skey, _srank, _i, _key) in enumerate(coords):
+        if _key == row_key:
+            return pos + 1
     in_section = [pos for pos, (skey, _srank, _i, _k) in enumerate(coords) if skey == section_key]
     if in_section:
         # The row is gone; resume where it sat inside its own section.
-        return in_section[min(index_in_section + 1, len(in_section) - 1)] if index_in_section + 1 < len(
-            in_section
-        ) else in_section[-1] + 1
+        if index_in_section + 1 < len(in_section):
+            return in_section[index_in_section + 1]
+        return in_section[-1] + 1
     for pos, (_skey, srank, _i, _k) in enumerate(coords):
         if srank > section_rank:
             return pos
@@ -2679,11 +2715,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # cursor here fails soft to offset 0 rather than crashing the web route,
     # whose own call never sets one.
     _scope = library_cursor_scope(query)
-    try:
-        _key = decode_key_cursor(query.cursor, parts=LIBRARY_CURSOR_PARTS)
-    except ValueError:
-        _key = None
-    _offset = _resume_index(_key, _scope, flat_coords)
+    # Fails CLOSED: an unusable cursor raises `InvalidLibraryCursorError`
+    # rather than quietly restarting this caller at page one (round 8).
+    _offset = _resume_index(decode_library_cursor(query.cursor, query), flat_coords)
     _limit = min(query.limit, LIBRARY_MAX_PAGE_SIZE) if query.limit and query.limit > 0 else 0
     if _limit > 0:
         page_slice = flat_ordered[_offset : _offset + _limit]

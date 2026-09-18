@@ -490,3 +490,25 @@ def test_building_the_model_does_not_write_the_onboarding_journey(ctx, monkeypat
 
     monkeypatch.setattr(journey_module, "mark_journey", _boom)
     _model()
+
+
+def test_build_library_model_refuses_an_unusable_cursor(ctx):
+    """The model layer fails closed too (Devin #2529 round 8): whatever the
+    caller, an unusable cursor raises rather than returning page one as if
+    the caller had asked for it."""
+    import pytest as _pytest
+
+    from app.cursor import encode_cursor, encode_key_cursor
+    from app.library_model import InvalidLibraryCursorError, library_cursor_scope
+
+    scope = library_cursor_scope(LibraryQuery(limit=1))
+    unusable = [
+        "bzox!!",                                                   # corrupt
+        encode_cursor(2),                                           # an offset cursor
+        encode_key_cursor(("some-other-scope", "files", "0", "0", "files:x")),
+        encode_key_cursor((scope, "files", "x", "0", "files:x")),   # rank not a number
+        encode_key_cursor((scope, "files", "0", "0")),              # too few fields
+    ]
+    for cursor in unusable:
+        with _pytest.raises(InvalidLibraryCursorError):
+            _model(LibraryQuery(limit=1, cursor=cursor))
