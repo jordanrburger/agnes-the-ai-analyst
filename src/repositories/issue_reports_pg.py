@@ -516,7 +516,7 @@ class IssueReportsPgRepository:
         return [_row(r) for r in rows]
 
     def list_pending_comments(self, *, limit: int = 100) -> list[dict[str, Any]]:
-        """Reporter comments not yet sent, grouped by issue, oldest first.
+        """Reporter comments that are SENDABLE NOW, grouped by issue.
 
         Three conditions, each load-bearing:
 
@@ -532,12 +532,24 @@ class IssueReportsPgRepository:
         * ``external_error IS NULL`` — same clearable non-retryable contract
           as the report level.
 
-        **Ordered by issue, then time.** The caller stops an issue at its
-        first failure, and grouping is what lets it do that without
-        abandoning every other issue's comments in the same tick. Within an
-        issue it is strictly oldest-first, because a failed first comment and
-        a delivered second puts the conversation backwards in the tracker
-        permanently — nothing reorders a thread after the fact.
+        **Joined to the report, so this means "sendable now" rather than
+        merely "unsent".** The tracker resolves the ticket from the Agnes
+        issue id, so a comment whose report has not filed has nowhere to land,
+        and one whose report carries a permanent error never will. Without the
+        join those comments stay queued for ever — and since the window is
+        capped, one chatty reporter on a report that failed to file would hold
+        a fixed slice of every tick indefinitely while other issues' replies
+        were never reached.
+
+        **Ordered by each issue's OLDEST pending comment, then by time.**
+        Grouping is what lets the caller stop one issue at its first failure
+        without abandoning the rest of the batch. Ordering the GROUPS by
+        ``MIN(created_at)`` rather than by ``issue_id`` is what makes the
+        window time-fair: ids are ``iss_<random hex>``, so ordering by the id
+        picks which issues make the cut at random and starves the rest.
+        Within an issue it is strictly oldest-first, because a failed first
+        comment and a delivered second puts the conversation backwards in the
+        tracker permanently — nothing reorders a thread after the fact.
         """
         with self._engine.connect() as conn:
             rows = (
@@ -545,10 +557,14 @@ class IssueReportsPgRepository:
                     sa.text(
                         """
                         SELECT c.* FROM issue_comments c
+                          JOIN issue_reports r ON r.id = c.issue_id
                          WHERE c.author_kind = 'reporter'
                            AND c.external_comment_id IS NULL
                            AND c.external_error IS NULL
-                         ORDER BY c.issue_id, c.created_at, c.id
+                           AND r.external_key IS NOT NULL
+                           AND r.external_error IS NULL
+                         ORDER BY MIN(c.created_at) OVER (PARTITION BY c.issue_id),
+                                  c.issue_id, c.created_at, c.id
                          LIMIT :limit
                         """
                     ),

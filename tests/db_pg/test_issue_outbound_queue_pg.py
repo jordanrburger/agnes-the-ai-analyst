@@ -222,6 +222,7 @@ def test_only_reporter_comments_are_queued(state_backend, seeded_app_both):
     _pg_only(state_backend)
     c = seeded_app_both["client"]
     row = _file(c, seeded_app_both["analyst_token"])
+    _repo().mark_external_filed(row["id"], external_key="EXT-1")
     mine = _comment(c, row["id"], seeded_app_both["analyst_token"], "more detail")
     theirs = _comment(c, row["id"], seeded_app_both["admin_token"], "on it")
 
@@ -292,6 +293,8 @@ def test_comments_come_back_grouped_by_issue_oldest_first(state_backend, seeded_
     c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
     a = _file(c, token, title="issue A")
     b = _file(c, token, title="issue B")
+    _repo().mark_external_filed(a["id"], external_key="EXT-A")
+    _repo().mark_external_filed(b["id"], external_key="EXT-B")
     a1 = _comment(c, a["id"], token, "a first")
     b1 = _comment(c, b["id"], token, "b first")
     a2 = _comment(c, a["id"], token, "a second")
@@ -306,3 +309,58 @@ def test_comments_come_back_grouped_by_issue_oldest_first(state_backend, seeded_
     # Grouped: every comment of one issue is contiguous in the result.
     order = [q["issue_id"] for q in queued]
     assert order == sorted(order, key=order.index), "an issue's comments are contiguous"
+
+
+# ---------------------------------------------------------------------------
+# The queue means "sendable now", and the window is time-fair
+# ---------------------------------------------------------------------------
+
+
+def test_comments_on_an_unfiled_report_are_not_queued(state_backend, seeded_app_both):
+    """The tracker resolves the ticket from the Agnes issue id, so a comment
+    whose report has not filed has nowhere to land. Queuing it would occupy a
+    slice of every capped window for ever while other issues are never
+    reached."""
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    cm = _comment(c, row["id"], token, "before it filed")
+
+    assert cm["id"] not in _ids(_repo().list_pending_comments(limit=50))
+
+
+def test_comments_on_a_permanently_failed_report_are_not_queued(state_backend, seeded_app_both):
+    """A report stamped with a non-retryable error will never file, so its
+    replies will never be sendable."""
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    cm = _comment(c, row["id"], token, "on a doomed report")
+    _repo().mark_external_error(row["id"], error="400 invalid_payload")
+
+    assert cm["id"] not in _ids(_repo().list_pending_comments(limit=50))
+
+
+def test_the_window_is_ordered_by_age_not_by_issue_id(state_backend, seeded_app_both):
+    """The starvation guard.
+
+    Ids are ``iss_<random hex>``. Ordering the groups by id would decide which
+    issues make a capped window at random, so a report whose id happens to
+    sort low would be served every tick and one sorting high never — for ever,
+    not merely slowly. Ordering by each issue's oldest pending comment makes
+    the window a queue rather than a lottery.
+
+    Written to fail on the id ordering specifically: the OLDER comment belongs
+    to whichever issue has the LARGER id, so a window of one returns it only
+    if age decided.
+    """
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    first, second = _file(c, token, title="one"), _file(c, token, title="two")
+    _repo().mark_external_filed(first["id"], external_key="EXT-1")
+    _repo().mark_external_filed(second["id"], external_key="EXT-2")
+    older_issue, newer_issue = (first, second) if first["id"] > second["id"] else (second, first)
+    older = _comment(c, older_issue["id"], token, "filed first")
+    _comment(c, newer_issue["id"], token, "filed second")
+
+    assert _ids(_repo().list_pending_comments(limit=1)) == [older["id"]]
