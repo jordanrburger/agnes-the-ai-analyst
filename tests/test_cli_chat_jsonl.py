@@ -248,10 +248,23 @@ class TestParseHumanInputOps:
         both = b'{"op":"answer","op_id":"q4","request_id":"r","answers":{"Q":"A"},"dismissed":true}'
         assert j.parse_command(both, set()).reason == "invalid_field"
 
-    def test_artifacts_takes_no_fields(self):
+    def test_artifacts_paging_fields_are_optional_and_validated(self):
+        """Both fields are optional — omitting them asks the server for its
+        own first page, as every client did before the listing was paged."""
         import cli.commands.chat_jsonl as j
 
-        assert j.parse_command(b'{"op":"artifacts","op_id":"f1"}', set()).fields == {}
+        assert j.parse_command(b'{"op":"artifacts","op_id":"f1"}', set()).fields == {"cursor": None, "limit": None}
+        paged = j.parse_command(b'{"op":"artifacts","op_id":"f2","cursor":"c1","limit":10}', set())
+        assert paged.fields == {"cursor": "c1", "limit": 10}
+        for bad in (
+            b'{"op":"artifacts","op_id":"f3","cursor":""}',
+            b'{"op":"artifacts","op_id":"f4","cursor":7}',
+            b'{"op":"artifacts","op_id":"f5","limit":0}',
+            b'{"op":"artifacts","op_id":"f6","limit":9999}',
+            b'{"op":"artifacts","op_id":"f7","limit":"ten"}',
+            b'{"op":"artifacts","op_id":"f8","limit":true}',
+        ):
+            assert j.parse_command(bad, set()).reason == "invalid_field", bad
 
     def test_approval_decisions_matches_the_servers_own_vocabulary(self):
         """Fix-round-1 (task-9 review, minor 4): a named, test-pinned copy of
@@ -366,6 +379,50 @@ class TestHumanInput:
         c.send({"op": "answer", "op_id": "q1", "request_id": "ques-gone", "answers": {"Which?": "staging"}})
         rec = c.read_until("OP_RESULT", "q1")[-1]
         assert rec["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+    def test_artifacts_walks_a_second_page_with_the_servers_cursor(self, fake, child_factory):
+        """Devin review round 4: the listing is paged, so an `artifacts` op
+        with no cursor could only ever return page one and everything past it
+        was unreachable from this client. The op takes `cursor`/`limit`, and
+        the envelope (including `next_cursor`) still passes through verbatim."""
+        fake.script["turns"] = [_turn_ok()]
+        fake.script["artifacts_pages"] = {
+            None: {"data": [{"id": "ar1"}, {"id": "ar2"}], "has_more": True, "next_cursor": "cur-2"},
+            "cur-2": {"data": [{"id": "ar3"}], "has_more": False, "next_cursor": None},
+        }
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+
+        c.send({"op": "artifacts", "op_id": "f1", "limit": 2})
+        first = c.read_until("OP_RESULT", "f1")[-1]
+        assert first["result"]["has_more"] is True
+        assert first["result"]["next_cursor"] == "cur-2"
+        assert [row["id"] for row in first["result"]["data"]] == ["ar1", "ar2"]
+
+        c.send({"op": "artifacts", "op_id": "f2", "cursor": first["result"]["next_cursor"]})
+        second = c.read_until("OP_RESULT", "f2")[-1]
+        assert [row["id"] for row in second["result"]["data"]] == ["ar3"]
+        assert second["result"]["has_more"] is False
+        assert second["result"]["next_cursor"] is None
+
+        paths = [p for m, p, _ in fake.requests if m == "GET" and "/artifacts" in p]
+        assert any("limit=2" in p for p in paths), "limit was not forwarded as a query parameter"
+        assert any("cursor=cur-2" in p for p in paths), "cursor was not forwarded as a query parameter"
+
+    def test_artifacts_rejects_a_bad_cursor_or_limit_at_parse_time(self, fake, child_factory):
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        for op_id, extra in (
+            ("f1", {"cursor": ""}),
+            ("f2", {"cursor": 7}),
+            ("f3", {"limit": 0}),
+            ("f4", {"limit": 5000}),
+            ("f5", {"limit": "many"}),
+            ("f6", {"limit": True}),
+        ):
+            c.send({"op": "artifacts", "op_id": op_id, **extra})
+            rec = c.read_until("CLI_ERROR", op_id)[-1]
+            assert rec["code"] == "bad_request" and rec["reason"] == "invalid_field", rec
 
     def test_an_http_error_on_approve_is_a_cli_error_not_an_op_result(self, fake, child_factory):
         fake.script["turns"] = [_turn_ok()]

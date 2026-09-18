@@ -55,6 +55,11 @@ POOL_SIZE = 2
 # bounds one id; this bounds how many are retained, so neither axis of
 # `seen_op_ids` is client-controlled without limit.
 OP_ID_WINDOW = 4096
+# Upper bound the `artifacts` op accepts for its `limit`, mirroring the
+# route's own cap (`app/api/agent_sessions.py::_ARTIFACT_PAGE_MAX`) so an
+# out-of-range value is a parse-time `invalid_field` here rather than a 422
+# from the server.
+ARTIFACTS_LIMIT_MAX = 200
 # `_call_with_deadline` statuses.
 CALL_OK = "ok"
 CALL_DEADLINE = "deadline"
@@ -276,7 +281,24 @@ def parse_command(raw: bytes, seen_op_ids: _OpIdMemory) -> Command | Rejected:
         if has_answers == wants_dismiss:
             return Rejected("invalid_field", op_id, None, "answer takes exactly one of answers or dismissed")
         fields.update(request_id=rid, answers=answers if has_answers else None, dismissed=wants_dismiss)
-    # `artifacts` takes no fields — nothing to validate past the op name.
+    elif op == "artifacts":
+        # Both optional: omitting them asks for the server's own first page
+        # at its own default size, which is what every client did before the
+        # listing was paged. Validated here rather than forwarded blindly, so
+        # a typo is a parse-time `invalid_field` instead of a 422 from the
+        # route (the same treatment every other op's fields get).
+        cursor = obj.get("cursor")
+        if cursor is not None and (not isinstance(cursor, str) or not cursor):
+            return Rejected("invalid_field", op_id, None, "cursor must be a non-empty string")
+        limit = obj.get("limit")
+        if limit is not None:
+            # `bool` is an `int` in Python — reject it explicitly, or
+            # `limit: true` would silently mean `limit: 1`.
+            if not isinstance(limit, int) or isinstance(limit, bool):
+                return Rejected("invalid_field", op_id, None, "limit must be an integer")
+            if not 1 <= limit <= ARTIFACTS_LIMIT_MAX:
+                return Rejected("invalid_field", op_id, None, f"limit must be between 1 and {ARTIFACTS_LIMIT_MAX}")
+        fields.update(cursor=cursor, limit=limit)
     return Command(op, op_id, fields)
 
 
@@ -1162,7 +1184,9 @@ class Coordinator:
         )
 
     def _op_artifacts(self, cmd: Command) -> None:
-        self._submit_answer_op(cmd.op_id, "artifacts", lambda: self._run_artifacts(cmd.op_id))
+        op_id = cmd.op_id
+        cursor, limit = cmd.fields.get("cursor"), cmd.fields.get("limit")
+        self._submit_answer_op(op_id, "artifacts", lambda: self._run_artifacts(op_id, cursor=cursor, limit=limit))
 
     def _run_answer(self, op_id: str, op: str, suffix: str, payload: dict) -> None:
         """Answer-lane worker body for `approve`/`answer`.
@@ -1285,7 +1309,7 @@ class Coordinator:
             result["reason"] = body["reason"]
         self._finish_pool_op(op_id, op_result(op_id, op, result))
 
-    def _run_artifacts(self, op_id: str) -> None:
+    def _run_artifacts(self, op_id: str, *, cursor: str | None = None, limit: int | None = None) -> None:
         """Pool worker body for `artifacts`: `GET /sessions/{id}/artifacts`.
 
         The server envelope is returned VERBATIM (`data`, `has_more`,
@@ -1296,12 +1320,27 @@ class Coordinator:
         stop; manual refresh always available) — discovery is eventual by
         construction, not something the CLI can make synchronous
         (spec Decision 10).
+
+        `cursor` and `limit` are the route's own paging parameters, forwarded
+        as query parameters. The listing is paged, so without a cursor this op
+        could only ever return the first page and later artifacts were
+        unreachable from this client (Devin review round 4): a client that
+        sees `has_more: true` sends the envelope's `next_cursor` back as
+        `cursor` on the next `artifacts` op.
         """
         deadline = HISTORY_DEADLINE_S
         canceller = _RequestCancel()
+        params: dict[str, Any] = {}
+        if cursor is not None:
+            params["cursor"] = cursor
+        if limit is not None:
+            params["limit"] = limit
         status, resp, failure = _call_with_deadline(
             lambda: api_get(
-                f"/api/v1/sessions/{self.session_id}/artifacts", timeout=deadline, on_client=canceller.adopt
+                f"/api/v1/sessions/{self.session_id}/artifacts",
+                timeout=deadline,
+                on_client=canceller.adopt,
+                params=params or None,
             ),
             deadline,
             cancel=canceller.cancel,

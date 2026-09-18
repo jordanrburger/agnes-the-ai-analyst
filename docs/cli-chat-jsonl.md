@@ -169,7 +169,7 @@ Responses to different commands may arrive in any order; only records of one
 | `history` | none | `GET /sessions/{id}` |
 | `approve` | `request_id` (str), `decision` (`allow`\|`allow_session`\|`deny`) | answer a pending approval card: `POST /sessions/{id}/approvals/{request_id}` |
 | `answer` | `request_id` (str), exactly one of `answers` (non-empty object) or `dismissed: true` | answer or dismiss a pending question card: `POST /sessions/{id}/questions/{request_id}` |
-| `artifacts` | none | `GET /sessions/{id}/artifacts` |
+| `artifacts` | `cursor`? (string), `limit`? (int 1–200) | `GET /sessions/{id}/artifacts` |
 | `delete` | none | exclusive: refuse further `send`s, `DELETE /sessions/{id}`, then shutdown |
 | `exit` | none | shutdown, **session kept** |
 
@@ -235,6 +235,14 @@ Artifacts are harvested by a detached server-side task AFTER the turn's
 after `TURN_END` with bounded backoff — 1, 2, 4, 8 s, then stop — and offer
 a manual refresh. Two empty polls do not prove the turn produced nothing;
 discovery is eventual by design.
+
+The listing is **paged**: `artifacts` takes an optional `cursor` and `limit`
+(1–200), both forwarded to the route, and both omitted asks for the server's
+own first page at its own default size. When a result has `has_more: true`,
+send its `next_cursor` back as `cursor` on the next `artifacts` op to read
+the rest — a client that ignores the cursor sees only the first page. A
+malformed `cursor`, or a `limit` outside the range, is rejected at parse time
+as `bad_request reason=invalid_field`, like every other op's fields.
 
 Validation precedence for a stdin line: line length, UTF-8, JSON object,
 `op_id` present (string, non-empty), `op_id` within `op_id_bytes`, `op_id`

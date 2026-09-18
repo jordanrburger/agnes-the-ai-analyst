@@ -39,6 +39,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Self
+from urllib.parse import parse_qs
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -126,7 +127,18 @@ class _Handler(BaseHTTPRequestHandler):
         s.requests.append(("GET", self.path, {}))
         if self.path == "/api/chat/sessions":
             return self._json(200, s.script["sessions_rows"])
-        if self.path.startswith("/api/v1/sessions/") and self.path.endswith("/artifacts"):
+        path, _, query = self.path.partition("?")
+        if path.startswith("/api/v1/sessions/") and path.endswith("/artifacts"):
+            # The listing is paged, so this fake pages too: `artifacts_pages`
+            # maps a cursor (`None` for the first page) to the envelope to
+            # serve, and `artifacts_body` remains the single-page default.
+            pages = s.script.get("artifacts_pages")
+            if pages is not None:
+                cursor = parse_qs(query).get("cursor", [None])[0]
+                body = pages.get(cursor)
+                if body is None:
+                    return self._json(400, {"detail": {"code": "invalid_cursor"}})
+                return self._json(s.script["artifacts_status"], body)
             return self._json(s.script["artifacts_status"], s.script["artifacts_body"])
         if self.path.startswith("/api/v1/sessions/"):
             return self._json(
@@ -333,6 +345,8 @@ class FakeAgnes:
             "answer_hold": None,
             "artifacts_status": 200,
             "artifacts_body": {"data": [], "has_more": False, "next_cursor": None},
+            # cursor (None for the first page) -> envelope; None disables paging
+            "artifacts_pages": None,
         }
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
