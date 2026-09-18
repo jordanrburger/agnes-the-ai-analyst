@@ -194,30 +194,33 @@ def test_a_directory_is_refused_not_uploaded(monkeypatch, tmp_path):
 
 
 def test_unreadable_file_fails_before_any_request(monkeypatch, tmp_path):
-    """task-11 review M-3: the file is read BEFORE the collection is
+    """task-11 review M-3: the file is opened BEFORE the collection is
     created, so a file that cannot be read (a blocking special file, a
-    permission error, …) never leaves an orphan collection behind.
+    permission error, …) never leaves an orphan collection behind. The
+    command streams the handle rather than reading the bytes up front
+    (Devin #2529 round 5), so OPENING is what this pins now — the property
+    is the same one.
 
-    Patches `Path.read_bytes` narrowly (only for THIS test's own path,
-    delegating to the real implementation for everything else — the
-    harness's own shell-config guard trips on an unscoped patch touching
-    unrelated reads during teardown) rather than a real special file,
-    which isn't portable across CI platforms."""
+    Patches `Path.open` narrowly (only for THIS test's own path, delegating
+    to the real implementation for everything else — the harness's own
+    shell-config guard trips on an unscoped patch touching unrelated reads
+    during teardown) rather than a real special file, which isn't portable
+    across CI platforms."""
     src = tmp_path / "notes.md"
     src.write_text("hello")
-    original_read_bytes = Path.read_bytes
+    original_open = Path.open
 
-    def _guarded_read_bytes(self):
+    def _guarded_open(self, *args, **kwargs):
         if self == src:
             raise OSError("boom")
-        return original_read_bytes(self)
+        return original_open(self, *args, **kwargs)
 
     def _boom(*a, **k):
         raise AssertionError("no request may be made when the file cannot be read")
 
     monkeypatch.setattr("cli.commands.library.api_post_json", _boom)
     monkeypatch.setattr("cli.commands.library.api_post_multipart", _boom)
-    monkeypatch.setattr(Path, "read_bytes", _guarded_read_bytes)
+    monkeypatch.setattr(Path, "open", _guarded_open)
 
     result = runner.invoke(app, ["library", "upload", str(src)])
     assert result.exit_code != 0
@@ -277,9 +280,16 @@ def test_upload_multipart_body_carries_the_real_file_bytes(monkeypatch, tmp_path
     assert upload_call.args[0] == "http://example.test/api/collections/col9/files"
     sent_files = upload_call.kwargs["files"]
     assert "files" in sent_files
-    fname, fbytes, ctype = sent_files["files"]
+    fname, payload, ctype = sent_files["files"]
     assert fname == "hello.txt"
-    assert fbytes == b"hello world"
+    # A handle, not bytes (Devin #2529 round 5): the multipart client streams
+    # it, so the command never holds the whole file in memory. It is closed
+    # by now (the command owns its lifetime), so the content is checked at
+    # the source — `test_upload_streams_the_file_instead_of_reading_it_into_
+    # memory` below asserts the handle's state DURING the call.
+    assert hasattr(payload, "read"), f"the file must be streamed, not buffered: {type(payload)!r}"
+    assert Path(payload.name) == src
+    assert src.read_bytes() == b"hello world"
     assert ctype == "application/octet-stream"
 
 
@@ -521,3 +531,46 @@ def test_upload_refused_by_library_access_prints_the_typed_reason(monkeypatch, t
     body = json.loads(result.stdout)
     assert body["error"] == "unsupported_action"
     assert body["reason"] == "admin_only"
+
+
+def test_upload_streams_the_file_instead_of_reading_it_into_memory(monkeypatch, tmp_path):
+    """Devin #2529 round 5: `library upload` used `path.read_bytes()`, so a
+    large upload cost its own size in memory before the first byte left. The
+    handle must reach the multipart client unread — and the command must
+    still fail BEFORE creating a collection when the path cannot be opened
+    (task-11 review M-3), which opening it up front preserves."""
+    import io
+
+    src = tmp_path / "big.bin"
+    src.write_bytes(b"x" * (4 * 1024 * 1024))
+
+    seen: dict = {}
+
+    def _fake_multipart(path, *, files=None, data=None):
+        payload = files["files"][1]
+        seen["type"] = type(payload)
+        seen["is_file"] = isinstance(payload, io.IOBase)
+        # Nothing has consumed it yet: the client streams from position 0.
+        seen["pos"] = payload.tell()
+        return [{"filename": "big.bin", "file_id": "cf_1", "processing_status": "pending"}]
+
+    monkeypatch.setattr("cli.commands.library.api_post_json", lambda path, payload: {"id": "col1"})
+    monkeypatch.setattr("cli.commands.library.api_post_multipart", _fake_multipart)
+    monkeypatch.setattr("cli.commands.library.api_get_json", lambda path, **p: _library_envelope())
+
+    result = runner.invoke(app, ["library", "upload", str(src), "--json"])
+    assert result.exit_code == 0, result.stdout
+    assert seen["is_file"], f"expected a file object, got {seen['type']!r}"
+    assert seen["pos"] == 0
+
+
+def test_upload_of_an_unreadable_path_never_creates_a_collection(monkeypatch, tmp_path):
+    """The property `path.read_bytes()` used to provide, kept by opening the
+    file before the first request."""
+    created: list = []
+    monkeypatch.setattr(
+        "cli.commands.library.api_post_json", lambda path, payload: created.append(payload) or {"id": "col1"}
+    )
+    result = runner.invoke(app, ["library", "upload", str(tmp_path / "missing.txt"), "--json"])
+    assert result.exit_code != 0
+    assert created == [], "an unopenable file must fail before a collection exists"

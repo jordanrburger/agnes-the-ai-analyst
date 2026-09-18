@@ -460,42 +460,46 @@ def library_upload(
     collection with that name) gets its own typed `reason` and a next
     step, never a raw server string.
     """
-    file_bytes = path.read_bytes()  # read before any request — see task-11 review M-3
-    title = name or _default_row_name(path.name)
+    # OPENED before any request (task-11 review M-3: an unreadable path must
+    # fail before a collection is created — opening establishes that), but
+    # never READ into memory: the handle goes to the multipart client, which
+    # streams it (Devin Review on #2529). `path.read_bytes()` here meant a
+    # 2 GB upload cost 2 GB of RSS before the first byte left.
+    with path.open("rb") as fh:
+        title = name or _default_row_name(path.name)
+        try:
+            collection = api_post_json("/api/collections", {"name": title})
+        except (V2ClientError, AuthError) as exc:
+            slug = _collection_slug_conflict(exc) if isinstance(exc, V2ClientError) and exc.status_code == 409 else None
+            if slug is not None:
+                _render_typed_error(
+                    exc,
+                    as_json=as_json,
+                    override=("collection_name_conflict", collection_name_conflict_hint(title, slug), "slug_conflict"),
+                )
+            _render_typed_error(exc, as_json=as_json)
 
-    try:
-        collection = api_post_json("/api/collections", {"name": title})
-    except (V2ClientError, AuthError) as exc:
-        slug = _collection_slug_conflict(exc) if isinstance(exc, V2ClientError) and exc.status_code == 409 else None
-        if slug is not None:
-            _render_typed_error(
-                exc,
-                as_json=as_json,
-                override=("collection_name_conflict", collection_name_conflict_hint(title, slug), "slug_conflict"),
+        try:
+            api_post_multipart(
+                f"/api/collections/{collection['id']}/files",
+                files={"files": (path.name, fh, "application/octet-stream")},
             )
-        _render_typed_error(exc, as_json=as_json)
-
-    try:
-        api_post_multipart(
-            f"/api/collections/{collection['id']}/files",
-            files={"files": (path.name, file_bytes, "application/octet-stream")},
-        )
-    except (V2ClientError, AuthError) as exc:
-        if not (isinstance(exc, V2ClientError) and exc.status_code == 422):
-            cleanup_ok = _cleanup_orphan_collection(collection["id"])
-            _render_typed_error(exc, as_json=as_json, cleanup=(collection["id"], cleanup_ok))
-        # 422: one or more files were rejected but the collection exists —
-        # same as the web modal. Fall through to the normal success path so
-        # the caller sees the row (and, via `detail.files`, the rejected
-        # file's own status/reason) instead of losing the collection.
-    except Exception:
-        # A non-HTTP failure (e.g. a network error) below `V2ClientError`'s
-        # own classification — still not business-legitimate, still worth
-        # best-effort cleanup, but this command does not invent a new
-        # typed-error shape for it: re-raise and let `cli.main`'s top-level
-        # handler report it exactly as it does for every other command.
-        _cleanup_orphan_collection(collection["id"])
-        raise
+        except (V2ClientError, AuthError) as exc:
+            if not (isinstance(exc, V2ClientError) and exc.status_code == 422):
+                cleanup_ok = _cleanup_orphan_collection(collection["id"])
+                _render_typed_error(exc, as_json=as_json, cleanup=(collection["id"], cleanup_ok))
+            # 422: one or more files were rejected but the collection exists —
+            # same as the web modal. Fall through to the normal success path so
+            # the caller sees the row (and, via `detail.files`, the rejected
+            # file's own status/reason) instead of losing the collection.
+        except Exception:
+            # A non-HTTP failure (e.g. a network error) below `V2ClientError`'s
+            # own classification — still not business-legitimate, still worth
+            # best-effort cleanup, but this command does not invent a new
+            # typed-error shape for it: re-raise and let `cli.main`'s top-level
+            # handler report it exactly as it does for every other command.
+            _cleanup_orphan_collection(collection["id"])
+            raise
 
     body = api_get_json(f"/api/library/files/{collection['id']}")
     row = body["row"]

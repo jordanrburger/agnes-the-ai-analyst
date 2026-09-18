@@ -79,6 +79,8 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **`agnes library upload` streams the file** instead of reading all of it
+  into memory first, so a large artifact no longer costs its own size in RAM.
 - **`GET /api/me` always tells a client where to open this instance.**
   `instance.web_url` was empty unless an operator had configured a public
   URL; it now falls back to the address the request itself came in on.

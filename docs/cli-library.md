@@ -140,6 +140,10 @@ create`/`upload` already exercise) and reads the resulting row back through
 `agnes library show`, so `--json` prints the exact `{row, detail, access}`
 envelope that command does.
 
+The file is streamed from disk into the request rather than read into
+memory first, so uploading a large artifact costs no more memory than a
+small one.
+
 The Library row's name defaults to the file's own name with its last
 extension stripped (`notes.md` → `notes`), matching the web modal's default;
 `--as` overrides the name without changing what's actually uploaded. A file
