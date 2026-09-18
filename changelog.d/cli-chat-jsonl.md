@@ -17,3 +17,20 @@
   install and kill the process with the raw signal instead of emitting
   `CLI_EXIT`. Handlers are now armed before `HELLO` is written, so reading
   `HELLO` is proof they are in place.
+- `agnes chat --jsonl`: an over-long stdin line is now rejected without being
+  read into memory first, and the reader's hand-off queue is bounded, so a
+  client that floods stdin can no longer grow the CLI's memory without limit.
+- `agnes chat --jsonl`: a redirect refusal or a server-enforced version floor
+  hit while the session is being opened now produces `FATAL` + `CLI_EXIT`, the
+  same framing the identical response produces mid-turn, instead of `HELLO`
+  followed by EOF.
+- `agnes chat --jsonl`: `exit` or a closed stdin sent right after `HELLO` now
+  aborts startup instead of being applied only after the session was created,
+  resumed and announced; the created session, if any, is reported in
+  `CLI_EXIT.session_id`.
+- `agnes chat --jsonl`: a `SIGINT`/`SIGTERM` during a startup request slower
+  than the shutdown deadline now still writes `CLI_EXIT`, instead of exiting
+  silently as if the process had died.
+- `agnes chat --jsonl`: `upload` enforces `AGNES_CHAT_JSONL_UPLOAD_DEADLINE_S`
+  as a wall clock from dispatch, so a slow upload can no longer run past it
+  and hold the upload lane against later uploads.
