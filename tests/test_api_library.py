@@ -274,6 +274,31 @@ def test_full_traversal_returns_every_row_exactly_once(client):
     assert sorted(seen) == sorted(whole)
 
 
+def test_deleting_the_last_row_of_a_page_does_not_skip_its_successor(client):
+    """End-to-end form of the same rule (Devin #2529 round 9): the row the
+    cursor names is deleted between pages, so its successor now sits at that
+    index — the successor must be the first row of page two, not the row
+    after it."""
+    made = [_new_collection(client, f"Successor Fixture {i}") for i in range(4)]
+    whole = _page_keys(_get(client, limit=200))
+
+    page1 = _get(client, limit=2)
+    keys1 = _page_keys(page1)
+    boundary = keys1[-1]
+    successor = whole[whole.index(boundary) + 1]
+    boundary_id = boundary.split(":", 1)[1]
+    assert boundary_id in made, "the fixture must own the boundary row it deletes"
+
+    r = client["client"].delete(
+        f"/api/collections/{boundary_id}",
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code in (200, 204), r.text
+
+    page2 = _get(client, limit=2, cursor=page1["next_cursor"])
+    assert _page_keys(page2)[0] == successor, "the successor of a deleted boundary row must not be skipped"
+
+
 def test_a_cursor_from_a_differently_filtered_query_is_refused(client):
     """A cursor is a position in ONE ordered list; replaying it against a
     different filter/sort/search is not a continuation."""

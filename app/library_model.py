@@ -1054,9 +1054,14 @@ def _resume_index(position: tuple[str, int, int, str] | None, coords: list[tuple
             return pos + 1
     in_section = [pos for pos, (skey, _srank, _i, _k) in enumerate(coords) if skey == section_key]
     if in_section:
-        # The row is gone; resume where it sat inside its own section.
-        if index_in_section + 1 < len(in_section):
-            return in_section[index_in_section + 1]
+        # The row is GONE, so its successor has shifted INTO its index —
+        # resume AT the stored index, not after it (Devin Review on #2529,
+        # round 9: `[A, B, C]` paged to B, B deleted, `[A, C]` — C now sits
+        # at B's index 1, and `index + 1` skipped it permanently). Only when
+        # the deleted row was the section's last entry is there nothing left
+        # in it, and paging continues after the section.
+        if index_in_section < len(in_section):
+            return in_section[index_in_section]
         return in_section[-1] + 1
     for pos, (_skey, srank, _i, _k) in enumerate(coords):
         if srank > section_rank:

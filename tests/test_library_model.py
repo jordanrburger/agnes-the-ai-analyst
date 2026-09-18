@@ -512,3 +512,19 @@ def test_build_library_model_refuses_an_unusable_cursor(ctx):
     for cursor in unusable:
         with _pytest.raises(InvalidLibraryCursorError):
             _model(LibraryQuery(limit=1, cursor=cursor))
+
+
+def test_resume_after_a_deleted_boundary_row_lands_on_its_successor(ctx):
+    """Devin #2529 round 9: when the cursor's row is deleted, its successor
+    shifts into that index — resuming at `index + 1` skipped that successor
+    for good. `[A, B, C]` paged to B, B deleted -> page two must start at C."""
+    from app.library_model import _resume_index
+
+    coords = [("files", 0, 0, "files:A"), ("files", 0, 1, "files:C")]  # B is gone
+    # The cursor named B, which sat at index 1 of the `files` section.
+    assert _resume_index(("files", 0, 1, "files:B"), coords) == 1  # -> C
+    # The deleted row was the section's LAST entry: nothing of it is left,
+    # so paging continues after the section.
+    assert _resume_index(("files", 0, 5, "files:Z"), coords) == 2
+    # The row is still there: resume right after it, as before.
+    assert _resume_index(("files", 0, 0, "files:A"), coords) == 1
