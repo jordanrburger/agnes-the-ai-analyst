@@ -47,10 +47,12 @@
   drops silently, leaving the caller waiting for a resolution that could never
   arrive — the approval route already refused unknown ids this way.
 - A transport failure on the `approve`/`answer`/`artifacts` lane of
-  `agnes chat --jsonl` is reported as `CLI_ERROR transport_error
-  reason="transport"`, not `reason="deadline"` — the request failed outright
-  rather than being abandoned at its wall clock, and the two mean opposite
-  things to a client deciding whether to retry.
+  `agnes chat --jsonl` carries NO `reason`, the same as every other lane —
+  `reason="deadline"` means the op outran its wall clock and may still be
+  running, and the two mean opposite things to a client deciding whether to
+  retry. An expired card op is also actively cancelled (its HTTP client is
+  closed) rather than left unwinding, and is refused up front with
+  `reason="abandoned_backlog"` when too many earlier ones are still doing so.
 - When a second card arrives while `agnes chat`'s REPL is still holding the
   first, the earlier card is now declined explicitly (deny for an approval,
   dismiss for a question) and said so on screen — it used to be left open on

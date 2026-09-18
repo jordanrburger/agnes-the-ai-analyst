@@ -770,10 +770,10 @@ class TestApproveAnswerArtifacts:
         h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
         h.run_answer()
         r = h.records()[-1]
-        # `transport`, NOT `deadline`: the request failed outright rather than
-        # outrunning its wall clock, and a client reading `deadline` would
-        # conclude the opposite — "may still be running" (Devin review r3).
-        assert r["code"] == "transport_error" and r["reason"] == "transport" and r["side_effects"] == "possible"
+        # NO `reason`, exactly as every other lane answers a plain transport
+        # failure: `deadline` would tell a client the opposite of what
+        # happened — "may still be running" instead of "this attempt is over".
+        assert r["code"] == "transport_error" and "reason" not in r and r["side_effects"] == "possible"
 
     def test_approve_non_dict_body_is_http_error(self, monkeypatch):
         h = _Harness()
@@ -816,7 +816,7 @@ class TestApproveAnswerArtifacts:
         h.coord.handle(j.Command("answer", "q1", {"request_id": "r", "answers": {"Q": "A"}, "dismissed": False}))
         h.run_answer()
         r = h.records()[-1]
-        assert r["code"] == "transport_error" and r["reason"] == "transport"
+        assert r["code"] == "transport_error" and "reason" not in r
 
     def test_answer_unknown_request_reason_reaches_the_client(self, monkeypatch):
         """Devin review round 2: an engine question id the handle no longer
@@ -829,7 +829,9 @@ class TestApproveAnswerArtifacts:
             "api_post",
             lambda *a, **kw: _FakeResp(202, {"delivered": False, "outcome": "failed", "reason": "unknown_request"}),
         )
-        h.coord.handle(j.Command("answer", "q1", {"request_id": "ques-gone", "answers": {"Q": "A"}, "dismissed": False}))
+        h.coord.handle(
+            j.Command("answer", "q1", {"request_id": "ques-gone", "answers": {"Q": "A"}, "dismissed": False})
+        )
         h.run_answer()
         r = h.records()[-1]
         assert r["type"] == "OP_RESULT" and r["op"] == "answer"
@@ -855,7 +857,7 @@ class TestApproveAnswerArtifacts:
         h.coord.handle(j.Command("artifacts", "f1", {}))
         h.run_answer()
         r = h.records()[-1]
-        assert r["code"] == "transport_error" and r["reason"] == "transport"
+        assert r["code"] == "transport_error" and "reason" not in r
 
     def test_artifacts_non_dict_body_is_http_error(self, monkeypatch):
         h = _Harness()
@@ -1147,6 +1149,69 @@ class TestOperationDeadlines:
             assert h.exits == [1]
         finally:
             release.set()
+
+
+class TestAnswerLaneCancellation:
+    """The answer lane speaks the same deadline vocabulary as every other
+    lane: an expired card op has its own HTTP client closed so the request
+    unwinds, and is refused up front once too many earlier ones are still
+    unwinding.
+    """
+
+    def test_approve_deadline_closes_the_calls_own_client(self, monkeypatch):
+        closed, released = threading.Event(), threading.Event()
+
+        class FakeClient:
+            def close(self):
+                closed.set()
+                released.set()
+
+        def fake_post(path, **kw):
+            kw["on_client"](FakeClient())
+            assert released.wait(5), "the deadline never closed the client"
+            raise AgnesTransportError("closed")
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        monkeypatch.setattr(j, "CANCEL_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        assert closed.is_set()
+        assert h.records()[-1]["reason"] == "deadline"
+
+    def test_artifacts_deadline_closes_the_calls_own_client(self, monkeypatch):
+        closed, released = threading.Event(), threading.Event()
+
+        class FakeClient:
+            def close(self):
+                closed.set()
+                released.set()
+
+        def fake_get(path, **kw):
+            kw["on_client"](FakeClient())
+            assert released.wait(5), "the deadline never closed the client"
+            raise AgnesTransportError("closed")
+
+        monkeypatch.setattr(j, "api_get", fake_get)
+        monkeypatch.setattr(j, "HISTORY_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        assert closed.is_set()
+        assert h.records()[-1]["reason"] == "deadline"
+
+    def test_refused_call_is_a_typed_error_on_this_lane_too(self, monkeypatch):
+        monkeypatch.setattr(j, "_ABANDONED_CALLS", j._AbandonedCalls(0))  # always at capacity
+        monkeypatch.setattr(j, "api_get", lambda *a, **kw: pytest.fail("nothing may be dispatched"))
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("nothing may be dispatched"))
+        h = _Harness()
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and r["reason"] == "abandoned_backlog"
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        assert h.records()[-1]["reason"] == "abandoned_backlog"
 
 
 class TestAnswerLaneDeadlines:

@@ -1146,9 +1146,16 @@ class Coordinator:
         a URL.
         """
         deadline = CANCEL_DEADLINE_S
+        canceller = _RequestCancel()
         status, resp, failure = _call_with_deadline(
-            lambda: api_post(f"/api/v1/sessions/{self.session_id}/{suffix}", json=payload, timeout=deadline),
+            lambda: api_post(
+                f"/api/v1/sessions/{self.session_id}/{suffix}",
+                json=payload,
+                timeout=deadline,
+                on_client=canceller.adopt,
+            ),
             deadline,
+            cancel=canceller.cancel,
         )
         if status == CALL_REFUSED:
             return self._finish_pool_op(
@@ -1180,14 +1187,13 @@ class Coordinator:
                 ),
             )
         if isinstance(failure, AgnesTransportError):
-            # NOT `reason="deadline"`: the request FAILED (connection refused,
-            # reset, TLS error) rather than outrunning its wall clock, and a
-            # client that reads `deadline` learns the opposite of what
-            # happened — "still running somewhere, may yet apply" instead of
-            # "this attempt is over". `transport` is the honest label; the
-            # side effect is still `possible`, since a POST can fail after the
-            # server accepted it (Devin review round 3 on the base branch,
-            # applied here to this branch's own lanes).
+            # A real transport failure, NOT the deadline: it carries NO
+            # `reason` at all, which is exactly how a client tells an
+            # immediate network failure from an op abandoned after its full
+            # budget. One vocabulary across every lane — `cancel`,
+            # `history`, `delete` and `upload` answer the same way.
+            # `side_effects` stays "possible": a POST can fail after the
+            # server already accepted it.
             return self._finish_pool_op(
                 op_id,
                 cli_error(
@@ -1195,7 +1201,6 @@ class Coordinator:
                     op,
                     "transport_error",
                     getattr(failure, "user_message", str(failure)),
-                    reason="transport",
                     side_effects="possible",
                 ),
             )
@@ -1264,8 +1269,13 @@ class Coordinator:
         (spec Decision 10).
         """
         deadline = HISTORY_DEADLINE_S
+        canceller = _RequestCancel()
         status, resp, failure = _call_with_deadline(
-            lambda: api_get(f"/api/v1/sessions/{self.session_id}/artifacts", timeout=deadline), deadline
+            lambda: api_get(
+                f"/api/v1/sessions/{self.session_id}/artifacts", timeout=deadline, on_client=canceller.adopt
+            ),
+            deadline,
+            cancel=canceller.cancel,
         )
         if status == CALL_REFUSED:
             return self._finish_pool_op(
@@ -1294,8 +1304,9 @@ class Coordinator:
                 ),
             )
         if isinstance(failure, AgnesTransportError):
-            # `transport`, not `deadline` — see `_run_answer`'s note: this
-            # request failed outright rather than outrunning its wall clock.
+            # No `reason` — see `_run_answer`'s note: this request failed
+            # outright rather than outrunning its wall clock, and only the
+            # deadline path may claim `deadline`.
             return self._finish_pool_op(
                 op_id,
                 cli_error(
@@ -1303,7 +1314,6 @@ class Coordinator:
                     "artifacts",
                     "transport_error",
                     getattr(failure, "user_message", str(failure)),
-                    reason="transport",
                     side_effects="possible",
                 ),
             )
