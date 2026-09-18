@@ -43,20 +43,32 @@ The longer product direction is captured in the
 The app reuses that CLI configuration. Do not pass a token to the app or put a
 token in a command line.
 
-### Current CLI gaps
+### CLI contract notes
 
-`agnes agent list --json` is an owner-management command that requires an
-interactive web session; a PAT receives `403`. The desktop therefore never
-uses it as a runnable-agent picker. The user enters a slug manually. A stable,
-PAT-safe discovery command is tracked in
-[#1344](https://github.com/keboola/agnes-the-ai-analyst/issues/1344).
+`agnes agent list --json` now works with the CLI's own PAT (since 0.86.0) and
+is the agent picker's discovery source; it no longer requires an interactive
+web session.
 
-`agnes chat --agent <slug> --once <prompt> --json` emits a complete AG-UI event
-array only after the child process exits. The CLI then attempts best-effort
-server-session cleanup, but exposes no reconnectable session handle. Each
-desktop prompt is consequently an honest isolated run; local run records do
-not imply shared model context. A machine-readable multi-turn lifecycle is tracked in
-[#1345](https://github.com/keboola/agnes-the-ai-analyst/issues/1345).
+`agnes chat --agent <slug> --once <prompt> --json` still emits a complete
+AG-UI event array only after the child process exits, with no reconnectable
+session handle — each one-shot desktop prompt is an honest isolated run, and
+local run records do not imply shared model context. A real multi-turn
+lifecycle now exists as `agnes chat <slug> --jsonl`: one long-lived process,
+JSON commands on stdin, JSON records (including live AG-UI events) on
+stdout. See [`docs/cli-chat-jsonl.md`](../../docs/cli-chat-jsonl.md) for the
+full protocol reference. A client driving it must: stream-parse stdout
+continuously with no lifetime byte cap (the 8 MiB cap below is for the
+one-shot `--once`/`--json` runner only and must not be reused here); discard
+an unterminated final line rather than parse it; drain stderr continuously
+with bounded retention too (it carries the malformed-SSE warning and crash
+tracebacks; an undrained 64 KiB pipe can wedge the child the same way an
+undrained stdout can); on window close with a running turn, send `cancel`
+for that turn's `op_id`, wait for its `TURN_END`, then `exit` — never just
+kill the process; and start a fresh session rather than keep using one the
+server reports as `uncertain` (see "Cannot prove no running execution" in
+that doc). `--session <id>` must be the **leading** option when combined
+with `--jsonl` (`agnes chat --session <id> --jsonl`, not `agnes chat
+--jsonl --session <id>`) — see that doc's "Command surface" section.
 
 When opened from Finder, the MVP uses the CLI's default on-disk configuration
 under `~/.config/agnes`. Shell-only overrides such as `AGNES_CONFIG_DIR`,
@@ -75,7 +87,11 @@ agnes marketplace search [<query>] [--type skill|agent|plugin] \
 agnes marketplace detail --json <item-id>
 agnes my-stack show --json
 agnes agent usage <agent-slug> --json
+agnes agent list --json
 agnes chat --agent <agent-slug> --once <prompt> --json
+agnes chat <agent-slug> --jsonl
+agnes chat --session <session-id> --jsonl
+agnes chat sessions --json
 ```
 
 The item's `id` from search is passed unchanged to the state-changing command:

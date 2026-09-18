@@ -41,7 +41,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import typer
 from typer.core import TyperGroup
@@ -76,6 +76,17 @@ class _ChatGroup(TyperGroup):
             else:
                 slug, rest = args[0][len("--agent=") :], args[1:]
             return super().parse_args(ctx, ["_repl", slug, *rest])
+        if args and (args[0] == "--session" or args[0].startswith("--session=")):
+            # Same escape-hatch shape as --agent: forwarded before subcommand
+            # resolution so a resume can never be shadowed by a subcommand name.
+            if args[0] == "--session":
+                if len(args) < 2:
+                    typer.echo("Error: --session requires a session id.", err=True)
+                    raise typer.Exit(2)
+                sid, rest = args[1], args[2:]
+            else:
+                sid, rest = args[0][len("--session=") :], args[1:]
+            return super().parse_args(ctx, ["_repl", "--session", sid, *rest])
         if args and args[0] not in self.commands and not args[0].startswith("-"):
             args = ["_repl", *args]
         return super().parse_args(ctx, args)
@@ -96,7 +107,9 @@ chat_app = typer.Typer(
         "/exit does. A gap between messages longer than the server's "
         "paused-sandbox TTL (operator-configured, default 7 days) gets the "
         "idle sandbox reclaimed in the background; the next message still "
-        "works but loses any in-sandbox state."
+        "works but loses any in-sandbox state.\n\n"
+        "agnes chat --session <id> resumes an existing session instead of "
+        "opening a new one. agnes chat sessions lists your conversations."
     ),
 )
 
@@ -252,7 +265,7 @@ def chat_upload(
         "--kind",
         help="File kind: data | image | document",
     ),
-    as_table: Optional[str] = typer.Option(
+    as_table: str | None = typer.Option(
         None,
         "--as-table",
         help="Register uploaded data file as a workspace-local queryable table with this name.",
@@ -318,6 +331,73 @@ def chat_upload(
         typer.echo(f"  Hint: {hint}")
 
 
+@chat_app.command("sessions")
+def chat_sessions(
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        min=1,
+        help=(
+            "Show at most N rows, in server order (pinned first, then recency). "
+            "Interim: this route returns the full list, so the cut is made locally and "
+            "the output says how many of how many it shows; it switches to server-side "
+            "paging once the server offers it."
+        ),
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the server rows verbatim as a JSON array."),
+) -> None:
+    """List your conversations (GET /api/chat/sessions), the same rows the web history rail shows.
+
+    Server-only: conversations live in the server's app-state and are never
+    mirrored locally by `agnes pull`, so this command has no `--scope` —
+    there is no local scope for it to select. Every run is server-side and
+    says so (`source: server`).
+
+    `--limit` is a local cut of the full response for now: `GET /api/chat/
+    sessions` takes no limit/cursor yet, so the rows all arrive and the
+    command slices them, disclosing the cut (`showing N of M`) rather than
+    pretending the scope was complete. It moves to server-side paging as
+    soon as the route offers it; the flag's meaning to a user does not
+    change when it does. See the command-UX playbook's server-only
+    exemption list.
+
+    Rows with agent_id null are web conversations without an agent; they
+    cannot be resumed with `agnes chat --session` yet. An agent literally
+    named 'sessions' is addressed with `agnes chat --agent sessions`.
+    """
+    resp = api_get("/api/chat/sessions")
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json()
+    total = len(rows)
+    truncated = limit is not None and limit < total
+    if truncated:
+        rows = rows[:limit]
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        if truncated:
+            # Command-UX rule: silent partial scope is forbidden. `--json`
+            # stdout stays a bare array (per the documented contract), so
+            # the disclosure goes to stderr instead.
+            typer.echo(f"note: showing {len(rows)} of {total} conversations (--limit)", err=True)
+        return
+    if not rows:
+        typer.echo("No conversations yet. Start one with: agnes chat <slug>")
+        typer.echo("source: server")
+        return
+    typer.echo(f"{'ID':<36}  {'AGENT_ID':<36}  {'LAST MESSAGE':<25}  {'MSGS':>4}  {'SURFACE':<8}  TITLE")
+    for r in rows:
+        typer.echo(
+            f"{r.get('id', ''):<36}  {(r.get('agent_id') or '(none)'):<36}  "
+            f"{(r.get('last_message_at') or '-'):<25}  {r.get('message_count', 0):>4}  "
+            f"{r.get('surface', ''):<8}  {r.get('title') or '(untitled)'}"
+        )
+    if truncated:
+        typer.echo(f"source: server (showing {len(rows)} of {total})")
+    else:
+        typer.echo("source: server")
+
+
 def _guess_content_type(path: Path) -> str:
     """Return a plausible MIME type for a file based on its extension."""
     _MAP = {
@@ -376,6 +456,12 @@ _NEXT_ACTIONS_CLOSE = "```"
 #: its optional trailing whitespace/CR. A "fence" that hasn't resolved within
 #: this window is not the trailer and is released.
 _OPENER_HOLD_WINDOW = 64
+
+#: Cap on how many persisted messages `_run_interactive` prints when resuming
+#: a session (see `_print_resume_history`) — the same idea as `--jsonl`'s
+#: `SESSION` replay, but bounded so a long-lived resumed conversation doesn't
+#: dump its entire history into the terminal on every `agnes chat --session`.
+REPL_HISTORY_MAX = 20
 
 
 def _strip_next_actions(text: str) -> str:
@@ -499,10 +585,10 @@ class TurnResult:
 
     events: list[dict] = field(default_factory=list)
     answer: str = ""
-    error: Optional[str] = None
-    http_error: Optional[tuple[int, Any]] = None
+    error: str | None = None
+    http_error: tuple[int, Any] | None = None
     cancelled: bool = False
-    transport_error: Optional[AgnesTransportError] = None
+    transport_error: AgnesTransportError | None = None
 
 
 def _best_effort_cancel(session_id: str) -> None:
@@ -536,6 +622,70 @@ def _best_effort_delete_session(session_id: str) -> None:
         api_delete(f"/api/v1/sessions/{session_id}", timeout=10.0)
     except Exception:
         pass
+
+
+def _render_session_error(status: int, body: Any) -> str:
+    msg = render_error(status, body)
+    if status == 404:
+        msg += "\n  List your agents with: agnes agent list"
+    return msg
+
+
+def _open_session(slug: str) -> tuple[str, None] | tuple[None, tuple[int, Any, str]]:
+    """`POST /api/v1/agents/{slug}/sessions` — open a fresh session.
+
+    Returns ``(session_id, None)`` on 201, else ``(None, (status, body,
+    rendered_message))`` where ``rendered_message`` already includes the
+    404 "agent not found" hint.
+    """
+    resp = api_post(f"/api/v1/agents/{slug}/sessions", json={})
+    if resp.status_code == 201:
+        return resp.json()["session_id"], None
+    try:
+        body = resp.json()
+    except Exception:
+        body = resp.text
+    return None, (resp.status_code, body, _render_session_error(resp.status_code, body))
+
+
+def _resume_session(session_id: str) -> tuple[dict, None] | tuple[None, tuple[int, Any, str]]:
+    """`GET /api/v1/sessions/{id}` — resume an existing session.
+
+    Returns ``(body, None)`` on 200, else ``(None, (status, body,
+    rendered_message))``. The 404 hint is distinct from `_open_session`'s —
+    it explains the several reasons a resume can fail (not yours, agent
+    deleted, ...) and points at `agnes chat sessions`.
+    """
+    resp = api_get(f"/api/v1/sessions/{session_id}")
+    if resp.status_code == 200:
+        return resp.json(), None
+    try:
+        body = resp.json()
+    except Exception:
+        body = resp.text
+    msg = render_error(resp.status_code, body)
+    if resp.status_code == 404:
+        msg += (
+            "\n  Session unavailable: it does not exist, is not yours, has no agent, "
+            "or its agent was deleted. See: agnes chat sessions"
+        )
+    return None, (resp.status_code, body, msg)
+
+
+def _iter_turn_events(session_id: str, text: str, *, with_ids: bool = False, on_headers=None):
+    """Thin wrapper over `api_post_sse` for one turn's SSE stream.
+
+    Exists so both renderers (the live REPL and a future `--jsonl` mode)
+    import one name, and tests keep patching one name
+    (`cli.commands.chat.api_post_sse`) — this wrapper resolves that module
+    global at call time rather than binding it at import time.
+    """
+    return api_post_sse(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": text},
+        with_ids=with_ids,
+        on_headers=on_headers,
+    )
 
 
 def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
@@ -594,8 +744,8 @@ def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
     """
     events: list[dict] = []
     answer_parts: list[str] = []
-    final_content: Optional[str] = None
-    error_message: Optional[str] = None
+    final_content: str | None = None
+    error_message: str | None = None
     terminal_seen = False
 
     def _stdout_write(s: str) -> None:
@@ -619,7 +769,7 @@ def _send_turn(session_id: str, text: str, *, live_render: bool) -> TurnResult:
             return streamed
         return final_content or streamed
 
-    gen = api_post_sse(f"/api/v1/sessions/{session_id}/messages", json={"input": text})
+    gen = _iter_turn_events(session_id, text)
     try:
         for event in gen:
             events.append(event)
@@ -707,9 +857,54 @@ def _render_turn_error(result: TurnResult) -> None:
         typer.echo(f"Error: {result.error}", err=True)
 
 
-def _run_interactive(session_id: str, slug: str) -> None:
-    typer.echo(f"Chatting with '{slug}' — session {session_id}.")
+def _print_resume_history(messages: list[dict]) -> None:
+    """Replay a resumed session's persisted messages before the first prompt.
+
+    ``messages`` is `_resume_session`'s `body["messages"]` — chronological,
+    each `{id, role, content, tool_calls, created_at}` (see
+    `app/api/agent_sessions.py::get_session`). Only called with a non-empty
+    list (see the `if history:` guard at the call site), so the "Resuming
+    with ..." line always has something to report.
+
+    Capped to the last `REPL_HISTORY_MAX` messages — the count in the
+    "Resuming with N ..." / "last M of N" line is always the total before
+    capping, matching what a follow-up `agnes chat sessions` / web view
+    would show. A message with empty `content` (a tool-call-only turn) is
+    skipped entirely rather than printed as an empty line.
+
+    An assistant message's persisted `content` still carries its trailing
+    ```next_actions fenced block — the live REPL only strips that from
+    streamed deltas (see `_strip_next_actions`), and the web UI strips it at
+    render time, but the raw persisted row is untouched. Reuse the same
+    `_strip_next_actions` here so a resumed history doesn't dump that button
+    chrome into the terminal. A message that was ONLY a next_actions block
+    strips down to empty and is skipped like any other empty-content
+    message.
+    """
+    total = len(messages)
+    if total > REPL_HISTORY_MAX:
+        typer.echo(f"Resuming with the last {REPL_HISTORY_MAX} of {total} earlier messages")
+        window = messages[-REPL_HISTORY_MAX:]
+    else:
+        typer.echo(f"Resuming with {total} earlier message(s)")
+        window = messages
+    for msg in window:
+        content = msg.get("content")
+        role = msg.get("role")
+        if role == "assistant" and content:
+            content = _strip_next_actions(content)
+        if not content:
+            continue
+        prefix = "you" if role == "user" else "agnes" if role == "assistant" else str(role)
+        typer.echo(f"{prefix}: {content}")
+    typer.echo("")
+
+
+def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[dict] | None = None) -> None:
+    typer.echo(f"Chatting with '{label}' — session {session_id}.")
     typer.echo("Type a message and press enter. /exit or Ctrl-D to quit; Ctrl-C cancels an in-flight turn.")
+    if history:
+        _print_resume_history(history)
     try:
         while True:
             try:
@@ -747,27 +942,50 @@ def _run_interactive(session_id: str, slug: str) -> None:
                 typer.echo("(no answer)")
     finally:
         # C8: `/exit`, EOF, or an unhandled error all still free the
-        # sandbox on the way out. A killed process / crashed terminal
-        # skips this `finally` entirely — that IS the documented
-        # disconnect-≠-cancel gap; the reaper reclaims it later.
-        _best_effort_delete_session(session_id)
+        # sandbox on the way out — but only for a session THIS invocation
+        # created (`owned=True`, the fresh-session path). A resumed
+        # session (`owned=False`) is left alone: it may still be wanted
+        # for a later `agnes chat --session` resume, so leaving the REPL
+        # must not delete it out from under the user. A killed process /
+        # crashed terminal skips this `finally` entirely either way —
+        # that IS the documented disconnect-≠-cancel gap; the reaper
+        # reclaims an owned session later.
+        if owned:
+            _best_effort_delete_session(session_id)
 
 
 @chat_app.command("_repl", hidden=True)
 def _repl(
-    slug: str = typer.Argument(
-        ...,
+    slug: str | None = typer.Argument(
+        None,
         help=(
             "Agent slug to chat with (see `agnes agent list`). Note: an agent "
             "literally named 'skills' is shadowed by `agnes chat skills`; use "
             "`agnes chat --agent <slug>` to address it unambiguously."
         ),
     ),
-    once: Optional[str] = typer.Option(
+    once: str | None = typer.Option(
         None, "--once", help="Send a single prompt non-interactively and exit (scriptable)"
     ),
     as_json: bool = typer.Option(
         False, "--json", help="With --once, print the full AG-UI event list instead of just the answer text"
+    ),
+    session: str | None = typer.Option(
+        None, "--session", help="Resume an existing session by id (see `agnes chat sessions`)."
+    ),
+    jsonl: bool = typer.Option(
+        False,
+        "--jsonl",
+        help=(
+            "Machine mode: JSON commands on stdin, JSON records on stdout, one per line. "
+            "Commands sent before the session is up are backpressured, never rejected. "
+            "For clients, not people; protocol reference: docs/cli-chat-jsonl.md."
+        ),
+    ),
+    protocol: int | None = typer.Option(
+        None,
+        "--protocol",
+        help="With --jsonl: the protocol major the client expects; a mismatch is refused before any network call.",
     ),
 ) -> None:
     """Interactive terminal chat with a composed agent, streamed live over
@@ -787,27 +1005,50 @@ def _repl(
     stop the run or refund budget — only `/cancel` does (which Ctrl-C
     triggers for you here). `/exit` best-effort deletes the session,
     freeing the sandbox immediately; a bare disconnect instead leaves it
-    for the server's own idle/paused reaper to reclaim later.
+    for the server's own idle/paused reaper to reclaim later. A resumed
+    session (`--session`) is never deleted on exit — you did not open it.
     """
+    if (slug is None) == (session is None):
+        typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
+        raise typer.Exit(2)
+    if jsonl and (once is not None or as_json):
+        typer.echo("Error: --jsonl cannot be combined with --once or --json.", err=True)
+        raise typer.Exit(2)
+    if protocol is not None and not jsonl:
+        typer.echo("Error: --protocol only applies together with --jsonl.", err=True)
+        raise typer.Exit(2)
     if as_json and once is None:
         typer.echo("Error: --json only applies together with --once.", err=True)
         raise typer.Exit(2)
+    if session is not None and once is not None:
+        typer.echo("Error: --once cannot be combined with --session.", err=True)
+        raise typer.Exit(2)
 
-    resp = api_post(f"/api/v1/agents/{slug}/sessions", json={})
-    if resp.status_code != 201:
-        try:
-            body = resp.json()
-        except Exception:
-            body = resp.text
-        msg = render_error(resp.status_code, body)
-        if resp.status_code == 404:
-            msg += "\n  List your agents with: agnes agent list"
-        typer.echo(msg, err=True)
+    if jsonl:
+        from cli.commands.chat_jsonl import (
+            run_jsonl,  # local import: the module pulls in threading machinery the REPL never needs
+        )
+
+        raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol))
+
+    if session is not None:
+        body, err = _resume_session(session)
+        if err is not None:
+            typer.echo(err[2], err=True)
+            raise typer.Exit(1)
+        assert body is not None
+        _run_interactive(session, f"session {session}", owned=False, history=body["messages"])
+        return
+
+    assert slug is not None
+    session_id, err = _open_session(slug)
+    if err is not None:
+        typer.echo(err[2], err=True)
         raise typer.Exit(1)
-    session_id = resp.json()["session_id"]
+    assert session_id is not None
 
     if once is None:
-        _run_interactive(session_id, slug)
+        _run_interactive(session_id, slug, owned=True)
         return
 
     try:

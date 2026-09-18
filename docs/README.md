@@ -26,6 +26,8 @@ Using the platform to analyze data.
   `agnes admin issue …` CLI, MCP tools, and the operator webhook mirror
 - [`../clients/macos/README.md`](../clients/macos/README.md) — Marketplace-first
   macOS desktop MVP with local CLI-path/version health
+- [`cli-chat-jsonl.md`](cli-chat-jsonl.md) — `agnes chat --jsonl`: the
+  machine-readable session protocol for desktop/editor clients
 
 ## For operators
 
