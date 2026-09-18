@@ -17,6 +17,18 @@
   kind; it now reads `New issue #42 from <reporter>`.
 
 ### Removed
+- **BREAKING** The kind picker is gone from every input surface: the four
+  radios in the "Report a problem" dialog, `agnes issue report --kind`, and
+  the `kind` argument of the `report_issue` MCP tool on both servers.
+  `agnes issue report --kind bug` now exits 2, and an MCP client passing
+  `kind` fails argument validation on either transport. Removed rather than
+  deprecated-and-ignored on purpose: a flag that is silently dropped is worse
+  than one that is gone, because the caller believes the classification they
+  typed is on the report. Reporters picked it unreliably; the classification
+  that counts is the one applied during triage in the support tracker.
+  `POST /api/issues` still accepts `kind` and the column is unchanged
+  (`NOT NULL`, default `bug`), so the REST API is not affected and
+  programmatic callers can still set it.
 - **`issue.kind` is off the outbound support-tracker contract.** `post_file`
   no longer sends it. The receiver never mapped it to anything — there is no
   kind-to-request-type mapping — and all it did was head the ticket's context
@@ -24,10 +36,3 @@
   `kind: bug` above every feature request. No `CONTRACT_VERSION` bump: the
   field was always read with an optional-string reader, so an absent one has
   always been a supported shape.
-- **The kind picker is gone from every input surface** — the four radios in
-  the "Report a problem" dialog, `agnes issue report --kind`, and the `kind`
-  argument of the `report_issue` MCP tool on both servers. Reporters picked
-  it unreliably; the classification that counts is the one applied during
-  triage in the support tracker. `POST /api/issues` still accepts `kind` and
-  the column is unchanged (`NOT NULL`, default `bug`), so the API stays
-  backward compatible and programmatic callers can still set it.
