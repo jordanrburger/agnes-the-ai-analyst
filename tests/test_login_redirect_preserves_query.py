@@ -79,28 +79,55 @@ def test_a_hostile_query_is_still_only_a_path_on_this_origin(web_client):
     assert safe_next_path("//evil.example/x", default="/dashboard") == "/dashboard"
 
 
-def test_no_client_side_bounce_builds_next_from_the_path_alone():
-    """The same truncation, in the browser.
+def test_every_client_side_bounce_carries_the_whole_location():
+    """The same truncation, in the browser — and one the server cannot fix.
 
     Three places build `/login?next=` client-side when a fetch comes back 401.
-    `chat.js` already sent `location.pathname + location.search`; the two
-    setup partials sent the path alone. Nothing on those pages reads a query
-    param today, so it was dormant rather than broken — but it is the same
-    bug, and a sweep is the only thing that stops the next query-carrying link
-    on one of them re-finding it. Kept as a source rule because a class of bug
-    fixed in one place and left in two is how it comes back."""
+    Two setup partials sent the path alone; `chat.js` sent path + query. None
+    sent the FRAGMENT, and that one is only theirs to send: `#connect` never
+    reaches the server at all, so the handler in `app/main.py` cannot carry it
+    however it is written. A reader whose session expires on
+    `/how-it-works#connect` comes back to the page with the section they were
+    in collapsed again. (Devin Review.)
+
+    A source rule rather than a per-file test because this is a class: it was
+    fixed in one place and left in two once already, which is how it came
+    back."""
     import re
 
     root = Path(__file__).resolve().parents[1]
-    offenders = []
+    want = re.compile(
+        r"location\.pathname\s*\+\s*(window\.)?location\.search\s*\+\s*(window\.)?location\.hash"
+    )
+    # Scoped per FILE, not per line. `chat.js` assembles `next` on one line and
+    # uses it on another, so a rule keyed on both markers appearing together
+    # simply never inspected it — it passed vacuously on one of the three sites
+    # it claims to cover, which a mutation of that file exposed.
+    checked, offenders = [], []
     for path in [*root.glob("app/web/templates/**/*"), *root.glob("app/web/static/**/*.js")]:
         if not path.is_file() or path.suffix not in {".html", ".jinja", ".js"}:
             continue
-        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if "/login?next=" not in line or "location.pathname" not in line:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if "/login?next=" not in text:
+            continue
+        for line in text.splitlines():
+            # The line that BUILDS the `next` value — not every `pathname` use
+            # in the file. `_agent_setup.jinja` also redirects to
+            # `pathname + '?installed=1'` after an install, which is not a
+            # sign-in bounce and has no business carrying a fragment.
+            if "location.pathname" not in line or "next" not in line:
                 continue
-            if not re.search(r"location\.pathname\s*\+\s*(window\.)?location\.search", line):
+            checked.append(f"{path.relative_to(root)}")
+            if not want.search(line):
                 offenders.append(f"{path.relative_to(root)}: {line.strip()}")
-    assert not offenders, "build `next` from pathname + search, or the link's own state is lost:\n" + "\n".join(
-        offenders
+    assert not offenders, (
+        "build `next` from pathname + search + hash, or the link's own state is lost:\n" + "\n".join(offenders)
     )
+    # A rule that inspects nothing passes for the wrong reason. These are the
+    # three client-side bounces that exist; if one is renamed away, this fails
+    # and asks for the list to be rechecked rather than quietly covering two.
+    assert sorted(set(checked)) == [
+        "app/web/static/js/chat.js",
+        "app/web/templates/_agent_setup.jinja",
+        "app/web/templates/_claude_setup_cta.jinja",
+    ], f"the sites this rule covers changed: {sorted(set(checked))}"

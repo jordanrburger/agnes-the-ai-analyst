@@ -395,7 +395,9 @@ function handleExpiredSession(err) {
   }
   if (status !== 401) return false;
   setStatus("Your session expired — taking you to sign in\u2026", "error");
-  const next = encodeURIComponent(location.pathname + location.search);
+  // pathname + search + hash: the fragment never reaches the server, so a
+  // client-side bounce is the ONLY place that can carry it through sign-in.
+  const next = encodeURIComponent(location.pathname + location.search + location.hash);
   // A beat before navigating: the sentence above is the only explanation the
   // reader gets, and a redirect fired in the same tick renders it unread.
   setTimeout(() => { location.href = `/login?next=${next}`; }, 1200);
