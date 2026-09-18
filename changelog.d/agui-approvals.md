@@ -36,6 +36,18 @@
 - A duplicate approval decision on the embedded engine no longer terminates the
   stream: the request id is claimed once, and a second decision for it is
   dropped instead of being posted upstream a second time.
+- A deliverable the agent rewrites in a later turn is harvested again instead
+  of being skipped by filename, so downloads stop serving the first version
+  forever. Each version is stored under its own key, and the listing shows
+  them oldest-first.
+- Deleting a session no longer races its own artifact harvest: the background
+  turn-end harvest is joined, and no new one starts, before the sandbox is
+  torn down.
+- Shutdown waits for in-flight artifact harvests (within the existing drain
+  budget) instead of tearing storage down under them.
+- An artifact listing cursor that names a row this session does not have is
+  refused with `invalid_cursor` instead of paging from a position that means
+  nothing.
 - Downloading a session artifact no longer stalls the rest of the API while it
   transfers, and no longer holds the whole file in memory: the object store is
   read lazily, a chunk at a time, off the event loop.
