@@ -1483,7 +1483,7 @@ curl -X POST https://<your-host>/api/marketplaces \
 `name`, `slug`, `url` (must be `https://`; the host is SSRF-checked before any
 clone), `curator_name`, and `curator_email` are required on create.
 `branch`/`ref` optionally pin a fixed ref (mutually exclusive with each
-other); `token` persists a PAT to `.env_overlay` for a private fork — not
+other); `token` persists a PAT server-side for a private fork — not
 needed for the public repo. The first nightly sync (or a manual
 `POST /api/marketplaces/ai-kit/sync`) populates `marketplace_plugins`,
 including the `dataapp-developer` plugin.

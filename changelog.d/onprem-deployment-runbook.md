@@ -14,3 +14,16 @@
   verification checklist were exercised against a live stack.
   [`DEPLOYMENT.md`](docs/DEPLOYMENT.md) §2 remains the reference for the compose
   syntax and now links to it.
+
+### Fixed
+- **Marketplace and initial-workspace PAT storage was documented as plaintext
+  when it is vaulted.** Six operator-facing passages said those tokens live in
+  `${DATA_DIR}/state/.env_overlay`; with `AGNES_VAULT_KEY` set — the normal
+  case — `persist_overlay_token` Fernet-encrypts them into `system_secrets`
+  instead, the overlay file is the keyless fallback, and a malformed key refuses
+  the write rather than downgrading to plaintext. `marketplace.md` now describes
+  all three key states and the rest point at it. The operationally harmful one
+  was `PLATFORM_SETUP.md`'s "rotate PATs: update `.env_overlay`": on a vaulted
+  instance the boot-time file load is overwritten by the vault sweep, so that
+  edit silently rotates nothing — it now says to rotate through the admin UI or
+  `PATCH /api/marketplaces/{id}`.
