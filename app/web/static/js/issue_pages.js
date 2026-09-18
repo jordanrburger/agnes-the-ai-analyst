@@ -447,6 +447,20 @@
     // they can act on.
     errBox.textContent = row.external_error || "";
     errBox.hidden = !parked;
+    // Status-aware, because the consequence genuinely differs. The outbound
+    // queue selects `status <> 'resolved'` (`list_pending_reports`), so
+    // clearing a RESOLVED report releases it without refiling it — pinned by
+    // `test_unlinking_a_resolved_report_does_not_refile_it`. One static
+    // sentence promising "the next send attempt can file it again" left an
+    // admin waiting for a ticket that is never raised (Devin review, #2642).
+    document.getElementById("iss-external-effect").textContent =
+      row.status === "resolved"
+        ? "Clearing releases this report and its comment thread from the tracker. It stays " +
+          "resolved here and is not filed again — the outbound queue skips resolved reports. " +
+          "It goes on the audit trail with your reason."
+        : "Clearing releases this report and its comment thread from the tracker and returns " +
+          "both to the outbound queue, so the next send attempt can file it again. It goes on " +
+          "the audit trail with your reason.";
     box.hidden = false;
   }
 
@@ -484,6 +498,35 @@
   }
 
   // ── Actions ───────────────────────────────────────────────────────────
+
+  // Apply a mutation's row to the drawer only if it is NOT OLDER than what is
+  // already on screen.
+  //
+  // `detailGeneration` answers "is this still the same report?", and both
+  // actions on a parked report share one value of it — by design, they ARE the
+  // same opening — so it cannot order two writes to that opening against each
+  // other. A parked report (open, stamped, no key) shows Resolve AND Clear at
+  // once, each disabling only its own button, so the two can be in flight
+  // together; a Clear whose refreshed row was read before a concurrent Resolve
+  // committed could then land last and paint the report open again (Devin
+  // review, #2642).
+  //
+  // `updated_at` can order them: every mutating repository method sets it to
+  // `current_timestamp`, so whichever write COMMITTED last carries the later
+  // stamp — regardless of which request was sent first or which response
+  // arrived first, neither of which start-order tracking would get right.
+  // Missing on either side, the row is applied: a fence is not worth a blank
+  // drawer.
+  function applyMutationRow(row) {
+    var seen = currentDetailRow && currentDetailRow.updated_at;
+    if (seen && row && row.updated_at && Date.parse(row.updated_at) < Date.parse(seen)) return false;
+    // `row` is `repo.get()`'s shape (no `comments` key) — merge onto what is
+    // already rendered rather than replacing it, or the thread on screen
+    // vanishes.
+    currentDetailRow = Object.assign({}, currentDetailRow, row);
+    renderDetail(currentDetailRow);
+    return true;
+  }
 
   function submitComment() {
     if (!currentDetailId) return;
@@ -572,11 +615,7 @@
           toast("warn", detailMessage(res.body, "Couldn't resolve this report."));
           return;
         }
-        // `res.body` is `repo.get()`'s shape (no `comments` key) — merge onto
-        // the row already on screen instead of replacing it, or the thread
-        // just rendered from the GET-with-comments fetch would vanish.
-        currentDetailRow = Object.assign({}, currentDetailRow, res.body);
-        renderDetail(currentDetailRow);
+        applyMutationRow(res.body);
         loadList();
         toast("ok", "Resolved #" + res.body.number + ".");
       })
@@ -626,11 +665,7 @@
           toast("warn", detailMessage(res.body, "Couldn't clear the external link."));
           return;
         }
-        // `res.body` is `repo.get()`'s shape plus `cleared_external_key` /
-        // `released_comments` — no `comments` key, so merge rather than
-        // replace or the thread on screen vanishes.
-        currentDetailRow = Object.assign({}, currentDetailRow, res.body);
-        renderDetail(currentDetailRow);
+        applyMutationRow(res.body);
         loadList();
         var freed = res.body.cleared_external_key;
         toast(

@@ -229,3 +229,66 @@ class TestThePanelSharesTheDrawersBoxStyle:
         css = CSS.read_text(encoding="utf-8")
         assert ".iss-resolve,\n.iss-external {" in css
         assert css.count(".iss-external {") == 1, "the panel must not re-declare the shared box"
+
+
+class TestTwoActionsOnOneParkedReportCannotUndoEachOther:
+    """A parked report (open, stamped, no key) shows Resolve AND Clear at the
+    same time — this PR is what puts them on screen together.
+
+    Each disables only its own button, so both can be in flight at once, and
+    both pin the SAME `detailGeneration` because they are the same opening.
+    A Clear whose refreshed row was read before a concurrent Resolve
+    committed could therefore land last and paint the report open again
+    (Devin review on #2642). The fence is the row's own `updated_at`: every
+    mutating repository method sets it to `current_timestamp`, so the write
+    that COMMITTED last carries the later stamp — which start-order tracking
+    would get wrong, since sending first does not mean committing first.
+    """
+
+    def test_both_mutations_go_through_the_fence(self):
+        js = _js()
+        for name in ("submitResolve", "submitClearExternal"):
+            body = _fn(js, name)
+            assert "applyMutationRow(res.body);" in body, f"{name} must not merge the row itself"
+            assert "currentDetailRow = Object.assign" not in body, (
+                f"{name} bypasses the fence by merging directly"
+            )
+
+    def test_the_fence_drops_a_strictly_older_row(self):
+        body = _fn(_js(), "applyMutationRow")
+        assert "Date.parse(row.updated_at) < Date.parse(seen)" in body
+        assert "return false;" in body
+
+    def test_the_fence_still_applies_a_row_with_no_stamp(self):
+        """A missing `updated_at` on either side must not blank the drawer."""
+        body = _fn(_js(), "applyMutationRow")
+        guard = body.index("if (seen && row && row.updated_at")
+        assert guard < body.index("currentDetailRow = Object.assign"), (
+            "the fence must guard the merge, not replace it"
+        )
+
+
+class TestTheClearCopyMatchesWhatClearingDoes:
+    """`list_pending_reports` selects `status <> 'resolved'`, so clearing a
+    RESOLVED parked report releases it without refiling it — pinned server
+    side by `test_unlinking_a_resolved_report_does_not_refile_it`. One static
+    sentence promising a refile left an admin waiting for a ticket that is
+    never raised (Devin review on #2642)."""
+
+    def test_the_effect_copy_branches_on_status(self):
+        body = _fn(_js(), "renderExternal")
+        assert 'row.status === "resolved"' in body
+        assert 'getElementById("iss-external-effect")' in body
+
+    def test_the_resolved_branch_promises_no_refile(self):
+        body = _fn(_js(), "renderExternal")
+        resolved = body[body.index('row.status === "resolved"') : body.index('        : "Clearing releases')]
+        assert "is not filed again" in resolved
+        assert "file it again" not in resolved, "the resolved branch must not promise a retry"
+
+    def test_the_template_no_longer_hard_codes_one_outcome(self):
+        drawer = DRAWER.read_text(encoding="utf-8")
+        assert 'id="iss-external-effect"' in drawer
+        assert "the next send attempt can file it again" not in drawer, (
+            "the consequence is status-dependent and belongs in the JS"
+        )

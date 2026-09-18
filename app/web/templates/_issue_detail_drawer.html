@@ -79,11 +79,9 @@
           <h3 class="iss-section-title">External tracker</h3>
           <p class="iss-external-state" id="iss-external-state"></p>
           <p class="iss-external-error" id="iss-external-error" hidden></p>
-          <p class="ds-drawer__hint">
-            Clearing releases this report and its comment thread from the tracker and returns
-            it to the outbound queue, so the next send attempt can file it again. It goes on
-            the audit trail with your reason.
-          </p>
+          {# Filled by issue_pages.js: what clearing actually does differs by
+             status, and the outbound queue selects `status <> 'resolved'`. #}
+          <p class="ds-drawer__hint" id="iss-external-effect"></p>
           {{ ds.drawer_field(id="iss-external-reason", label="Reason", type="textarea",
                               placeholder="Why this report is being released, in a sentence.",
                               attrs='maxlength="500" rows="2"') }}
