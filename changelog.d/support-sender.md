@@ -61,3 +61,13 @@
   it, after which the tracker took ownership of a report Agnes had closed and
   its next snapshot reopened it. The filing UPDATE and `resolve()` now guard on
   each other, so exactly one lands.
+
+- A backed-off comment thread now stands down as a whole. Holding back only
+  its oldest reply left the later ones in the window, where delivery refused
+  every one for not being the thread's oldest unsent comment — so a stalled
+  thread still consumed its slice of every tick without sending anything.
+- A report can no longer end up both filed and permanently failed. Two senders
+  in flight, one answered with a key and one refused, used to be able to write
+  both markers: the report then looked filed (so the local Resolve was
+  refused) while its comment thread was dropped from the outbound queue for
+  ever. The two writes now guard on each other.

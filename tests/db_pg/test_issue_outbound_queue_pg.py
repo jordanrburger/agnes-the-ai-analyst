@@ -415,3 +415,45 @@ def test_the_backoff_grows_but_never_past_its_cap(state_backend, seeded_app_both
     assert delays[1] > delays[0], "the backoff must grow"
     assert max(delays) <= 601, f"the cap was not applied: {delays}"
     assert delays[-1] > 500, "it should reach the cap, not stay tiny"
+
+
+def test_a_backed_off_thread_gives_up_its_whole_slice(state_backend, seeded_app_both):
+    """Thread eligibility follows the OLDEST pending comment, not each row's.
+
+    Filtering `next_attempt_at` per row looks equivalent and is not: it
+    removes only the backed-off oldest comment and leaves its later siblings
+    in the window, where the delivery layer refuses every one of them for not
+    being the thread's oldest unsent comment. The thread then occupies its
+    whole per-issue slice each tick while sending nothing — the starvation the
+    schedule exists to prevent, wearing a different hat.
+    """
+    _pg_only(state_backend)
+    from datetime import timedelta
+
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    stuck = _file(c, token, title="stuck")
+    healthy = _file(c, token, title="healthy")
+    _repo().mark_external_filed(stuck["id"], external_key="SUP-1")
+    _repo().mark_external_filed(healthy["id"], external_key="SUP-2")
+    first = _comment(c, stuck["id"], token, "the oldest, now backed off")
+    for n in range(5):
+        _comment(c, stuck["id"], token, f"sibling {n}")
+    theirs = _comment(c, healthy["id"], token, "please help")
+
+    # Only the OLDEST comment backs off, exactly as a transient failure does.
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_comments SET next_attempt_at = :t WHERE id = :id"),
+            {"t": datetime.now(UTC) + timedelta(hours=1), "id": first["id"]},
+        )
+
+    queued = _ids(_repo().list_pending_comments(limit=100, per_issue_limit=20))
+
+    assert stuck["id"] not in {r["issue_id"] for r in _repo().list_pending_comments()}, (
+        "the whole thread must stand down, not just its oldest comment"
+    )
+    assert queued == [theirs["id"]]

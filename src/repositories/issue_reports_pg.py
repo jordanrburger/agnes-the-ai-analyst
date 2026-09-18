@@ -523,13 +523,14 @@ class IssueReportsPgRepository:
                         "UPDATE issue_reports "
                         "   SET external_key = :key, external_filed_at = current_timestamp, "
                         "       updated_at = current_timestamp "
-                        " WHERE id = :id AND status <> 'resolved' AND external_key IS NULL"
+                        " WHERE id = :id AND status <> 'resolved' "
+                        "   AND external_key IS NULL AND external_error IS NULL"
                     ),
                     {"id": issue_id, "key": key},
                 ).rowcount
             )
 
-    def mark_external_error(self, issue_id: str, *, error: str | None) -> None:
+    def mark_external_error(self, issue_id: str, *, error: str | None) -> bool:
         """Record — or clear — a NON-RETRYABLE outbound failure on a report.
 
         Setting it takes the row out of the send queue; passing ``None``
@@ -537,8 +538,35 @@ class IssueReportsPgRepository:
         the 400-class answers that retrying cannot fix, and a transient
         failure misclassified as permanent would otherwise strand the report
         with nothing left able to send it.
+
+        Returns whether the write applied.
+
+        **Setting an error requires that no key was recorded**, the mirror of
+        the guard :meth:`mark_external_filed` carries. Two senders can be in
+        flight at once — the write path's background task and a worker tick —
+        and if one is answered with a key while the other is refused
+        permanently, unguarded writes leave a row holding BOTH. That row is
+        filed, so the local Resolve is refused; and it carries an error, so
+        ``list_pending_comments`` drops its thread — every later reply from
+        that reporter would sit unsent for ever. The two outcomes are
+        mutually exclusive, and the database is what enforces it.
+
+        Clearing (``error=None``) is unguarded: that is the recovery path,
+        and a row holding both is exactly what it has to be able to repair.
         """
-        self._update(issue_id, "external_error = :err", {"err": error})
+        if error is None:
+            self._update(issue_id, "external_error = NULL", {})
+            return True
+        with self._engine.begin() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports SET external_error = :err, updated_at = current_timestamp "
+                        " WHERE id = :id AND external_key IS NULL"
+                    ),
+                    {"id": issue_id, "err": error},
+                ).rowcount
+            )
 
     def record_failed_send(self, issue_id: str, *, base_seconds: int, max_seconds: int) -> int:
         """Count one transient failure and push the report's next attempt out.
@@ -749,6 +777,17 @@ class IssueReportsPgRepository:
         a fixed slice of every tick indefinitely while other issues' replies
         were never reached.
 
+        **A thread's eligibility is its OLDEST pending comment's schedule, not
+        each row's own.** Filtering `next_attempt_at` per row looks equivalent
+        and is not: it removes only the backed-off oldest comment, leaving its
+        later siblings in the window — where ``_deliver_comment`` refuses every
+        one of them, because they are not the thread's oldest unsent comment.
+        The thread would then occupy up to ``per_issue_limit`` rows per tick
+        while sending nothing, which is the starvation this schedule exists to
+        prevent, wearing a different hat. ``FIRST_VALUE`` carries the oldest
+        row's due time across the partition so the whole thread stands down
+        together.
+
         **No one issue may take more than ``per_issue_limit`` of the
         window.** Groups are ordered by their oldest pending comment, so a
         thread whose OLDEST comment keeps failing sorts first for ever — and a
@@ -778,17 +817,20 @@ class IssueReportsPgRepository:
                                    ROW_NUMBER() OVER (
                                        PARTITION BY c.issue_id ORDER BY c.created_at, c.id
                                    ) AS rn,
-                                   MIN(c.created_at) OVER (PARTITION BY c.issue_id) AS thread_started
+                                   MIN(c.created_at) OVER (PARTITION BY c.issue_id) AS thread_started,
+                                   FIRST_VALUE(c.next_attempt_at) OVER (
+                                       PARTITION BY c.issue_id ORDER BY c.created_at, c.id
+                                   ) AS thread_due
                               FROM issue_comments c
                               JOIN issue_reports r ON r.id = c.issue_id
                              WHERE c.author_kind = 'reporter'
                                AND c.external_comment_id IS NULL
                                AND c.external_error IS NULL
-                               AND c.next_attempt_at <= current_timestamp
                                AND r.external_key IS NOT NULL
                                AND r.external_error IS NULL
                         ) ranked
                          WHERE rn <= :per_issue
+                           AND thread_due <= current_timestamp
                          ORDER BY thread_started, issue_id, created_at, id
                          LIMIT :limit
                         """
@@ -803,7 +845,7 @@ class IssueReportsPgRepository:
             )
         # `rn` / `thread_started` are windowing scaffolding, not columns of
         # the row the caller handles.
-        return [{k: v for k, v in dict(r).items() if k not in ("rn", "thread_started")} for r in rows]
+        return [{k: v for k, v in dict(r).items() if k not in ("rn", "thread_started", "thread_due")} for r in rows]
 
     #: Every column that describes the external link, cleared together. The
     #: fence is in here for a reason of its own: left behind, a timestamp

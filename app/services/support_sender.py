@@ -564,7 +564,17 @@ def _deliver_report(issue_id: str) -> bool:
         )
         return True
     if result.permanent_error:
-        repo.mark_external_error(issue_id, error=result.permanent_error)
+        # Guarded, and the answer is read: a concurrent sender may already
+        # have been handed a key. A row carrying BOTH is filed (so the local
+        # Resolve is refused) AND errored (so its thread leaves the comment
+        # queue), which strands every later reply from that reporter.
+        if not repo.mark_external_error(issue_id, error=result.permanent_error):
+            logger.warning(
+                "support refused issue %s permanently (%s), but it had already been filed — "
+                "keeping the filing and discarding the refusal.",
+                issue_id,
+                result.permanent_error,
+            )
         return False
     # Transient. **Record the attempt and stand down for a while.** Writing
     # nothing was the original design — the absence of a marker is the queue —

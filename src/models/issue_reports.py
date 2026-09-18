@@ -219,10 +219,10 @@ class IssueComment(Base):
         # query excludes.
         Index(
             "idx_issue_comments_send_pending",
-            "next_attempt_at",
             "issue_id",
             "created_at",
             "id",
+            "next_attempt_at",
             postgresql_where=text(
                 "author_kind = 'reporter' AND external_comment_id IS NULL AND external_error IS NULL"
             ),

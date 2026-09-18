@@ -567,3 +567,126 @@ def test_an_unconfigured_instance_records_no_comment_attempt(state_backend, seed
     stored = _repo().list_comments(row["id"])[0]
     assert stored["external_attempts"] == 0, "nothing was sent, so nothing failed"
     assert stored["next_attempt_at"] <= datetime.now(UTC), "the thread must stay immediately eligible"
+
+
+def test_a_report_never_ends_up_filed_and_errored_at_once(state_backend, seeded_app_both, configured, monkeypatch):
+    """The two outcomes are mutually exclusive, and the database enforces it.
+
+    Two senders can be in flight at once — the write path's background task
+    and a worker tick. If one is handed a key while the other is refused
+    permanently, unguarded writes leave a row holding BOTH: filed, so the
+    local Resolve is refused; errored, so `list_pending_comments` drops its
+    thread. Every later reply from that reporter would then sit unsent for
+    ever, with the report looking perfectly healthy.
+    """
+    _pg_only(state_backend)
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    repo = _repo()
+
+    # The winner records a key; the loser's permanent refusal arrives after.
+    assert repo.mark_external_filed(row["id"], external_key="SUP-42") is True
+    assert repo.mark_external_error(row["id"], error="422 unprocessable") is False
+
+    stored = repo.get(row["id"])
+    assert stored["external_key"] == "SUP-42"
+    assert stored["external_error"] is None, "the refusal must not strand the filed report's thread"
+
+    # And the thread is still deliverable, which is the damage being prevented.
+    cm = _comment(c, row["id"], token)
+    assert cm["id"] in [x["id"] for x in repo.list_pending_comments()]
+
+
+def test_the_losing_order_is_refused_too(state_backend, seeded_app_both, configured, monkeypatch):
+    """The mirror: an error recorded first must block a later filing."""
+    _pg_only(state_backend)
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    repo = _repo()
+
+    assert repo.mark_external_error(row["id"], error="422 unprocessable") is True
+    assert repo.mark_external_filed(row["id"], external_key="SUP-42") is False
+
+    stored = repo.get(row["id"])
+    assert stored["external_error"] == "422 unprocessable"
+    assert stored["external_key"] is None
+
+
+def test_clearing_an_error_is_never_blocked(state_backend, seeded_app_both, configured):
+    """Recovery must work on any row, including one the guards should have
+    made impossible — a restored backup or a future writer can still produce
+    it, and the unlink is the only route back."""
+    _pg_only(state_backend)
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET external_key = 'SUP-1', external_error = 'stale' WHERE id = :id"),
+            {"id": row["id"]},
+        )
+
+    assert _repo().mark_external_error(row["id"], error=None) is True
+    assert _repo().get(row["id"])["external_error"] is None
+
+
+def test_a_permanent_refusal_arriving_after_a_filing_is_discarded_loudly(
+    state_backend, seeded_app_both, configured, monkeypatch, caplog
+):
+    """The sender's half of the mutual exclusion, through `deliver_report`.
+
+    The repository refuses the write; this pins that the sender reads that
+    answer rather than assuming it landed, and says so. The log line is the
+    only signal an operator gets that a permanent refusal was discarded —
+    without it the discarding is correct and completely invisible.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    _repo().mark_external_filed(row["id"], external_key="SUP-42")
+
+    # A second sender, still in flight, is refused permanently.
+    _stub(monkeypatch, file_result=sender.SendResult(permanent_error="422 unprocessable"))
+
+    with caplog.at_level("WARNING"):
+        # It re-reads the row first, so it stops at "already filed" — the
+        # ordering that matters is a refusal reaching `mark_external_error`
+        # after a key landed, which the repo-level tests above cover. Here the
+        # point is that the sender never writes a conflicting marker.
+        assert sender.deliver_report(row["id"]) is True
+
+    stored = _repo().get(row["id"])
+    assert stored["external_key"] == "SUP-42"
+    assert stored["external_error"] is None
+
+
+def test_the_sender_says_so_when_its_refusal_is_discarded(state_backend, seeded_app_both, configured, monkeypatch):
+    """Drive the exact interleaving: the key lands DURING the send, so the
+    sender reaches its permanent-error branch and is refused there."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+
+    def _refused_after_someone_else_filed(_row):
+        # The concurrent winner commits while this request is in flight.
+        _repo().mark_external_filed(row["id"], external_key="SUP-42")
+        return sender.SendResult(permanent_error="422 unprocessable")
+
+    monkeypatch.setattr(sender, "post_file", _refused_after_someone_else_filed)
+    warnings: list[str] = []
+    monkeypatch.setattr(sender.logger, "warning", lambda msg, *a, **kw: warnings.append(msg % a if a else msg))
+
+    assert sender.deliver_report(row["id"]) is False
+
+    stored = _repo().get(row["id"])
+    assert stored["external_key"] == "SUP-42", "the filing must stand"
+    assert stored["external_error"] is None, "the refusal must not strand the thread"
+    assert any("already been filed" in w for w in warnings), "discarding a refusal must not be silent"
