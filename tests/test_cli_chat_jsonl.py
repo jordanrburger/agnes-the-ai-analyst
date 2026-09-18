@@ -354,6 +354,19 @@ class TestHumanInput:
         bodies = [b for m, p, b in fake.requests if m == "POST" and "/questions/" in p]
         assert bodies == [{"answers": {"Which?": "staging"}}, {"dismissed": True}]
 
+    def test_answer_result_carries_unknown_request_for_a_card_the_engine_dropped(self, fake, child_factory):
+        """Devin review round 2: the question route now reports
+        `failed`/`unknown_request` for an engine id the handle no longer holds
+        (it used to claim `accepted_local` for an answer the engine silently
+        dropped). End to end, the client must see that reason on the op."""
+        fake.script["turns"] = [_turn_ok()]
+        fake.script["answer_body"] = {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+        c = child_factory("bot", "--jsonl")
+        c.read(), c.read()
+        c.send({"op": "answer", "op_id": "q1", "request_id": "ques-gone", "answers": {"Which?": "staging"}})
+        rec = c.read_until("OP_RESULT", "q1")[-1]
+        assert rec["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
     def test_an_http_error_on_approve_is_a_cli_error_not_an_op_result(self, fake, child_factory):
         fake.script["turns"] = [_turn_ok()]
         fake.script["approve_status"] = 400

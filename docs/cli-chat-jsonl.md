@@ -282,7 +282,9 @@ false` or an invented empty `data: []` as if the server had actually said so.
 `status`/`body` accompany `http_error` and any code that wraps a server
 response. Non-JSON error bodies are passed as `{"text": "<first 4 KiB>"}`.
 `http_error`'s `reason` is unset for most cases (the status/body already say
-enough) except `reason="malformed_response"` above.
+enough) except `reason="malformed_response"` above. A transport failure on
+the `approve`/`answer`/`artifacts` lane carries `reason="transport"`, distinct
+from `reason="deadline"` (abandoned at the wall clock, possibly still running).
 `CLI_ERROR code=transport_error reason="internal"` is a narrower case than
 the ordinary `transport_error` (`AgnesTransportError`, an httpx failure): it
 is a `cancel` whose `POST /cancel` call raised some other unexpected
@@ -461,6 +463,13 @@ exception to the record shape: because a `delete` always ends the process,
 its expiry resolves as `OP_RESULT {confirmed: false, error: {message,
 side_effects}}` followed by `CLI_EXIT reason=deleted exit_code=1`, not a
 bare `CLI_ERROR`.
+
+A request that FAILS at the transport level (connection refused, reset, TLS
+error) is a different thing from one that outran its wall clock, and on the
+`approve`/`answer`/`artifacts` lanes it is labelled as such: `CLI_ERROR
+transport_error reason=transport`, still with `side_effects: "possible"`
+(a POST can fail after the server accepted it). `reason=deadline` means only
+"abandoned at the deadline, possibly still running".
 
 ## Client obligations
 

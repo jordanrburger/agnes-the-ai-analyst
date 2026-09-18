@@ -5001,10 +5001,17 @@ class ChatManager:
         as :meth:`deliver_approval_decision` (spec Decision 4), including the
         same caveat on ``failed`` — see :data:`_STDIN_DELIVERY_TIMEOUT_S`'s
         docstring: it means "not confirmed within the bound", not "never
-        reached the sandbox". No ``knows_*`` probe here: the engine's question
-        path already claims membership in ``_resolve_question``, and a
-        question id sent to this route is simply unknown to the handle either
-        way.
+        reached the sandbox".
+
+        The ``knows_question`` probe mirrors ``deliver_approval_decision``'s
+        ``knows_approval`` one, and exists for the same reason: the engine's
+        ``_resolve_question`` claims membership in ``pending_questions`` and
+        DROPS an id it no longer holds without posting anything upstream, so
+        writing the frame and reporting ``accepted_local`` was a lie the route
+        repeated to its caller, who then waited forever for a resolution that
+        could never arrive (Devin review round 2). An unknown id is reported
+        as ``failed``/``unknown_request`` — the same vocabulary the approval
+        route already publishes for exactly this case.
         """
         clean = self._harden_question_answers(answers)
         if clean is None:
@@ -5020,6 +5027,24 @@ class ChatManager:
         )
         live = self._live.get(chat_id)
         if live is not None and live.handle is not None:
+            # Ask the handle first, when it can answer — see the docstring.
+            knows = getattr(live.handle, "knows_question", None)
+            if knows is not None:
+                try:
+                    known = knows(request_id)
+                except Exception:
+                    # "Cannot tell" is not "unknown": a raising probe must
+                    # degrade to the write, never turn a user's answer into a
+                    # false `unknown_request` (same posture as the approval
+                    # path's probe).
+                    logger.warning(
+                        "kai handle's knows_question raised for %s; falling through to the write",
+                        chat_id,
+                        exc_info=True,
+                    )
+                    known = True
+                if not known:
+                    return Delivery(DeliveryOutcome.FAILED, "unknown_request")
             ok = await self._deliver_local_question(
                 live, request_id, answers=None if dismissed else clean, dismissed=dismissed
             )

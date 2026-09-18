@@ -726,7 +726,10 @@ class TestApproveAnswerArtifacts:
         h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
         h.run_answer()
         r = h.records()[-1]
-        assert r["code"] == "transport_error" and r["reason"] == "deadline" and r["side_effects"] == "possible"
+        # `transport`, NOT `deadline`: the request failed outright rather than
+        # outrunning its wall clock, and a client reading `deadline` would
+        # conclude the opposite — "may still be running" (Devin review r3).
+        assert r["code"] == "transport_error" and r["reason"] == "transport" and r["side_effects"] == "possible"
 
     def test_approve_non_dict_body_is_http_error(self, monkeypatch):
         h = _Harness()
@@ -769,7 +772,24 @@ class TestApproveAnswerArtifacts:
         h.coord.handle(j.Command("answer", "q1", {"request_id": "r", "answers": {"Q": "A"}, "dismissed": False}))
         h.run_answer()
         r = h.records()[-1]
-        assert r["code"] == "transport_error"
+        assert r["code"] == "transport_error" and r["reason"] == "transport"
+
+    def test_answer_unknown_request_reason_reaches_the_client(self, monkeypatch):
+        """Devin review round 2: an engine question id the handle no longer
+        holds comes back as `failed`/`unknown_request` instead of a hollow
+        `accepted_local`, and the op must carry that verbatim — it is the
+        client's only signal for "this card is gone, do not re-answer"."""
+        h = _Harness()
+        monkeypatch.setattr(
+            j,
+            "api_post",
+            lambda *a, **kw: _FakeResp(202, {"delivered": False, "outcome": "failed", "reason": "unknown_request"}),
+        )
+        h.coord.handle(j.Command("answer", "q1", {"request_id": "ques-gone", "answers": {"Q": "A"}, "dismissed": False}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["type"] == "OP_RESULT" and r["op"] == "answer"
+        assert r["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
 
     def test_artifacts_returns_envelope(self, monkeypatch):
         h = _Harness()
@@ -791,7 +811,7 @@ class TestApproveAnswerArtifacts:
         h.coord.handle(j.Command("artifacts", "f1", {}))
         h.run_answer()
         r = h.records()[-1]
-        assert r["code"] == "transport_error" and r["reason"] == "deadline"
+        assert r["code"] == "transport_error" and r["reason"] == "transport"
 
     def test_artifacts_non_dict_body_is_http_error(self, monkeypatch):
         h = _Harness()

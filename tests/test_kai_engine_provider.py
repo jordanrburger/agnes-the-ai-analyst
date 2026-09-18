@@ -1428,6 +1428,30 @@ def test_knows_approval_reports_pending_membership():
     asyncio.run(_run())
 
 
+def test_knows_question_reports_pending_membership():
+    """Devin review round 2: the question twin of `knows_approval`. Without it
+    `ChatManager.deliver_question_answer` reported `accepted_local` for an id
+    `_resolve_question` was about to drop on the floor."""
+
+    async def _run():
+        handle, _engine, gate = await _handle_with_pending_approval("call-1")
+        try:
+            state = handle._turn_state
+            state.pending_questions.add("call-q")
+            assert handle.knows_question("call-q") is True
+            assert handle.knows_question("call-other") is False
+            # Once resolved, the id is gone — the same claim `_resolve_
+            # question` makes, now visible to the manager BEFORE it writes.
+            state.pending_questions.discard("call-q")
+            assert handle.knows_question("call-q") is False
+        finally:
+            gate.set()
+            await _drain_until_done(handle)
+            await handle.kill()
+
+    asyncio.run(_run())
+
+
 def test_a_question_answer_that_cannot_be_delivered_resolves_before_it_errors():
     """`_event_stream` and the CLI both stop on the first RUN_ERROR, so a
     resolution emitted AFTER the terminal error never reaches the client and

@@ -1017,6 +1017,14 @@ class Coordinator:
                 ),
             )
         if isinstance(failure, AgnesTransportError):
+            # NOT `reason="deadline"`: the request FAILED (connection refused,
+            # reset, TLS error) rather than outrunning its wall clock, and a
+            # client that reads `deadline` learns the opposite of what
+            # happened — "still running somewhere, may yet apply" instead of
+            # "this attempt is over". `transport` is the honest label; the
+            # side effect is still `possible`, since a POST can fail after the
+            # server accepted it (Devin review round 3 on the base branch,
+            # applied here to this branch's own lanes).
             return self._finish_pool_op(
                 op_id,
                 cli_error(
@@ -1024,7 +1032,7 @@ class Coordinator:
                     op,
                     "transport_error",
                     getattr(failure, "user_message", str(failure)),
-                    reason="deadline",
+                    reason="transport",
                     side_effects="possible",
                 ),
             )
@@ -1112,6 +1120,8 @@ class Coordinator:
                 ),
             )
         if isinstance(failure, AgnesTransportError):
+            # `transport`, not `deadline` — see `_run_answer`'s note: this
+            # request failed outright rather than outrunning its wall clock.
             return self._finish_pool_op(
                 op_id,
                 cli_error(
@@ -1119,7 +1129,7 @@ class Coordinator:
                     "artifacts",
                     "transport_error",
                     getattr(failure, "user_message", str(failure)),
-                    reason="deadline",
+                    reason="transport",
                     side_effects="possible",
                 ),
             )

@@ -794,6 +794,11 @@ async def answer_session_question(
     into a decline with no signal back is exactly the silent-coercion failure
     mode the no-silent-defaults convention exists to prevent. `dismissed:
     true` remains the only way to actually decline the question.
+
+    Same unknown-id posture as the approval route: an engine question id the
+    handle no longer holds is reported as `outcome: "failed", reason:
+    "unknown_request"`, never `accepted_local` for an answer the engine is
+    about to drop (Devin review round 2).
     """
     manager = get_current_chat_manager()
     if manager is None:

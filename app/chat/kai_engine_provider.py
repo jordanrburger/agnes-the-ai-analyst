@@ -1002,6 +1002,21 @@ class KaiEngineHandle:
         state = self._turn_state
         return state is not None and request_id in state.pending_approvals
 
+    def knows_question(self, request_id: str) -> bool:
+        """Whether this handle still holds question ``request_id`` parked.
+
+        The question twin of :meth:`knows_approval`, and for the same reason:
+        ``_resolve_question`` claims membership in ``pending_questions`` and
+        silently DROPS an id it does not hold, so without this probe
+        ``ChatManager.deliver_question_answer`` wrote the frame, reported
+        ``accepted_local``, and the caller waited forever for a resolution
+        nobody would ever emit (Devin review round 2). Synchronous and
+        side-effect free; duck-typed, so the native runner handle (where a
+        duplicate answer is a harmless no-op at the gate) keeps today's path.
+        """
+        state = self._turn_state
+        return state is not None and request_id in state.pending_questions
+
     def _attachment_parts(self, text: str) -> "tuple[list[dict], str, list, list]":
         """``(file parts, the text to send, the entries the parts carry, the
         entries the text reports as undeliverable)`` — the mid-session half of

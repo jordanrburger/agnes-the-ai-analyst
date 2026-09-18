@@ -806,6 +806,32 @@ def test_approval_route_surfaces_unknown_request_reason(env, monkeypatch):
     assert r.json() == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
 
 
+def test_question_route_surfaces_unknown_request_reason(env, monkeypatch):
+    """Devin review round 2: an engine question id the handle no longer holds
+    must reach the caller as a typed refusal — the engine drops the answer
+    silently, so a `delivered: true` here strands the caller waiting for a
+    resolution that can never arrive."""
+    from app.chat.manager import Delivery, DeliveryOutcome
+
+    session_id = _create_session(env, monkeypatch)
+    _patch_manager(monkeypatch, _AnsweringManager(Delivery(DeliveryOutcome.FAILED, "unknown_request")))
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/questions/ques-gone",
+        json={"answers": {"Which environment?": "staging"}},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202
+    assert r.json() == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+    dismiss = env["client"].post(
+        f"/api/v1/sessions/{session_id}/questions/ques-gone",
+        json={"dismissed": True},
+        headers=_auth(env["owner_token"]),
+    )
+    assert dismiss.json() == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+
 def test_approval_route_rejects_an_unknown_decision(env, monkeypatch):
     session_id = _create_session(env, monkeypatch)
     _patch_manager(monkeypatch, _AnsweringManager())

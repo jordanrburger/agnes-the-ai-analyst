@@ -39,6 +39,18 @@
 - An answer that cannot be delivered to the engine now resolves its card BEFORE
   the terminal error, so the card is retired on screen instead of sitting there
   with live buttons over a tool call that will never be answered.
+- Answering an AskUserQuestion card the engine no longer holds (already
+  answered, timed out, or never raised by this turn) now comes back as
+  `outcome: "failed", reason: "unknown_request"` on
+  `POST /api/v1/sessions/{id}/questions/{request_id}` and on the CLI's
+  `answer` op. It used to report a clean acceptance for an answer the engine
+  drops silently, leaving the caller waiting for a resolution that could never
+  arrive — the approval route already refused unknown ids this way.
+- A transport failure on the `approve`/`answer`/`artifacts` lane of
+  `agnes chat --jsonl` is reported as `CLI_ERROR transport_error
+  reason="transport"`, not `reason="deadline"` — the request failed outright
+  rather than being abandoned at its wall clock, and the two mean opposite
+  things to a client deciding whether to retry.
 - When a second card arrives while `agnes chat`'s REPL is still holding the
   first, the earlier card is now declined explicitly (deny for an approval,
   dismiss for a question) and said so on screen — it used to be left open on

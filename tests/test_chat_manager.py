@@ -5972,6 +5972,91 @@ def test_an_engine_id_the_handle_no_longer_holds_reports_unknown_request(manager
     asyncio.run(_run())
 
 
+def test_an_engine_question_id_the_handle_no_longer_holds_reports_unknown_request(manager: ChatManager):
+    """Devin review round 2: the engine's `_resolve_question` claims membership
+    in `pending_questions` and DROPS an id it no longer holds, so reporting
+    `accepted_local` left the caller waiting forever for a resolution nobody
+    would emit. The manager asks the handle first (duck-typed
+    `knows_question`), exactly as the approval path does."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        real_handle = live.handle
+
+        class _EngineHandle:
+            stdin = real_handle.stdin
+
+            def knows_question(self, request_id: str) -> bool:
+                return request_id == "ques-live"
+
+        live.handle = _EngineHandle()
+        gone = await manager.deliver_question_answer(
+            s.id, "ques-gone", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert gone.outcome is DeliveryOutcome.FAILED
+        assert gone.reason == "unknown_request"
+        assert b"".join(real_handle._stdin_buf) == b"", "a dropped answer must not reach stdin"
+
+        ok = await manager.deliver_question_answer(
+            s.id, "ques-live", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert ok.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+
+    asyncio.run(_run())
+
+
+def test_a_raising_knows_question_probe_falls_through_to_the_write(manager: ChatManager):
+    """"Cannot tell" is not "unknown": a broken probe must not turn a real
+    answer into a false `unknown_request` (same posture as the approval
+    path)."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        real_handle = live.handle
+
+        class _BrokenProbeHandle:
+            stdin = real_handle.stdin
+
+            def knows_question(self, request_id: str) -> bool:
+                raise RuntimeError("probe exploded")
+
+        live.handle = _BrokenProbeHandle()
+        result = await manager.deliver_question_answer(
+            s.id, "ques-1", answers={"Which environment?": "staging"}, sender_email="u@x"
+        )
+        assert result.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert b"question_answer" in b"".join(real_handle._stdin_buf)
+
+    asyncio.run(_run())
+
+
+def test_a_native_handle_without_the_probe_keeps_todays_path(manager: ChatManager):
+    """The native runner handle has no `knows_question`; a duplicate answer is
+    a harmless no-op at its own gate, so it still reports `accepted_local`."""
+
+    async def _run():
+        from app.chat.manager import DeliveryOutcome
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        assert not hasattr(live.handle, "knows_question")
+        first = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
+        again = await manager.deliver_question_answer(s.id, "ques-1", dismissed=True, sender_email="u@x")
+        assert first.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+        assert again.outcome is DeliveryOutcome.ACCEPTED_LOCAL
+
+    asyncio.run(_run())
+
+
 def test_question_answer_delivery_reports_accepted_local(manager: ChatManager):
     async def _run():
         from app.chat.manager import DeliveryOutcome
