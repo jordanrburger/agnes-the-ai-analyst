@@ -126,11 +126,13 @@ a tracker key, because `agnes issue show` and the `get_issue` MCP tool resolve
 a number or an `iss_…` id and never a tracker key.
 
 The **Category** column is the tracker's classification after triage
-(`external_category`); a row that has not been pushed since the tracker
-started sending one renders it empty rather than guessing a default. The
-column is left off the table altogether on an instance with no tracker
-configured to push (`support.push_secret`): the inbound push is the only
-thing that ever writes a category, so without one it could never fill. There is no kind picker
+(`external_category`). Empty means no verdict has been reached, which covers
+two ordinary cases: a report filed minutes ago that nobody has triaged yet,
+and a legacy row that predates the tracker sending categories at all.
+Neither gets a placeholder. The column is left off the table altogether when
+the instance has no tracker configured to push (`support.push_secret`) AND no
+report carries a category — the second half matters because retiring a
+tracker must not hide the classifications it already wrote. There is no kind picker
 on any surface: the classification is the tracker's, applied by whoever
 triages. `agnes issue list` mirrors both as `TICKET` and `CATEGORY` columns,
 keeping `#` as its first column because that is the id its own `show` and

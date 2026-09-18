@@ -3126,11 +3126,12 @@ webhook.
 `POST /api/issues` (**any signed-in caller**, deliberately not admin) files
 one: `{title, body?, kind?, page_url?, context?}`. Only `title` is required.
 `kind` is one of `bug | wrong_answer | request | question | other`, default
-`bug` — **no client sends it**: the web dialog, `agnes issue report` and the
-`report_issue` MCP tool have no picker, because reporters chose it
-unreliably and the classification that matters is the one triage applies in
-the support tracker (`external_category`). It stays on the model, and the
-column stays `NOT NULL`, for programmatic callers that set it deliberately.
+`bug` — **nothing sends it**: the web dialog, `agnes issue report` and the
+`report_issue` MCP tool have no picker, and the outbound support-tracker
+payload no longer carries it either, because reporters chose it unreliably
+and the classification that matters is the one triage applies in the tracker
+(`external_category`). It stays on the model, and the column stays
+`NOT NULL`, for programmatic callers that set it deliberately.
 `context` is free-form JSON the client captured (browser, chat
 session id, recent client-side errors) — every string leaf is capped at 300
 chars and the whole payload at 32 KB server-side; the server merges in its

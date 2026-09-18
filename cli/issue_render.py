@@ -20,6 +20,11 @@ def fit(value: Any, width: int) -> str:
 
     `external_category` is the tracker's own label; `app/api/support.py`
     bounds it on ingest, but to a length far past any terminal column.
+
+    Strictly `<`, not `<=`: the caller pads this into a fixed-width field, so
+    a value of exactly `width` leaves NO space before the next column and the
+    row reads `SUP-12345678Technical issues`. Truncating at `width` keeps one
+    space, which is what makes the columns columns.
     """
     text = str(value or "")
     return text if len(text) < width else text[: width - 2] + "…"

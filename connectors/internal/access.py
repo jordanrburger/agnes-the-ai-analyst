@@ -372,8 +372,9 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
                 "lands. NULL means no ticket exists yet — never assume one from the row alone."
             ),
             "external_category": (
-                "How the support tracker classified it at triage. NULL = not classified (or no "
-                "tracker connected); it is not a default, so do not substitute one."
+                "How the support tracker classified it at triage. NULL = no verdict yet: filed "
+                "but not triaged, or older than the tracker sending categories at all. It is not "
+                "a default, so do not substitute one."
             ),
             "status": "open | resolved.",
             "created_by": "Reporter's user id (the row filter).",

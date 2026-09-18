@@ -17,6 +17,13 @@
   kind; it now reads `New issue #42 from <reporter>`.
 
 ### Removed
+- **`issue.kind` is off the outbound support-tracker contract.** `post_file`
+  no longer sends it. The receiver never mapped it to anything — there is no
+  kind-to-request-type mapping — and all it did was head the ticket's context
+  blob with `kind: <value>`, which with the picker gone would have read
+  `kind: bug` above every feature request. No `CONTRACT_VERSION` bump: the
+  field was always read with an optional-string reader, so an absent one has
+  always been a supported shape.
 - **The kind picker is gone from every input surface** — the four radios in
   the "Report a problem" dialog, `agnes issue report --kind`, and the `kind`
   argument of the `report_issue` MCP tool on both servers. Reporters picked

@@ -112,6 +112,12 @@ def test_the_file_payload_carries_the_contract_shape(monkeypatch):
     assert body["op"] == "file"
     assert body["issue"]["id"] == "iss_abc123"
     assert body["issue"]["number"] == 42
+    # `kind` is off the contract. `_row()` still carries one — the column is
+    # NOT NULL DEFAULT 'bug' and a programmatic caller can still set it — so
+    # this proves the sender DROPS it rather than the fixture never having had
+    # one to send.
+    assert _row()["kind"] == "bug"
+    assert "kind" not in body["issue"]
     assert body["reporter"]["email"] == "analyst@example.com"
     assert body["context"]["page_url"] == "https://agnes.example.com/chat"
     assert body["context"]["app_version"] == "0.101.0"

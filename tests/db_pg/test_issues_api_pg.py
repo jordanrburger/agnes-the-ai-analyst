@@ -451,3 +451,40 @@ def test_the_list_row_carries_what_the_page_renders(state_backend, seeded_app_bo
     # absent field without guessing.
     assert rows[queued["id"]]["external_key"] is None
     assert rows[queued["id"]]["external_category"] is None
+
+
+def test_any_external_category_sees_a_stored_one(state_backend, seeded_app_both):
+    """The retired-tracker case, on a real row.
+
+    `_support_tracker_categorizes` falls back to this when the push secret is
+    gone, so that turning the tracker off does not hide the classifications it
+    already wrote.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    repo = issue_reports_repo()
+    row = c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok).json()
+
+    assert repo.any_external_category() is False, "a freshly filed report carries no category"
+
+    # Filed on the tracker but not yet triaged: it HAS a key and still has no
+    # category. The two columns are separate facts, and a check that confused
+    # them would show the Category column for an instance that has never had
+    # a single classification.
+    repo.mark_external_filed(row["id"], external_key="SUP-123")
+    assert repo.any_external_category() is False, "a filed-but-untriaged report is not a category"
+
+    repo.apply_external_change(
+        row["id"],
+        status="open",
+        external_category="Technical issues",
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+        external_key="SUP-123",
+    )
+    assert repo.any_external_category() is True

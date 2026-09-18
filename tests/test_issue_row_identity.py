@@ -9,10 +9,10 @@ Three things changed together, and they are one behaviour, not three:
   the API stays backward compatible, and a programmatic caller (the planned
   ``semantic_feedback`` fold-in as ``kind='wrong_answer'``) still works.
 * **`external_category` renders in the slot `kind` used to hold.** Null
-  renders as NOTHING, never a default: null means only "this row has not been
-  pushed since the tracker started sending a category", a shrinking set of
-  legacy rows, and a stand-in would be the row inventing a verdict. Whether
-  the column exists at all is a configuration answer taken server-side
+  renders as NOTHING, never a default: null means no verdict has been
+  reached — filed but not triaged yet, or older than the tracker sending
+  categories at all — and a stand-in would be the row inventing one. Whether
+  the column exists at all is an instance-wide answer taken server-side
   (`_support_tracker_categorizes`), never read off the rows on screen.
 * **`external_key` is the identifier, falling back to `#42`.** A report still
   sitting in the outbound queue has no ticket, so nothing on the row may
@@ -311,16 +311,6 @@ class TestAColumnThatCanNeverFillStaysOffTheTable:
         assert len(filed["cells"]) == 5
         assert "Technical issues" not in filed["texts"]
 
-    def test_the_flag_is_the_push_secret_this_instance_actually_holds(self, monkeypatch):
-        from app.web.router import _support_tracker_categorizes
-
-        monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
-        monkeypatch.setattr("app.support_config._get_value", lambda *a, **k: None)
-        assert _support_tracker_categorizes() is False
-
-        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "push-secret-for-tests-" + "x" * 16)
-        assert _support_tracker_categorizes() is True
-
     def test_the_page_passes_the_flag_through(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         monkeypatch.setattr("app.web.router._support_tracker_categorizes", lambda: False)
@@ -412,3 +402,53 @@ class TestTheAgentReadingTheTableIsToldTheSameThing:
                 f"{column}'s description must say what null means — an agent that reads a null as "
                 "'untracked' or invents a default is the same mistake the row itself avoids"
             )
+
+
+class TestRetiringATrackerDoesNotHideWhatItAlreadyWrote:
+    """The configuration answers "can a category arrive NEXT", which is not
+    the same question as "is one already stored". An operator who retires the
+    tracker turns the inbound push off and every category it wrote stays on
+    its rows; hiding the column then takes real, still-true data off the page.
+    """
+
+    def test_a_configured_tracker_alone_is_enough(self, monkeypatch):
+        from app.web.router import _support_tracker_categorizes
+
+        monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", "push-secret-for-tests-" + "x" * 16)
+        # No repo call needed, so a backend that cannot answer is irrelevant.
+        monkeypatch.setattr(
+            "src.repositories.issue_reports_repo", lambda: (_ for _ in ()).throw(AssertionError("must not be asked"))
+        )
+        assert _support_tracker_categorizes() is True
+
+    def test_a_stored_category_alone_is_enough(self, monkeypatch):
+        """The retired-tracker case: push off, categories still on the rows."""
+        from app.web.router import _support_tracker_categorizes
+
+        monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
+        monkeypatch.setattr("app.support_config._get_value", lambda *a, **k: None)
+        monkeypatch.setattr(
+            "src.repositories.issue_reports_repo", lambda: type("R", (), {"any_external_category": lambda self: True})()
+        )
+        assert _support_tracker_categorizes() is True
+
+    def test_neither_is_the_only_way_to_hide_the_column(self, monkeypatch):
+        from app.web.router import _support_tracker_categorizes
+
+        monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
+        monkeypatch.setattr("app.support_config._get_value", lambda *a, **k: None)
+        monkeypatch.setattr(
+            "src.repositories.issue_reports_repo",
+            lambda: type("R", (), {"any_external_category": lambda self: False})(),
+        )
+        assert _support_tracker_categorizes() is False
+
+    def test_an_unreadable_backend_hides_the_column_rather_than_breaking_the_page(self, monkeypatch):
+        from app.web.router import _support_tracker_categorizes
+
+        monkeypatch.delenv("AGNES_SUPPORT_PUSH_SECRET", raising=False)
+        monkeypatch.setattr("app.support_config._get_value", lambda *a, **k: None)
+        monkeypatch.setattr(
+            "src.repositories.issue_reports_repo", lambda: (_ for _ in ()).throw(RuntimeError("no backend"))
+        )
+        assert _support_tracker_categorizes() is False

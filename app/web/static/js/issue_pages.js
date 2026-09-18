@@ -71,10 +71,10 @@
   }
 
   // The tracker's own classification, applied at triage. Null renders as
-  // NOTHING rather than a default: it means only "this row has not been
-  // pushed since the tracker started sending a category" — a shrinking set
-  // of legacy rows — and a stand-in label would be this row inventing a
-  // verdict nobody reached.
+  // NOTHING rather than a default. Null is not one state: a report filed
+  // minutes ago has not been triaged yet, and a legacy row predates the
+  // tracker sending a category at all. Neither has a verdict, and a stand-in
+  // label would be this row inventing the one nobody reached.
   function categoryLabel(row) {
     return row.external_category || "";
   }

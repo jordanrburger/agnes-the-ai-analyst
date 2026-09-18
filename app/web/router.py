@@ -352,17 +352,35 @@ def _support_tracker_categorizes() -> bool:
     ``support.push_secret``. With no tracker pushing, every row's category is
     null for ever and the column would ship permanently blank.
 
-    Deliberately a CONFIGURATION answer rather than a property of the rows on
-    screen: deciding it from the current page would make the column appear
+    Deliberately an INSTANCE-WIDE answer rather than a property of the rows
+    on screen: deciding it from the current page would make the column appear
     and disappear as the reporter changes the status filter — on **Open**,
     where nothing has been triaged yet, the table would silently lose a
-    column. Read live, same reasoning as ``_issue_reporting_available``.
+    column.
+
+    Two ways to be true, because the configuration alone answers the wrong
+    question: it says whether a category can arrive NEXT, not whether one is
+    already stored. An operator who retires the tracker turns the push off,
+    and every category it wrote stays on its rows — hiding the column then
+    would take real, still-true data off the page. So: a tracker can still
+    push, OR something already has one. Read live, same reasoning as
+    ``_issue_reporting_available``.
     """
     try:
         from app import support_config
 
-        return bool(support_config.configured())
+        if support_config.configured():
+            return True
     except Exception:
+        return False
+    try:
+        from src.repositories import issue_reports_repo
+
+        return bool(issue_reports_repo().any_external_category())
+    except Exception:
+        # Unreadable app state is not a reason to render a broken table; the
+        # column is the smaller loss, and the per-row badge in the detail
+        # drawer still shows a category this page could not.
         return False
 
 
