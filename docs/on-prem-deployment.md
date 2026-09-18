@@ -201,7 +201,7 @@ AGNES_TAG=stable
 # ── Identity of this instance on the network ─────────────────────────
 DOMAIN=agnes.example.internal
 SERVER_URL=https://agnes.example.internal
-AGNES_TRUSTED_PROXY_HOPS=1          # count of reverse-proxy hops you actually run
+AGNES_TRUSTED_PROXY_HOPS=1
 
 # ── First admin — email and password are one atomic pair ─────────────
 SEED_ADMIN_EMAIL=REPLACE_ME@example.com
@@ -224,6 +224,22 @@ chmod 600 /opt/agnes/.env
 grep -E '^(JWT_SECRET_KEY|SESSION_SECRET|POSTGRES_PASSWORD|AGNES_VAULT_KEY|SCHEDULER_API_TOKEN|SEED_ADMIN_EMAIL|SEED_ADMIN_PASSWORD)=.+' \
     /opt/agnes/.env | wc -l    # must print 7
 ```
+
+> ### No inline comments in `.env` — the two parsers disagree
+>
+> Docker Compose strips a trailing `# …` from a value; the host ops scripts read
+> the same file with a much simpler `grep | sed` that strips only the `KEY=`
+> prefix and surrounding quotes
+> ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):43-45).
+> Both were verified: compose resolves `AGNES_TAG=stable   # note` to `stable`,
+> while the script's parser returns `   # note` verbatim.
+>
+> So a line like `TLS_PRIVKEY_URL=    # empty means generate locally` reads as
+> *empty* to the application and as *a URL whose value is that comment* to the
+> rotation script — which then tries to fetch a key from it on every timer tick
+> and reports a misleading cached-key fallback. The snippets in this runbook
+> therefore carry no inline comments; keep it that way, and put explanations on
+> their own `#` line or leave them out of the file entirely.
 
 **Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` together or not at all.**
 Seeding the email alone creates a human Admin with no password — and that
@@ -347,7 +363,7 @@ both to exist; bringing the `tls` profile up against an empty
 ```bash
 cat >> /opt/agnes/.env <<'EOF'
 TLS_FULLCHAIN_URL=https://pki.example.internal/agnes/fullchain.pem
-TLS_PRIVKEY_URL=                    # empty -> generate the key on this host
+TLS_PRIVKEY_URL=
 TLS_CSR_SUBJECT=/C=../O=Example/CN=agnes.example.internal
 EOF
 
@@ -386,7 +402,7 @@ docker compose up -d
 install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
 ```
 
-**The key never leaves the host.** Submit the CSR to your PKI:
+Leaving `TLS_PRIVKEY_URL` empty is what selects on-host key generation; set it to a supported scheme only if you pre-provision the key out of band for VM-replace resilience. **The key never leaves the host.** Submit the CSR to your PKI:
 
 ```bash
 cat /data/state/certs/cert.csr
@@ -486,11 +502,16 @@ is reachable from anywhere you do not control, and check that warning is gone.
 
 ### Adding your directory
 
+Three keys, and none of them takes an inline comment (see Phase 2):
+`MICROSOFT_TENANT_ID` is the Directory (tenant) ID GUID, or one of the tenant's
+verified domains; `MICROSOFT_CLIENT_ID` is the Application (client) ID; and
+`MICROSOFT_CLIENT_SECRET` is the secret **value**, not its ID.
+
 ```bash
 cat >> /opt/agnes/.env <<'EOF'
-MICROSOFT_TENANT_ID=                 # the Directory (tenant) ID GUID
+MICROSOFT_TENANT_ID=
 MICROSOFT_CLIENT_ID=
-MICROSOFT_CLIENT_SECRET=             # the secret VALUE, not its ID
+MICROSOFT_CLIENT_SECRET=
 EOF
 ```
 
