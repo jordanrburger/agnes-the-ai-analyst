@@ -141,6 +141,19 @@ class IssueReport(Base):
             "number",
             postgresql_where=text("external_key IS NULL AND external_error IS NULL"),
         ),
+        # How `IssueReportsPgRepository.get` looks a tracker key up (migration
+        # 0130). Functional because the lookup folds case — `teag-123` has to
+        # find `TEAG-123`, since this is the one identifier a person retypes
+        # out of an email. Partial for the same reason as the queue index
+        # above, from the other side: NULL is the normal state, so on an
+        # instance with no tracker the indexed subset is empty. NOT unique —
+        # the namespace is the tracker's, and a duplicate must stay a
+        # resolvable ambiguity rather than a failed inbound sync.
+        Index(
+            "idx_issue_reports_external_key_upper",
+            text("UPPER(external_key)"),
+            postgresql_where=text("external_key IS NOT NULL"),
+        ),
     )
 
 

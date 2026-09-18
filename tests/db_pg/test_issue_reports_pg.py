@@ -271,3 +271,53 @@ def test_an_unknown_tracker_key_is_simply_absent(repo):
     _filed(repo, title="mirrored", key="TEAG-123")
     assert repo.get("TEAG-999") is None
     assert repo.get("iss_nope") is None
+
+
+def test_no_ref_form_costs_a_scan_of_every_report(repo):
+    """The plan, not just the answer.
+
+    `get` resolves its three forms in ONE statement, and a disjunction is only
+    as indexed as its worst arm: with no index matching `UPPER(external_key)`,
+    the whole `OR` degraded to a sequential scan and took the ORDINARY `iss_…`
+    read down with it — every drawer open, every comment, every screenshot
+    fetch, every outbound delivery. Measured here at 20 000 rows before
+    migration 0130: 9.2 ms and a Seq Scan for an exact id the primary key
+    answers in 0.09 ms. (Devin Review.)
+
+    Asserting on the plan rather than a wall-clock threshold: the regression
+    is "stopped using an index", which is exactly what EXPLAIN reports and
+    what a timing assertion would flake on.
+    """
+    import sqlalchemy as sa
+
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO issue_reports
+                       (id, title, kind, status, created_by, source_surface,
+                        created_at, updated_at, last_activity_at, external_key)
+                SELECT 'iss_bulk_' || g, 't' || g, 'bug', 'open', 'u1', 'web',
+                       now(), now(), now(),
+                       CASE WHEN MOD(g, 3) = 0 THEN 'BULK-' || g ELSE NULL END
+                  FROM generate_series(1, 20000) g
+                """
+            )
+        )
+        # Without fresh statistics the planner may pick an index on row-count
+        # guesses alone, which would pass this test on a table it knows
+        # nothing about and prove nothing.
+        conn.execute(sa.text("ANALYZE issue_reports"))
+
+    statement = (
+        "SELECT r.*, (SELECT COUNT(*) FROM issue_comments c WHERE c.issue_id = r.id) AS comment_count "
+        "FROM issue_reports r "
+        "WHERE (r.id = :ref OR (r.external_key IS NOT NULL AND UPPER(r.external_key) = UPPER(:ref))) "
+        "ORDER BY (r.id = :ref) DESC, r.number DESC LIMIT 1"
+    )
+    with repo._engine.connect() as conn:
+        for ref in ("iss_bulk_10000", "BULK-9999", "bulk-9999", "iss_nope", "NOPE-1"):
+            plan = "\n".join(
+                r[0] for r in conn.execute(sa.text("EXPLAIN " + statement), {"ref": ref}).fetchall()
+            )
+            assert "Seq Scan on issue_reports" not in plan, f"{ref} scans every report:\n{plan}"

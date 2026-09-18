@@ -118,11 +118,17 @@ class IssueReportsPgRepository:
         deliberate: the fallback version did measurably more work for a ref
         that matches nothing than for one that matches a report the caller
         may not see, which is a timing side-channel on exactly the
-        distinction the 404 is written to hide. The cost is that the
-        ``external_key`` half is a scan (there is no index on it) — bounded,
-        since this table holds one row per filed report on one instance; if
-        it ever stops being bounded the fix is a functional index on
-        ``UPPER(external_key)``, not a second query.
+        distinction the 404 is written to hide.
+
+        Both arms of the ``OR`` must stay indexed, and that is not a tuning
+        note — a disjunction is only as indexed as its worst arm, so an
+        unindexed ``UPPER(external_key)`` does not merely make tracker-key
+        lookups slow, it takes the ORDINARY ``iss_…`` read down with it and
+        turns every drawer open into a sequential scan. Migration 0130 adds
+        the matching functional partial index; the predicate here is written
+        to match it (``external_key IS NOT NULL``), and
+        ``test_no_ref_form_costs_a_scan_of_every_report`` asserts the plan
+        rather than trusting that it stays that way.
         """
         ref = issue_ref.strip()
         if not ref:

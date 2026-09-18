@@ -24,3 +24,13 @@
   browser without a session came back to the page with the one thing the link
   was for silently dropped. The two setup partials that bounce to sign-in from
   the browser had the same truncation and now send the query string too.
+
+### Internal
+
+- Migration `0130` indexes `UPPER(external_key)` on `issue_reports` (functional,
+  partial on `external_key IS NOT NULL`, not unique). Resolving a report by
+  tracker key folds case, and a disjunction is only as indexed as its worst
+  arm: without it the lookup's `OR` degraded to a sequential scan and took the
+  ordinary `iss_...` read down with it. Deliberately not unique - the key
+  belongs to the tracker's namespace, so a duplicate stays a resolvable
+  ambiguity rather than a failed inbound sync.
