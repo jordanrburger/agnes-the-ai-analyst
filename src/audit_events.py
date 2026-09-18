@@ -133,6 +133,9 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.llm_calls", "read", "An admin read LLM call ledger rows for a session, turn or job."
     ),
     "usage.llm_cost": AuditEvent("usage.llm_cost", "read", "An admin read the cross-workload LLM cost summary."),
+    "usage.next_actions": AuditEvent(
+        "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
+    ),
     "usage.summary": AuditEvent("usage.summary", "read", "A usage summary was read."),
     # -- system: scheduler ticks, startup, broker guardrails, review internals
     "admin_elevation_paused": AuditEvent(
@@ -181,6 +184,13 @@ CATALOG: dict[str, AuditEvent] = {
     "marketplace.sync_all": AuditEvent("marketplace.sync_all", "system", "The scheduled full marketplace sync ran."),
     "reports.marketplace_digest": AuditEvent(
         "reports.marketplace_digest", "system", "The scheduled marketplace digest report ran."
+    ),
+    "session_analysis.run": AuditEvent(
+        "session_analysis.run",
+        "system",
+        "An admin triggered a conversation-facet pass from /admin/session-analysis. "
+        "Cataloged rather than exempt because it spends money — one LLM call per "
+        "conversation in the batch — so who started it and when is worth keeping.",
     ),
     "run_audit_prune": AuditEvent("run_audit_prune", "system", "The scheduled audit-log retention prune ran."),
     "run_blocked_purge": AuditEvent("run_blocked_purge", "system", "The scheduled blocked-content purge ran."),
@@ -316,6 +326,12 @@ CATALOG: dict[str, AuditEvent] = {
         "user_display_name_updated", "mutation", "A user's display name was updated."
     ),
     "user_onboarded": AuditEvent("user_onboarded", "mutation", "A new user completed onboarding."),
+    "setup_code_minted": AuditEvent(
+        "setup_code_minted",
+        "mutation",
+        "A signed-in user minted a single-use setup code for the universal setup "
+        "prompt on /home (the row records the TTL only, never the code).",
+    ),
     # --- entries below appended by later audit-coverage tasks ---
     # Task 2 (F1 — fallback middleware + route-posture ratchet)
     "http.request": AuditEvent(
@@ -462,6 +478,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
+    ),
+    "chat.status.ticket": AuditEvent(
+        "chat.status.ticket", "mutation", "A WebSocket ticket was issued for a user's own session status stream."
     ),
     "chat.user_message": AuditEvent(
         "chat.user_message", "read", "A user message reached the chat manager's delivery ingress."
@@ -1133,6 +1152,12 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.kpis", "read", "An admin viewed the adoption dashboard's global KPI summary."
     ),
     "adoption.user_kpis": AuditEvent("adoption.user_kpis", "read", "An admin viewed one user's adoption KPI summary."),
+    "session_analysis.facets_browse": AuditEvent(
+        "session_analysis.facets_browse",
+        "read",
+        "An admin read the per-conversation session-analysis drill-through "
+        "(cross-user conversation summaries and verdicts).",
+    ),
     "admin.sessions_browse": AuditEvent(
         "admin.sessions_browse", "read", "An admin browsed the cross-user session browser's data grid."
     ),
@@ -1144,6 +1169,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.session.artifact_download": AuditEvent(
         "agent.session.artifact_download", "read", "An agent-API session's harvested artifact was downloaded."
+    ),
+    "agent.job_read": AuditEvent(
+        "agent.job_read",
+        "read",
+        "A background agent-response job's status/result was read by its owner (GET /api/v1/jobs/{job_id}).",
     ),
     "chat.session.admin_list": AuditEvent(
         "chat.session.admin_list", "read", "An admin listed every currently-live chat session across all users."
@@ -1599,6 +1629,25 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin resolved an issue"),
+    "issue.external_filed": AuditEvent(
+        "issue.external_filed",
+        "mutation",
+        "An issue report was mirrored to the external support tracker and is now owned by it",
+    ),
+    "issue.external_unlinked": AuditEvent(
+        "issue.external_unlinked",
+        "mutation",
+        "An admin released an issue report from the external tracker that owned its status",
+    ),
+    # The external support tracker pushing a snapshot back (POST
+    # /api/support/changes). No actor: the caller is a machine holding the
+    # instance's push secret, not a user, so `user_id` is None and the
+    # counts in `params` are what a reader has to go on.
+    "issue.external_changes_applied": AuditEvent(
+        "issue.external_changes_applied",
+        "mutation",
+        "An external support tracker pushed status, category and comment changes onto issue reports",
+    ),
     # Reads that return somebody's words. A reporter paging their OWN list is
     # ui_support noise, but an admin opening the queue or a single report is
     # reading another person's report body, their identity and the page they

@@ -1,7 +1,7 @@
-{# Local-dev audience switch — every page, not just /chat.
+{# Local-dev state switch — every page, not just /chat.
 
-   It swaps which AUDIENCE a page renders for and nothing else: the rail, the
-   nav and every permission stay the caller's own. A design preview, not a
+   It swaps which STATE a page renders and nothing else: the rail, the nav and
+   every permission stay the caller's own. A design preview, not a
    role-switcher, which is why it says so on the panel rather than only in a
    comment someone has to go and find.
 
@@ -19,36 +19,77 @@
    that page silently dropped the preview. A fixed corner affordance is
    honest about being a tool, and it can carry the current path.
 
+   The rows are TOGGLES, not an exclusive list. They were exclusive, and that
+   put the states worth reviewing out of reach: the chat landing varies on
+   three independent things (audience, whether the instance has data, whether
+   this reader has asked anything) and one more that follows from them, so four
+   exclusive names covered eight states and left the interesting half —
+   a member's first visit, a member on an empty instance — unreachable. Each
+   row now adds or removes its own dimension and the URL carries the set
+   (`?preview=empty,member`), which `_resolve_dev_preview` normalizes to one
+   canonical order so one state has one URL.
+
    No JS beyond the popover toggle: each option is a plain link and the state
    lives in the URL, so it survives the --reload restart you get while
    editing, and a mis-set state is fixed by editing the address bar. #}
 {% if dev_preview_available and session.user.is_admin %}
 {% set _path = request.url.path %}
+{# One row. `_tok` is the dimension it owns; the href is the CURRENT set with
+   that dimension flipped, so clicking twice returns you to where you were and
+   the real view is always one click from any state. #}
+{% macro devsw_row(_tok, _label, _hint, _on) %}
+  {%- set _next = _on | reject('equalto', _tok) | list if _tok in _on else _on + [_tok] -%}
+  <a class="devsw-item{% if _tok in _on %} is-on{% endif %}"
+     href="{{ _path }}{% if _next %}?preview={{ _next | join(',') }}{% endif %}"
+     role="menuitemcheckbox" aria-checked="{{ 'true' if _tok in _on else 'false' }}">
+    <span>{{ _label }}</span><small>{{ _hint }}</small>
+  </a>
+{% endmacro %}
 <div class="devsw" data-devsw>
   <button type="button" class="devsw-pill" data-devsw-toggle
           aria-expanded="false" aria-haspopup="true"
           title="Local dev only — changes what renders, not what you can do">
     <span class="devsw-dot" aria-hidden="true"></span>
-    <span class="devsw-now">{% if dev_preview == 'member' %}Member{% elif dev_preview == 'empty' %}Empty instance{% else %}Admin{% endif %}</span>
+    {# The pill names the SET. With one dimension on it reads like the old
+       exclusive label; with two it has to say both, because "Member" alone
+       over a member's first visit is the switch lying about where you are. #}
+    <span class="devsw-now">
+      {%- if not dev_preview_on -%}
+        Admin
+      {%- else -%}
+        {#- A plain loop, not `map('extract', …)`: there is no `extract` filter
+            in core Jinja and the whole panel 500s on the missing name. -#}
+        {%- set _names = {'empty': 'Empty', 'member': 'Member', 'newcomer': 'First visit', 'tools': 'Tools offer'} -%}
+        {%- for _t in dev_preview_on -%}{% if not loop.first %} + {% endif %}{{ _names[_t] }}{%- endfor -%}
+      {%- endif -%}
+    </span>
     <span class="devsw-chev" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none"><path d="M5 8.5l7 7 7-7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </span>
   </button>
-  <div class="devsw-menu" data-devsw-menu hidden role="menu" aria-label="Preview this page as">
-    <p class="devsw-cap">Preview this page as</p>
-    {# Each link keeps you where you are. `?preview=` is dropped rather than
-       set to a value for the real view, so the URL of the normal case stays
+  <div class="devsw-menu" data-devsw-menu hidden role="menu" aria-label="Preview this page in state">
+    <p class="devsw-cap">Preview this page in state</p>
+    {# The real view, and the way back from any combination. `?preview=` is
+       dropped rather than set to a value, so the URL of the normal case stays
        clean and shareable. #}
-    <a class="devsw-item{% if not dev_preview %} is-on{% endif %}" href="{{ _path }}" role="menuitem">
-      <span>Admin</span><small>your own view</small>
+    <a class="devsw-item{% if not dev_preview_on %} is-on{% endif %}" href="{{ _path }}" role="menuitem">
+      <span>Your own view</span><small>nothing forced</small>
     </a>
-    <a class="devsw-item{% if dev_preview == 'empty' %} is-on{% endif %}" href="{{ _path }}?preview=empty" role="menuitem">
-      <span>Admin, empty instance</span><small>nothing registered yet</small>
-    </a>
-    <a class="devsw-item{% if dev_preview == 'member' %} is-on{% endif %}" href="{{ _path }}?preview=member" role="menuitem">
-      <span>Member</span><small>no admin surfaces</small>
-    </a>
-    <p class="devsw-note">Render only — your data and permissions are unchanged.</p>
+    {{ devsw_row('empty', 'Empty instance', 'nothing registered yet', dev_preview_on) }}
+    {{ devsw_row('member', 'Member', 'no admin surfaces', dev_preview_on) }}
+    {# The chat landing's FIRST-VISIT copy, which is otherwise unreachable once
+       you have asked one question — `first_asked` is a per-user milestone and
+       nothing un-ticks it (see app/services/journey.py). Render-only, like
+       `empty`: the journey row is not written, so leaving this preview puts
+       the real state straight back. #}
+    {{ devsw_row('newcomer', 'First visit', 'before your first question', dev_preview_on) }}
+    {# The one-time "take {brand} to your tools" line, which retires itself the
+       moment you open /how-it-works — so on any instance you have used, it is
+       gone and this is the only way back to it. It forces ONLY that flag, so
+       combining it with First visit correctly shows nothing: a reader who has
+       asked nothing does not get the offer. #}
+    {{ devsw_row('tools', 'Tools offer', 'as if you had not opened /how-it-works', dev_preview_on) }}
+    <p class="devsw-note">Render only — your data and permissions are unchanged. Rows combine.</p>
   </div>
 </div>
 {% endif %}

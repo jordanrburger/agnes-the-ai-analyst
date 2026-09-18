@@ -218,6 +218,96 @@ class TestAuthLogin:
         assert mock_capture.call_args[0][0] == "https://saved.example.com"
 
 
+class TestExchangeCliAuthCode:
+    """`exchange_cli_auth_code` / `browser_login` — the shared helpers
+    `agnes auth login`, `agnes onboard --setup-code` and
+    `agnes init --setup-code` all funnel through, so they never duplicate
+    the request shape or the storage call."""
+
+    def test_exchange_success_persists_token_and_returns_payload(self, monkeypatch):
+        from cli.commands import auth as auth_mod
+
+        exch = _make_response(
+            200,
+            {"token": "tok-abc", "email": "alice@example.com", "expires_at": "2026-12-01 00:00:00+00:00"},
+        )
+        with patch("cli.commands.auth.api_post", return_value=exch) as mock_post:
+            with patch("cli.commands.auth.save_token") as mock_save:
+                data = auth_mod.exchange_cli_auth_code(
+                    "setup-code-xyz",
+                    server_url="https://agnes.example.com",
+                    token_name="onboard myhost",
+                )
+        assert data["token"] == "tok-abc"
+        assert data["email"] == "alice@example.com"
+        mock_save.assert_called_once_with("tok-abc", "alice@example.com")
+        assert mock_post.call_args[0][0] == "/cli/auth/exchange"
+        assert mock_post.call_args[1]["json"] == {"code": "setup-code-xyz", "name": "onboard myhost"}
+
+    def test_exchange_targets_the_given_server_not_the_saved_default(self, monkeypatch):
+        """Regression: on a fresh machine (no config, no AGNES_SERVER) the
+        exchange must go to ``server_url`` — `api_post` resolves its base URL
+        from AGNES_SERVER / saved config / localhost:8000, so the helper has
+        to export the caller's server first, exactly like `_require_server`
+        does for ``agnes auth login``."""
+        import os
+
+        from cli.commands import auth as auth_mod
+
+        monkeypatch.delenv("AGNES_SERVER", raising=False)
+        seen: dict[str, str | None] = {}
+
+        def fake_post(path, **kwargs):
+            seen["server"] = os.environ.get("AGNES_SERVER")
+            return _make_response(200, {"token": "tok", "email": "a@example.com", "expires_at": "x"})
+
+        with patch("cli.commands.auth.api_post", side_effect=fake_post):
+            with patch("cli.commands.auth.save_token"):
+                auth_mod.exchange_cli_auth_code("code-1", server_url="http://127.0.0.1:9000/", token_name="n")
+        assert seen["server"] == "http://127.0.0.1:9000"
+
+    def test_exchange_rejected_code_raises_with_status_code(self, monkeypatch):
+        from cli.commands import auth as auth_mod
+
+        exch = _make_response(400, {"detail": "code invalid or expired"})
+        with patch("cli.commands.auth.api_post", return_value=exch):
+            with patch("cli.commands.auth.save_token") as mock_save:
+                with pytest.raises(auth_mod.ExchangeCodeError) as exc_info:
+                    auth_mod.exchange_cli_auth_code("bad-code", server_url="https://agnes.example.com", token_name="n")
+        assert exc_info.value.status_code == 400
+        assert "invalid or expired" in str(exc_info.value)
+        mock_save.assert_not_called()
+
+    def test_exchange_connection_failure_has_no_status_code(self, monkeypatch):
+        from cli.commands import auth as auth_mod
+
+        with patch("cli.commands.auth.api_post", side_effect=RuntimeError("refused")):
+            with pytest.raises(auth_mod.ExchangeCodeError) as exc_info:
+                auth_mod.exchange_cli_auth_code("c", server_url="https://agnes.example.com", token_name="n")
+        assert exc_info.value.status_code is None
+
+    def test_browser_login_success_returns_exchange_payload(self, monkeypatch):
+        from cli.commands import auth as auth_mod
+
+        exch = _make_response(200, {"token": "tok", "email": "bob@example.com", "expires_at": None})
+        with patch("cli.lib.loopback.capture_code_via_browser", return_value="code-1"):
+            with patch("cli.commands.auth.api_post", return_value=exch):
+                with patch("cli.commands.auth.save_token"):
+                    data = auth_mod.browser_login("https://agnes.example.com", no_browser=True)
+        assert data["email"] == "bob@example.com"
+
+    def test_browser_login_rejected_code_exits_1(self, monkeypatch):
+        import typer
+
+        from cli.commands import auth as auth_mod
+
+        exch = _make_response(400, {"detail": "code invalid or expired"})
+        with patch("cli.lib.loopback.capture_code_via_browser", return_value="code-1"):
+            with patch("cli.commands.auth.api_post", return_value=exch):
+                with pytest.raises(typer.Exit):
+                    auth_mod.browser_login("https://agnes.example.com", no_browser=True)
+
+
 class TestAuthLogout:
     def test_logout(self):
         """Logout clears token and confirms."""

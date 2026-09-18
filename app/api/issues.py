@@ -100,6 +100,19 @@ class IssueResolve(BaseModel):
     resolution_note: str | None = Field(default=None, max_length=4000)
 
 
+class IssueUnlinkExternal(BaseModel):
+    """Why this report is being released from its external tracker.
+
+    Required, and the only field: clearing the key hands the report's status
+    back to the local Resolve, so it has to be a deliberate act with
+    something on the audit trail explaining it — not a convenience. The cap
+    is generous because the useful answers ("the tracker was decommissioned",
+    "the sender filed this against the wrong report") are sentences.
+    """
+
+    reason: str = Field(max_length=500)
+
+
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
     detail: dict[str, Any] = {"error": code, "message": message}
     if hint:
@@ -285,6 +298,10 @@ async def create_issue(
         source_surface=_surface(request),
         page_url=_clean(body.page_url),
         context=context,
+        # Persisted, because the send queue is the other reader: without it a
+        # worker tick cannot tell a report awaiting an upload from any other
+        # and files the ticket bare, losing the screenshot for good.
+        screenshot_expected=bool(body.expect_screenshot),
     )
 
     from src.audit_helpers import log_safe
@@ -326,6 +343,7 @@ async def create_issue(
         import anyio
 
         from app.services.issue_notifier import notify_issue_filed
+        from app.services.support_sender import deliver_report
 
         loop_deadline = anyio.current_time() + _SCREENSHOT_WAIT_SEC if body.expect_screenshot else 0.0
         current = row
@@ -337,10 +355,64 @@ async def create_issue(
             if current.get("screenshot_path") or anyio.current_time() >= loop_deadline:
                 break
             await anyio.sleep(_SCREENSHOT_POLL_SEC)
+        # Did the wait give up on a screenshot that is still coming?
+        screenshot_pending = bool(body.expect_screenshot) and not current.get("screenshot_path")
 
-        posted = await anyio.to_thread.run_sync(lambda: notify_issue_filed(current, public_base_url=base_url))
-        if posted:
-            await anyio.to_thread.run_sync(lambda: repo.mark_webhook_delivered(current["id"]))
+        # Bounded so the SUPPORT send below still happens. `notify_issue_filed`
+        # swallows its own failures, but `mark_webhook_delivered` is a database
+        # write, and a blip there would abort this whole task — leaving the
+        # report unmirrored on a branch where this is the only immediate
+        # trigger. The two are independent consumers of one report and the
+        # comment below says so; this is what makes it true in BOTH
+        # directions, not just the one the test covers.
+        try:
+            posted = await anyio.to_thread.run_sync(lambda: notify_issue_filed(current, public_base_url=base_url))
+            if posted:
+                await anyio.to_thread.run_sync(lambda: repo.mark_webhook_delivered(current["id"]))
+        except Exception:
+            logger.exception("operator mirror failed for issue %s; continuing to the support mirror", current["id"])
+
+        # The support mirror rides the SAME wait, after the operator webhook.
+        #
+        # After, because these are two independent consumers and the webhook
+        # is the one an operator watches; a slow tracker must not delay it.
+        # The same wait, because the screenshot arrives on a SEPARATE request
+        # the client cannot start until this 201 is in its hands, and the
+        # outbound contract carries an attachment only on the file operation
+        # — there is no "attach it later". Sending before the upload lands
+        # means that report's screenshot never reaches support at all. A
+        # second independent wait would either race this one or double the
+        # delay, so there is one.
+        #
+        # `deliver_report` carries its own boundary and re-checks every
+        # precondition (configured, cutover, not already filed), so this
+        # cannot fail the request and does not need a condition here.
+        # **Filing is SKIPPED when the wait timed out on a screenshot that is
+        # still coming**, and left to the retry worker instead.
+        #
+        # The wait is bounded (20 s) so a capture that fails never blocks the
+        # operator webhook. But filing on expiry is not the safe default it
+        # looks like: the attachment rides the file operation and there is no
+        # "attach it later", and filing records `external_key`, which takes
+        # the row out of the send queue for good. So a reporter on a slow
+        # link uploading a 3 MiB PNG that lands at t+25 s would get a support
+        # ticket with no screenshot and no way to ever add one — the exact
+        # loss this ordering exists to prevent, just past the deadline.
+        #
+        # Deferring costs that report at most one retry interval, by which
+        # time the upload has landed; and if it never lands, the worker files
+        # it without the screenshot anyway. The cheap failure, not the
+        # permanent one.
+        if screenshot_pending:
+            logger.info(
+                "issue %s: screenshot still pending after %.0fs — leaving the support send to the retry worker "
+                "so the attachment is not lost",
+                current["id"],
+                _SCREENSHOT_WAIT_SEC,
+            )
+            return
+
+        await anyio.to_thread.run_sync(lambda: deliver_report(current["id"]))
 
     background.add_task(_mirror)
     return row
@@ -442,6 +514,7 @@ async def get_issue(
 async def add_comment(
     issue_id: str,
     body: CommentCreate,
+    background: BackgroundTasks,
     user: dict = Depends(get_current_user),
     repo: Any = Depends(_issues_repo),
 ):
@@ -457,6 +530,25 @@ async def add_comment(
     from src.audit_helpers import log_safe
 
     log_safe(user_id=author_id, action="issue.comment", resource=row["id"], params={"author_kind": kind})
+
+    # Mirror a REPORTER's follow-up to the support tracker, in the
+    # background: the comment is stored either way, and a tracker that is
+    # slow or down must not delay or fail the 201 they are waiting on.
+    #
+    # `deliver_comment` decides whether it goes — an admin's reply is
+    # excluded (outbound attribution is built from the reporter, so it would
+    # go out under their name) and a comment whose report has not filed yet
+    # has nowhere to land, so it is left for the worker. Scheduled
+    # unconditionally because those are the sender's rules to apply, not
+    # this route's to duplicate.
+    from app.services.support_sender import deliver_comment
+
+    # Registered as a plain sync callable: Starlette's `BackgroundTask` runs a
+    # non-coroutine through `run_in_threadpool` itself, so an `async def`
+    # wrapper around `to_thread.run_sync` would only re-implement the
+    # framework. Same idiom as `app/api/upload.py`. (The report path above is
+    # NOT this case — it lives inside a coroutine that needs `anyio.sleep`.)
+    background.add_task(deliver_comment, comment)
     return comment
 
 
@@ -485,7 +577,7 @@ async def resolve_issue(
     repository's guarded transition refuses to overwrite the first admin's
     note, so the queue never loses who actually fixed the thing.
     """
-    from src.repositories.issue_reports_pg import IssueAlreadyResolved
+    from src.repositories.issue_reports_pg import IssueAlreadyResolved, IssueExternallyManaged
 
     row = repo.get(issue_id)
     if row is None:
@@ -494,6 +586,34 @@ async def resolve_issue(
         done = repo.resolve(
             row["id"], resolved_by=admin.get("email") or admin.get("id"), resolution_note=_clean(body.resolution_note)
         )
+    except IssueExternallyManaged as owned:
+        # A report mirrored to a configured external tracker is that
+        # tracker's to close. Resolving it here would produce a state nothing
+        # sends onward, and the next inbound push would carry the tracker's
+        # own status with a newer timestamp, clear the fence, and flip the
+        # report back — losing the resolution and stranding the note on a
+        # report that reads as open.
+        #
+        # Decided by the repository's guarded UPDATE, not by a read here: the
+        # outbound filing that sets `external_key` can commit between a check
+        # and the write. Refused exactly when it would be overwritten — a
+        # report with no key (no tracker configured, before the cutover, or a
+        # send that has not landed) still resolves locally, which is what
+        # keeps this usable on an instance that mirrors nothing.
+        raise _err(
+            409,
+            "externally_managed",
+            f"#{row['number']} is tracked as {owned.external_key} and is resolved there, not here.",
+            # The recovery is named HERE because this refusal is where an
+            # admin meets the trap. Before the unlink route existed the
+            # first line was the whole answer, and a report whose key was
+            # set wrongly — a wrong `issue_id` pushed, or a tracker that no
+            # longer exists — had no ending but SQL.
+            hint=(
+                "Close it in the support tracker; the change syncs back automatically. "
+                f"If no tracker holds it any more: agnes admin issue unlink {row['number']} --reason '<why>'"
+            ),
+        ) from owned
     except IssueAlreadyResolved:
         # Re-read: `row` was fetched while the report was still open, so it
         # carries no resolver and no timestamp. Formatting the conflict from
@@ -509,4 +629,82 @@ async def resolve_issue(
     from src.audit_helpers import log_safe
 
     log_safe(user_id=admin.get("id"), action="issue.resolved", resource=row["id"], params={})
+    return done
+
+
+@router.post("/api/admin/issues/{issue_id}/unlink-external")
+async def unlink_external(
+    issue_id: str,
+    body: IssueUnlinkExternal,
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_issues_repo),
+):
+    """Release a report from the external tracker that owns its status.
+
+    The counterpart to ``resolve()``'s ``409 externally_managed``. Setting
+    ``external_key`` hands a report's status to the tracker; until this
+    route existed nothing handed it back, so a key set wrongly — a sender
+    pushing the wrong ``issue_id``, a tracker that was decommissioned — left
+    the report unresolvable on REST, CLI, MCP and ``/admin/issues`` alike,
+    with SQL against the database as the only recovery.
+
+    **Admin only, and a ``reason`` is required.** Clearing the key hands the
+    report's status back to the local Resolve, which is a deliberate act; the
+    reason is the only thing the audit row can say about why.
+
+    **It releases rather than severs.** A tracker that still holds the item
+    re-asserts ownership on its next push, so an unnecessary unlink undoes
+    itself — which is also why this is safe to offer at all.
+
+    **No web button, deliberately.** ``/admin/issues`` names this command in
+    the banner instead: a button next to Resolve would make an act that
+    hands status back a convenience click.
+
+    ``404`` when there is no such report, ``409 not_externally_managed``
+    when nothing was linked — never a silent 200, which would put an audit
+    row on the record for an unlink that released nothing.
+    """
+    from src.repositories.issue_reports_pg import IssueNotExternallyManaged
+
+    reason = _clean(body.reason)
+    if not reason:
+        raise _err(400, "missing_reason", "reason is required — it is what the audit trail records")
+    row = repo.get(issue_id)
+    if row is None:
+        raise _err(404, "issue_not_found", f"No issue {issue_id!r}.", hint="Find the id: agnes admin issue list")
+    try:
+        done = repo.clear_external_link(row["id"])
+    except IssueNotExternallyManaged as exc:
+        # The status comes off the EXCEPTION, read under the row lock that
+        # decided the refusal — never re-read here. `row` was fetched before
+        # the clear and a report with no key is one a concurrent local
+        # Resolve can close; but a re-read is no better, because that Resolve
+        # can just as easily land AFTER it. Only the locked read is not
+        # racing anything (Devin review, round 3).
+        raise _err(
+            409,
+            "not_externally_managed",
+            f"#{row['number']} is not linked to an external tracker — there is nothing to clear.",
+            # Conditional on the status, because an unlink leaves it alone:
+            # a report the tracker had already resolved stays resolved, and
+            # pointing its admin at Resolve sends them to a second 409
+            # (`already_resolved`) for the report they are trying to
+            # understand.
+            hint=(
+                "It is already resolved; nothing further is needed."
+                if exc.status == "resolved"
+                else "It already resolves locally: agnes admin issue resolve " + str(row["number"])
+            ),
+        ) from exc
+    if done is None:  # deleted between the read and the clear
+        raise _err(404, "issue_not_found", f"No issue {issue_id!r}.")
+
+    from src.audit_helpers import log_safe
+
+    log_safe(
+        user_id=admin.get("id"),
+        action="issue.external_unlinked",
+        resource=row["id"],
+        params={"external_key": done["cleared_external_key"], "reason": reason},
+    )
     return done

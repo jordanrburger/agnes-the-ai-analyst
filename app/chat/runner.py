@@ -327,6 +327,15 @@ TURN_STOP_FAILED_NO_ANSWER = (
     "press Stop if it does. Your answer is still welcome; reply and it will be picked up."
 )
 
+# Both notices ride the same ``human_input_timeout`` kind, so the frame also
+# carries a ``resumable`` boolean and the two are told apart structurally
+# rather than by matching the sentence. It is the runner's own claim that the
+# stop LANDED, which is exactly the condition under which "pick up from here"
+# is a safe offer: the web client turns a resumable stop into a Continue button
+# (chat.js) and drops the typed instruction, where Slack, Telegram and any
+# older client keep the sentence as written. False means the turn may still be
+# running, and a second one must not be started on top of it.
+
 
 class TurnStopSignal:
     """The two human gates' shared "nobody is answering" latch.
@@ -1637,7 +1646,14 @@ async def _fake_agent_loop(
         return stop_signal is not None and stop_signal.stop_requested.is_set()
 
     def _emit_stop_notice() -> None:
-        _emit({"type": "error", "kind": "human_input_timeout", "message": TURN_STOPPED_NO_ANSWER})
+        _emit(
+            {
+                "type": "error",
+                "kind": "human_input_timeout",
+                "message": TURN_STOPPED_NO_ANSWER,
+                "resumable": True,
+            }
+        )
         _emit({"type": "done"})
 
     while True:
@@ -2131,6 +2147,7 @@ async def _real_agent_loop(
                                 "type": "error",
                                 "kind": "human_input_timeout",
                                 "message": TURN_STOPPED_NO_ANSWER if stopped else TURN_STOP_FAILED_NO_ANSWER,
+                                "resumable": stopped,
                             }
                         )
                     if ft.done():

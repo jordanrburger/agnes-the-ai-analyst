@@ -3923,6 +3923,65 @@ def _reset_inherited_signal_handlers() -> None:
             pass
 
 
+#: ``prctl(2)`` operation that sets the calling process's "dumpable" flag —
+#: the one switch the kernel checks BEFORE deciding how (or whether) to
+#: produce a core dump, so it covers a piped ``kernel.core_pattern`` handler
+#: as well as a plain core file. See :func:`_disable_core_dumps`.
+_PR_SET_DUMPABLE = 4
+
+
+def _disable_core_dumps() -> None:
+    """Make THIS (child) process never leave a core dump — call once, right
+    after fork, before the first document.
+
+    A conversion child is disposable, and it is forked from a crawl parent
+    that can be many GB resident, so a core dump of it is never wanted — and
+    producing one is not free in a way that matters here: the kernel writes
+    the dump BEFORE the process exits, so the child's end of the pipe stays
+    open, and :meth:`_ConvertProcessPool._await_reply` sees neither a reply
+    nor EOF for as long as the dump takes. For a native crash
+    (SIGSEGV/SIGABRT inside a converter library) the parent therefore cannot
+    tell the crash from a hang until the dump is done: tens of seconds for a
+    ~0.5 GB child, minutes for a multi-GB one — long enough to run into the
+    per-item timeout and have a ``worker_crash`` misreported as a
+    ``timeout``, a different retry class (see :func:`_note_retry`). A
+    plain-file ``core_pattern`` additionally leaves that much on disk each
+    time.
+
+    Two switches, because they cover different ``kernel.core_pattern``
+    settings. ``RLIMIT_CORE = 0`` is what stops a plain-file pattern. It does
+    NOT stop a PIPED one (``|/usr/share/apport/apport …`` — Ubuntu's default,
+    GitHub's hosted runners included): the kernel deliberately ignores the
+    limit for a pipe and streams the whole core to the handler, and apport
+    reads all of it into its report whatever ``ulimit -c`` says. That is why
+    this module's SIGABRT crash tests took 40–80 s each on CI against <1 s
+    locally, and intermittently hit pytest's 60 s timeout.
+    ``prctl(PR_SET_DUMPABLE, 0)`` is consulted before either path is chosen,
+    so it covers both.
+
+    Best-effort and silent, like :func:`_install_memory_limit`: ``prctl`` is
+    Linux-only and the ``ctypes`` lookup can fail on an exotic libc; a child
+    that cannot install this still converts. Both switches are this
+    process's own — the parent's stay exactly as they were, and a helper the
+    child execs (LibreOffice) starts from the defaults again.
+    """
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ValueError, OSError, AttributeError):
+        pass
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0)
+    except (OSError, AttributeError):
+        pass
+
+
 def _retire_process(proc: Any, *, grace_s: float = 5.0) -> None:
     """Stop ``proc`` and REAP it, whatever it thinks about SIGTERM.
 
@@ -3972,6 +4031,7 @@ def _convert_worker_main(conn: Connection, memory_limit_bytes: int = 0, max_outp
     crosses ``conn.send`` at all.
     """
     _reset_inherited_signal_handlers()
+    _disable_core_dumps()
     _install_memory_limit(memory_limit_bytes)
     # What THIS child has added on top of what it inherited: ``ru_maxrss``
     # (and every other RSS figure) of a forked child starts at the parent's

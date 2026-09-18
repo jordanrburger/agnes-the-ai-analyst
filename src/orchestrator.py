@@ -51,6 +51,7 @@ from src.orchestrator_security import (
     resolve_remote_attach_token,
 )
 from src.parquet_publish import partition_dir_supersedes_flat, retire_superseded_parquet
+from src.remote_attach_gate import RemoteAttachGate
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -580,7 +581,7 @@ class SyncOrchestrator:
                 current_url,
             )
 
-    def _scan_meta_pairs(self, extracts_dir: Path) -> tuple:
+    def _scan_meta_pairs(self, extracts_dir: Path, remote_gate: RemoteAttachGate | None = None) -> tuple:
         """Read every connector's `_meta` and return (pairs, clean) where:
 
         - ``pairs`` — list of (source_name, table_name) tuples successfully
@@ -598,9 +599,28 @@ class SyncOrchestrator:
         Group C is meant to prevent. Callers MUST skip reconcile when
         ``clean`` is False; per-row claim-time collision detection still
         catches actual collisions.
+
+        #2587 — a `query_mode='remote'` row belonging to a source the
+        ``remote_gate`` refuses is NOT reported as a live pair. Its master
+        view is skipped in :meth:`_attach_and_create_views`, so leaving the
+        ownership claim behind would park the name forever: every later
+        pre-scan repeats the pair, reconcile never releases it, and a live
+        source that starts publishing the same name can never claim it.
+        **Unless the registry could not be READ** — that refusal means
+        "unknown", not "gone", and releasing an ownership on it would let
+        another source take the name during a transient outage. That case
+        goes through the existing ``clean=False`` valve instead, which skips
+        reconcile for the whole rebuild.
         """
         pairs: list[tuple] = []
         clean = True
+        if remote_gate is not None and not remote_gate.registry_known():
+            logger.warning(
+                "scan_meta_pairs: table_registry is unreadable — skipping reconcile this "
+                "rebuild rather than releasing ownerships on a refusal that means "
+                "'unknown', not 'unregistered'"
+            )
+            clean = False
         for ext_dir in sorted(extracts_dir.iterdir()):
             if not ext_dir.is_dir():
                 continue
@@ -612,10 +632,17 @@ class SyncOrchestrator:
             try:
                 ro_conn = _open_duckdb(str(db_file), read_only=True)
                 try:
-                    rows = ro_conn.execute("SELECT table_name FROM _meta").fetchall()
-                    for (table_name,) in rows:
-                        if _validate_identifier(table_name, "table_name"):
-                            pairs.append((ext_dir.name, table_name))
+                    rows = ro_conn.execute("SELECT table_name, query_mode FROM _meta").fetchall()
+                    for table_name, query_mode in rows:
+                        if not _validate_identifier(table_name, "table_name"):
+                            continue
+                        if (
+                            remote_gate is not None
+                            and (query_mode or "") == "remote"
+                            and not remote_gate.allows_table(ext_dir.name, table_name)
+                        ):
+                            continue
+                        pairs.append((ext_dir.name, table_name))
                 finally:
                     ro_conn.close()
             except Exception as e:
@@ -670,6 +697,12 @@ class SyncOrchestrator:
         # PG instance) — use the factory, not a raw DuckDB conn.
         from src.repositories import view_ownership_repo
 
+        # One registry read for the whole rebuild — and one warning per
+        # orphaned extract directory, not one per `_remote_attach` row. Built
+        # here because the view-ownership pre-scan below needs it too: an
+        # orphan's remote rows must not keep their claim on a view name.
+        remote_gate = RemoteAttachGate(context="rebuild remote_attach")
+
         view_repo = None
         try:
             view_repo = view_ownership_repo()
@@ -684,7 +717,7 @@ class SyncOrchestrator:
             # B's name — silent overwrite, exactly the bug Group C
             # prevents. Per-row claim-time collision detection still
             # catches actual collisions even without reconcile this run.
-            current_pairs, pre_scan_clean = self._scan_meta_pairs(extracts_dir)
+            current_pairs, pre_scan_clean = self._scan_meta_pairs(extracts_dir, remote_gate)
             if pre_scan_clean:
                 view_repo.reconcile(current_pairs)
             else:
@@ -754,6 +787,7 @@ class SyncOrchestrator:
                     existing_owners=existing_owners,
                     claimed_pairs=claimed_pairs,
                     view_repo=view_repo,
+                    remote_gate=remote_gate,
                 )
                 if tables:
                     result[ext_dir.name] = tables
@@ -847,10 +881,12 @@ class SyncOrchestrator:
         # is skipped when the pre-scan is incomplete.
         from src.repositories import view_ownership_repo
 
+        remote_gate = RemoteAttachGate(context="rebuild remote_attach")
+
         view_repo = None
         try:
             view_repo = view_ownership_repo()
-            current_pairs, pre_scan_clean = self._scan_meta_pairs(extracts_dir)
+            current_pairs, pre_scan_clean = self._scan_meta_pairs(extracts_dir, remote_gate)
             if pre_scan_clean:
                 view_repo.reconcile(current_pairs)
             else:
@@ -897,6 +933,7 @@ class SyncOrchestrator:
                     existing_owners=existing_owners,
                     claimed_pairs=claimed_pairs,
                     view_repo=view_repo,
+                    remote_gate=remote_gate,
                 )
                 if tables:
                     result[ext_dir.name] = tables
@@ -938,6 +975,7 @@ class SyncOrchestrator:
         existing_owners: dict[str, str] | None = None,
         claimed_pairs: list[tuple] | None = None,
         view_repo=None,
+        remote_gate: RemoteAttachGate | None = None,
     ) -> list[str]:
         """Copy-ingest one source's LOCAL/MATERIALIZED tables into
         ``lake."<source_name>"`` and point the matching master views
@@ -989,8 +1027,17 @@ class SyncOrchestrator:
         """
         if existing_owners is None:
             existing_owners = {}
+        if remote_gate is None:
+            remote_gate = RemoteAttachGate(context="rebuild remote_attach")
         tables: list[str] = []
         meta_rows: list = []
+        # #2587 — same filter as the legacy path's `_attach_and_create_views`.
+        # Without it the DuckLake rebuild undid its own pre-scan: reconcile
+        # released an orphan's view names and this loop immediately re-claimed
+        # them, then published their sync_state, even though
+        # `_sync_ducklake_remote_views` (registry-driven already) creates no
+        # wrapper view for them.
+        refused_remote_names: set[str] = set()
 
         try:
             ro = _open_duckdb(str(db_file), read_only=True)
@@ -1009,6 +1056,17 @@ class SyncOrchestrator:
 
             for table_name, rows, size_bytes, query_mode in meta_rows:
                 if not _validate_identifier(table_name, "table_name"):
+                    continue
+
+                if query_mode == "remote" and not remote_gate.allows_table(source_name, table_name):
+                    logger.info(
+                        "DuckLake: skipping ownership claim and sync_state for %s.%s — no "
+                        "table_registry row registers it as a query_mode='remote' table of "
+                        "this source",
+                        source_name,
+                        table_name,
+                    )
+                    refused_remote_names.add(table_name)
                     continue
 
                 if query_mode == "remote":
@@ -1150,8 +1208,12 @@ class SyncOrchestrator:
                 pass
 
         # sync_state describes the extracts artifact, not the analytics
-        # backend — same call, same contract, as the legacy rebuild path.
-        self._update_sync_state(meta_rows, source_name)
+        # backend — same call, same contract, as the legacy rebuild path,
+        # including the #2587 filter for refused remote rows.
+        sync_meta_rows = (
+            meta_rows if not refused_remote_names else [row for row in meta_rows if row[0] not in refused_remote_names]
+        )
+        self._update_sync_state(sync_meta_rows, source_name)
         return tables
 
     def _sync_ducklake_remote_views(
@@ -1284,6 +1346,7 @@ class SyncOrchestrator:
         existing_owners: dict[str, str] | None = None,
         claimed_pairs: list[tuple] | None = None,
         view_repo=None,
+        remote_gate: RemoteAttachGate | None = None,
     ) -> list[str]:
         """ATTACH extract.duckdb, read _meta, create views in master.
 
@@ -1301,7 +1364,18 @@ class SyncOrchestrator:
             conn.execute(f"ATTACH '{db_path}' AS {source_name} (READ_ONLY)")
 
             # Re-ATTACH external extensions needed by remote views
-            self._attach_remote_extensions(conn, source_name)
+            if remote_gate is None:
+                remote_gate = RemoteAttachGate(context="rebuild remote_attach")
+            self._attach_remote_extensions(conn, source_name, gate=remote_gate)
+            # #2587 — a `_meta` remote row that no `table_registry` row backs
+            # any more names a table nobody asked for; its master view (and,
+            # below, its sync_state) goes with the attach. Per TABLE, not per
+            # source: unregistering one of a source's two remote tables leaves
+            # the source itself registered, and nothing rebuilds a Snowflake
+            # or Databricks extract on unregistration the way it does a
+            # BigQuery one, so the dropped table's row would otherwise sit in
+            # the extract and keep being republished.
+            refused_remote_names: set[str] = set()
 
             # Read _meta to know what's available
             meta_rows = conn.execute(
@@ -1324,6 +1398,15 @@ class SyncOrchestrator:
 
             for table_name, rows, size_bytes, query_mode in meta_rows:
                 if not _validate_identifier(table_name, "table_name"):
+                    continue
+                if (query_mode or "") == "remote" and not remote_gate.allows_table(source_name, table_name):
+                    logger.info(
+                        "Skipping master view and sync_state for %s.%s — no table_registry "
+                        "row registers it as a query_mode='remote' table of this source",
+                        source_name,
+                        table_name,
+                    )
+                    refused_remote_names.add(table_name)
                     continue
                 if table_name not in inner_objects:
                     # `_meta` row without an inner object. Post-#160 the
@@ -1513,16 +1596,50 @@ class SyncOrchestrator:
                                     e,
                                 )
 
-            # Update sync_state in system DB
-            self._update_sync_state(meta_rows, source_name)
+            # Update sync_state in system DB.
+            #
+            # #2587 — a refused remote row is dropped here too, not only from
+            # view creation. `_update_sync_state` skips `materialized` and
+            # nothing else, so an orphan's remote row would still be written;
+            # `app/api/sync.py::_build_manifest_for_user` then defaults a
+            # registry-less sync_state row to `query_mode='local'` and
+            # advertises a parquet to `agnes pull` that does not exist.
+            # Everything else `meta_rows` carries is passed through
+            # unchanged — the other skips in the loop above (no inner object,
+            # a lost ownership claim, a failed CREATE VIEW) always did reach
+            # sync_state and still do.
+            sync_meta_rows = (
+                meta_rows
+                if not refused_remote_names
+                else [row for row in meta_rows if row[0] not in refused_remote_names]
+            )
+            self._update_sync_state(sync_meta_rows, source_name)
 
         except Exception as e:
             logger.error("Failed to attach %s: %s", source_name, e)
 
         return tables
 
-    def _attach_remote_extensions(self, conn: duckdb.DuckDBPyConnection, source_name: str) -> None:
-        """Read _remote_attach from extract.duckdb and ATTACH external sources."""
+    def _attach_remote_extensions(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        source_name: str,
+        gate: RemoteAttachGate | None = None,
+    ) -> None:
+        """Read _remote_attach from extract.duckdb and ATTACH external sources.
+
+        Registry-gated since issue #2587: the ``_remote_attach`` row is only
+        replayed for a source that still has a registered
+        ``query_mode='remote'`` table. Without that gate an extract directory
+        left behind by unregistering a source kept logging into the customer's
+        warehouse on every rebuild — see :mod:`src.remote_attach_gate`.
+
+        ``gate`` is threaded in by :meth:`_do_rebuild` so one registry read
+        (and one warning per orphan) covers the whole rebuild; a caller that
+        passes nothing gets its own.
+        """
+        if gate is None:
+            gate = RemoteAttachGate(context="rebuild remote_attach")
         try:
             # DuckDB attached-DB layout: ATTACH 'extract.duckdb' AS <alias>
             # exposes information_schema.tables with table_catalog=<alias>
@@ -1539,6 +1656,11 @@ class SyncOrchestrator:
             if not tables:
                 return
         except Exception:
+            return
+
+        # Checked AFTER the probe above so the gate's lazy registry read only
+        # happens on an instance that actually carries a `_remote_attach`.
+        if not gate.allows(source_name):
             return
 
         rows = conn.execute(f"SELECT alias, extension, url, token_env FROM {source_name}._remote_attach").fetchall()
@@ -1768,7 +1890,7 @@ class SyncOrchestrator:
             # Backend-aware: write sync_state through the factory (Postgres on
             # a PG instance) so /dashboard's factory-backed reads see it.
             from src.repositories import sync_state_repo, table_registry_repo
-            from src.sync_state_key import resolve_sync_state_key_for_row
+            from src.sync_state_key import resolve_sync_state_key_and_kind
 
             extracts_dir = _get_extracts_dir()
             repo = sync_state_repo()
@@ -1796,7 +1918,13 @@ class SyncOrchestrator:
                 # src.sync_state_key) — the parquet filename below is a
                 # SEPARATE, unrelated convention (still `table_name`) and
                 # stays untouched.
-                sync_key = resolve_sync_state_key_for_row(table_name, registry_by_name.get(table_name))
+                # #2606: `sync_key` alone cannot say which of its two
+                # meanings it carries — a registry id, or this table's bare
+                # name via the fallback — and the two collide when one
+                # table's name equals another's id. `sync_kind` is that
+                # provenance, persisted alongside the key so no reader has
+                # to guess (see src.sync_state_key).
+                sync_key, sync_kind = resolve_sync_state_key_and_kind(table_name, registry_by_name.get(table_name))
                 pq_path = extracts_dir / source_name / "data" / f"{table_name}.parquet"
                 table_dir = extracts_dir / source_name / "data" / table_name
                 file_hash = ""
@@ -1890,6 +2018,12 @@ class SyncOrchestrator:
                                 f"Corrupt parquet {pq_path} for table {table_name!r} in "
                                 f"source {source_name!r} — missing/invalid PAR1 magic; "
                                 f"not (re)published this pass. See #1364.",
+                                # #2606: this is the one `set_error` in this loop
+                                # that can CREATE the row — it `continue`s before
+                                # `update_sync` below — so it is the one that has
+                                # to carry the key's provenance. The later ones all
+                                # run after `update_sync` has already stamped it.
+                                key_kind=sync_kind,
                             )
                             continue
                         h = hashlib.md5()
@@ -1925,6 +2059,7 @@ class SyncOrchestrator:
                     file_size_bytes=out_size,
                     hash=file_hash,
                     parts=parts,
+                    key_kind=sync_kind,
                 )
                 if dir_wins:
                     # #1339, reclaim half — ONLY in the direction where the
@@ -2062,7 +2197,7 @@ class SyncOrchestrator:
         """
         try:
             from src.repositories import sync_state_repo, table_registry_repo
-            from src.sync_state_key import resolve_sync_state_key_for_row
+            from src.sync_state_key import resolve_sync_state_key_and_kind
 
             # Materialized rows own their last_sync (see _update_sync_state):
             # the fallback fires exactly when `_meta` is missing — e.g. a
@@ -2077,7 +2212,7 @@ class SyncOrchestrator:
             # second lookup. `table_id` (the parameter) stays the parquet
             # filename stem used for the view lookup right below; only the
             # sync_state write key changes.
-            sync_key = resolve_sync_state_key_for_row(table_id, registry_row)
+            sync_key, sync_kind = resolve_sync_state_key_and_kind(table_id, registry_row)
 
             h = hashlib.md5()
             with open(parquet_path, "rb") as f:
@@ -2090,6 +2225,7 @@ class SyncOrchestrator:
                 file_size_bytes=parquet_path.stat().st_size,
                 hash=h.hexdigest(),
                 bump_last_sync=not is_materialized,
+                key_kind=sync_kind,
             )
         except Exception as e:
             logger.warning(

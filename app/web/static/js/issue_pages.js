@@ -367,6 +367,23 @@
         (row.resolution_note ? " — " + row.resolution_note : "");
       banner.hidden = false;
       box.hidden = true;
+    } else if (row.external_key) {
+      // A report mirrored to a configured support tracker is resolved THERE:
+      // that tracker owns its status and pushes the change back. Offering
+      // the box here would promise something the server refuses with a 409,
+      // and even if it did not, the next inbound push would flip the report
+      // straight back open and strand the note.
+      // The second sentence is the recovery, and this banner is the only
+      // place a web-only admin can meet it: the resolve box is hidden here,
+      // so unlike the CLI and MCP they never see the 409 whose hint names
+      // the command. Deliberately a command and not a button — releasing a
+      // report's status back to the local Resolve should not be one click
+      // away from Resolve itself.
+      banner.textContent =
+        "Tracked as " + row.external_key + " — resolve it in the support tracker and it syncs back here. " +
+        "If no tracker holds it any more: agnes admin issue unlink " + row.number + " --reason '<why>'";
+      banner.hidden = false;
+      box.hidden = true;
     } else {
       banner.hidden = true;
       box.hidden = false;
@@ -390,7 +407,17 @@
   function renderComment(c) {
     var card = el("div", { className: "iss-comment" });
     var meta = el("div", { className: "iss-comment-meta" });
-    meta.appendChild(el("span", { className: "iss-comment-author", text: c.author_email || c.author_id || "—" }));
+    // `author_display_name` FIRST: a comment synced from an external
+    // tracker has no local identity at all, so both fallbacks below are
+    // null and the author rendered as "—". It also wins for a local
+    // comment that somehow has one, which is the right precedence — a name
+    // is what a reader wants, an email is the fallback.
+    meta.appendChild(
+      el("span", {
+        className: "iss-comment-author",
+        text: c.author_display_name || c.author_email || c.author_id || "—",
+      })
+    );
     meta.appendChild(badge(c.author_kind === "admin" ? "Admin" : "Reporter"));
     meta.appendChild(el("span", { text: relTime(c.created_at) }));
     card.appendChild(meta);

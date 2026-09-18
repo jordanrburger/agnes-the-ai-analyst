@@ -17,6 +17,10 @@ services:
     env_file: .env
     environment:
       - DATA_DIR=/data
+      # The tag this deployment follows, exactly as the image reference below
+      # resolves it — including the `stable` default when .env sets no
+      # AGNES_TAG, where the image's own baked AGNES_TAG would name the build.
+      - AGNES_DELIVERY_CHANNEL=${AGNES_TAG:-stable}
       # Steer per-call tempdirs (Snowflake UNLOAD slice staging,
       # CSV→parquet intermediates) onto the data volume. The container
       # default ``/tmp`` lives on overlayfs (boot disk), which fills
@@ -36,6 +40,14 @@ services:
       # discovery step. Guarded by tests/test_compose_hardening.py.
       - CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
       - SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+      # Legacy hostname during a domain migration: the same interpolated value
+      # the caddy service receives below. `env_file` alone only covers a value
+      # written into `.env`; a shell- or `--env-file`-provided DOMAIN_ALIAS
+      # would otherwise reach Caddy (which then proxies the MCP surface from
+      # that host) but not the app, whose protected-resource metadata and 401
+      # challenge would keep naming the canonical host. Empty resolves to
+      # "no alias" in the app, like unset.
+      - DOMAIN_ALIAS=${DOMAIN_ALIAS:-}
     # The 1024-fd default is too small for a server juggling ~100 remote
     # tables, marketplace git clones, and parquet handles; fd exhaustion
     # during bursts makes libcurl's CA-file open fail with the same
@@ -501,9 +513,9 @@ services:
   # TLS reverse proxy. Corporate-CA certs mounted from /data/state/certs
   # (managed by scripts/ops/agnes-tls-rotate.sh on the VM). For local
   # development without certs, run without --profile tls and hit :8000
-  # directly.
+  # directly. AGNES_CADDY_IMAGE in .env pins an exact image reference.
   caddy:
-    image: caddy:2-alpine
+    image: ${AGNES_CADDY_IMAGE:-caddy:2-alpine}
     ports:
       - "80:80"
       - "443:443"
@@ -537,6 +549,11 @@ services:
       # editing `.env` to `DOMAIN_ALIAS=` is the obvious operator action, and it
       # was the one that broke. Compose's `:-` treats empty and unset alike, so
       # both spellings now land on the inert loopback address.
+      #
+      # The `app` service receives the same interpolated DOMAIN_ALIAS in its
+      # own `environment` above (for the alias-aware MCP protected-resource
+      # metadata and 401 challenge it serves), so both services always read
+      # one source — `.env`, the shell, or `--env-file` alike.
       - DOMAIN_ALIAS=${DOMAIN_ALIAS:-127.0.0.1:8081}
       # Base for hosted data-app origins, `<slug>.<base>` (Caddyfile.apps-subdomain,
       # appended at boot when it is set). Same `:-` treatment as DOMAIN_ALIAS above

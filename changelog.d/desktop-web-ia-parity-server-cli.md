@@ -23,10 +23,9 @@
   `unarchive`/`delete [--permanent]` act on one, `files [download]` reaches
   the Files drawer, and `agnes chat transcript <id>` prints the whole thread
   (never capped) in the web's Copy transcript markdown layout. `agnes chat
-  suggestions` and the `chat_suggestions` MCP tool serve the chat empty
-  state's "Suggested for you" starters from the new
-  `app.chat.suggestions.build_suggestions`, the same selection the web page
-  now fetches instead of computing client-side.
+  suggestions` and the `chat_suggestions` MCP tool serve chat starter
+  prompts from the new `app.chat.suggestions.build_suggestions`, so a CLI or
+  MCP caller no longer has to invent its own opening questions.
 - **`GET /api/me`, `agnes whoami [--json]`, and the `whoami` MCP tool.** One
   call to learn who you are signed in as and what this instance offers you:
   account id, display name, email, admin/elevation state, credential kind
@@ -60,10 +59,10 @@
   cannot edit or delete it from here.
 
 ### Changed
-- **"Suggested for you" is computed on the server.** `GET /api/chat/
-  suggestions` serves the list the chat empty state renders; the page keeps
-  only the rendering. The selection is unchanged — a capture-and-compare test
-  pins the Python output to the JavaScript it replaces.
+- **Chat starter prompts are available off the web page.** `GET /api/chat/
+  suggestions` serves them to the CLI, the MCP tool and any other caller.
+  The web `/chat` landing keeps its own agent-scoped starters, which are
+  resolved server-side per selected agent and embedded in the page.
 - **Agents cards come from one projection** (see above).
 - **Search results say how to open them** — `open.native` for a Library row,
   `open.path` for a web page.

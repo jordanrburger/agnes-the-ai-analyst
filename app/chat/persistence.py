@@ -477,12 +477,23 @@ class ChatRepository:
         (``services/session_pipeline/runner.py``, F4 — audit-full-coverage
         plan) to find export candidates without an O(users) fan-out over
         every registered user.
+
+        A seeded system identity's sessions are left out before the cap,
+        like the Postgres sibling does (see its docstring for why) -- on
+        the canonical e-mail list alone, the frozen DuckDB ``users`` table
+        having no ``kind`` column.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.list_recently_active(limit=limit)
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        placeholders = ",".join("?" for _ in SYSTEM_IDENTITY_EMAILS)
         rows = self._conn.execute(
-            _SESSION_SELECT + _SESSION_GROUP + " HAVING COUNT(m.id) > 0 ORDER BY last_message_at DESC LIMIT ?",
-            [limit],
+            _SESSION_SELECT
+            + f" WHERE lower(s.user_email) NOT IN ({placeholders})"
+            + _SESSION_GROUP
+            + " HAVING COUNT(m.id) > 0 ORDER BY last_message_at DESC LIMIT ?",
+            [*SYSTEM_IDENTITY_EMAILS, limit],
         ).fetchall()
         return [_row_to_session(r) for r in rows]
 
@@ -506,13 +517,27 @@ class ChatRepository:
         CTE derives it the same way ``_SESSION_SELECT`` does, and every
         filter/keyset clause below reads that derived column rather than a
         table one.
+
+        A seeded system identity's sessions are left out in the query, like
+        the Postgres sibling does (see its docstring for the keyset reason).
+        The frozen DuckDB ``users`` table has no ``kind`` column, so this
+        side matches on the canonical e-mail list alone -- exactly the
+        fallback ``src.service_accounts.is_system_identity`` itself takes on
+        a DuckDB row.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.list_completed_between(
                 since, until, surfaces=surfaces, agent_id=agent_id, limit=limit, after=after
             )
-        clauses = ["last_message_at IS NOT NULL", "last_message_at >= ?", "last_message_at < ?"]
-        params: list = [since, until]
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        clauses = [
+            "last_message_at IS NOT NULL",
+            "last_message_at >= ?",
+            "last_message_at < ?",
+            f"lower(user_email) NOT IN ({','.join('?' for _ in SYSTEM_IDENTITY_EMAILS)})",
+        ]
+        params: list = [since, until, *SYSTEM_IDENTITY_EMAILS]
         if surfaces:
             clauses.append("surface = ANY(?)")
             params.append(list(surfaces))
@@ -816,6 +841,27 @@ class ChatRepository:
         if self._messages_pg is not None:
             return self._messages_pg.has_turn(session_id, turn_id)
         return False
+
+    def assistant_message_for_turn(self, session_id: str, turn_id: str) -> ChatMessage | None:
+        """See ``ChatMessagePgRepository.assistant_message_for_turn``. The
+        frozen DuckDB backend has no ``turn_id`` column, so it can name no
+        message for a turn and answers ``None`` — fail closed, like ``has_turn``."""
+        if self._messages_pg is not None:
+            return self._messages_pg.assistant_message_for_turn(session_id, turn_id)
+        return None
+
+    def assistant_contents_since(
+        self, since: datetime | None, *, limit: int = 50000, surface: str | None = None
+    ) -> list[str]:
+        """See ``ChatMessagePgRepository.assistant_contents_since``. Postgres-only
+        like ``cost_breakdown``: the read exists for a telemetry surface whose
+        accept events cannot exist on the frozen backend, so answering zeros
+        there would read as a measurement."""
+        if self._messages_pg is None:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("next-action telemetry")
+        return self._messages_pg.assistant_contents_since(since, limit=limit, surface=surface)
 
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --
@@ -1199,10 +1245,19 @@ class ChatRepository:
         *,
         since: Optional[datetime] = None,
         user_email: Optional[str] = None,
-        limit: int = 50,
+        session_id: Optional[str] = None,
+        limit: Optional[int] = 50,
     ) -> list[dict]:
         """Per-(session, model) token and completion-timing sums for the
         cost readout.
+
+        ``session_id`` narrows to one session — the self-service session-cost
+        route's use; the admin chat-cost readout leaves it unset.
+
+        ``limit`` caps the (session, model) groups after grouping; ``None``
+        means uncapped and needs ``session_id`` (see the repository method).
+        A lifetime total for one conversation must not be capped: the cap
+        would drop its oldest models and understate it silently.
 
         Postgres-only: the two prompt-cache columns the readout exists to
         expose have no DuckDB sibling (migration 0092, A3 freeze), and
@@ -1215,4 +1270,4 @@ class ChatRepository:
             from src.repositories import RequiresPostgresBackend
 
             raise RequiresPostgresBackend("chat cost breakdown")
-        return self._messages_pg.cost_breakdown(since=since, user_email=user_email, limit=limit)
+        return self._messages_pg.cost_breakdown(since=since, user_email=user_email, session_id=session_id, limit=limit)

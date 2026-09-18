@@ -71,6 +71,7 @@ from cli.commands.statusline import statusline_app
 from cli.commands.store import store_app
 from cli.commands.update import update_app
 from cli.commands.update_workspace import update_workspace_app
+from cli.commands.watch import watch_command
 
 
 def _cli_version() -> str:
@@ -348,6 +349,9 @@ app.command("describe")(describe)
 # CLAUDE.md and the agent-rails protocol have referenced `sample` for a
 # while; AI analysts following docs literally now Just Work. Issue #254.
 app.command("sample")(sample)
+# `agnes watch` — poll for sync completion (issue #2535, polling re-scope
+# of #412). Bare top-level command, same shape as `query`/`describe`/`sample`.
+app.command("watch")(watch_command)
 app.add_typer(snapshot_app, name="snapshot")
 app.add_typer(disk_info_app, name="disk-info")
 app.add_typer(store_app, name="store")

@@ -189,26 +189,6 @@
         "selector": "#userMenu a[href='/how-it-works']"
       }
     },
-    "chat.ask_anything": {
-      "text": "Ask {brand} anything",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".rdb-ask-heading"
-      }
-    },
-    "chat.ask_anything_lede": {
-      "text": "{brand} answers from your company's own data, documents and shared memory \u2014 and shows you where each answer came from.",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-lede"
-      }
-    },
     "chat.greeting_morning": {
       "text": "Good morning, {first_name}",
       "vars": [
@@ -239,73 +219,9 @@
         "selector": ".cld-greet-txt"
       }
     },
-    "chat.suggested_for_you": {
-      "text": "Suggested for you",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#rdb-actions h2"
-      }
-    },
-    "chat.suggestions_empty_title": {
-      "text": "No suggested actions yet",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#rdb-actions-empty .rdb-actions-empty-title"
-      }
-    },
-    "chat.suggestions_empty_lede": {
-      "text": "Ask {brand} anything below, or add more relevant sources and capabilities to your Stack.",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#rdb-actions-empty .rdb-panel-note"
-      }
-    },
-    "chat.door_see_what_agnes_knows": {
-      "text": "See what {brand} knows",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-door--know .cld-door-t"
-      }
-    },
-    "chat.door_see_what_agnes_knows_lede": {
-      "text": "Data packages, skills, memory and agents you can reach",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-door--know .cld-door-d"
-      }
-    },
-    "chat.trust_line": {
-      "text": "Secure. Private. Always in sync.",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-trust-claim"
-      }
-    },
-    "chat.see_how_agnes_works": {
-      "text": "See how {brand} works",
-      "vars": [
-        "brand"
-      ],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": ".cld-trust-link"
-      }
-    },
     "chat.composer_placeholder": {
-      "text": "Ask {brand} anything... (try: summarize revenue trends)",
-      "vars": [
-        "brand"
-      ],
+      "text": "Ask a question\u2026",
+      "vars": [],
       "web": {
         "file": "app/web/templates/chat.html",
         "selector": "#chat-input"
@@ -359,14 +275,6 @@
         "file": "app/web/static/js/chat.js",
         "selector": null,
         "js": true
-      }
-    },
-    "chat.agent_intro_eyebrow": {
-      "text": "You\u2019re chatting with",
-      "vars": [],
-      "web": {
-        "file": "app/web/templates/chat.html",
-        "selector": "#chat-agent-intro .cld-agent-intro-eyebrow"
       }
     },
     "library.title": {
@@ -1068,15 +976,6 @@
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
-        "selector": null,
-        "js": true
-      }
-    },
-    "chat.agent_intro_role_fallback": {
-      "text": "One of your agents, with its own knowledge and permissions.",
-      "vars": [],
-      "web": {
-        "file": "app/web/static/js/chat.js",
         "selector": null,
         "js": true
       }

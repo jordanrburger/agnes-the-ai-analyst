@@ -1210,3 +1210,48 @@ def test_review_error_after_delete_does_not_reach_the_timeline(
         assert skipped["params"]["suppressed_error"]["reason"] == expected_reason
     else:
         assert skipped["params"]["suppressed_error"]["verdict"]["error"] == "anthropic_timeout"
+
+
+def test_update_status_expected_status_is_a_real_compare_and_set(store_repos):
+    """`expected_status` gates the write on the row still reading that value.
+
+    Both backends build this WHERE clause themselves, and the caller that
+    needs it — releasing a Private item's deferred guardrail review when it
+    stops being owner-only — uses the return value to decide whether to queue
+    a provider call. A backend that ignored the parameter would let two
+    concurrent shares both "win" and review the same bundle twice.
+    """
+    repos, _, _ = store_repos
+    repos["users"].create(id="user-cas", email="cas@x.com", name="Cas")
+    _make_entity(repos["entities"])
+
+    sub_id = repos["submissions"].create(
+        submitter_id="user-cas",
+        submitter_email="cas@x.com",
+        type="skill",
+        name="cas-skill",
+        version="v1",
+        status="unpublished",
+        entity_id="entity-1",
+    )
+
+    # Wrong expectation: refused, and the row is untouched.
+    assert repos["submissions"].update_status(
+        sub_id, status="pending_llm", expected_status="pending_llm"
+    ) is False
+    assert repos["submissions"].get(sub_id)["status"] == "unpublished"
+
+    # Right expectation: exactly one caller wins.
+    assert repos["submissions"].update_status(
+        sub_id, status="pending_llm", expected_status="unpublished"
+    ) is True
+    assert repos["submissions"].get(sub_id)["status"] == "pending_llm"
+
+    # The same call again now loses — this is what stops the double review.
+    assert repos["submissions"].update_status(
+        sub_id, status="pending_llm", expected_status="unpublished"
+    ) is False
+
+    # Without the parameter the existing unconditional behaviour is unchanged.
+    assert repos["submissions"].update_status(sub_id, status="approved") is True
+    assert repos["submissions"].get(sub_id)["status"] == "approved"

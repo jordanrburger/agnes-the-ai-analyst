@@ -21,12 +21,16 @@ BASE_VARS: dict = {
     "customer_name": "acme",
     "image_repo": "example.registry/agnes",
     "image_tag": "stable",
+    # Pinned third-party images; "" keeps the compose defaults.
+    "caddy_image": "",
+    "postgres_image": "",
     "app_mem_limit": "4g",
     "scheduler_mem_limit": "1g",
     "app_cpus": "2.0",
     "scheduler_cpus": "0.5",
     "upgrade_mode": "auto",
     "upgrade_schedule": "*/5 * * * *",
+    "upgrade_max_defer_seconds": "",
     "tls_mode": "caddy",
     "domain": "agnes.example.com",
     "domain_alias": "alias.example.com",
@@ -35,6 +39,11 @@ BASE_VARS: dict = {
     "acme_email": "ops@example.com",
     "data_source": "keboola",
     "keboola_stack_url": "https://connection.example.com",
+    # #2515 credential-endpoint egress. Both default to "" in the module, and
+    # empty is the unconfigured shape the rendered `.env` must omit entirely —
+    # `tests/test_credential_endpoint_egress.py` renders both shapes.
+    "config_endpoint_locks": "",
+    "llm_base_url_host_allowlist": "",
     "seed_admin_email": "admin@example.com",
     "seed_admin_password": "",
     "role": "prod",

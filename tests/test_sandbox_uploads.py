@@ -1,0 +1,326 @@
+"""Chat-upload delivery into an engine-backed sandbox (app/chat/sandbox_uploads.py).
+
+The regression this guards is #2589: on an instance whose ``chat.provider`` is
+the embedded kai-agent engine, a chat upload was inert. The upload succeeded,
+the toast said the file was reachable as ``uploads/<name>``, the composer put
+that path in the user's own message — and neither of the two channels that
+fill that sandbox carried the directory, so the model truthfully reported that
+the path did not exist and read as if it were lying about its own attachments.
+
+The two channels are bounded by different things (the tarball by the engine's
+100 MiB payload cap and by being fetched only on an SDK spawn; a turn's file
+parts by the engine's 1 MiB API body limit), so what this module decides is
+which file goes which way — and what to SAY about one that can go neither.
+"""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from app.chat.sandbox_uploads import (
+    MAX_ARCHIVE_UPLOAD_BYTES,
+    MAX_TURN_UPLOAD_BYTES,
+    archive_members,
+    archive_uploads,
+    file_part,
+    list_uploads,
+    pending_turn_uploads,
+    record_archive_uploads,
+    selected_archive_uploads,
+    turn_upload_budget,
+    undeliverable_note,
+    within_budget,
+)
+from app.coordination.factory import reset_coordination_for_tests
+
+
+@pytest.fixture(autouse=True)
+def _reset_coordination():
+    reset_coordination_for_tests()
+    yield
+    reset_coordination_for_tests()
+
+
+@pytest.fixture
+def uploads(tmp_path):
+    d = tmp_path / "uploads"
+    d.mkdir()
+    return d
+
+
+def _write(directory, name: str, payload: bytes, *, age_seconds: int = 0):
+    path = directory / name
+    path.write_bytes(payload)
+    if age_seconds:
+        stamp = path.stat().st_mtime - age_seconds
+        os.utime(path, (stamp, stamp))
+    return path
+
+
+# ---------------------------------------------------------------------------
+# what is deliverable at all
+# ---------------------------------------------------------------------------
+
+
+def test_lists_top_level_files_newest_first(uploads):
+    _write(uploads, "old.csv", b"a,b\n", age_seconds=600)
+    _write(uploads, "new.txt", b"hello")
+
+    assert [e.name for e in list_uploads(uploads)] == ["new.txt", "old.csv"]
+
+
+def test_missing_or_unreadable_uploads_dir_is_not_an_error(tmp_path):
+    """No uploads directory is the ordinary state of a workspace nobody has
+    attached to — never a reason to fail a turn."""
+    assert list_uploads(None) == []
+    assert list_uploads(tmp_path / "never-created") == []
+
+
+def test_skips_the_derived_table_registration(uploads):
+    """``extract.duckdb`` is what ``POST /api/chat/uploads`` builds so
+    ``agnes query`` can read an uploaded CSV — and the engine's sandbox has no
+    ``agnes`` CLI at all, so shipping it would spend megabytes of every spawn
+    on a file nothing there can open. The CSV it was built from still ships."""
+    _write(uploads, "sales.csv", b"a,b\n")
+    _write(uploads, "extract.duckdb", b"\x00" * 4096)
+    _write(uploads, "extract.duckdb.wal", b"\x00" * 128)
+
+    assert [e.name for e in list_uploads(uploads)] == ["sales.csv"]
+
+
+def test_skips_symlinks_and_subdirectories(uploads, tmp_path):
+    """The engine rejects a whole tarball on a non-file member, and its
+    uploads namespace is flat — it sanitizes separators out of every name it
+    writes."""
+    _write(uploads, "real.txt", b"x")
+    (uploads / "nested").mkdir()
+    _write(uploads / "nested", "buried.txt", b"x")
+    target = _write(tmp_path, "outside.txt", b"x")
+    (uploads / "link.txt").symlink_to(target)
+
+    assert [e.name for e in list_uploads(uploads)] == ["real.txt"]
+
+
+def test_stamp_changes_when_a_file_is_replaced(uploads):
+    """Re-uploading under the same name is how a user corrects a file; a
+    delivery path that remembered names alone would leave the sandbox holding
+    the superseded one."""
+    path = _write(uploads, "deck.txt", b"first")
+    before = list_uploads(uploads)[0].stamp
+    os.utime(path, (path.stat().st_atime, path.stat().st_mtime + 5))
+    path.write_bytes(b"second draft")
+
+    assert list_uploads(uploads)[0].stamp != before
+
+
+# ---------------------------------------------------------------------------
+# budgets
+# ---------------------------------------------------------------------------
+
+
+def test_budget_keeps_the_newest_and_reports_the_rest(uploads):
+    _write(uploads, "newest.bin", b"n" * 40, age_seconds=0)
+    _write(uploads, "middle.bin", b"m" * 40, age_seconds=60)
+    _write(uploads, "oldest.bin", b"o" * 40, age_seconds=120)
+
+    fits, dropped = within_budget(list_uploads(uploads), 90)
+
+    assert [e.name for e in fits] == ["newest.bin", "middle.bin"]
+    assert [e.name for e in dropped] == ["oldest.bin"]
+
+
+def test_one_oversized_file_does_not_shadow_the_small_ones_behind_it(uploads):
+    """It is dropped, not truncated — half a spreadsheet is not a smaller
+    answer, it is a wrong one — and the walk continues."""
+    _write(uploads, "huge.bin", b"h" * 500, age_seconds=0)
+    _write(uploads, "tiny.txt", b"t" * 10, age_seconds=60)
+
+    fits, dropped = within_budget(list_uploads(uploads), 100)
+
+    assert [e.name for e in fits] == ["tiny.txt"]
+    assert [e.name for e in dropped] == ["huge.bin"]
+
+
+def test_the_two_budgets_are_set_by_different_systems():
+    """The turn budget must stay under the engine's 1 MiB ``/api/*`` body
+    limit AFTER base64 inflation; the archive budget must stay under its
+    100 MiB workspace-payload cap with room left for the workspace tree."""
+    assert MAX_TURN_UPLOAD_BYTES * 4 / 3 < 1024 * 1024
+    assert MAX_ARCHIVE_UPLOAD_BYTES < 100 * 1024 * 1024
+
+
+# ---------------------------------------------------------------------------
+# the tarball channel
+# ---------------------------------------------------------------------------
+
+
+def test_archive_members_use_the_path_the_composer_promises(uploads):
+    """``uploads/<name>`` — the same path ``app/chat/workdir.py`` symlinks for
+    the docker provider and the composer names in the user's own message."""
+    _write(uploads, "report.pptx", b"deck")
+
+    assert archive_members(uploads) == {"uploads/report.pptx": uploads / "report.pptx"}
+
+
+def test_the_archive_selection_takes_the_budget_the_rest_of_the_tree_leaves(uploads):
+    """The engine caps the SUMMED MEMBER SIZES before extraction as well as
+    the wire bytes, so a compressible tree could slip past a compressed-only
+    check and have the whole payload rejected — which fails every turn, not
+    just the uploads."""
+    _write(uploads, "newest.bin", b"n" * 40, age_seconds=0)
+    _write(uploads, "older.bin", b"o" * 40, age_seconds=60)
+
+    assert [e.name for e in selected_archive_uploads(uploads, budget_bytes=50)] == ["newest.bin"]
+    assert selected_archive_uploads(uploads, budget_bytes=0) == []
+
+
+def test_archive_members_are_empty_without_a_workspace():
+    assert archive_members(None) == {}
+
+
+# ---------------------------------------------------------------------------
+# the per-turn channel
+# ---------------------------------------------------------------------------
+
+
+def test_only_files_the_sandbox_lacks_ride_a_turn(uploads):
+    _write(uploads, "already.txt", b"old", age_seconds=60)
+    _write(uploads, "fresh.txt", b"new")
+    delivered = {e.name: e.stamp for e in list_uploads(uploads) if e.name == "already.txt"}
+
+    ship, too_big = pending_turn_uploads(uploads, delivered)
+
+    assert [e.name for e in ship] == ["fresh.txt"]
+    assert too_big == []
+
+
+def test_a_file_merely_deferred_by_this_turn_is_not_called_undeliverable(uploads):
+    """It rides the next turn on its own. The note says a new conversation is
+    needed, which would be a lie about a file arriving two turns from now."""
+    _write(uploads, "newest.bin", b"n" * 40, age_seconds=0)
+    _write(uploads, "older.bin", b"o" * 40, age_seconds=60)
+
+    ship, too_big = pending_turn_uploads(uploads, {}, budget_bytes=50)
+
+    assert [e.name for e in ship] == ["newest.bin"]
+    assert too_big == [], "deferred by the aggregate budget, not over the channel ceiling"
+
+    # And on the next turn, with the first one delivered, it goes.
+    delivered = {e.name: e.stamp for e in list_uploads(uploads) if e.name == "newest.bin"}
+    ship, too_big = pending_turn_uploads(uploads, delivered, budget_bytes=50)
+    assert [e.name for e in ship] == ["older.bin"]
+
+
+def test_a_short_message_does_not_make_a_big_file_undeliverable_and_a_long_one_does_not_hide_it(uploads):
+    """``too_big`` is measured against the CHANNEL ceiling, not this turn's
+    remaining allowance, so the note does not come and go with the length of
+    the question."""
+    _write(uploads, "mid.bin", b"m" * (MAX_TURN_UPLOAD_BYTES - 1024))
+
+    for budget in (MAX_TURN_UPLOAD_BYTES, 1024, 0):
+        _, too_big = pending_turn_uploads(uploads, {}, budget_bytes=budget)
+        assert too_big == []
+
+
+def test_a_file_too_big_for_a_turn_is_named_rather_than_sent(uploads):
+    _write(uploads, "big.bin", b"x" * (MAX_TURN_UPLOAD_BYTES + 1))
+
+    ship, too_big = pending_turn_uploads(uploads, {})
+
+    assert ship == []
+    assert [e.name for e in too_big] == ["big.bin"]
+
+
+def test_file_part_is_the_shape_the_engine_writes_to_disk(uploads):
+    """``application/octet-stream`` is a routing decision, not a description:
+    the engine turns an ``image/*`` or PDF part into a native prompt block and
+    never writes it, while everything else lands at ``uploads/<name>`` — and
+    only the second makes the path in the user's own message true."""
+    import base64
+
+    _write(uploads, "shot.png", b"\x89PNG\r\n\x1a\nbody")
+    (entry,) = list_uploads(uploads)
+
+    part = file_part(entry)
+
+    assert part["type"] == "file"
+    assert part["filename"] == "shot.png"
+    assert part["mediaType"] == "application/octet-stream"
+    header, _, payload = part["url"].partition(",")
+    assert header == "data:application/octet-stream;base64"
+    assert base64.b64decode(payload) == b"\x89PNG\r\n\x1a\nbody"
+
+
+# ---------------------------------------------------------------------------
+# what the tarball already delivered
+# ---------------------------------------------------------------------------
+
+
+def test_the_archive_record_round_trips_what_the_payload_carried(uploads):
+    """The turn path cannot infer this: the engine alone decides whether a
+    turn materializes a payload or reconnects to a process that already read
+    one. So the side that builds the payload records it."""
+    _write(uploads, "deck.pptx", b"slides")
+    (entry,) = selected_archive_uploads(uploads)
+
+    record_archive_uploads("chat-1", [entry])
+
+    assert archive_uploads("chat-1") == {"deck.pptx": entry.stamp}
+
+
+def test_a_file_replaced_mid_pack_is_left_out_of_the_record(uploads):
+    """The tarball took the OLD bytes. A record naming the new stamp would
+    suppress the very re-send that fixes it, so an entry that no longer
+    matches disk is omitted — one idempotent re-send instead of a file the
+    sandbox never gets."""
+    _write(uploads, "deck.pptx", b"slides")
+    (entry,) = selected_archive_uploads(uploads)
+    (uploads / "deck.pptx").unlink()
+    _write(uploads, "deck.pptx", b"slides v2")
+
+    record_archive_uploads("chat-2", [entry])
+
+    assert archive_uploads("chat-2") == {}
+
+
+def test_no_record_is_none_and_not_an_empty_delivery(uploads):
+    """``None`` means "this deployment cannot answer", which is the cue to
+    claim nothing; an empty dict would mean "the payload carried nothing",
+    which would make every file look undeliverable."""
+    assert archive_uploads("chat-never-served") is None
+    record_archive_uploads("chat-empty", {})
+    assert archive_uploads("chat-empty") == {}
+
+
+def test_a_user_file_named_after_the_derived_database_still_ships(uploads):
+    """The upload endpoint's filename rule admits ``extract.duckdb.csv``. A
+    prefix test would classify it as Agnes bookkeeping and drop it from BOTH
+    channels — silently, since a file nothing considers deliverable also never
+    reaches the undeliverable note."""
+    _write(uploads, "extract.duckdb", b"\x00" * 16)
+    _write(uploads, "extract.duckdb.wal", b"\x00" * 8)
+    _write(uploads, "extract.duckdb.csv", b"a,b\n")
+
+    assert [e.name for e in list_uploads(uploads)] == ["extract.duckdb.csv"]
+
+
+def test_the_turn_budget_leaves_room_for_the_message_itself(uploads):
+    """The engine refuses an oversize request WHOLE, so a long question plus a
+    just-fitting attachment loses the question too — a strictly worse failure
+    than one skipped attachment."""
+    assert turn_upload_budget("") == MAX_TURN_UPLOAD_BYTES
+    assert turn_upload_budget("x" * 600_000) < MAX_TURN_UPLOAD_BYTES
+    assert turn_upload_budget("x" * 2_000_000) == 0
+    # Whatever the text, base64 of what is allowed plus the text stays under
+    # the engine's own 1 MiB request cap.
+    for text in ("", "x" * 100_000, "x" * 500_000):
+        assert turn_upload_budget(text) * 4 / 3 + len(text) < 1024 * 1024
+
+
+def test_the_undeliverable_note_names_the_file_and_forbids_pretending(uploads):
+    note = undeliverable_note(["huge.pptx"])
+
+    assert "huge.pptx" in note
+    assert "Do not claim to have read it" in note

@@ -1169,6 +1169,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             _file_counts = cf_repo.count_by_corpus()
         except Exception as e:
             logger.warning("/library: file counts failed: %s", e)
+    # Which connected system each collection MIRRORS (SharePoint …) — one
+    # connections read for the page, shown on the folder row so a reader can
+    # tell a SharePoint mirror from an upload at a glance
+    # (`src/collection_sources.py`, TEAG-21). Fails empty on its own.
+    from src.collection_sources import collection_sources
+
+    _col_sources = collection_sources()
     # What each collection is ABOUT — the values its entity facets slice on.
     # Two bounded batch calls beside the counts above (round 3 of the
     # 2026-09-03 incident: the exact per-caller `facet_values_for_collections`
@@ -1247,6 +1254,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     "fact_count": fact_count,
                 }
             )
+            _src = _col_sources.get(col["id"])
+            if _src:
+                c["meta_text"] = f"{c['meta_text']} · {_src['label']}" if c.get("meta_text") else _src["label"]
             if admin_only:
                 # A user in this same Library would not see this card at
                 # all — say so on the card itself, not just in an audit log
@@ -2166,7 +2176,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     library_definitions: dict = {}
     try:
         from app.api.metrics import _first_inaccessible_table
-        from src.rbac import get_accessible_tables
 
         # No `conn` argument: /library takes no raw ``Depends(_get_db)``
         # connection, and passing one would be the backend-split bug class on a
@@ -2184,6 +2193,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _model_count = 0
 
         try:
+            from src.rbac import get_accessible_tables
+
             _accessible = get_accessible_tables(auth.user)
             _allowed = None if _accessible is None else set(_accessible)
             _visible_metrics = [m for m in metric_repo().list() if _first_inaccessible_table(m, _allowed) is None]

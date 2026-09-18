@@ -1,0 +1,32 @@
+{# /how-it-works#connect — ChatGPT connector steps. Rendered inside the
+   registry-driven tab loop (app/web/agent_registry.py: connect_guide). #}
+        <div class="aic-sub">
+          <span class="aic-sub-icon">{{ ico.icon('link', 20) }}</span>
+          <div>
+            <h3 class="aic-sub-title">Add the connector</h3>
+            <p class="aic-sub-desc">Requires a ChatGPT plan that supports custom / remote MCP connectors.</p>
+            <ol class="aic-checklist">
+              <li>Open the connector settings and choose to add a <strong>remote MCP server</strong>.</li>
+              <li>Paste the connector URL above.</li>
+            </ol>
+          </div>
+        </div>
+        <div class="aic-sub">
+          <span class="aic-sub-icon">{{ ico.icon('user', 20) }}</span>
+          <div>
+            <h3 class="aic-sub-title">Authenticate</h3>
+            <ol class="aic-checklist">
+              <li>ChatGPT opens the browser for sign-in.</li>
+              <li>Approve the consent screen to finish.</li>
+            </ol>
+          </div>
+        </div>
+        <div class="aic-sub">
+          <span class="aic-sub-icon">{{ ico.icon('sparkle', 20) }}</span>
+          <div>
+            <h3 class="aic-sub-title">Verify connection</h3>
+            <p class="aic-sub-desc">Try asking the assistant:</p>
+            <div class="aic-prompt">"What tables are available in {{ instance_brand }}?"</div>
+            <div class="aic-callout">{{ ico.icon('check-circle', 16) }}<span>If you receive data back from {{ instance_brand }}, your connection is working correctly.</span></div>
+          </div>
+        </div>

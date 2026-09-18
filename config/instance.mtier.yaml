@@ -13,11 +13,6 @@ instance:
 
 auth:
   allowed_domain: "example.com"
-  webapp_secret_key: "mtier-smoke-webapp-secret"
-
-server:
-  host: "0.0.0.0"
-  hostname: "localhost"
 
 # Multi-process coordination backend (app/coordination/factory.py) — the
 # `redis` service in docker-compose.mtier.yml is its real target (WS auth

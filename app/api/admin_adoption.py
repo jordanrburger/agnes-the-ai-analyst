@@ -221,12 +221,48 @@ def adoption_top_users(
     limit: int = Query(10, ge=1, le=100),
     _user: dict = Depends(require_admin),
 ):
-    """Most active users in the window, ranked by active time."""
+    """Most active users in the window, ranked by active time.
+
+    ``cost_usd`` prices each row's tokens through the SAME read model the KPI
+    cards use, rather than a second pricing
+    path that could disagree with the card above the table. It is `None` when
+    the cost cannot be computed — which the UI must render as "unknown", never
+    as zero.
+
+    The whole page is priced in ONE read per grain
+    (`usage_stats.costs_for_users`). It used to call `cost_usd_for_user` per
+    row, and each of those did three reads — one a Python fold over that
+    user's entire session list — so a `limit=100` page issued hundreds of
+    sequential queries.
+
+    The bulk path keeps the drill-down's GRAIN as well as its arithmetic: a
+    user whose `usage_turns` rows account for exactly the tokens the
+    summaries report is priced from the finer turn split, and only a user
+    whose ledger does not reconcile falls back to the summaries' single
+    `primary_model` per session. Without that the two surfaces would disagree
+    for any session spanning two models, which is what the cross-check test
+    beside this endpoint exists to catch. The reconciliation is the
+    drill-down's, warts and all — it compares aggregates windowed on
+    different columns — because making this side stricter on its own is what
+    would put the two figures back out of step."""
     window = _norm_window(window)
-    rows = usage_repo().adoption_top_users(_cutoff(window), limit=limit, q=q)
+    cutoff = _cutoff(window)
+    rows = usage_repo().adoption_top_users(cutoff, limit=limit, q=q)
     rows = _enrich_with_users(rows)
+    # ONE priced read for the whole page. Per-row pricing meant three reads per
+    # row — one of them a fold over that user's entire session list — so a
+    # `limit=100` page issued hundreds of sequential queries (Devin Review on
+    # #2375). The same cutoff the rows came from, so the two cannot disagree
+    # about the window.
+    costs = usage_stats.costs_for_users([r["user_id"] for r in rows if r.get("user_id")], cutoff)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
+        # Keyed on `users.id`, like the drill-down. A row matched only by an
+        # email local-part has no user_id and therefore no attributable cost:
+        # `None` renders as an em dash, which is deliberately NOT `$0` — the
+        # spend is unknown, not zero. The drill-down reports the same gap as a
+        # session count (`cost_unpriced_sessions`).
+        r["cost_usd"] = costs.get(r["user_id"]) if r.get("user_id") else None
     return {"window": window, "rows": rows}
 
 
@@ -264,11 +300,36 @@ def adoption_user_kpis(
     ``cost_usd`` comes from the shared read model, keyed on ``users.id`` — the
     same computation behind that user's own /me/activity, so the admin view and
     the analyst view of one person's spend cannot drift apart.
+
+    That key is NARROWER than the one the numbers beside it use: the adoption
+    rows match ``user_id OR username`` so that legacy sessions ingested before
+    the v45 backfill (``user_id IS NULL``, username = the email local-part)
+    still count toward this person's activity. Pricing cannot follow them —
+    there is no id to attribute the spend to — so a user with legacy sessions
+    would otherwise read as tokens over N sessions priced over fewer, with
+    nothing on the card saying so. ``cost_unpriced_sessions`` is that
+    difference, measured with the SAME query and predicate (a second call with
+    an unmatchable username isolates the id-only population), and is ``0`` for
+    everyone whose sessions all carry an id. A non-zero value means
+    ``cost_usd`` understates the tokens next to it.
     """
     window = _norm_window(window)
     target = _resolve(user_id)
     username = _username_for_user(target)
-    k = usage_repo().adoption_user_kpis(_cutoff(window), user_id, username)
+    # ONE cutoff for both reads. `_cutoff` reads the clock, so calling it
+    # twice put the second boundary a few milliseconds later, and a session
+    # started in between counted in the first aggregate but not the second —
+    # reporting an id-bearing session as unpriced (Devin Review on #2375).
+    cutoff = _cutoff(window)
+    k = usage_repo().adoption_user_kpis(cutoff, user_id, username)
+    # `username=""` cannot match a stored username, so this is the same read
+    # restricted to rows that carry a user_id — exactly what pricing covers.
+    id_only = usage_repo().adoption_user_kpis(cutoff, user_id, "")
+    unpriced = max(0, int(k.get("sessions") or 0) - int(id_only.get("sessions") or 0))
+    # A count alone cannot tell a trivial legacy session from an expensive one,
+    # so the card would warn identically about $0.001 and $40 (Devin Review on
+    # #2375). The token magnitude comes from the same pair of reads.
+    unpriced_tokens = max(0, int(k.get("tokens") or 0) - int(id_only.get("tokens") or 0))
     _audit(user, "adoption.user_kpis", {"window": window, "target": user_id})
     return {
         "window": window,
@@ -278,6 +339,8 @@ def adoption_user_kpis(
         "active_hours": _hours(k["active_seconds"]),
         "wall_hours": _hours(k["wall_seconds"]),
         "cost_usd": usage_stats.cost_usd_for_user(user_id, _since_days(window)),
+        "cost_unpriced_sessions": unpriced,
+        "cost_unpriced_tokens": unpriced_tokens,
         **k,
     }
 

@@ -77,7 +77,10 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
-from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUSES
+from src.repositories.store_submissions import (
+    BLOCKING_SUBMISSION_STATUSES,
+    UNPUBLISHED_SUBMISSION_STATUS,
+)
 from src.store_categories import STORE_CATEGORIES, normalize_category
 from src.store_guardrails import InlineResult, run_inline_checks, run_llm_review
 from src.store_guardrails.runner import (
@@ -556,6 +559,94 @@ def _categories_for_user(conn: duckdb.DuckDBPyConnection, user_id: str) -> list[
 
 def _entity_dir(entity_id: str) -> Path:
     return get_store_dir() / entity_id
+
+
+def release_deferred_review(entity_id: str, background_tasks) -> bool:
+    """Run the guardrail review a Private entity deferred, now that it is not
+    owner-only any more. Returns True when a review was scheduled.
+
+    Why this exists (Devin Review on #2434): a Private upload parks its
+    submission at ``UNPUBLISHED_SUBMISSION_STATUS`` instead of consuming a
+    review, because review decides who OTHER than the owner may reach a
+    bundle and nobody else can reach that one. But "These groups" is not a
+    third ``access`` value — the builder creates the entity as
+    ``access='private'`` and attaches the grants a moment later
+    (``PUT /api/sharing/store_entity/{id}``). Without this, a group-shared
+    bundle kept the deferral it no longer qualified for and the grantees
+    could reach something nothing had reviewed.
+
+    The deferral cannot be decided at creation time: at that instant a
+    group-shared item and an owner-only one are identical. So it is released
+    HERE, at the one point where an item stops being owner-only, and this is
+    deliberately the only place that does it — the sharing route owns that
+    transition for every shareable type.
+
+    Quiet and idempotent by design. A submission that is not deferred (the
+    ordinary case, including one already reviewed) is left alone, and a
+    missing bundle is logged rather than raised: sharing succeeded, and
+    failing the share because a review could not be queued would punish the
+    author for an operational problem. The entity stays behind the same
+    review gate it was already behind.
+    """
+    from src.repositories.store_submissions import UNPUBLISHED_SUBMISSION_STATUS
+
+    subs = store_submissions_repo()
+    sub = subs.latest_for_entity(entity_id)
+    if not sub or sub.get("status") != UNPUBLISHED_SUBMISSION_STATUS:
+        return False
+
+    from app.instance_config import (
+        get_guardrails_enabled,
+        get_guardrails_llm_provider_ready,
+    )
+
+    if not get_guardrails_enabled():
+        return False
+
+    plugin_dir = _plugin_dir(entity_id)
+    if not plugin_dir.exists():
+        logger.warning(
+            "store: cannot release deferred review for %s — bundle missing at %s",
+            entity_id,
+            plugin_dir,
+        )
+        return False
+
+    # Compare-and-set on the deferred status, not a blind write: two
+    # concurrent shares of the same item both read `unpublished` above, and an
+    # unconditional update would let both of them go on to queue the same
+    # provider call (Devin Review on #2434). Exactly one caller wins the
+    # transition; the loser returns having done nothing.
+    #
+    # Moving off the deferred status happens either way. When the provider is
+    # not ready the row sits at `pending_llm` for an admin to retry — the same
+    # place the create path leaves an enabled-but-unready instance, and never
+    # a silent auto-approval.
+    if not subs.update_status(
+        sub["id"], status="pending_llm", expected_status=UNPUBLISHED_SUBMISSION_STATUS
+    ):
+        logger.info(
+            "store: another request already released the deferred review for %s (%s)",
+            entity_id,
+            sub["id"],
+        )
+        return False
+    if not get_guardrails_llm_provider_ready():
+        logger.info(
+            "store: entity %s left owner-only with no LLM provider ready — "
+            "submission %s parked at pending_llm for admin retry",
+            entity_id,
+            sub["id"],
+        )
+        return False
+
+    _schedule_llm_review(background_tasks, sub["id"], plugin_dir)
+    logger.info(
+        "store: entity %s is no longer owner-only — queued its deferred review (%s)",
+        entity_id,
+        sub["id"],
+    )
+    return True
 
 
 def _plugin_dir(entity_id: str) -> Path:
@@ -2947,6 +3038,16 @@ async def create_entity(
         raise HTTPException(status_code=400, detail="invalid_publisher_kind")
     if publisher_kind == "organization" and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=403, detail="admin_required_for_publisher_kind")
+    # A PRIVATE item is owner-only, so there is no organization standing
+    # behind it to publish it: "Organization" is a trust mark, and on a
+    # private item it claimed a publisher the author never chose while
+    # reading, on the card, as though the thing had been shared company-wide.
+    # Coerced rather than refused — the pairing is a category error, not a
+    # request to reject, and every caller (the builder, the upload form, the
+    # JSON siblings that route their `access` through here) gets the same
+    # answer without having to know the rule.
+    if access == "private" and publisher_kind == "organization":
+        publisher_kind = "user"
 
     try:
         username = sanitize_username(user["email"])
@@ -3120,7 +3221,12 @@ async def create_entity(
         guardrails_enabled = get_guardrails_enabled()
         provider_ready = get_guardrails_llm_provider_ready()
         hold_for_review = guardrails_enabled  # intent drives the hold
-        schedule_async_llm = guardrails_enabled and provider_ready
+        # A Private entity is not being published, so it is not being
+        # submitted: see `UNPUBLISHED_SUBMISSION_STATUS`. Review is what
+        # decides whether people OTHER than the owner may reach a bundle,
+        # and nobody else can reach this one.
+        defer_review_until_published = access == "private"
+        schedule_async_llm = guardrails_enabled and provider_ready and not defer_review_until_published
         # `guardrails_on` retained for downstream audit-log compat —
         # historical column meaning is "did the pipeline gate this row".
         guardrails_on = hold_for_review
@@ -3161,7 +3267,11 @@ async def create_entity(
             type=type,
             name=final_name,
             version=version,
-            status="approved" if not guardrails_on else "pending_llm",
+            status=(
+                "approved"
+                if not guardrails_on
+                else (UNPUBLISHED_SUBMISSION_STATUS if defer_review_until_published else "pending_llm")
+            ),
             entity_id=entity_id,
             inline_checks=inline.to_response_dict(),
             file_size=bundle_meta.file_size,
@@ -4141,6 +4251,20 @@ async def set_entity_publisher(
     entity = repo.get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
+    # The same invariant creation enforces (see the coercion in the upload
+    # route): "Organization" is a trust mark, and an entity the organization
+    # cannot see has no organization standing behind it. Creation coerces
+    # because the author picked Private and never really asked for the
+    # publisher; here an admin asked for it explicitly on a known-hidden
+    # entity, so the honest answer is to say why it cannot hold rather than
+    # to store something quietly different from what was requested.
+    # Devin Review on #2434: without this the invariant held only until the
+    # first PUT after creation.
+    if payload.publisher_kind == "organization" and entity.get("visibility_status") == "hidden":
+        raise HTTPException(
+            status_code=409,
+            detail="private_entity_cannot_be_org_published",
+        )
     if not repo.set_publisher_kind(entity_id, payload.publisher_kind, by_user_id=user["id"]):
         raise HTTPException(status_code=404, detail="entity_not_found")
     _audit(

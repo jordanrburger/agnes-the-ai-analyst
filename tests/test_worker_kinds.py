@@ -95,6 +95,9 @@ class TestRegisterAllKinds:
         "sharepoint-subtree-sweep",
         "sharepoint-facts-extraction",
         "conversation-export",
+        "session-facets",
+        "next-action-mining",
+        "support-sync",
     }
 
     def test_registers_unconditional_kinds_without_chat_manager(self):

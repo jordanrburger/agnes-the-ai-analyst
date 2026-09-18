@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_validator
+from sqlalchemy.exc import IntegrityError
 
 # Six-digit hex colors only — the /catalog cards use the value directly as
 # a CSS background, so accepting anything else lets malformed input land in
@@ -88,8 +89,12 @@ _TAG_MAX_CHARS = 30
 _LONG_DESCRIPTION_MAX = 4000
 _BULLETS_MAX_COUNT = 8
 _BULLET_MAX_CHARS = 200
-_EXAMPLE_QUESTIONS_MAX_COUNT = 12
-_EXAMPLE_QUESTION_MAX_CHARS = 200
+#: PUBLIC, unlike its neighbours above: the package builder proposes questions
+#: into this same column and has to reject a proposal the save would refuse.
+#: It restated the two integers rather than importing a private name, which
+#: left one rule in two files with nothing keeping them equal.
+EXAMPLE_QUESTIONS_MAX_COUNT = 12
+EXAMPLE_QUESTION_MAX_CHARS = 200
 
 
 def _validate_tags(v: Optional[List[str]]) -> Optional[List[str]]:
@@ -129,13 +134,13 @@ def _validate_bullet_list(v: Optional[List[str]], *, field: str) -> Optional[Lis
 def _validate_example_questions(v: Optional[List[str]]) -> Optional[List[str]]:
     if v is None:
         return None
-    if len(v) > _EXAMPLE_QUESTIONS_MAX_COUNT:
-        raise ValueError(f"example_questions: max {_EXAMPLE_QUESTIONS_MAX_COUNT} entries")
+    if len(v) > EXAMPLE_QUESTIONS_MAX_COUNT:
+        raise ValueError(f"example_questions: max {EXAMPLE_QUESTIONS_MAX_COUNT} entries")
     for q in v:
         if not isinstance(q, str):
             raise ValueError("example_questions: each entry must be a string")
-        if len(q) > _EXAMPLE_QUESTION_MAX_CHARS:
-            raise ValueError(f"example_questions: each entry max {_EXAMPLE_QUESTION_MAX_CHARS} chars")
+        if len(q) > EXAMPLE_QUESTION_MAX_CHARS:
+            raise ValueError(f"example_questions: each entry max {EXAMPLE_QUESTION_MAX_CHARS} chars")
     return v
 
 
@@ -427,8 +432,9 @@ async def create_data_package(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Create a new Data Package. ``slug`` is the user-visible stable id; the
-    UNIQUE constraint in DuckDB raises ``ConstraintException`` on collision and
-    we translate that to ``409 slug_exists`` per spec."""
+    UNIQUE constraint on it raises ``ConstraintException`` on DuckDB and
+    SQLAlchemy's ``IntegrityError`` on Postgres, and both are translated to
+    ``409 slug_exists`` per spec — a collision must never surface as a 500."""
     repo = data_packages_repo()
     if not payload.name.strip() or not payload.slug.strip():
         raise HTTPException(status_code=400, detail="name and slug are required")
@@ -458,7 +464,7 @@ async def create_data_package(
             example_questions=payload.example_questions,
             created_by=user.get("email") or user["id"],
         )
-    except duckdb.ConstraintException:
+    except (duckdb.ConstraintException, IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
     _audit(
         conn,

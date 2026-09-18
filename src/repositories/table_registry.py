@@ -141,6 +141,29 @@ def _policy_guarded_server_only(
     return effective
 
 
+def _invalidate_remote_attach_cache() -> None:
+    """Drop :mod:`src.remote_attach_gate`'s cached registry view.
+
+    That gate decides which extract source may hold a credentialed ATTACH, and
+    it caches the registry for ``AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS`` so
+    the query path pays no round trip per request. Every write that can change
+    the answer therefore has to drop it — a register (an upsert, so it is also
+    how ``query_mode`` changes) as much as a delete.
+
+    Called here, at the repository, rather than at each API handler: the
+    writers are spread across ``app/api/admin.py``, ``app/api/collections.py``,
+    ``src/ingest/tabular.py`` and ``src/data_apps/tables_service.py``, and a
+    writer that forgets is exactly the coupling failure #2587 was about.
+    Local import + swallow: cache upkeep must never fail a registry write.
+    """
+    try:
+        from src.remote_attach_gate import invalidate_registry_cache
+
+        invalidate_registry_cache()
+    except Exception:  # noqa: BLE001,S110 - a stale cache is bounded by its TTL
+        pass
+
+
 class TableRegistryRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -276,6 +299,7 @@ class TableRegistryRepository:
                 connection_id,
             ],
         )
+        _invalidate_remote_attach_cache()
 
     @staticmethod
     def _decode_row(row_dict: Dict[str, Any]) -> Dict[str, Any]:
@@ -469,6 +493,7 @@ class TableRegistryRepository:
         """
         removed = self._delete_dependants([table_id])
         self.conn.execute("DELETE FROM table_registry WHERE id = ?", [table_id])
+        _invalidate_remote_attach_cache()
         return removed
 
     def delete_internal_except(self, keep_ids: List[str]) -> int:
@@ -504,6 +529,7 @@ class TableRegistryRepository:
                 RETURNING 1""",
             keep_ids,
         ).fetchall()
+        _invalidate_remote_attach_cache()
         return len(rows)
 
     def delete_for_corpus(self, corpus_id: str) -> List[str]:
@@ -532,6 +558,7 @@ class TableRegistryRepository:
                 "DELETE FROM table_registry WHERE source_type = 'collection' AND bucket = ?",
                 [corpus_id],
             )
+        _invalidate_remote_attach_cache()
         return ids
 
     def set_description(self, table_id: str, description: str) -> None:

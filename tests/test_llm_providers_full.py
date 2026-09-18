@@ -10,6 +10,7 @@ import pytest
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
+    LLMQuotaExhaustedError,
     LLMFormatError,
     LLMRateLimitError,
     LLMRefusalError,
@@ -89,7 +90,11 @@ class TestCreateExtractor:
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
     @patch("connectors.llm.openai_compat.httpx.Client")
-    def test_openai_compat_provider_returns_openai_extractor(self, _mock_http, _mock_oai):
+    def test_openai_compat_provider_returns_openai_extractor(self, _mock_http, _mock_oai, monkeypatch):
+        # The api_key is sent to base_url as a bearer token, so the host must
+        # be allowlisted for the client to be built at all (#2515) — see
+        # tests/test_credential_endpoint_egress.py for that gate's own tests.
+        monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "api.openai.com")
         config = {
             "provider": "openai_compat",
             "api_key": "sk-test",
@@ -218,6 +223,74 @@ class TestAnthropicExtractor:
             ext.extract_json("prompt", 1000, _SCHEMA, "test_schema")
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_workspace_spend_cap_is_typed_as_quota_not_unsupported(self, mock_cls):
+        """A spend cap is not a malformed request, and the reset date survives.
+
+        The provider signals an exhausted workspace budget as a plain 400
+        `invalid_request_error`, which the provider path classified as
+        `LLMUnsupportedError` — "request rejected by the provider". An
+        operator reading that goes looking for the part of the request the
+        provider disliked, when nothing is wrong with the request and the
+        only actionable facts are that the budget is gone and when it returns.
+        """
+        mock_client = MagicMock()
+        mock_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.BadRequestError(
+            message=(
+                "Error code: 400 - {'type': 'error', 'error': {'type': "
+                "'invalid_request_error', 'message': 'You have reached your specified "
+                "workspace API usage limits. You will regain access on 2026-10-01 at "
+                "00:00 UTC.'}}"
+            ),
+            response=MagicMock(status_code=400),
+            body={"error": {"type": "invalid_request_error"}},
+        )
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMQuotaExhaustedError) as e:
+            ext.extract_json("prompt", 1000, _SCHEMA, "test_schema")
+
+        assert "2026-10-01" in str(e.value), "the reset date is the one actionable fact; keep it"
+        assert not isinstance(e.value, LLMUnsupportedError), "quota is not an unsupported request"
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_a_quota_refusal_is_not_retried(self, mock_cls):
+        """Permanent until the reset date — retrying only burns the budget's clock."""
+        from connectors.llm.anthropic_provider import MAX_RETRIES
+
+        mock_client = MagicMock()
+        mock_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.BadRequestError(
+            message="You have reached your specified workspace API usage limits.",
+            response=MagicMock(status_code=400),
+            body={},
+        )
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMQuotaExhaustedError):
+            ext.extract_json("prompt", 1000, _SCHEMA, "test_schema")
+
+        assert mock_client.messages.create.call_count == 1, (
+            f"retried a spend cap {mock_client.messages.create.call_count} times"
+        )
+        assert MAX_RETRIES > 1, "otherwise the assertion above proves nothing"
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_an_ordinary_bad_request_is_still_unsupported(self, mock_cls):
+        """The other side of the split: a real malformed request keeps its type."""
+        mock_client = MagicMock()
+        mock_cls.return_value = mock_client
+        mock_client.messages.create.side_effect = anthropic.BadRequestError(
+            message="output_config.format.schema: unknown field 'nope'",
+            response=MagicMock(status_code=400),
+            body={},
+        )
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMUnsupportedError):
+            ext.extract_json("prompt", 1000, _SCHEMA, "test_schema")
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_truncated_response_raises_format_error(self, mock_cls):
         """max_tokens stop_reason raises LLMFormatError."""
         mock_client = MagicMock()
@@ -335,3 +408,49 @@ class TestExtractJsonFromText:
     def test_raises_format_error_on_invalid(self):
         with pytest.raises(LLMFormatError):
             _extract_json_from_text("This is definitely not JSON at all.")
+
+
+def test_schema_paths_never_read_as_an_exhausted_budget():
+    """Devin Review on #2436, twice. A provider 400 quotes the caller's schema,
+    so any billing-flavoured NOUN can appear as a property name. Only wording
+    that carries a refusal's grammar may match — one negative case per pattern
+    that was previously too loose."""
+    from connectors.llm.anthropic_provider import _is_quota_exhausted
+
+    for prop in ("billing", "billing account", "billing_account", "usage", "credit balance"):
+        msg = (
+            "400 invalid_request_error: output_config.format.schema.properties."
+            f"{prop}: unsupported constraint 'exclusiveMinimum'"
+        )
+        assert not _is_quota_exhausted(Exception(msg)), prop
+
+
+def test_a_schema_field_named_billing_is_not_an_exhausted_budget():
+    """Devin Review on #2436. The provider names schema paths in its 400s, so
+    matching the bare word `billing` turned a malformed request into a quota
+    failure and pointed the operator at the invoice instead of the request."""
+    from connectors.llm.anthropic_provider import _is_quota_exhausted
+
+    malformed = Exception(
+        "400 invalid_request_error: output_config.format.schema.properties.billing: "
+        "unsupported constraint 'exclusiveMinimum'"
+    )
+    assert not _is_quota_exhausted(malformed)
+
+
+def test_real_budget_refusals_are_still_recognised():
+    """The other side of the same change: narrowing the phrases must not stop
+    an actual exhausted budget from being typed as one."""
+    from connectors.llm.anthropic_provider import _is_quota_exhausted
+
+    for msg in (
+        "Your credit balance is too low to access the Anthropic API",
+        "You have exceeded your current quota",
+        "This workspace has reached its usage limit",
+        "Billing is disabled for this project",
+        "The billing account for this project is closed",
+        "This project requires billing to be enabled",
+        "Billing has not been enabled for this account",
+        "Please enable billing to continue",
+    ):
+        assert _is_quota_exhausted(Exception(msg)), msg

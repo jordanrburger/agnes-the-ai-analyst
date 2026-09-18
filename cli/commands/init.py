@@ -41,16 +41,14 @@ import os
 import subprocess
 import sys
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 import typer
 
 from cli.client import api_get
 from cli.config import _config_dir, save_config, save_token
 from cli.error_render import render_error
-from cli.server_moved import classify_redirect, is_redirect
 from cli.lib.automode import (
     TrustResult,
     ensure_marketplace_trusted,
@@ -65,7 +63,7 @@ from cli.lib.marketplace import configured_marketplace_host
 from cli.lib.pull import PullResult, _override_server_env, run_pull
 from cli.lib.session_paths import user_settings_path
 from cli.lib.shortcut import install_launcher_shortcut
-
+from cli.server_moved import classify_redirect, is_redirect
 
 # Legacy substring that flags an already-bootstrapped workspace. Pre-rebrand
 # default CLAUDE.md templates rendered `# {{ instance.name }} — AI Data
@@ -124,12 +122,12 @@ _UNSAFE_WORKSPACE_PATHS = (
 )
 
 
-def _unsafe_workspace_reason(workspace: Path) -> Optional[str]:
+def _unsafe_workspace_reason(workspace: Path) -> str | None:
     """Return a short reason when ``workspace`` is an unsafe init target,
     ``None`` when it is fine.
 
     Exact matches only — a subdirectory of $HOME (the documented default
-    ``~/Desktop/<brand>``) is a normal workspace. Comparison happens on
+    ``~/<brand>``) is a normal workspace. Comparison happens on
     resolved paths so macOS' ``/tmp`` → ``/private/tmp`` symlink (and any
     similar alias) cannot dodge the list.
     """
@@ -291,7 +289,7 @@ def _trust_optin_command(server_url: str = "") -> str:
     return f"{base} --server-url {server_url}" if server_url else base
 
 
-def _maybe_declare_marketplace_trust(host: str, decision: Optional[bool], server_url: str = "") -> None:
+def _maybe_declare_marketplace_trust(host: str, decision: bool | None, server_url: str = "") -> None:
     """Declare *host* in the user-scope ``autoMode.environment`` — if asked to.
 
     This is the one thing ``agnes init`` does outside the workspace it was
@@ -405,12 +403,12 @@ init_app = typer.Typer(help="Bootstrap an analyst workspace in this directory")
 
 @init_app.callback(invoke_without_command=True)
 def init(
-    server_url: Optional[str] = typer.Option(
+    server_url: str | None = typer.Option(
         None,
         "--server-url",
         help="Agnes server URL. Required unless --bundle is provided.",
     ),
-    token: Optional[str] = typer.Option(
+    token: str | None = typer.Option(
         None,
         "--token",
         help=(
@@ -420,7 +418,7 @@ def init(
             "listings to every other user on the machine."
         ),
     ),
-    token_file: Optional[str] = typer.Option(
+    token_file: str | None = typer.Option(
         None,
         "--token-file",
         help=(
@@ -431,7 +429,7 @@ def init(
             "process table."
         ),
     ),
-    bundle: Optional[str] = typer.Option(
+    bundle: str | None = typer.Option(
         None,
         "--bundle",
         help=(
@@ -440,6 +438,18 @@ def init(
             "exchanges the embedded setup token for a PAT automatically — "
             "no --server-url or --token required. The bundle is one-use "
             "and its .agnes-bundle.json is deleted from disk after exchange."
+        ),
+    ),
+    setup_code: str | None = typer.Option(
+        None,
+        "--setup-code",
+        help=(
+            "Single-use setup code from the web app's 'set up Agnes' prompt "
+            "(also read from AGNES_SETUP_CODE). Exchanged for a PAT via "
+            "POST /cli/auth/exchange — the same request `agnes auth login` "
+            "makes — before any other token source is consulted. Takes "
+            "precedence over --token, --token-file, AGNES_TOKEN, and a "
+            "saved token.json."
         ),
     ),
     force: bool = typer.Option(False, "--force", help="Re-initialize an existing workspace"),
@@ -456,7 +466,7 @@ def init(
             "your stack."
         ),
     ),
-    trust_marketplace_host: Optional[bool] = typer.Option(
+    trust_marketplace_host: bool | None = typer.Option(
         None,
         "--trust-marketplace-host/--no-trust-marketplace-host",
         help=(
@@ -469,7 +479,7 @@ def init(
             "when the marketplace is first cloned."
         ),
     ),
-    workspace_str: Optional[str] = typer.Option(None, "--workspace", help="Target dir (default: cwd)"),
+    workspace_str: str | None = typer.Option(None, "--workspace", help="Target dir (default: cwd)"),
     skip_materialize: bool = typer.Option(
         True,
         "--skip-materialize/--materialize",
@@ -514,7 +524,7 @@ def init(
                             f"{workspace} is {unsafe_reason} — initializing here "
                             "would scatter .claude/, .agnes/ and workspace files "
                             "across it. Create a dedicated workspace folder "
-                            "(e.g. ~/Desktop/Agnes), cd into it, and re-run "
+                            "(e.g. ~/Agnes), cd into it, and re-run "
                             "`agnes init` from there."
                         ),
                     }
@@ -531,7 +541,7 @@ def init(
     # Precedence after bundle handling: --server-url overrides the bundle's
     # server_url if both are given (unusual but safe).
     # ------------------------------------------------------------------
-    bundle_json_path: Optional[Path] = None
+    bundle_json_path: Path | None = None
     if bundle:
         bundle_path = Path(bundle).expanduser().resolve()
         try:
@@ -725,14 +735,67 @@ def init(
     server_url = server_url.rstrip("/")
 
     # ------------------------------------------------------------------
+    # --setup-code: exchange a single-use code minted by the web app's
+    # "set up Agnes" prompt for a PAT — the SAME request/response shape and
+    # storage as `agnes auth login`'s browser flow (`POST /cli/auth/exchange`
+    # + `save_token`, both in `cli.commands.auth`). Takes precedence over
+    # EVERY other token source below: the "universal setup prompt" always
+    # names `--token-file ~/.agnes/token` defensively, and a fresh setup
+    # code pasted alongside it must win, not lose to a stale or absent file.
+    # ------------------------------------------------------------------
+    setup_code = setup_code or os.environ.get("AGNES_SETUP_CODE", "").strip() or None
+    if setup_code:
+        import socket
+
+        from cli.commands.auth import ExchangeCodeError, exchange_cli_auth_code
+
+        try:
+            token_name = f"onboard {socket.gethostname()}"[:80]
+            exchange_data = exchange_cli_auth_code(setup_code, server_url=server_url, token_name=token_name)
+        except ExchangeCodeError as exc:
+            if exc.status_code is None:
+                typer.echo(
+                    render_error(
+                        0,
+                        {
+                            "detail": {
+                                "kind": "server_unreachable",
+                                "hint": f"Cannot reach {server_url} — check network or server status",
+                                "message": str(exc),
+                            }
+                        },
+                    ),
+                    err=True,
+                )
+            else:
+                typer.echo(
+                    render_error(
+                        exc.status_code,
+                        {
+                            "detail": {
+                                "kind": "auth_failed",
+                                "hint": (
+                                    "Setup code invalid, expired, or already used. Open "
+                                    f"{server_url}/home and copy a fresh setup prompt."
+                                ),
+                            }
+                        },
+                    ),
+                    err=True,
+                )
+            raise typer.Exit(1) from exc
+        token = exchange_data.get("token")
+
+    # ------------------------------------------------------------------
     # Resolve the token. Precedence (highest to lowest):
-    #   1. explicit --token flag
-    #   2. --token-file flag
-    #   3. AGNES_TOKEN env var
-    #   4. ~/.config/agnes/token.json (saved by `agnes auth login` /
+    #   1. --setup-code (already applied above, unconditionally)
+    #   2. explicit --token flag
+    #   3. --token-file flag
+    #   4. AGNES_TOKEN env var
+    #   5. ~/.config/agnes/token.json (saved by `agnes auth login` /
     #      `agnes auth import-token`) — M1 bug fix: was missing before
-    #   5. --bundle exchange result (already set above as `token`)
-    #   6. → error
+    #   6. --bundle exchange result (already set above as `token`)
+    #   7. → error
     #
     # --token-file and AGNES_TOKEN exist so the PAT never has to travel in
     # argv, where shell history and the process table both expose it. This
@@ -1076,7 +1139,7 @@ def init(
             try:
                 from src.initial_workspace import _prune_backups, _unique_bak_path
 
-                ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
                 backup_path = _unique_bak_path(workspace / f"CLAUDE.md.bak.{ts}")
                 backup_path.write_bytes(claude_md.read_bytes())
                 # #1476: bound backup growth — keep only the most recent few.
@@ -1127,7 +1190,14 @@ def init(
             settings_path.parent.mkdir(parents=True, exist_ok=True)
             settings_path.write_text(
                 json.dumps(
-                    {"model": "sonnet", "permissions": {"allow": ["Read", "Bash", "Bash(agnes *)", "Grep", "Glob"]}},
+                    # Scoped to THIS workspace (project settings), applied once the
+                    # person trusts the folder. Pre-approves every `agnes` command in
+                    # any permission mode; everything else keeps the person's own
+                    # mode (auto-mode classifier on Pro/Max/Team, a prompt in Manual).
+                    # The former bare "Bash" entry pre-approved every shell command in
+                    # the workspace regardless of the person's mode — narrowed after external review
+                    # (see docs/superpowers/specs/2026-09-03-universal-setup-prompt-design.md §12).
+                    {"model": "sonnet", "permissions": {"allow": ["Read", "Grep", "Glob", "Bash(agnes *)"]}},
                     indent=2,
                 ),
                 encoding="utf-8",
@@ -1281,7 +1351,7 @@ def init(
             # branch only fires on a broken install. Better than crashing.
             template = "# Agnes workspace\n\nCreated: {created_at}\nServer: {server_url}\n"
         workspace_md = (
-            template.replace("{created_at}", datetime.now(timezone.utc).isoformat())
+            template.replace("{created_at}", datetime.now(UTC).isoformat())
             .replace("{server_url}", server_url)
             .replace("{workspace_path}", str(workspace))
         )
@@ -1326,7 +1396,7 @@ def init(
         except Exception:
             agnes_version = "unknown"
         sentinel.write_text(
-            f"completed_at: {datetime.now(timezone.utc).isoformat()}\n"
+            f"completed_at: {datetime.now(UTC).isoformat()}\n"
             f"agnes_version: {agnes_version}\n"
             f"server_url: {server_url}\n",
             encoding="utf-8",

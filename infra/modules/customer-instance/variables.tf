@@ -53,16 +53,28 @@ variable "prod_instance" {
     # apply: the provider's own default is false, and a module that never
     # declares the attribute hands the provider that default every time.
     deletion_protection = optional(bool, false)
-    image_tag           = optional(string, "stable")
-    upgrade_mode        = optional(string, "auto")
+    # "rapid" = every main merge; "daily" = promoted once a day (docs/RELEASING.md).
+    # Older names still move with them: "stable" (the default) for rapid, "standard" for daily.
+    image_tag    = optional(string, "stable")
+    upgrade_mode = optional(string, "auto")
     # Standard 5-field cron expression consumed by startup-script.sh.tpl's
     # crontab install line. Default matches the historical fixed cadence —
     # override to reduce upgrade-triggered blips on a customer-facing
     # instance (e.g. a nightly window) while dev/staging instances stay on fast
     # iteration.
     upgrade_schedule = optional(string, "*/5 * * * *")
-    tls_mode         = optional(string, "caddy")
-    domain           = optional(string, "")
+    # Upper bound (seconds) on how long agnes-auto-upgrade may defer a
+    # pending recreate because a sync / data-refresh is in flight. Null (the
+    # default) keeps the unbounded wait every instance has had until now:
+    # the upgrade lands only once the box is idle, which is what a
+    # production instance wants. `"0"` disables the defer outright — the
+    # right setting for a dev VM, where an interrupted refresh is re-run by
+    # the scheduler and a deploy that waits hours on it is the real cost.
+    # A string (not a number) so "" can mean "write no env line at all",
+    # the same shape chat_provider uses.
+    upgrade_max_defer_seconds = optional(string, "")
+    tls_mode                  = optional(string, "caddy")
+    domain                    = optional(string, "")
     # Hostname being migrated AWAY from. When set, Caddy serves it alongside
     # `domain` and 308s every request onto `domain` (see the Caddyfile's
     # second site block), so old bookmarks / `agnes` CLI configs / MCP
@@ -92,21 +104,6 @@ variable "prod_instance" {
     # to the VM from it any more — drop the line from your root when convenient.
     ui_layout = optional(string, "")
     theme     = optional(string, "")
-    # Experience preset (app >= 0.83.1). `redesign` flips the app-side
-    # DEFAULTS of the coupled knobs (theme -> paper, features.
-    # stack_auto_membership -> on); any per-knob setting — the `theme` field
-    # above, or instance.yaml — still wins, so don't set both this and
-    # `theme` unless you mean to pin a divergence. Chrome layout is NO LONGER
-    # part of the coupling: the rail is unconditional.
-    # First-boot seed only (D1, 2026-08): a non-empty value is written into
-    # instance.yaml's `instance.experience` the FIRST time this VM boots
-    # (never on a later apply/recreate) — the admin UI
-    # (`/admin/server-config`) owns it from day 2 onward. Empty (the default)
-    # seeds nothing, so the instance keeps whatever `instance.experience`
-    # already says in instance.yaml, or the app's `redesign` default.
-    #   experience: "" | "redesign" (app default)
-    # `classic` is RETIRED and rejected below — same reasoning as ui_layout.
-    experience = optional(string, "")
     # Container memory caps written to /opt/agnes/.env and read by
     # docker-compose.yml (mem_limit: $${AGNES_APP_MEM_LIMIT:-4g}). "auto"
     # (the default, TCRD-296) defers sizing to the box the startup script
@@ -393,8 +390,8 @@ variable "prod_instance" {
     # text_primary / text_secondary -> --ds-text-primary / --ds-text-secondary,
     # success / warning / error -> --ds-accent-{success,warn,danger}-ink); see
     # THEME_CSS_VAR_MAP in app/instance_config.py. font_primary / radius stay
-    # legacy-only (no single --ds-* equivalent) and font_url is a stylesheet URL,
-    # not a CSS variable. Values are free-form CSS (hex, rgba(), font stacks) —
+    # legacy-only (no single --ds-* equivalent). Values are free-form CSS (hex,
+    # rgba(), font stacks) —
     # only the keys you set are written. This generic recolor is independent of
     # the named `theme` preset above and composes with it: a preset picks the
     # base palette, theme_colors overrides individual tokens on top.
@@ -411,7 +408,6 @@ variable "prod_instance" {
       warning        = optional(string)
       error          = optional(string)
       font_primary   = optional(string)
-      font_url       = optional(string)
       radius         = optional(string)
     }), {})
 
@@ -457,11 +453,6 @@ variable "prod_instance" {
     error_message = "prod_instance.theme must be \"\", \"blue\", \"navy\", \"dark\", \"auto\" or \"paper\"."
   }
 
-  # Same silent-fallback hazard: the app resolves an unrecognised preset
-  # value to `redesign` without a word (see get_experience / the `experience`
-  # entry in app/switches.py), so a typo here would look applied and do
-  # nothing. Catch it at plan time. `classic` is retired for the same reason
-  # `topnav` is above — it names a behavior the app no longer has.
   # The app resolves an unknown chat.provider by REFUSING the ChatManager at
   # boot (app/main.py provider allowlist) — loud, but only at runtime on the
   # VM. Catch the typo (and the engine-less kai-agent pin, which would refuse
@@ -477,11 +468,6 @@ variable "prod_instance" {
   }
 
   validation {
-    condition     = contains(["", "redesign"], var.prod_instance.experience)
-    error_message = "prod_instance.experience must be \"\" or \"redesign\". The \"classic\" experience was retired (Wave 0, 2026-08) — remove the line."
-  }
-
-  validation {
     condition     = var.prod_instance.otlp_headers_secret == "" || var.prod_instance.otlp_endpoint != ""
     error_message = "prod_instance.otlp_headers_secret is set but otlp_endpoint is empty — the headers are the collector's credential and mean nothing without a collector to send to."
   }
@@ -494,6 +480,16 @@ variable "prod_instance" {
   validation {
     condition     = var.prod_instance.extraction_worker_replicas >= 1 && var.prod_instance.extraction_worker_replicas <= 32
     error_message = "prod_instance.extraction_worker_replicas must be between 1 and 32."
+  }
+
+  # The host script writes whatever string is given straight into an env line
+  # (see startup-script.sh.tpl) and treats anything that doesn't parse as a
+  # non-negative integer as "unbounded defer" — the opposite of what a typo
+  # here usually means to convey. Catch it at plan time instead (Devin Review
+  # on #2453).
+  validation {
+    condition     = var.prod_instance.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", var.prod_instance.upgrade_max_defer_seconds))
+    error_message = "prod_instance.upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
   }
 
   validation {
@@ -546,9 +542,6 @@ variable "dev_instances" {
     # type, so a bare entry in a caller's list would never reach the module.
     ui_layout = optional(string, "")
     theme     = optional(string, "")
-    # Experience preset — see prod_instance.experience (one-line redesign
-    # adoption; per-knob settings win; reaches the VM on creation/recreate).
-    experience = optional(string, "")
     # Role label used by per-VM OAuth secret naming
     # (var.oauth_secret_name_template `{role}` placeholder), VM tagging in
     # downstream cron/log filters, and dev_defaults selection. Defaults to
@@ -615,6 +608,9 @@ variable "dev_instances" {
     chat_provider = optional(string, "")
     # See prod_instance for the rationale; same default.
     upgrade_schedule = optional(string, "*/5 * * * *")
+    # See prod_instance for the rationale; same default ("" = unbounded,
+    # today's behavior). Must be on the type or Terraform drops it silently.
+    upgrade_max_defer_seconds = optional(string, "")
 
     # Vendor-neutral per-instance branding — see prod_instance for the full
     # contract (seeded into /data/state/instance.yaml on FIRST boot; unset =
@@ -643,7 +639,6 @@ variable "dev_instances" {
       warning        = optional(string)
       error          = optional(string)
       font_primary   = optional(string)
-      font_url       = optional(string)
       radius         = optional(string)
     }), {})
     custom_scripts = optional(list(object({
@@ -681,14 +676,6 @@ variable "dev_instances" {
     error_message = "each dev_instances[].theme must be \"\", \"blue\", \"navy\", \"dark\", \"auto\" or \"paper\"."
   }
 
-  # Same silent-fallback hazard as prod_instance.experience above, and the
-  # same retirement of "classic".
-  validation {
-    condition = alltrue([
-      for i in var.dev_instances : contains(["", "redesign"], i.experience)
-    ])
-    error_message = "each dev_instances[].experience must be \"\" or \"redesign\". The \"classic\" experience was retired (Wave 0, 2026-08) — remove the line."
-  }
 
   # Same plan-time guards as prod_instance.chat_provider — see there.
   validation {
@@ -720,6 +707,15 @@ variable "dev_instances" {
       for i in var.dev_instances : i.extraction_worker_replicas >= 1 && i.extraction_worker_replicas <= 32
     ])
     error_message = "each dev_instances[].extraction_worker_replicas must be between 1 and 32."
+  }
+
+  # Same plan-time guard as prod_instance.upgrade_max_defer_seconds — see
+  # there.
+  validation {
+    condition = alltrue([
+      for i in var.dev_instances : i.upgrade_max_defer_seconds == "" || can(regex("^[0-9]+$", i.upgrade_max_defer_seconds))
+    ])
+    error_message = "each dev_instances[].upgrade_max_defer_seconds must be \"\" or a non-negative integer string (e.g. \"3600\")."
   }
 
   validation {
@@ -813,6 +809,63 @@ variable "keboola_stack_url" {
   default     = ""
 }
 
+variable "pin_keboola_endpoints" {
+  description = <<-EOT
+    Pin the Keboola credential endpoints — `data_source.keboola.stack_url`,
+    `auth.keboola.stack_url`, `auth.keboola.oauth_host` — to
+    `keboola_stack_url` via AGNES_CONFIG_ENDPOINT_LOCKS (#2515). Those fields
+    are where the Storage token and the OAuth client secret are SENT, and
+    they are editable in /admin/server-config — so an admin could otherwise
+    redirect a credential they never see in clear. Pinned means: this value is
+    what the runtime uses, the admin panel renders the field read-only, and a
+    save touching it is refused (409).
+
+    OFF by default, and deliberately so. It asserts that ONE stack URL serves
+    both the data source and the auth provider, which is the ordinary
+    deployment but not a guarantee: an instance whose `auth.keboola.*` points
+    somewhere else would have its sign-in re-pointed by the pin. Turn it on
+    per instance once you have confirmed the single-stack assumption holds —
+    the app-side default is "nothing pinned", so until then behaviour is
+    unchanged. A no-op unless `keboola_stack_url` is set.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "config_endpoint_locks" {
+  description = <<-EOT
+    Extra AGNES_CONFIG_ENDPOINT_LOCKS entries, comma-separated
+    `<dotted.key.path>=<value>` (#2515), merged with whatever
+    `pin_keboola_endpoints` contributes. This is the escape hatch for
+    everything that convenience flag does not cover: `data_source.databricks.
+    host`, or a deployment whose auth stack differs from its data stack.
+
+    Only these four paths are lockable — `auth.keboola.stack_url`,
+    `auth.keboola.oauth_host`, `data_source.keboola.stack_url`,
+    `data_source.databricks.host`. Anything else is dropped by the app with a
+    warning naming the path.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "llm_base_url_host_allowlist" {
+  description = <<-EOT
+    Hosts an `ai.provider: openai_compat` endpoint may be pointed at
+    (comma-separated `host[:port]`) — AGNES_LLM_BASE_URL_HOST_ALLOWLIST
+    (#2515). The resolved `ai.api_key` is sent there as a bearer token and
+    `ai.base_url` is admin-editable, so the destination is pinned by the
+    deployment rather than by whoever can reach the config editor.
+
+    DEFAULT-CLOSED on the app side: empty allows nothing. An instance on the
+    shipped `ai.provider: anthropic` never reads `base_url`, so leaving this
+    empty is correct for it; set it only when running a LiteLLM/vLLM/
+    OpenRouter endpoint.
+  EOT
+  type        = string
+  default     = ""
+}
+
 variable "image_repo" {
   description = <<-EOT
     Docker image repo the instance runs (and extracts host artifacts from).
@@ -829,6 +882,96 @@ variable "image_repo" {
   EOT
   type        = string
   default     = "ghcr.io/keboola/agnes-the-ai-analyst"
+}
+
+# The value is written unquoted into /opt/agnes/.env, which bash sources and
+# docker compose interpolates, so the validation admits nothing beyond a
+# lowercase Docker reference, [host[:port]/]path[:tag]@sha256:<digest>.
+# Terraform 1.7 validations cannot share a local: keep the two copies of each
+# pattern identical (tests/test_third_party_image_pins.py).
+variable "caddy_image" {
+  description = <<-EOT
+    Digest-pinned image reference for the Caddy reverse proxy (the `caddy`
+    compose service), e.g. "<registry>/caddy@sha256:<digest>". Empty (the
+    default) keeps the compose files' own `caddy:2-alpine`.
+
+    When set, written into /opt/agnes/.env as AGNES_CADDY_IMAGE, which docker
+    compose interpolates at boot and on every agnes-auto-upgrade tick. Like
+    every startup-script input it reaches an existing VM on its next recreate.
+    Must end in an `@sha256:` digest, optionally after a `:tag`. A tag-only
+    reference is refused: agnes-auto-upgrade pulls a moved tag but does not
+    recreate the container for it, so a tag would not be a pin.
+
+    The image must run as root: the module pre-creates the host /data/caddy
+    that backs the container's /data as 0700 root:root, so a Caddy running as
+    any other uid cannot write its certificate store.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.caddy_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.caddy_image))
+    error_message = "caddy_image must be empty or a lowercase Docker image reference, [host[:port]/]path[:tag]@sha256:<64 hex> (e.g. registry.example/caddy@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.caddy_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.caddy_image))
+    error_message = "caddy_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
+  }
+}
+
+variable "postgres_image" {
+  description = <<-EOT
+    Digest-pinned image reference for every Postgres side-car the module
+    runs — the app-state `postgres` service and, where enabled,
+    `kai-agent-pg` and `dispatcher-pg` — e.g.
+    "<registry>/postgres@sha256:<digest>". Empty (the default) keeps
+    `postgres:16-alpine`.
+
+    The digest must be of the Alpine variant of the official `postgres`
+    image, or of an image with the same `postgres` user (uid 70) and the
+    same entrypoint, at the major version the instance already runs. The
+    module creates and owns the data directories of the `postgres`,
+    `dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image
+    whose `postgres` user has another uid (the Debian variants use 999)
+    cannot open them, and Postgres does not start on a data directory from
+    another major version.
+
+    When set, written into /opt/agnes/.env as AGNES_POSTGRES_IMAGE, which
+    docker compose interpolates at boot and on every agnes-auto-upgrade tick.
+    Like every startup-script input it reaches an existing VM on its next
+    recreate. Must end in an `@sha256:` digest, optionally after a `:tag`. A
+    tag-only reference is refused: agnes-auto-upgrade pulls a moved tag but
+    does not recreate the container for it, so a tag would not be a pin. The
+    repository's last path component must be exactly `postgres` (refused at
+    plan time otherwise): the opt-in Datadog check and its monitoring-role
+    bootstrap recognise the side-cars by that image name.
+
+    Registry access: same rule as image_repo — a *-docker.pkg.dev host is
+    authenticated with `gcloud auth configure-docker`; any other private
+    registry needs pre-authenticated pull access on the VM.
+  EOT
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]+)?/)?[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*)*(:[a-z0-9_][a-z0-9_.-]{0,127}|(:[a-z0-9_][a-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64})$", var.postgres_image))
+    error_message = "postgres_image must be empty or a lowercase Docker image reference, [host[:port]/]path[:tag]@sha256:<64 hex> (e.g. registry.example/postgres@sha256:<digest>). Path components are lowercase letters and digits joined by a single ., _ or __, or by hyphens, so none may start or end with a separator."
+  }
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("@sha256:[a-f0-9]{64}$", var.postgres_image))
+    error_message = "postgres_image must be pinned by digest, ending in @sha256:<64 lowercase hex> with or without a :tag before it. A tag-only reference is refused because a moved tag would be pulled but not deployed: the auto-upgrade tick does not recreate the container for it."
+  }
+
+  validation {
+    condition     = var.postgres_image == "" || can(regex("(^|/)postgres([:@][^/]*)?$", var.postgres_image))
+    error_message = "postgres_image must name a repository whose last path component is exactly postgres (e.g. registry.example/mirror/postgres@sha256:<digest>): the Datadog Postgres check and its monitoring-role bootstrap recognise the side-cars by that image name, so any other name silently loses database monitoring."
+  }
 }
 
 variable "compose_ref" {
