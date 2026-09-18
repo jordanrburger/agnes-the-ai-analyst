@@ -475,7 +475,7 @@ def test_hard_delete_requires_archived_is_honest_about_a_missing_row(repo):
     assert repo.hard_delete_session("chat_nowhere") is False
 
 
-def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request, tmp_path):
+def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request):
     """Devin #2529 round 11: the conditional delete must be all-or-nothing.
 
     The dangerous interleaving is a restore landing between the archived
@@ -496,7 +496,9 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
     on_postgres = request.node.callspec.params["repo"] == "pg"
     s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     repo.archive_session(s.id)
-    _seed_message(repo, s.id, tmp_path)
+    # The file's own seeding helper (explicit `created_at`), so the row
+    # exists on whichever backend `repo` is bound to.
+    _seed_message(repo, s.id, datetime.now(UTC))
 
     restored = threading.Event()
 
@@ -523,7 +525,12 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
 
             def execute(self, sql, params=None):
                 out = self._inner.execute(sql, params) if params is not None else self._inner.execute(sql)
-                if "DELETE FROM chat_messages" in str(sql):
+                # Pause right after the ARCHIVED PROBE — the real window.
+                # (A pause after the child deletes proves nothing: DuckDB's
+                # own write lock already holds a concurrent UPDATE off until
+                # the delete's statement finishes. The gap that loses data is
+                # between the probe and the first child delete.)
+                if "SELECT 1 FROM chat_sessions" in str(sql):
                     t.start()
                     time.sleep(0.3)
                 return out
@@ -822,69 +829,6 @@ def test_hard_delete_without_the_condition_still_deletes_a_live_session(repo):
 def test_hard_delete_requires_archived_is_honest_about_a_missing_row(repo):
     assert repo.hard_delete_session("chat_nowhere", require_archived=True) is False
     assert repo.hard_delete_session("chat_nowhere") is False
-
-
-def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request, tmp_path):
-    """Devin #2529 round 11: the conditional delete must be all-or-nothing.
-
-    The dangerous interleaving is a restore landing between the archived
-    check and the parent delete: the row survives (the condition fails) but
-    its messages are already gone — a live conversation with an empty
-    transcript. Postgres decides it in one statement; DuckDB serializes
-    archive/restore/delete on one process-wide lock (it is a single-process
-    backend by construction), so the restore either happens entirely before
-    the delete or entirely after it.
-
-    Driven through the repository the way the two racing REQUESTS would, with
-    the restore fired from another thread while the delete runs.
-    """
-    import threading
-
-    on_postgres = request.node.callspec.params["repo"] == "pg"
-    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    repo.archive_session(s.id)
-    _seed_message(repo, s.id, tmp_path)
-
-    started = threading.Event()
-    done = threading.Event()
-
-    def _restore() -> None:
-        started.wait(timeout=5)
-        repo.restore_session(s.id)
-        done.set()
-
-    t = threading.Thread(target=_restore)
-    t.start()
-    started.set()
-    deleted = repo.hard_delete_session(s.id, require_archived=True)
-    done.wait(timeout=5)
-    t.join(timeout=5)
-
-    row = repo.get_session(s.id)
-    if deleted:
-        assert row is None, "a successful delete takes the row with it"
-    else:
-        # The restore won: the conversation is intact, INCLUDING its
-        # messages — the failure mode this test exists for.
-        assert row is not None
-        assert _message_count(repo, s.id, on_postgres) == 1, "a refused delete must not have removed the transcript"
-
-
-def _seed_message(repo, session_id: str, tmp_path) -> None:
-    """One message row on whichever backend `repo` wraps (the Postgres
-    fixture here is the SESSION repository, so its messages are written
-    through the engine directly)."""
-    if hasattr(repo, "append_message"):
-        repo.append_message(session_id=session_id, role="user", content="hello")
-        return
-    with repo._engine.begin() as conn:  # noqa: SLF001 - test-only seeding, same as this file's others
-        conn.execute(
-            sa.text(
-                "INSERT INTO chat_messages (id, session_id, role, content, created_at) "
-                "VALUES (:id, :sid, 'user', 'hello', :now)"
-            ),
-            {"id": f"msg_{uuid.uuid4().hex[:12]}", "sid": session_id, "now": datetime.now(UTC)},
-        )
 
 
 def _message_count(repo, session_id: str, on_postgres: bool) -> int:

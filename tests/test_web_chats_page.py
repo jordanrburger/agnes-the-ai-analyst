@@ -629,6 +629,61 @@ class TestArchiveRestoreDelete:
         assert r.status_code == 200, r.text
         assert web_client.app.state.chat_repo.get_session(sid).archived is True
 
+    def test_the_delete_holds_the_lifecycle_lock_across_its_whole_sequence(self, web_client):
+        """Devin #2529 round 11, the mechanism itself.
+
+        DuckDB cannot remove the children and the parent in one transaction
+        (its FK check does not see same-transaction child deletes), so the
+        conditional delete is three statements — and a restore landing
+        between them kept the conversation but lost its transcript. The
+        backend is single-process by construction, so one process-wide lock
+        over archive/restore/delete IS every writer there is.
+
+        Pinned by OBSERVING the lock rather than by hoping a thread
+        interleaves: while the delete runs, no other thread can take it.
+        """
+        import threading
+
+        from app.chat.persistence import _SESSION_LIFECYCLE_LOCK
+
+        sid = _seed(web_client, title="Locked while deleting", messages=2)
+        repo = web_client.app.state.chat_repo
+        repo.archive_session(sid)
+
+        free_during_delete: list[bool] = []
+        real_conn = repo._conn
+
+        class _ProbingConn:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def execute(self, sql, params=None):
+                out = self._inner.execute(sql, params) if params is not None else self._inner.execute(sql)
+                if "DELETE FROM chat_messages" in str(sql):
+                    def _try_take() -> None:
+                        got = _SESSION_LIFECYCLE_LOCK.acquire(blocking=False)
+                        free_during_delete.append(got)
+                        if got:
+                            _SESSION_LIFECYCLE_LOCK.release()
+
+                    # Another THREAD: the lock is re-entrant for its owner,
+                    # so asking from this one would always succeed.
+                    t = threading.Thread(target=_try_take)
+                    t.start()
+                    t.join(timeout=5)
+                return out
+
+        repo._conn = _ProbingConn(real_conn)
+        try:
+            assert repo.hard_delete_session(sid, require_archived=True) is True
+        finally:
+            repo._conn = real_conn
+
+        assert free_during_delete == [False], "archive/restore must be locked out for the whole delete sequence"
+
     def test_repo_restore_and_hard_delete_are_idempotent_and_honest(self, web_client, monkeypatch):
         repo = web_client.app.state.chat_repo
         sid = _seed(web_client, title="Round trip")
