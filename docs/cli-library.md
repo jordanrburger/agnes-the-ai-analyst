@@ -176,7 +176,9 @@ agnes chat suggestions         [--json]
 - `files` lists the conversation's workspace files (uploaded and
   generated); `files download` streams one straight to disk (never through
   an in-memory buffer), defaulting the local filename to the file's own
-  basename.
+  basename. The download is atomic: it lands beside the
+  destination and replaces it only once the whole file arrived, so a failed
+  or interrupted `--force` overwrite leaves the existing file untouched.
 - `agnes chat transcript` prints the whole thread — never capped at one
   page — in the same markdown layout the web's "Copy transcript" button
   produces (header, per-message headings, tool-call `<details>` blocks).
