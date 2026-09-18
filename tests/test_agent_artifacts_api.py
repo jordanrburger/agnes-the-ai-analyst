@@ -585,6 +585,151 @@ def test_download_artifact_streams_bytes(env, monkeypatch):
     assert 'attachment; filename="report.csv"' in r.headers["content-disposition"]
 
 
+class _StreamingFakeStore:
+    """Object store that serves a download the way S3 does: lazily, in chunks,
+    with `open_stream`. `before_first_chunk` (if set) is waited on inside the
+    FIRST chunk read — the blocking network call, staged."""
+
+    def __init__(self, blobs: dict[str, bytes], *, chunk_size: int = 4, before_first_chunk=None):
+        self.blobs = blobs
+        self.chunk_size = chunk_size
+        self.before_first_chunk = before_first_chunk
+        self.chunks_served = 0
+        self.get_bytes_calls = 0
+        self.closed = 0
+
+    def get_bytes(self, key: str):
+        self.get_bytes_calls += 1
+        # Gated too, so a test that stages a slow transfer stages it for the
+        # whole-object read as well — otherwise it would only prove the point
+        # against the streaming path.
+        if self.before_first_chunk is not None:
+            assert self.before_first_chunk.wait(10), "the gated download was never released"
+        return self.blobs.get(key)
+
+    def open_stream(self, key: str, *, chunk_size: int | None = None):
+        data = self.blobs.get(key)
+        if data is None:
+            return None
+        size = chunk_size or self.chunk_size
+        store = self
+
+        def _chunks():
+            try:
+                first = True
+                for start in range(0, len(data), size):
+                    if first and store.before_first_chunk is not None:
+                        assert store.before_first_chunk.wait(10), "the gated download was never released"
+                    first = False
+                    store.chunks_served += 1
+                    yield data[start : start + size]
+            finally:
+                store.closed += 1
+
+        return _chunks()
+
+
+def test_download_artifact_streams_in_chunks_without_buffering_the_object(env, monkeypatch):
+    """Devin review round 5: the download used to call the store's blocking
+    `get_bytes` inline, holding the whole object in memory per request. It now
+    pulls the store's own lazy reader, so memory is one chunk at a time and
+    the whole-object read is never used when the store can stream."""
+    from app.api import agent_sessions
+
+    session_id = _create_session(env, monkeypatch)
+    payload = b"0123456789abcdefghij"
+    key = f"agent-artifacts/{session_id}/report.csv"
+    store = _StreamingFakeStore({key: payload}, chunk_size=4)
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
+    artifact_id = _seed_artifact(session_id, env["agent_id"], object_key=key)
+
+    r = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"])
+    )
+    assert r.status_code == 200
+    assert r.content == payload
+    assert store.chunks_served == 5, "the object was not read in chunks"
+    assert store.get_bytes_calls == 0, "the whole object was buffered despite a streaming store"
+    assert store.closed == 1, "the underlying response was never closed"
+
+
+def test_a_missing_object_is_still_a_clean_404_on_the_streaming_path(env, monkeypatch):
+    """The stream is opened before the response starts, so a row whose blob is
+    gone is a 404 rather than an empty 200."""
+    from app.api import agent_sessions
+
+    session_id = _create_session(env, monkeypatch)
+    store = _StreamingFakeStore({})
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
+    artifact_id = _seed_artifact(session_id, env["agent_id"], object_key="agent-artifacts/gone.csv")
+
+    r = env["client"].get(
+        f"/api/v1/sessions/{session_id}/artifacts/{artifact_id}", headers=_auth(env["owner_token"])
+    )
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "artifact_not_found"
+
+
+def test_a_slow_download_leaves_the_event_loop_free(env, monkeypatch):
+    """The store's reads are blocking network calls. Run inline they stall the
+    event loop for the whole transfer, so every other request on that loop
+    waits behind one download.
+
+    Driven on ONE event loop on purpose: `TestClient` gives each request its
+    own portal (and therefore its own loop), so it cannot observe loop
+    blocking at all — the route is awaited directly instead, with a plain
+    ticker task as the thing that must keep running while the download is
+    parked inside its first (gated) chunk read.
+    """
+    import threading
+    from types import SimpleNamespace
+
+    from app.api import agent_sessions
+
+    session_id = _create_session(env, monkeypatch)
+    key = f"agent-artifacts/{session_id}/big.csv"
+    release = threading.Event()
+    store = _StreamingFakeStore({key: b"x" * 64}, chunk_size=8, before_first_chunk=release)
+    monkeypatch.setattr(agent_sessions, "object_store", lambda: store)
+    artifact_id = _seed_artifact(session_id, env["agent_id"], object_key=key)
+
+    principal = SimpleNamespace(session=SimpleNamespace(id=session_id))
+
+    async def _run():
+        ticks = 0
+
+        async def _ticker():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.005)
+                ticks += 1
+
+        ticker = asyncio.create_task(_ticker())
+        response = await agent_sessions.download_session_artifact(
+            artifact_id, False, principal  # type: ignore[arg-type]
+        )
+
+        async def _collect() -> bytes:
+            return b"".join([chunk async for chunk in response.body_iterator])
+
+        consumer = asyncio.create_task(_collect())
+        # Let the body reach its first (gated) chunk read and sit there.
+        before = ticks
+        await asyncio.sleep(0.1)
+        parked_ticks = ticks - before
+        assert not consumer.done(), "the body finished before it could be observed parked"
+        assert parked_ticks > 0, "the event loop was blocked by the download's object-store read"
+
+        release.set()
+        body = await consumer
+        ticker.cancel()
+        return body, parked_ticks
+
+    body, parked_ticks = asyncio.run(_run())
+    assert body == b"x" * 64
+    assert parked_ticks >= 1
+
+
 def test_download_artifact_sanitizes_filename_in_header(env, monkeypatch):
     import app.api.agent_sessions as agent_sessions
 

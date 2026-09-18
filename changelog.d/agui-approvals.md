@@ -36,6 +36,12 @@
 - A duplicate approval decision on the embedded engine no longer terminates the
   stream: the request id is claimed once, and a second decision for it is
   dropped instead of being posted upstream a second time.
+- Downloading a session artifact no longer stalls the rest of the API while it
+  transfers, and no longer holds the whole file in memory: the object store is
+  read lazily, a chunk at a time, off the event loop.
+- A turn that lost its lease can no longer cancel the turn that replaced it —
+  the turn it means is now verified inside the runner's own lock, together with
+  the cancel.
 - An approval card is retired the moment the decision is taken, ahead of the
   round trip to the engine, so a tool line can never complete on screen under a
   card that still has live buttons. A decision that then fails to reach the
