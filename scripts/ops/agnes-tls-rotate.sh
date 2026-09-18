@@ -29,17 +29,20 @@ set -euo pipefail
 ulimit -c 0
 
 cd /opt/agnes
-# Read only the five infra-controlled keys this script needs from
-# /opt/agnes/.env, rather than bash-sourcing the whole file. The .env also
+# Read only the infra-controlled keys this script needs from
+# /opt/agnes/.env, rather than bash-sourcing the whole file. (Deliberately
+# no count here: it went stale twice. The set is the assignments below plus
+# the profile signals read inline in the compose block, one of which is a
+# secret and is therefore only ever tested, never assigned.) The .env also
 # holds free-text app config (AGNES_INSTANCE_CUSTOM_PREAMBLE,
 # AGNES_INSTANCE_BRAND, …) whose values can contain shell metacharacters
 # (backticks, `>`, `$`, quotes); `. .env` executes those and aborts under
 # `set -e`, which would silently stop daily cert rotation. Docker Compose
 # parses .env with its own safe parser, so only host-side sourcing was
-# affected. These five are all infra-controlled URLs / a path / a domain /
-# an X.509 subject — no free text; the VALUE is never shell-evaluated
-# (TLS_CSR_SUBJECT keeps its spaces/commas — only surrounding quotes are
-# stripped).
+# affected. They are all infra-controlled URLs / a path / a domain / an
+# X.509 subject / overlay and profile lists / a replica count — no free
+# text; the VALUE is never shell-evaluated (TLS_CSR_SUBJECT keeps its
+# spaces/commas — only surrounding quotes are stripped).
 _env_get() {
   grep -m1 -E "^$1=" /opt/agnes/.env 2>/dev/null \
     | sed -e "s/^$1=//" -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/" || true
@@ -50,7 +53,19 @@ TLS_PRIVKEY_URL="$(_env_get TLS_PRIVKEY_URL)"
 TLS_CSR_SUBJECT="$(_env_get TLS_CSR_SUBJECT)"
 DOMAIN="$(_env_get DOMAIN)"
 STATE_DIR="$(_env_get STATE_DIR)"
-export TLS_FULLCHAIN_URL TLS_PRIVKEY_URL TLS_CSR_SUBJECT DOMAIN STATE_DIR
+# COMPOSE_FILE is the reconcile CANDIDATE, not the answer — the deploy layer
+# writes overlays here that no resolver knows about (dispatcher, m-tier,
+# kai-agent). See the compose block at the bottom.
+COMPOSE_FILE="$(_env_get COMPOSE_FILE)"
+# extraction-worker replica count, written by startup-script.sh.tpl from the
+# module's `extraction_worker_replicas`. Same read and same `:-1` default as
+# agnes-auto-upgrade.sh; see the --scale block in the recreate branch.
+EXTRACTION_WORKER_REPLICAS="$(_env_get AGNES_EXTRACTION_WORKER_REPLICAS)"
+# Profiles the deploy layer configured (e.g. the m-tier topology's
+# `COMPOSE_PROFILES=mtier`). Folded into explicit flags in the compose block.
+COMPOSE_PROFILES="$(_env_get COMPOSE_PROFILES)"
+export TLS_FULLCHAIN_URL TLS_PRIVKEY_URL TLS_CSR_SUBJECT DOMAIN STATE_DIR COMPOSE_FILE \
+       EXTRACTION_WORKER_REPLICAS COMPOSE_PROFILES
 
 [ -n "${TLS_FULLCHAIN_URL:-}" ] || { echo "TLS_FULLCHAIN_URL empty — nothing to rotate"; exit 0; }
 
@@ -199,24 +214,130 @@ if ! refetch "$TLS_FULLCHAIN_URL" "$CERT_DIR/fullchain.pem" 644 cert; then
 fi
 
 if [ "$CHANGED" -eq 1 ]; then
-  # Array form (vs. word-split string) — quoted expansion is the
-  # modern bash idiom for arg lists, defensive against future filename
-  # weirdness. ps --status flag requires Compose v2.6.1+; if your VMs
-  # are older, replace with `ps --format '{{.Service}} {{.State}}'`
-  # and filter on the State column.
-  COMPOSE_FILES=( -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.host-mount.yml -f docker-compose.tls.yml )
-  if docker compose "${COMPOSE_FILES[@]}" --profile tls ps --status=running --format '{{.Service}}' 2>/dev/null | grep -q '^caddy$'; then
+  # The overlay chain comes from the single shared resolver, never from a
+  # list kept here: it is what knows whether this instance runs the
+  # postgres side-car, and reconciling it against /opt/agnes/.env keeps the
+  # deploy-layer overlays this script has no opinion about. Sourced by
+  # absolute path, as agnes-auto-upgrade.sh does it.
+  #
+  # Its absence is not fatal on its own. The reload below only signals a
+  # container that is already running, so it stays available; only the
+  # `up -d` that RECREATES services needs an authoritative chain, and that
+  # one refuses rather than guessing.
+  RESOLVER="/opt/agnes/scripts/ops/agnes-compose-file.sh"
+  RESOLVED=0
+  if [ -f "$RESOLVER" ]; then
+    # shellcheck source=./agnes-compose-file.sh
+    . "$RESOLVER"
+    COMPOSE_FILE="$(agnes_compose_file_reconcile \
+      "$(agnes_resolve_compose_file /opt/agnes "$STATE_DIR")" "${COMPOSE_FILE:-}")"
+    RESOLVED=1
+  else
+    echo "WARN: $RESOLVER missing — reloading a running caddy from /opt/agnes/.env's own COMPOSE_FILE, but the stack will not be recreated from a guessed chain" >&2
+  fi
+  export COMPOSE_FILE
+  echo "$(date -Is) compose overlays: $COMPOSE_FILE"
+
+  # This block manages the BASE `caddy` service. The role-split overlay
+  # terminates TLS upstream instead (deploy/caddy/Caddyfile.mtier serves a
+  # plain :8080), so there is nothing here to reload — and asking compose
+  # for a tls-profile project there is not even valid, because the overlay
+  # puts `app` behind the `standalone` profile while base `caddy` still
+  # declares `depends_on: app`.
+  case ":$COMPOSE_FILE:" in
+    *":docker-compose.mtier.yml:"*)
+      echo "$(date -Is) role-split topology — TLS is terminated upstream of the base caddy service; certs rotated, stack untouched"
+      exit 0
+      ;;
+  esac
+
+  # Docker compose ignores COMPOSE_PROFILES entirely the moment ANY
+  # --profile flag is present, and every call below passes one. So each
+  # profile this instance actually runs has to become a flag here too, or a
+  # recovery that finds Caddy AND a sidecar down brings up the base and TLS
+  # services and leaves the apps-runner / egress proxy behind. Same assembly
+  # as agnes-auto-upgrade.sh, including the guards against a profile the
+  # .env already carries being appended twice.
+  PROFILE_ARGS=()
+  if [ -n "${COMPOSE_PROFILES:-}" ]; then
+    IFS=',' read -ra _cp_list <<< "$COMPOSE_PROFILES"
+    for _cp in "${_cp_list[@]}"; do
+      [ -n "$_cp" ] && PROFILE_ARGS+=( --profile "$_cp" )
+    done
+  fi
+  [[ " ${PROFILE_ARGS[*]-} " == *" tls "* ]] || PROFILE_ARGS+=( --profile tls )
+  APPS_PROFILE_WANTED=0
+  case "$(_env_get AGNES_DATA_APPS_ENABLED)" in
+    1|true|TRUE|yes|on) APPS_PROFILE_WANTED=1 ;;
+  esac
+  # Same sidecar, the chat sandbox runner and the kai-agent engine's
+  # E2B-compatible gateway. The gateway key is a secret: tested, never
+  # assigned and never printed.
+  [ "$(_env_get AGNES_CHAT_PROVIDER)" = "docker" ] && APPS_PROFILE_WANTED=1
+  [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && APPS_PROFILE_WANTED=1
+  if [ "$APPS_PROFILE_WANTED" = "1" ] && [[ " ${PROFILE_ARGS[*]-} " != *" apps "* ]]; then
+    PROFILE_ARGS+=( --profile apps )
+  fi
+  # Derived from the configured egress mode through the shared gate, so this
+  # run can never disagree with the boot script or with the app, which reads
+  # its ChatConfig from the same instance.yaml. Only available when the
+  # resolver was sourced.
+  if [ "$RESOLVED" -eq 1 ] && agnes_chat_egress_allowlist_active "$STATE_DIR" \
+      && [[ " ${PROFILE_ARGS[*]-} " != *" chat-docker-egress "* ]]; then
+    PROFILE_ARGS+=( --profile chat-docker-egress )
+  fi
+
+  # docker compose reads COMPOSE_FILE from the environment, so no -f flags.
+  # ps --status flag requires Compose v2.6.1+; if your VMs are older,
+  # replace with `ps --format '{{.Service}} {{.State}}'` and filter on the
+  # State column.
+  if docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps --status=running --format '{{.Service}}' 2>/dev/null | grep -q '^caddy$'; then
     # Caddy running — graceful reload via SIGUSR1 picks up the new
     # cert without dropping connections.
-    docker compose "${COMPOSE_FILES[@]}" --profile tls kill -s SIGUSR1 caddy >/dev/null 2>&1 \
+    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} kill -s SIGUSR1 caddy >/dev/null 2>&1 \
       && echo "$(date -Is) caddy reloaded" \
       || echo "$(date -Is) caddy reload signal failed"
-  else
+  elif [ "$RESOLVED" -eq 1 ]; then
     # Caddy not running yet — first time certs land on this VM, or
     # operator hasn't brought up the tls profile yet. Flip the stack
     # in place so this script is self-sufficient: no separate manual
     # `docker compose up` step after seeding certs.
+    #
+    # This is a project-wide recreate, so it owes the same two lifecycle
+    # rules agnes-auto-upgrade.sh applies to every bare `up -d`.
     echo "$(date -Is) caddy not running — bringing tls profile up"
-    docker compose "${COMPOSE_FILES[@]}" --profile tls up -d 2>&1 | tail -5
+
+    # `up -d` with no `--scale` re-asserts a service's default replica
+    # count, collapsing a multi-replica extraction lane to one container.
+    # Gated on the reconciled chain carrying the overlay: --scale for a
+    # service the resolved config does not define errors "no such service".
+    SCALE_ARGS=()
+    if [[ ":$COMPOSE_FILE:" == *":docker-compose.extraction.yml:"* ]]; then
+      SCALE_ARGS=( --scale "extraction-worker=${EXTRACTION_WORKER_REPLICAS:-1}" )
+    fi
+
+    # The optional kai-agent engine overlay carries a one-shot migrator that
+    # fails independently of the base stack. `set -o pipefail` is on, so a
+    # strict full-chain `up -d` would abort here before caddy exists — and
+    # the certs are already written, so the next tick sees CHANGED=0 and
+    # never returns. Same split the startup script and agnes-auto-upgrade.sh
+    # apply: base stack strictly with the overlay filtered out, then the
+    # full list tolerantly.
+    if [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
+      _kai_full_compose_file="$COMPOSE_FILE"
+      COMPOSE_FILE=$(printf '%s' "$COMPOSE_FILE" | tr ':' '\n' \
+        | grep -vx 'docker-compose.kai-agent.yml' | paste -sd: -)
+      export COMPOSE_FILE
+      docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"} 2>&1 | tail -5
+      COMPOSE_FILE="$_kai_full_compose_file"
+      export COMPOSE_FILE
+      docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"} 2>&1 | tail -5 \
+        || echo "$(date -Is) kai-agent engine sidecar failed to start; base stack incl. caddy is up — next rotation retries"
+    else
+      docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"} 2>&1 | tail -5
+    fi
+  else
+    echo "ERROR: caddy is not running and $RESOLVER is missing — certs are rotated, but the stack is left exactly as it is rather than recreated from a guessed compose overlay chain" >&2
+    exit 1
   fi
 fi
