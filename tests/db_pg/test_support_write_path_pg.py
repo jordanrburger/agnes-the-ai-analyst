@@ -92,7 +92,7 @@ def test_filing_a_report_mirrors_it(state_backend, seeded_app_both, configured, 
     assert _repo().get(row["id"])["external_key"] == "SUP-7"
 
 
-def test_the_send_reads_the_report_after_the_screenshot_wait(
+def test_the_send_reads_the_row_at_send_time_not_the_creation_snapshot(
     state_backend, seeded_app_both, configured, sends, monkeypatch
 ):
     """The ordering this background task exists to get right.
@@ -105,10 +105,15 @@ def test_the_send_reads_the_report_after_the_screenshot_wait(
 
     Staged rather than raced: `TestClient` drains background tasks before
     returning, so a real concurrent upload cannot be expressed here. Instead
-    the screenshot is written during the wait, from inside the operator
-    webhook that runs just before the send — which is exactly the window a
-    real upload lands in. A send reading the creation snapshot sees nothing;
-    one reading the row at send time sees it.
+    the screenshot is written from inside the operator webhook that runs just
+    before the send — the same window a real upload lands in. A send reading
+    the creation snapshot sees nothing; one reading the row at send time sees
+    it.
+
+    This does NOT exercise the bounded wait itself (no `expect_screenshot`,
+    so the deadline is zero and the loop breaks on its first pass). The
+    deadline path has its own test below, which is where the permanent loss
+    lived.
     """
     _pg_only(state_backend)
 
@@ -235,3 +240,72 @@ def test_a_comment_failure_never_reaches_the_reporter(state_backend, seeded_app_
 
     assert cm["id"], "the comment is stored and the reporter saw a 201"
     assert _repo().list_comments(row["id"])[0]["external_comment_id"] is None
+
+
+def test_a_still_pending_screenshot_defers_the_send_instead_of_losing_it(
+    state_backend, seeded_app_both, configured, sends
+):
+    """The bounded wait's own failure mode.
+
+    The wait gives up after 20s so a failed capture never blocks the operator
+    webhook — but filing on expiry records `external_key`, which takes the row
+    out of the send queue for good, and the attachment rides the file
+    operation with no "attach it later". So a reporter on a slow link would
+    get a ticket with no screenshot and no way to add one.
+
+    Deferring costs at most one retry interval; filing costs the screenshot
+    permanently.
+    """
+    _pg_only(state_backend)
+    import app.api.issues as issues_api
+
+    # Expire the wait immediately rather than sleeping through it.
+    issues_api._SCREENSHOT_WAIT_SEC = 0.0
+    try:
+        row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"], expect_screenshot=True)
+    finally:
+        issues_api._SCREENSHOT_WAIT_SEC = 20.0
+
+    assert sends["file"] == [], "filed without the screenshot that was still coming"
+    assert _repo().get(row["id"])["external_key"] is None, "must stay queued for the worker"
+
+
+def test_the_support_send_survives_a_failing_operator_mirror(
+    state_backend, seeded_app_both, configured, sends, monkeypatch
+):
+    """The direction the other test does not cover: the webhook half raising
+    must not abort the task before the support send."""
+    _pg_only(state_backend)
+
+    def _boom(row, **kwargs):
+        raise RuntimeError("webhook bookkeeping exploded")
+
+    monkeypatch.setattr("app.services.issue_notifier.issues_webhook_url", lambda: "https://ops.example.com/hook")
+    monkeypatch.setattr("app.services.issue_notifier.notify_issue_filed", _boom)
+
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+
+    assert [r["id"] for r in sends["file"]] == [row["id"]]
+
+
+def test_a_second_comment_does_not_overtake_an_unsent_first(state_backend, seeded_app_both, configured, monkeypatch):
+    """Nothing reorders a tracker thread after the fact, and each immediate
+    send is its own background task — so without a guard, two follow-ups
+    posted seconds apart race and support reads them backwards."""
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    sent: list = []
+    monkeypatch.setattr(sender, "post_file", lambda row: sender.SendResult(external_id="SUP-7"))
+    # The first comment's send fails transiently, so it stays unsent.
+    monkeypatch.setattr(sender, "post_comment", lambda c: sender.SendResult())
+
+    c, token = seeded_app_both["client"], seeded_app_both["analyst_token"]
+    row = _file(c, token)
+    first = _comment(c, row["id"], token, "first")
+
+    monkeypatch.setattr(sender, "post_comment", lambda cm: sent.append(cm["id"]) or sender.SendResult(external_id="x"))
+    _comment(c, row["id"], token, "second")
+
+    assert sent == [], "the second must not reach support before the first"
+    assert _repo().list_comments(row["id"])[0]["id"] == first["id"]

@@ -37,11 +37,27 @@ def _repo():
 
 @pytest.fixture
 def configured(monkeypatch):
-    """A fully configured outbound mirror, with the cutover in the past."""
+    """A fully configured outbound mirror, with the cutover in the past.
+
+    **The wire is severed here, not only in the tests that stub it.** Filing a
+    report now schedules a real delivery from the write path, and several
+    tests below call `_file(...)` BEFORE installing their own stub — so
+    without this the 201's background task would run the real `_post`,
+    resolve `intake.example.com` for real, and on a resolver that parks
+    NXDOMAIN at an address (`tests/conftest.py` documents that hazard) open a
+    TLS connection to a stranger and hand it `Authorization: Bearer ssss…`.
+    A test suite must not be able to leak a credential to whoever happens to
+    answer DNS.
+    """
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
     monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) - timedelta(days=7)).isoformat())
-    yield
+    import app.services.support_sender as sender
+
+    def _no_wire(*_a, **_kw):
+        raise AssertionError("a test reached the real HTTP layer; stub post_file/post_comment")
+
+    monkeypatch.setattr(sender, "_post", _no_wire)
 
 
 def _file(client, token: str, *, title: str = "Tables render raw") -> dict:
@@ -313,3 +329,32 @@ def test_a_transient_comment_failure_records_nothing(state_backend, seeded_app_b
     assert sender.deliver_comment(cm) is False
     stored = _repo().list_comments(row["id"])[0]
     assert stored["external_error"] is None and stored["external_comment_id"] is None
+
+
+def test_a_locally_resolved_report_is_not_filed_by_the_delivery_layer(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """The queue excludes resolved reports, but `deliver_report` is what BOTH
+    triggers call, and the write path never goes through that query.
+
+    Reachable today, not hypothetically: the screenshot wait holds the
+    background task for up to 20 seconds, which is room enough for an admin
+    to resolve the report in `/admin/issues`. Filing it then raises a ticket
+    for something already closed, mails the reporter about it, and hands the
+    tracker ownership — so the next snapshot reopens it.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    c = seeded_app_both["client"]
+    row = _file(c, seeded_app_both["analyst_token"])
+    done = c.post(
+        f"/api/admin/issues/{row['id']}/resolve",
+        json={"resolution_note": "fixed"},
+        headers=_auth(seeded_app_both["admin_token"]),
+    )
+    assert done.status_code == 200, done.text
+    calls = _stub(monkeypatch)
+
+    assert sender.deliver_report(row["id"]) is False
+    assert calls["file"] == 0, "no ticket for a report already closed"

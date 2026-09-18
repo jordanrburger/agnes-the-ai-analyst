@@ -421,6 +421,15 @@ def _deliver_report(issue_id: str) -> bool:
         return True  # already filed; nothing to do and nothing to re-send
     if row.get("external_error"):
         return False  # out of the queue until a human clears it
+    if row.get("status") == "resolved":
+        # Same exclusion `list_pending_reports` applies, repeated here
+        # because this function is the one both triggers share. Filing a
+        # report already closed locally raises a ticket for it, MAILS the
+        # reporter about it, and hands the tracker ownership of its status —
+        # so the next inbound snapshot reopens what Agnes shows resolved.
+        # Reachable on the write path today: the screenshot wait holds this
+        # task for up to 20 s, which is room enough for an admin to resolve.
+        return False
     cutover = support_config.cutover_at()
     # `created_at` is NOT NULL, so this reads the column directly rather than
     # guarding it. The guard it replaces defaulted a missing value to SEND,
@@ -469,6 +478,25 @@ def _deliver_comment(comment: dict[str, Any]) -> bool:
     repo = _repo()
     issue = repo.get(str(comment["issue_id"]))
     if issue is None or not issue.get("external_key"):
+        return False
+
+    # **Never overtake an older unsent comment on the same issue.**
+    # The queue query orders a thread by time precisely because nothing
+    # reorders a tracker thread after the fact — but the write path schedules
+    # each comment as its own background task, so two follow-ups posted
+    # seconds apart race, and whichever POST wins is the order support reads.
+    # Deferring to the worker is what puts them back in order: it drains the
+    # thread oldest-first in one pass.
+    pending = repo.list_pending_comments(limit=500)
+    for earlier in pending:
+        if earlier["issue_id"] != comment["issue_id"]:
+            continue
+        if str(earlier["id"]) == str(comment["id"]):
+            break  # this one is the oldest unsent — send it
+        logger.info(
+            "comment %s waits for an older unsent comment on the same issue; leaving it to the retry worker",
+            comment["id"],
+        )
         return False
 
     result = post_comment(comment)

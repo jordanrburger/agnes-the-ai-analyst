@@ -350,10 +350,22 @@ async def create_issue(
             if current.get("screenshot_path") or anyio.current_time() >= loop_deadline:
                 break
             await anyio.sleep(_SCREENSHOT_POLL_SEC)
+        # Did the wait give up on a screenshot that is still coming?
+        screenshot_pending = bool(body.expect_screenshot) and not current.get("screenshot_path")
 
-        posted = await anyio.to_thread.run_sync(lambda: notify_issue_filed(current, public_base_url=base_url))
-        if posted:
-            await anyio.to_thread.run_sync(lambda: repo.mark_webhook_delivered(current["id"]))
+        # Bounded so the SUPPORT send below still happens. `notify_issue_filed`
+        # swallows its own failures, but `mark_webhook_delivered` is a database
+        # write, and a blip there would abort this whole task — leaving the
+        # report unmirrored on a branch where this is the only immediate
+        # trigger. The two are independent consumers of one report and the
+        # comment below says so; this is what makes it true in BOTH
+        # directions, not just the one the test covers.
+        try:
+            posted = await anyio.to_thread.run_sync(lambda: notify_issue_filed(current, public_base_url=base_url))
+            if posted:
+                await anyio.to_thread.run_sync(lambda: repo.mark_webhook_delivered(current["id"]))
+        except Exception:  # noqa: BLE001 - the operator mirror is best-effort
+            logger.exception("operator mirror failed for issue %s; continuing to the support mirror", current["id"])
 
         # The support mirror rides the SAME wait, after the operator webhook.
         #
@@ -370,6 +382,31 @@ async def create_issue(
         # `deliver_report` carries its own boundary and re-checks every
         # precondition (configured, cutover, not already filed), so this
         # cannot fail the request and does not need a condition here.
+        # **Filing is SKIPPED when the wait timed out on a screenshot that is
+        # still coming**, and left to the retry worker instead.
+        #
+        # The wait is bounded (20 s) so a capture that fails never blocks the
+        # operator webhook. But filing on expiry is not the safe default it
+        # looks like: the attachment rides the file operation and there is no
+        # "attach it later", and filing records `external_key`, which takes
+        # the row out of the send queue for good. So a reporter on a slow
+        # link uploading a 3 MiB PNG that lands at t+25 s would get a support
+        # ticket with no screenshot and no way to ever add one — the exact
+        # loss this ordering exists to prevent, just past the deadline.
+        #
+        # Deferring costs that report at most one retry interval, by which
+        # time the upload has landed; and if it never lands, the worker files
+        # it without the screenshot anyway. The cheap failure, not the
+        # permanent one.
+        if screenshot_pending:
+            logger.info(
+                "issue %s: screenshot still pending after %.0fs — leaving the support send to the retry worker "
+                "so the attachment is not lost",
+                current["id"],
+                _SCREENSHOT_WAIT_SEC,
+            )
+            return
+
         from app.services.support_sender import deliver_report
 
         await anyio.to_thread.run_sync(lambda: deliver_report(current["id"]))
