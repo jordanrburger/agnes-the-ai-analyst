@@ -86,6 +86,16 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **Restoring a conversation while it is being permanently deleted keeps its
+  messages too.** On the DuckDB backend the transcript could already be gone
+  by the time the delete refused itself; archive, restore and delete are now
+  serialized so the conversation survives whole.
+- **Paging the Library keeps up with a row that is renamed mid-traversal.**
+  Under a sort, a row renamed between pages moved the page boundary with it
+  and the rows in between were never delivered.
+- **A slow instance-id repair is no longer overtaken.** A repair that took
+  more than a couple of seconds could have its lock broken by another
+  starter, which then published a second id for the same instance.
 - **CLI commands handle ids with awkward characters.** `agnes library
   show|add|remove|upload` and the per-conversation `agnes chat sessions`
   commands put the id straight into the request URL, so a collection or

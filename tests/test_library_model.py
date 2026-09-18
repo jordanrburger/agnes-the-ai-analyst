@@ -520,11 +520,50 @@ def test_resume_after_a_deleted_boundary_row_lands_on_its_successor(ctx):
     for good. `[A, B, C]` paged to B, B deleted -> page two must start at C."""
     from app.library_model import _resume_index
 
-    coords = [("files", 0, 0, "files:A"), ("files", 0, 1, "files:C")]  # B is gone
+    coords = [("files", 0, 0, "files:A", ""), ("files", 0, 1, "files:C", "")]  # B is gone
     # The cursor named B, which sat at index 1 of the `files` section.
-    assert _resume_index(("files", 0, 1, "files:B"), coords) == 1  # -> C
+    assert _resume_index(("files", 0, 1, "files:B", ""), coords) == 1  # -> C
     # The deleted row was the section's LAST entry: nothing of it is left,
     # so paging continues after the section.
-    assert _resume_index(("files", 0, 5, "files:Z"), coords) == 2
+    assert _resume_index(("files", 0, 5, "files:Z", ""), coords) == 2
     # The row is still there: resume right after it, as before.
-    assert _resume_index(("files", 0, 0, "files:A"), coords) == 1
+    assert _resume_index(("files", 0, 0, "files:A", ""), coords) == 1
+
+
+def test_a_boundary_row_that_moves_later_does_not_skip_the_rows_between(ctx):
+    """Devin #2529 round 11: with an active sort the boundary used to be the
+    ROW, so renaming it moved the boundary with it. Page one ends at `B`;
+    `B` is renamed to `Z`; the rebuilt order is `A, C, D, Z` — resuming
+    after the ROW returned nothing and `C`/`D` were never delivered.
+    Resuming after the boundary's ORIGINAL sort value returns `C`."""
+    from app.library_model import _resume_index
+
+    # The order AFTER the rename, under `name_asc`.
+    coords = [
+        ("files", 0, 0, "files:A", "a"),
+        ("files", 0, 1, "files:C", "c"),
+        ("files", 0, 2, "files:D", "d"),
+        ("files", 0, 3, "files:B", "z"),  # the boundary row, renamed to "z"
+    ]
+    # The cursor was minted when B sorted as "b" at index 1.
+    assert _resume_index(("files", 0, 1, "files:B", "b"), coords, sort="name_asc") == 1  # -> C
+
+    # Descending sorts compare the other way round.
+    desc = [
+        ("files", 0, 0, "files:D", "d"),
+        ("files", 0, 1, "files:C", "c"),
+        ("files", 0, 2, "files:A", "a"),
+    ]
+    assert _resume_index(("files", 0, 0, "files:D", "d"), desc, sort="name_desc") == 1  # -> C
+
+
+def test_the_keyset_crosses_into_the_next_section(ctx):
+    from app.library_model import _resume_index
+
+    coords = [
+        ("files", 0, 0, "files:A", "a"),
+        ("recipe", 1, 0, "recipe:R", "r"),
+    ]
+    # The boundary was the last row of section 0 — the next page starts at
+    # the first row of the next section, whatever its sort value is.
+    assert _resume_index(("files", 0, 0, "files:A", "a"), coords, sort="name_asc") == 1

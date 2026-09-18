@@ -1147,3 +1147,106 @@ class TestPersistedInstanceId:
 
         assert value and path.read_text().strip() == value
         assert str(path) not in unlinked, f"the id file must never be unlinked: {unlinked}"
+
+    def test_a_slow_live_repairer_is_never_overtaken(self, tmp_path, monkeypatch):
+        """Devin #2529 round 11: a waiter used to treat elapsed time as proof
+        that the holder had died, break the live lock and publish its OWN id —
+        two callers, two identities. A live holder must be waited out."""
+        import os as os_mod
+        import threading
+        import time
+
+        import app.instance_config as mod
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")  # the remnant both callers see
+
+        lock = path.parent / ".instance_id.repair.lock"
+        # A slow-but-LIVE holder: this test process's own pid, taken now.
+        lock.write_text(f"{os_mod.getpid()} {time.time():.3f}")
+
+        monkeypatch.setattr(mod, "_REPAIR_WAIT_SECONDS", 0.05)
+        monkeypatch.setattr(mod, "_CREATE_GRACE_SECONDS", 0.05)
+
+        result: dict = {}
+
+        def _waiter() -> None:
+            result["id"] = call()
+
+        t = threading.Thread(target=_waiter)
+        t.start()
+        # The holder takes its time, then publishes and releases.
+        time.sleep(0.4)
+        assert lock.exists(), "a live holder's lock must not be broken on a timer"
+        path.write_text("holders-id")
+        lock.unlink()
+        t.join(timeout=10)
+
+        assert result["id"] == "holders-id", "the waiter must report the holder's id, not one of its own"
+        assert path.read_text().strip() == "holders-id"
+
+    def test_a_lock_whose_owner_is_gone_is_broken(self, tmp_path, monkeypatch):
+        """The other half: a dead owner must not wedge the instance."""
+        import time
+
+        import app.instance_config as mod
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+        # A pid that cannot be running: `os.kill(pid, 0)` raises
+        # ProcessLookupError for a pid above the system maximum.
+        (path.parent / ".instance_id.repair.lock").write_text(f"4194304 {time.time():.3f}")
+        monkeypatch.setattr(mod, "_REPAIR_WAIT_SECONDS", 0.05)
+        monkeypatch.setattr(mod, "_CREATE_GRACE_SECONDS", 0.05)
+
+        value = call()
+        assert value
+        assert path.read_text().strip() == value
+
+    def test_an_ancient_lock_is_broken_even_if_the_pid_is_reused(self, tmp_path, monkeypatch):
+        import os as os_mod
+        import time
+
+        import app.instance_config as mod
+
+        call, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+        # A LIVE pid (ours), but taken longer ago than the generous bound —
+        # a pid can be reused, so age alone is enough here.
+        stale_at = time.time() - (mod._REPAIR_LOCK_MAX_AGE_SECONDS + 60)
+        (path.parent / ".instance_id.repair.lock").write_text(f"{os_mod.getpid()} {stale_at:.3f}")
+        monkeypatch.setattr(mod, "_REPAIR_WAIT_SECONDS", 0.05)
+        monkeypatch.setattr(mod, "_CREATE_GRACE_SECONDS", 0.05)
+
+        value = call()
+        assert value
+        assert path.read_text().strip() == value
+
+    def test_a_holder_does_not_remove_a_lock_that_is_no_longer_its_own(self, tmp_path, monkeypatch):
+        """If a holder was slow enough to have its lock broken and retaken,
+        the file at that path belongs to somebody else — releasing it would
+        hand a third caller a lock two processes think they hold."""
+        import app.instance_config as mod
+
+        _, path = self._fresh(tmp_path, monkeypatch)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+        lock = path.parent / ".instance_id.repair.lock"
+
+        real_await = mod._await_instance_id
+
+        def _steal_then_wait(p, deadline):
+            # Someone else's lock lands at the path while we hold ours.
+            lock.write_text("999999 1.0")
+            return real_await(p, deadline)
+
+        monkeypatch.setattr(mod, "_await_instance_id", _steal_then_wait)
+        monkeypatch.setattr(mod, "_CREATE_GRACE_SECONDS", 0.01)
+
+        value = mod._publish_instance_id(path, "fresh-id")
+        assert value
+        assert lock.exists(), "the other holder's lock must survive our release"
+        assert lock.read_text().strip() == "999999 1.0"

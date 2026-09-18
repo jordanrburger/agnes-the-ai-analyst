@@ -1262,6 +1262,8 @@ def _publish_instance_id(path, value: str) -> str:
 #: abandoned remnant (nobody else is publishing, so the first re-read after
 #: the grace period still shows empty), while a real in-progress creator
 #: publishes within microseconds.
+#: How long a caller that lost the repair lock waits for the winner's value
+#: before looking at whether the holder is still alive.
 _REPAIR_WAIT_SECONDS = 2.0
 #: The shorter of the two: how long a repairer HOLDING the lock waits for a
 #: possible in-progress exclusive creator to write its bytes. An exclusive
@@ -1270,6 +1272,13 @@ _REPAIR_WAIT_SECONDS = 2.0
 #: instance, only when a genuine remnant is being repaired.
 _CREATE_GRACE_SECONDS = 0.5
 _REPAIR_POLL_SECONDS = 0.02
+#: A lock this old is abandoned even if some process still answers to its
+#: recorded pid (a pid can be reused). Deliberately GENEROUS — minutes, not
+#: the seconds a waiter is willing to block: breaking a live holder's lock is
+#: how two repairers end up publishing two different ids, and the repair
+#: itself is a handful of filesystem operations, so any real holder is gone
+#: from here long before this elapses (Devin Review on #2529, round 11).
+_REPAIR_LOCK_MAX_AGE_SECONDS = 600.0
 
 
 def _await_instance_id(path, deadline: float) -> str:
@@ -1283,11 +1292,59 @@ def _await_instance_id(path, deadline: float) -> str:
         time.sleep(_REPAIR_POLL_SECONDS)
 
 
+def _lock_owner_token() -> str:
+    """What this process writes into the repair lock: its pid and the wall
+    time it took the lock. Wall time, not `monotonic`, because the reader is
+    a DIFFERENT process."""
+    import os as _os
+    import time
+
+    return f"{_os.getpid()} {time.time():.3f}"
+
+
+def _lock_is_abandoned(lock) -> bool:
+    """Whether the repair lock may be broken.
+
+    ONLY two things justify it (Devin Review on #2529, round 11 — a plain
+    timeout does not): the recorded owner is gone, or the lock is older than
+    `_REPAIR_LOCK_MAX_AGE_SECONDS`. A slow holder is still a holder; taking
+    its lock away is exactly how two repairers publish two different ids.
+
+    An unreadable or malformed lock counts as abandoned — it cannot name an
+    owner to protect, and something has to be able to clear it.
+    """
+    import os as _os
+    import time
+
+    try:
+        raw = lock.read_text().strip()
+    except OSError:
+        return True
+    parts = raw.split()
+    if len(parts) != 2:
+        return True
+    try:
+        pid, taken_at = int(parts[0]), float(parts[1])
+    except ValueError:
+        return True
+    if time.time() - taken_at > _REPAIR_LOCK_MAX_AGE_SECONDS:
+        return True
+    try:
+        _os.kill(pid, 0)
+    except ProcessLookupError:
+        return True  # the owner is gone
+    except PermissionError:
+        return False  # alive, owned by another user
+    except OSError:
+        return False
+    return False
+
+
 def _repair_empty_instance_id(path, tmp, value: str) -> str:
     """Replace the zero-byte remnant of an interrupted boot with a real id.
 
     Every hard rule here comes from one failure mode (Devin Review on #2529,
-    round 6 — "concurrent repair splits instance identity"):
+    rounds 6 and 11 — "concurrent repair splits instance identity"):
 
     - **Never unlink the id file.** A lock-free read seeing zero bytes does
       not prove the file is abandoned: it may belong to an exclusive creator
@@ -1299,6 +1356,16 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
       beside the id — the same create-only primitive the publish uses.
       Everyone who loses the lock waits for the winner's value instead of
       publishing one of their own.
+    - **Never break a LIVE lock.** A waiter that gave up waiting checks
+      whether the holder still exists (`os.kill(pid, 0)`) and how old the
+      lock is; only a dead owner or a lock older than
+      `_REPAIR_LOCK_MAX_AGE_SECONDS` may be cleared, and clearing it
+      restarts the whole read-then-repair sequence rather than assuming
+      anything about what the previous holder had done.
+    - **Release only your OWN lock.** The holder re-reads the lock before
+      unlinking it: if it was broken and retaken while this call was slow,
+      the file at that path belongs to somebody else and must not be
+      removed.
     - **Wait before concluding "remnant".** Under the lock the file is
       re-read, and then polled for a grace period: an in-progress creator
       publishes in microseconds, whereas a real remnant stays empty for the
@@ -1310,20 +1377,35 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
     if existing:
         return existing
     lock = path.with_name(path.name + ".repair.lock")
+    token = _lock_owner_token()
     try:
         lock_fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
     except FileExistsError:
         # Another process is repairing right now — its value is the
-        # instance's id. If it dies holding the lock, the wait expires and
-        # this caller breaks the lock and repairs itself.
+        # instance's id.
         waited = _await_instance_id(path, time.monotonic() + _REPAIR_WAIT_SECONDS)
         if waited:
             return waited
+        if not _lock_is_abandoned(lock):
+            # A live holder that is merely slow: keep waiting for ITS value
+            # rather than starting a competing repair.
+            waited = _await_instance_id(path, time.monotonic() + _REPAIR_LOCK_MAX_AGE_SECONDS)
+            if waited:
+                return waited
+            if not _lock_is_abandoned(lock):
+                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long")
         try:
             os.unlink(str(lock))
         except OSError:
             pass
+        # Start over from the top: the id file may have been published while
+        # we waited, and the next attempt must see that rather than assume.
         return _repair_empty_instance_id(path, tmp, value)
+    try:
+        os.write(lock_fd, token.encode())
+        os.fsync(lock_fd)
+    except OSError:
+        pass
     try:
         # Re-read UNDER the lock: the previous holder may have just
         # published, in which case there is nothing left to repair.
@@ -1335,7 +1417,8 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
     finally:
         os.close(lock_fd)
         try:
-            os.unlink(str(lock))
+            if lock.read_text().strip() == token:
+                os.unlink(str(lock))
         except OSError:
             pass
 

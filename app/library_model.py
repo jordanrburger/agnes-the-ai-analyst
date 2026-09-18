@@ -764,11 +764,12 @@ class LibraryQuery:
 
 
 #: The Library cursor's parts: the query fingerprint, then the position —
-#: section key, section rank, index inside the section, and the row's own
-#: unique `key`. Named once because `app.cursor.decode_key_cursor` refuses a
-#: cursor of a different width, which is what retires an older build's
-#: cursors instead of silently misreading them.
-LIBRARY_CURSOR_PARTS = 5
+#: section key, section rank, index inside the section, the row's own unique
+#: `key`, and its value under the ACTIVE sort. Named once because
+#: `app.cursor.decode_key_cursor` refuses a cursor of a different width,
+#: which is what retires an older build's cursors instead of silently
+#: misreading them.
+LIBRARY_CURSOR_PARTS = 6
 
 
 def library_cursor_scope(query: LibraryQuery) -> str:
@@ -810,7 +811,7 @@ class InvalidLibraryCursorError(ValueError):
     """
 
 
-def decode_library_cursor(cursor: str | None, query: LibraryQuery) -> tuple[str, int, int, str] | None:
+def decode_library_cursor(cursor: str | None, query: LibraryQuery) -> tuple[str, int, int, str, str] | None:
     """The validated position in `cursor`, or `None` when there is none.
 
     One decoder for both callers — the route (which turns a failure into
@@ -826,7 +827,7 @@ def decode_library_cursor(cursor: str | None, query: LibraryQuery) -> tuple[str,
         raise InvalidLibraryCursorError("malformed cursor") from exc
     if key is None:
         return None
-    scope, section_key, section_rank_raw, index_raw, row_key = key
+    scope, section_key, section_rank_raw, index_raw, row_key, sort_value = key
     if scope != library_cursor_scope(query):
         raise InvalidLibraryCursorError("cursor was issued for a different query")
     if not section_key or not row_key:
@@ -837,7 +838,7 @@ def decode_library_cursor(cursor: str | None, query: LibraryQuery) -> tuple[str,
         raise InvalidLibraryCursorError("malformed cursor") from exc
     if section_rank < 0 or index_in_section < 0:
         raise InvalidLibraryCursorError("malformed cursor")
-    return (section_key, section_rank, index_in_section, row_key)
+    return (section_key, section_rank, index_in_section, row_key, sort_value)
 
 
 class UnsupportedLibraryQueryError(ValueError):
@@ -962,10 +963,28 @@ def _validate_sort(sort: str | None) -> None:
 
 
 def _sort_rows(rows: list, sort: str | None) -> list:
-    """Assumes `sort` already passed `_validate_sort`."""
+    """Assumes `sort` already passed `_validate_sort`.
+
+    The row's own `key` closes the order (Devin Review on #2529, round 11):
+    `sorted` is stable, so rows that tie on the sort value keep whatever
+    order they arrived in — which is not a total order, and a keyset cursor
+    over a non-total order can skip or repeat a row inside a tie group. With
+    the key as the tiebreak the emitted order is exactly the order
+    `_resume_index` compares against.
+    """
     if sort is None:
         return rows
-    return sorted(rows, key=_SORT_KEY_FNS[sort], reverse=_SORT_REVERSE[sort])
+    fn = _SORT_KEY_FNS[sort]
+    return sorted(rows, key=lambda c: (fn(c), str(c.get("key") or "")), reverse=_SORT_REVERSE[sort])
+
+
+def _row_sort_value(row: dict, sort: str | None) -> str:
+    """The row's position value under the ACTIVE sort — what the cursor
+    carries so the next page resumes after the boundary's ORIGINAL place in
+    the order, not after wherever that row has moved to since."""
+    if sort is None:
+        return ""
+    return str(_SORT_KEY_FNS[sort](row))
 
 
 #: `tab` closed vocabulary — the two keys `_SECTION_TAB` ever maps a section
@@ -1025,20 +1044,38 @@ def _build_wire(c: dict) -> dict:
     }
 
 
-def _resume_index(position: tuple[str, int, int, str] | None, coords: list[tuple[str, int, int, str]]) -> int:
+def _resume_index(
+    position: tuple[str, int, int, str, str] | None,
+    coords: list[tuple[str, int, int, str, str]],
+    *,
+    sort: str | None = None,
+) -> int:
     """Where the next page starts, given the previous page's last row.
 
     KEYSET, not an offset (Devin Review on #2529, round 7): the Library is
     rebuilt and reordered on every request, so "skip N rows" points at a
-    different row as soon as anything is installed, removed or renamed —
-    the page then repeats or loses rows. The cursor names the last row of
-    the previous page instead, and resolution degrades in three steps, each
-    narrower than a global offset:
+    different row as soon as anything is installed, removed or renamed.
 
-    1. the row is still there -> resume right after it, whatever moved;
-    2. it is gone but its section is -> resume at the position it held
-       INSIDE that section (clamped to the section's current length), so a
-       row deleted mid-traversal costs at most its own section's shift;
+    WITH AN ACTIVE SORT this is a true keyset over that sort's own value
+    (round 11). Resuming "after the boundary ROW" was wrong whenever the
+    boundary itself moved: rename the last row of page one from `B` to `Z`
+    under name sorting and the rebuilt order is `A, C, D, Z` — resuming
+    after `Z` skipped `C` and `D` for good. Resuming after the boundary's
+    ORIGINAL sort value (the cursor carries it) returns `C` next, which is
+    what the caller was owed. The row's own `key` is the tiebreak, matching
+    `_sort_rows`, so the comparison and the emitted order are the same
+    total order. A row that moves later can be served again under its new
+    position — the list is live, and serving a row twice is recoverable
+    where losing rows is not.
+
+    WITHOUT A SORT there is no comparable value: sections carry the natural
+    order their builders produced (`_section_rows`), which no key can
+    reproduce. There the boundary is the ROW, and resolution degrades in
+    three steps, each narrower than a global offset:
+
+    1. the row is still there -> resume right after it;
+    2. it is gone but its section is -> resume AT the position it held
+       inside that section (its successor shifted into that index);
     3. its whole section is gone -> resume at the first row of the first
        section that ranked after it.
 
@@ -1048,22 +1085,28 @@ def _resume_index(position: tuple[str, int, int, str] | None, coords: list[tuple
     """
     if position is None:
         return 0
-    section_key, section_rank, index_in_section, row_key = position
-    for pos, (_skey, _srank, _i, _key) in enumerate(coords):
-        if _key == row_key:
+    section_key, section_rank, index_in_section, row_key, sort_value = position
+    if sort is not None:
+        descending = bool(_SORT_REVERSE.get(sort))
+        boundary = (sort_value, row_key)
+        for pos, (_skey, srank, _i, key, sval) in enumerate(coords):
+            if srank < section_rank:
+                continue  # an earlier section: entirely before the boundary
+            if srank > section_rank:
+                return pos  # a later section: entirely after it
+            candidate = (sval, key)
+            if (candidate < boundary) if descending else (candidate > boundary):
+                return pos
+        return len(coords)
+    for pos, (_skey, _srank, _i, key, _sval) in enumerate(coords):
+        if key == row_key:
             return pos + 1
-    in_section = [pos for pos, (skey, _srank, _i, _k) in enumerate(coords) if skey == section_key]
+    in_section = [pos for pos, (skey, _srank, _i, _k, _sv) in enumerate(coords) if skey == section_key]
     if in_section:
-        # The row is GONE, so its successor has shifted INTO its index —
-        # resume AT the stored index, not after it (Devin Review on #2529,
-        # round 9: `[A, B, C]` paged to B, B deleted, `[A, C]` — C now sits
-        # at B's index 1, and `index + 1` skipped it permanently). Only when
-        # the deleted row was the section's last entry is there nothing left
-        # in it, and paging continues after the section.
         if index_in_section < len(in_section):
             return in_section[index_in_section]
         return in_section[-1] + 1
-    for pos, (_skey, srank, _i, _k) in enumerate(coords):
+    for pos, (_skey, srank, _i, _k, _sv) in enumerate(coords):
         if srank > section_rank:
             return pos
     return len(coords)
@@ -2700,8 +2743,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # Each row's POSITION, in the same order — what the keyset cursor names.
     # `_tab_sections` is already flattened tab-then-section, so its index is
     # the combined tab+section rank.
-    flat_coords: list[tuple[str, int, int, str]] = [
-        (_skey, _srank, _i, str(c.get("key") or ""))
+    flat_coords: list[tuple[str, int, int, str, str]] = [
+        (_skey, _srank, _i, str(c.get("key") or ""), _row_sort_value(c, query.sort))
         for _srank, (_tk, _tl, _skey, _rows) in enumerate(_tab_sections)
         for _i, c in enumerate(_rows)
     ]
@@ -2722,7 +2765,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     _scope = library_cursor_scope(query)
     # Fails CLOSED: an unusable cursor raises `InvalidLibraryCursorError`
     # rather than quietly restarting this caller at page one (round 8).
-    _offset = _resume_index(decode_library_cursor(query.cursor, query), flat_coords)
+    _offset = _resume_index(decode_library_cursor(query.cursor, query), flat_coords, sort=query.sort)
     _limit = min(query.limit, LIBRARY_MAX_PAGE_SIZE) if query.limit and query.limit > 0 else 0
     if _limit > 0:
         page_slice = flat_ordered[_offset : _offset + _limit]

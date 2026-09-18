@@ -299,6 +299,39 @@ def test_deleting_the_last_row_of_a_page_does_not_skip_its_successor(client):
     assert _page_keys(page2)[0] == successor, "the successor of a deleted boundary row must not be skipped"
 
 
+def test_a_renamed_boundary_row_does_not_swallow_the_rows_after_it(client):
+    """Devin #2529 round 11, end to end: under `name_asc`, rename the last
+    row of page one so it sorts to the END. Page two must continue from the
+    boundary's ORIGINAL place — the rows between must still arrive."""
+    for name in ("AAA one", "BBB two", "CCC three", "DDD four"):
+        _new_collection(client, name)
+
+    page1 = _get(client, limit=2, sort="name_asc", section="files")
+    keys1 = _page_keys(page1)
+    assert len(keys1) == 2 and page1["next_cursor"]
+    boundary_id = keys1[-1].split(":", 1)[1]
+
+    r = client["client"].patch(
+        f"/api/collections/{boundary_id}",
+        json={"name": "ZZZ renamed last"},
+        headers={"Authorization": f"Bearer {client['analyst_token']}"},
+    )
+    assert r.status_code in (200, 204), r.text
+
+    rest: list[str] = []
+    cursor = page1["next_cursor"]
+    for _ in range(6):
+        body = _get(client, limit=2, sort="name_asc", section="files", cursor=cursor)
+        rest.extend(_page_keys(body))
+        cursor = body["next_cursor"]
+        if not cursor:
+            break
+    # Everything that was not on page one is still delivered — the renamed
+    # row may come back at its new place, which is honest for a live list.
+    remaining = {k for k in _page_keys(_get(client, limit=200, sort="name_asc", section="files")) if k not in keys1}
+    assert remaining <= set(rest), f"rows lost by the rename: {remaining - set(rest)}"
+
+
 def test_a_cursor_from_a_differently_filtered_query_is_refused(client):
     """A cursor is a position in ONE ordered list; replaying it against a
     different filter/sort/search is not a continuation."""
@@ -355,12 +388,12 @@ def test_a_cursor_with_malformed_coordinates_is_refused_not_silently_restarted(c
 
     scope = library_cursor_scope(LibraryQuery(limit=1))
     broken = {
-        "non_numeric_section_rank": (scope, "files", "not-a-number", "0", "files:col_1"),
-        "non_numeric_index": (scope, "files", "0", "NaN", "files:col_1"),
-        "negative_rank": (scope, "files", "-3", "0", "files:col_1"),
-        "negative_index": (scope, "files", "0", "-1", "files:col_1"),
-        "empty_row_key": (scope, "files", "0", "0", ""),
-        "empty_section_key": (scope, "", "0", "0", "files:col_1"),
+        "non_numeric_section_rank": (scope, "files", "not-a-number", "0", "files:col_1", ""),
+        "non_numeric_index": (scope, "files", "0", "NaN", "files:col_1", ""),
+        "negative_rank": (scope, "files", "-3", "0", "files:col_1", ""),
+        "negative_index": (scope, "files", "0", "-1", "files:col_1", ""),
+        "empty_row_key": (scope, "files", "0", "0", "", ""),
+        "empty_section_key": (scope, "", "0", "0", "files:col_1", ""),
     }
     for name, parts in broken.items():
         r = client["client"].get(
@@ -377,7 +410,11 @@ def test_a_cursor_with_the_wrong_number_of_fields_is_refused(client):
     from app.library_model import LibraryQuery, library_cursor_scope
 
     scope = library_cursor_scope(LibraryQuery(limit=1))
-    for parts in ((scope, "files", "0", "0"), (scope, "files", "0", "0", "files:col_1", "extra"), (scope,)):
+    for parts in (
+        (scope, "files", "0", "0", "files:col_1"),
+        (scope, "files", "0", "0", "files:col_1", "sortval", "extra"),
+        (scope,),
+    ):
         r = client["client"].get(
             "/api/library",
             params={"limit": 1, "cursor": encode_key_cursor(parts)},

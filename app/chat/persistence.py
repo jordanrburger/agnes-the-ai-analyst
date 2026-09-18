@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import json
 import secrets
+import threading
 from collections.abc import Collection
 from datetime import datetime, timezone
 from typing import Optional
@@ -97,6 +98,22 @@ _SESSION_SELECT = (
 #: plain comparable value a row comparison can use. Naive here to match the
 #: DuckDB columns; the Postgres sibling has its own, tz-aware.
 _NULL_TS_SENTINEL = datetime(1, 1, 1)  # noqa: DTZ001 — naive, matching this backend's TIMESTAMP columns
+
+#: Serializes the three statements that change a conversation's LIFECYCLE on
+#: the DuckDB backend — archive, restore, and the conditional permanent
+#: delete. DuckDB's FK check does not see the child deletes of the same open
+#: transaction, so the delete cannot be one atomic statement sequence: it has
+#: to remove `chat_messages`/`chat_session_participants` before it can remove
+#: the parent, and a restore landing in that gap used to leave a LIVE
+#: conversation with no transcript (Devin Review on #2529, round 11).
+#:
+#: A process-wide lock is the whole answer here and not a half-measure: this
+#: backend is single-process BY CONSTRUCTION (see this module's docstring —
+#: DuckDB app-state is the single-worker deploy, one writer), so "every
+#: mutator in the process" is every mutator there is. The Postgres backend,
+#: which is the canonical one and the only multi-process one, needs no lock:
+#: its conditional delete is one statement.
+_SESSION_LIFECYCLE_LOCK = threading.RLock()
 
 _SESSION_GROUP = (
     " GROUP BY s.id, s.user_email, s.surface, s.slack_channel_id, s.slack_thread_ts, "
@@ -316,10 +333,11 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.archive_session(chat_id)
             return
-        self._conn.execute(
-            "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = ?",
-            [chat_id],
-        )
+        with _SESSION_LIFECYCLE_LOCK:
+            self._conn.execute(
+                "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = ?",
+                [chat_id],
+            )
 
     def restore_session(self, chat_id: str) -> None:
         """Un-archive a session — the way back from the Chats page's Archived
@@ -337,7 +355,8 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.restore_session(chat_id)
             return
-        self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
+        with _SESSION_LIFECYCLE_LOCK:
+            self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
 
     def restore_session_if_archived(self, chat_id: str) -> bool:
         """Un-archive ``chat_id`` only if it IS archived. Returns whether this
@@ -359,11 +378,12 @@ class ChatRepository:
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.restore_session_if_archived(chat_id)
-        row = self._conn.execute("SELECT archived FROM chat_sessions WHERE id = ?", [chat_id]).fetchone()
-        if row is None or not row[0]:
-            return False
-        self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
-        return True
+        with _SESSION_LIFECYCLE_LOCK:
+            row = self._conn.execute("SELECT archived FROM chat_sessions WHERE id = ?", [chat_id]).fetchone()
+            if row is None or not row[0]:
+                return False
+            self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
+            return True
 
     def hard_delete_session(self, chat_id: str, *, require_archived: bool = False) -> bool:
         """Permanently delete ONE session and its messages. Returns whether a
@@ -386,32 +406,34 @@ class ChatRepository:
         Child rows go first in the same order the account-wipe uses — DuckDB has
         no ``ON DELETE CASCADE``, so the FKs on ``chat_session_participants``
         and ``chat_messages`` would block the parent delete while either exists.
-        That ordering is also the limit of what this FROZEN backend can
-        promise: DuckDB's FK check does not see the child deletes of the
-        same open transaction (its documented FK limitation), so the three
-        statements cannot be wrapped in one. The condition is therefore
-        checked first AND carried on the parent statement — a restore that
-        lands in between makes this return ``False`` with the row intact,
-        having (in that one narrow interleaving) removed the messages of a
-        conversation that is live again. The Postgres backend, which is the
-        canonical one, has no such window: its cascade lets the conditional
-        parent delete go first, so nothing at all is touched when the
-        condition does not hold.
+        That ordering is why this backend takes `_SESSION_LIFECYCLE_LOCK`
+        (Devin Review on #2529, round 11). DuckDB's FK check does not see
+        the child deletes of the same open transaction, so the children
+        cannot be removed inside a transaction that also removes the parent
+        — which left a window where a restore between the archived probe
+        and the parent delete kept the conversation but lost its messages.
+        Holding the lock across probe + children + parent closes it: archive
+        and restore take the same lock, and on this single-process backend
+        those are the only writers of `archived` there are. The Postgres
+        backend needs no lock — its cascade lets the CONDITIONAL parent
+        delete go first, so the decision is one statement and nothing is
+        touched when the condition does not hold.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.hard_delete_session(chat_id, require_archived=require_archived)
         probe = "SELECT 1 FROM chat_sessions WHERE id = ?"
         if require_archived:
             probe += " AND archived = TRUE"
-        if self._conn.execute(probe, [chat_id]).fetchone() is None:
-            return False
         parent_sql = "DELETE FROM chat_sessions WHERE id = ?"
         if require_archived:
             parent_sql += " AND archived = TRUE"
         parent_sql += " RETURNING id"
-        self._conn.execute("DELETE FROM chat_session_participants WHERE session_id = ?", [chat_id])
-        self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", [chat_id])
-        return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
+        with _SESSION_LIFECYCLE_LOCK:
+            if self._conn.execute(probe, [chat_id]).fetchone() is None:
+                return False
+            self._conn.execute("DELETE FROM chat_session_participants WHERE session_id = ?", [chat_id])
+            self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", [chat_id])
+            return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
 
     def set_title(self, chat_id: str, title: str) -> None:
         """Persist a new title for a session. Safe to call after
