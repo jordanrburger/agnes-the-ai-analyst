@@ -84,7 +84,9 @@
   `server_token_revoked: false` rather than claimed as success.
 - **A conversation longer than 500 messages exports in full.** `agnes chat
   transcript` (and any paged read of a conversation's messages) stopped at
-  the first 500 messages while reporting itself complete.
+  the first 500 messages while reporting itself complete. Paging a long conversation
+  now also costs one read per page instead of re-reading the whole thread
+  for every page.
 - **A corrupted paging cursor is refused instead of silently becoming a
   different page.** Junk characters were discarded during decoding, so a
   damaged cursor could decode to a valid offset; it now answers

@@ -15,6 +15,12 @@ from fastapi import HTTPException
 
 _PREFIX = "o:"
 
+#: Keyset cursors (`encode_id_cursor`) carry a row id rather than an
+#: offset, under their own prefix so the two can never be mistaken for one
+#: another: an offset decoded as a row id (or the reverse) would silently
+#: page the wrong thing instead of answering `invalid_cursor`.
+_ID_PREFIX = "k:"
+
 #: The one `400 invalid_cursor` body every paged route in this family
 #: answers with (task-13 final-review I-3) — `agnes library list` and
 #: `agnes chat sessions`/`transcript` both parse THIS shape
@@ -67,18 +73,13 @@ def decode_cursor(cursor: str | None) -> int:
     """Offset for `cursor`, or 0 when it is absent. Raises ValueError on junk."""
     if not cursor:
         return 0
-    padded = cursor + "=" * (-len(cursor) % 4)
-    try:
-        # `validate=True`, and therefore `b64decode(..., altchars=...)`
-        # rather than `urlsafe_b64decode` (which cannot be strict): the
-        # permissive decoder DISCARDS characters outside the alphabet, so a
-        # corrupted cursor like `bzox!!` decoded cleanly to `o:1` and was
-        # accepted as page two instead of answering `invalid_cursor`
-        # (Devin Review on #2529). A cursor is opaque server-issued state —
-        # anything that is not exactly what this module emitted is junk.
-        raw = base64.b64decode(padded.encode(), altchars=b"-_", validate=True).decode()
-    except Exception as exc:
-        raise ValueError("malformed cursor") from exc
+    # `_decode_payload` is strict base64 (`validate=True`): the permissive
+    # decoder DISCARDS characters outside the alphabet, so a corrupted
+    # cursor like `bzox!!` decoded cleanly to `o:1` and was accepted as page
+    # two instead of answering `invalid_cursor` (Devin Review on #2529). A
+    # cursor is opaque server-issued state — anything that is not exactly
+    # what this module emitted is junk.
+    raw = _decode_payload(cursor)
     if not raw.startswith(_PREFIX):
         raise ValueError("malformed cursor")
     offset_str = raw[len(_PREFIX) :]
@@ -89,3 +90,43 @@ def decode_cursor(cursor: str | None) -> int:
     if offset < 0:
         raise ValueError("malformed cursor")
     return offset
+
+
+def _decode_payload(cursor: str) -> str:
+    """The decoded text of one cursor — shared by both decoders, including
+    the strict base64 validation (see `decode_cursor`)."""
+    padded = cursor + "=" * (-len(cursor) % 4)
+    try:
+        return base64.b64decode(padded.encode(), altchars=b"-_", validate=True).decode()
+    except Exception as exc:
+        raise ValueError("malformed cursor") from exc
+
+
+def encode_id_cursor(row_id: str) -> str:
+    """A KEYSET cursor naming the last row of a page.
+
+    The offset pair above is right for a list the server rebuilds per
+    request; it is wrong for a long, append-only sequence read page by page
+    (a conversation's messages), where an offset makes every page re-read
+    everything before it. A cursor carrying the last row's id lets the
+    repository resume on its own `(created_at, id)` keyset — one page of
+    work per page of output.
+    """
+    if not row_id:
+        raise ValueError("row id must not be empty")
+    return base64.urlsafe_b64encode(f"{_ID_PREFIX}{row_id}".encode()).decode().rstrip("=")
+
+
+def decode_id_cursor(cursor: str | None) -> str | None:
+    """Row id for a keyset `cursor`, or `None` when it is absent (start of
+    the sequence). Raises ValueError on junk — including an OFFSET cursor,
+    which names a different kind of position entirely."""
+    if not cursor:
+        return None
+    raw = _decode_payload(cursor)
+    if not raw.startswith(_ID_PREFIX):
+        raise ValueError("malformed cursor")
+    row_id = raw[len(_ID_PREFIX) :]
+    if not row_id:
+        raise ValueError("malformed cursor")
+    return row_id

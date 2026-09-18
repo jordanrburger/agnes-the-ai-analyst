@@ -8,7 +8,7 @@ get_current_user dependency to inject a test user dict.
 from __future__ import annotations
 
 from datetime import UTC
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import duckdb
 import pytest
@@ -1017,6 +1017,42 @@ def test_paged_messages_are_not_capped_at_the_repository_slice(api_client: TestC
             break
     assert len(seen) == total
     assert seen == [f"m{i}" for i in range(total)]
+
+
+def test_paged_messages_read_one_page_per_request(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 3: the first fix for the 500-message truncation read
+    the WHOLE thread per page, so a long export was quadratic. Each request
+    must hit the repository once, for `limit + 1` rows (the extra row is how
+    `next_cursor` is decided without counting the thread)."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    total = 1200
+    for i in range(total):
+        repo.append_message(session_id=c["id"], role="user", content=f"m{i}", sender_email=None)
+
+    calls: list[dict] = []
+    original = type(repo).list_messages
+
+    def _counting(self, session_id, *, after_id=None, limit=500):
+        calls.append({"after_id": after_id, "limit": limit})
+        return original(self, session_id, after_id=after_id, limit=limit)
+
+    seen: list[str] = []
+    cursor = None
+    with patch.object(type(repo), "list_messages", _counting):
+        for _ in range(3):
+            params = {"limit": 400}
+            if cursor:
+                params["cursor"] = cursor
+            body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params=params).json()
+            seen.extend(m["content"] for m in body["messages"])
+            cursor = body["next_cursor"]
+
+    assert seen == [f"m{i}" for i in range(1200)]
+    assert cursor is None, "the third page of a 1200-message thread is the last"
+    assert len(calls) == 3, f"one repository read per page, got {len(calls)}"
+    assert [call["limit"] for call in calls] == [401, 401, 401]
+    assert calls[0]["after_id"] is None and calls[1]["after_id"] and calls[2]["after_id"]
 
 
 def test_messages_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_in_user):

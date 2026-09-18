@@ -3580,8 +3580,10 @@ field ever being non-empty.
   `cursor` opts into the paged envelope `{messages, next_cursor}`, whose
   paging covers the WHOLE conversation (`agnes chat transcript` walks it and
   is never capped); passing neither keeps the historical bare array, which
-  stays bounded by the repository's own slice. A corrupted `cursor` answers
-  `400 invalid_cursor`.
+  stays bounded by the repository's own slice. The cursor is KEYSET (it
+  names the page's last message, so one page of output costs one read — an
+  offset would re-read the thread per page) and, like every cursor here,
+  opaque: a corrupted or foreign one answers `400 invalid_cursor`.
 - /api/chat/sessions/{chat_id}/permanent — `DELETE`, permanently deletes one
   of the caller's own conversations. Optional `require_archived=true` makes
   the server refuse a conversation that is not archived with a typed `409

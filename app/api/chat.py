@@ -37,7 +37,14 @@ from app.chat.turn_context import read_turn
 from app.chat.types import Surface
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
-from app.cursor import check_limit, decode_cursor, encode_cursor, raise_invalid_cursor
+from app.cursor import (
+    check_limit,
+    decode_cursor,
+    decode_id_cursor,
+    encode_cursor,
+    encode_id_cursor,
+    raise_invalid_cursor,
+)
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
 from src.chat_cost import build_payload as build_chat_cost_payload
@@ -1412,35 +1419,6 @@ def _message_row(m: Any, user: dict) -> dict:
     }
 
 
-#: Page size for `_all_messages`' walk over the repository — the
-#: repository's own `list_messages` default, so one page of this loop is
-#: one query of exactly the size that method was already tuned for.
-_MESSAGE_FETCH_PAGE_SIZE = 500
-
-
-def _all_messages(repo, chat_id: str, *, after_id: str | None = None) -> list:
-    """Every message in `chat_id` (after `after_id`), oldest first.
-
-    `ChatRepository.list_messages` caps at `limit=500` by default — and the
-    paged branch of the route below treated that capped slice as the WHOLE
-    thread, so `total`/`next_cursor` were computed over 500 rows and `agnes
-    chat transcript` silently exported 500 of a 650-message conversation
-    while documenting itself as never capped (Devin Review on #2529). This
-    walks the repository to exhaustion on its OWN keyset cursor — `after_id`
-    resumes on the full `(created_at, id)` pair, so a tie at a page boundary
-    cannot drop a row — rather than adding an offset/count surface to a
-    frozen DuckDB↔Postgres repository pair.
-    """
-    out: list = []
-    cursor_id = after_id
-    while True:
-        page = repo.list_messages(chat_id, after_id=cursor_id, limit=_MESSAGE_FETCH_PAGE_SIZE)
-        out.extend(page)
-        if len(page) < _MESSAGE_FETCH_PAGE_SIZE:
-            return out
-        cursor_id = page[-1].id
-
-
 @router.get("/sessions/{chat_id}/messages")
 async def list_messages(
     chat_id: str,
@@ -1473,10 +1451,11 @@ async def list_messages(
     passing either opts into the paged envelope `{"messages": [...],
     "next_cursor": ...}` — what `agnes chat transcript` uses to walk the
     whole thread without a cap, never the caller of a single in-memory page.
-    "Without a cap" is `_all_messages` above: the paged branch reads the
-    WHOLE thread from the repository (which caps one `list_messages` call
-    at 500) before slicing, so `total` and `next_cursor` describe the real
-    conversation rather than its first 500 rows.
+    That paging is KEYSET (`app.cursor.encode_id_cursor`, the last message
+    of the page) rather than an offset, so "without a cap" costs one
+    repository read per page instead of re-reading the thread each time;
+    `ChatRepository.list_messages`' own 500-row default never bounds it,
+    because each page asks for exactly `limit + 1`.
     """
     check_limit(limit, MESSAGES_MAX_PAGE_SIZE)
     repo = _get_repo(request)
@@ -1488,24 +1467,29 @@ async def list_messages(
         # The historical bare array keeps the repository's own default
         # slice — it is the web reload's payload, deliberately bounded.
         return [_message_row(m, user) for m in repo.list_messages(chat_id, after_id=after_id)]
-    msgs = _all_messages(repo, chat_id, after_id=after_id)
     try:
-        offset = decode_cursor(cursor)
+        # KEYSET, not offset (Devin Review on #2529, round 3): the cursor
+        # names the LAST message of the previous page, so each request reads
+        # exactly one page from the repository. The earlier offset cursor
+        # made the server re-read the whole thread per page — quadratic for
+        # the long-transcript export this paging exists to serve. `cursor`
+        # wins over `after_id` when both arrive: it already accounts for
+        # where the first page started.
+        resume_id = decode_id_cursor(cursor) if cursor else after_id
     except ValueError:
         raise_invalid_cursor()
     size = limit or MESSAGES_DEFAULT_PAGE_SIZE
-    total = len(msgs)
-    # Slice BEFORE projecting (task-5-review Important 4): `_message_row`
-    # runs `_message_sources` (a sources-verdict pass plus a
-    # `resolve_document_url` lookup per `document:` claim) for every
-    # assistant message, so projecting the whole thread before slicing did
-    # that work — and its document lookups — for every message NOT on the
-    # requested page. `agnes chat transcript` calls this once per page, so
-    # the old order was O(N^2) work (and O(N^2) document lookups) for one
-    # export of the very threads "never capped" is meant to serve.
-    page = [_message_row(m, user) for m in msgs[offset : offset + size]]
-    more = offset + size < total
-    return {"messages": page, "next_cursor": encode_cursor(offset + size) if more else None}
+    # One row beyond the page is what says whether there IS a next page,
+    # without counting (or fetching) the rest of the thread.
+    rows = repo.list_messages(chat_id, after_id=resume_id, limit=size + 1)
+    more = len(rows) > size
+    rows = rows[:size]
+    # Project only the page (task-5-review Important 4): `_message_row` runs
+    # `_message_sources` — a sources-verdict pass plus a
+    # `resolve_document_url` lookup per `document:` claim — for every
+    # assistant message.
+    page = [_message_row(m, user) for m in rows]
+    return {"messages": page, "next_cursor": encode_id_cursor(rows[-1].id) if more and rows else None}
 
 
 @router.delete("/sessions/{chat_id}", status_code=204)

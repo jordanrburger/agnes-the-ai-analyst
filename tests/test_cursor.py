@@ -58,3 +58,20 @@ def test_urlsafe_alphabet_still_round_trips():
     rather than dropping to the standard alphabet."""
     for offset in (0, 1, 62, 63, 1000, 987654321):
         assert decode_cursor(encode_cursor(offset)) == offset
+
+
+def test_id_cursor_round_trips_and_is_not_an_offset_cursor():
+    """Keyset cursors carry a row id under their own prefix — an offset
+    cursor must not decode as one, or a page would resume at the wrong
+    kind of position instead of answering `invalid_cursor`."""
+    from app.cursor import decode_id_cursor, encode_id_cursor
+
+    cursor = encode_id_cursor("msg_abc123")
+    assert decode_id_cursor(cursor) == "msg_abc123"
+    assert decode_id_cursor(None) is None
+    with pytest.raises(ValueError):
+        decode_id_cursor(encode_cursor(7))
+    with pytest.raises(ValueError):
+        decode_cursor(cursor)
+    with pytest.raises(ValueError):
+        decode_id_cursor("bzox!!")
