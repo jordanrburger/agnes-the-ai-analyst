@@ -11,6 +11,11 @@ detect gaps. A naive bounded queue with drop-oldest-on-full avoids blocking
 the manager's broadcast loop, but a caller downstream (an SSE client that
 stalls mid-turn) would then silently miss frames with no way to know it.
 
+An overflowed (or closed) sink also stops advertising
+``supports_approvals``: it can no longer carry a human-input card, and a card
+published into it would park the turn until its own timeout — see that
+property.
+
 Instead: ``send_json`` blocks (bounded by ``put_timeout_s``) when the queue
 is full — backpressure, not data loss. Only on SUSTAINED overflow (the put
 itself times out — a consumer that has stopped draining entirely) does this
@@ -79,7 +84,7 @@ class StreamingSink:
         #: is capable by construction. Default False keeps every existing
         #: caller (one-shot `/responses`, a plain `/messages` POST) on the
         #: push-only path it has today.
-        self.supports_approvals = supports_approvals
+        self._supports_approvals = supports_approvals
         self._queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=maxsize)
         self._put_timeout_s = put_timeout_s
         # Set once sustained overflow is detected — send_json short-circuits
@@ -90,6 +95,29 @@ class StreamingSink:
         # drained in order (see __aiter__) rather than jumping the queue.
         self._pending_overflow_frame: dict | None = None
         self._closed = False
+
+    @property
+    def supports_approvals(self) -> bool:
+        """Capability AND viability (Devin review, "Overflowed streams strand
+        new cards").
+
+        `ChatManager._approval_attended` treats any attached sink that answers
+        True here as a live card recipient, and stamps a card `attended` on
+        that basis — which skips the unattended resolution. After sustained
+        overflow (or a close) this sink accepts nothing: `send_json` is a
+        no-op and the consumer is already being handed the terminal
+        `stream_overflow` error. Keeping the flag True there published cards
+        into a dead stream, and the runner then waited out the card's full
+        timeout (up to 30 minutes for a question) for an answer that could
+        never come.
+
+        Answering False instead makes the manager's existing fallback fire:
+        the card is stamped unattended and resolved with the typed
+        `unattended` decision (a deny/dismiss with a reason the model reads),
+        so the turn moves on. Nothing here re-opens the stream — this sink is
+        finished either way; the point is that the SESSION is not.
+        """
+        return self._supports_approvals and not self._overflowed and not self._closed
 
     async def send_json(self, frame: dict) -> None:
         """Push ``frame`` onto the queue, per the duck-typed sink contract

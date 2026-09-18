@@ -4765,6 +4765,42 @@ def test_interactive_streaming_sink_keeps_an_api_session_attended(manager: ChatM
     asyncio.run(_run())
 
 
+def test_a_card_raised_after_the_sink_overflowed_is_resolved_not_stranded(manager: ChatManager):
+    """Devin review, "Overflowed streams strand new cards": an interactive SSE
+    client that stops draining until the sink overflows can no longer receive
+    anything — `send_json` is a no-op from that point. The card raised
+    afterwards used to be stamped attended (the sink still claimed
+    `supports_approvals`), so the unattended resolution was skipped and the
+    runner waited out the card's full timeout — up to 30 minutes for a
+    question — for an answer that could never arrive.
+
+    Deterministic: the sink is overflowed by filling its own queue against its
+    own put timeout, not by waiting on a consumer."""
+
+    async def _run():
+        from app.chat.streaming_sink import StreamingSink
+
+        sink = StreamingSink(maxsize=1, put_timeout_s=0.05, supports_approvals=True)
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", sink, surface=Surface.API.value)
+
+        # The consumer has stopped draining: one frame fits, the next times
+        # out and marks the sink overflowed.
+        await sink.send_json({"type": "ready"})
+        await sink.send_json({"type": "token", "content": "nobody is reading"})
+        assert sink._overflowed is True
+
+        await _pump_one_approval_request(manager, live)
+
+        assert _approval_decisions_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "unattended"}
+        ], "a card published into an overflowed stream must be resolved, not left to time out"
+        pending = list(live.pending_approvals.values())
+        assert pending and pending[0]["attended"] is False
+
+    asyncio.run(_run())
+
+
 def test_non_interactive_streaming_sink_still_denies_immediately(manager: ChatManager):
     """`interactive` omitted keeps today's behavior byte-for-byte: the sink is
     push-only, so the API-origin fast deny fires."""
