@@ -2,7 +2,12 @@
 
 - `/me/issues` and `/admin/issues` accept `?report=<id>` and open that report's
   panel on load, so a link can point at one report instead of at the list.
-  `<id>` takes the number or the `iss_` id, the same as `agnes issue show`.
+  `<id>` takes the number, the `iss_` id, or the support tracker's key
+  (`TEAG-123`, case-insensitive) — the identifier the row is showing is now
+  the identifier a link takes. The resolution is shared, so `agnes issue show
+  TEAG-123` and the `get_issue` MCP tool take the tracker key too. A tracker
+  key is a way to NAME a report, never a way to read one: ownership is
+  checked on the row it resolves to, exactly as for an `iss_` id.
   Opening a report by clicking it now puts the same link in the address bar
   (`replaceState`, so Back still leaves the page), written from the canonical
   `iss_` id so one report has one link. A link to a report the caller cannot

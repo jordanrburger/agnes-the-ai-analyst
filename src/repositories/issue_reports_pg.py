@@ -83,11 +83,74 @@ class IssueReportsPgRepository:
 
     # -- reads ---------------------------------------------------------
     def get(self, issue_ref: str) -> dict[str, Any] | None:
-        m = _NUMBER_RE.match(issue_ref.strip())
-        where = "r.number = :n" if m else "r.id = :id"
-        params = {"n": int(m.group(1))} if m else {"id": issue_ref.strip()}
+        """Resolve one report from any identifier a person can be holding.
+
+        Three forms, and this is the ONLY place any of them is resolved, so
+        ``agnes issue show``, the MCP ``get_issue`` tool, the REST route and
+        the web deep link all answer the same question the same way. A
+        resolver that varied by caller is the thing to avoid: it would make
+        "which ids work" a property of the surface you happened to use.
+
+        * ``42`` / ``#42`` — the local number.
+        * ``iss_…`` — the row id, exact.
+        * ``TEAG-123`` — the support tracker's key (``external_key``), added
+          once the list and the drawer started SHOWING that key as the
+          report's identifier: the identifier on screen has to be the
+          identifier a link takes, or the first thing a reader copies fails.
+
+        **This resolves; it does not authorize.** Every user-facing caller
+        checks ownership on the row that comes back
+        (``app/api/issues.py::_owned_or_admin``) or is admin-gated before it
+        calls at all, so a tracker key reaches exactly what an ``iss_`` id
+        for the same report would, and nothing more.
+
+        Case: the number and the id are exact, because both are generated
+        and nobody retypes them. The tracker key is matched case-insensitively
+        because it is the one form a person copies out of an email, and
+        ``teag-123`` for ``TEAG-123`` is the obvious thing they will type.
+
+        A purely numeric ref is ALWAYS the local number, never a numeric
+        tracker key — that predates tracker keys, it is what ``#42`` has
+        always meant, and silently preferring the other would change what
+        existing links resolve to.
+
+        One statement, not a cheap id lookup with a fallback, and that is
+        deliberate: the fallback version did measurably more work for a ref
+        that matches nothing than for one that matches a report the caller
+        may not see, which is a timing side-channel on exactly the
+        distinction the 404 is written to hide. The cost is that the
+        ``external_key`` half is a scan (there is no index on it) — bounded,
+        since this table holds one row per filed report on one instance; if
+        it ever stops being bounded the fix is a functional index on
+        ``UPPER(external_key)``, not a second query.
+        """
+        ref = issue_ref.strip()
+        if not ref:
+            # No writer can store a blank `external_key` (``mark_external_filed``
+            # raises, ``app/api/support.py::_text`` maps blank to NULL) and no
+            # id is empty — but an empty ref must miss by construction here,
+            # not by relying on that.
+            return None
+        m = _NUMBER_RE.match(ref)
+        if m:
+            where, params = "r.number = :n", {"n": int(m.group(1))}
+        else:
+            # `external_key IS NOT NULL` is redundant against a non-empty
+            # `:ref` (SQL never matches NULL) and kept as the statement of
+            # intent: NULL is the NORMAL state here — its absence is the
+            # outbound send queue — so most rows must never be candidates.
+            #
+            # `ORDER BY` decides two things. The id wins over a tracker key,
+            # so nothing an external tracker writes can shadow a row addressed
+            # by its own id. And nothing enforces uniqueness on `external_key`
+            # (no constraint, no unique index), so two rows CAN carry the same
+            # key; the newest filed one wins, deterministically, rather than
+            # whichever the planner happened to return first.
+            where = "(r.id = :ref OR (r.external_key IS NOT NULL AND UPPER(r.external_key) = UPPER(:ref)))"
+            params = {"ref": ref}
+        order = " ORDER BY (r.id = :ref) DESC, r.number DESC LIMIT 1" if not m else ""
         with self._engine.connect() as conn:
-            row = conn.execute(sa.text(_ROW_SELECT + f" WHERE {where}"), params).mappings().first()
+            row = conn.execute(sa.text(_ROW_SELECT + f" WHERE {where}{order}"), params).mappings().first()
         return _row(row) if row else None
 
     def list_for_user(self, user_id: str, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:

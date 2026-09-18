@@ -825,7 +825,8 @@ def get_issue(issue_id: str) -> dict:
     """One issue report and its comments (own report, or any report if admin).
 
     Args:
-        issue_id: The issue id (``iss_…``), or its number (``42``/``#42``).
+        issue_id: The issue id (``iss_…``), its number (``42``/``#42``), or the
+                support tracker's key (``TEAG-123``, case-insensitive).
 
     Same tool as the server's `get_issue`.
     """

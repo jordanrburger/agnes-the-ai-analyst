@@ -157,3 +157,117 @@ def test_screenshot_and_webhook_marks(repo):
     repo.mark_webhook_delivered(row["id"])
     again = repo.get(row["id"])
     assert again["screenshot_path"].endswith("screenshot.png") and again["webhook_delivered_at"] is not None
+
+
+# ── resolving a report by the identifier the reader is actually holding ─────
+#
+# `get` is the ONLY resolver (every surface — REST, CLI, MCP, the web deep
+# link — reaches it), so what it accepts is what "which ids work" means
+# everywhere. These pin the third form, the support tracker's key, and the
+# edges that come with it: it has no unique constraint, it is NULL for most
+# rows, and it is the one form a person retypes.
+
+
+def _filed(repo, *, title: str, key: str | None = None, owner: str = "u1") -> dict:
+    row = repo.create(
+        title=title,
+        body=None,
+        kind="bug",
+        created_by=owner,
+        created_by_email=None,
+        source_surface="web",
+        page_url=None,
+        context=None,
+    )
+    if key:
+        assert repo.mark_external_filed(row["id"], external_key=key)
+    return row
+
+
+def test_get_resolves_the_tracker_key(repo):
+    """Once the list and the drawer show the tracker's key as the report's
+    identifier, that is the first thing a reader copies into a link or a
+    command. It has to resolve, or the identifier on screen and the identifier
+    the system takes are two different things."""
+    row = _filed(repo, title="mirrored", key="TEAG-123")
+    assert repo.get("TEAG-123")["id"] == row["id"]
+
+
+def test_the_tracker_key_is_matched_without_regard_to_case(repo):
+    """The number and the id are generated and nobody retypes them, so both
+    stay exact. The tracker key is the one form that comes out of an email by
+    hand, and `teag-123` is what a reader types."""
+    row = _filed(repo, title="mirrored", key="TEAG-123")
+    for spelling in ("teag-123", "Teag-123", "TEAG-123", "  TEAG-123  "):
+        assert repo.get(spelling)["id"] == row["id"], spelling
+
+
+def test_a_blank_key_cannot_be_matched_by_a_blank_ref(repo):
+    """The one way a blank ref could match something unintended.
+
+    NULL is the NORMAL state of `external_key` — its absence IS the outbound
+    send queue — and SQL never matches NULL, so an unfiled report is safe by
+    construction. `''` is different: no writer can produce it
+    (`mark_external_filed` raises, `app/api/support.py::_text` maps blank to
+    NULL) but the column has no CHECK, so the row is representable — which is
+    why this test writes one directly rather than through the repository. A
+    blank ref must resolve to nothing, not to it.
+    """
+    import sqlalchemy as sa
+
+    _filed(repo, title="never filed")
+    blank = _filed(repo, title="blank key")
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET external_key = '' WHERE id = :id"), {"id": blank["id"]}
+        )
+
+    assert repo.get("") is None
+    assert repo.get("   ") is None
+    # And the row is still reachable the ordinary ways, so this is a refusal
+    # of the blank REF, not a row quarantined out of the resolver.
+    assert repo.get(blank["id"])["id"] == blank["id"]
+
+
+def test_the_row_id_wins_over_a_tracker_key_that_collides_with_it(repo):
+    """An external tracker chooses `external_key` and can be pushed any
+    string. If it names another report's `iss_` id, addressing that report by
+    its own id must still reach it — the tracker must not be able to shadow a
+    row by id."""
+    victim = _filed(repo, title="victim")
+    shadow = _filed(repo, title="shadow", key=victim["id"])
+    got = repo.get(victim["id"])
+    assert got["id"] == victim["id"], "the id is the id"
+    assert got["id"] != shadow["id"]
+
+
+def test_a_duplicate_tracker_key_resolves_to_the_newest_deterministically(repo):
+    """Nothing enforces uniqueness on `external_key` — no constraint, no
+    unique index — so two rows CAN carry the same key (a mispushed key, for
+    instance). The answer must not be whichever row the planner returned
+    first; it is the newest filed one, every time."""
+    _filed(repo, title="older")
+    older = repo.get("DUP-1")
+    assert older is None
+    first = _filed(repo, title="first", key="DUP-1")
+    second = _filed(repo, title="second", key="DUP-1")
+    assert first["id"] != second["id"]
+    for _ in range(5):
+        assert repo.get("DUP-1")["id"] == second["id"]
+
+
+def test_a_numeric_ref_is_still_the_local_number(repo):
+    """`42` has meant the local number since before tracker keys existed, and
+    `agnes issue show 42` is built on that. A tracker whose keys happen to be
+    numeric must not silently change what an existing link resolves to."""
+    local = _filed(repo, title="local")
+    decoy = _filed(repo, title="decoy", key=str(local["number"]))
+    assert repo.get(str(local["number"]))["id"] == local["id"]
+    assert repo.get(f"#{local['number']}")["id"] == local["id"]
+    assert decoy["id"] != local["id"]
+
+
+def test_an_unknown_tracker_key_is_simply_absent(repo):
+    _filed(repo, title="mirrored", key="TEAG-123")
+    assert repo.get("TEAG-999") is None
+    assert repo.get("iss_nope") is None

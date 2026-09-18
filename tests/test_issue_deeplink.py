@@ -378,29 +378,60 @@ def test_a_dead_link_is_dropped_from_the_address_bar():
     assert _miss()["url"] == "https://x.example.com/me/issues"
 
 
-def test_a_tracker_key_is_a_clean_miss_not_a_broken_page():
-    """The row's visible identifier is not always the one the link takes.
+def test_a_tracker_key_opens_the_report_it_names():
+    """The identifier on the row is the identifier the link takes.
 
-    Once a report reaches the support tracker, the tracker's own key is what
-    the list and the drawer show — but `issue_reports_pg.py::get` resolves a
-    number or an `iss_` id and nothing else, exactly like `agnes issue show`.
-    So a reader who copies `TEAG-123` off the row into `?report=` gets the
-    ordinary miss: the list, and one sentence. Worth pinning because the
-    identifier on screen and the identifier in the link diverged after this
-    branch was written, and a 404 is only the right answer here as long as
-    nothing starts resolving tracker keys halfway."""
+    This test used to assert the opposite — that `TEAG-123` was a clean miss —
+    which was true and was the wrong behaviour to freeze. Once the list and
+    the drawer show the tracker's key as the report's identifier, that is the
+    first thing a reader copies, so `issue_reports_pg.py::get` resolves it
+    alongside the number and the `iss_` id (which also makes `agnes issue show
+    TEAG-123` work; the resolver is shared). The client still just hands the
+    ref over untouched — nothing here knows which of the three forms it is."""
     res = _run(
         _BOOT,
         url="https://x.example.com/me/issues?report=TEAG-123",
-        responses={
-            _LIST_URL: _LIST_OK,
-            "/api/issues/TEAG-123": {"status": 404, "body": {"detail": {"error": "issue_not_found"}}},
-        },
+        responses={_LIST_URL: _LIST_OK, "/api/issues/TEAG-123": {"status": 200, "body": _ROW}},
     )
     assert res["asked"] == [_LIST_URL, "/api/issues/TEAG-123"], "the ref goes to the endpoint as given"
-    assert res["open"] is False
-    assert [t["msg"] for t in res["toasts"]] == [_MISS_TOAST]
-    assert res["url"] == "https://x.example.com/me/issues"
+    assert res["open"] is True
+    assert res["title"] == "#42 Tables render raw while streaming"
+    assert res["url"] == "https://x.example.com/me/issues?report=iss_abc123", (
+        "and settles on the one canonical link, like every other spelling"
+    )
+
+
+def test_a_failed_switch_never_leaves_the_previous_report_in_the_url():
+    """Open A, then click B and have B fail to load: the URL still said A, so
+    reloading the page the reader was looking at silently opened something
+    else. The param is CLEARED when the drawer moves to a report the URL does
+    not already name — not written, because an unconfirmed id must still not
+    be advertised. (Devin Review.)"""
+    res = _run(
+        'boot();\nawait settle();\nclick(NODES["iss-tbody"].children[0]);\nawait settle();\n'
+        'click(NODES["iss-tbody"].children[1]);\nawait settle();\nemit();\n',
+        url="https://x.example.com/me/issues",
+        responses={
+            _LIST_URL: {"status": 200, "body": {"data": [_ROW, _SECOND], "count": 2}},
+            "/api/issues/iss_abc123": _DETAIL,
+            "/api/issues/iss_second": {"status": 500, "body": {"detail": "boom"}},
+        },
+    )
+    assert res["title"] == "Couldn't load", "the drawer is about B"
+    assert res["url"] == "https://x.example.com/me/issues", "so the URL must not still be about A"
+
+
+def test_reopening_the_same_report_does_not_churn_the_url():
+    """The clear above is conditional on the param naming a DIFFERENT report.
+    Clicking the row the URL already names must not drop and rewrite it."""
+    res = _run(
+        'boot();\nawait settle();\nclick(NODES["iss-tbody"].children[0]);\nawait settle();\n'
+        'click(NODES["iss-tbody"].children[0]);\nawait settle();\nemit();\n',
+        url="https://x.example.com/me/issues",
+        responses={_LIST_URL: _LIST_OK, "/api/issues/iss_abc123": _DETAIL},
+    )
+    assert res["url"] == "https://x.example.com/me/issues?report=iss_abc123"
+    assert res["writes"] == 1, "written once on the first open, untouched on the second"
 
 
 def test_a_clicked_miss_and_a_linked_miss_are_the_same_thing():

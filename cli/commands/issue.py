@@ -7,7 +7,9 @@ Subcommand → route (all accept the default `agnes login` credential):
     issue show ID            GET  /api/issues/{id}
     issue comment ID TEXT    POST /api/issues/{id}/comments
 
-ID is `42`, `#42` or `iss_…` — every subcommand accepts any of the three.
+ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
+case-insensitive) — every subcommand accepts any of them, because one
+resolver (`IssueReportsPgRepository.get`) serves every surface.
 The admin queue is `agnes admin issue …` (placement follows authority — same
 split as `semantic-model feedback` vs `admin semantic feedback`: this group
 is any signed-in user's own reports, the admin group is every report).
@@ -238,7 +240,7 @@ def list_issues(
 
 @issue_app.command("show")
 def show_issue(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """One issue report — header, body, then comments."""
@@ -267,7 +269,7 @@ def show_issue(
 
 @issue_app.command("comment")
 def add_comment(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     text: str = typer.Argument(..., metavar="TEXT", help="Comment text"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):

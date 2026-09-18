@@ -354,6 +354,15 @@
 
   function openDetail(id) {
     currentDetailId = id;
+    // The address bar must never name a DIFFERENT report than the drawer is
+    // now about. Writing `id` here instead would advertise something no
+    // server has confirmed (that is why the write lives in the success
+    // branch), so the stale one is CLEARED rather than replaced: open A, then
+    // click B and have B fail to load, and the URL still said A — reloading
+    // the page the reader was looking at silently opened something else
+    // (Devin Review). A deep link opening the report it already names is
+    // unchanged by this, since the param and the id agree.
+    if (linkedReport() !== id) syncReportUrl(null);
     var generation = ++detailGeneration;
     var dlg = document.getElementById("iss-detail");
     var loading = document.getElementById("iss-detail-loading");
