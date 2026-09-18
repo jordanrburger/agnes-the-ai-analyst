@@ -85,6 +85,16 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **Restoring a conversation while it is being permanently deleted now wins.**
+  The "archived only" condition is applied by the delete itself, so a restore
+  arriving during the sandbox teardown means the delete refuses instead of
+  erasing a live conversation.
+- **A conversation whose sandbox could not be stopped is no longer deleted.**
+  The delete answers a typed, retryable refusal and keeps the conversation,
+  which is the only way an operator can still find that sandbox.
+- **`GET /api/me` no longer advertises chat when chat is off or ungranted.**
+  `features.can_chat` was always true; it now comes from the same gate the
+  web chrome uses.
 - **A conversations page is now one page of work**, not a scan of the whole
   history, and a paging token from "all conversations" can no longer be used
   to continue the live-only or archived-only list (it says so instead).

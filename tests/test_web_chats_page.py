@@ -540,6 +540,95 @@ class TestArchiveRestoreDelete:
         assert web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie).status_code == 204
         assert web_client.app.state.chat_repo.get_session(sid) is None
 
+    def test_a_restore_during_teardown_cannot_be_deleted_through(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 10: `require_archived` checked the flag, then
+        awaited the sandbox teardown, then deleted — so a restore landing in
+        that gap erased a LIVE conversation. The condition now rides the
+        DELETE itself, and the route answers 409."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Restored mid-flight", messages=2)
+        repo = web_client.app.state.chat_repo
+        repo.archive_session(sid)
+
+        import app.api.chat as chat_api
+
+        async def _restore_during_teardown(request, chat_id, *, reason):
+            # The interleaving, made deterministic: another client restores
+            # the conversation while this request is inside the teardown.
+            repo.restore_session(chat_id)
+            return True
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _restore_during_teardown)
+
+        r = web_client.delete(
+            f"/api/chat/sessions/{sid}/permanent?require_archived=true", cookies=admin_cookie
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "not_archived"
+        assert repo.get_session(sid) is not None, "a conversation restored mid-flight must survive"
+
+    def test_a_failed_teardown_keeps_the_row_and_says_so(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 10: the session row is the only handle an
+        operator has on a sandbox that is still running, so a teardown that
+        failed must not be followed by deleting it — the caller gets a typed,
+        retryable refusal instead of an orphan nobody can find."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Stuck sandbox")
+        repo = web_client.app.state.chat_repo
+
+        import app.api.chat as chat_api
+
+        async def _teardown_fails(request, chat_id, *, reason):
+            return False
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert repo.get_session(sid) is not None, "the row must survive so the sandbox stays discoverable"
+
+    def test_kill_quietly_reports_failure_without_raising(self, web_client, monkeypatch):
+        """Archive keeps ignoring the answer (its row survives either way);
+        only permanent delete acts on it. The helper itself must still never
+        raise."""
+        import asyncio
+        from types import SimpleNamespace
+
+        import app.api.chat as chat_api
+
+        class _Boom:
+            async def kill(self, chat_id, *, reason):
+                raise RuntimeError("runner unreachable")
+
+        class _Fine:
+            async def kill(self, chat_id, *, reason):
+                return None
+
+        def _req(mgr):
+            return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(chat_manager=mgr)))
+
+        assert asyncio.run(chat_api._kill_quietly(_req(None), "c1", reason="t")) is True
+        assert asyncio.run(chat_api._kill_quietly(_req(_Fine()), "c1", reason="t")) is True
+        assert asyncio.run(chat_api._kill_quietly(_req(_Boom()), "c1", reason="t")) is False
+
+    def test_archive_still_succeeds_when_the_teardown_fails(self, web_client, admin_cookie, monkeypatch):
+        """The other half: archiving is bookkeeping on a row that SURVIVES,
+        so a sandbox left behind is still reachable through it — a failed
+        kill must not block the archive."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archive me anyway")
+
+        import app.api.chat as chat_api
+
+        async def _teardown_fails(request, chat_id, *, reason):
+            return False
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 200, r.text
+        assert web_client.app.state.chat_repo.get_session(sid).archived is True
+
     def test_repo_restore_and_hard_delete_are_idempotent_and_honest(self, web_client, monkeypatch):
         repo = web_client.app.state.chat_repo
         sid = _seed(web_client, title="Round trip")

@@ -1014,24 +1014,43 @@ async def memory_next_actions(
     }
 
 
-async def _kill_quietly(request: Request, chat_id: str, *, reason: str) -> None:
-    """Stop a session's sandbox if there is a manager to ask, and never fail for
-    it.
+#: The one `409 not_archived` body the permanent-delete route answers with
+#: — from its early check AND from the conditional delete that actually
+#: enforces the rule, so a caller cannot tell (or need to tell) which of the
+#: two refused.
+_NOT_ARCHIVED_DETAIL = {
+    "error": "not_archived",
+    "message": "Archive this conversation before deleting it permanently.",
+}
 
-    Archiving and deleting are BOOKKEEPING on a row; stopping the runner is
-    tidying up after it. So a missing manager (chat configured but no provider
-    wired — the common local/dev shape) must not turn "archive this conversation"
+
+async def _kill_quietly(request: Request, chat_id: str, *, reason: str) -> bool:
+    """Stop a session's sandbox if there is a manager to ask, without raising.
+
+    Archiving is BOOKKEEPING on a row; stopping the runner is tidying up
+    after it. So a missing manager (chat configured but no provider wired —
+    the common local/dev shape) must not turn "archive this conversation"
     into a 503, and neither must a kill that throws. ``_get_manager`` is the
-    right guard for the endpoints that need a live sandbox to do their job at
-    all; these two do not.
+    right guard for the endpoints that need a live sandbox to do their job
+    at all; archiving does not.
+
+    Returns whether the sandbox is known to be gone — ``True`` when there
+    was nothing to stop or the kill succeeded, ``False`` when it raised.
+    ARCHIVE ignores that answer (the row survives, so a sandbox left behind
+    is still discoverable through it and the next archive/delete retries the
+    kill). PERMANENT DELETE does not: it is about to remove the only handle
+    on that sandbox, so it refuses rather than orphaning it (Devin Review on
+    #2529, round 10).
     """
     mgr = getattr(request.app.state, "chat_manager", None)
     if mgr is None:
-        return
+        return True
     try:
         await mgr.kill(chat_id, reason=reason)
     except Exception:
         logger.exception("kill on %s failed for %s", reason, chat_id)
+        return False
+    return True
 
 
 class ArchiveSessionBody(BaseModel):
@@ -1122,15 +1141,30 @@ async def delete_session_permanently(
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     if require_archived and not getattr(s, "archived", False):
+        # The early, friendly refusal. NOT the enforcement — that is the
+        # `require_archived=` on the delete below, which decides the
+        # condition inside the statement.
+        raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
+    # A teardown that FAILED must not be followed by deleting the row
+    # (Devin Review on #2529, round 10): the session row is the only handle
+    # an operator has on a sandbox that is still running, so deleting it
+    # turns a retryable failure into an orphan nobody can find. The caller
+    # gets a typed, retryable refusal instead of a silent half-delete.
+    if not await _kill_quietly(request, chat_id, reason="user_delete"):
         raise HTTPException(
             409,
             detail={
-                "error": "not_archived",
-                "message": "Archive this conversation before deleting it permanently.",
+                "error": "teardown_failed",
+                "message": (
+                    "This conversation's sandbox could not be stopped, so it was not deleted. "
+                    "Try again in a moment."
+                ),
             },
         )
-    await _kill_quietly(request, chat_id, reason="user_delete")
-    repo.hard_delete_session(chat_id)
+    if not repo.hard_delete_session(chat_id, require_archived=require_archived):
+        # The row was archived when we looked and is not any more: a restore
+        # landed during the teardown above. The delete refused itself.
+        raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
     log_safe(user_id=user["id"], action="chat.session.delete", resource=f"session:{chat_id}")
 
 

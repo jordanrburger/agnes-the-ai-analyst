@@ -3603,9 +3603,13 @@ field ever being non-empty.
   of the caller's own conversations. Optional `require_archived=true` makes
   the server refuse a conversation that is not archived with a typed `409
   not_archived` (the precondition `agnes chat sessions delete --permanent`
-  sends, so its "archived conversations only" rule cannot be raced by a
-  concurrent unarchive); omitted, a live conversation is deleted, which is
-  what the web `/chats` page's own Delete does.
+  sends); omitted, a live conversation is deleted, which is what the web
+  `/chats` page's own Delete does. The condition is part of the DELETE
+  statement, not a check before it, so a restore arriving while the sandbox
+  is being torn down loses the race rather than the conversation. A sandbox
+  teardown that FAILS answers `409 teardown_failed` and leaves the row in
+  place — the row is the only handle on a sandbox that is still running, so
+  the call is refused and retryable instead of orphaning it.
 - /api/chat/sessions/{chat_id}/pin
 - /api/chat/sessions/{chat_id}/prepare
 - /api/chat/sessions/{chat_id}/ticket
@@ -4674,7 +4678,10 @@ this route: `get_current_user` refuses it 401 before a body is produced,
 matching `/api/library`'s ruling, so `agent_pat` documents the wire enum, not
 an observed response) — with what this instance offers them: the rail's own
 feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `password_auth`,
-`data_apps`), `brand.name`, `instance.id` / `instance.web_url` (the configured
+`data_apps` — the SAME predicates the web chrome evaluates, `can_chat`
+through the rail's own `_compute_can_chat` (chat enabled AND an explicit
+`chat` grant), so a client never lights up a surface the web hides and the
+route refuses), `brand.name`, `instance.id` / `instance.web_url` (the configured
 `PUBLIC_URL` / `server.public_url` when set — the only value that is right for
 a proxy whose public name differs from what one request reports; when neither
 is set it falls back to this request's own proxy-aware origin

@@ -365,7 +365,7 @@ class ChatRepository:
         self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
         return True
 
-    def hard_delete_session(self, chat_id: str) -> bool:
+    def hard_delete_session(self, chat_id: str, *, require_archived: bool = False) -> bool:
         """Permanently delete ONE session and its messages. Returns whether a
         row was there to delete.
 
@@ -375,19 +375,43 @@ class ChatRepository:
         it, and "delete" that leaves the row in the table is the kind of promise
         a UI must not make.
 
+        ``require_archived=True`` makes the condition part of the DELETE
+        itself and returns ``False`` when it did not hold (Devin Review on
+        #2529, round 10). Checking `archived` in the route and deleting
+        afterwards cannot be made safe: the sandbox teardown between the two
+        is awaited, so another request can restore the conversation in the
+        gap and the delete then erases a LIVE one. Re-checking narrows the
+        window; only deciding it inside the statement closes it.
+
         Child rows go first in the same order the account-wipe uses — DuckDB has
         no ``ON DELETE CASCADE``, so the FKs on ``chat_session_participants``
         and ``chat_messages`` would block the parent delete while either exists.
+        That ordering is also the limit of what this FROZEN backend can
+        promise: DuckDB's FK check does not see the child deletes of the
+        same open transaction (its documented FK limitation), so the three
+        statements cannot be wrapped in one. The condition is therefore
+        checked first AND carried on the parent statement — a restore that
+        lands in between makes this return ``False`` with the row intact,
+        having (in that one narrow interleaving) removed the messages of a
+        conversation that is live again. The Postgres backend, which is the
+        canonical one, has no such window: its cascade lets the conditional
+        parent delete go first, so nothing at all is touched when the
+        condition does not hold.
         """
         if self._sessions_pg is not None:
-            return self._sessions_pg.hard_delete_session(chat_id)
-        row = self._conn.execute("SELECT 1 FROM chat_sessions WHERE id = ?", [chat_id]).fetchone()
-        if row is None:
+            return self._sessions_pg.hard_delete_session(chat_id, require_archived=require_archived)
+        probe = "SELECT 1 FROM chat_sessions WHERE id = ?"
+        if require_archived:
+            probe += " AND archived = TRUE"
+        if self._conn.execute(probe, [chat_id]).fetchone() is None:
             return False
+        parent_sql = "DELETE FROM chat_sessions WHERE id = ?"
+        if require_archived:
+            parent_sql += " AND archived = TRUE"
+        parent_sql += " RETURNING id"
         self._conn.execute("DELETE FROM chat_session_participants WHERE session_id = ?", [chat_id])
         self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", [chat_id])
-        self._conn.execute("DELETE FROM chat_sessions WHERE id = ?", [chat_id])
-        return True
+        return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
 
     def set_title(self, chat_id: str, title: str) -> None:
         """Persist a new title for a session. Safe to call after

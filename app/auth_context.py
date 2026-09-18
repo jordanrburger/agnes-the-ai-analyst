@@ -94,13 +94,38 @@ def classify_credential(user: Principal) -> str:
     return CREDENTIAL_USER_PAT if token_type == "pat" else CREDENTIAL_SESSION
 
 
-def _features(conn: Any) -> dict[str, bool]:
+def _can_chat(request: Any, user: Principal, account_id: str) -> bool:
+    """The rail's OWN chat gate, not a second opinion about it.
+
+    `app.web.router._compute_can_chat` is the one predicate the web chrome
+    uses — chat enabled on this instance AND an explicit `chat` grant for
+    the caller (deliberately `has_explicit_grant`, so the flag tracks
+    rollout rather than admin god-mode). `/api/me` hard-coded `True`, so a
+    desktop or CLI client lit up a Chat surface that the web hides and the
+    route refuses (Devin Review on #2529, round 10).
+
+    A RESTRICTED principal has no dict to hand that function; it is given
+    the identity actually driving the turn (`account_id`), which is the
+    same human the rail would answer for. No request (an internal caller
+    that builds a context without one) means no `app.state.chat_config` to
+    read, and this fails closed rather than claiming a surface it cannot
+    verify.
+    """
+    if request is None:
+        return False
+    from app.web.router import _compute_can_chat
+
+    viewer = user if isinstance(user, dict) else ({"id": account_id} if account_id else None)
+    return bool(_compute_can_chat(request, viewer))
+
+
+def _features(conn: Any, *, request: Any = None, user: Principal = None, account_id: str = "") -> dict[str, bool]:
     from app.auth.provider_registry import provider_allowed
     from app.instance_config import get_agent_profiles_enabled, get_news_enabled
     from app.web.router import _data_apps_nav_enabled
 
     return {
-        "can_chat": True,
+        "can_chat": _can_chat(request, user, account_id),
         "can_agent_profiles": bool(get_agent_profiles_enabled()),
         "can_news": bool(get_news_enabled()),
         # `get_password_auth_enabled` does not exist under that name in
@@ -166,7 +191,7 @@ def build_auth_context(user: Principal, *, request: Any = None, conn: Any = None
         except Exception:  # noqa: BLE001
             admin_elevated = False
     try:
-        features = _features(conn)
+        features = _features(conn, request=request, user=user, account_id=uid)
     except Exception:  # noqa: BLE001
         features = dict.fromkeys(FEATURE_KEYS, False)
     return AuthContext(

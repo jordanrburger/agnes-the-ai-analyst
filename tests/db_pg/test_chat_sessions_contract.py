@@ -434,3 +434,42 @@ def test_list_sessions_archived_only_and_include_archived_are_distinct(repo):
     # `archived_only` must not need `include_archived` to be passed as well —
     # the route asks for exactly one of the three lists.
     assert {s.id for s in repo.list_sessions("u@x.com", archived_only=True, include_archived=False)} == {gone.id}
+
+
+# ── hard_delete_session(require_archived=...) (Devin #2529 round 10) ────────
+#
+# The permanent-delete precondition cannot live in the route: the awaited
+# sandbox teardown sits between "is it archived" and "delete it", so a restore
+# can land in the gap. The condition therefore rides the DELETE itself, and
+# both backends must answer the same way.
+
+
+def test_hard_delete_requires_archived_refuses_a_live_session(repo):
+    # No messages here: this file's `repo` is the SESSION repository on
+    # Postgres (messages live in their own sibling, covered by
+    # `test_chat_messages_contract.py`), so the session row alone is what
+    # both backends must agree about.
+    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+
+    assert repo.hard_delete_session(s.id, require_archived=True) is False
+    assert repo.get_session(s.id) is not None, "a live conversation must survive the refusal"
+
+
+def test_hard_delete_requires_archived_deletes_an_archived_session(repo):
+    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.archive_session(s.id)
+
+    assert repo.hard_delete_session(s.id, require_archived=True) is True
+    assert repo.get_session(s.id) is None
+
+
+def test_hard_delete_without_the_condition_still_deletes_a_live_session(repo):
+    """The web Chats page deliberately deletes live conversations."""
+    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    assert repo.hard_delete_session(s.id) is True
+    assert repo.get_session(s.id) is None
+
+
+def test_hard_delete_requires_archived_is_honest_about_a_missing_row(repo):
+    assert repo.hard_delete_session("chat_nowhere", require_archived=True) is False
+    assert repo.hard_delete_session("chat_nowhere") is False

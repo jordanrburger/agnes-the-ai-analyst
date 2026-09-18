@@ -238,7 +238,7 @@ class ChatSessionPgRepository:
             )
         return bool(result.rowcount)
 
-    def hard_delete_session(self, chat_id: str) -> bool:
+    def hard_delete_session(self, chat_id: str, *, require_archived: bool = False) -> bool:
         """Permanently delete ONE session; returns whether a row existed.
 
         Mirrors ``ChatRepository.hard_delete_session``. Postgres has
@@ -254,8 +254,24 @@ class ChatSessionPgRepository:
         while ``llm_calls`` is the spend record — deleting those rows would
         rewrite cost history retroactively, so the row stays and only its
         identity (session, turn, user) is scrubbed.
+
+        ``require_archived=True`` puts the condition INSIDE the delete
+        (Devin Review on #2529, round 10), which is what makes the
+        permanent-delete precondition safe against a concurrent restore: the
+        route cannot check `archived` and delete afterwards without a gap,
+        because the awaited sandbox teardown sits between the two. The
+        cascade means the parent can be deleted FIRST here, so when the
+        condition does not hold nothing at all is touched — the two
+        non-cascading tables are only reached once the row is known to be
+        going.
         """
+        sql = "DELETE FROM chat_sessions WHERE id = :id"
+        if require_archived:
+            sql += " AND archived = TRUE"
         with self._engine.begin() as conn:
+            result = conn.execute(sa.text(sql), {"id": chat_id})
+            if not result.rowcount:
+                return False
             conn.execute(
                 sa.text("DELETE FROM chat_message_feedback WHERE session_id = :id"),
                 {"id": chat_id},
@@ -266,11 +282,7 @@ class ChatSessionPgRepository:
                 ),
                 {"id": chat_id},
             )
-            result = conn.execute(
-                sa.text("DELETE FROM chat_sessions WHERE id = :id"),
-                {"id": chat_id},
-            )
-        return bool(result.rowcount)
+        return True
 
     def set_title(self, chat_id: str, title: str) -> None:
         with self._engine.begin() as conn:

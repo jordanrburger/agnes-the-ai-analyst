@@ -114,3 +114,72 @@ def test_is_user_admin_failure_logs_a_warning(caplog, monkeypatch):
         ctx = build_auth_context({"id": "u1", "email": "a@example.com"})
     assert ctx.is_admin is False
     assert any("is_user_admin" in r.message and "u1" in r.message for r in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# `can_chat` — the rail's own gate, not a second opinion (Devin #2529 r10)
+# ---------------------------------------------------------------------------
+
+
+class _FakeChatConfig:
+    def __init__(self, enabled: bool):
+        self.enabled = enabled
+
+
+def _request_with_chat(enabled: bool):
+    """A stand-in carrying only what `_compute_can_chat` reads:
+    `request.app.state.chat_config`."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(chat_config=_FakeChatConfig(enabled))))
+
+
+def test_can_chat_is_false_when_chat_is_disabled(monkeypatch):
+    monkeypatch.setattr("app.auth.access.has_explicit_grant", lambda *a, **k: True)
+    ctx = build_auth_context({"id": "u1", "email": "a@example.com"}, request=_request_with_chat(False))
+    assert ctx.features["can_chat"] is False
+
+
+def test_can_chat_is_false_without_an_explicit_grant(monkeypatch):
+    monkeypatch.setattr("app.auth.access.has_explicit_grant", lambda *a, **k: False)
+    ctx = build_auth_context({"id": "u1", "email": "a@example.com"}, request=_request_with_chat(True))
+    assert ctx.features["can_chat"] is False
+
+
+def test_can_chat_is_true_when_enabled_and_granted(monkeypatch):
+    monkeypatch.setattr("app.auth.access.has_explicit_grant", lambda *a, **k: True)
+    ctx = build_auth_context({"id": "u1", "email": "a@example.com"}, request=_request_with_chat(True))
+    assert ctx.features["can_chat"] is True
+
+
+def test_can_chat_answers_for_the_human_driving_an_agent_turn(monkeypatch):
+    """A restricted principal has no dict to hand the rail's predicate; the
+    identity actually driving the turn is the one the rail would answer
+    for."""
+    from app.auth.session_principal import AgentPrincipal
+
+    seen: list = []
+
+    def _grant(user_id, *a, **k):
+        seen.append(user_id)
+        return True
+
+    monkeypatch.setattr("app.auth.access.has_explicit_grant", _grant)
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="a1",
+        owner_user_id="owner1",
+        owner_email="owner@test.com",
+        intersection={},
+        caller_user_id="driver1",
+        caller_email="driver@test.com",
+    )
+    ctx = build_auth_context(principal, request=_request_with_chat(True))
+    assert ctx.features["can_chat"] is True
+    assert seen == ["driver1"]
+
+
+def test_can_chat_fails_closed_without_a_request(monkeypatch):
+    monkeypatch.setattr("app.auth.access.has_explicit_grant", lambda *a, **k: True)
+    ctx = build_auth_context({"id": "u1", "email": "a@example.com"})
+    assert ctx.features["can_chat"] is False
