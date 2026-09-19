@@ -525,6 +525,94 @@ def test_has_unmirrored_ignores_reports_a_configured_cutover_excludes(state_back
     )
 
 
+def test_the_two_surfaces_agree_on_which_reports_are_waiting(state_backend, seeded_app_both, caplog):
+    """The log line and the /admin/issues notice must answer "is this report
+    waiting for a tracker" the same way, on every row state and both sides of
+    a cutover.
+
+    They did not, and that is why this exists: `has_unmirrored` applied the
+    cutover while the sender's warning did not, so a report older than a
+    configured cutover was named as a backlog the missing variables would
+    drain (Devin review on #2670). The row-state half carries the same risk -
+    `has_unmirrored` states not-filed / not-errored / not-resolved in SQL and
+    `_deliver_report` states it in Python - so this drives BOTH real paths
+    over the same rows rather than guarding only the clause that drifted.
+
+    `has_unmirrored` is a property of the table and the warning of one row, so
+    the comparison is per row on a table holding exactly that row.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    import logging
+    from datetime import UTC, datetime, timedelta
+
+    from app import support_config
+    from app.services import support_sender
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    admin = _auth(seeded_app_both["admin_token"])
+    repo = issue_reports_repo()
+
+    def warned(issue_id: str) -> bool:
+        """Whether the sender's log surface calls this report waiting.
+
+        Reads the real path, environment and all: the point is to compare
+        what the two SURFACES do, not what two copies of a predicate return.
+        """
+        support_config._warned.clear()
+        with caplog.at_level(logging.WARNING):
+            caplog.clear()
+            support_sender.deliver_report(issue_id)
+            return any(
+                r.levelno >= logging.WARNING and "outbound mirroring is OFF" in r.getMessage() for r in caplog.records
+            )
+
+    import os
+
+    os.environ.pop("AGNES_SUPPORT_INTAKE_URL", None)
+    os.environ.pop("AGNES_SUPPORT_INTAKE_SECRET", None)
+    try:
+        row = c.post("/api/issues", json={"title": "Waiting"}, headers=tok).json()
+
+        # 1. Pending, no cutover chosen: both say waiting.
+        os.environ.pop("AGNES_SUPPORT_CUTOVER_AT", None)
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is True
+        assert warned(row["id"]) is True
+
+        # 2. Pending, but older than a configured cutover: both say no.
+        future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+        os.environ["AGNES_SUPPORT_CUTOVER_AT"] = future
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is False
+        assert warned(row["id"]) is False
+
+        # 3. Pending and after the cutover: both say waiting again.
+        past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        os.environ["AGNES_SUPPORT_CUTOVER_AT"] = past
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is True
+        assert warned(row["id"]) is True
+
+        # 4-6. Each row state `_deliver_report` refuses to send takes the row
+        # out of BOTH answers. Same cutover throughout, so only the state moves.
+        repo.mark_external_filed(row["id"], external_key="SUP-1")
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is False
+        assert warned(row["id"]) is False
+
+        errored = c.post("/api/issues", json={"title": "Refused"}, headers=tok).json()
+        repo.mark_external_error(errored["id"], error="rejected")
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is False
+        assert warned(errored["id"]) is False
+
+        closed = c.post("/api/issues", json={"title": "Closed here"}, headers=tok).json()
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is True
+        c.post(f"/api/admin/issues/{closed['id']}/resolve", json={}, headers=admin)
+        assert repo.has_unmirrored(cutover_at=support_config.cutover_at()) is False
+        assert warned(closed["id"]) is False
+    finally:
+        os.environ.pop("AGNES_SUPPORT_CUTOVER_AT", None)
+        support_config._warned.clear()
+
+
 def test_any_external_category_sees_a_stored_one(state_backend, seeded_app_both):
     """The retired-tracker case, on a real row.
 

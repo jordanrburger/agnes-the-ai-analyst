@@ -528,12 +528,20 @@ def _deliver_report(issue_id: str) -> bool:
         # Reachable on the write path today: the screenshot wait holds this
         # task for up to 20 s, which is room enough for an admin to resolve.
         return False
-    # Past every precondition: this row wants filing. Whether anything CAN
-    # file it is the other half, and this is the only place both are known
-    # at once — see `support_config.warn_outbound_unconfigured` for why that
-    # matters and why it speaks at most once.
-    support_config.warn_outbound_unconfigured()
     cutover = support_config.cutover_at()
+    # Past every row-state precondition, and not a row a CONFIGURED cutover
+    # excludes for ever: this report would go if the configuration let it.
+    # Only then is the unconfigured mirror what stands in its way, and only
+    # then does naming the missing variables point at a repair that would
+    # move THIS report.
+    #
+    # `cutover_excludes` rather than the inline test the line below uses, and
+    # they deliberately answer differently on `cutover is None`: that one
+    # decides whether to SEND, this one decides whether to explain why
+    # nothing is being sent. Shared with `/admin/issues` because writing the
+    # rule twice is how the two surfaces came to disagree in the first place.
+    if not support_config.cutover_excludes(row["created_at"], cutover):
+        support_config.warn_outbound_unconfigured()
     # `created_at` is NOT NULL, so this reads the column directly rather than
     # guarding it. The guard it replaces defaulted a missing value to SEND,
     # which is the one outcome the cutover exists to prevent.

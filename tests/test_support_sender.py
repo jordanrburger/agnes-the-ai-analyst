@@ -526,6 +526,34 @@ class TestAnInstanceThatMirrorsNothingSaysSo:
             assert sender.deliver_report("iss_1") is True
         assert self._warnings(caplog) == []
 
+    def test_a_report_a_configured_cutover_excludes_says_nothing(self, monkeypatch, caplog):
+        """The cutover is set, the credentials are not, and this report
+        predates the cutover. Setting the credentials would still not send
+        it, so naming them would point the operator at a repair that moves
+        nothing. Same boundary the /admin/issues notice applies."""
+        for name in ("AGNES_SUPPORT_INTAKE_URL", "AGNES_SUPPORT_INTAKE_SECRET"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr("app.support_config._get_value", lambda *p, default=None: default)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-09-18T00:00:00+00:00")
+        self._repo(monkeypatch, _row(id="iss_old", created_at=datetime(2026, 9, 17, tzinfo=UTC)))
+        with caplog.at_level(logging.WARNING):
+            assert sender.deliver_report("iss_old") is False
+        assert self._warnings(caplog) == []
+
+    def test_a_report_after_a_configured_cutover_still_says_so(self, monkeypatch, caplog):
+        """The other side of the same boundary: this one WOULD go once the
+        credentials exist, so the credentials are worth naming."""
+        for name in ("AGNES_SUPPORT_INTAKE_URL", "AGNES_SUPPORT_INTAKE_SECRET"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr("app.support_config._get_value", lambda *p, default=None: default)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-09-16T00:00:00+00:00")
+        self._repo(monkeypatch, _row(id="iss_new", created_at=datetime(2026, 9, 17, tzinfo=UTC)))
+        with caplog.at_level(logging.WARNING):
+            assert sender.deliver_report("iss_new") is False
+        (said,) = self._warnings(caplog)
+        assert "AGNES_SUPPORT_INTAKE_URL" in said
+        assert "AGNES_SUPPORT_CUTOVER_AT" not in said, "the cutover is set; only what is missing is named"
+
     def test_an_instance_with_no_reports_says_nothing(self, monkeypatch, caplog, _unconfigured):
         """Nothing calls `_deliver_report` without a report, and a row that
         has vanished under the background task is not one either."""

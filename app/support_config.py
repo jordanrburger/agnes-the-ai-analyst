@@ -193,6 +193,35 @@ def cutover_at() -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def cutover_excludes(created_at: datetime, cutover: datetime | None) -> bool:
+    """Whether a CONFIGURED cutover puts this report permanently out of reach.
+
+    The one statement of a rule two surfaces need and had each written for
+    themselves — which is exactly how they came to disagree (Devin review on
+    #2670): the ``/admin/issues`` notice applied the cutover and the log line
+    did not, so a report older than a configured cutover was named as a
+    backlog the missing variables would drain. It would not; nothing drains
+    it.
+
+    ``cutover is None`` excludes NOTHING here, and that is the opposite of
+    what an absent cutover means to delivery (``_deliver_report``,
+    ``list_pending_reports``), where it means "send nothing" and must fail
+    toward silence. Deliberate: those decide whether to SEND, and an absent
+    cutover is an answer there. This decides whether to explain why nothing
+    is being sent, and there an absent cutover is one of the things being
+    reported as missing — the operator has not yet chosen the instant that
+    decides which reports it covers, so none of them is out of reach yet.
+    Reading it as an exclusion would silence both surfaces on the instance
+    with nothing configured at all, which is the instance they exist for.
+
+    ``issue_reports_pg.has_unmirrored`` is the set-shaped form of this, in
+    SQL because it asks the question of a whole table. The two are pinned
+    against each other by
+    ``tests/db_pg/test_issues_api_pg.py::test_the_two_surfaces_agree_on_which_reports_are_waiting``.
+    """
+    return cutover is not None and created_at < cutover
+
+
 def retry_interval_seconds() -> int:
     """How often the retry worker runs. Falls back on anything unusable.
 
