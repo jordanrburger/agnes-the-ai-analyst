@@ -1702,14 +1702,21 @@ def _send_turn(
             elif etype == "RUN_ERROR":
                 terminal_seen = True
                 error_message = event.get("message") or "run error"
-                # Do NOT break: the runner's idle-watchdog partial-save
-                # emits `error` FIRST and only then the partial
-                # `assistant_message` + `done` (RUN_ERROR →
-                # TEXT_MESSAGE_END → RUN_FINISHED on the wire). Draining
-                # the rest of the stream lets that trailing END populate
-                # the answer, so the user gets the partial text next to
-                # the error instead of losing it. Streams that close
-                # right after the error just exhaust the generator.
+                # Do NOT break, even though `RUN_ERROR` is terminal in the
+                # AG-UI vocabulary and every machine consumer (the `--jsonl`
+                # client, `app.api.agent_sse`) stops there.
+                #
+                # The reason is no longer the watchdog's frame order — that
+                # ordering was REVERSED in round 8, so the partial answer now
+                # arrives BEFORE the error and a client that stops at the
+                # error still gets it. What remains is a producer-agnostic
+                # habit for a HUMAN reader: this REPL keeps draining until
+                # the stream ends, so anything a runtime still emits after an
+                # error (a trailing `TEXT_MESSAGE_END`, an older sandbox that
+                # has not been updated) reaches the person instead of being
+                # cut off. Streams that close right after the error just
+                # exhaust the generator (Devin review round 9, on the comment
+                # rather than the code).
     except ApiSseError as exc:
         return TurnResult(events=events, answer=_answer(), http_error=(exc.status_code, exc.body))
     except AgnesTransportError as exc:
