@@ -4439,8 +4439,13 @@ class ChatManager:
 
             budget = chat_session_budget(session_id)
             if budget is None:
-                # At the session cap. chat_session_budget already logged it;
-                # nothing already harvested is touched.
+                # The session's VERSION HISTORY ceiling — the only hard stop
+                # left (round 9). Being at the live cap is not one: a rewrite
+                # of a file the session already has replaces its predecessor
+                # rather than growing the live set, so the harvest still runs
+                # and refuses new names per file. `chat_session_budget` has
+                # already logged either way, and nothing already harvested is
+                # touched.
                 return _skip("at_cap", owner_user_id)
             max_bytes, max_files = budget
 

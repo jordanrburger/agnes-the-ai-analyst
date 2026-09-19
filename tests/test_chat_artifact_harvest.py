@@ -278,9 +278,14 @@ def test_budget_counts_what_earlier_turns_already_harvested(fake_repo: _FakeArti
     assert chat_session_budget(CHAT_ID) == (CHAT_ARTIFACT_MAX_BYTES - 1024, CHAT_ARTIFACT_MAX_FILES - 1)
 
 
-def test_budget_exhausted_stops_harvesting_and_says_so(
+def test_a_session_at_its_file_cap_keeps_a_budget_for_rewrites(
     fake_repo: _FakeArtifactsRepo, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Devin review round 9: at the cap the budget used to be `None`, which
+    stopped the harvest before it could tell a NEW file from a rewrite of one
+    the session already has — so the deliverable the user was still correcting
+    stayed stale forever. The budget survives with zero room for new names;
+    the refusal happens per file, by name, inside the harvest."""
     from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_FILES, chat_session_budget
 
     for i in range(CHAT_ARTIFACT_MAX_FILES):
@@ -295,8 +300,11 @@ def test_budget_exhausted_stops_harvesting_and_says_so(
             content_type=None,
             md5="m",
         )
-    with caplog.at_level(logging.WARNING, logger="app.chat.artifact_harvest"):
-        assert chat_session_budget(CHAT_ID) is None
+    with caplog.at_level(logging.INFO, logger="app.chat.artifact_harvest"):
+        budget = chat_session_budget(CHAT_ID)
+    assert budget is not None, "a session at its cap must still be able to replace what it has"
+    _remaining_bytes, remaining_files = budget
+    assert remaining_files == 0, "no room for a NEW file"
     assert any("cap" in r.message.lower() for r in caplog.records), caplog.text
     # Never eviction: everything harvested earlier is still there.
     assert len(fake_repo.list_for_session(CHAT_ID)) == CHAT_ARTIFACT_MAX_FILES
@@ -1338,12 +1346,12 @@ def test_harvest_session_now_skips_a_session_that_is_not_live(
     asyncio.run(_run())
 
 
-def test_harvest_session_now_on_a_session_at_its_cap_harvests_nothing_more(
+def test_harvest_session_now_on_a_session_at_its_cap_takes_rewrites_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:
-    """The per-SESSION budget is what makes this helper safe to call again at
-    delete time: already-harvested rows are subtracted, and at the cap nothing
-    is read and nothing already stored is touched."""
+    """At the cap a NEW file is refused — by name, before its bytes are read —
+    while a rewrite of a file the session already has is still harvested
+    (Devin review round 9). Nothing already stored is touched either way."""
     from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_FILES
 
     _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
@@ -1368,9 +1376,90 @@ def test_harvest_session_now_on_a_session_at_its_cap_harvests_nothing_more(
 
         summary = await mgr.harvest_session_now(session.id)
 
-        assert summary.skipped == "at_cap"
-        assert files.list_calls == []
+        assert summary.skipped is None, "the harvest must run — it is what tells a rewrite from a new file"
+        assert summary.artifacts == [], "a NEW file at the cap is still refused"
+        assert files.read_calls == [], "and refused by name, before its bytes are read"
         assert len(fake_repo.list_for_session(session.id)) == CHAT_ARTIFACT_MAX_FILES
+
+        # The file the user is still correcting IS harvested, and the live set
+        # does not grow: old0.txt replaces its own earlier version.
+        files.write("old0.txt", b"corrected")
+        summary2 = await mgr.harvest_session_now(session.id)
+        assert [a["filename"] for a in summary2.artifacts] == ["old0.txt"]
+        rows = fake_repo.list_for_session(session.id)
+        assert len(rows) == CHAT_ARTIFACT_MAX_FILES + 1, "the superseded version is kept, not evicted"
+        assert len({r["filename"] for r in rows}) == CHAT_ARTIFACT_MAX_FILES, "the LIVE set did not grow"
+
+    asyncio.run(_run())
+
+
+def test_the_history_ceiling_is_the_one_hard_stop_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """`at_cap` still exists as an outcome — it just means the version history
+    ceiling now, not "the live set is full" (round 9)."""
+    from app.chat.artifact_harvest import _HISTORY_CAP_MULTIPLIER, CHAT_ARTIFACT_MAX_FILES
+
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        for i in range(CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER):
+            fake_repo.create(
+                id=f"v{i}",
+                session_id=session.id,
+                agent_id=None,
+                owner_user_id=OWNER["id"],
+                filename="report.csv",
+                object_key=f"agent-artifacts/{session.id}/{i}/report.csv",
+                size_bytes=1,
+                content_type="text/csv",
+                md5=f"m{i}",
+            )
+        files = _FakeFiles({"report.csv": b"one more correction"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert summary.skipped == "at_cap"
+        assert files.list_calls == [], "past the history ceiling nothing is even listed"
+
+    asyncio.run(_run())
+
+
+def test_a_smaller_rewrite_is_harvested_even_at_the_byte_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """A replacement is charged the DIFFERENCE against the version it
+    supersedes, so a rewrite that shrinks a file is harvestable with the byte
+    budget already spent."""
+    from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_BYTES
+
+    _stub_owner_lookup_by_email(monkeypatch, {OWNER["email"]: OWNER["id"]})
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        fake_repo.create(
+            id="big",
+            session_id=session.id,
+            agent_id=None,
+            owner_user_id=OWNER["id"],
+            filename="report.csv",
+            object_key=f"agent-artifacts/{session.id}/big/report.csv",
+            size_bytes=CHAT_ARTIFACT_MAX_BYTES,
+            content_type="text/csv",
+            md5="big",
+        )
+        files = _FakeFiles({"report.csv": b"trimmed"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        summary = await mgr.harvest_session_now(session.id)
+
+        assert [a["filename"] for a in summary.artifacts] == ["report.csv"], (
+            "a rewrite that shrinks the file must fit — it frees more than it spends"
+        )
 
     asyncio.run(_run())
 

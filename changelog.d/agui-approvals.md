@@ -47,7 +47,10 @@
   no client could still read it.
 - Correcting the same deliverable over and over no longer exhausts a session's
   artifact budget — only the newest version of each filename counts against it,
-  with a looser ceiling on the whole version history.
+  with a looser ceiling on the whole version history. A session that has hit
+  the cap still harvests rewrites of the files it already has (a rewrite
+  replaces its predecessor rather than adding to the set, and one that shrinks
+  a file frees room); only genuinely new files are refused there.
 - A large deliverable rewritten to the same length is harvested again: the
   cheap "unchanged" check needs the file's size AND its modification time to
   match what was stored, not the size alone.

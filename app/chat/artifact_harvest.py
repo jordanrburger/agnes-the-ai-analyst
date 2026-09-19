@@ -247,10 +247,13 @@ def chat_session_budget(session_id: str) -> tuple[int, int] | None:
     would be an unbounded store for a session that rewrites a large file every
     turn.
 
-    Overflow policy (deliberate, #2268): at the cap the harvest STOPS and
-    logs. Nothing already harvested is ever deleted, evicted or rolled — a
-    deliverable the user can see in the Files panel must not disappear
-    because a later turn wrote something else.
+    Overflow policy (deliberate, #2268): at the cap NEW files stop being
+    harvested and it is logged, while a rewrite of a file the session already
+    has is still taken — it replaces its predecessor in the live set instead
+    of growing it (round 9). Nothing already harvested is ever deleted,
+    evicted or rolled — a deliverable the user can see in the Files panel must
+    not disappear because a later turn wrote something else. The only hard
+    stop is the history ceiling below.
 
     Never raises: a failed budget read degrades to the full caps (the harvest
     itself then dedupes against whatever it can read) rather than dropping a
@@ -278,16 +281,25 @@ def chat_session_budget(session_id: str) -> tuple[int, int] | None:
     remaining_bytes = CHAT_ARTIFACT_MAX_BYTES - used_bytes
     remaining_files = CHAT_ARTIFACT_MAX_FILES - len(live)
     if remaining_bytes <= 0 or remaining_files <= 0:
-        logger.warning(
+        # AT the cap, not past usefulness: a REWRITE of a file this session
+        # already has replaces its predecessor rather than growing the live
+        # set, so it stays harvestable — returning `None` here stranded the
+        # one deliverable the user was still correcting (Devin review round
+        # 9). The remainders are handed over as-is: `harvest_session_
+        # artifacts` spends a file slot only on a NEW name and charges a
+        # replacement the DIFFERENCE against the version it supersedes, so a
+        # zero (or negative) remainder admits exactly the replacements and
+        # refuses exactly the new files.
+        logger.info(
             "chat artifact harvest: session %s is at its cap (%d/%d live files, %d/%d bytes) — "
-            "not harvesting anything further; already-harvested artifacts are kept",
+            "only rewrites of files it already has will be harvested from here",
             session_id,
             len(live),
             CHAT_ARTIFACT_MAX_FILES,
             used_bytes,
             CHAT_ARTIFACT_MAX_BYTES,
         )
-        return None
+        return (max(remaining_bytes, 0), max(remaining_files, 0))
     if (
         len(rows) >= CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER
         or history_bytes >= CHAT_ARTIFACT_MAX_BYTES * _HISTORY_CAP_MULTIPLIER
@@ -367,8 +379,9 @@ async def harvest_session_artifacts(
       keep going.
 
     Caps are best-effort guardrails, not a promise of exhaustive capture:
-    ``max_files`` stops the scan after that many files are harvested
-    (later entries are never looked at); ``max_bytes`` is a **per-session
+    ``max_files`` bounds the NEW filenames one call may add — a rewrite of a
+    name the session already has replaces its predecessor in the live set, so
+    it is always harvestable and costs no slot; ``max_bytes`` is a **per-session
     cumulative** cap — a running total of bytes harvested so far this call
     — and a file is skipped (but does not abort the scan) once harvesting
     it would push that running total over the cap, even if the individual
@@ -459,14 +472,13 @@ async def harvest_session_artifacts(
 
     results: list[dict] = []
     bytes_harvested = 0
+    # Only a NEW filename spends one of `max_files` (Devin review round 9).
+    # A rewrite of a name this session already has replaces its predecessor
+    # rather than adding to the live set, so refusing it at the cap left the
+    # corrected deliverable stale forever — the one file the user was working
+    # on. The superseded row stays downloadable; it just stops counting.
+    new_names_harvested = 0
     for entry in entries:
-        if len(results) >= max_files:
-            logger.info(
-                "harvest_session_artifacts: hit max_files=%d cap for session %s — stopping scan",
-                max_files,
-                session_id,
-            )
-            break
         if _entry_type(entry) != "FILE":
             continue
         raw_name = getattr(entry, "name", "") or ""
@@ -503,6 +515,20 @@ async def harvest_session_artifacts(
             )
             continue
 
+        replaces = stored_state.get(safe_name)
+        if replaces is None and new_names_harvested >= max_files:
+            # Refused on the NAME, before the bytes are read: at the cap a new
+            # file costs nothing to decline, and reading it every turn only to
+            # refuse it would be the expense this cap exists to avoid.
+            logger.info(
+                "harvest_session_artifacts: %s is a new file and session %s is at its max_files=%d cap "
+                "— skipping it; rewrites of files it already has are still harvested",
+                safe_name,
+                session_id,
+                max_files,
+            )
+            continue
+
         remote_path = f"{outputs_path}/{raw_name}"
         try:
             data = await _read_bytes(files_api, remote_path)
@@ -526,12 +552,19 @@ async def harvest_session_artifacts(
         # key, so it never overwrites the bytes an existing row points at.
         object_key = f"{OBJECT_KEY_PREFIX}/{session_id}/{md5}/{safe_name}"
 
-        if bytes_harvested + len(data) > max_bytes:
+        # A replacement is charged the DIFFERENCE against the version it
+        # supersedes, so a rewrite that shrinks a file frees budget and one
+        # that keeps its size costs nothing. Same reasoning as the file slot
+        # above: what the cap bounds is the LIVE set (round 8), and a rewrite
+        # does not grow it.
+        charge = len(data) - (replaces[0] if replaces is not None else 0)
+        if bytes_harvested + charge > max_bytes:
             logger.warning(
-                "harvest_session_artifacts: %s (%d bytes) would push session %s's cumulative "
-                "harvest past the %d byte cap (already at %d bytes) — skipping",
+                "harvest_session_artifacts: %s (%d bytes, %+d against the version it replaces) would push "
+                "session %s's harvest past the %d byte cap (already at %d bytes) — skipping",
                 safe_name,
                 len(data),
+                charge,
                 session_id,
                 max_bytes,
                 bytes_harvested,
@@ -576,7 +609,9 @@ async def harvest_session_artifacts(
             )
             continue
 
-        bytes_harvested += len(data)
+        bytes_harvested += charge
+        if replaces is None:
+            new_names_harvested += 1
         existing_digests.add((safe_name, md5))
         stored_state[safe_name] = (len(data), datetime.now(UTC))
         results.append(
