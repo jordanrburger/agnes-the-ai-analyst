@@ -74,11 +74,13 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     # with no support tracker configured.
     #
     # Marked `(admin)` for the same reason the screenshot line says `(login
-    # required)`: this is a team channel, and BOTH routes on this line are
-    # admin-only (`/admin/issues` is `Depends(require_admin)`, and the queue
-    # command is the `admin` group's). A reader who is in the channel but not
-    # in the `Admin` group gets a 403 page, so the line says so before the
-    # click rather than after it.
+    # required)`: this is a team channel, and neither route answers an
+    # arbitrary reader. `/admin/issues` is `Depends(require_admin)` outright.
+    # `agnes admin issue show` is not — it resolves the caller's OWN report,
+    # or any report for an admin (`app/api/issues.py::_owned_or_admin`) — but
+    # the person reading a mirrored report is almost never its reporter, so
+    # without the `Admin` group the two ends are a 403 page and a 404. Saying
+    # so before the click is cheaper than a wall after it.
     lines.append(
         f"Show: {base}/admin/issues?report={row['number']}  ·  agnes admin issue show {row['number']}  (admin)"
     )
