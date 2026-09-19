@@ -528,10 +528,15 @@ variable "dev_instances" {
     # silently drops attributes absent from the type during conversion, so a
     # caller's `data_disk_gb = 60` never reached the merge with dev_defaults
     # and every dev VM was stuck at the default. Same defaults as
-    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place GCE
-    # resize (no VM change); the filesystem still needs an online
-    # `resize2fs` on the VM afterwards — the startup script only formats a
-    # fresh disk. Shrinking is refused by GCE.
+    # dev_defaults in main.tf. Growing `data_disk_gb` is an in-place resize
+    # and leaves the VM running. The startup script grows the filesystem onto
+    # the bigger device, but only at boot, and this resource ignores
+    # `metadata_startup_script` changes — so a VM provisioned before that
+    # script version needs a replacement (`-replace`) to pick it up. On a
+    # running VM, `resize2fs /dev/disk/by-id/google-data` claims the space
+    # immediately and without an outage. A smaller value is not an in-place
+    # shrink: the provider plans a replacement of `google_compute_disk.data`,
+    # which destroys the instance's state.
     disk_size_gb = optional(number, 30)
     data_disk_gb = optional(number, 20)
     image_tag    = optional(string, "dev")

@@ -247,6 +247,24 @@ uv lock
 # Run FastAPI locally
 uvicorn app.main:app --reload
 
+# A DOCUMENTATION-ONLY change needs no lane at all. Run the cheap guards that
+# actually cover docs and stop there — they finish in seconds:
+#   python3 scripts/verify_syncmap.py
+#   .venv/bin/pytest tests/test_changelog_integrity.py tests/test_document_links.py \
+#                    tests/test_ci_docs_only_change.py -q
+# A lane over prose buys nothing CI is not about to compute, and on a shared
+# host it is actively harmful: an over-parallelised lane produces phantom
+# failures that cost more to disprove than the run was worth.
+#
+# Note what "documentation-only" means to CI, because it is narrower than it
+# looks: `scripts/ci/docs_only_change.py` ignores `docs/**` at any depth, a
+# ROOT-level `*.md` (README.md, CLAUDE.md), and `LICENSE` — nothing else. A
+# `changelog.d/` fragment is NOT root-level, so the fragment every user-visible
+# PR must add makes that PR a full build for CI regardless. Verified: a diff of
+# `docs/on-prem-deployment.md` + `changelog.d/<slug>.md` classifies as
+# `build=true`, naming the fragment. Skipping the lane locally is still right;
+# just do not expect CI to skip with you.
+
 # Run tests. Locally you run a LANE, not the whole suite — the full ~24 000
 # tests are CI's job on every push (see CONTRIBUTING.md → "Test lanes").
 # `connectors/` is always included: every connector keeps its tests beside the

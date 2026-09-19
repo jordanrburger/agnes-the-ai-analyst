@@ -7,7 +7,9 @@ Subcommand → route (all accept the default `agnes auth login` credential):
     issue show ID            GET  /api/issues/{id}
     issue comment ID TEXT    POST /api/issues/{id}/comments
 
-ID is `42`, `#42` or `iss_…` — every subcommand accepts any of the three.
+ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
+case-insensitive) — every subcommand accepts any of them, because one
+resolver (`IssueReportsPgRepository.get`) serves every surface.
 The admin queue is `agnes admin issue …` (placement follows authority — same
 split as `semantic-model feedback` vs `admin semantic feedback`: this group
 is any signed-in user's own reports, the admin group is every report).
@@ -66,10 +68,21 @@ def _fail(resp) -> None:
 
 
 def _ref(issue_id: str) -> str:
-    """Normalize `#42` / `42` / `iss_…` to whatever the API path segment
-    accepts — the server resolves all three forms itself, so this only
-    strips the leading `#` a caller may have typed."""
-    return issue_id.lstrip("#")
+    """Normalize a ref into a safe URL path segment.
+
+    The server resolves every form itself (`42`, `#42`, `iss_…`, a tracker
+    key), so this only strips the leading `#` a caller may have typed and then
+    percent-encodes what is left — the same treatment the MCP tools already
+    give it (`app/api/mcp/foundation_tools.py::_issue_ref`). Encoding stopped
+    mattering only in theory once tracker keys became resolvable: their
+    alphabet is the tracker's, and an unencoded `?` or `#` in one re-shapes
+    the request instead of naming a report. A key containing `/` is still not
+    addressable by ref at all — no single path segment can carry it — and
+    `agnes issue show <iss_ id>` is the way to reach such a report.
+    """
+    from urllib.parse import quote
+
+    return quote(issue_id.strip().lstrip("#"), safe="")
 
 
 def _display_ref(ref: str) -> str:
@@ -238,7 +251,7 @@ def list_issues(
 
 @issue_app.command("show")
 def show_issue(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """One issue report — header, body, then comments."""
@@ -267,7 +280,7 @@ def show_issue(
 
 @issue_app.command("comment")
 def add_comment(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     text: str = typer.Argument(..., metavar="TEXT", help="Comment text"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):

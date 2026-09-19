@@ -675,3 +675,40 @@ class TestIsolation:
             "internal table row-filters without a join; a wrong one hides the "
             "reply from the person it was written for"
         )
+
+
+class TestTheStoredKeyIsCanonical:
+    """The tracker's key is stored the way every surface hands it back.
+
+    `_text` checks `value.strip()` for emptiness but returned the ORIGINAL
+    string, so a snapshot carrying `" EXT-123 "` stored it padded — while the
+    drawer, `agnes issue show`, the `?report=` deep link and the MCP tools all
+    trim what a reader gives them. A key that is displayed in one form and
+    stored in another is one nobody can act on, and it is the receiver's job
+    to normalize because it is the only place the value enters. (Devin Review
+    on #2641; the lookup's own `BTRIM` is the belt to this pair of braces.)
+    """
+
+    def test_padding_is_stripped_before_it_is_stored(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+        assert _push(c, [_change(row["id"], issue_key="  EXT-777  ")]).status_code == 200
+
+        from src.repositories import issue_reports_repo
+
+        stored = issue_reports_repo().get(row["id"])
+        assert stored["external_key"] == "EXT-777", "stored padded, so shown and stored differ"
+
+    def test_a_whitespace_only_key_is_still_absent_not_blank(self, state_backend, seeded_app_both):
+        """Unchanged by the strip, and load-bearing: `''` would read as
+        externally managed to `resolve()`'s `external_key IS NULL` guard and
+        refuse the local Resolve on a report no tracker holds."""
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        row = _file_report(c, seeded_app_both["analyst_token"])
+        assert _push(c, [_change(row["id"], issue_key="   ")]).status_code == 200
+
+        from src.repositories import issue_reports_repo
+
+        assert issue_reports_repo().get(row["id"])["external_key"] is None

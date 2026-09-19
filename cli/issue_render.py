@@ -33,12 +33,13 @@ def fit(value: Any, width: int) -> str:
 def header_line(row: dict[str, Any]) -> str:
     """The one-line header `show` prints, carrying only what is true.
 
-    The local `#42` always leads: it is the id every lookup surface accepts
-    (`IssueReportsPgRepository.get` matches a number or an `iss_…` id, never
-    a tracker key), so it is the one a reader can act on. The tracker's key
-    and its triage category are appended only once they exist — a report
-    still in the outbound queue has neither, and naming one would promise a
-    ticket nobody has filed.
+    The local `#42` always leads: it is the one identifier a report has from
+    the moment it is filed and never loses, so it is the one a reader can
+    always act on. (`IssueReportsPgRepository.get` resolves the tracker key
+    too, so the key printed beside it is equally usable — but only once it
+    exists.) The tracker's key and its triage category are appended only once
+    they do — a report still in the outbound queue has neither, and naming
+    one would promise a ticket nobody has filed.
     """
     parts = [f"#{row.get('number')}"]
     for optional in (row.get("external_key"), row.get("external_category")):

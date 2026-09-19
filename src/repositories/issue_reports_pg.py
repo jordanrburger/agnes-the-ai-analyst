@@ -83,12 +83,113 @@ class IssueReportsPgRepository:
 
     # -- reads ---------------------------------------------------------
     def get(self, issue_ref: str) -> dict[str, Any] | None:
-        m = _NUMBER_RE.match(issue_ref.strip())
-        where = "r.number = :n" if m else "r.id = :id"
-        params = {"n": int(m.group(1))} if m else {"id": issue_ref.strip()}
+        """Resolve one report from any identifier a person can be holding.
+
+        Three forms, and this is the ONLY place any of them is resolved, so
+        ``agnes issue show``, the MCP ``get_issue`` tool, the REST route and
+        the web deep link all answer the same question the same way. A
+        resolver that varied by caller is the thing to avoid: it would make
+        "which ids work" a property of the surface you happened to use.
+
+        * ``42`` / ``#42`` — the local number.
+        * ``iss_…`` — the row id, exact.
+        * ``TEAG-123`` — the support tracker's key (``external_key``), added
+          once the list and the drawer started SHOWING that key as the
+          report's identifier: the identifier on screen has to be the
+          identifier a link takes, or the first thing a reader copies fails.
+          Nothing enforces uniqueness on it (the namespace is the tracker's),
+          so a key matching more than one report resolves to NOTHING rather
+          than to a guess — see the ambiguity branch below.
+
+        **This resolves; it does not authorize.** Every user-facing caller
+        checks ownership on the row that comes back
+        (``app/api/issues.py::_owned_or_admin``) or is admin-gated before it
+        calls at all, so a tracker key reaches exactly what an ``iss_`` id
+        for the same report would, and nothing more.
+
+        Case and padding: the number and the id are exact, because both are
+        generated and nobody retypes them. The tracker key is folded on BOTH
+        sides — case, because it is the one form a person copies out of an
+        email and ``teag-123`` for ``TEAG-123`` is the obvious thing they will
+        type; and surrounding whitespace, because the stored value is the
+        tracker's string byte for byte (``app/api/support.py::_text`` checks
+        ``value.strip()`` for emptiness but stores the original), while every
+        surface that hands the key BACK to a reader trims it. Without the
+        column side of that, a report whose key arrived padded was visible on
+        screen and unreachable by the identifier shown — the one thing this
+        was added to prevent. Canonicalizing at the write boundary is the
+        deeper fix; it needs a backfill and code this does not own.
+
+        A purely numeric ref is ALWAYS the local number, never a numeric
+        tracker key — that predates tracker keys, it is what ``#42`` has
+        always meant, and silently preferring the other would change what
+        existing links resolve to.
+
+        One statement, not a cheap id lookup with a fallback, and that is
+        deliberate: the fallback version did measurably more work for a ref
+        that matches nothing than for one that matches a report the caller
+        may not see, which is a timing side-channel on exactly the
+        distinction the 404 is written to hide.
+
+        Both arms of the ``OR`` must stay indexed, and that is not a tuning
+        note — a disjunction is only as indexed as its worst arm, so an
+        unindexed ``UPPER(external_key)`` does not merely make tracker-key
+        lookups slow, it takes the ORDINARY ``iss_…`` read down with it and
+        turns every drawer open into a sequential scan. Migration 0131 adds
+        the matching functional partial index; the predicate here is written
+        to match it (``external_key IS NOT NULL``), and
+        ``test_no_ref_form_costs_a_scan_of_every_report`` asserts the plan
+        rather than trusting that it stays that way.
+        """
+        ref = issue_ref.strip()
+        if not ref:
+            # No writer can store a blank `external_key` (``mark_external_filed``
+            # raises, ``app/api/support.py::_text`` maps blank to NULL) and no
+            # id is empty — but an empty ref must miss by construction here,
+            # not by relying on that.
+            return None
+        m = _NUMBER_RE.match(ref)
+        if m:
+            where, params = "r.number = :n", {"n": int(m.group(1))}
+        else:
+            # `external_key IS NOT NULL` is redundant against a non-empty
+            # `:ref` (SQL never matches NULL) and kept as the statement of
+            # intent: NULL is the NORMAL state here — its absence is the
+            # outbound send queue — so most rows must never be candidates.
+            #
+            # The id sorts first, so nothing an external tracker writes can
+            # shadow a row addressed by its own id. `LIMIT 2` is how the
+            # ambiguity below is detected — see the branch after the query.
+            where = (
+                "(r.id = :ref OR (r.external_key IS NOT NULL "
+                "AND UPPER(BTRIM(r.external_key)) = UPPER(:ref)))"
+            )
+            params = {"ref": ref}
+        order = " ORDER BY (r.id = :ref) DESC, r.number DESC LIMIT 2" if not m else ""
         with self._engine.connect() as conn:
-            row = conn.execute(sa.text(_ROW_SELECT + f" WHERE {where}"), params).mappings().first()
-        return _row(row) if row else None
+            rows = conn.execute(sa.text(_ROW_SELECT + f" WHERE {where}{order}"), params).mappings().all()
+        if not rows:
+            return None
+        if m or rows[0]["id"] == ref:
+            # The number and the id are unique, so a match on either is the
+            # answer however many tracker keys also collided with it.
+            return _row(rows[0])
+        if len(rows) > 1:
+            # An AMBIGUOUS tracker key resolves to nothing, rather than to the
+            # newest of the candidates. Picking one was the earlier answer and
+            # it was wrong: every write surface resolves a ref and then mutates
+            # the row it got back (`add_comment`, `resolve`, `unlink_external`),
+            # so a deterministic-but-arbitrary winner does not merely show the
+            # wrong report, it redirects a comment or a resolution onto it
+            # (Devin Review). Refusing is the safe failure — the reporter is
+            # told the ref is not available and the `iss_` id, which is never
+            # ambiguous, still works.
+            #
+            # This is NOT a uniqueness constraint by another name: nothing is
+            # refused at WRITE time, so a tracker that pushes a duplicate key
+            # still syncs. Only the ambiguous READ declines to guess.
+            return None
+        return _row(rows[0])
 
     def list_for_user(self, user_id: str, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         return self._list("r.created_by = :uid", {"uid": user_id}, status=status, limit=limit)

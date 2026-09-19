@@ -122,8 +122,15 @@ the detail drawer; until then — and for every report filed before a tracker
 was connected — it is the local `#42`. Nothing in between: a report still
 sitting in the outbound queue has no ticket, so nothing on the row claims one.
 The drawer keeps the local `#42` in its sub-line whenever the title is showing
-a tracker key, because `agnes issue show` and the `get_issue` MCP tool resolve
-a number or an `iss_…` id and never a tracker key.
+a tracker key, because the local number is the one identifier a report has
+from the moment it is filed and never loses. Either will resolve: `agnes issue
+show`, the `get_issue` MCP tool and the `?report=` deep link all take a
+number, an `iss_…` id, or the tracker key. The local number is the one that
+always works: a purely numeric ref is read as the local number, a tracker key
+that somehow labels two reports resolves to neither (rather than to a guess,
+since the same lookup serves `comment` and `resolve`), and a key containing a
+`/` cannot travel in a URL path segment at all. In any of those cases the
+`iss_…` id reaches the report.
 
 The **Category** column is the tracker's classification after triage
 (`external_category`). Empty means no verdict has been reached, which covers
@@ -138,13 +145,26 @@ triages. `agnes issue list` mirrors both as `TICKET` and `CATEGORY` columns,
 keeping `#` as its first column because that is the id its own `show` and
 `comment` subcommands take.
 
+A single report has a URL: **`/me/issues?report=<id>`** opens the list with
+that report's panel already open, so a link can point at one report instead
+of at the list. `<id>` is the same thing `agnes issue show` takes — `42`,
+`iss_...`, or the tracker key the row is showing (`TEAG-123`, matched
+whatever case you type it in). One resolver serves all of them, so an
+identifier that works in a link works in the CLI and the MCP tools too.
+`/admin/issues?report=<id>` does the same on the admin queue. Opening a report by clicking it puts the link in the address bar,
+ready to copy (as `?report=iss_...`, so one report has one link however you
+reached it). A link to a report you cannot see lands on the list with "That
+report isn't available" — the same sentence whether it does not exist or
+belongs to someone else, so a link is never a way to find out which. Any
+other failure leaves the panel and the link in place: it is worth reloading.
+
 ```bash
 agnes issue report "Tables render raw markdown while streaming" \
     --body "During streaming I see raw | and --- until the answer completes." \
     [--url URL] [--screenshot PATH] [--attach-doctor] [--json]
 
 agnes issue list [--status open|resolved|all] [--limit N] [--json]
-agnes issue show ID                 # ID accepts 42, #42, or iss_...
+agnes issue show ID                 # ID accepts 42, #42, iss_..., or a tracker key
 agnes issue comment ID "some text"
 ```
 

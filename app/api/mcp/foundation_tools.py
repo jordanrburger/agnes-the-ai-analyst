@@ -4483,7 +4483,8 @@ def register_foundation_tools(
         report at all when the caller is an admin.
 
         Args:
-            issue_id: The issue id (``iss_…``), or its number (``42``/``#42``).
+            issue_id: The issue id (``iss_…``), its number (``42``/``#42``), or the
+                support tracker's key (``TEAG-123``, case-insensitive).
 
         Mirrors ``GET /api/issues/{issue_id}`` and ``agnes issue show``.
         """

@@ -11,7 +11,9 @@ report, across every reporter.
     admin issue resolve ID       POST /api/admin/issues/{id}/resolve
     admin issue unlink ID        POST /api/admin/issues/{id}/unlink-external
 
-ID is `42`, `#42` or `iss_…` — every subcommand accepts any of the three.
+ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
+case-insensitive) — every subcommand accepts any of them, because one
+resolver (`IssueReportsPgRepository.get`) serves every surface.
 """
 
 from __future__ import annotations
@@ -56,7 +58,13 @@ def _fail(resp) -> None:
 
 
 def _ref(issue_id: str) -> str:
-    return issue_id.lstrip("#")
+    """Same normalization as `cli/commands/issue.py::_ref` — see the reasoning
+    there. Strip a typed leading `#`, then percent-encode, because a tracker
+    key's alphabet is the tracker's and an unencoded `?` or `#` in one
+    re-shapes the request instead of naming a report."""
+    from urllib.parse import quote
+
+    return quote(issue_id.strip().lstrip("#"), safe="")
 
 
 def _display_ref(ref: str) -> str:
@@ -101,7 +109,7 @@ def list_queue(
 
 @admin_issue_app.command("show")
 def show_issue(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """One issue report and its comments (any reporter — admin sees every report)."""
@@ -130,7 +138,7 @@ def show_issue(
 
 @admin_issue_app.command("reply")
 def reply(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     text: str = typer.Argument(..., metavar="TEXT", help="Reply text"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -148,7 +156,7 @@ def reply(
 
 @admin_issue_app.command("resolve")
 def resolve(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     note: str | None = typer.Option(None, "--note", help="What was done about it — recorded on the report"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -178,7 +186,7 @@ def resolve(
 
 @admin_issue_app.command("unlink")
 def unlink_external(
-    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), or #number"),
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
     reason: str = typer.Option(..., "--reason", help="Why the link is being cleared — recorded on the audit trail"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
