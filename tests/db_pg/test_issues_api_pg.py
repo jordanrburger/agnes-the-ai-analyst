@@ -562,3 +562,57 @@ def test_the_refusal_reads_the_same_whichever_ref_form_missed(state_backend, see
     absent_key = refusal("TEAG-999")
     absent_id = refusal("iss_nope")
     assert hidden_by_key == hidden_by_id == absent_key == absent_id
+
+
+# The drawer renders `page_url` as an anchor an admin clicks in their own
+# session, and the field is client-supplied on every write path that reaches
+# it (#2643). The render path refuses an unsafe destination; these pin that
+# no row carries one in the first place, which is what also protects the
+# webhook mirror and the support forwarder, neither of which is that renderer.
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "java\u0001script:alert(1)",
+        "  javascript:alert(1)",
+        "data:text/html;base64,PHNjcmlwdD4=",
+        "vbscript:msgbox(1)",
+        "//evil.example.com/landing",
+        "/\\evil.example.com/landing",
+        "\\\\evil.example.com/landing",
+    ],
+)
+def test_a_page_url_the_drawer_could_not_link_never_reaches_the_row(state_backend, seeded_app_both, destination):
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    r = c.post("/api/issues", json={"title": "x", "page_url": destination}, headers=tok)
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["error"] == "invalid_page_url"
+    # Refused, not stored-and-hidden: nothing was written.
+    assert c.get("/api/issues/mine", headers=tok).json()["count"] == 0
+
+
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "/chat?session=abc",
+        "https://agnes.example.com/admin/tables",
+        "http://localhost:8000/me/issues",
+        "mailto:support@example.com",
+        "?tab=queue",
+    ],
+)
+def test_the_page_urls_a_real_client_sends_are_still_accepted(state_backend, seeded_app_both, destination):
+    """The web dialog sends an absolute URL, `agnes issue report --url` and
+    the MCP tool usually send a path. Both have to keep working, or the check
+    has taken the context away instead of the scheme."""
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+
+    r = c.post("/api/issues", json={"title": "x", "page_url": destination}, headers=tok)
+    assert r.status_code == 201, r.text
+    assert r.json()["page_url"] == destination

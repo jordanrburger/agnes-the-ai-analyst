@@ -3132,6 +3132,12 @@ payload no longer carries it either, because reporters chose it unreliably
 and the classification that matters is the one triage applies in the tracker
 (`external_category`). It stays on the model, and the column stays
 `NOT NULL`, for programmatic callers that set it deliberately.
+`page_url` is validated on the way in: http, https, mailto, or a path
+relative to this instance, with anything else (a script scheme, a
+protocol-relative `//host` and its backslash spellings) refused as
+`400 invalid_page_url`. It is rendered as a link an admin clicks in the
+issue drawer, and the field is client-supplied on every write path, so a
+destination that cannot be a link is not stored.
 `context` is free-form JSON the client captured (browser, chat
 session id, recent client-side errors) — every string leaf is capped at 300
 chars and the whole payload at 32 KB server-side; the server merges in its

@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -126,6 +127,71 @@ def _clean(value: str | None) -> str | None:
         return None
     s = value.strip()
     return s or None
+
+
+#: The URL schemes a stored ``page_url`` may carry.
+#:
+#: The field is rendered as the drawer's "Page" anchor for an admin to click
+#: in their own session (``renderContext`` in ``js/issue_pages.js``), and it
+#: is client-supplied on every write path that reaches it: the web dialog
+#: fills it from ``window.location.href``, but ``POST /api/issues`` and the
+#: MCP ``report_issue`` tool store whatever the caller passed. The render
+#: path refuses an unsafe destination too (``safeUrl`` in
+#: ``js/issue_markdown.js``, which this mirrors). Refusing it here as well is
+#: not belt-and-braces on one surface: it is what keeps the SCHEME out of the
+#: row, and the row has two other readers that are not that renderer — the
+#: operator webhook mirror (``app.services.issue_notifier``) and the support
+#: forwarder (``app.services.support_sender``), each of which hands the URL
+#: to a chat client or an external tracker that will link it under rules
+#: neither of them controls.
+#:
+#: Deliberately the same answer as ``safeUrl``, not a stricter one: http,
+#: https, mailto, or no scheme at all — a path relative to this instance,
+#: which is what the web dialog and ``agnes issue report --url`` usually
+#: send. A protocol-relative ``//host`` is refused because it leaves the
+#: instance for a host the reporter picked with no scheme on the page to
+#: judge it by, and its backslash spellings with it: for a special scheme the
+#: URL parser treats ``\`` exactly like ``/``, so ``/\evil.example`` and
+#: ``\\evil.example`` both resolve to ``https://evil.example/``.
+_SAFE_URL_SCHEMES = frozenset({"http", "https", "mailto"})
+_URL_SCHEME = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
+_PROTOCOL_RELATIVE = re.compile(r"^[/\\][/\\]")
+
+
+def _scheme_probe(url: str) -> str:
+    r"""``url`` with everything a browser ignores while resolving a scheme
+    taken out.
+
+    ``"java\tscript:alert(1)"`` navigates, so it has to be JUDGED as the
+    ``javascript:`` it is rather than as the harmless-looking string a naive
+    prefix test sees. The probe is thrown away — the ORIGINAL is what gets
+    stored, because stripping for real would rewrite legitimate
+    destinations."""
+    return "".join(c for c in url if not (c.isspace() or ord(c) <= 0x20 or ord(c) == 0x7F or c == "\ufeff"))
+
+
+def _page_url(value: str | None) -> str | None:
+    """Trimmed ``page_url``, or a typed 400 when the drawer could not link it.
+
+    Refused rather than quietly nulled: the caller believes they attached the
+    page the problem is on, and a report that arrives 201 with that context
+    silently dropped is worse for them than one that says what to fix. It
+    also matches what the rest of this endpoint does with a field it cannot
+    accept (``context_too_large``)."""
+    url = _clean(value)
+    if url is None:
+        return None
+    probe = _scheme_probe(url)
+    scheme = _URL_SCHEME.match(probe)
+    ok = scheme.group(1).lower() in _SAFE_URL_SCHEMES if scheme else not _PROTOCOL_RELATIVE.match(probe)
+    if not ok:
+        raise _err(
+            400,
+            "invalid_page_url",
+            "page_url must be http, https, mailto, or a path relative to this instance",
+            "it is rendered as a link an admin clicks, so a destination that cannot be one is not stored",
+        )
+    return url
 
 
 def _cap_context(ctx: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -296,7 +362,7 @@ async def create_issue(
         created_by=reporter_id,
         created_by_email=reporter_email,
         source_surface=_surface(request),
-        page_url=_clean(body.page_url),
+        page_url=_page_url(body.page_url),
         context=context,
         # Persisted, because the send queue is the other reader: without it a
         # worker tick cannot tell a report awaiting an upload from any other
