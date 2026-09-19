@@ -30,6 +30,11 @@
   reaches the server at all, so they are the only place that can carry it:
   expiring on `/how-it-works#connect` returns you to that section, not to the
   top of the page.
+- A tracker key pushed with stray whitespace is stored canonically and is
+  reachable by the identifier shown. The inbound receiver stored the key
+  exactly as sent while every surface that hands it back - the drawer,
+  `agnes issue show`, the `?report=` link, the MCP tools - trims it, so a
+  padded key was visible on screen and matched nothing.
 
 ### Internal
 
