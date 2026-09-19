@@ -21,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MACRO = ROOT / "app/web/templates/macros/_catalog_card.html"
 JS = ROOT / "app/web/static/js/kind_glyph.js"
 ROUTER = ROOT / "app/web/router.py"
+# The Library row-gathering body (incl. `_SECTION_KINDS` and the installed
+# agent-template sweep this file greps) moved into app/library_model.py.
+LIBRARY_MODEL = ROOT / "app/library_model.py"
 SKILLS = ROOT / "app/web/templates/skills.html"
 DETAIL = ROOT / "app/web/templates/marketplace_item_detail.html"
 
@@ -34,14 +37,14 @@ ROBOT = 'd="M12 4v4M8.5 13h.01M15.5 13h.01"'
 
 def _macro_branch(kind: str) -> str:
     src = MACRO.read_text(encoding="utf-8")
-    m = re.search(rf"\{{%- elif kind == '{kind}' -%\}}(.*?)\{{%- (?:elif|else)", src, re.S)
+    m = re.search(rf"\{{%- elif kind == '{kind}' -%\}}(.*?)\{{%- (?:elif|else)", src, re.DOTALL)
     assert m, f"kind_glyph has no '{kind}' branch"
     return m.group(1)
 
 
 def _js_entry(kind: str) -> str:
     src = JS.read_text(encoding="utf-8")
-    m = re.search(rf"^  {kind}: '(<svg.*?</svg>)',$", src, re.M)
+    m = re.search(rf"^  {kind}: '(<svg.*?</svg>)',$", src, re.MULTILINE)
     assert m, f"kind_glyph.js has no '{kind}' key"
     return m.group(1)
 
@@ -51,7 +54,7 @@ def test_the_template_glyph_is_in_both_sources_and_is_the_same_drawing():
     js = _js_entry("agent_template")
     assert SHEET in macro and FACE in macro
     assert SHEET in js and FACE in js
-    macro_svg = re.search(r"<svg.*?</svg>", macro, re.S).group(0)
+    macro_svg = re.search(r"<svg.*?</svg>", macro, re.DOTALL).group(0)
     assert macro_svg == js, "the same drawing, not two drawings of the same idea"
 
 
@@ -72,10 +75,10 @@ def test_the_library_draws_templates_with_the_template_glyph():
     template row (swept or installed) names its glyph explicitly. Colour stays
     the agent hue on purpose — the two kinds are one family, told apart by
     shape."""
-    src = ROUTER.read_text(encoding="utf-8")
+    src = LIBRARY_MODEL.read_text(encoding="utf-8")
     assert '"agent": ("agent", "agent_template"),' in src
     assert '{"plugin": "plugins", "agent": "agent_template"}.get(_etype, "doc")' in src
-    installed = src.split("if (inst.get(\"type\") or \"\").lower() != \"agent\":", 1)[1].split("type_key=\"agent\"", 1)[0]
+    installed = src.split('if (inst.get("type") or "").lower() != "agent":', 1)[1].split('type_key="agent"', 1)[0]
     assert 'glyph="agent_template"' in installed
 
 
@@ -84,7 +87,7 @@ def test_the_builder_type_card_and_the_detail_hero_agree():
     it is read; both must show the mark the Library shows, or the thing changes
     shape between the three pages that hold it."""
     skills = SKILLS.read_text(encoding="utf-8")
-    assert re.search(rf"^    agent: '<svg[^\n]*{re.escape(SHEET)}[^\n]*{re.escape(FACE)}", skills, re.M)
+    assert re.search(rf"^    agent: '<svg[^\n]*{re.escape(SHEET)}[^\n]*{re.escape(FACE)}", skills, re.MULTILINE)
     detail = DETAIL.read_text(encoding="utf-8")
     assert "glyph=('agent_template' if kind == 'agent' else None)" in detail
     assert "type_label=('Agent template' if kind == 'agent' else kind|capitalize)" in detail

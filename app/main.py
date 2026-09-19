@@ -664,6 +664,7 @@ from app.api.upload import router as upload_router
 from app.api.scripts import router as scripts_router
 from app.api.settings import router as settings_router
 from app.api.catalog import router as catalog_router
+from app.api.library import router as library_router
 from app.api.telegram import router as telegram_router
 from app.api.access import router as access_router, me_router as me_access_router
 from app.api.me import router as me_router
@@ -778,6 +779,7 @@ from app.api.semantic_sources_refresh import router as semantic_sources_refresh_
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.issues import router as issues_router
+from app.api.support import router as support_router
 from app.api.activity import router as activity_router
 from app.api.observability import router as observability_router
 from app.api.admin_user_sessions import router as admin_user_sessions_router
@@ -3252,6 +3254,7 @@ def create_app() -> FastAPI:
     app.include_router(scripts_router)
     app.include_router(settings_router)
     app.include_router(catalog_router)
+    app.include_router(library_router)
     app.include_router(telegram_router)
     app.include_router(admin_router)
     app.include_router(admin_bigquery_test_router)
@@ -3415,6 +3418,10 @@ def create_app() -> FastAPI:
     # is open to any signed-in caller, only the queue and resolve are admin.
     app.include_router(semantic_feedback_router)
     app.include_router(issues_router)
+    # Inbound receiver for the external support tracker. Sits beside
+    # `issues_router` because it writes the same two tables; gated by the
+    # push secret in its own handler, never by a session or PAT.
+    app.include_router(support_router)
     # Block 3 of #1707: the ONE scheduled refresh over registered
     # `semantic_sources` (git/upload/connection kinds). The Keboola and
     # Databricks refresh endpoints it replaced are gone; their sources are
@@ -3907,7 +3914,15 @@ def create_app() -> FastAPI:
                     original = request.scope.get("agnes_data_app_original_path") or "/"
                     back = quote(str(request.url.replace(path=original)), safe="")
                     return RedirectResponse(url=f"{main_host}/login?next={back}", status_code=302)
-            next_param = quote(request.url.path, safe="")
+            # Path AND query: a page reached by link carries its state there
+            # (`/me/issues?report=42` from a notification, `/chat?session=…`
+            # from a bookmark), and dropping it here returned the reader to a
+            # page missing the one thing the link was for. `safe_next_path`
+            # has always accepted `/foo?bar=baz`; the truncation was only ever
+            # on this side. Still a path on this origin, so the open-redirect
+            # guard at the far end is unaffected.
+            target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            next_param = quote(target, safe="")
             return RedirectResponse(url=f"/login?next={next_param}", status_code=302)
 
         if not path_is_api and _wants_html(request):

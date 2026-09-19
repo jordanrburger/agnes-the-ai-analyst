@@ -131,7 +131,20 @@ What stops the orphan existing is the connector side: every
 `rebuild_from_registry` disarms the row (`src/remote_attach_cleanup.py`) on its
 nothing-to-build branches rather than returning `skipped` with the file
 untouched. Nothing deletes the extract directory or an existing `sync_state`
-row — this change withholds rather than deletes; see #2606.
+row — this change withholds rather than deletes.
+
+A `sync_state` row an earlier rebuild already wrote is therefore still on
+disk, and telling it apart from a live table's used to be impossible:
+`sync_state.table_id` holds a `table_registry.id` OR a bare table name, with
+nothing recording which, so an orphan keyed by a name that equals a live
+table's id resolved onto that table on every reader. `sync_state.key_kind`
+(#2606) is that provenance — `'id'` / `'name'` / `'unknown'`, written by the
+one resolver that decides the key (`src/sync_state_key.py`) and honoured by
+the one helper every reader resolves through. Postgres-only under the A3
+ratchet; an `'unknown'` row, which is every row on the DuckDB app-state
+backend, keeps the legacy id-first/name-second resolution until its next sync
+stamps it. A name-keyed row no registry row backs is an orphan, and an orphan
+is not manifested and not mirrored.
 
 Deeper architecture notes: [`docs/architecture.md`](docs/architecture.md).
 
@@ -238,6 +251,24 @@ uv lock
 
 # Run FastAPI locally
 uvicorn app.main:app --reload
+
+# A DOCUMENTATION-ONLY change needs no lane at all. Run the cheap guards that
+# actually cover docs and stop there — they finish in seconds:
+#   python3 scripts/verify_syncmap.py
+#   .venv/bin/pytest tests/test_changelog_integrity.py tests/test_document_links.py \
+#                    tests/test_ci_docs_only_change.py -q
+# A lane over prose buys nothing CI is not about to compute, and on a shared
+# host it is actively harmful: an over-parallelised lane produces phantom
+# failures that cost more to disprove than the run was worth.
+#
+# Note what "documentation-only" means to CI, because it is narrower than it
+# looks: `scripts/ci/docs_only_change.py` ignores `docs/**` at any depth, a
+# ROOT-level `*.md` (README.md, CLAUDE.md), and `LICENSE` — nothing else. A
+# `changelog.d/` fragment is NOT root-level, so the fragment every user-visible
+# PR must add makes that PR a full build for CI regardless. Verified: a diff of
+# `docs/on-prem-deployment.md` + `changelog.d/<slug>.md` classifies as
+# `build=true`, naming the fragment. Skipping the lane locally is still right;
+# just do not expect CI to skip with you.
 
 # Run tests. Locally you run a LANE, not the whole suite — the full ~24 000
 # tests are CI's job on every push (see CONTRIBUTING.md → "Test lanes").
@@ -481,6 +512,8 @@ There is no analyst-facing CLI flag for this — analysts who need to combine a 
 Agnes ingests admin-registered Claude Code marketplaces (git repos cloned nightly to `${DATA_DIR}/marketplaces/<slug>/`) and re-serves a single aggregated, RBAC-filtered marketplace back to user instances over two PAT-gated channels: `GET /marketplace.zip` and `GET /marketplace.git/*`. Content is filtered per caller by joining `resource_grants ↔ marketplace_plugins` against the caller's groups.
 
 Full reference — ingestion, the served endpoint, RBAC filtering, user registration inside Claude Code: [`docs/marketplace.md`](docs/marketplace.md). Content-authoring side (`marketplace-metadata.json`): [`docs/curated-marketplace-format.md`](docs/curated-marketplace-format.md).
+
+The unified Library ([`docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md`](docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md) §5.1-§5.2) sits above the marketplace, stack and store: `app/library_model.py::build_library_model` is the single derivation the `/library` page, `GET /api/library*`, and `agnes library list|show|add|remove|upload` all call, so a row's name, owner, sharing and access state can never disagree across surfaces — see [`docs/cli-library.md`](docs/cli-library.md).
 
 ## Access control
 

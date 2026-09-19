@@ -20,6 +20,425 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 
 ### Internal
 
+## [1.1.0] - 2026-09-18
+
+### Added
+- **`trigger_kind=chat`** on `agent_runs`, so "what did this agent do
+  overnight" can still be asked without every chat message in the way. Its own
+  kind rather than `manual`: both are a person asking, but only one had a
+  person watching. The `api` surface is deliberately excluded (that is the
+  `/responses` path, which opens its own row).
+- **A `Last run` tile on the SharePoint source card**, giving a file source
+  the freshness cell every other source card already had ("Sync ✓ 6 min
+  ago"). It is server-rendered from the connection's newest extraction run —
+  one batched query for the whole page — so the card is right on first paint
+  instead of depending entirely on the live status poll, which a background
+  browser tab never runs. The live poll still refreshes it, through the same
+  formatter, and the chip reads the same server-rendered run when no poll has
+  landed yet: a failed last run says `Failed`, an open one says `Running`,
+  and a connection that genuinely never ran still says `Never run`. A run
+  whose worker died without finalizing it — the row sits at `running`
+  forever — reads `Stalled` rather than live work, by the same
+  checkpoint-age rule the status endpoint already applies, and the state
+  chip now honours that verdict wherever it comes from instead of drawing
+  a live chip beside a red `Last run`.
+- **A stuck issue report can be released from its external support tracker.**
+  Once `external_key` is set the tracker owns the report's status and the
+  local Resolve answers `409 externally_managed` on REST, CLI, MCP and
+  `/admin/issues` alike — so a key set wrongly (a sender pushing the wrong
+  `issue_id`, or a tracker that was decommissioned) left the report
+  unresolvable with SQL against the database as the only recovery. `POST
+  /api/admin/issues/{id}/unlink-external` (admin, `{reason}`), `agnes admin
+  issue unlink <id> --reason "<why>"` and the `issue_unlink_external` MCP
+  tool clear the link so it resolves locally again. The `reason` is required
+  and recorded as `issue.external_unlinked`; the refusal's hint and the
+  `/admin/issues` banner now name the command. It releases rather than
+  severs — a tracker that still holds the item re-asserts ownership on its
+  next push — and answers `409 not_externally_managed` when there was no
+  link. See `docs/api-reference.md` → `/api/issues`.
+- **A deployment can pin the Caddy and Postgres images by digest.** The `customer-instance` Terraform module gains `caddy_image` and `postgres_image` (default empty). When set, the startup script writes `AGNES_CADDY_IMAGE` / `AGNES_POSTGRES_IMAGE` into `/opt/agnes/.env`, and every compose file and module-written overlay that runs those images (`caddy`, `caddy-mtier`, `postgres`, `kai-agent-pg`, `dispatcher-pg`) interpolates them with today's `caddy:2-alpine` / `postgres:16-alpine` as the default, so a deployment that sets nothing resolves exactly the images it did before. A reference must follow Docker's reference grammar in lowercase and end in an `@sha256:` digest, with or without a `:tag` before it. A tag-only reference is refused, because the auto-upgrade tick would pull a moved tag without recreating the container. `postgres_image` must also name a repository whose last path component is exactly `postgres`, the name the Datadog Postgres check matches on, and its digest must be of the Alpine variant of the official `postgres` image (or an image with the same uid 70 `postgres` user and entrypoint) at the major version the instance already runs: the module owns the `postgres`, `dispatcher-pg` and `kai-agent-pg` data directories as uid 70. Anything else (malformed path components, whitespace, uppercase, shell or compose metacharacters) is refused at plan time. A `*-docker.pkg.dev` host is authenticated with `gcloud auth configure-docker` before the first pull, as for the app image. Compose self-hosts can set the same two `.env` keys. The Datadog Postgres role bootstrap now also recognises a digest-pinned side-car. See `docs/DEPLOYMENT.md` → *Pinning the proxy and Postgres images*.
+- **An instance can mirror its issue reports to an external support tracker and
+  apply that tracker's changes back.** New `support` block in `instance.yaml`
+  (`intake_url`, `cutover_at`, `retry_interval`) plus two environment-only
+  secrets, `AGNES_SUPPORT_INTAKE_SECRET` (this instance to the tracker) and
+  `AGNES_SUPPORT_PUSH_SECRET` (the tracker to this instance). Configure none of
+  it and the feature is absent. Vendor-neutral throughout: Agnes talks to a
+  configured endpoint and knows nothing about what is behind it.
+- **`POST /api/support/changes`** receives a status, category and public-comment
+  snapshot from that tracker and applies it before answering 200. Authenticated
+  by the push secret alone — never a session or PAT — and 503 when no secret is
+  configured. A snapshot older than the one already applied is ignored, comments
+  are deduplicated on the tracker's own comment id, and `author_kind` is taken
+  verbatim rather than re-derived. Both secrets must be at least 32 characters;
+  a shorter one is treated as unset, so a hand-typed secret leaves the feature
+  off rather than guarding it weakly.
+- **A conversation's own owner can now see roughly what it has cost.**
+  `GET /api/chat/sessions/{chat_id}/cost` (`agnes chat cost <chat_id>`)
+  answers the same measured, cache-aware pricing the admin-only
+  `chat-cost` telemetry route uses, scoped strictly to a session the caller
+  owns (404 for anyone else's, never 403) — previously the only way to
+  gauge a session's cost was an admin looking it up. Postgres-backed
+  instances only, like the admin route.
+
+### Changed
+- **Chatting with an agent someone shared with you does not put your messages
+  in front of their other grantees.** A run row is readable by everyone who may
+  run the agent, while a chat session is readable only by its participants — so
+  a chat run stores the message and the answer excerpt only when the agent's
+  OWNER is the one chatting; otherwise `prompt` is a withheld marker and no
+  `summary` is written. Outcome, tokens, cost and `session_id` are recorded
+  either way, so cost and misuse review are unaffected. By the same rule, a run
+  that ends badly is marked seen as it closes only when the owner was watching
+  it; a grantee's failed turn stays unacknowledged and does reach the owner's
+  attention feed.
+- **Add data source wizard: nothing is bundled or shared until you say so.**
+  Step 3 now opens with **no package** — the registered tables wait in a
+  holding tray until you make one — and a package **cannot be created without
+  a name** (the "New package" placeholder is gone, and the create button says
+  which package still needs one). Previously, connecting a project and
+  clicking through bundled every selected table into a single package called
+  "New package". The "One package" and "Split by bucket" starting points are
+  unchanged and are now a choice rather than the state you have to undo.
+- **A turn stopped because nobody answered a question now offers a Continue
+  button instead of telling you to type the word.** The web transcript's stop
+  notice carries the control that resumes the turn, and drops the "type
+  continue" instruction beside it; Slack, Telegram and any older client keep
+  the typed instruction, which is still their only way back. The error frame
+  carries a new `resumable` flag — the runner's claim that the stop actually
+  landed — so the button is never offered for the variant where the turn may
+  still be running. See [`docs/cloud-chat.md`](docs/cloud-chat.md) → *Silence
+  is not a dismissal*.
+- The Library's two entry ledes say what the reader can do instead of
+  describing the page's own implementation. Both ended "— a filtered view of
+  Library, not a separate page", which answers an internal design argument
+  rather than a reader's question, and reads as an apology for something having
+  been removed.
+- `/apps` sends callers to the Apps band rather than to Files. Apps only lived
+  in Files before they got a band of their own; the stale redirect was
+  invisible while the page named nothing, and misleading the moment it names
+  the entry the reader came through. The detail-page back link follows.
+- The how-it-works page no longer describes web chat as available on an
+  instance where it is switched off. Gating the links left the surrounding
+  claims — "Ask in chat", "chat above already works" and "everything you are
+  granted is reachable in chat here" — telling the reader a route was live
+  that the page itself cannot open. Each keeps its non-chat form, so the
+  guidance is narrowed rather than removed.
+- The home page no longer promises a "flea market" by that name; the shelf it
+  refers to is described as community-published items, matching what the
+  interface actually calls them.
+- `DELETE /api/admin/registry/{table_id}` drops a materialized row's canonical parquet for **every** connector, not just `bigquery` / `keboola` — a materialized Snowflake or Databricks row left its parquet behind on every unregistration for no reason the allowlist ever expressed. It does not touch the source's extract directory.
+- Every connector's `rebuild_from_registry` (BigQuery, Databricks, Snowflake) now strips a stale `_remote_attach` on the branches where it has nothing to build — no remote rows, connection cleared, ATTACH disabled — instead of returning `skipped` and leaving the file armed. For BigQuery that also covers a registry holding only `query_mode='materialized'` rows: `init_extract` writes `_remote_attach` unconditionally but skips every materialized row, so unregistering the last remote row re-armed an attach with nothing to attach for.
+
+### Fixed
+- **Chat uploads now reach the sandbox on an engine-backed instance.** With
+  `chat.provider: kai-agent`, a file attached in chat uploaded fine and the
+  composer named it as `uploads/<name>`, but nothing carried the directory
+  into the sandbox — so the agent correctly reported that the path did not
+  exist and read as if it were denying its own attachments (#2589). The
+  caller's `uploads/` now rides both channels that fill an engine sandbox: the
+  per-session workspace tarball (`GET /api/kai/workspace`), which the engine
+  fetches whenever it starts a fresh agent process, and the turn's own file
+  parts, which reach a sandbox that is already running — the only route for a
+  file pasted mid-conversation. Each channel is budgeted for its own limit,
+  and an attachment that fits neither is now named in the turn instead of
+  silently missing, so the agent says so rather than being blamed for it.
+  Co-drive sessions deliver no uploads, matching the docker provider.
+- **The `sources` block's only worked example was shaped like a computed
+  figure, so a documents-only answer had nothing to imitate.** Two
+  acceptance-run answers built entirely from files — one naming five across
+  the prose, one quoting a contract's fee and term out of one — rendered
+  **Sources — none declared** on a build that already carries the #2507
+  parser fix (that fix held: both answers' `assumption:` lines parsed and
+  rendered without issue). The gap was upstream of the parser: the model
+  wrote no `document:` line at all. The instruction asking for one already
+  existed, but everything around it — the one worked example, the
+  `table:`/`metric:` bullets, the date-range/proxy-column assumption
+  vocabulary — described provenance for a figure, so a prose answer reached
+  through search or the fact graph did not read as the case the block
+  covers. `app/initial_workspace_default/CLAUDE.md` and
+  `config/claude_md_template.txt` now carry a second worked example: no
+  `table:`, no `metric:`, no `assumption:`, three `document:` lines, and a
+  plain statement that a file named or quoted in the prose belongs in the
+  block regardless of which tool found it. A prompt change is not provable
+  by a unit test — this fixes the instruction, and the new example is
+  pinned well-formed, parseable, and identical across both files by the
+  section's existing drift guard; whether it changes what a live model
+  actually writes is being verified separately.
+- **A persona-backed agent was excluded from that rule by its own wording.**
+  A persona replaces the workspace prompt and appends a condensed copy of
+  this contract, whose trigger sentence scoped the block to "an answer that
+  reports a figure" — which by its own terms leaves out the documentary
+  answer the fix above is about, so the change to the two prompt files
+  reached no agent that had a persona. The rail now triggers on an answer
+  resting on anything read or queried, and carries its own two-line
+  documents-only example. A guard pins all three carriers, so a fourth
+  cannot be added without teaching the same case.
+- **A document citation matching more than one accessible file now lists them
+  instead of rendering a dead label.** `document:` citations resolved to a
+  clickable link only when a filename matched exactly one accessible file —
+  on a corpus where a deliverable is routinely filed in several places (a
+  working copy, a shared copy, a reference copy), the more canonical a
+  document, the more copies it has, and the less likely its citation ever
+  resolved. The citation panel now tells the two no-link cases apart: nothing
+  matches ("No file you can open matches this citation — nothing here is
+  named that") versus several accessible files matching by name, which lists
+  every one with its collection and path so the reader can open the one the
+  answer meant, rather than a message that claimed nothing matched when
+  several did.
+- **A citation's exact name now wins the candidate window ahead of a mere
+  substring hit.** The lookup scans `%name%` — a citation may be peeled and a
+  stored name rewritten — and then re-checks each candidate on normalized
+  equality, so most rows it fetches are rejected. Ordered alphabetically, the
+  rejects could spend the whole limit: twenty accessible `A Report draft
+  NN.pdf` sort ahead of two real `Report.pdf`, and a citation naming a file
+  that plainly exists resolved to nothing. Exact matches on the filename, or
+  on the last segment of the stored path, are now ranked first in both
+  backends, so the window is spent on the rows that can actually match.
+- **A chat upload is judged by its file extension when the browser cannot say
+  what the file is.** The `Content-Type` a browser attaches to a picked file
+  is read out of the machine's own type registry, not out of the file, so
+  `POST /api/chat/uploads` was in effect checking the operating system rather
+  than the upload: a `.rtf` arrived as `text/rtf` on one machine, as
+  `application/rtf` on another and as `application/octet-stream` on a third,
+  and only the third was refused — same file, same build, no difference either
+  user could see. Either witness now suffices, the allowlisted content type or
+  the accepted extension, and a refusal still needs both to fail. A matching
+  extension outranks a contradicting content type, deliberately: a machine
+  reporting `application/x-rtf` for a `.rtf` has the same unrecognised
+  registry entry as one reporting nothing, and the declared type is caller-set
+  and read by nothing downstream. A type the browser never identified is no
+  longer quoted back as the reason either, since it names nothing the reader
+  can change; the message says which file and which extensions are accepted.
+- **A content type meaning "could not identify this" no longer counts as an
+  allowlisted one.** `application/octet-stream` sits on the `data` list so a
+  binary parquet can be uploaded, and honouring it there accepted any typeless
+  file as data with its extension unread — a `prog.exe` refused as a document
+  uploaded as data. A request declaring no content type at all used to skip
+  validation outright; it is checked now too.
+- **A file dropped anywhere in an upload dialog lands in its drop zone.** The
+  zone is a modest box inside a full-screen overlay, and a file released a few
+  pixels outside it disappeared without a trace — no chip, no toast, no error,
+  no request. The page-level drop handler declines every drop that lands on an
+  open upload dialog, correctly, but had nobody to hand it to, so it cancelled
+  the browser's default and returned.
+- **A conversation refused by the per-user cap now says so on screen, with the
+  numbers.** Sending from the chat landing while at `chat.concurrency_per_user`
+  showed "Agnes couldn't be reached just now" — an outage sentence for a server
+  that had answered immediately with a precise, structured refusal, whose real
+  reason ("3 conversations running, cap of 3") reached only the browser console.
+  The landing now names the cause: how many conversations are running, what the
+  limit is, that deleting one from the sidebar frees a slot, and — resolved from
+  the rail beside it — which conversations are holding the slots. It renders as a
+  caution rather than in the same red as a crashed runner, since a cap is the
+  reader's own to clear. `POST /api/chat/sessions` carries `open`, `cap` and
+  `sessions` alongside the unchanged `kind`/`hint`, and every other refusal the
+  server explains (a budget, a throttle, an upstream quota) now reaches the same
+  landing through the shared copy in `chat_errors.js` instead of the one outage
+  sentence; a failure nobody explained still gets that sentence and its retry.
+- **A turn you take with an agent in chat now shows up in its run history.**
+  `GET /api/v1/agents/{slug}/runs` (`agnes agent runs <slug>`, the MCP
+  `agent_runs` tool) only ever recorded runs dispatched through the job queue
+  — `POST /responses` and the scheduler — so an agent used daily in web chat
+  read as an agent that had never run, while `/usage` happily counted the same
+  turns' tokens. Chat turns are now recorded from the manager's own turn seam:
+  one row per turn, opened when the message reaches the sandbox and closed
+  with the outcome, tokens and cost the turn's trace and `usage_turns` row
+  already carried. (#2594)
+- **A file source with a finished crawl behind it no longer reads "Never run"
+  on `/admin/data-sources`, and the card now shows when it last ran.** The
+  card's status chip had exactly one healthy rung and it required both a
+  completed run *and* a scheduled next one — but the instance-wide crawl
+  cadence (`extraction.schedule`) ships empty, so on a stock instance that
+  rung was unreachable and every SharePoint connection fell through to
+  "Never run" no matter how many crawls it had completed (reported against a
+  connection with 292 279 files indexed and an 805 143-fact graph built out
+  of them). Whether anything will re-run the crawl is a separate question,
+  and it is still answered where it belongs, on the Crawl-schedule panel's
+  own "Next run: not scheduled." line.
+- **A white-labelled instance no longer shows the vendor orb on the chat
+  landing page when only a lockup is configured.** The hero's focal mark
+  fell back to the built-in Agnes orb unless BOTH `instance.logo_svg` and
+  `instance.logo_mark_svg` were set; an operator who configured a lockup
+  but no separate monogram therefore opened their own landing page on
+  somebody else's brand. It now falls back to the same derived-initial mark
+  the rail's collapsed strip already shows for that case, at hero scale —
+  the vendor orb only renders when neither key is configured.
+- **Opening a conversation no longer flickers.** Every click on a chat in the
+  history list (and every "+ New chat") painted the transcript twice a few
+  hundred milliseconds apart: once from the REST load, then again when the
+  socket's `ready` frame re-ran the same full wipe-and-rebuild to reconcile a
+  turn that might have finished in between. The reconciliation now fetches
+  and compares before it redraws (`reconcileHistory` in `chat.js`), so the
+  second paint happens only when the transcript actually changed.
+- **The history list no longer shows conversations with nothing in them.**
+  "+ New chat" creates a session row immediately, and the rail drew it as
+  "Untitled chat": it vanished when the next "+ New chat" archived it,
+  survived a reload as a ghost that opened into nothing, and disappeared
+  minutes later when the server's empty-session sweep caught up. Both
+  renderers (the /chat sidebar and the rail on every other page) and the
+  Cmd+K conversation palette now wait for the first message; the row
+  appears, titled, once there is one.
+- **"+ New chat" no longer drops the composer to the bottom for a moment.**
+  The gesture hid the landing before the session existed and only showed it
+  again after the create, sidebar and history round trips, so the input
+  jumped to the foot of an empty panel and back. The landing now stays put
+  (or, from a thread, is drawn the moment the create returns).
+- **A prompt typed right after "+ New chat" can no longer land in the
+  previous conversation.** The created session became the active one only
+  after the sidebar refresh; for that round trip the composer was live while
+  the old conversation's socket was still the target. The new session is
+  made current the moment it exists.
+- A table in a chat answer no longer loses a row behind its own header.
+  Markdown tables are tagged `.ds-table`, which pins the header at the app
+  header line for page-length tables that scroll in a container of their own.
+  A chat table has no such container — its wrap scrolls horizontally and sets
+  no height — so scrolling the conversation detached the header from its table
+  and parked it over whichever row sat at that line, hiding it. A table in a
+  message body now keeps its header in place.
+- A tool-result table's header sticks to the top of its own result box instead
+  of ~56px down inside it. That table's wrap IS a 280px scroller and an
+  expanded result runs to hundreds of rows, so the header belongs there — but
+  `top` is measured from the scroller, not the viewport, so the app-header
+  offset left a gap above the header and the first rows behind it.
+- **A full-text index rebuild no longer writes a `system.duckdb` WAL that DuckDB
+  cannot replay — the failure mode behind silently lost admin state.** When the
+  process was killed (or its best-effort checkpoint refused) shortly after a
+  glossary/knowledge write rebuilt the BM25 index, the next start hit
+  `Cannot drop entry "fts_main_glossary_terms" because there are entries that
+  depend on it`, discarded the unreplayable WAL and reopened at the last
+  checkpoint — rolling back every system-state write since it, including
+  data-source connections registered through the admin UI minutes earlier.
+  `PRAGMA create_fts_index(..., overwrite=1)` retires the old index with
+  `DROP SCHEMA ... CASCADE`, and DuckDB logs no WAL drop entry for a cascaded
+  dependent whose catalog entry was `ALTER`ed in the same process — which the
+  FTS builder does to its own tables. Agnes now drops those tables explicitly
+  before rebuilding, which DuckDB does log, so the WAL stays replayable and no
+  transaction is lost. Reported while working #2352; the recovery path itself
+  was working as designed and is unchanged.
+- The Library's acquisition entry (`?scope=available`) no longer opens on a tab
+  with nothing to add. It opened on Knowledge unconditionally, so an instance
+  whose addable items were all Capabilities greeted the reader with "Nothing
+  matches these filters — 0 of 68 items" on what is the product's front door.
+  The rescue is deliberately narrow: an explicit `?tab=` or `?section=` still
+  wins, and a reader whose tab has something to show is never moved.
+- The Library's named sections head themselves with their own name. Arriving
+  via `?section=data_package` or `?section=memory_domain` kept the generic
+  "Library" heading, so clicking one name landed on a page called something
+  else, with the chrome of the page before it.
+- Example questions and the "Ask" button on detail pages, and "Start a chat" on
+  the how-it-works page, render only where web chat is actually reachable
+  (`can_chat` — the same predicate the rail uses). With chat off they were
+  primary-looking buttons that silently bounced the reader to
+  `/how-it-works#connect`. The questions themselves stay, as plain text: they
+  are useful prompts to copy even with no web chat.
+- **Signed-URL distribution and chat-artifact harvest now work against a
+  Google Cloud Storage bucket.** The S3 object store now disables botocore's
+  flexible checksums, which GCS's S3-interoperability endpoint rejects, so
+  every upload used to fail with `SignatureDoesNotMatch` — the client falls
+  back cleanly on an older botocore that predates that feature.
+- **A table name rejected at registration now says which rule it broke, and which
+  field to change.** `POST /api/admin/register-table` derives a DuckDB view name
+  from `name`, so that name has to start with a letter or underscore — but the 422
+  read "use only letters, digits, and underscores", which a name like
+  `01_management_dashboard` already satisfies. It named neither the rule that was
+  actually broken nor the field to move, and read literally it says the table
+  cannot be ingested at all. It can: the source-side fields are validated
+  separately and do accept a leading digit, so only the registration name has to
+  change. A publisher that aborts a whole package on a 422 it cannot resolve turns
+  one such table into every table in the package failing together. The message now
+  states the leading-character rule and points at `source_table`, and mentions
+  `bq_fqn` only for a BigQuery registration — the check runs for every source type,
+  and `bq_fqn` is refused outright for the others.
+- **Disconnecting a remote data source now actually stops all traffic to it.** After an admin unregistered every table of a remote source and cleared its `data_source.<source>` connection, the leftover `${DATA_DIR}/extracts/<source>/extract.duckdb` kept its `_remote_attach` row — and every `rebuild()`, every app start, and (on the legacy analytics backend) every read-only connection open replayed it: a login to the customer's warehouse with the stored credential plus `information_schema` catalog discovery, visible in their query history and billed as warehouse wake-ups weeks after the UI said "disconnected". `table_registry` is now the source of truth for which sources may re-attach (`src/remote_attach_gate.py`): a `_remote_attach` whose `source_type` has no registered `query_mode='remote'` row is skipped with one warning naming the orphan directory, on all three paths (rebuild, query, startup prewarm). The gate fails closed when the registry is unreadable, except in the prewarm, which only `INSTALL`s an extension and sends no credential. Revocation also reaches an ATTACH that already exists: the DuckLake reader holds its attaches for the life of the process, so a refused alias is `DETACH`ed rather than merely not re-attached (CWE-613 — otherwise a disconnected source stayed queryable, with its credential, until a restart). The registry view is cached process-wide for `AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30, `0` to revalidate every query) so this costs no registry round trip per request; the rebuild and the prewarm always read fresh, and every `table_registry` write invalidates the cache in its own process — a registration and a `query_mode` flip as much as a delete, since `register` is an upsert — so only other processes wait out the TTL. A remote `_meta` row that no registry row backs also stops producing a master view, a `sync_state` row (which `agnes pull`'s manifest would otherwise advertise as a downloadable local table that does not exist) and a `view_ownership` claim (which would park the view name so no live source could ever take it), on both analytics backends. That check is per **table**, not per source, so a source that loses only one of its remote tables stops republishing that one — nothing rebuilds a Snowflake or Databricks extract on unregistration the way it does a BigQuery one. Local and materialized rows in the same extract are untouched, and an unreadable registry releases no ownership: that refusal means "unknown", not "gone". Nothing is deleted — a `sync_state` row an earlier rebuild already wrote is left alone, because deciding whose it is needs provenance the row does not carry (issue #2606).
+- **The session-analysis backfill estimate no longer quotes under the real
+  bill.** Its per-conversation token shape was set before the feature had
+  ever run and assumed 2000 input tokens; real Claude Code transcripts
+  measure 2889 on average and 2943 at the ceiling (the transcript clip means
+  input saturates rather than trailing off), so a backfill quote came in
+  about 10% under actual. Input is now sized above that measured ceiling,
+  and output is priced at `MAX_RESPONSE_TOKENS` — the cap the extractor
+  actually enforces — rather than at the largest response yet observed, so a
+  verbose-but-valid response cannot come in over the quote. An operator
+  sizing a spend should find the bill at or under the quote — the same
+  posture `src/llm_pricing.py` takes when it prices an unknown model at the
+  most expensive tier.
+- **`POST /api/admin/session-analysis/run` no longer reports the chat corpus
+  as started on a DuckDB instance.** `jobs` is one of the frozen
+  DuckDB/Postgres repo pairs, so the enqueue succeeded and the work was only
+  refused later by the handler — leaving the endpoint claiming it had started
+  work that could never run. It now reports the corpus as skipped, with the
+  reason, before queuing anything.
+- **SharePoint crawler: a conversion worker that dies from a native crash is
+  reported as a crash right away, and never leaves a core dump.** Each forked
+  conversion child now marks itself non-dumpable (`prctl(PR_SET_DUMPABLE, 0)`,
+  plus `RLIMIT_CORE = 0`) right after fork. Before, the kernel wrote the
+  child's core dump first — tens of seconds for a small child, minutes for one
+  forked from a multi-GB crawl parent — while the parent saw neither a reply
+  nor EOF, so a `worker_crash` could run into the per-item timeout and be
+  retried under the wrong failure class, and a plain-file `core_pattern` left
+  the dump on disk each time. The same latency is why the crawler's SIGABRT
+  crash tests took 40–80 s each on CI (piped `core_pattern`, which ignores
+  `ulimit -c`) and intermittently hit pytest's 60 s timeout.
+- The chat-cost totals (both the admin readout and the new per-session one)
+  sum each row's real cost and round once, instead of summing the
+  six-decimal figures shown in the table. Rounding is not additive, so a
+  window made of many sub-microdollar rows reported a total smaller than the
+  charges it was made of — in the limit, zero.
+- A session's own cost readout is no longer capped at 50 `(session, model)`
+  groups. The cap is applied after grouping, so a conversation that had run
+  on more models than that would report a lifetime total missing its oldest
+  ones, with nothing in the payload marking the truncation.
+
+### Removed
+- **BREAKING** Resolving a report that a support tracker owns now answers
+  `409 externally_managed` on `POST /api/admin/issues/{id}/resolve`, `agnes admin
+  issue resolve` and the `issue_resolve` MCP tool, and the Resolve box is hidden
+  for it in `/admin/issues`. That tracker is the system of record for such a
+  report's status, and a local resolution was silently reverted by the next
+  inbound push. Reports on an instance with no tracker configured, filed before
+  the cutover, or whose filing has not landed yet resolve locally exactly as
+  before.
+
+### Internal
+- **CI shards no longer run at wildly different lengths.** `.test_durations`
+  was regenerated with `-n auto` (one worker on a 2-vCPU runner) while the
+  eight `test-shard` jobs execute with `-n logical` (two), so pytest-split
+  balanced a two-worker run on single-worker timings: predicted shard cost
+  agreed to within 7% while the shards themselves spanned 2.65x, 7.4 min to
+  16.5 min. Regenerating the file — the obvious fix, tried twice — moved which
+  shard was slowest without making any of them faster. The refresh now measures
+  the way the shards execute: same worker count, the same extras `ci.yml`
+  installs, and `tests/db_pg` in its own pass so a pgserver is not contending
+  for the runner during tests whose shards never see one. Simulated against
+  per-test timings recovered from a real run, that puts every shard at 12.6 min
+  (spread 1.01x), and measuring on two workers halves the refresh job itself.
+- **A broken measurement run can no longer poison shard balance.** The refresh
+  keeps `|| true` so a flaky test on `main` doesn't block it, but
+  `--store-durations` also wrote each failure's cost down as if it were real:
+  seven `tests/test_sharepoint_crawler.py` tests that hit the 60 s timeout
+  during a since-fixed SIGABRT became the largest entries in the whole file,
+  ~490 s of weight for ~8 s of work, all landing in one shard.
+  `scripts/ci/merge_test_durations.py` now folds the measurement in, holding a
+  non-passing test at its last honest number and pruning entries for tests that
+  no longer exist (the file had grown to 36 896 entries with nothing ever
+  removed). `tests/test_test_durations_measure_what_ci_runs.py` fails loudly if
+  the refresh and the shards drift apart again.
+- **`test_partial_data_write_incomplete_parquet` no longer reaches the network.**
+  The test patched only the extension scan; the failed table was then queued
+  for the legacy Storage-API fallback, whose real client opened an HTTPS
+  connection to the placeholder URL. On a runner where that TCP connect
+  stalled, the test sat until pytest-timeout and dequeued an unrelated PR
+  from the merge queue. The legacy path is now mocked and forced inline,
+  matching the sibling failure-mode tests.
+- **`tests/test_sharepoint_crawler.py` no longer lets test order decide the
+  result.** `FakeIngestor`'s registries are class-level on purpose, so they
+  outlive the test that filled them; `crawl_env` reset them, but the tests
+  driving the ingest helpers directly never requested it. A leftover
+  `stable_id` made a first-ever ingest report `was_new=False`, so
+  `TestIngestTransientRetry` passed in file order and failed on the CI shard
+  where it landed after a test that had ingested the same id. Reset for every
+  test in the module.
+
 ## [1.0.1] - 2026-09-17
 
 ### Added

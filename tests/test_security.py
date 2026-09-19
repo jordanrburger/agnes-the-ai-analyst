@@ -4,6 +4,7 @@ import importlib
 import os
 import sys
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 
@@ -187,14 +188,25 @@ class TestQuerySecurity:
 
         # The normalization point itself, asserted directly: whatever the
         # handler forwards must not end in `;`.
-        from app.api.query import QueryRequest, strip_one_trailing_semicolon
+        from app.api.query import (
+            QueryRequest,
+            _assert_select_only,
+            _strip_trailing_semicolon_outside_comments,
+        )
 
         req = QueryRequest(sql="SELECT 1 as test;")
-        req.sql = strip_one_trailing_semicolon(req.sql)
-        assert not req.sql.endswith(";")
-        assert strip_one_trailing_semicolon("SELECT 1;;").endswith(";"), (
-            "exactly one terminator is removed -- the guard must not be loopable"
-        )
+        req.sql = _strip_trailing_semicolon_outside_comments(req.sql)
+        assert ";" not in req.sql
+        # The terminator is located on a comment-masked copy and blanked in
+        # place, so a `;` hiding in a trailing comment is no longer mistaken
+        # for the real one: the ACTIVE terminator goes, the inert one inside
+        # the comment stays exactly where the author wrote it.
+        assert _strip_trailing_semicolon_outside_comments("SELECT 1; -- generated;") == ("SELECT 1  -- generated;")
+        _assert_select_only("select 1; -- generated;")
+        # Exactly ONE terminator is removed -- the guard must not be loopable.
+        assert ";" in _strip_trailing_semicolon_outside_comments("SELECT 1;;")
+        with pytest.raises(HTTPException):
+            _assert_select_only("select 1;;")
 
     def test_blocks_non_select(self, client):
         c, token = client

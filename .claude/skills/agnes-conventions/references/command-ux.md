@@ -26,9 +26,27 @@ same way:
    the default (offline mode, one marketplace tab, a client-side filter over a
    paginated list), the output must say so explicitly.
 
+### Server-only reads (the only sanctioned `--scope` exemption)
+
+A read command omits `--scope` only when there is nothing to scope: the data
+lives exclusively in server app-state and no local copy can exist (`agnes
+pull` mirrors table data, never app-state). Such a command must still label
+its origin, must say in its help text that it is server-only and why, and
+must be listed here. Never grow a fake `--scope` whose `local` value cannot
+work — that is worse than not having the flag.
+
+| command | why no `--scope` |
+|---|---|
+| `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
+| `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
+
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
-local→server fallback), `cli/commands/search.py` (source labeling + offline
-warning), `app/web/static/js/global_search.js` (origin badges).
+local→server fallback), `cli/commands/search.py` (`--scope auto` with the
+mirror fallback — server first, because only the server holds the knowledge
+base/catalog/metrics/glossary, and the workspace's own documents when the
+server cannot be REACHED; an HTTP status is an answer, not an outage, so a
+401 fails rather than degrading), `app/web/static/js/global_search.js`
+(origin badges).
 
 ## Flag vocabulary
 
@@ -86,7 +104,8 @@ next correct step, not just echo the server error:
 ## Checklist for review
 
 - [ ] New read/find command defaults to auto/everywhere; `--scope` is the only
-      new scope flag.
+      new scope flag — or it is server-only, says so in its help text, and is
+      listed under "Server-only reads" above.
 - [ ] Output labels result origin; degraded scope prints a warning.
 - [ ] Flags: positional term, `--limit`, `--json`; no new `--k`/`--q`/boolean
       scope flags.

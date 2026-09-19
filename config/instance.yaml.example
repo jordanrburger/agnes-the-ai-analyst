@@ -638,6 +638,35 @@ theme:
   # error: "#EA580C"
 
 # --- Data source ---
+#
+# PINNING A CREDENTIAL ENDPOINT (#2515). Four of the URL fields below and
+# under `auth:` are where a server-held credential is SENT — the Keboola
+# Storage token, the Keboola OAuth client secret, the Databricks PAT — and
+# they are editable in /admin/server-config, so an admin could otherwise
+# point one at a host they control and collect a secret this file only ever
+# shows as `${VAR}`. Where the value is a fact about the deployment rather
+# than a knob, pin it from the environment:
+#
+#   AGNES_CONFIG_ENDPOINT_LOCKS="data_source.keboola.stack_url=https://connection.example.com,\
+#                                auth.keboola.stack_url=https://connection.example.com,\
+#                                auth.keboola.oauth_host=https://connection.example.com,\
+#                                data_source.databricks.host=https://dbc-xxxx.cloud.databricks.com"
+#
+# A pinned leaf wins over anything in this file or the admin overlay, the
+# editor renders it read-only ("Set by deployment (Terraform)") and refuses a
+# save that touches it (409 field_locked_by_deployment). OPT-IN — those are
+# the only four lockable paths, and an instance that sets nothing behaves
+# exactly as it did before. The pin follows the endpoint rather than the
+# file: a `source_connections` row (/admin/connections) whose `stack_url` /
+# `host` contradicts it is refused on save, and any attempt to reach an
+# off-pin endpoint is refused in the connector's client constructor — the one
+# place an endpoint and a credential are paired to make a request. Refused,
+# never rewritten: the registry holds several rows per type on purpose (one
+# per Keboola project), so retargeting one at the pinned host would send its
+# token to a stack it is not for. Pin a type only on a deployment where every
+# connection of that type shares one endpoint. The related-but-different control for
+# `ai.base_url`, which stays editable, is AGNES_LLM_BASE_URL_HOST_ALLOWLIST
+# (see the `ai:` section).
 data_source:
   type: "keboola"                 # keboola | bigquery | local
   keboola:
@@ -792,6 +821,52 @@ notifications:
 issues:
   webhook_url: ""
 
+# --- Support mirror (optional) ---
+# Mirrors issue reports and their replies to an external support tracker over
+# a configured HTTPS endpoint, and applies that tracker's changes back onto
+# the local record. Vendor-neutral by design: Agnes talks to a URL and knows
+# nothing about what is behind it. Leave every key unset and the feature is
+# absent — no outbound job is registered and POST /api/support/changes
+# answers 503. Requires the Postgres app-state backend.
+#
+# THE TWO SECRETS ARE ENVIRONMENT-ONLY and are deliberately not read from
+# this file, because this overlay is admin-writable at runtime through
+# /admin/server-config. Set them in .env:
+#
+#   AGNES_SUPPORT_INTAKE_SECRET   authenticates THIS instance TO the tracker
+#                                 (outbound; sent as a bearer token)
+#   AGNES_SUPPORT_PUSH_SECRET     authenticates the TRACKER to this instance
+#                                 (inbound; checked by /api/support/changes)
+#
+# They are different credentials in opposite directions — never reuse one for
+# both. Writing ${AGNES_SUPPORT_PUSH_SECRET} as a value below also works, but
+# only because config/loader.py resolves it from the environment first.
+#
+# BOTH MUST BE AT LEAST 32 CHARACTERS. A shorter one is treated as unset —
+# the feature stays off and the endpoint answers 503 — with a warning naming
+# the variable. The inbound receiver can rewrite the status and the whole
+# comment thread of every report on the instance and is not rate-limited, so
+# a hand-typed secret is a brute-forceable path into every reporter's
+# conversation. Generate them with:
+#
+#   python -c 'import secrets; print(secrets.token_urlsafe(32))'
+# support:
+#   intake_url: ""                 # HTTPS endpoint reports are mirrored to.
+#                                  # Empty = outbound off (inbound still works).
+#                                  # Env override: AGNES_SUPPORT_INTAKE_URL.
+#   cutover_at: "2026-09-17"       # ISO-8601 date or timestamp. Reports created
+#                                  # BEFORE this are never mirrored, so enabling
+#                                  # the feature on an instance with history does
+#                                  # not raise a ticket (and send a mail) for every
+#                                  # report ever filed. A naive value is read as
+#                                  # UTC, never server-local. Unset or unparseable
+#                                  # = nothing is mirrored.
+#                                  # Env override: AGNES_SUPPORT_CUTOVER_AT.
+#   retry_interval: 900            # Seconds between retry-worker runs. Delivery is
+#                                  # immediate (a background task on the write), so
+#                                  # this only picks up what failed. Default 900.
+#                                  # Env override: AGNES_SUPPORT_RETRY_INTERVAL.
+
 # --- Jira integration (optional) ---
 # NOT configured here. connectors/jira/service.py reads JIRA_* environment
 # variables directly (os.environ) — there is no instance.yaml wiring for this
@@ -812,6 +887,23 @@ ai:
   # base_url: "https://litellm.example.com"  # Required for provider='openai_compat' (LiteLLM,
                                               # OpenRouter, vLLM). Ignored when provider='anthropic'.
                                               # Configurable via /admin/server-config UI.
+  #
+  # CREDENTIAL EGRESS (#2515). `api_key` above is sent to this host as a
+  # bearer token, and both leaves are admin-editable through
+  # /admin/server-config — so the host must be named in
+  # AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the
+  # deployment, or both the editor and the client builder refuse it. The
+  # allowlist is DEFAULT-CLOSED: unset allows nothing. That costs a default
+  # instance nothing, because provider='anthropic' ignores base_url
+  # entirely — only a deployment that deliberately points at a proxy or a
+  # self-hosted endpoint has to name it, once. A private address is NOT the
+  # question here (a LiteLLM host on a private network is the legitimate
+  # case), which is why base_url is exempt from the private-range SSRF check
+  # the other URL fields get.
+  #   AGNES_LLM_BASE_URL_HOST_ALLOWLIST=litellm.example.com,vllm.internal:8443
+  # An entry with a port pins that port; a bare host accepts any. An IPv6
+  # endpoint is written bracketed, `[2001:db8::1]:8443` (a bare `2001:db8::1`
+  # is read as the whole address, never as a host plus port).
   model: "claude-haiku-4-5-20251001"       # any model available on your provider
   # --- Structured output quality control ---
   # AI models can return JSON in three ways, each with different reliability:

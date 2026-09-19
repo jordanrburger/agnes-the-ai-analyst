@@ -130,6 +130,39 @@ match (`ALTER SYSTEM SET max_connections = ...; SELECT pg_reload_conf();` —
 reload) — the module's constant is a safe default for the common case, not a
 hard ceiling.
 
+### Pinning the proxy and Postgres images
+
+The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
+app-state `postgres`, plus `kai-agent-pg` and `dispatcher-pg` where enabled)
+runs `postgres:16-alpine`. To pin them by digest instead, typically to images
+in a registry you control, set the module variables `caddy_image` and
+`postgres_image`:
+
+```hcl
+caddy_image    = "<registry>/caddy@sha256:<digest>"
+postgres_image = "<registry>/postgres:16-alpine@sha256:<digest>"
+```
+
+Each lands in `/opt/agnes/.env` as `AGNES_CADDY_IMAGE` / `AGNES_POSTGRES_IMAGE`
+only when set; unset, compose keeps the literal defaults. Pins are by digest:
+a value must be a lowercase Docker reference ending in `@sha256:<digest>`,
+with or without a `:tag` before it, and is refused at plan time otherwise. A
+tag-only reference is refused because the auto-upgrade tick would pull a moved
+tag without recreating the container, so it would never be deployed. The last
+path component of `postgres_image` must be exactly `postgres` (so
+`<registry>/hardened-postgres@sha256:<digest>` is refused): the Datadog
+Postgres check finds the side-cars by that image name.
+
+The `postgres_image` digest must be of the Alpine variant of the official
+`postgres` image, or of an image with the same `postgres` user (uid 70) and
+the same entrypoint, at the major version the instance already runs. The
+module creates and owns the data directories of the `postgres`,
+`dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image whose
+`postgres` user has another uid (the Debian variants use 999) cannot open
+them, and Postgres does not start on a data directory from another major
+version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
+keys in `.env`, also by digest.
+
 ### Host monitoring with Datadog
 
 Off by default. `enable_datadog = true` makes the module install a pinned
@@ -218,6 +251,8 @@ VM's tag list into the check's instance tags — scope Postgres monitors by
 ## 2. Docker Compose — OSS self-host
 
 For running Agnes on your own VM / bare metal without Terraform. You're responsible for provisioning and maintenance.
+
+> Doing this for the first time on your own infrastructure? [`on-prem-deployment.md`](on-prem-deployment.md) walks the same stack as an ordered runbook — the sequence, the traps that fail silently off the managed path (the `COMPOSE_FILE` chain, `/data` ownership, TLS bring-up order), a verification checklist and an egress inventory. This section stays the reference for the compose syntax itself.
 
 ### Prerequisites
 
@@ -383,7 +418,7 @@ All three run the same `Caddyfile` and the same `tls` compose profile; nothing e
 
 The install prompt on `/home` (and `/setup`) adapts to the served certificate on its own — there is no switch to flip. `app/web/setup_instructions.py` renders a leading **"0) Trust the Agnes TLS certificate"** step only when `app/web/router.py`'s `_read_agnes_ca_pem` decides the client needs a trust bootstrap. That helper reads the fullchain at `AGNES_TLS_FULLCHAIN_PATH` (default `/data/state/certs/fullchain.pem`) and returns the PEM only when the chain cannot be proven publicly trusted:
 
-- **Let's Encrypt (mode A)** — nothing is written to that path at all (Caddy keeps issued certs in the `caddy_data` volume), and a chain that *is* placed there terminates in a root `certifi` already ships. Either way the helper returns nothing and the prompt renders **without** the trust block: shorter prompt, no `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` exports on analyst machines.
+- **Let's Encrypt (mode A)** — nothing is written to that path at all (Caddy keeps issued certs in its own storage — the `caddy_data` volume on the plain compose chain, the host directory `/data/caddy` on a Terraform-deployed VM), and a chain that *is* placed there terminates in a root `certifi` already ships. Either way the helper returns nothing and the prompt renders **without** the trust block: shorter prompt, no `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` exports on analyst machines.
 - **Corporate CA (mode B) or self-signed** — the leaf is self-signed, or the chain terminates in a root no public trust store carries, so the PEM is inlined and the trust block is emitted automatically.
 
 Analysts who onboarded while the instance was still private-CA keep working after a switch to Let's Encrypt: the bundle their prompt built at `~/.agnes/ca-bundle.pem` is the public roots *plus* the private CA, so it validates the new chain too. Their `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` / `GIT_SSL_CAINFO` / `NODE_EXTRA_CA_CERTS` exports simply become unnecessary and can be dropped from their shell profile.
@@ -413,7 +448,8 @@ Prerequisites for the ACME flow — miss one and Caddy retries issuance in a loo
 - **Ports 80 and 443 reachable from the public internet.** The HTTP-01 challenge is answered on `:80`; keep `:443` open too (TLS-ALPN fallback, plus the actual service). A firewall that allows only `:443` breaks issuance.
 - **Nothing else terminating TLS in front of Caddy** — no CDN or load balancer holding its own cert for `DOMAIN`, and no other process bound to `:80`/`:443` on the host.
 - **`TLS_FULLCHAIN_URL` / `TLS_PRIVKEY_URL` / `TLS_CSR_SUBJECT` stay unset** — those drive mode B's rotation script, which has no role here.
-- **Keep the `caddy_data` volume across upgrades.** Issued certs and the ACME account live there; wiping it re-issues on every recreate and can hit Let's Encrypt's per-domain rate limits.
+- **Keep Caddy's storage across upgrades.** Issued certs and the ACME account live there; wiping it re-issues on every recreate and can hit Let's Encrypt's per-domain rate limits. On the plain compose chain above that store is the `caddy_data` volume. On a Terraform-deployed VM (`docker-compose.host-mount.yml`) it is the host directory `/data/caddy` on the data disk, which is what carries the certificate across a VM replacement — the files themselves sit one level deeper, under `/data/caddy/caddy/certificates/`, because Caddy stores below `$XDG_DATA_HOME/caddy`. Treat a compromise of the application container as eventually reaching that private key: the application's uid owns `/data`, and the owner of a directory may rename entries inside it, which is enough to carry `/data/caddy` out from behind the name-based exclusion in the boot-time `chown` and into it.
+- **Pin the module before the image.** Where the Terraform module and the application image are pinned separately, take **the module first, with a VM replacement, and the image second**: the `/data/caddy` bind ships inside the image, while the handling that keeps that directory `0700 root:root` — and out of the startup script's boot-time `chown -R 999:999` — ships inside the module. The other order leaves the private keys readable by the application's uid 999 from the next *reboot* onwards, not merely the next replacement. An installation whose module and image ship together in one release carries both pins at once and cannot hit this.
 
 ##### Verification checklist — switching an existing instance to Let's Encrypt
 
@@ -661,10 +697,14 @@ to get the change onto it:
   override on every boot, so a reboot will not correct it.
 - **Recreate** (`terraform apply -replace` on the instance). `/opt/agnes` is on
   the boot disk, so `.env` is written from scratch and `SERVER_URL` is derived
-  from the new `domain` — nothing to edit by hand. The `caddy_data` volume is
-  on the boot disk too, so every name is issued again; keep recreates rare
-  during the window. `deletion_protection = true` blocks the replacement, so
-  it is off → recreate → on.
+  from the new `domain` — nothing to edit by hand. Caddy's storage is on the
+  data disk (`/data/caddy`) and survives the replacement, but a certificate is
+  issued for an exact set of identifiers and the store holds only the old
+  name's, so the first start on a new name orders a new certificate anyway —
+  and every name the instance lands on during the window spends one against
+  that name's own rate limit. Keep recreates rare while the name is in flux.
+  `deletion_protection = true` blocks the replacement, so it is off → recreate
+  → on.
 
 Either way, a post-apply health probe keyed on the domain output fails on the
 apply that changes `domain`: the running VM does not serve the new name until
@@ -1443,7 +1483,7 @@ curl -X POST https://<your-host>/api/marketplaces \
 `name`, `slug`, `url` (must be `https://`; the host is SSRF-checked before any
 clone), `curator_name`, and `curator_email` are required on create.
 `branch`/`ref` optionally pin a fixed ref (mutually exclusive with each
-other); `token` persists a PAT to `.env_overlay` for a private fork — not
+other); `token` persists a PAT server-side for a private fork — not
 needed for the public repo. The first nightly sync (or a manual
 `POST /api/marketplaces/ai-kit/sync`) populates `marketplace_plugins`,
 including the `dataapp-developer` plugin.

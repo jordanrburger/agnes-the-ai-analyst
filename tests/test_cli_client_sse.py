@@ -35,7 +35,7 @@ def _install_transport(monkeypatch, handler) -> None:
     monkeypatch.setattr(client_mod, "get_client", fake_get_client)
 
 
-def _sse_response(body: bytes, status_code: int = 200, **kwargs) -> "callable":
+def _sse_response(body: bytes, status_code: int = 200, **kwargs) -> callable:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(status_code, content=body, **kwargs)
 
@@ -112,6 +112,22 @@ class TestMalformedPayloads:
         assert "2" in captured.err
         assert "malformed" in captured.err.lower()
 
+    def test_with_ids_true_yields_a_malformed_marker_instead_of_skipping(self, monkeypatch):
+        # `with_ids=True` is the `agnes chat --jsonl` path
+        # (`cli.commands.chat_jsonl.run_turn`), which must count every
+        # dropped record into `TURN_END.dropped_records` — a silent skip
+        # here (the `with_ids=False` behavior, unchanged above) would hide
+        # the loss from that caller entirely.
+        body = b"data: not-json-at-all\n\n" + b'data: {"type": "RUN_FINISHED"}\n\n'
+        _install_transport(monkeypatch, _sse_response(body))
+
+        events = list(api_post_sse("/x", with_ids=True))
+
+        assert events == [
+            {"id": None, "event": None, "malformed": True},
+            {"id": None, "event": {"type": "RUN_FINISHED"}},
+        ]
+
 
 class TestHttpErrorBranch:
     def test_status_code_over_400_raises_api_sse_error_with_parsed_json_body(self, monkeypatch):
@@ -165,3 +181,40 @@ class TestTransportFailure:
 
         with pytest.raises(AgnesTransportError):
             list(api_post_sse("/x"))
+
+
+class TestWithIdsAndHeaders:
+    def test_with_ids_yields_id_and_event_and_resets_per_record(self, monkeypatch):
+        body = (
+            b'id: sess:1\nevent: RUN_STARTED\ndata: {"type": "RUN_STARTED"}\n\n'
+            b'event: RUN_ERROR\ndata: {"type": "RUN_ERROR", "code": "idle_timeout"}\n\n'
+        )
+        _install_transport(monkeypatch, _sse_response(body))
+        items = list(client_mod.api_post_sse("/x", json={}, with_ids=True))
+        assert items == [
+            {"id": "sess:1", "event": {"type": "RUN_STARTED"}},
+            {"id": None, "event": {"type": "RUN_ERROR", "code": "idle_timeout"}},
+        ]
+
+    def test_default_shape_is_unchanged(self, monkeypatch):
+        body = b'id: sess:1\ndata: {"type": "RUN_STARTED"}\n\n'
+        _install_transport(monkeypatch, _sse_response(body))
+        assert list(client_mod.api_post_sse("/x", json={})) == [{"type": "RUN_STARTED"}]
+
+    def test_on_headers_fires_once_before_first_event(self, monkeypatch):
+        body = b'data: {"type": "RUN_STARTED"}\n\ndata: {"type": "RUN_FINISHED"}\n\n'
+        _install_transport(monkeypatch, _sse_response(body))
+        seen: list[str] = []
+        gen = client_mod.api_post_sse("/x", json={}, on_headers=lambda: seen.append("headers"))
+        first = next(gen)
+        assert seen == ["headers"]
+        assert first == {"type": "RUN_STARTED"}
+        list(gen)
+        assert seen == ["headers"]
+
+    def test_on_headers_not_called_on_http_error(self, monkeypatch):
+        _install_transport(monkeypatch, _sse_response(b'{"detail": "x"}', status_code=409))
+        seen: list[str] = []
+        with pytest.raises(client_mod.ApiSseError):
+            list(client_mod.api_post_sse("/x", json={}, on_headers=lambda: seen.append("h")))
+        assert seen == []

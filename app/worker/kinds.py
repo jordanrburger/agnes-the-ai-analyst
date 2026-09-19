@@ -936,6 +936,7 @@ def _run_distribution_mirror(payload: dict) -> None:
     from src.distribution import write_mirror_index
     from src.object_store import hash_file_md5
     from src.repositories import sync_state_repo, table_registry_repo
+    from src.sync_state_key import is_orphan_sync_state_row, registry_row_for_sync_state_row
 
     all_tables = table_registry_repo().list_all()
     registry_by_id = {t["id"]: t for t in all_tables}
@@ -956,7 +957,25 @@ def _run_distribution_mirror(payload: dict) -> None:
         # pass's own filename contract, unrelated to this key), so every
         # filesystem / object-store touch below resolves that STEM off the
         # registry row, never off the raw sync_state key.
-        reg = registry_by_id.get(raw_table_id) or registry_by_name.get(raw_table_id) or {}
+        #
+        # #2606: which of the two the key is comes off the row's own
+        # `key_kind` through the shared resolver, so an orphan keyed by the
+        # NAME of an unregistered table can no longer land, id-first, on an
+        # unrelated live table and mirror ITS object under the orphan's hash.
+        reg = registry_row_for_sync_state_row(state, registry_by_id, registry_by_name) or {}
+        if is_orphan_sync_state_row(state, registry_by_id, registry_by_name):
+            # Same decided policy as the manifest: a row that declares a
+            # provenance no registry row answers to is an orphan, and an
+            # orphan is not distributed — either kind, since an id-keyed row
+            # whose id is gone is what a failed unregister cleanup leaves.
+            # A legacy `'unknown'` row keeps falling through to the
+            # local/materialized checks below exactly as before.
+            logger.info(
+                "distribution mirror: skipping %r — sync_state row whose declared provenance "
+                "matches no table_registry row (see #2606)",
+                raw_table_id,
+            )
+            continue
         stem = reg.get("name") or raw_table_id
         query_mode = reg.get("query_mode") or "local"
         if query_mode not in ("local", "materialized"):
@@ -1705,6 +1724,17 @@ def dispatch_job(job: dict) -> dict | None:
     return result
 
 
+def _run_support_sync(payload: dict) -> dict | None:
+    """Retry half of the outbound support mirror.
+
+    No-ops when no tracker is configured; the scheduler omits the row
+    entirely on such an instance, so this only catches a stale enqueue.
+    """
+    from app.worker.kinds_support_sync import run_support_sync
+
+    return run_support_sync(payload)
+
+
 def register_all_kinds() -> None:
     """Register the real job kinds. Idempotent — safe to call more than
     once (e.g. across test re-imports); ``register_kind`` replaces any
@@ -1749,6 +1779,19 @@ def register_all_kinds() -> None:
             handler=_run_data_refresh,
             lane=HEAVY_LANE,
             lease_seconds=_data_refresh_lease_seconds(),
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            # LIGHT: network-bound, one request per queued item, no DuckDB
+            # rebuild. A tick's budget can exceed this lease; the worker's
+            # heartbeat is what renews it mid-run, not the handler's own
+            # deadline.
+            name="support-sync",
+            handler=_run_support_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
         )
     )

@@ -78,6 +78,7 @@ from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, PARENT_TOKEN_ID
 from app.instance_config import feature_enabled, get_data_apps_config, get_public_url
 from app.secrets_vault import VaultKeyNotConfiguredError, decrypt_secret, encrypt_secret
 from src.audit_helpers import log_safe
+from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps.deploy_check import CheckReport, check_git_ref, skipped_report
 from src.data_apps.description import effective_description
 from src.data_apps.external_url import is_safe_external_url
@@ -1706,6 +1707,50 @@ async def create_data_app(
             _release_create_lease(lease_name, holder)
 
 
+def app_detail_payload(slug: str, user: dict, conn) -> dict | None:
+    """The hosted-app Library detail: state and URL (spec §3.3), same shape
+    `GET /api/data-apps/{slug}` returns. Returns ``None`` for a missing,
+    hidden, or unviewable app rather than raising — the two 404/403 cases
+    the route distinguishes collapse to one "not found" for the Library
+    (RBAC-hidden rows must not leak existence), matching every other
+    `_DETAIL_BUILDERS` entry. `conn` is accepted for signature symmetry and
+    unused — `data_apps_repo()`/`can_view_data_app` manage their own
+    connections.
+    """
+    if not _feature_enabled_for_library():
+        return None
+    row = data_apps_repo().get_by_slug(slug)
+    if not row or row.get("state") == "linked_hidden":
+        return None
+    if not _can_view(user, row):
+        return None
+    out = _serialize(row)
+    if not row.get("is_draft") and (user["id"] == row["owner_user_id"] or is_user_admin(user["id"])):
+        out["drafts"] = [
+            {
+                "id": d["id"],
+                "slug": d["slug"],
+                "branch": d["draft_branch"],
+                "state": d["state"],
+                "url": _app_url(d["slug"], _effective_config()),
+            }
+            for d in data_apps_repo().list_drafts(row["id"])
+        ]
+    return out
+
+
+def _feature_enabled_for_library() -> bool:
+    """Same gate `_feature_gate()` enforces (`data_apps.enabled`), without
+    the `HTTPException` — `app_detail_payload` reports "not found" for a
+    disabled feature exactly like a missing row, never a raised error the
+    Library's shared `_not_found()` wrapper would have to catch."""
+    try:
+        _feature_gate()
+    except HTTPException:
+        return False
+    return True
+
+
 @router.get("/{slug}")
 async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     _feature_gate()
@@ -2466,7 +2511,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     _feature_gate()
     user, via_preview = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
     if user is None:
-        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
+        raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     row = _get_row_or_404(slug)
     # `via_preview` is already pinned to THIS slug by the resolver's scope
     # check, which is what makes skipping the grant check safe here.

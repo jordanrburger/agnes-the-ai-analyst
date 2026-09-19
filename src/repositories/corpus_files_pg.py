@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any, Dict, Optional
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -290,16 +290,31 @@ class CorpusFilesPgRepository:
                 params["extra_file_ids"] = list(extra_file_ids)
             where.append("(" + " OR ".join(scope_clauses) + ")")
         like_clauses = []
+        # Ranked so an EXACT name wins the LIMIT window ahead of a mere
+        # substring hit — see the DuckDB sibling for the failure this closes
+        # (#2591: twenty alphabetically earlier substring
+        # matches could spend the whole window, and a citation with two real
+        # matches was then reported as naming nothing).
+        exact_clauses = []
         for i, n in enumerate(needles):
             key = f"n{i}"
             like_clauses.append(
                 f"(LOWER(filename) LIKE LOWER(:{key}) ESCAPE '\\' OR LOWER(path) LIKE LOWER(:{key}) ESCAPE '\\')"
             )
             params[key] = f"%{self._escape_like(n)}%"
+            exact_key, tail_key = f"e{i}", f"t{i}"
+            exact_clauses.append(
+                f"(LOWER(filename) = LOWER(:{exact_key}) OR LOWER(path) = LOWER(:{exact_key}) "
+                f"OR LOWER(path) LIKE LOWER(:{tail_key}) ESCAPE '\\')"
+            )
+            params[exact_key] = n
+            params[tail_key] = f"%/{self._escape_like(n)}"
         where.append("(" + " OR ".join(like_clauses) + ")")
         params["limit"] = limit
+        rank = "CASE WHEN " + " OR ".join(exact_clauses) + " THEN 0 ELSE 1 END"
         sql = (
-            f"SELECT * FROM corpus_files WHERE {' AND '.join(where)} ORDER BY LOWER(filename) ASC, id ASC LIMIT :limit"
+            f"SELECT * FROM corpus_files WHERE {' AND '.join(where)} "
+            f"ORDER BY {rank} ASC, LOWER(filename) ASC, id ASC LIMIT :limit"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
@@ -419,9 +434,7 @@ class CorpusFilesPgRepository:
                 {"status": status, "detail": detail_json, "id": file_id},
             )
 
-    def move_to_corpus(
-        self, file_id: str, target_corpus_id: str, *, expected_corpus_id: Optional[str] = None
-    ) -> bool:
+    def move_to_corpus(self, file_id: str, target_corpus_id: str, *, expected_corpus_id: str | None = None) -> bool:
         """Reparent a file into another corpus (the Library's drag-and-drop).
 
         Returns False if the file doesn't exist. ``path`` is cleared — see the
@@ -429,7 +442,7 @@ class CorpusFilesPgRepository:
         compare-and-set against concurrent moves) is for.
         """
         sql = "UPDATE corpus_files SET corpus_id = :cid, path = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = :id"
-        params: Dict[str, Any] = {"cid": target_corpus_id, "id": file_id}
+        params: dict[str, Any] = {"cid": target_corpus_id, "id": file_id}
         if expected_corpus_id is not None:
             sql += " AND corpus_id = :expected"
             params["expected"] = expected_corpus_id

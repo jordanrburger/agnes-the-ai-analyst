@@ -8,7 +8,7 @@ get_current_user dependency to inject a test user dict.
 from __future__ import annotations
 
 from datetime import UTC
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import duckdb
 import pytest
@@ -211,7 +211,6 @@ def test_wire_timestamps_carry_a_utc_offset(api_client: TestClient, logged_in_us
     raw ``datetime`` lets the encoder label it ``+00:00``.
     """
     import app.serialization  # noqa: F401 — installs the ENCODERS_BY_TYPE override
-
     from tests.test_datetime_serialization import ISO_WITH_OFFSET
 
     c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
@@ -816,3 +815,465 @@ def test_journey_requires_rbac_grant():
     client = TestClient(app)
     r = client.get("/api/chat/journey")
     assert r.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# GET /api/chat/sessions — archived filter, paging, guaranteed flags
+# (task-5-brief.md / spec §5.3)
+# ---------------------------------------------------------------------------
+
+
+def test_legacy_callers_still_get_a_bare_array(api_client: TestClient, logged_in_user):
+    """task-5-review Minor 8: the whole backward-compatibility argument for
+    this route rests on this one frozen shape — a call with no new
+    parameter must keep returning a bare array, never the paged envelope."""
+    api_client.post("/api/chat/sessions", json={"surface": "web"})
+    r = api_client.get("/api/chat/sessions")
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+
+def test_sessions_row_carries_guaranteed_pinned_archived_and_agent_label(api_client: TestClient, logged_in_user):
+    from src.repositories import agents_repo
+
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    row = api_client.get("/api/chat/sessions").json()[0]
+    assert row["id"] == c["id"]
+    assert row["pinned"] is False
+    assert row["archived"] is False
+    default_agent = agents_repo().get_or_create_default(TEST_USER["id"])
+    assert row["agent_label"] == default_agent["name"]
+
+
+def _seed_session(api_client: TestClient, *, title: str) -> str:
+    """Seed a session directly through the repo, not the create-session HTTP
+    route: two POSTs against this fixture's in-memory DuckDB connection race
+    across FastAPI's worker threadpool and can silently collapse to one row
+    (a harness quirk, not a chat behavior this task touches) — every test
+    below that needs several sessions in one go seeds them this way instead,
+    same pattern as `tests/test_web_chats_page.py::_seed`."""
+    from app.chat.types import Surface
+
+    repo = api_client.app.state.chat_repo
+    return repo.create_session(user_email=TEST_USER["email"], surface=Surface.WEB, title=title).id
+
+
+def test_sessions_limit_switches_to_the_paged_envelope(api_client: TestClient, logged_in_user):
+    _seed_session(api_client, title="one")
+    _seed_session(api_client, title="two")
+    body = api_client.get("/api/chat/sessions", params={"limit": 1}).json()
+    assert set(body) == {"sessions", "next_cursor"}
+    assert len(body["sessions"]) == 1
+    assert body["next_cursor"]
+
+    body2 = api_client.get("/api/chat/sessions", params={"limit": 1, "cursor": body["next_cursor"]}).json()
+    assert len(body2["sessions"]) == 1
+    assert body2["sessions"][0]["id"] != body["sessions"][0]["id"]
+    assert body2["next_cursor"] is None
+
+
+def test_sessions_paging_does_not_repeat_a_row_when_the_list_reorders(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 5: the sessions cursor was an array offset over a
+    list that is rebuilt and re-sorted per request, so pinning (or answering)
+    a conversation between two pages shifted everything under the offset and
+    page two handed back a row page one had already returned.
+
+    Traversal is not a snapshot — a row that moves AHEAD of the boundary is
+    not chased — but no row may be served twice."""
+    a = _seed_session(api_client, title="a")
+    b = _seed_session(api_client, title="b")
+    _seed_session(api_client, title="c")
+
+    page1 = api_client.get("/api/chat/sessions", params={"limit": 1}).json()
+    assert len(page1["sessions"]) == 1
+    first_id = page1["sessions"][0]["id"]
+
+    # The mutation Devin's example uses: pin a conversation that has not been
+    # returned yet, which moves it to the head of the list.
+    moved = b if b != first_id else a
+    assert api_client.put(f"/api/chat/sessions/{moved}/pin", json={"pinned": True}).status_code == 200
+
+    page2 = api_client.get("/api/chat/sessions", params={"limit": 5, "cursor": page1["next_cursor"]}).json()
+    returned = [row["id"] for row in page2["sessions"]]
+    assert first_id not in returned, "an offset cursor re-served page one's row after the reorder"
+
+
+def test_sessions_full_traversal_covers_every_row_exactly_once(api_client: TestClient, logged_in_user):
+    ids = {_seed_session(api_client, title=f"s{i}") for i in range(7)}
+    seen: list[str] = []
+    cursor = None
+    for _ in range(10):
+        params: dict = {"limit": 2}
+        if cursor:
+            params["cursor"] = cursor
+        body = api_client.get("/api/chat/sessions", params=params).json()
+        seen.extend(row["id"] for row in body["sessions"])
+        cursor = body["next_cursor"]
+        if not cursor:
+            break
+    assert cursor is None
+    assert sorted(seen) == sorted(ids)
+    assert len(seen) == len(set(seen)), "a row was served twice"
+
+
+def test_a_sessions_cursor_is_bound_to_its_filter(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 9: `archived`/`all`/live are three different lists,
+    and a keyset cursor is a position in ONE of them. An `all=true` cursor
+    replayed without it applied an archived conversation's boundary to the
+    live-only list."""
+    live = _seed_session(api_client, title="live one")
+    _seed_session(api_client, title="live two")
+    archived = _seed_session(api_client, title="archived one")
+    assert api_client.put(f"/api/chat/sessions/{archived}/archived", json={"archived": True}).status_code == 200
+
+    all_page = api_client.get("/api/chat/sessions", params={"all": True, "limit": 1}).json()
+    assert all_page["next_cursor"]
+
+    # Same cursor, different list -> refused, never silently applied.
+    for params in ({"limit": 1}, {"archived": True, "limit": 1}):
+        r = api_client.get("/api/chat/sessions", params={**params, "cursor": all_page["next_cursor"]})
+        assert r.status_code == 400, f"{params} -> {r.status_code}: {r.text}"
+        assert r.json()["detail"]["error"] == "invalid_cursor"
+
+    # The same list continues normally.
+    ok = api_client.get(
+        "/api/chat/sessions", params={"all": True, "limit": 5, "cursor": all_page["next_cursor"]}
+    )
+    assert ok.status_code == 200
+    assert live in {row["id"] for row in ok.json()["sessions"]} or ok.json()["sessions"]
+
+
+def test_sessions_pages_are_resolved_by_the_repository(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 9: every page used to load and sort the caller's
+    WHOLE history in Python. The boundary and the limit must reach the
+    repository, so one page reads one page (plus the row that decides
+    `next_cursor`)."""
+    for i in range(12):
+        _seed_session(api_client, title=f"repo paging {i}")
+
+    repo = api_client.app.state.chat_repo
+    calls: list[dict] = []
+    original = type(repo).list_sessions
+
+    def _recording(self, user_email, **kwargs):
+        calls.append(kwargs)
+        return original(self, user_email, **kwargs)
+
+    seen: list[str] = []
+    cursor = None
+    with patch.object(type(repo), "list_sessions", _recording):
+        for _ in range(6):
+            params: dict = {"limit": 5}
+            if cursor:
+                params["cursor"] = cursor
+            body = api_client.get("/api/chat/sessions", params=params).json()
+            seen.extend(row["id"] for row in body["sessions"])
+            cursor = body["next_cursor"]
+            if not cursor:
+                break
+
+    assert len(seen) == 12 and len(set(seen)) == 12
+    assert len(calls) == 3, f"one repository read per page, got {len(calls)}"
+    assert [c["limit"] for c in calls] == [6, 6, 6]
+    assert calls[0]["after"] is None
+    assert all(c["after"] is not None for c in calls[1:]), "the boundary must reach the repository"
+
+
+def test_sessions_rejects_an_offset_cursor(api_client: TestClient, logged_in_user):
+    """The old cursor shape is not a position in the new (keyset) ordering —
+    it must be refused, never reinterpreted."""
+    from app.cursor import encode_cursor
+
+    _seed_session(api_client, title="one")
+    r = api_client.get("/api/chat/sessions", params={"limit": 1, "cursor": encode_cursor(1)})
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_sessions_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_in_user):
+    r = api_client.get("/api/chat/sessions", params={"limit": 1, "cursor": "not-a-cursor"})
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_sessions_limit_over_the_ceiling_is_a_typed_400_not_a_bare_422(api_client: TestClient, logged_in_user):
+    """task-13 final-review I-3: a bare FastAPI `le=` range check answers a
+    422 with no `{"error", "message"}` body — `cli.commands.chat._unwrap_
+    chat_error` cannot parse it and degrades to `request_failed`, dropping
+    the actual ceiling. The route must answer the same typed shape
+    `GET /api/library` does."""
+    import app.api.chat as chat_api
+
+    r = api_client.get("/api/chat/sessions", params={"limit": chat_api.SESSIONS_MAX_PAGE_SIZE + 1})
+    assert r.status_code == 400
+    body = r.json()
+    assert body["detail"]["error"] == "invalid_query"
+    assert str(chat_api.SESSIONS_MAX_PAGE_SIZE) in body["detail"]["message"]
+
+
+def test_sessions_archived_only_and_all_are_distinct_views(api_client: TestClient, logged_in_user):
+    live_id = _seed_session(api_client, title="live")
+    archived_id = _seed_session(api_client, title="archived")
+    api_client.put(f"/api/chat/sessions/{archived_id}/archived", json={"archived": True})
+
+    live_view = api_client.get("/api/chat/sessions", params={"limit": 50}).json()
+    archived_view = api_client.get("/api/chat/sessions", params={"limit": 50, "archived": True}).json()
+    all_view = api_client.get("/api/chat/sessions", params={"limit": 50, "all": True}).json()
+
+    live_ids = {s["id"] for s in live_view["sessions"]}
+    archived_ids = {s["id"] for s in archived_view["sessions"]}
+    all_ids = {s["id"] for s in all_view["sessions"]}
+
+    assert live_id in live_ids and live_id not in archived_ids
+    assert archived_id in archived_ids and archived_id not in live_ids
+    assert live_ids | archived_ids == all_ids
+
+
+def test_sessions_pinned_rows_lead_the_default_order(api_client: TestClient, logged_in_user):
+    first_id = _seed_session(api_client, title="first")
+    second_id = _seed_session(api_client, title="second")
+    api_client.put(f"/api/chat/sessions/{second_id}/pin", json={"pinned": True})
+
+    body = api_client.get("/api/chat/sessions", params={"limit": 50}).json()
+    assert body["sessions"][0]["id"] == second_id
+    assert first_id in {s["id"] for s in body["sessions"]}
+
+
+def test_sessions_archived_only_excludes_live_even_with_no_limit(api_client: TestClient, logged_in_user):
+    """`archived=true` alone (no `limit`/`cursor`) still opts into the paged
+    envelope — the legacy bare array has no way to carry an archived-only
+    view."""
+    to_archive = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    api_client.put(f"/api/chat/sessions/{to_archive['id']}/archived", json={"archived": True})
+    body = api_client.get("/api/chat/sessions", params={"archived": True}).json()
+    assert set(body) == {"sessions", "next_cursor"}
+    assert {s["id"] for s in body["sessions"]} == {to_archive["id"]}
+
+
+def test_sessions_page_projects_only_the_returned_rows(api_client: TestClient, logged_in_user, monkeypatch):
+    """task-5-review Important 4: `_session_row` does an agent-label lookup
+    per row (memoized per distinct agent, but still one call per row until
+    memoized) — slicing after projecting did that for the whole history on
+    every `?limit=1` page."""
+    import app.api.chat as chat_api
+
+    for i in range(5):
+        _seed_session(api_client, title=f"s{i}")
+
+    calls: list[str] = []
+    original = chat_api._session_row
+
+    def _counting(s, cache):
+        calls.append(s.id)
+        return original(s, cache)
+
+    monkeypatch.setattr(chat_api, "_session_row", _counting)
+    body = api_client.get("/api/chat/sessions", params={"limit": 2}).json()
+    assert len(body["sessions"]) == 2
+    assert len(calls) == 2, f"projected {len(calls)} rows for a 2-row page out of 5"
+
+
+# ---------------------------------------------------------------------------
+# GET /api/chat/sessions/{id}/messages — optional paging (task-5-brief.md)
+# ---------------------------------------------------------------------------
+
+
+def test_messages_bare_array_is_unchanged_by_default(api_client: TestClient, logged_in_user):
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    repo.append_message(session_id=c["id"], role="user", content="hi", sender_email=None)
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages")
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+
+
+def test_messages_limit_switches_to_the_paged_envelope(api_client: TestClient, logged_in_user):
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    for i in range(3):
+        repo.append_message(session_id=c["id"], role="user", content=f"msg {i}", sender_email=None)
+
+    body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2}).json()
+    assert set(body) == {"messages", "next_cursor"}
+    assert len(body["messages"]) == 2
+    assert body["next_cursor"]
+
+    body2 = api_client.get(
+        f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2, "cursor": body["next_cursor"]}
+    ).json()
+    assert len(body2["messages"]) == 1
+    assert body2["next_cursor"] is None
+    assert [m["content"] for m in body["messages"] + body2["messages"]] == ["msg 0", "msg 1", "msg 2"]
+
+
+def test_paged_messages_are_not_capped_at_the_repository_slice(api_client: TestClient, logged_in_user):
+    """Devin #2529: `ChatRepository.list_messages` caps at 500 by default,
+    and the paged branch treated that slice as the whole thread — so a
+    650-message conversation paged to exactly 500 and `agnes chat
+    transcript`, documented as never capped, exported 500 of them."""
+    import app.api.chat as chat_api
+
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    total = 620
+    for i in range(total):
+        repo.append_message(session_id=c["id"], role="user", content=f"m{i}", sender_email=None)
+
+    seen: list[str] = []
+    cursor = None
+    pages = 0
+    while True:
+        params = {"limit": chat_api.MESSAGES_MAX_PAGE_SIZE}
+        if cursor:
+            params["cursor"] = cursor
+        body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params=params).json()
+        seen.extend(m["content"] for m in body["messages"])
+        cursor = body["next_cursor"]
+        pages += 1
+        assert pages < 10, "paging must terminate"
+        if not cursor:
+            break
+    assert len(seen) == total
+    assert seen == [f"m{i}" for i in range(total)]
+
+
+def test_paged_messages_read_one_page_per_request(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 3: the first fix for the 500-message truncation read
+    the WHOLE thread per page, so a long export was quadratic. Each request
+    must hit the repository once, for `limit + 1` rows (the extra row is how
+    `next_cursor` is decided without counting the thread)."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    total = 1200
+    for i in range(total):
+        repo.append_message(session_id=c["id"], role="user", content=f"m{i}", sender_email=None)
+
+    calls: list[dict] = []
+    original = type(repo).list_messages
+
+    def _counting(self, session_id, *, after_id=None, limit=500):
+        calls.append({"after_id": after_id, "limit": limit})
+        return original(self, session_id, after_id=after_id, limit=limit)
+
+    seen: list[str] = []
+    cursor = None
+    with patch.object(type(repo), "list_messages", _counting):
+        for _ in range(3):
+            params = {"limit": 400}
+            if cursor:
+                params["cursor"] = cursor
+            body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params=params).json()
+            seen.extend(m["content"] for m in body["messages"])
+            cursor = body["next_cursor"]
+
+    assert seen == [f"m{i}" for i in range(1200)]
+    assert cursor is None, "the third page of a 1200-message thread is the last"
+    assert len(calls) == 3, f"one repository read per page, got {len(calls)}"
+    assert [call["limit"] for call in calls] == [401, 401, 401]
+    assert calls[0]["after_id"] is None and calls[1]["after_id"] and calls[2]["after_id"]
+
+
+def test_a_cursor_from_another_conversation_is_refused(api_client: TestClient, logged_in_user):
+    """Devin #2529 round 5: a keyset cursor is a message id, and both
+    repositories resolved it with an UNSCOPED lookup — conversation A's
+    cursor replayed against B applied A's timestamp as B's lower bound and
+    silently dropped every earlier B message. The cursor is bound to its
+    conversation now."""
+    repo = api_client.app.state.chat_repo
+    a = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    b = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    for i in range(3):
+        repo.append_message(session_id=a["id"], role="user", content=f"a{i}", sender_email=None)
+    for i in range(3):
+        repo.append_message(session_id=b["id"], role="user", content=f"b{i}", sender_email=None)
+
+    page_a = api_client.get(f"/api/chat/sessions/{a['id']}/messages", params={"limit": 1}).json()
+    foreign = page_a["next_cursor"]
+    assert foreign
+
+    r = api_client.get(f"/api/chat/sessions/{b['id']}/messages", params={"cursor": foreign})
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"]["error"] == "invalid_cursor"
+
+    # And B's own transcript is still whole.
+    whole = api_client.get(f"/api/chat/sessions/{b['id']}/messages", params={"limit": 50}).json()
+    assert [m["content"] for m in whole["messages"]] == ["b0", "b1", "b2"]
+
+
+def test_a_raw_after_id_from_another_conversation_cannot_skip_messages(api_client: TestClient, logged_in_user):
+    """`after_id` is a query parameter of its own, so the repository-level
+    scoping is what protects it — a foreign id is simply not a position in
+    this conversation, and the transcript answers from the start rather than
+    from another conversation's timestamp."""
+    repo = api_client.app.state.chat_repo
+    a = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    b = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo.append_message(session_id=b["id"], role="user", content="b-old", sender_email=None)
+    late = repo.append_message(session_id=a["id"], role="user", content="a-late", sender_email=None)
+    repo.append_message(session_id=b["id"], role="user", content="b-new", sender_email=None)
+
+    late_id = late.id if hasattr(late, "id") else late["id"]
+    rows = api_client.get(f"/api/chat/sessions/{b['id']}/messages", params={"after_id": late_id}).json()
+    assert [m["content"] for m in rows] == ["b-old", "b-new"], "a foreign after_id must not bound this transcript"
+
+
+def test_a_cursor_naming_a_deleted_message_is_refused(api_client: TestClient, logged_in_user):
+    repo = api_client.app.state.chat_repo
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    for i in range(3):
+        repo.append_message(session_id=c["id"], role="user", content=f"m{i}", sender_email=None)
+    body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 1}).json()
+    from app.cursor import encode_id_cursor
+
+    ghost = encode_id_cursor("msg_does_not_exist", scope=c["id"])
+    assert body["next_cursor"]
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"cursor": ghost})
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_messages_invalid_cursor_is_a_typed_400(api_client: TestClient, logged_in_user):
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 1, "cursor": "garbage"})
+    assert r.status_code == 400
+    assert r.json()["detail"]["error"] == "invalid_cursor"
+
+
+def test_messages_limit_over_the_ceiling_is_a_typed_400_not_a_bare_422(api_client: TestClient, logged_in_user):
+    """task-13 final-review I-3, same reasoning as the sessions-route sibling
+    above — the Messages ceiling (500, not 200) must answer identically."""
+    import app.api.chat as chat_api
+
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": chat_api.MESSAGES_MAX_PAGE_SIZE + 1})
+    assert r.status_code == 400
+    body = r.json()
+    assert body["detail"]["error"] == "invalid_query"
+    assert str(chat_api.MESSAGES_MAX_PAGE_SIZE) in body["detail"]["message"]
+
+
+def test_messages_page_projects_only_the_returned_rows(api_client: TestClient, logged_in_user, monkeypatch):
+    """task-5-review Important 4: `_message_row` does a sources-verdict pass
+    (and a document-URL resolution per assistant message), so projecting
+    the whole thread before slicing to a page is O(N) work per page instead
+    of O(page size) — the exact shape the "never capped" transcript export
+    hits hardest. Counts calls on the projection helper itself rather than
+    inferring cost from timing."""
+    import app.api.chat as chat_api
+
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    for i in range(5):
+        repo.append_message(session_id=c["id"], role="user", content=f"m{i}", sender_email=None)
+
+    calls: list[str] = []
+    original = chat_api._message_row
+
+    def _counting(m, user):
+        calls.append(m.id)
+        return original(m, user)
+
+    monkeypatch.setattr(chat_api, "_message_row", _counting)
+    body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2}).json()
+    assert len(body["messages"]) == 2
+    assert len(calls) == 2, f"projected {len(calls)} rows for a 2-row page out of 5"

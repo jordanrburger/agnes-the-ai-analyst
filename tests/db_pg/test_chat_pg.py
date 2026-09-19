@@ -278,6 +278,13 @@ def test_cost_breakdown_groups_by_session_and_model(sessions, messages):
     only_a = messages.cost_breakdown(user_email="a@x.com")
     assert {r["session_id"] for r in only_a} == {s1.id}
 
+    # session_id narrows to one session regardless of how many models it
+    # switched between — the self-service GET /api/chat/sessions/{id}/cost
+    # route's filter.
+    only_s1 = messages.cost_breakdown(session_id=s1.id)
+    assert {r["session_id"] for r in only_s1} == {s1.id}
+    assert {r["model"] for r in only_s1} == {"claude-sonnet-5", "claude-opus-5"}
+
 
 def test_llm_timing_round_trip(sessions, messages):
     """The completion-timing columns: written, read back, and NULL when the

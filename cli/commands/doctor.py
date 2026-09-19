@@ -87,7 +87,7 @@ def _collect_auth() -> dict:
     if not token:
         # Detail carries the next step only — the renderer supplies the
         # "not logged in" label, and repeating it read as a stutter.
-        return {"token_present": False, "detail": "run `agnes login`"}
+        return {"token_present": False, "detail": "run `agnes auth login`"}
 
     info: dict = {"token_present": True}
     try:
@@ -117,7 +117,7 @@ def _collect_auth() -> dict:
             info["caller_role"] = (resp.json() or {}).get("caller_role")
         elif resp.status_code == 401:
             info["verified"] = False
-            info["detail"] = "server rejected the token (401) — run `agnes login`"
+            info["detail"] = "server rejected the token (401) — run `agnes auth login`"
         else:
             info["verified"] = None
             info["detail"] = f"auth probe returned HTTP {resp.status_code}"
@@ -356,6 +356,42 @@ def _render_markdown(bundle: dict) -> str:
         f"python {proc.get('python')}",
         "",
     ]
+
+    mirror = server.get("support_mirror", {})
+    lines += ["### Support mirror (issue reports out of this instance)", ""]
+    mirror_status = mirror.get("status")
+    if not mirror:
+        # A server older than this section, not a crash. Saying "crashed"
+        # here would send an operator looking for a server-side exception
+        # that never happened.
+        lines.append("- not reported by this server (older than the support-mirror section)")
+    elif mirror_status == "error":
+        # `support_config.outbound_status()` never grades `error`, so this
+        # can only be `_isolated`'s crash row.
+        lines.append(f"- unavailable: {mirror.get('detail', 'section crashed server-side')}")
+    else:
+        # The verdict is the SERVER's — the same `support_config.
+        # outbound_status()` the new-instance doctor's `support-mirror` check
+        # grades on. Re-deriving it here from the raw gap would put the rule
+        # in two processes, and this one cannot even read the configuration
+        # it would be grading.
+        summary = {
+            "ok": "configured",
+            "info": "not configured — this instance mirrors nowhere",
+            "warning": "PART configured — reports are accepted and none is forwarded",
+        }.get(mirror_status, "unknown state")
+        lines.append(f"- [{_status_mark(mirror_status)}] outbound: {summary}")
+        # Only for the half-configured state. On an instance that mirrors
+        # nowhere the gap is all three variables by definition, and naming
+        # them there turns the common case into three lines of nothing.
+        if mirror_status == "warning":
+            lines += [f"  - {item.get('variable')}: {item.get('why')}" for item in mirror.get("outbound_gap") or []]
+        inbound = mirror.get("inbound_configured")
+        lines.append(
+            f"- [{_status_mark('ok' if inbound else 'info')}] inbound: "
+            f"changes are {'accepted' if inbound else 'not accepted'}"
+        )
+    lines.append("")
 
     secrets = server.get("secrets", {})
     lines += ["### Secrets (presence only — values are never collected)", ""]

@@ -22,27 +22,31 @@ should be holding a copy of:
   caller. Honouring that split rather than assuming one rule for both is the
   precondition the issue put on building the panel at all.
 * ``document`` — resolved only within the collections the caller can reach,
-  through the resolver that already builds the chip's link
-  (:func:`app.chat.document_links.resolve_document_file`), so a citation
-  resolves to exactly one accessible file or to nothing.
+  through the same match set that builds the chip's link
+  (:func:`app.chat.document_links.resolve_document_matches`): a citation
+  resolves to exactly one accessible file, to several (offered as a list to
+  pick from, #2591), or to nothing.
 
 The response is deliberately GENERIC — an eyebrow, a title, facts, blocks,
-lists, columns, cross-references, and one door to the full page. The client
-renders those and knows nothing about metrics or corpora, so a fifth kind is
-added here and nowhere else.
+lists, columns, cross-references, candidates and one door to the full page.
+The client renders those and knows nothing about metrics or corpora, so a
+fifth kind is added here and nowhere else.
 
 **Statuses.** A denial is a real ``403`` carrying the server's own sentence
 about it; the panel prints that verbatim rather than paraphrasing an access
 rule. Everything else is ``200``: ``status="missing"`` is a successful answer
 to "what should the panel show" — the answer cited something that resolves to
 nothing here, which the reader needs told, sometimes with near misses to
-offer. It is never an error and never an empty panel.
+offer. ``status="ambiguous"`` (``document`` only) is the same kind of successful
+answer to a different fact — several accessible files share the name, so the
+panel lists them rather than guessing or, worse, claiming nothing matched when
+several did. Neither is ever an error and neither is an empty panel.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import quote
 
 import duckdb
@@ -93,7 +97,7 @@ def _browse_door(out: dict[str, Any], href: str, label: str) -> dict[str, Any]:
     return out
 
 
-def _fmt_bytes(n: Optional[int]) -> Optional[str]:
+def _fmt_bytes(n: int | None) -> str | None:
     if not n or n <= 0:
         return None
     size = float(n)
@@ -134,6 +138,10 @@ def _blank(kind: str, ref: str) -> dict[str, Any]:
         "lists": [],
         "columns": [],
         "terms": [],
+        # Populated only for `document`'s ambiguous branch — several
+        # accessible files answer to the same citation, each offered as its
+        # own door rather than the panel guessing one (#2591).
+        "candidates": [],
         "href": None,
         "href_label": _DOOR_LABEL[kind],
         "preview": None,
@@ -201,7 +209,9 @@ def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, 
     # panel landed on "Nothing matches that search" for a metric that exists
     # and is healthy. Built from the row's own `name`, which is the rule
     # `router._document_metric_hrefs` already follows for this same page.
-    out["href"] = f"/semantic-layer?tab=all_metrics&q={quote(str(metric.get('name') or metric.get('display_name') or ref))}"
+    out["href"] = (
+        f"/semantic-layer?tab=all_metrics&q={quote(str(metric.get('name') or metric.get('display_name') or ref))}"
+    )
     out["title"] = metric.get("display_name") or metric.get("name") or ref
     out["subtitle"] = metric.get("id") or ref
     out["summary"] = plain_description(metric) or None
@@ -351,7 +361,7 @@ def _see_also_refs(labels, repo, user: dict, conn: duckdb.DuckDBPyConnection) ->
     return refs
 
 
-def _exact_term(repo, ref: str) -> Optional[dict]:
+def _exact_term(repo, ref: str) -> dict | None:
     """The glossary row whose TERM is ``ref``, matched case-insensitively.
 
     Exact first, because that is the cheap indexed read and the spelling the
@@ -377,7 +387,7 @@ def _exact_term(repo, ref: str) -> Optional[dict]:
     return next((t for t in candidates if str(t.get("term") or "").strip().casefold() == folded), None)
 
 
-def _source_label(source: Optional[str]) -> Optional[str]:
+def _source_label(source: str | None) -> str | None:
     from app.web.semantic_layer_view import source_label
 
     return source_label(source) if source else None
@@ -418,7 +428,7 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
             packages.append(p["name"])
             if not is_admin and p["id"] in accessible_pkg_ids:
                 has_grant = True
-    except Exception:  # noqa: BLE001 — fail CLOSED: no package evidence is not a grant
+    except Exception:
         logger.warning("citation: could not enumerate parent packages for %s", ref, exc_info=True)
     if not (is_admin or has_grant or can_access_table(user, ref, conn)):
         raise HTTPException(
@@ -429,7 +439,14 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
             ),
         )
 
-    state = sync_state_repo().get_table_state(ref) or {}
+    # #2606: resolve through the shared helper, never the raw `ref`. A
+    # `key_kind='name'` row belonging to an unregistered table whose NAME
+    # equals this table's id would otherwise render as this table's rows,
+    # size and last sync — the registry list already refuses that row, so a
+    # detail view that accepts it is the same bug on a quieter surface.
+    from src.sync_state_key import fetch_sync_state_row_for_registry_row
+
+    state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
     rows = state.get("rows")
     out["title"] = table.get("name") or ref
     out["subtitle"] = table.get("id") or ref
@@ -466,21 +483,51 @@ def _table(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, A
 
 
 def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, Any]:
-    from app.chat.document_links import resolve_document_file
+    """Two different reasons a citation carried no link used to share one
+    ``None`` and one sentence hedging between them — false in the ambiguous
+    case, where several files DID match. Told apart now (#2591):
+
+    * **absent** — nothing accessible is named that. Stays a label; the
+      message states only this.
+    * **ambiguous** — more than one accessible file answers to the name. A
+      wrong guess would be worse than no link, but a full list is neither: it
+      is exactly what the reader needs to pick the one the answer meant, and
+      it is information only the server has (the caller's RBAC scope).
+
+    TODO(#2591): `resolve_document_matches`'s own docstring has the fuller
+    note — when the turn's tool record shows a `collection_file_read` call,
+    its `file_id` argument already names the file read, and most of what
+    lands here as "ambiguous" would not need to guess between candidates at
+    all. That correlation (which specific claim came from which specific
+    tool call) is a separate change, deliberately left out of this fix.
+    """
+    from app.chat.document_links import resolve_document_matches
 
     out = _blank("document", ref)
 
-    hit = resolve_document_file(ref, user)
-    if not hit:
+    matches = resolve_document_matches(ref, user)
+    if not matches:
         out["status"] = "missing"
-        # Both halves are true and the reader cannot tell them apart from
-        # here, so the sentence says both rather than guessing which.
-        out["detail"] = (
-            "No file you can open matches this citation — either nothing here is named that, "
-            "or the name matches more than one file and picking for you would be a guess."
-        )
+        out["detail"] = "No file you can open matches this citation — nothing here is named that."
         return out
 
+    if len(matches) > 1:
+        out["status"] = "ambiguous"
+        out["detail"] = (
+            f"{len(matches)} files you can open match this citation by name — pick the one the answer meant."
+        )
+        out["candidates"] = [
+            {
+                "title": m["file"].get("filename") or ref,
+                "path": m["file"].get("path") or None,
+                "collection": m["corpus"].get("name") or m["corpus"].get("slug"),
+                "url": m["url"],
+            }
+            for m in matches
+        ]
+        return out
+
+    hit = matches[0]
     row, corpus = hit["file"], hit["corpus"]
     out["title"] = row.get("filename") or ref
     out["subtitle"] = row.get("path") or None

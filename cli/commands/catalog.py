@@ -8,7 +8,9 @@ import typer
 from cli.client import api_get, error_detail
 from cli.v2_client import api_get_json, V2ClientError
 
-catalog_app = typer.Typer(help="List tables (and metrics, with --metrics) visible to you")
+catalog_app = typer.Typer(
+    help="List tables (and metrics, with --metrics) visible to you — see also `agnes library` for the unified view"
+)
 
 
 @catalog_app.callback(invoke_without_command=True)

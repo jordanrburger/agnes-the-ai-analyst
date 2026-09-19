@@ -242,9 +242,16 @@ def _normalize_primary_key(v):
 # provider legitimately points at internal services (LiteLLM proxy on a
 # private network, on-cluster vLLM endpoint, etc.) — see
 # config/instance.yaml.example "LiteLLM proxy" example. SSRF blocking
-# would break those valid setups. Operators with stricter posture should
-# enforce the constraint upstream (firewall / egress proxy allowlist).
-# Devin ANALYSIS_0001 on PR #141 5f649a4 review.
+# would break those valid setups. Devin ANALYSIS_0001 on PR #141 5f649a4
+# review.
+#
+# That leaf is not unguarded, though — it is guarded by the control that fits
+# it. ``ai.base_url`` receives the resolved ``ai.api_key`` as a bearer token,
+# and "is this address private?" is the wrong question for a credential
+# destination (a private LiteLLM host is the legitimate case; a public
+# attacker host passes the SSRF check). ``_validate_ai_section`` below holds
+# it to ``AGNES_LLM_BASE_URL_HOST_ALLOWLIST`` instead — WHERE the credential
+# may go rather than whether the address is routable (#2515).
 _URL_BEARING_FIELDS: tuple[tuple[str, ...], ...] = (
     ("data_source", "keboola", "stack_url"),
     ("data_source", "databricks", "host"),
@@ -291,6 +298,117 @@ def _validate_urls_in_patch(sections: dict[str, dict[str, Any]]) -> None:
                         raise HTTPException(status_code=422, detail=f"Invalid {field_name}: {exc}") from exc
                     node[path[-1]] = value
                 _validate_url_not_private(value, field_name=field_name)
+
+
+def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse an ``ai.base_url`` whose host is outside the operator's
+    credential-egress allowlist (#2515).
+
+    ``ai.api_key`` — in the shipped configuration a ``${ANTHROPIC_API_KEY}``
+    reference this endpoint never renders in clear — is sent to this host as a
+    bearer token when ``ai.provider`` is ``openai_compat``. The allowlist is
+    DEFAULT-CLOSED, which costs a default-configured instance nothing: the
+    shipped provider is ``anthropic``, where ``base_url`` is ignored.
+
+    Refused even when the patch does not also set ``provider``: the value is
+    persisted either way, and an instance that is already (or later becomes)
+    ``openai_compat`` would then be pointed at the host by a config edit this
+    endpoint accepted. The 422 names the env var so the operator can act
+    without reading the source.
+
+    Clearing the field is always allowed — an empty ``base_url`` sends
+    nothing, and refusing it would trap an instance on a host the operator has
+    just removed from the allowlist.
+    """
+    patch = sections.get("ai")
+    if not isinstance(patch, dict) or "base_url" not in patch:
+        return
+    base_url = patch.get("base_url")
+    if not isinstance(base_url, str) or not base_url.strip():
+        return
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    if is_llm_base_url_host_allowed(base_url):
+        return
+    raise HTTPException(
+        status_code=422,
+        detail={
+            "error": "llm_base_url_host_not_allowed",
+            "field": "ai.base_url",
+            "env_var": "AGNES_LLM_BASE_URL_HOST_ALLOWLIST",
+            "message": (
+                "ai.base_url names a host that is not allowlisted. The resolved ai.api_key is sent "
+                "there as a bearer token, so the host must be listed in "
+                "AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the deployment. "
+                "This allowlist is default-closed: unset allows nothing."
+            ),
+        },
+    )
+
+
+def _pinned_endpoint(path: tuple[str, ...]) -> str | None:
+    """The value the deployment pins ``path`` to, or ``None`` when it is not
+    pinned (#2515).
+
+    The single-leaf form, for a write path that knows which leaf it is about
+    to set (the ``/configure`` wizard's ``keboola_url``). The server-config
+    editor asks :func:`get_config_endpoint_locks` for the whole map instead,
+    because it has to check every pinned leaf against an arbitrary patch.
+    """
+    from src.orchestrator_security import get_config_endpoint_locks
+
+    return get_config_endpoint_locks().get(path)
+
+
+def normalize_endpoint(url: str) -> str:
+    """Re-export of the canonical endpoint form both pin comparisons use."""
+    from src.orchestrator_security import normalize_endpoint as _normalize
+
+    return _normalize(url)
+
+
+def _validate_endpoint_locks_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse (409 ``field_locked_by_deployment``) a patch touching a
+    credential endpoint the deployment pins (#2515).
+
+    Same refusal shape and error code as ``_validate_extraction_section``'s
+    env-lock check, generalized across sections: these leaves live in ``auth``
+    and ``data_source``, not in ``extraction``. The pinned value is what every
+    reader sees (``app.instance_config._apply_config_endpoint_locks``), so
+    accepting the write would store a value that does nothing and leave the
+    panel disagreeing with the runtime.
+
+    A patch that sets the leaf to exactly the pinned value is refused too, and
+    deliberately: ``collectSection`` posts every rendered leaf, so silently
+    accepting the matching value would make "was this field writable?"
+    depend on what the admin happened to type, and the panel already renders
+    a pinned leaf read-only.
+    """
+    from src.orchestrator_security import get_config_endpoint_locks
+
+    for path, value in get_config_endpoint_locks().items():
+        section = path[0]
+        patch = sections.get(section)
+        if not isinstance(patch, dict):
+            continue
+        if not _leaf_touched(patch, path[1:]):
+            continue
+        field = ".".join(path)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "field_locked_by_deployment",
+                "section": section,
+                "field": field,
+                "env_var": "AGNES_CONFIG_ENDPOINT_LOCKS",
+                "value": value,
+                "message": (
+                    f"{field} is pinned to {value} by the deployment (Terraform) via "
+                    "AGNES_CONFIG_ENDPOINT_LOCKS and cannot be changed here — it is where a "
+                    "server-held credential is sent. Remove the lock on the deployment side first."
+                ),
+            },
+        )
 
 
 def _validate_env_refs_in_patch(sections: dict[str, dict[str, Any]]) -> None:
@@ -1068,6 +1186,41 @@ def _apply_extraction_env_overrides(sections: dict[str, Any]) -> None:
     extraction = sections.setdefault("extraction", {})
     if not isinstance(extraction, dict):
         return
+
+
+def _apply_endpoint_env_locks(fields: dict[str, Any]) -> None:
+    """Mark every credential endpoint the deployment pins so the panel renders
+    it read-only with "set by deployment (Terraform)" (#2515).
+
+    Cross-section sibling of :func:`_apply_extraction_env_locks` — the same
+    ``env_var``/``env_locked`` contract the panel already understands, walked
+    from the registry root because these leaves live in ``auth`` and
+    ``data_source``. Also rewrites the leaf's rendered ``default`` to the
+    pinned value: ``collectSection`` posts every rendered leaf, and showing
+    the stale ``instance.yaml`` value under a read-only label would tell the
+    admin the instance talks to a host it does not.
+
+    Computed per REQUEST rather than baked into the registry, because
+    ``env_locked`` reflects whether the pin is in force right now — exactly
+    what :func:`_validate_endpoint_locks_in_patch` checks on write.
+    """
+    from src.orchestrator_security import get_config_endpoint_locks
+
+    for path, value in get_config_endpoint_locks().items():
+        node: Any = fields.get(path[0])
+        for key in path[1:-1]:
+            if not isinstance(node, dict):
+                node = None
+                break
+            node = (node.get(key) or {}).get("fields")
+        if not isinstance(node, dict):
+            continue
+        spec = node.get(path[-1])
+        if not isinstance(spec, dict):
+            continue
+        spec["env_var"] = "AGNES_CONFIG_ENDPOINT_LOCKS"
+        spec["env_locked"] = True
+        spec["default"] = value
 
 
 def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
@@ -3805,6 +3958,10 @@ def _known_fields_resolved() -> dict:
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
     _apply_extraction_env_locks(fields)
+    # Same honesty for the credential endpoints a deployment pins (#2515) —
+    # these live in `auth`/`data_source`, so they get their own cross-section
+    # pass rather than riding the `extraction`-scoped one above.
+    _apply_endpoint_env_locks(fields)
     return fields
 
 
@@ -4160,6 +4317,16 @@ async def update_server_config(
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
     # editor never stores a reference that silently does nothing.
     _validate_env_refs_in_patch(request.sections)
+
+    # Credential-endpoint egress (#2515) — where an admin-editable URL may
+    # send a server-held credential, which is a different question from
+    # whether the address is private (below). BEFORE the SSRF gate on
+    # purpose: on a pinned leaf the honest answer is "the deployment owns
+    # this field", not a complaint about the value the admin typed into it —
+    # and `_validate_url_not_private` resolves the hostname, work worth
+    # skipping for a field this request cannot write anyway.
+    _validate_endpoint_locks_in_patch(request.sections)
+    _validate_ai_section(request.sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
@@ -6115,6 +6282,14 @@ def _read_registry():
     # migration hasn't reached yet, or a fallback write for a table whose
     # `_meta.table_name` had no registry match — is picked up by name so it
     # doesn't silently vanish from this view.
+    #
+    # #2606: that id-then-name join is what let an orphan's name-keyed row
+    # be reported as the sync status of an unrelated live table whose `id`
+    # equalled that name. `sync_state_row_for_registry_row` keeps the same
+    # two-step lookup but refuses a hit the row's own `key_kind`
+    # contradicts; a legacy `'unknown'` row still matches either way.
+    from src.sync_state_key import sync_state_row_for_registry_row
+
     state_by_key: dict[str, dict[str, Any]] = {}
     try:
         rows = sync_state_repo().get_all_states()
@@ -6129,7 +6304,7 @@ def _read_registry():
         logger.exception("Failed to read sync_state for registry")
 
     for t in tables:
-        state = state_by_key.get(t.get("id")) or state_by_key.get(t.get("name"))
+        state = sync_state_row_for_registry_row(t, state_by_key)
         status = state.get("status") if state else None
         error = state.get("error") if state else None
         ls = state.get("last_sync") if state else None
@@ -6696,7 +6871,15 @@ def register_table(
                 # rebuild did fail for this row too.
                 if not failed_tables or request.name in failed_tables:
                     try:
-                        sync_state_repo().set_error(request.name, message)
+                        # #2606: through the resolver, so this row carries the
+                        # same key AND provenance the next successful rebuild
+                        # will write — a first-ever failure creates the row.
+                        from src.sync_state_key import resolve_sync_state_key_and_kind
+
+                        _key, _kind = resolve_sync_state_key_and_kind(
+                            request.name, table_registry_repo().get_by_name(request.name)
+                        )
+                        sync_state_repo().set_error(_key, message, key_kind=_kind)
                     except Exception as exc:
                         logger.warning(
                             "could not record rebuild failure for %s in sync_state (%s); the 500 "
@@ -10483,8 +10666,11 @@ async def unregister_table(
     # and, since ids are derived from names, handing it to whatever is
     # registered at that reused id next. Reading the row inside the lock too
     # means the 404 and the drop cannot disagree with a concurrent
-    # re-registration. Released before the filesystem/sync_state cleanup
-    # below, which no other writer of this id contends for.
+    # re-registration. Released before the filesystem cleanup below, which no
+    # other writer of this id contends for. The sync_state cleanup DOES
+    # contend — a replacement registration can sync between the verdict and
+    # the delete — so it retakes this lock per candidate key rather than
+    # riding this one, which covers only `table_id` (#2606).
     with _access_policy_write_lock(table_id):
         existing = repo.get(table_id)
         if not existing:
@@ -10574,15 +10760,83 @@ async def unregister_table(
     # serves regardless of registry state). Pre-fix, the manifest still
     # advertised the dropped table to `agnes pull` because sync_state was
     # never cleaned up, and analysts kept getting it through the manifest.
-    try:
-        sync_state_repo().clear_for_table(name)
-    except Exception as e:
-        logger.warning(
-            "Failed to clear sync_state for unregistered table %s: %s — "
-            "manifest may still advertise the dropped row to agnes pull",
-            table_id,
-            e,
-        )
+    #
+    # BOTH keys, because `sync_state.table_id` holds either (B1,
+    # `src.sync_state_key`): since writers resolve the registry id, a table
+    # with `id != name` has an ID-keyed row that a name-only clear left
+    # behind — an orphan under a string that is now free for any other table
+    # to be NAMED, which is how one table's stale bookkeeping ends up
+    # answering for another (#2606, Devin Review on #2633). Clearing by name
+    # as well keeps the legacy/pre-B1 row covered. `clear_for_table` is a
+    # keyed DELETE, so the second call is a no-op when id == name.
+    #
+    # But a key is not a deed. The id and name namespaces are not disjoint —
+    # table A (`id='sales_report'`, `name='sales'`) and table B (`id='sales'`)
+    # can coexist — and `clear_for_table` deletes `sync_state` AND the whole
+    # `sync_history` trail, so clearing A's NAME would destroy B's current
+    # state and its entire history while B is still registered (Devin Review
+    # on #2633). So each candidate key is checked before it is deleted: if
+    # any STILL-REGISTERED table resolves to the row under that key, the row
+    # is that table's and is left alone. The registry row being unregistered
+    # is already gone by this point, so its own rows resolve to nothing and
+    # are cleared; an unresolvable key is at worst an orphan, which the
+    # manifest already withholds.
+    #
+    # Each key is attempted on its own, because they are independent and this
+    # block is best-effort by design: the registry row drops whether or not
+    # the cleanup succeeds — a stuck registry row is worse than a leftover
+    # sync_state row, which re-running the unregister clears. Wrapping both
+    # keys in ONE try meant a failure on the first silently skipped the
+    # second, which is the partial state this is trying to avoid.
+    from src.sync_state_key import registry_row_for_sync_state_row
+
+    for _key in dict.fromkeys((table_id, name)):
+        if not _key:
+            continue
+        try:
+            # Under the per-table registry write lock FOR THIS KEY, not the
+            # one the drop above took. The registry read, the ownership
+            # verdict and the DELETE have to be one critical section against
+            # a registration at this id: taking a snapshot outside it let a
+            # replacement register and sync between the read and the delete,
+            # and the cleanup then deleted the replacement's fresh row and
+            # its whole history from a registry view that predated it (Devin
+            # Review on #2633). `register_table` takes this same lock, so
+            # holding it here serialises the two.
+            with _access_policy_write_lock(_key):
+                repo_ = sync_state_repo()
+                _row = repo_.get_table_state(_key)
+                if _row is None:
+                    continue
+                _live_tables = table_registry_repo().list_all()
+                _owner = registry_row_for_sync_state_row(
+                    _row,
+                    {t["id"]: t for t in _live_tables},
+                    {t["name"]: t for t in _live_tables},
+                )
+                if _owner is not None:
+                    logger.info(
+                        "Not clearing sync_state keyed %r while unregistering %s — that row "
+                        "belongs to the still-registered table %r (see #2606)",
+                        _key,
+                        table_id,
+                        _owner.get("id"),
+                    )
+                    continue
+                repo_.clear_for_table(_key)
+        except Exception as e:
+            # Fail CLOSED, as this whole block does: without a verdict we
+            # leave the row. Deleting another table's history is not
+            # recoverable; leaving ours behind is — the manifest withholds an
+            # ownerless row anyway, and re-running the unregister clears it.
+            logger.warning(
+                "Failed to clear sync_state keyed %r for unregistered table %s: %s — "
+                "manifest may still advertise the dropped row to agnes pull; re-running "
+                "the unregister clears it",
+                _key,
+                table_id,
+                e,
+            )
 
     audit_repo().log(
         user_id=user.get("id"),
@@ -10629,6 +10883,28 @@ async def configure_instance(
                 status_code=400, detail="keboola_token and keboola_url are required for Keboola data source"
             )
         _validate_url_not_private(request.keboola_url, field_name="keboola_url")
+        # A deployment that pins `data_source.keboola.stack_url` (#2515) owns
+        # that leaf: the pin wins at read time, so accepting a different URL
+        # here would write a value the runtime ignores and leave the wizard
+        # claiming a stack the instance never talks to. Refuse instead of
+        # storing something inert — same 409 the server-config editor gives.
+        _pinned_stack = _pinned_endpoint(("data_source", "keboola", "stack_url"))
+        if _pinned_stack is not None and normalize_endpoint(request.keboola_url) != normalize_endpoint(_pinned_stack):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "field_locked_by_deployment",
+                    "section": "data_source",
+                    "field": "data_source.keboola.stack_url",
+                    "env_var": "AGNES_CONFIG_ENDPOINT_LOCKS",
+                    "value": _pinned_stack,
+                    "message": (
+                        f"This deployment is pinned to the Keboola stack {_pinned_stack} via "
+                        "AGNES_CONFIG_ENDPOINT_LOCKS and the URL cannot be changed here — it is where "
+                        "the Storage token is sent. Remove the lock on the deployment side first."
+                    ),
+                },
+            )
         try:
             from connectors.keboola.client import KeboolaClient
 

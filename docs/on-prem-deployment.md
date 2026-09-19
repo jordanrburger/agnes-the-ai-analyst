@@ -1,0 +1,1138 @@
+# On-premise deployment runbook
+
+Bringing up an Agnes instance on infrastructure you own — your own VM, your own
+hypervisor, or a VM in a cloud Agnes has no Terraform module for — with **no
+dependency on any Agnes-operator cloud account**.
+
+This runbook is the ordered, opinionated path. [`DEPLOYMENT.md`](DEPLOYMENT.md)
+§2 is the reference for the same compose stack; where the two overlap, that
+document is authoritative on syntax and this one on sequence and on the traps
+that only show up off the managed path. [`ONBOARDING.md`](ONBOARDING.md) is
+**not** applicable — it is a GCP-project bootstrap end to end.
+
+**Verification status.** Phases 1 through 3 and checks 1, 3, 4, 5, 7, 8 and 11
+of [Phase 8](#phase-8--verify-before-you-hand-it-over) were run end to end
+against a live stack on this document's revision: the six-file chain validates,
+the stack reaches healthy, Postgres is bind-mounted to the persistent path, both
+marketplace channels serve, and the permission and provider behaviours quoted
+below are measured rather than inferred.
+
+**Phase 4 was not exercised**, and it describes the rotation script's behaviour
+*after* the fix that makes it derive its compose chain from the shared resolver
+instead of a hardcoded list. On an instance whose `agnes-tls-rotate.sh` predates
+that fix, do **not** run the rotator before Caddy is up: it would recreate `app`
+from a chain with both Postgres overlays missing and continue app-state in
+DuckDB. Check the script for a `RESOLVER=` assignment before following Phase 4
+as written; if it is absent, bring Caddy up against hand-seeded certificates
+first. Phase 9 (chat, data sources) was not exercised either.
+
+**Target posture.** One host, app-state on the bundled Postgres side-car,
+analytics on DuckDB, TLS from your own CA, sign-in against your own Microsoft
+Entra tenant (or local passwords), skills from your own git. Note there is no
+generic LDAP or SAML provider — the directory options are Entra, a Keboola stack,
+Google Workspace, local passwords and SMTP magic links; plan your firewall rules
+against that list, not against "SSO" in the abstract. Chat and data sources are
+deliberately deferred to [Phase 9](#phase-9--what-to-add-later) — each carries
+its own external dependency and neither is needed to serve skills.
+
+---
+
+## Phase 0 — Decide five things first
+
+Each of these changes what you do later; none is comfortable to revisit.
+
+| Decision | Options | Notes |
+|---|---|---|
+| **Hostname** | a name your users' browsers resolve | Needed before TLS. Changing it later needs `DOMAIN_ALIAS` and a migration window (`Caddyfile`, the legacy-domain site block). |
+| **TLS terminator** | bundled Caddy, or your own (nginx / load balancer / ingress) | The app speaks plain HTTP on `:8000` and is indifferent — `config/.env.template:222-225` names "Caddy, Cloudflare Tunnel, nginx, GCP LB, etc." Caddy is one container and gets you the internal-CA rotation script; your own terminator means you own cert rotation. |
+| **Certificate source** | internal CA (recommended), public ACME, self-signed | Internal CA is the **default** regime — leave `CADDY_TLS` unset. ACME needs public DNS plus ports 80 and 443 reachable from the internet. |
+| **Identity** | `microsoft` (your own Entra tenant), `password`, `email` | For a self-hosted instance **you are the operator**, so the env-configured `microsoft` provider is the right one; the runtime-configured `sso` provider exists for the inverse case, where someone else hosts the instance and your tenant is external ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md):19-23). `password` needs no configuration at all and is the safe rescue door. |
+| **Container registry** | pull upstream, or mirror into your own | `AGNES_IMAGE_REPO`, `AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` all take overrides. Mirror if your hosts have no egress, or if you want a pin nobody upstream can move. |
+
+**Two things to settle outside this runbook, before you start:** licence terms
+for your organisation, and how you obtain the source and the image. Neither is
+a technical step and both gate everything below.
+
+---
+
+## Phase 1 — Host preparation
+
+Sizing floor is 2 vCPU / 2 GB RAM / 30 GB SSD for the app alone
+([`DEPLOYMENT.md`](DEPLOYMENT.md):260-266). Add headroom for Postgres, and see
+[Phase 9](#phase-9--what-to-add-later) before sizing for chat — chat sandboxes
+run on this same host and compete with the gateway for its resources.
+
+1. Ubuntu 24.04, or any Linux with Docker Engine plus the Compose plugin.
+2. Mount the persistent volume at `/data`. Everything that must survive a host
+   rebuild lives under it.
+3. **Create the data directories with the right owners — two different uids,
+   and the difference matters.** The app image runs as uid:gid `999:999`
+   (`Dockerfile`); the Postgres image runs as uid 70. A freshly attached volume
+   is root-owned, so without this the app cannot write `system.duckdb` and every
+   authenticated request 500s, or the container crashloops on the `uploads`
+   mkdir.
+
+   ```bash
+   mkdir -p /data/state /data/analytics /data/extracts /data/uploads /data/postgres
+
+   # App-owned: everything EXCEPT the postgres data dirs.
+   find /data -mindepth 1 -maxdepth 1 \
+       ! -name postgres ! -name dispatcher-postgres ! -name kai-agent-postgres \
+       -exec chown -R 999:999 {} +
+   chown 999:999 /data
+
+   # Postgres-owned, kept separate.
+   chown -R 70:70 /data/postgres
+   ```
+
+   > **Verified on a live stack.** Skipping this step and starting the stack
+   > against a root-owned `/data` fails exactly here:
+   > `PermissionError: [Errno 13] Permission denied: '/data/uploads'` from
+   > `uploads_dir.mkdir()` in `app/main.py`, at import time — so `app` never
+   > becomes healthy, and `scheduler` never starts at all because it waits on
+   > `app`. `postgres`, `migrate` and `data-migrate` all come up fine, which is
+   > what makes this confusing: the database is healthy and the schema is
+   > migrated, and only the application is dead. Applying the block above and
+   > re-running `docker compose up -d` brought the stack to healthy in 4
+   > seconds.
+
+   > **Never `chown -R 999:999 /data` as one blanket command.** A blanket
+   > recursive chown over a host-mounted `/data/postgres` bricked a live
+   > side-car database in production — Postgres then fails with
+   > `could not open file global/pg_filenode.map: Permission denied`. The
+   > `find … ! -name postgres` form above is what the reference provisioning
+   > uses, and it is idempotent, so it is also the repair for a disk already
+   > damaged by a blanket chown
+   > ([`startup-script.sh.tpl`](../infra/modules/customer-instance/startup-script.sh.tpl):337-363).
+4. **Close `:8000` at the firewall before you bring anything up.** The base
+   compose publishes `app` on `8000` on all interfaces, and TLS only arrives in
+   [Phase 4](#phase-4--tls-from-your-own-ca) — so between Phase 3 and Phase 4
+   the app is reachable in the clear unless your firewall says otherwise. The
+   `docker-compose.tls.yml` overlay resets that published port, but that is a
+   Phase 4 change; the firewall is what protects you in the meantime. Note also
+   that the `caddy` service publishes **both `80` and `443`**, not just `443`.
+
+   If you terminate TLS yourself instead of using Caddy, two things are on you:
+   your proxy must **overwrite** `X-Forwarded-For` with the real peer rather than
+   appending to a client-supplied value — otherwise a caller can rotate the
+   per-IP buckets the auth rate limiter uses — and `AGNES_TRUSTED_PROXY_HOPS`
+   must equal the number of proxies you actually run. The bundled `Caddyfile`
+   overwrites XFF for exactly this reason.
+
+### Getting the host files onto the box
+
+The stack needs a handful of files next to your `.env`: the compose overlays,
+`Caddyfile`, and `static/maintenance.html` (Caddy bind-mounts the last two).
+Two ways to get them, and the second is the better one.
+
+**Recommended — extract them from the image.** Every release image carries them
+at `/opt/agnes-host/`, which means you need registry access and nothing else —
+no source tree on the host, and the host files are pinned to the same tag as
+the application:
+
+```bash
+mkdir -p /opt/agnes && cd /opt/agnes
+docker pull ghcr.io/keboola/agnes-the-ai-analyst:stable       # or your mirror
+CID=$(docker create ghcr.io/keboola/agnes-the-ai-analyst:stable)
+docker cp "$CID:/opt/agnes-host/." /opt/agnes/
+docker rm "$CID"
+ls docker-compose.postgres.yml Caddyfile static/maintenance.html
+```
+
+That directory carries all six compose files this runbook uses, the `Caddyfile`,
+the maintenance page, `scripts/ops/agnes-compose-file.sh`, and the TLS-rotation
+and auto-upgrade scripts from [Phase 4](#phase-4--tls-from-your-own-ca) and
+[Phase 9](#upgrades). This is the same mechanism the managed path uses, and for
+the same reason: it keeps a running instance's only external dependency the
+container registry, and it stops host config drifting away from the image it is
+meant to run against.
+
+**Alternative — clone the source.** `git clone <repo> /opt/agnes` also works and
+is what [`DEPLOYMENT.md`](DEPLOYMENT.md):270-274 shows. It needs repository
+access on the host and leaves you to keep the checkout in step with the image
+tag yourself.
+
+Either way, the one-shot `migrate` and `data-migrate` services and the
+source-less services all resolve to a pulled image rather than a local build —
+`docker-compose.prod.yml` exists precisely so a host with no `Dockerfile`
+doesn't try to build one and abort the whole stack.
+
+**Two things the host bundle does not contain**, so plan for them if you take the
+extract route:
+
+- **`config/instance.yaml`.** The bundle has no `config/` tree. Create
+  `/opt/agnes/config/instance.yaml` yourself for the static sections this runbook
+  edits (`auth`, `security`). Copying `config/instance.yaml.example` from the
+  matching release is the cleanest start; if you have no checkout, read it out of
+  the image the same way you extracted the bundle. A missing file is not fatal —
+  the app logs an error and boots on built-in defaults — but then your `auth`
+  narrowing does not exist.
+- **The chat sandbox build context** ([Phase 9](#chat)). Do not expect
+  `app/initial_workspace_default/docker-sandbox` on a source-less host; use
+  `scripts/ops/agnes-chat-sandbox-image.sh`, which extracts the context from the
+  image and builds it.
+
+---
+
+## Phase 2 — Secrets and `.env`
+
+Everything the stack needs converges on one file, `/opt/agnes/.env`, mode
+`0600`. That is also the seam the managed path uses: its startup script fetches
+from a secret manager and writes this same file, so anything you can put in a
+secret store you can equally put here.
+
+Generate the secrets **in the heredoc**, not as comments beside empty keys — an
+empty `JWT_SECRET_KEY` is a hard production boot refusal, an empty
+`POSTGRES_PASSWORD` makes compose fail outright, and an empty
+`SCHEDULER_API_TOKEN` fails silently much later (the sidecar calls the API
+unauthenticated and its jobs stop working). `umask 077` first so the file is
+never briefly world-readable between creation and `chmod`.
+
+```bash
+umask 077
+cat > /opt/agnes/.env <<EOF
+# ── Required ─────────────────────────────────────────────────────────
+JWT_SECRET_KEY=$(openssl rand -hex 32)
+SESSION_SECRET=$(openssl rand -hex 32)
+POSTGRES_PASSWORD=$(openssl rand -hex 16)
+DATA_DIR=/data
+
+# ── Compose chain — the FULL production chain, see the warning below ──
+COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml:docker-compose.postgres.yml:docker-compose.host-mount.yml:docker-compose.postgres-host-mount.yml
+
+# ── Image pins — set all three if you mirror ─────────────────────────
+AGNES_IMAGE_REPO=ghcr.io/keboola/agnes-the-ai-analyst
+AGNES_TAG=stable
+# AGNES_CADDY_IMAGE=caddy:2-alpine@sha256:...
+# AGNES_POSTGRES_IMAGE=postgres:16-alpine@sha256:...
+
+# ── Identity of this instance on the network ─────────────────────────
+DOMAIN=agnes.example.internal
+SERVER_URL=https://agnes.example.internal
+AGNES_TRUSTED_PROXY_HOPS=1
+
+# ── First admin — email and password are one atomic pair ─────────────
+SEED_ADMIN_EMAIL=REPLACE_ME@example.com
+SEED_ADMIN_PASSWORD=$(openssl rand -base64 18)
+
+# ── Secrets at rest ──────────────────────────────────────────────────
+AGNES_VAULT_KEY=$(openssl rand -base64 32 | tr '+/' '-_')
+
+# ── Scheduler sidecar ────────────────────────────────────────────────
+SCHEDULER_API_TOKEN=$(openssl rand -hex 32)
+
+# ── No external data source ──────────────────────────────────────────
+DATA_SOURCE=local
+
+LOG_LEVEL=info
+EOF
+chmod 600 /opt/agnes/.env
+
+# Replace the seed admin address, then prove nothing required is empty.
+grep -E '^(JWT_SECRET_KEY|SESSION_SECRET|POSTGRES_PASSWORD|AGNES_VAULT_KEY|SCHEDULER_API_TOKEN|SEED_ADMIN_EMAIL|SEED_ADMIN_PASSWORD)=.+' \
+    /opt/agnes/.env | wc -l    # must print 7
+```
+
+> ### No inline comments in `.env` — the two parsers disagree
+>
+> Docker Compose strips a trailing `# …` from a value; the host ops scripts read
+> the same file with a much simpler `grep | sed` that strips only the `KEY=`
+> prefix and surrounding quotes
+> ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):46-49).
+> Both were verified: compose resolves `AGNES_TAG=stable   # note` to `stable`,
+> while the script's parser returns `   # note` verbatim.
+>
+> So a line like `TLS_PRIVKEY_URL=    # empty means generate locally` reads as
+> *empty* to the application and as *a URL whose value is that comment* to the
+> rotation script — which then tries to fetch a key from it on every timer tick
+> and reports a misleading cached-key fallback. The snippets in this runbook
+> therefore carry no inline comments; keep it that way, and put explanations on
+> their own `#` line or leave them out of the file entirely.
+
+**Set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` together or not at all.**
+Seeding the email alone creates a human Admin with no password — and that
+account's existence simultaneously closes the unauthenticated
+`POST /auth/bootstrap` window, so you end up with an admin nobody can log in as
+and no unauthenticated way back in. Your recovery is then
+`AGNES_BOOTSTRAP_TOKEN` or break-glass.
+
+### Seed the writable state overlay — the resolver reads it, not your `.env`
+
+One file, and leaving it out costs you the Postgres backend the moment anything
+consults the shared resolver:
+
+```bash
+install -d -o 999 -g 999 /data/state
+cat > /data/state/instance.yaml <<'EOF'
+database:
+  backend: side_car
+EOF
+chown 999:999 /data/state/instance.yaml
+```
+
+> **Why this is not optional, and why `COMPOSE_FILE` alone does not cover it.**
+> `docker compose` reads your `.env`, so Phase 3 works from `COMPOSE_FILE` and
+> nothing else. But `scripts/ops/agnes-compose-file.sh` — which the TLS rotation
+> script and every module-managed lifecycle job use — decides the app-state
+> backend by reading `backend:` out of `${STATE_DIR}/instance.yaml`, *not* out of
+> your static `config/instance.yaml` and not out of `COMPOSE_FILE`
+> ([`agnes-compose-file.sh`](../scripts/ops/agnes-compose-file.sh):253-279).
+>
+> With that file absent it resolves a DuckDB chain, and its reconciliation then
+> **discards** the Postgres overlays your `.env` carries, because they are
+> resolver-managed overlays the authoritative state no longer wants (:328-344,
+> `AGNES_MANAGED_OVERLAYS` at :295-298). Measured with an absent overlay and this
+> runbook's own five-file candidate:
+>
+> ```
+> resolved   : docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml
+> candidate  : …:docker-compose.postgres.yml:…:docker-compose.postgres-host-mount.yml:…
+> reconciled : docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml
+> ```
+>
+> So the first rotator run in [Phase 4](#phase-4--tls-from-your-own-ca) would
+> recreate `app` with no `DATABASE_URL` and no `postgres` service, continuing
+> app-state in DuckDB while your existing rows stay in Postgres. The Terraform
+> module seeds exactly this file for exactly this reason
+> ([`startup-script.sh.tpl`](../infra/modules/customer-instance/startup-script.sh.tpl):390-392);
+> on this path you seed it.
+>
+> The value is `side_car` and nothing else: the transient
+> `side_car_in_progress` is deliberately excluded, so do not invent it here.
+
+> ### The `COMPOSE_FILE` chain must be the full production chain
+>
+> This is the single most consequential line in the file. Every later
+> `docker compose` invocation — restart, upgrade, `exec` — resolves its overlays
+> from `COMPOSE_FILE` when you do not pass `-f` flags. Set it to only
+> `docker-compose.yml:docker-compose.postgres.yml` (what
+> `config/.env.template` ships, because that template targets local development)
+> and your next bare `docker compose up -d` silently reconfigures the stack.
+>
+> **Measured on a live instance, not inferred.** Under that two-file chain the
+> `app` service resolves to `image=<none>, build=YES` — there is no image key at
+> all, so compose *must* build, which on a source-less host aborts the stack
+> outright. And both data paths become Docker-managed named volumes on the boot
+> disk instead of your persistent disk: `data -> /data` and
+> `postgres_data -> /var/lib/postgresql/data`, in place of the `/data` and
+> `/data/postgres` binds. Nothing warns you.
+>
+> The chain above matches the order the reference resolver builds
+> (`base:prod:postgres:host-mount:postgres-host-mount`, then `tls` —
+> [`scripts/ops/agnes-compose-file.sh`](../scripts/ops/agnes-compose-file.sh)).
+> Order is significant: `postgres-host-mount` must load after **both**
+> `postgres` and `host-mount`, so it is always last. After
+> [Phase 4](#phase-4--tls-from-your-own-ca) append `:docker-compose.tls.yml`
+> and set `COMPOSE_PROFILES=tls`.
+
+**`AGNES_VAULT_KEY` deserves a line of its own.** It encrypts every
+admin-stored secret — data-source credentials, MCP source secrets, Slack tokens,
+**and marketplace git PATs** — at rest. Without it those admin endpoints refuse
+writes with `409 vault_key_not_configured`. It is **not** a boot gate, so an
+instance without it comes up healthy and then cannot connect anything. Generate
+it now, keep it stable, and put it in your escrow: losing it makes every
+previously stored secret permanently undecryptable.
+
+With a valid key, overlay-style tokens (marketplace PATs, the
+initial-workspace PAT, the chat model key) are Fernet-encrypted into the
+`system_secrets` table. `${DATA_DIR}/state/.env_overlay` is the **keyless
+legacy fallback** used only when the key is deliberately unset — not the normal
+storage path, and note that a key which is *set but malformed* refuses the write
+rather than silently downgrading to that plaintext file
+([`app/secrets.py`](../app/secrets.py):61-133).
+
+`SESSION_SECRET` is worth pinning explicitly, as above, but it is not a hard
+boot gate in this single-process posture: if unset it is generated into the
+state directory. Pin it so it survives a state-dir reset and so a future
+multi-process split does not surprise you.
+
+**On sizing Postgres.** On a Terraform-built VM the startup script derives
+Postgres tuning and container memory ceilings from `/proc/meminfo` and `nproc`.
+On a self-provisioned host it does not: the `AGNES_PG_*` variables fall back to
+laptop-sized literals ([`DEPLOYMENT.md`](DEPLOYMENT.md):344-352). Set them
+explicitly for your hardware, or you are running a production database tuned
+for a laptop.
+
+---
+
+## Phase 3 — Bring the stack up
+
+`COMPOSE_FILE` from Phase 2 already names the full chain, so every command in
+this runbook is a bare `docker compose` — which is the point: there is exactly
+one stack definition and no way for a later command to use a narrower one.
+
+```bash
+cd /opt/agnes
+docker compose up -d
+```
+
+> **`docker-compose.postgres-host-mount.yml` is not optional, and omitting it
+> fails silently.**
+> `docker-compose.postgres-host-mount.yml` is what rebinds `postgres`'s data
+> directory and `data-migrate`'s source mount to the host `/data`. Leave it out
+> and Postgres persistence reverts to a Docker-managed volume tied to the boot
+> disk — the stack comes up, serves traffic, and looks correct right up until
+> someone recycles the VM. There is no warning.
+
+What you should now have running:
+
+| Service | Role |
+|---|---|
+| `app` | FastAPI, plus DuckDB **in-process** for analytics |
+| `postgres` | `postgres:16-alpine`, app-state |
+| `scheduler` | periodic HTTP calls into the app — data-sync triggers, health polls, due-script runs, and the nightly marketplace sync. The marketplace job is the one this posture depends on; the others are harmless no-ops with no data source and no scripts registered. |
+
+Plus two one-shots that run and exit: `migrate` (`alembic upgrade head`) and
+`data-migrate` (DuckDB→Postgres, a no-op on a fresh install).
+
+**DuckDB is not a container.** It is a library inside the `app` process —
+`{DATA_DIR}/analytics/server.duckdb` plus the `extracts/*/extract.duckdb` files
+the orchestrator attaches into it. Postgres holds app-state; DuckDB holds
+analytics; the two coexist by design, on every install. `config/.env.template`
+puts it plainly: *"Analytics is always DuckDB either way."*
+
+Confirm before continuing:
+
+```bash
+docker compose ps -a        # -a, or the exited one-shots are invisible:
+                            # app/postgres/scheduler running, migrate + data-migrate exited 0
+curl -sf http://localhost:8000/api/health
+docker compose logs app | grep -iE "refus|error|WARN"
+```
+
+---
+
+## Phase 4 — TLS from your own CA
+
+Leave `CADDY_TLS` **unset**. That is the default regime and it means "serve the
+cert files at `/data/state/certs/`", which is exactly the internal-CA case.
+
+The rotation script does the whole bring-up: it creates the key and CSR, writes
+a 30-day self-signed certificate so there is something to serve, and then brings
+the `tls` profile up itself — using the compose chain from the shared resolver,
+so your Postgres overlays come along. You do not pre-start Caddy; Caddy would
+crash against an empty certificate directory anyway.
+
+```bash
+cat >> /opt/agnes/.env <<'EOF'
+TLS_FULLCHAIN_URL=https://pki.example.internal/agnes/fullchain.pem
+TLS_PRIVKEY_URL=
+TLS_CSR_SUBJECT=/C=../O=Example/CN=agnes.example.internal
+EOF
+
+# Append :docker-compose.tls.yml to the COMPOSE_FILE line in .env and add
+# COMPOSE_PROFILES=tls. The rotator reads COMPOSE_FILE as its reconcile
+# candidate, so this is not optional bookkeeping.
+# Profiles live in COMPOSE_PROFILES here because every command below is
+# bare. A --profile flag REPLACES the variable instead of adding to it,
+# so never mix the two — see the table in Phase 9.
+
+# Install the rotator and its fetcher from the host bundle. Re-run this same
+# line after every upgrade — nothing refreshes /usr/local/bin on its own.
+install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
+
+# Run it once — but ONLY if the resolver agrees this instance is
+# Postgres-backed. Both overlays must be present, or the recreate inside the
+# rotator drops app-state to DuckDB (see the Phase 2 seed). The rotator is
+# invoked from the else branch on purpose: a bare check above a bare command
+# would print a warning and then run it anyway when you paste the block.
+PG=$( ( . /opt/agnes/scripts/ops/agnes-compose-file.sh
+        agnes_resolve_compose_file /opt/agnes /data/state ) \
+      | tr ':' '\n' | grep -cE '^docker-compose\.postgres(-host-mount)?\.yml$' || true )
+if [ "$PG" -ne 2 ]; then
+  echo "STOP: resolver emitted $PG/2 postgres overlays — /data/state/instance.yaml" >&2
+  echo "      is missing, or does not say exactly 'backend: side_car'." >&2
+else
+  /usr/local/bin/agnes-tls-rotate.sh   # no environment needs preparing
+fi
+
+# Confirm: both PEMs exist, Caddy is serving, and app-state is still Postgres.
+ls -l /data/state/certs/fullchain.pem /data/state/certs/privkey.pem
+docker compose ps -a
+```
+
+Leaving `TLS_PRIVKEY_URL` empty is what selects on-host key generation; set it to
+a supported scheme only if you pre-provision the key out of band for
+VM-replace resilience.
+
+> **The resolver has to be on disk for that recreate to happen.**
+> `/opt/agnes/scripts/ops/agnes-compose-file.sh` is what tells the rotator
+> whether this instance runs the Postgres side-car. Both install routes in
+> [Phase 1](#phase-1--host-preparation) put it there. If it is missing, the
+> rotator **refuses to recreate** and exits non-zero rather than guessing a
+> chain — certificates are still rotated, and an already-running Caddy is still
+> reloaded, but the stack is left untouched. That refusal is the fix for an
+> earlier defect where it guessed a hardcoded chain with both Postgres overlays
+> missing and recreated `app` without `DATABASE_URL`
+> ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):227-233).
+>
+> On a role-split (`docker-compose.mtier.yml`) chain the rotator stands down
+> entirely and exits 0: TLS is terminated upstream of the base `caddy` service
+> there, so there is nothing for it to reload.
+
+**The key never leaves the host.** Submit the CSR to your PKI:
+
+```bash
+cat /data/state/certs/cert.csr
+```
+
+While you wait, Caddy serves `:443` on the self-signed fallback, so the instance
+is usable during the signing round-trip. Once your CA publishes the chain at
+`TLS_FULLCHAIN_URL`, the rotate tick swaps it atomically and reloads Caddy with
+`SIGUSR1` — no key churn, no downtime, and no reload when the URL content has
+not moved.
+
+After the first real certificate lands, re-run check 4 in
+[Phase 8](#phase-8--verify-before-you-hand-it-over) — it is the cheapest
+confirmation that the recreate used the right compose chain and app-state is
+still Postgres.
+
+`TLS_FULLCHAIN_URL` accepts `https://` and `file://` as well as secret-manager
+and object-store schemes, so a host with no egress at all can still be fed from
+a local path.
+
+**Wire the rotation timer yourself.** On a managed VM the startup script
+installs `agnes-tls-rotate.sh` and `scripts/tls-fetch.sh` under
+`/usr/local/bin/` and fires them from a systemd timer. On a self-provisioned
+host you copy both (step 4 above) and create the timer:
+`OnBootSec=10min`, `OnUnitActiveSec=24h`, `Persistent=true`.
+
+> **Do not `source` the `.env` file to give the rotator its variables**, and do
+> not put `set -a; . /opt/agnes/.env` in your unit. The rotator reads the
+> keys it needs out of that file with its own parser precisely to avoid this: a
+> compose `.env` is not a shell script, its free-text values legitimately contain
+> backticks, `$`, `>` and quotes, and sourcing it executes them with the
+> privileges of whoever ran it — then aborts under `set -e`, silently killing
+> daily rotation. The script's own header says exactly this
+> ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):32-45).
+> Run it with no environment prepared; it finds what it needs.
+
+### What your analysts will see
+
+The install prompt on `/home` and `/setup` detects a chain that cannot be
+proven publicly trusted and prepends a **"0) Trust the Agnes TLS certificate"**
+step with the PEM inlined — no switch to flip. It reads the fullchain at
+`AGNES_TLS_FULLCHAIN_PATH` (default `/data/state/certs/fullchain.pem`).
+
+One consequence to plan for: Claude Code's bundled runtime ignores the OS trust
+store on the marketplace HTTPS path, so `/plugin marketplace add` against a
+private-CA instance can fail with a TLS error even when `git` and `curl` on the
+same machine are fine. The documented path is to clone with system `git` and
+register the local clone — which is what `agnes onboard` does anyway, so
+analysts following the prompt never hit it by hand
+([`marketplace.md`](marketplace.md):274-291).
+
+---
+
+## Phase 5 — First admin, then narrow the doors
+
+`SEED_ADMIN_EMAIL` from Phase 2 creates the first admin on every boot,
+idempotently, and puts them in the `Admin` and `Everyone` groups. Sign in and
+change the seeded password.
+
+**Then remove `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` from `.env` and
+recreate `app`.** The seeding is not a one-time bootstrap — it runs on *every*
+boot, so as long as those variables are present, a restart re-promotes that
+account into the `Admin` group even if you deliberately demoted it. Keep them
+only if you have decided that account is a permanent break-glass principal, and
+say so in your own documentation. Verify after removal that the account's roles
+are what you expect.
+
+> **On the `agnes admin …` commands in this phase and the next.** They are CLI
+> calls against this server's admin API, so they need the CLI installed and
+> authenticated — which is [Phase 7](#phase-7--analyst-workstations), later than
+> here. Every one of them has a web-UI equivalent that the freshly signed-in
+> seed admin can use immediately (`/admin/access`, `/admin/marketplaces`), and
+> that is the intended route on a first bring-up. The commands are given because
+> they are what you will want once you are automating a second instance. If you
+> prefer the CLI now, install it on your own workstation first — nothing later in
+> this phase depends on the ordering.
+
+**Then close the bootstrap window.** `POST /auth/bootstrap` is unauthenticated
+until a human admin or any password-holding user exists; after that it needs
+`X-Bootstrap-Token` to match `AGNES_BOOTSTRAP_TOKEN`. Boot logs a loud warning
+for as long as the window is open. Provision the seed admin **before** the URL
+is reachable from anywhere you do not control, and check that warning is gone.
+
+### Adding your directory
+
+Three keys, and none of them takes an inline comment (see Phase 2):
+`MICROSOFT_TENANT_ID` is the Directory (tenant) ID GUID, or one of the tenant's
+verified domains; `MICROSOFT_CLIENT_ID` is the Application (client) ID; and
+`MICROSOFT_CLIENT_SECRET` is the secret **value**, not its ID.
+
+```bash
+cat >> /opt/agnes/.env <<'EOF'
+MICROSOFT_TENANT_ID=
+MICROSOFT_CLIENT_ID=
+MICROSOFT_CLIENT_SECRET=
+EOF
+```
+
+Redirect URI to register with your directory:
+`https://<your-host>/auth/microsoft/callback`, scopes `openid email profile`.
+
+Single-tenant is **enforced** — the reserved `common` / `organizations` /
+`consumers` endpoints are refused and leave the provider unavailable. A tenant
+is not an identity boundary on its own, so also pin `auth.allowed_domain`.
+Entra group sync is available but off by default. Put the client secret's
+expiry in a calendar: an expired secret surfaces only as
+`/login?error=microsoft_oauth_failed`.
+
+In `config/instance.yaml`:
+
+```yaml
+auth:
+  allowed_domain: "example.com"
+  providers: [microsoft, password]
+```
+
+**Auth configuration does not take effect live — recreate `app` after it.** The
+Microsoft provider reads its three variables at import time and registers its
+OAuth client once, and the static `config/instance.yaml` is not re-read the way
+the writable overlay is. So configure auth **before** your first `up -d`, or
+`docker compose up -d --force-recreate app` afterwards and then confirm the
+"Sign in with Microsoft" button actually renders and the boot log carries no
+`microsoft_not_configured`. (If you later want Entra group sync, that needs
+`GroupMember.Read.All` with admin consent plus another restart.)
+
+Keep `password` in that list. It is the one provider that needs no
+configuration and is always usable, and it is what gets you back in when the
+directory integration breaks.
+
+> **Never write `auth.providers: []` into this file expecting it to lock things
+> down — it does the opposite.** The admin *API* rejects an explicitly empty
+> list, but the runtime parser treats an empty or all-unknown raw YAML/env value
+> as **unset**, which means *every configured provider is offered*
+> ([`app/auth/provider_registry.py`](../app/auth/provider_registry.py):215-245).
+> That is a deliberate fail-open so a bad config cannot lock out all users, and
+> it is the right trade — but it means an operator who empties the list to
+> disable a provider silently re-enables OAuth self-provisioning for whatever
+> credentials are present in the environment. To narrow the offering, list the
+> providers you want. To disable one, remove its credentials.
+
+To get back in when sign-in is broken entirely, run break-glass **inside the app
+container**, so it targets the same app-state backend the server uses rather
+than a stray local DuckDB file:
+
+```bash
+docker compose exec app agnes admin break-glass grant-admin someone@example.com --yes
+```
+
+`email` magic-link is excluded from the default set on purpose — the verify
+link is single-use and corporate mail scanners burn it before the human clicks.
+If you want it, list it explicitly and point `SMTP_HOST` at your own relay;
+SMTP is the only transport, so an internal Exchange or Postfix works and no
+external mail API is involved.
+
+### Provisioning analysts
+
+```bash
+agnes admin add-user someone@example.com --name "Someone" --invite
+```
+
+The invite link is printed either way, so **SMTP is genuinely optional** — you
+can hand the link over by whatever channel you already trust. Setup tokens last
+7 days.
+
+One constraint that shapes bulk provisioning: `POST /auth/tokens` requires an
+interactive session and rejects PATs outright, deliberately, so that a token
+cannot mint further tokens. You cannot script analyst PAT creation from a
+service credential. The flow is: admin creates users and distributes setup
+links, then each analyst runs `agnes auth login` (or
+`agnes auth login --password`, which needs no browser at all).
+
+---
+
+## Phase 6 — The skill repository
+
+A fresh instance already serves skills. `seed_builtin_marketplace()` runs on
+every boot and seeds a built-in marketplace whose content ships **inside the
+wheel** — not a git clone — and grants `agnes-analyst` to `Everyone` and
+`agnes-operator` to `Admin`. So you can verify the whole serving path before
+introducing any git at all.
+
+### Registering your own git host
+
+Any git host works. The token reaches git through a per-invocation credential
+helper reading it from the subprocess environment — never argv, never
+`.git/config`. Where it is *stored* depends on your vault key, exactly as in
+[Phase 2](#phase-2--secrets-and-env): with a valid `AGNES_VAULT_KEY` it is
+Fernet-encrypted into the `system_secrets` table, and the plaintext
+`${DATA_DIR}/state/.env_overlay` (mode `0600`, as
+`AGNES_MARKETPLACE_<SLUG>_TOKEN`) is only the keyless fallback. Either way the
+registry row itself holds no secret — just the variable name.
+
+Two constraints to know before you try:
+
+1. **`https://` only.** The admin API refuses anything else with a 400 on both
+   `POST` and `PATCH`. A repository reachable only over ssh needs an https
+   endpoint or a local mirror.
+2. **The SSRF guard blocks private-network hosts by default**, fail-closed. An
+   internal git server on RFC-1918 is refused until you allowlist it:
+
+   ```yaml
+   security:
+     ssrf_allowed_hosts: ["git.example.internal"]
+   ```
+
+   Scope this carefully. It is the *shared* URL validator, so allowlisting a
+   host exempts it on **every** SSRF-guarded admin URL field, not just clone
+   URLs.
+
+Put the Basic-auth username your host expects in the URL's userinfo — Agnes
+strips it before git sees the URL. A *password* in the URL is refused with a
+400, because the URL is persisted verbatim into the registry, the audit log and
+the admin table.
+
+**Registration is web-UI only, by design** — `/admin/marketplaces`. Because a
+registration carries a git token, the CLI deliberately does not expose
+register or delete; `agnes admin marketplace` covers `list`, `sync`,
+`disable-plugin` and `enable-plugin` against an *already registered* slug. So:
+register in the UI, then re-sync from either place.
+
+```bash
+agnes admin marketplace sync <slug>
+```
+
+Pin to a tag or a full 40-character SHA with `ref` (mutually exclusive with
+`branch`) if you want the served content to be reproducible.
+
+### If your git host uses your internal CA
+
+This needs real work, not just a note. The image pins `CURL_CA_BUNDLE` and
+`SSL_CERT_FILE` to `/etc/ssl/certs/ca-certificates.crt`, and **no shipped compose
+overlay mounts an operator CA into the container** — so an internal HTTPS git
+server with a private CA will fail to clone out of the box. Two workable routes:
+
+- **Derived image (cleanest):** `FROM` the release image, `COPY` your CA into
+  `/usr/local/share/ca-certificates/`, run `update-ca-certificates`, and point
+  `AGNES_IMAGE_REPO`/`AGNES_TAG` at the result.
+- **Bind-mount a combined bundle** (public roots plus your CA) read-only over the
+  pinned path, and keep it in step with base-image updates.
+
+Either way, verify from inside the container rather than from the host — the host
+trusting your CA proves nothing about the app:
+
+```bash
+docker compose exec app python -c \
+  "import httpx; print(httpx.get('https://git.example.internal/').status_code)"
+```
+
+The same applies to `TLS_FULLCHAIN_URL` if it is an `https://` endpoint behind
+your own CA: there it is the *host* that must trust it, since the rotation script
+runs on the host.
+
+### Who sees what
+
+The served set is `granted ∩ (subscribed ∪ required)`. Grants join
+`resource_grants` against `marketplace_plugins`, scoped to the caller's group
+memberships — and **`Admin` gets no god-mode here**: admins curate their own
+view by granting plugins to a group they belong to.
+
+```bash
+agnes admin grant create Engineering marketplace_plugin <slug>/<plugin-name>
+```
+
+A grant at `requirement='required'` is always in the stack for that group and
+cannot be unsubscribed. Separately, `marketplace_plugins.admin_disabled` gates
+*above* RBAC and removes a plugin instance-wide, 404 even for admins.
+
+### Content authored for offline use
+
+Curator metadata lives at `.claude-plugin/marketplace-metadata.json`, every key
+optional. One field has an egress consequence: a `cover_photo` or `doc_links[]`
+entry given as an `https://` URL is **downloaded by the server once at sync
+time** and cached. Ship assets under `.agnes/` in the repository instead and the
+sync makes no outbound request at all. `video_url` is fetched by the *analyst's
+browser*, so omit it on a disconnected network.
+
+---
+
+## Phase 7 — Analyst workstations
+
+```bash
+curl -fsSL https://agnes.example.internal/cli/install.sh | sh
+agnes onboard
+```
+
+`install.sh` is generated per-instance with **your** server's URL baked in, and
+the wheel it fetches is served from your own server (it is built into the
+image). `agnes onboard` is idempotent: it runs `init`, smoke-tests the catalog —
+where an **empty list is a healthy outcome**, not an error — preflights `git`
+and `claude` on `PATH`, bootstraps the marketplace clone, and runs `diagnose`.
+
+### The one external dependency you must solve
+
+The wheel comes from your server. **Its dependencies do not.** `install.sh`
+ends in a plain `uv tool install --force "$WHEEL"` or
+`python3 -m pip install --user --force-reinstall "$WHEEL"` — no `--no-deps`, no
+index pin — so the workstation resolves `duckdb`, `pyarrow`, `httpx`, `typer`,
+`anthropic`, `openai`, `mcp` and the rest from a package index. The same is
+true of `agnes self-upgrade`.
+
+On a network with no route to a public index, point the workstations at an
+internal mirror via `UV_INDEX_URL` / `PIP_INDEX_URL`, or distribute pre-built
+virtualenvs. **This is the hardest external dependency in the whole
+deployment** — harder than anything on the server — so settle it before you
+onboard the first analyst rather than after.
+
+Separately: Claude Code itself is installed and updated through its own vendor
+channel and reaches its own model provider at use time. Agnes only registers a
+marketplace into it.
+
+### Fleet-wide instead of per-person
+
+For more than a handful of analysts, deploy Claude Code settings by MDM with
+`extraKnownMarketplaces` pointing at `https://<your-host>/marketplace.git`,
+plus `enabledPlugins` and `strictKnownMarketplaces`
+([`global-distribution.md`](global-distribution.md):45-61). That skips
+`agnes onboard` per person entirely.
+
+`agnes global enable` is the other axis — it converges user-scope artifacts so
+skills are available in every repository on the machine, not only the anchored
+workspace. Worth knowing: transcripts upload **only** from the anchored
+workspace; sessions in other repositories are never pushed.
+
+---
+
+## Phase 8 — Verify before you hand it over
+
+Do not skip to "it loads in a browser". Each of these has failed silently in
+the field.
+
+| # | Check | Command / where |
+|---|---|---|
+| 1 | Health endpoint answers | `curl -sf https://<host>/api/health` — it returns more than a status: `vault_key_configured`, `db_schema`, and the `current`/`expected` migration head, which must match |
+| 2 | Boot log is clean of refusals | `docker compose logs app \| grep -iE "refus\|DeploymentConfigError\|GUARDRAILS ENABLED BUT"` |
+| 3 | Bootstrap window is **closed** | the open-window warning no longer appears in the boot log |
+| 4 | App-state really is Postgres | `docker compose exec postgres psql -U agnes -c '\dt'` lists app tables |
+| 5 | **Postgres is on the persistent disk, not the boot disk** | `docker inspect` the `postgres` service's mounts and confirm the source is under `/data` |
+| 6 | Certificate chain is what you think | `echo \| openssl s_client -connect <host>:443 -servername <host> 2>/dev/null \| openssl x509 -noout -issuer -dates` |
+| 7 | Marketplace serves, filtered | `curl -H @<(printf 'Authorization: Bearer %s' "$(cat ~/.agnes/token)") https://<host>/marketplace.zip -o /tmp/m.zip && unzip -l /tmp/m.zip` |
+| 8 | Git channel serves | `agnes refresh-marketplace --bootstrap` (it clones and strips the credential from the clone's origin) |
+| 9 | A non-admin sees only their grants | repeat 7 as a plain analyst and diff the member list |
+| 10 | End-to-end from a clean workstation | `agnes onboard` then `agnes diagnose` reports healthy |
+| 11 | Survives a restart | `docker compose down && docker compose up -d`, then re-run 1, 4, 7 |
+| 12 | Backups actually restore | restore a Postgres dump plus `/data` into a scratch host and reach `/api/health` |
+
+> **Check 7 on a fresh instance legitimately returns an almost empty archive —
+> two files, no plugin directories. That is not a failure.** Verified live: the
+> built-in marketplace seeds its grants at the *available* tier, and the served
+> set is `granted ∩ (subscribed ∪ required)`, so nothing appears until someone
+> subscribes or a grant is marked required. What check 7 proves at this stage is
+> that the channel authenticates and serves (HTTP 200 with a deterministic
+> archive; unauthenticated is a clean `401`, not a login redirect). Test content
+> filtering only after you have granted and subscribed something.
+
+Check 5 is the one that matters most, because a wrong answer stays invisible
+until the host is rebuilt. Check 12 is the one everyone defers; the managed path
+ships a restore canary precisely because untested backups are not backups — and
+note that `/api/health` proves connectivity and the migration head, not that
+your rows came back, so a restore test must assert on actual users and grants.
+
+**Never put a token in a command's arguments or in a git URL.** Argv is visible
+in the host process list; a credential in a remote URL also lands in shell
+history and in `.git/config`. The checks above read the token from a file or let
+the CLI's own credential helper handle it, which is the same rule the server-side
+code follows for marketplace PATs.
+
+---
+
+## Phase 9 — What to add later
+
+### Upgrades
+
+```bash
+cd /opt/agnes
+docker compose pull
+docker compose up -d
+```
+
+The managed path runs this from a cron tick every five minutes and refreshes
+its bind-mounted host artifacts — compose overlays, `Caddyfile`, the ops
+scripts — by extracting `/opt/agnes-host/` **out of the pinned image**, not by
+fetching from a branch. That is deliberate: it means a running instance's only
+external dependency is the container registry, and it keeps working for private
+forks and egress-restricted hosts. Reuse the same idea, or accept that your
+host files and your image can drift apart.
+
+> **Re-extract the host bundle, and re-install the scripts you copied out of
+> it.** `docker compose pull` moves the image; it does not touch `/opt/agnes/`.
+> So repeat the Phase 1 extract on every upgrade, and then repeat the one Phase 4
+> line that copies scripts into `/usr/local/bin/`:
+>
+> ```bash
+> install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
+> ```
+>
+> This is easy to miss because the two locations age differently. A re-extract
+> refreshes `/opt/agnes/agnes-tls-rotate.sh`, but your systemd timer runs the
+> copy at `/usr/local/bin/`, and on this path nothing updates that for you.
+>
+> A managed VM does get it: its upgrade tick self-updates both itself and the
+> rotator out of the pinned image
+> ([`agnes-auto-upgrade.sh`](../scripts/ops/agnes-auto-upgrade.sh):467-505).
+> **An on-prem host has no tick at all**, so you are the delivery mechanism — a
+> fix to the rotation script reaches your host only when you re-run that line.
+> Note also that the rotator is deliberately outside the config set the tick
+> hashes (:275-280), so a host-script change never triggers a container
+> recreate; that is why re-running the install is a separate step from
+> `docker compose up -d` rather than a consequence of it.
+
+For reproducibility pin a **digest**, not a tag. Channel tags move by design, so
+"pinning `stable`" reproduces nothing. The app image reference is assembled as
+`${AGNES_IMAGE_REPO}:${AGNES_TAG}`, so the digest goes in the tag half — Docker's
+reference grammar accepts `repo:tag@sha256:…`:
+
+```
+AGNES_IMAGE_REPO=<your-registry>/agnes
+AGNES_TAG=stable@sha256:<64-hex-digest>
+```
+
+Verified against `docker compose config`: that resolves to
+`<your-registry>/agnes:stable@sha256:…`, a valid pullable reference.
+`AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` are whole references instead, so
+for those a bare `image@sha256:…` goes straight in. Note too that upstream
+rollback tooling re-points tags in the upstream registry only, so a mirrored
+registry needs its own rollback path.
+
+### Data sources — read this before you promise a date
+
+Connecting any external warehouse introduces a dependency that the skills-only
+posture does not have: **DuckDB community extensions are installed at runtime,
+on every boot.**
+
+The query path issues `LOAD` without `INSTALL` on purpose — a read-only query
+must never reach out to the network — which is only safe while the extension is
+already on disk. DuckDB keeps community extensions in a per-container directory,
+which a container **recreate** wipes (a plain `restart` of the same container
+does not). Since an upgrade recreates containers, that is frequent enough to
+matter: after it, the `LOAD` fails, the ATTACH is skipped, and every query
+against a remote-mode table answers `Catalog "<alias>" does not exist` with
+nothing in the response to explain why. A startup prewarm moves that network work
+to boot, where it belongs — but it is still network, on every boot after a
+recreate ([`src/remote_extension_prewarm.py`](../src/remote_extension_prewarm.py)).
+
+Scope this accurately before you quote a risk: the prewarm covers sources that
+register `_remote_attach` rows, not every external warehouse. A warehouse reached
+by materialising SQL through a vendor's own statement API needs no DuckDB
+extension at all, and some sources install theirs during sync rather than at
+query time.
+
+There is no `extension_directory` setting, no vendored-extension bundle and no
+offline mirror mechanism **shipped in the tree**. Only the Snowflake ADBC driver
+is pre-staged into the image, and only `fts` degrades gracefully (it falls back
+to `ILIKE`, losing relevance ranking but keeping the search box alive). The
+DuckLake preflight names the remedy — "vendor the extension locally for an
+air-gapped deploy" — but that is advice, not tooling.
+
+"Not shipped" is not "impossible": you can build a derived image that bakes the
+extensions in, or mount a persistent extension directory, the same way the image
+already pre-stages the Snowflake driver. Budget it as a task; do not report it as
+a blocker.
+
+**Practical consequence:** either allow egress to the DuckDB extension
+repository, or treat vendoring as a prerequisite task with its own estimate.
+A `local` data source needs none of this — there are no remote-attach rows to
+prewarm.
+
+### Chat
+
+Chat is off by default. Turning it on has one trap that costs an afternoon:
+
+> **`chat:` in `config/instance.yaml` is inert.** Most sections of that file are
+> deep-merged with the writable overlay, so editing them works. Chat is the
+> exception — boot resolves its config from `${STATE_DIR}/instance.yaml`
+> **only**, with no static merge
+> ([`app/main.py`](../app/main.py):1902-1903 →
+> [`app/chat/config.py`](../app/chat/config.py):530-545). Configure chat through
+> `/admin/server-config`, which writes that overlay, or pin it from the
+> environment (`AGNES_CHAT_PROVIDER` and friends, which outrank the file).
+
+The settings you want, whichever route you use:
+
+```yaml
+chat:
+  enabled: true
+  provider: docker
+  docker_image: "agnes-chat-sandbox:latest"
+  docker_network: "agnes-apps"
+```
+
+The default provider is `kai-agent`, which needs a turn engine that lives
+outside this repository. `chat.provider: docker` runs each session in a
+container on this host's own daemon and has no cloud sandbox dependency. It is
+also the more capable of the two: durable per-user workspaces, agent memory
+writes, operator-controlled egress, and enforced per-tool budgets.
+
+Prerequisites, all yours to provide:
+
+1. A Docker daemon on the host running the gateway.
+2. The `apps-runner` sidecar (compose profile `apps`) — the only process that
+   touches `/var/run/docker.sock`; the gateway reaches it over a token-gated
+   HTTP API. Needs `APPS_RUNNER_TOKEN` and `DOCKER_GID`.
+3. The sandbox image, which **the release pipeline does not publish**:
+
+   On a source-less host there is no `app/` tree to build from, so use the
+   bundled helper, which extracts the build context out of the app image you are
+   already running and then builds it:
+
+   ```bash
+   /opt/agnes/scripts/ops/agnes-chat-sandbox-image.sh \
+       "$AGNES_IMAGE_REPO:$AGNES_TAG" agnes-chat-sandbox:latest
+   ```
+
+   It takes any app-image reference — upstream, a mirror, a tag, or a
+   digest-pinned one. From a source checkout,
+   `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
+   is equivalent. Either way the build pulls from npm and a Python index, so run
+   it where that works and move the image if your runtime host has no egress.
+4. **A model credential on the Agnes server** — `ANTHROPIC_API_KEY`, or Vertex
+   credentials if you set `chat.llm.provider: vertex`. Chat refuses to spawn
+   without one. This is server-side, not in the sandbox: the sandbox's only
+   network dependency is the broker.
+5. **The profiles actually started.** `apps` for the sidecar, and
+   `chat-docker-egress` as well if you choose `docker_egress_mode: allowlist`.
+   Add them to `COMPOSE_PROFILES` in `.env` alongside `tls`, because every
+   command in this runbook is bare.
+
+   > **Never mix `COMPOSE_PROFILES` with a `--profile` flag — pick one.** All
+   > three behaviours are measured, not inferred:
+   >
+   > | What you run | Result |
+   > |---|---|
+   > | `COMPOSE_PROFILES=tls` in `.env`, no flag | `caddy` present |
+   > | the same `.env`, plus `--profile apps` | `apps-runner` present, **`caddy` gone** |
+   > | `--profile tls --profile apps`, no variable | both present |
+   >
+   > A flag **replaces** the variable; multiple flags **union**. So on a TLS
+   > instance one `docker compose --profile apps up -d` drops Caddy out of the
+   > project — and `up -d` converges the project, so it takes your TLS
+   > terminator down with it.
+   >
+   > The Terraform module and [`DEPLOYMENT.md`](DEPLOYMENT.md) use flags rather
+   > than the variable, and
+   > [`startup-script.sh.tpl`](../infra/modules/customer-instance/startup-script.sh.tpl):2178-2185
+   > explains why. Both styles work; only mixing them breaks. So the moment you
+   > copy a command from there you are in flag mode for that invocation and your
+   > variable is ignored — pass *every* profile the instance needs as a flag that
+   > time, or drop the flag.
+6. For `allowlist`, remember the **enforcing** host list is the proxy sidecar's
+   own `EGRESS_ALLOW_HOSTS` environment variable. The `chat.docker_egress_allow_hosts`
+   config key is documentation only and setting it alone changes nothing except a
+   startup warning.
+7. `AGNES_INTERNAL_URL=http://app:8000`. Use the **plain-HTTP internal** URL,
+   not your public `https://` origin: the in-sandbox relay verifies
+   certificates and has no CA-bundle knob, so a private-CA certificate fails
+   every brokered call. Chat refuses to start on a loopback or unset value, and
+   — under the default `docker_egress_mode: none` — on a host that resolves to
+   a public address.
+
+Egress default is `none` (fail-closed, internal-only bridge). Note what that
+costs: a skill's `requirements.txt` can never install at runtime, so its
+packages must be baked into the sandbox image. `allowlist` adds an egress-proxy
+sidecar and **requires** it — without the proxy, chat refuses to start rather
+than coming up with no egress at all.
+
+Limits to accept: single-gateway only, sandboxes contend with the gateway for
+host resources (`docker_max_total_sandboxes` defaults to 10), and `pause` is
+`docker pause`, lost on a daemon restart.
+
+**The LLM is the real constraint here.** The chat broker forwards only to the
+first-party model API or to one specific cloud vendor's hosted variant;
+`chat.llm.provider` accepts nothing else and refuses an unknown value at boot.
+`LLM_DISPATCHER_URL` will redirect `POST /v1/messages` to an endpoint you own,
+but it is a proof of concept — every other subpath, `count_tokens` included,
+still goes to the pinned upstream. If your policy forbids that egress, chat is
+blocked today even though everything else here is not.
+
+The **other** LLM surface is more flexible, but not uniformly — check
+per-feature before you promise anything. The shared `ai:` factory supports
+`provider: openai_compat` with your own `base_url`, so corporate memory, table
+autodoc and session analysis can run against a self-hosted OpenAI-compatible
+gateway with no external egress
+([`connectors/llm/factory.py`](../connectors/llm/factory.py):123-166).
+
+Two features **bypass that factory** and are closed to first-party or Vertex
+clients only:
+
+- **Skill-upload guardrails** construct an Anthropic or Vertex client directly
+  ([`src/store_guardrails/llm_review.py`](../src/store_guardrails/llm_review.py):75-98).
+  So do not point `LLM_API_KEY` at a local gateway and assume uploads stay
+  inside your network — set `guardrails.enabled: false` instead if the egress is
+  unacceptable, and accept that uploads then get static checks only.
+- **Fact extraction**'s own provider knob accepts a closed set that does not
+  include `openai_compat`
+  ([`src/anonymization_ner.py`](../src/anonymization_ner.py):659-665).
+
+Verify the rest against the code for your release rather than assuming the
+`ai:` block covers everything that reads it.
+
+### Private-network-only instances
+
+An intranet-only instance is a supported posture, not a workaround. In-network
+MCP clients work normally. Only *cloud-hosted* AI clients cannot reach you, and
+there are three documented answers: a narrow operator-run outbound tunnel
+exposing only the agent API, a wider one exposing the MCP connector, or
+accepting that the surface does not apply and setting
+`mcp.connector_ui_enabled: false` so users are never shown a setup path that
+cannot work for them. Templates are in
+[`infra/examples/vpn-agent-tunnel/`](../infra/examples/vpn-agent-tunnel/).
+
+---
+
+## Appendix A — What leaves your network
+
+| Destination | When | Avoidable? |
+|---|---|---|
+| Container registry | image pull, every upgrade | Mirror it. Something must serve the bytes. |
+| Package index (workstations) | CLI install and self-upgrade | The *public* index is avoidable: point `UV_INDEX_URL` / `PIP_INDEX_URL` at an internal mirror, or ship pre-resolved environments and take the install path out entirely. What is **not** avoidable is needing *some* dependency source. |
+| DuckDB extension repository | every boot, per remote-mode source | Not with a `local` source. Otherwise vendoring, which is unimplemented. |
+| Model provider API | chat only | Not on the chat surface. The `ai:` block is redirectable. |
+| Your git host | marketplace sync | Internal host is fine; the built-in marketplace needs no git. |
+| Curator asset URLs | marketplace sync, only if authors use remote URLs — fetched initially, then conditionally revalidated on later syncs, not once and never again | Ship assets in-repo under `.agnes/`. |
+| Google Fonts | browser, on the default `paper` theme | Set `instance.theme` to another value — but note `install.html` and `admin_corporate_memory.html` inject the link unconditionally, outside that guard. |
+| cdnjs (CodeMirror) | browser, `/admin/prompts` only | No. That editor does not work offline. |
+| npm + package index | sandbox image build only | Build elsewhere, ship the image. |
+| Directory / OAuth endpoints | only for the providers you enable | Use `password`. |
+| Your SMTP relay | only if `email` is enabled | Internal relay; invite links print regardless. |
+| OTLP collector, log/metric vendors | only when configured | All off by default. |
+
+**No telemetry, no phone-home, no licence check.** The application ships no
+vendor observability agent, no usage beacon and no licence validation; the only
+optional outbound telemetry is OTLP traces, off unless you set an endpoint.
+Logging's no-cloud posture is one structured JSON line per event on stdout,
+read with `docker logs` — there is no separate sink to configure.
+
+---
+
+## Appendix B — Deliberate omissions from this path
+
+Things the managed path provides that you now own:
+
+- **Backups.** Nothing snapshots your disk, and the irreplaceable material is
+  **not all under `/data`**. Escrow `/opt/agnes/.env` (it holds
+  `AGNES_VAULT_KEY`, `JWT_SECRET_KEY`, `SESSION_SECRET` and the Postgres
+  password) and `config/instance.yaml` separately from the data backup — losing
+  the vault key alone makes the database's stored secrets undecryptable no matter
+  how good the dump is. For Postgres take a logical dump (`pg_dump -Fc`) and
+  rehearse `pg_restore`; **exclude the live `/data/postgres` directory from an
+  ordinary file-level backup**, since copying a running cluster's files is not a
+  consistent backup — back it up that way only from a cold copy or a filesystem
+  snapshot. Also include `/data/state/certs/`. Then run the restore test in
+  check 12 and assert on real rows, not on `/api/health`.
+- **Uptime monitoring and alerting.** Point any external prober at
+  `/api/health`; use `/api/health/detailed` with a Bearer token for
+  service-level detail.
+- **TLS rotation timer.** See Phase 4.
+- **Postgres and container sizing.** See Phase 2.
+- **The watchdog and DB-backup systemd units.** These ship with the Terraform
+  module, not with the compose path, and their scripts are cloud-agnostic —
+  worth lifting rather than rewriting.
+- **Infrastructure as code.** The compose path is a documented sequence, not a
+  reproducible artifact. The upstream Terraform module targets one specific
+  cloud; porting it is mostly mechanical — the secret fetch, the registry
+  auth, one disk-device path and a metadata lookup — because the bootstrap
+  script is otherwise portable Linux, Docker and systemd, and everything under
+  `scripts/ops/` already is.

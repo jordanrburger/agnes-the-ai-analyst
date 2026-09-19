@@ -238,7 +238,7 @@
             }),
         });
         if (resp.status === 401) {
-            window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname);
+            window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
             throw new Error('redirecting to login');
         }
         if (!resp.ok) {

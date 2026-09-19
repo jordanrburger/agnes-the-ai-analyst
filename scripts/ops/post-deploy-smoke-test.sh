@@ -9,7 +9,8 @@
 #   1. Public API checks — health, DB schema, CLI wheel. No token needed.
 #   2. Authenticated API checks — query/catalog/marketplace, plus the
 #      new-instance doctor (POST /api/admin/doctor/new-instance): login-door,
-#      email-delivery, chat-grant, agent-scope, app-state-backend, branding.
+#      email-delivery, chat-grant, agent-scope, app-state-backend,
+#      support-mirror, branding.
 #      Needs an admin bearer: $AGNES_PAT, or (on a VM) SCHEDULER_API_TOKEN
 #      read from $AGNES_OPT_DIR/.env.
 #   3. Host-side consistency checks — COMPOSE_FILE ↔ instance.yaml backend,
@@ -258,13 +259,15 @@ if [ -f "$ENV_FILE" ]; then
     TLS_STATE="tls_mode=${TLS_MODE:-<unset>} domain=${DOMAIN:-<unset>} certs=$CERTS_OK"
     # An ACME instance (tls_mode=caddy with a DOMAIN) is the one shape where an
     # empty certs dir is normal rather than dangerous: Let's Encrypt certs live
-    # in caddy's own volume and $CERTS_DIR is just the read-only bind mount, so
-    # it exists and stays empty for the whole life of a healthy instance. The
-    # applier does add the tls overlay off that bare directory, but it restarts
-    # only `app scheduler` with --no-deps, so the caddy the startup script
-    # brought up under --profile tls keeps running and keeps terminating TLS --
-    # closing plain :8000 is then the intended outcome, not an outage. Failing
-    # here would exit 1 on precisely the instances this gate is run against.
+    # in caddy's own storage -- the host /data/caddy on a Terraform-deployed VM,
+    # the caddy_data volume on the plain compose chain -- and $CERTS_DIR is just
+    # the read-only bind mount, so it exists and stays empty for the whole life
+    # of a healthy instance. The applier does add the tls overlay off that bare
+    # directory, but it restarts only `app scheduler` with --no-deps, so the
+    # caddy the startup script brought up under --profile tls keeps running and
+    # keeps terminating TLS -- closing plain :8000 is then the intended outcome,
+    # not an outage. Failing here would exit 1 on precisely the instances this
+    # gate is run against.
     ACME_SHAPE="false"
     if [ "$TLS_MODE" = "caddy" ] && [ -n "$DOMAIN" ]; then
         ACME_SHAPE="true"

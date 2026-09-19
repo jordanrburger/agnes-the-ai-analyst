@@ -345,6 +345,19 @@ Every policy-related rejection is a structured `reason`-keyed detail (never a ra
 
 The table id is what makes this work for `--from-query` snapshots (including every `agnes query --remote --auto-snapshot`), where the snapshot's stored `table_id` is the *name* the analyst chose, not a registry id. A snapshot whose source table the manifest does not describe at all is left resolvable rather than blocked: unknown is not stale. A snapshot created before this was recorded therefore compares against nothing — `agnes snapshot refresh <name>` re-stamps it and restores staleness tracking.
 
+## `agnes pull` auto-snapshot (#2536, follow-up to #1979)
+
+A policied table can never be plain-distributed — that interlock (above) stays. But a plain `agnes pull` no longer leaves an analyst with nothing for it either, for a `local` or `materialized` policied table (the `server_only` case): the first time it sees no existing local copy, `pull` transparently fetches the caller's own filtered slice via the exact `POST /api/v2/scan` mechanism `agnes snapshot create <table>` uses (no `--select`/`--where` — the policy itself is the filter) and stores it under `user/snapshots/<table>.parquet`, claiming the table's own bare name so `agnes query "SELECT * FROM <table>"` (scope local) just works afterward. It is stamped with the same `SnapshotMeta.policy_fingerprint`/`policy_table_id` a manual `agnes snapshot create` records, so the staleness sweep above treats it identically to a hand-created snapshot on every later pull.
+
+A `query_mode='remote'` policied table is out of scope for this mechanism — `agnes pull` never even lists a remote row as a candidate (remote rows are never distributed, `agnes query --remote`/`POST /api/query` already reaches them filtered), so nothing here changes for BigQuery/Databricks/Snowflake remote tables.
+
+Two things this deliberately does NOT do:
+
+- **Refresh automatically.** The auto-fetch runs once. An existing auto-snapshot is left alone on every subsequent `agnes pull` — no implicit re-scan, no added latency to the steady-state pull path. Re-fetch it yourself with `agnes snapshot refresh <table>` once you want current rows (the fingerprint staleness check above still fires independently, on policy or group-membership drift, exactly as it does for a manual snapshot).
+- **Fetch past a cost cap.** The `access_policy_auto_snapshot_max_bytes` switch (`config/instance.yaml`'s `access_policies.max_bytes_per_auto_snapshot`, env override `AGNES_ACCESS_POLICY_AUTO_SNAPSHOT_MAX_BYTES`, live-editable from `/admin/server-config`; default 10 GiB, matching `data_source.bigquery.max_bytes_per_materialize`'s own default) caps the *estimated* scan (the same estimate `agnes snapshot create --estimate` runs) before the real fetch. Exceeding the cap — or the table's engine being unable to price a scan at all — is never a silent skip: `agnes pull` names the table on stderr and points at `agnes snapshot create <table> --select ... --where ...` to fetch a narrower shape yourself. Set the cap to `0` to disable auto-snapshot entirely and fall back to the old plain-skip behavior. The resolved cap rides the manifest (`access_policy_auto_snapshot_max_bytes`) since the CLI has no access to `instance.yaml` or the server-config overlay directly.
+
+`PullResult.access_policy_auto_snapshots` (fetched) and `.access_policy_auto_snapshot_skipped` (declined, with why) surface this in `agnes pull --json`; a human run prints the same information to stderr.
+
 ## v1 limitations
 
 Two known gaps, both fail-closed (nothing here degrades to leaking unfiltered data — the failure mode in each case is "answers less than it should," not "answers more than it should"):

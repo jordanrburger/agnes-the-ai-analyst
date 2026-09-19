@@ -17,7 +17,7 @@
 
 {% set page_hero_eyebrow = "Account" %}
 {% set page_hero_title = "My reports" %}
-{% set page_hero_subtitle = "Bugs, wrong answers, missing features and questions you've reported through “Report a problem”." %}
+{% set page_hero_subtitle = "Everything you've reported through “Report a problem”, and where each one stands." %}
 {% set page_hero_plain = True %}
 
 {% block head_extra %}
@@ -41,7 +41,8 @@
 {% endblock %}
 
 {% block page %}
-<div id="iss-page" data-mode="mine">
+<div id="iss-page" data-mode="mine"
+     data-category="{{ 1 if support_tracker_categorizes else 0 }}">
   <div id="iss-loading" class="iss-loading">Loading…</div>
   <div id="iss-empty" class="empty-state" hidden>
     <p>You haven't reported anything yet.</p>
@@ -51,8 +52,8 @@
     <table class="data-table" id="iss-table">
       <thead>
         <tr>
-          <th>#</th>
-          <th>Kind</th>
+          <th>ID</th>
+          {% if support_tracker_categorizes %}<th>Category</th>{% endif %}
           <th>Status</th>
           <th>Replies</th>
           <th>Age</th>
@@ -69,5 +70,7 @@
 {% endblock %}
 
 {% block scripts %}
+{# issue_markdown.js first: both are `defer`, so document order is execution order. #}
+<script defer src="{{ static_url('js/issue_markdown.js') }}"></script>
 <script defer src="{{ static_url('js/issue_pages.js') }}"></script>
 {% endblock %}

@@ -33,7 +33,7 @@ Operator playbook for bootstrapping and running an Agnes instance with full tele
 
 ### Curated marketplace (admin-managed)
 - Admin registers repos via `/admin/marketplaces` or `POST /api/marketplaces`. Each entry is a git repo URL + optional PAT.
-- PATs persist to `${DATA_DIR}/state/.env_overlay` (chmod 600). DuckDB stores only the env-var name (`AGNES_MARKETPLACE_<SLUG>_TOKEN`), never the secret itself.
+- PATs persist server-side, never in the registry row: Fernet-encrypted into `system_secrets` when `AGNES_VAULT_KEY` is set (the normal case), or `${DATA_DIR}/state/.env_overlay` (chmod 600) on a deliberately keyless instance. Either way the DB holds only the env-var name (`AGNES_MARKETPLACE_<SLUG>_TOKEN`) — see [`marketplace.md`](marketplace.md) for all three key states.
 - Scheduler clones/fetches nightly at 03:00 UTC via `POST /api/marketplaces/sync-all` (admin-only, authed via `SCHEDULER_API_TOKEN`).
 - Manual re-sync: "Sync now" in the admin UI, or `POST /api/marketplaces/{id}/sync`.
 - After sync, `src/marketplace.py` parses `.claude-plugin/marketplace.json` and caches plugin metadata in `marketplace_plugins`.
@@ -170,7 +170,7 @@ agnes admin ask "show me error rates per tool over the last 30 days"
 **Routine actions:**
 - Check `/admin/marketplaces` after a plugin repo updates — trigger "Sync now" if the nightly job hasn't run yet.
 - Review `/admin/store` approval queue if analysts have submitted flea market plugins.
-- Rotate PATs: update `${DATA_DIR}/state/.env_overlay`, then trigger a marketplace sync.
+- Rotate PATs through `/admin/marketplaces` (or `PATCH /api/marketplaces/{id}` with `token`), then trigger a sync — that write lands in whichever backend the vault key selects. Hand-editing `${DATA_DIR}/state/.env_overlay` only rotates anything on a **keyless** instance: the file is still loaded at boot on a vaulted one, but `reapply_all_overlay_tokens_from_vault()` runs after it and the vault value wins, so your edit is overwritten and the rotation silently does nothing.
 
 ## See also
 
