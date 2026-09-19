@@ -46,7 +46,7 @@ END = "# --- data-disk-mount end"
 # $CALLS, so a test can assert which ran, against what, and in what order —
 # the ordering is the point for resize2fs, which has to follow the mount.
 # `mkdir` and `grep` are left real: both stay inside the sandbox.
-STUBS = ("blkid", "mkfs.ext4", "mount", "mountpoint", "resize2fs")
+STUBS = ("blkid", "dd", "mkfs.ext4", "mount", "mountpoint", "resize2fs")
 
 # What `blkid -p -o value -s TYPE -s PTTYPE DEV` prints and exits, measured
 # against real devices under util-linux 2.38.1. Every branch of the block is
@@ -59,6 +59,7 @@ LUKS = ("crypto_LUKS", 0)
 EXT4_PLUS_PTABLE = ("ext4\ndos", 0)  # a filesystem *and* a partition table
 AMBIVALENT = ("", 8)  # colliding signatures; cached blkid calls this exit 2
 NO_BLKID = ("", 127)  # blkid not installed
+UNREADABLE = ("", 2)  # every read fails: blkid(8) answers this exactly like BLANK
 
 
 def _block() -> str:
@@ -92,10 +93,12 @@ def _run(
     *,
     already_mounted: bool = False,
     resize_exit: int = 0,
+    dd_exit: int = 0,
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
     """Execute the template's data-disk-mount block against a sandbox.
 
     ``disk`` is what the blkid probe reports: (printed tags, exit code).
+    ``dd_exit`` is whether the device can be read at all.
 
     Returns the finished process and the recorded stub invocations.
     """
@@ -108,7 +111,7 @@ def _run(
     calls.write_text("")
 
     blkid_out, blkid_exit = disk
-    exits = {"resize2fs": resize_exit, "blkid": blkid_exit}
+    exits = {"resize2fs": resize_exit, "blkid": blkid_exit, "dd": dd_exit}
     for name in STUBS:
         stub = bin_dir / name
         stub.write_text(
@@ -162,6 +165,7 @@ def test_the_disk_tools_all_address_the_data_device(tmp_path):
     dev = str(tmp_path / "google-data")
     mnt = str(tmp_path / "data")
     by_name = {line.split(" ", 1)[0]: line for line in calls}
+    assert by_name["dd"] == f"dd if={dev} of=/dev/null bs=1M count=1 status=none"
     assert by_name["mkfs.ext4"] == f"mkfs.ext4 {dev}"
     assert by_name["mount"] == f"mount -o discard,defaults {dev} {mnt}"
     assert by_name["mountpoint"] == f"mountpoint -q {mnt}"
@@ -276,6 +280,38 @@ def test_anything_but_a_bare_ext4_stops_the_boot(tmp_path, disk, what):
     assert "mkfs.ext4" not in _names(calls), f"{what} must never be formatted"
     assert "mount" not in _names(calls), f"{what} must not be mounted"
     assert "ERROR" in proc.stderr, f"the refusal must be logged, got: {proc.stderr!r}"
+
+
+def test_a_disk_that_cannot_be_read_is_never_mistaken_for_a_blank_one(tmp_path):
+    """blkid(8): exit 2 also means "impossible to gather any information".
+
+    Measured on a dm-error device whose every read returns EIO, `blkid -p`
+    prints nothing, writes nothing to stderr and exits 2 — byte-identical to
+    a never-used disk, which is the one state that may be formatted. A disk
+    throwing I/O errors would therefore have been erased. Reading a megabyte
+    of it is the independent proof that it really is blank.
+    """
+    proc, calls = _run(tmp_path, UNREADABLE, dd_exit=1)
+    assert proc.returncode != 0, (
+        f"an unreadable device must stop the boot: {proc.stdout}\n{proc.stderr}"
+    )
+    assert "mkfs.ext4" not in _names(calls), (
+        "a device that could not be read must never be formatted"
+    )
+    assert "mount" not in _names(calls)
+    assert "ERROR" in proc.stderr, f"the refusal must be logged: {proc.stderr!r}"
+
+
+def test_the_readability_check_runs_only_on_the_format_path(tmp_path):
+    """An existing ext4 is mounted without the block reading the device itself.
+
+    The check exists to qualify the mkfs, and every boot after the first takes
+    the other branch — there is nothing to prove there.
+    """
+    _, calls = _run(tmp_path)
+    assert "dd" not in _names(calls), (
+        f"a disk already carrying ext4 needs no read check, got {_names(calls)}"
+    )
 
 
 def test_the_refusal_says_what_it_found(tmp_path):

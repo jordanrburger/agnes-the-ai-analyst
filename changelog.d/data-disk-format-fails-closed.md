@@ -12,7 +12,10 @@
   anything else stops the boot with the device and the tags in the log. `-p`
   also skips blkid's cache, which can answer for a stale device name and which
   reports a disk with colliding filesystem signatures as indistinguishable
-  from an empty one. The `mkfs` drops `-F` with it. No instance in the fleet
+  from an empty one. Because blkid exits 2 both for "nothing here" and for
+  "could not read this device at all", the format path additionally reads a
+  megabyte off the disk first: a disk throwing I/O errors no longer passes for
+  a blank one. The `mkfs` drops `-F` with it. No instance in the fleet
   is in that state today: their disks are created empty and formatted by this
   same script. The exposure was a data disk restored from a snapshot of
   another origin, and the `customer-instance` module used outside this fleet.

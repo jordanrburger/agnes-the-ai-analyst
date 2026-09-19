@@ -339,10 +339,14 @@ if [ -b "$DATA_DEV" ]; then
     # tests/test_startup_data_disk_mount.py.
     DATA_PROBE_RC=0
     DATA_TAGS="$(blkid -p -o value -s TYPE -s PTTYPE "$DATA_DEV")" || DATA_PROBE_RC=$?
-    if [ "$DATA_PROBE_RC" -eq 2 ]; then
+    # blkid exits 2 both for "nothing recognised here" and, per blkid(8), when
+    # "it is impossible to gather any information about the device" — a disk
+    # failing every read answers exactly like a blank one. Reading a megabyte
+    # of it is what tells the two apart before anything gets erased.
+    if [ "$DATA_PROBE_RC" -eq 2 ] && dd if="$DATA_DEV" of=/dev/null bs=1M count=1 status=none; then
         mkfs.ext4 "$DATA_DEV"
     elif [ "$DATA_TAGS" != "ext4" ]; then
-        echo "ERROR: $DATA_DEV is not a bare ext4 — blkid exit $DATA_PROBE_RC, tags: $(echo $DATA_TAGS) — refusing to touch it" >&2
+        echo "ERROR: $DATA_DEV is not a readable bare ext4 — blkid exit $DATA_PROBE_RC, tags: $(echo $DATA_TAGS) — refusing to touch it" >&2
         exit 1
     fi
     mkdir -p "$DATA_MNT"
