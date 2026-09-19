@@ -550,6 +550,30 @@
         "title": "AppliedRequest",
         "type": "object"
       },
+      "ApprovalDecisionBody": {
+        "description": "`POST /api/v1/sessions/{id}/approvals/{request_id}`.\n\n`decision` is deliberately an unvalidated `str | None` here rather than\na `Literal`/enum type: an unknown value and a missing one are the SAME\ncaller mistake, and the route answers both with one `400\ninvalid_decision` instead of splitting them across `400` and pydantic's\nown `422` (which is what a `Literal` field would introduce, reversing\nthat decision). The OpenAPI schema still names the accepted values via\n`description`/`examples` (final review, deferred item) so a generated\nclient or a reader of the spec sees them, without pydantic validating\nagainst them.",
+        "properties": {
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One of 'allow', 'allow_session', 'deny'. Any other value (or a missing field) is a 400 invalid_decision \u2014 deliberately not enum-validated, see the class docstring.",
+            "examples": [
+              "allow",
+              "allow_session",
+              "deny"
+            ],
+            "title": "Decision"
+          }
+        },
+        "title": "ApprovalDecisionBody",
+        "type": "object"
+      },
       "ArchiveSessionBody": {
         "properties": {
           "archived": {
@@ -9984,6 +10008,36 @@
         "title": "QueryResponse",
         "type": "object"
       },
+      "QuestionAnswerBody": {
+        "description": "`POST /api/v1/sessions/{id}/questions/{request_id}` \u2014 exactly one of\n`answers` or `dismissed: true`; both or neither is `400 invalid_answer`.\n\n`answers` is not bounded here: `ChatManager._harden_question_answers`\nalready coerces it to at most 8 str->str pairs (key <= 2000, value <=\n4000) before anything reaches the sandbox's stdin, and the runner's\nQuestionGate revalidates with the same rules. Re-implementing the caps\nat the edge would be a second copy free to drift from the one that\nactually gates the write.",
+        "properties": {
+          "answers": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answers"
+          },
+          "dismissed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed"
+          }
+        },
+        "title": "QuestionAnswerBody",
+        "type": "object"
+      },
       "RateRequest": {
         "properties": {
           "vote": {
@@ -11001,6 +11055,11 @@
           "input": {
             "title": "Input",
             "type": "string"
+          },
+          "interactive": {
+            "default": false,
+            "title": "Interactive",
+            "type": "boolean"
           },
           "response_format": {
             "anyOf": [
@@ -66318,9 +66377,95 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/approvals/{request_id}": {
+      "post": {
+        "description": "Answer one pending approval card raised during an interactive turn.\n\n`request_id` is the card's OWN opaque id (the native runner's `appr-\u2026` or\nthe engine's toolCallId), never the SSE envelope's `id:` line. Auth is the\nsame `require_session_principal` every `/api/v1/sessions/{id}/*` route\nuses, and it re-checks the CHAT grant on every call. No `409`: while the card is\nstill open a second answer is a no-op at the gate (the future is gone) and\nstill reports `delivered: true`. An id the session is NOT holding \u2014 already\nresolved, never raised, or a question id sent to this route \u2014 reports\n`outcome: \"failed\", reason: \"unknown_request\"`, on the native runner and\nthe embedded engine alike (`ChatManager._card_is_open`) \u2014 see\n`_answer_response`'s docstring for what `failed` does and does not mean.\nThat refusal cannot fire for an answer that merely arrives EARLY: the\nrunner's gate registers its pending future before emitting the card, and\nthe session registers the card before the fan-out that makes it visible\n(Devin review round 3).",
+        "operationId": "answer_session_approval_api_v1_sessions__session_id__approvals__request_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalDecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Answer Session Approval Api V1 Sessions  Session Id  Approvals  Request Id  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Session Approval",
+        "tags": [
+          "agent-sessions"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/artifacts": {
       "get": {
-        "description": "Cursor-envelope listing of every artifact harvested for this session.\n\nNot actually paginated today \u2014 a session's artifact count is bounded by\nthe per-session `CHAT_ARTIFACT_MAX_FILES` (100 by default,\n`app/chat/artifact_harvest.py`), the multi-turn/delete-time budget\n`harvest_session_now` enforces, so a single page always covers it \u2014 but\nthe response shape matches the project's standard cursor envelope\n(`command-ux.md`) so a future caller doesn't have to special-case this\nendpoint if/when true pagination is added.",
+        "description": "One page of the artifacts harvested for this session, oldest first.\n\nThe response is the project's standard cursor envelope (`command-ux.md`):\n`{data, has_more, next_cursor}`. `next_cursor` is opaque \u2014 carry it back\nverbatim as `cursor` for the next page, never build one. A cursor that cannot\nbe decoded, or that names a row this session does not (or no longer) have,\nis `400 invalid_cursor` \u2014 never a silent restart from the beginning, and\nnever a page from a position that means nothing.\n\nPaging is over `(created_at, id)` \u2014 `created_at` alone ties within a single\nharvest, and an unstable order would skip or repeat rows across pages. The\nkeyset and the limit are pushed into the repository query (both backends),\nso the work per request is one page, never the session's whole history.",
         "operationId": "list_session_artifacts_api_v1_sessions__session_id__artifacts_get",
         "parameters": [
           {
@@ -66330,6 +66475,36 @@
             "schema": {
               "title": "Session Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque token from a prior page's next_cursor.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque token from a prior page's next_cursor.",
+              "title": "Cursor"
             }
           },
           {
@@ -66678,6 +66853,92 @@
           }
         },
         "summary": "Post Session Message",
+        "tags": [
+          "agent-sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/questions/{request_id}": {
+      "post": {
+        "description": "Answer (or dismiss) one pending AskUserQuestion card.\n\nAnswers are keyed by the QUESTION TEXT, exactly as the web composer sends\nthem (`app/web/static/js/chat.js::renderQuestionRequest`), and a\nmulti-select answer is the chosen labels joined with `\", \"`.\n\nAn `answers` payload that hardens to NOTHING usable (`{}`, whitespace-only\nvalues, non-string keys/values) is rejected here with `400\ninvalid_answer` rather than silently delivered as a dismissal \u2014 a caller\nwho sent answers asked for those answers to be recorded, and turning that\ninto a decline with no signal back is exactly the silent-coercion failure\nmode the no-silent-defaults convention exists to prevent. `dismissed:\ntrue` remains the only way to actually decline the question.\n\nSame unknown-id posture as the approval route: an engine question id the\nhandle no longer holds is reported as `outcome: \"failed\", reason:\n\"unknown_request\"`, never `accepted_local` for an answer the engine is\nabout to drop (Devin review round 2).",
+        "operationId": "answer_session_question_api_v1_sessions__session_id__questions__request_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Answer Session Question Api V1 Sessions  Session Id  Questions  Request Id  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Session Question",
         "tags": [
           "agent-sessions"
         ]

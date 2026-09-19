@@ -39,6 +39,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Self
+from urllib.parse import parse_qs
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -126,6 +127,19 @@ class _Handler(BaseHTTPRequestHandler):
         s.requests.append(("GET", self.path, {}))
         if self.path == "/api/chat/sessions":
             return self._json(200, s.script["sessions_rows"])
+        path, _, query = self.path.partition("?")
+        if path.startswith("/api/v1/sessions/") and path.endswith("/artifacts"):
+            # The listing is paged, so this fake pages too: `artifacts_pages`
+            # maps a cursor (`None` for the first page) to the envelope to
+            # serve, and `artifacts_body` remains the single-page default.
+            pages = s.script.get("artifacts_pages")
+            if pages is not None:
+                cursor = parse_qs(query).get("cursor", [None])[0]
+                body = pages.get(cursor)
+                if body is None:
+                    return self._json(400, {"detail": {"code": "invalid_cursor"}})
+                return self._json(s.script["artifacts_status"], body)
+            return self._json(s.script["artifacts_status"], s.script["artifacts_body"])
         if self.path.startswith("/api/v1/sessions/"):
             return self._json(
                 s.script["get_status"],
@@ -161,6 +175,14 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(s.script["create_status"], {"detail": {"code": "agent_not_found"}})
         if self.path.endswith("/messages"):
             return self._stream_turn(s)
+        if "/approvals/" in self.path:
+            if s.script.get("answer_hold") is not None:
+                s.script["answer_hold"].wait(30)
+            return self._json(s.script["approve_status"], s.script["approve_body"])
+        if "/questions/" in self.path:
+            if s.script.get("answer_hold") is not None:
+                s.script["answer_hold"].wait(30)
+            return self._json(s.script["answer_status"], s.script["answer_body"])
         if self.path.endswith("/cancel"):
             # Set BEFORE the hold: the CLI's local pending-cancel reservation
             # (a synchronous, in-process state-lock update) always happens
@@ -187,6 +209,7 @@ class _Handler(BaseHTTPRequestHandler):
         if s.script.get("messages_hold") is not None:
             s.script["messages_hold"].wait(30)
         s.release.clear()
+        s.holding.clear()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         for k, v in turn.get("headers", {}).items():
@@ -223,6 +246,12 @@ class _Handler(BaseHTTPRequestHandler):
 
         for i, ev in enumerate(events):
             if turn.get("hold_after") is not None and i == turn["hold_after"]:
+                # Announce the hold BEFORE waiting on it: a test that wants
+                # the CLI to be mid-turn — with events still to come — needs
+                # to know the stream is actually parked, not guess from
+                # "some record arrived" (which proves nothing about what is
+                # still ahead).
+                s.holding.set()
                 s.release.wait(60)
             rec = (f"id: {ev['id']}\n" if ev.get("id") else "") + (
                 f"event: {ev['data'].get('type')}\ndata: {json.dumps(ev['data'])}\n\n"
@@ -271,10 +300,16 @@ class FakeAgnes:
     connections (e.g. a `/cancel` landing before the next `/messages`).
 
     `.release` (cleared at the start of every turn) is the one shared
-    "continue streaming" gate a turn's `hold_after` blocks on;
+    "continue streaming" gate a turn's `hold_after` blocks on, and
+    `.holding` is set the moment a turn actually parks on it — a test that
+    needs the CLI to be mid-turn waits for that, rather than inferring it
+    from a record that happens to have arrived;
     `create_hold` / `messages_hold` / `upload_hold` / `cancel_hold` /
-    `delete_hold` are per-scenario `threading.Event`s the test installs
-    into `.script` to hold a specific request open at a specific point.
+    `delete_hold` / `answer_hold` are per-scenario `threading.Event`s the
+    test installs into `.script` to hold a specific request open at a
+    specific point (`answer_hold` blocks both `/approvals/` and
+    `/questions/` responses, for exercising the CLI's answer-lane
+    backpressure).
     `.cancel_received` is set the instant a `/cancel` request arrives
     (before any `cancel_hold` wait) — a test can block on it for a
     deterministic proof that the CLI's local pending-cancel state is
@@ -288,6 +323,11 @@ class FakeAgnes:
     def __init__(self) -> None:
         self.requests: list[tuple[str, str, Any]] = []
         self.release = threading.Event()
+        #: Set the instant a turn parks on its `hold_after` point, cleared
+        #: with `release` at the start of every turn. Lets a test synchronise
+        #: on "the stream is held, and there is more to send" instead of
+        #: inferring it from a record it happened to read.
+        self.holding = threading.Event()
         self.cancel_received = threading.Event()
         self.chunk_bytes = 64 * 1024
         # Populated by `_Server.handle_error` for any exception that isn't
@@ -313,6 +353,15 @@ class FakeAgnes:
             "create_hold": None,
             "messages_hold": None,
             "upload_hold": None,
+            "approve_status": 202,
+            "approve_body": {"delivered": True, "outcome": "accepted_local"},
+            "answer_status": 202,
+            "answer_body": {"delivered": True, "outcome": "accepted_local"},
+            "answer_hold": None,
+            "artifacts_status": 200,
+            "artifacts_body": {"data": [], "has_more": False, "next_cursor": None},
+            # cursor (None for the first page) -> envelope; None disables paging
+            "artifacts_pages": None,
         }
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
@@ -541,13 +590,28 @@ class Child:
                     drained.append(chunk)
         return b"".join(queued) + tail + b"".join(drained)
 
-    def stderr_text(self) -> str:
-        """Best-effort snapshot of the child's stderr, for failure diagnostics."""
-        try:
-            assert self.proc.stderr is not None
-            return self.proc.stderr.read().decode(errors="replace")
-        except (OSError, ValueError):
-            return ""
+    def stderr_text(self, timeout: float = 5.0) -> str:
+        """Best-effort snapshot of the child's stderr, for failure diagnostics.
+
+        Read on a daemon thread with a bound: `read()` runs to EOF, and EOF
+        only comes when the child is gone — so a child that somehow survived
+        `kill()` turned a failed assertion into a hang for the whole pytest
+        timeout, hiding the real failure behind a timeout report. Diagnostics
+        must never be able to do that.
+        """
+        box: dict[str, str] = {}
+
+        def _read() -> None:
+            try:
+                assert self.proc.stderr is not None
+                box["text"] = self.proc.stderr.read().decode(errors="replace")
+            except (OSError, ValueError, AssertionError):
+                box["text"] = ""
+
+        t = threading.Thread(target=_read, daemon=True, name="chat-jsonl-test-stderr")
+        t.start()
+        t.join(timeout)
+        return box.get("text", "")
 
 
 def spawn(fake: FakeAgnes, *argv: str, env_extra: dict[str, str] | None = None) -> Child:

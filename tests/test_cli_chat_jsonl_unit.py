@@ -49,7 +49,7 @@ class TestParseCommand:
 
     def test_send_ok(self):
         c = self._ok('{"op":"send","op_id":"a","input":"hi","extra":1}')
-        assert c == j.Command("send", "a", {"input": "hi"})
+        assert c == j.Command("send", "a", {"input": "hi", "interactive": False})
 
     def test_upload_defaults_kind(self):
         c = self._ok('{"op":"upload","op_id":"u","path":"/tmp/x.csv"}')
@@ -190,6 +190,50 @@ class TestOpIdLifetimeIsShared:
         self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "x"})  # running, never finished
         self._feed(h.coord, seen, {"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
         assert "t1" in seen  # pinned by the live turn, kept over the window
+        dup = self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "y"})
+        assert isinstance(dup, j.Rejected) and dup.reason == "duplicate_op_id"
+
+    def test_a_queued_answer_lane_op_pins_its_id(self, monkeypatch):
+        """The `approve`/`answer`/`artifacts` lane registers in `outstanding`
+        like the pool does, so a card answer still queued (or in flight)
+        counts as live state and its id survives the window. Without that,
+        the parser would admit a recycled id while this op is still about to
+        write its own terminal record under it."""
+        h = _Harness()
+        seen = j._SeenOpIds(window=1, forget=h.coord.forget_op)
+        self._feed(h.coord, seen, {"op": "approve", "op_id": "a1", "request_id": "r", "decision": "allow"})
+        assert "a1" in h.coord.outstanding  # queued on the answer lane, deliberately not run
+        self._feed(h.coord, seen, {"op": "artifacts", "op_id": "f1"})  # window=1: would evict `a1`
+        assert "a1" in seen
+        dup = self._feed(h.coord, seen, {"op": "approve", "op_id": "a1", "request_id": "r2", "decision": "deny"})
+        assert isinstance(dup, j.Rejected) and dup.reason == "duplicate_op_id"
+
+    def test_a_finished_answer_lane_op_is_forgotten(self, monkeypatch):
+        """The other half: once the lane wrote the op's terminal record it is
+        no longer live state, so the id is released like any other."""
+        h = _Harness()
+        seen = j._SeenOpIds(window=1, forget=h.coord.forget_op)
+        monkeypatch.setattr(
+            j, "api_post", lambda *a, **kw: _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+        )
+        self._feed(h.coord, seen, {"op": "approve", "op_id": "a1", "request_id": "r", "decision": "allow"})
+        h.run_answer()
+        assert h.records()[-1]["type"] == "OP_RESULT" and "a1" not in h.coord.outstanding
+        monkeypatch.setattr(j, "api_get", lambda *a, **kw: _FakeResp(200, {"data": [], "has_more": False}))
+        self._feed(h.coord, seen, {"op": "artifacts", "op_id": "f1"})
+        h.run_answer()
+        assert "a1" not in seen and "a1" not in h.coord.consumed
+
+    def test_a_turn_holding_a_pending_card_pins_its_id(self, monkeypatch):
+        """A turn parked on an approval card has written no `TURN_END`, so it
+        is still `current_op_id` — the case this branch adds to the existing
+        live-turn rule rather than a new one."""
+        h = _Harness()
+        seen = j._SeenOpIds(window=1, forget=h.coord.forget_op)
+        self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "x", "interactive": True})
+        h.coord.turn_headers("t1")
+        self._feed(h.coord, seen, {"op": "approve", "op_id": "a1", "request_id": "r", "decision": "allow"})
+        assert "t1" in seen and h.coord.current_op_id == "t1"
         dup = self._feed(h.coord, seen, {"op": "send", "op_id": "t1", "input": "y"})
         assert isinstance(dup, j.Rejected) and dup.reason == "duplicate_op_id"
 
@@ -537,7 +581,7 @@ class TestRunTurn:
         c, out = self._start()
         closed = []
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             on_headers()
             assert c.phase == "turn:running"
             try:
@@ -570,7 +614,7 @@ class TestRunTurn:
         # but parseable events.
         c, out = self._start()
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             on_headers()
             yield {"id": "1", "event": None, "malformed": True}
             yield {"id": "2", "event": {"type": "RUN_FINISHED"}}
@@ -586,7 +630,7 @@ class TestRunTurn:
     def test_http_error_before_headers(self, monkeypatch):
         c, out = self._start()
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             raise j.ApiSseError(503, {"detail": "unavailable"})
 
         monkeypatch.setattr(chat_mod, "_iter_turn_events", fake_iter)
@@ -598,7 +642,7 @@ class TestRunTurn:
     def test_transport_error_after_headers(self, monkeypatch):
         c, out = self._start()
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             on_headers()
             raise AgnesTransportError("boom")
             yield  # pragma: no cover - unreachable, keeps this a generator function
@@ -613,7 +657,7 @@ class TestRunTurn:
         calls = []
         c.fatal_from_worker = lambda exc: calls.append(exc)
 
-        def fake_iter(session_id, text, *, with_ids, on_headers):
+        def fake_iter(session_id, text, *, with_ids, interactive=False, on_headers):
             on_headers()
             raise RuntimeError("boom")
             yield  # pragma: no cover - unreachable, keeps this a generator function
@@ -625,12 +669,13 @@ class TestRunTurn:
 
 
 class _Harness:
-    """Coordinator with recording fakes for pool, control, hard_exit."""
+    """Coordinator with recording fakes for pool, control, answer, hard_exit."""
 
     def __init__(self, **kw):
         self.out = io.BytesIO()
         self.pool: list = []
         self.control: list = []
+        self.answer: list = []
         self.exits: list[int] = []
         self.coord = j.Coordinator(
             output=j.Output(self.out),
@@ -638,6 +683,9 @@ class _Harness:
             turn_runner=lambda c, op_id, text: None,
             control_runner=lambda fn: self.control.append(fn),
             pool_runner=lambda fn: (self.pool.append(fn) or True) if len(self.pool) < j.POOL_QUEUE_MAX else False,
+            answer_runner=lambda fn: (
+                (self.answer.append(fn) or True) if len(self.answer) < j.ANSWER_QUEUE_MAX else False
+            ),
             hard_exit=lambda code: self.exits.append(code),
             cli_version="test",
             **kw,
@@ -653,6 +701,10 @@ class _Harness:
     def run_control(self):
         while self.control:
             self.control.pop(0)()
+
+    def run_answer(self):
+        while self.answer:
+            self.answer.pop(0)()
 
 
 class TestHistoryAndUpload:
@@ -740,6 +792,284 @@ class TestHistoryAndUpload:
             "message": "shutting down",
             "side_effects": "possible",
         }
+
+
+_APPROVE_ANSWER_ARTIFACTS_CASES = [
+    ("approve", {"request_id": "r", "decision": "allow"}),
+    ("answer", {"request_id": "r", "answers": {"Q": "A"}, "dismissed": False}),
+    ("artifacts", {}),
+]
+
+
+class TestApproveAnswerArtifacts:
+    """Fix-round-1 (task-9 review, Finding 2): coordinator invariants for the
+    answer lane (`approve`/`answer`/`artifacts`), mirroring the equivalent
+    `history`/`upload` tests above, plus the previously-untested
+    `_run_answer`/`_run_artifacts` branches the review named (transport
+    error, non-dict body, every distinguished status).
+    """
+
+    def test_approve_posts_decision_and_result_carries_reason_when_present(self, monkeypatch):
+        h = _Harness()
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen.update(path=path, json=kw["json"])
+            return _FakeResp(202, {"delivered": False, "outcome": "failed", "reason": "unknown_request"})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "appr-1", "decision": "allow"}))
+        h.run_answer()
+        assert seen == {"path": "/api/v1/sessions/s1/approvals/appr-1", "json": {"decision": "allow"}}
+        r = h.records()[-1]
+        assert r["type"] == "OP_RESULT" and r["op"] == "approve"
+        assert r["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+    def test_approve_result_omits_reason_when_absent(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(
+            j, "api_post", lambda *a, **kw: _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+        )
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "appr-1", "decision": "allow"}))
+        h.run_answer()
+        assert h.records()[-1]["result"] == {"delivered": True, "outcome": "accepted_local"}
+
+    def test_answer_posts_answers_payload(self, monkeypatch):
+        h = _Harness()
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen.update(path=path, json=kw["json"])
+            return _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("answer", "q1", {"request_id": "ques-1", "answers": {"Q": "A"}, "dismissed": False}))
+        h.run_answer()
+        assert seen == {"path": "/api/v1/sessions/s1/questions/ques-1", "json": {"answers": {"Q": "A"}}}
+
+    def test_answer_dismissed_posts_dismissed_payload(self, monkeypatch):
+        h = _Harness()
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen.update(json=kw["json"])
+            return _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("answer", "q1", {"request_id": "ques-1", "answers": None, "dismissed": True}))
+        h.run_answer()
+        assert seen == {"json": {"dismissed": True}}
+
+    @pytest.mark.parametrize("status", [400, 404, 409, 500])
+    def test_approve_http_error_every_distinguished_status(self, monkeypatch, status):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: _FakeResp(status, {"detail": {"code": "x"}}))
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "http_error" and r["status"] == status
+
+    def test_approve_transport_error(self, monkeypatch):
+        h = _Harness()
+
+        def fake_post(*a, **kw):
+            raise AgnesTransportError("boom")
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        # NO `reason`, exactly as every other lane answers a plain transport
+        # failure: `deadline` would tell a client the opposite of what
+        # happened — "may still be running" instead of "this attempt is over".
+        assert r["code"] == "transport_error" and "reason" not in r and r["side_effects"] == "possible"
+
+    def test_approve_non_dict_body_is_http_error(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: _FakeResp(202, ["not", "a", "dict"]))
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "http_error" and "not a JSON object" in r["message"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"outcome": "accepted_local"},  # missing delivered
+            {"delivered": True},  # missing outcome
+            {"delivered": "yes", "outcome": "accepted_local"},  # delivered wrong type
+            {"delivered": True, "outcome": 1},  # outcome wrong type
+        ],
+    )
+    def test_approve_malformed_body_is_malformed_response_not_a_defaulted_projection(self, monkeypatch, body):
+        """Final review Important 6 / task-9 Minor 6 ruling: a malformed
+        approve/answer body must never be silently re-projected with invented
+        defaults (`bool(None) == False`, `None` for a missing outcome) — it
+        is a distinguishable `CLI_ERROR reason="malformed_response"`."""
+        h = _Harness()
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: _FakeResp(202, body))
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["type"] == "CLI_ERROR"
+        assert r["code"] == "http_error"
+        assert r["reason"] == "malformed_response"
+
+    def test_answer_transport_error(self, monkeypatch):
+        h = _Harness()
+
+        def fake_post(*a, **kw):
+            raise AgnesTransportError("boom")
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        h.coord.handle(j.Command("answer", "q1", {"request_id": "r", "answers": {"Q": "A"}, "dismissed": False}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and "reason" not in r
+
+    def test_answer_unknown_request_reason_reaches_the_client(self, monkeypatch):
+        """Devin review round 2: an engine question id the handle no longer
+        holds comes back as `failed`/`unknown_request` instead of a hollow
+        `accepted_local`, and the op must carry that verbatim — it is the
+        client's only signal for "this card is gone, do not re-answer"."""
+        h = _Harness()
+        monkeypatch.setattr(
+            j,
+            "api_post",
+            lambda *a, **kw: _FakeResp(202, {"delivered": False, "outcome": "failed", "reason": "unknown_request"}),
+        )
+        h.coord.handle(
+            j.Command("answer", "q1", {"request_id": "ques-gone", "answers": {"Q": "A"}, "dismissed": False})
+        )
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["type"] == "OP_RESULT" and r["op"] == "answer"
+        assert r["result"] == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+    def test_artifacts_returns_envelope(self, monkeypatch):
+        h = _Harness()
+        body = {"data": [{"id": "ar1"}], "has_more": True, "next_cursor": "c2"}
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(200, body))
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["type"] == "OP_RESULT" and r["op"] == "artifacts"
+        assert r["result"] == body
+
+    def test_artifacts_transport_error(self, monkeypatch):
+        h = _Harness()
+
+        def fake_get(*a, **kw):
+            raise AgnesTransportError("boom")
+
+        monkeypatch.setattr(j, "api_get", fake_get)
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and "reason" not in r
+
+    def test_artifacts_non_dict_body_is_http_error(self, monkeypatch):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(200, "oops"))
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "http_error" and "not a JSON object" in r["message"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"has_more": False, "next_cursor": None},  # missing data
+            {"data": [], "next_cursor": None},  # missing has_more
+            {"data": "not-a-list", "has_more": False, "next_cursor": None},  # data wrong type
+            {"data": [], "has_more": "no", "next_cursor": None},  # has_more wrong type
+            {"data": [], "has_more": False, "next_cursor": 5},  # next_cursor wrong type
+        ],
+    )
+    def test_artifacts_malformed_body_is_malformed_response_not_a_defaulted_projection(self, monkeypatch, body):
+        """Same ruling as approve/answer above, applied to the `artifacts`
+        pass-through: an invented `[]`/`False` default for a missing field
+        would silently tell the client "no artifacts yet" instead of "the
+        server sent something this client cannot parse"."""
+        h = _Harness()
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(200, body))
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["type"] == "CLI_ERROR"
+        assert r["code"] == "http_error"
+        assert r["reason"] == "malformed_response"
+
+    @pytest.mark.parametrize("status", [404, 500])
+    def test_artifacts_http_error_every_distinguished_status(self, monkeypatch, status):
+        h = _Harness()
+        monkeypatch.setattr(j, "api_get", lambda path, **kw: _FakeResp(status, {"detail": "x"}))
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "http_error" and r["status"] == status
+
+    # ---- coordinator invariants: outstanding claim, closing guard, nothing after CLI_EXIT
+
+    @pytest.mark.parametrize("op,fields", _APPROVE_ANSWER_ARTIFACTS_CASES)
+    def test_op_is_claimed_in_outstanding_before_dispatch(self, op, fields):
+        h = _Harness()
+        h.coord.handle(j.Command(op, "x1", fields))
+        assert h.coord.outstanding == {"x1": op}
+
+    @pytest.mark.parametrize("op,fields", _APPROVE_ANSWER_ARTIFACTS_CASES)
+    def test_shutdown_claims_a_queued_op_and_writes_its_terminal_record(self, monkeypatch, op, fields):
+        h = _Harness()
+        monkeypatch.setattr(
+            j, "api_post", lambda *a, **kw: _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+        )
+        monkeypatch.setattr(
+            j, "api_get", lambda *a, **kw: _FakeResp(200, {"data": [], "has_more": False, "next_cursor": None})
+        )
+        h.coord.handle(j.Command(op, "x1", fields))
+        h.coord.shutdown("exit", 0)
+        r = next(r for r in h.records() if r["op_id"] == "x1")
+        assert r["type"] == "CLI_ERROR" and r["code"] == "transport_error" and r["reason"] == "closing"
+        n = len(h.records())
+        h.run_answer()  # a late job racing shutdown must emit nothing further
+        assert len(h.records()) == n
+
+    @pytest.mark.parametrize("op,fields", _APPROVE_ANSWER_ARTIFACTS_CASES)
+    def test_op_while_closing_emits_nothing(self, op, fields):
+        h = _Harness()
+        h.coord.phase = "closing"
+        h.coord.handle(j.Command(op, "x1", fields))
+        assert h.records() == [] and h.coord.outstanding == {}
+
+    @pytest.mark.parametrize("op,fields", _APPROVE_ANSWER_ARTIFACTS_CASES)
+    def test_op_after_exit_is_a_noop(self, op, fields):
+        h = _Harness()
+        h.coord.exited = True
+        h.coord.handle(j.Command(op, "x1", fields))
+        assert h.records() == []
+
+    def test_answer_lane_queue_full_is_reported_as_busy(self):
+        h = _Harness()
+        for i in range(j.ANSWER_QUEUE_MAX + 1):
+            h.coord.handle(j.Command("approve", f"a{i}", {"request_id": "r", "decision": "allow"}))
+        assert h.records()[-1]["reason"] == "busy"
+
+    def test_answer_lane_unavailable_is_a_distinct_reason_from_busy(self):
+        """`answer_runner=None` (never wired) refuses outright with its own
+        `reason="unavailable"` — distinct from the lane's `busy` overflow
+        reason (final review Minor 12). A client retrying `busy` forever
+        would never learn the lane simply does not exist."""
+        out = io.BytesIO()
+        coord = j.Coordinator(
+            output=j.Output(out),
+            session_id="s1",
+            turn_runner=lambda c, op_id, text: None,
+            control_runner=lambda fn: None,
+            answer_runner=None,
+            cli_version="test",
+        )
+        coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        assert _records(out)[-1]["reason"] == "unavailable"
 
 
 class TestEnvFloat:
@@ -926,6 +1256,167 @@ class TestOperationDeadlines:
             assert "deadline" in result["result"]["error"]["message"]
             assert recs[-1]["type"] == "CLI_EXIT" and recs[-1]["reason"] == "deleted" and recs[-1]["exit_code"] == 1
             assert h.exits == [1]
+        finally:
+            release.set()
+
+
+class TestCardParkedTurnShutdown:
+    """A turn parked on an approval/question card is still the in-flight turn,
+    so the shutdown path must tell the truth about it the same way it does for
+    any other: `stream_complete: false` and the drops counted so far. Nothing
+    about parking changes `current_op_id`, which is what `_end_turn_locked`
+    reads — this pins that, so a future card-parking change that ended the
+    turn early would be caught here rather than by a client trusting a
+    half-received answer.
+    """
+
+    def test_shutdown_reports_the_live_drop_count_for_a_card_parked_turn(self):
+        h = _Harness()
+        h.coord.handle(j.Command("send", "t1", {"input": "x", "interactive": True}))
+        h.coord.turn_headers("t1")
+        h.coord.turn_record_dropped("t1")
+        h.coord.turn_record_dropped("t1")
+        # the card answer is queued but never run: the turn is parked on it
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        assert "a1" in h.coord.outstanding and h.coord.current_op_id == "t1"
+        h.coord.shutdown("exit", 0)
+        te = next(r for r in h.records() if r["type"] == "TURN_END" and r["op_id"] == "t1")
+        assert te["outcome"] == "cancelled_locally"
+        assert te["stream_complete"] is False and te["dropped_records"] == 2
+        # and the parked answer op still gets its own terminal record
+        closing = next(r for r in h.records() if r["type"] == "CLI_ERROR" and r["op_id"] == "a1")
+        assert closing["reason"] == "closing" and closing["side_effects"] == "possible"
+
+
+class TestAnswerLaneCancellation:
+    """The answer lane speaks the same deadline vocabulary as every other
+    lane: an expired card op has its own HTTP client closed so the request
+    unwinds, and is refused up front once too many earlier ones are still
+    unwinding.
+    """
+
+    def test_approve_deadline_closes_the_calls_own_client(self, monkeypatch):
+        closed, released = threading.Event(), threading.Event()
+
+        class FakeClient:
+            def close(self):
+                closed.set()
+                released.set()
+
+        def fake_post(path, **kw):
+            kw["on_client"](FakeClient())
+            assert released.wait(5), "the deadline never closed the client"
+            raise AgnesTransportError("closed")
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        monkeypatch.setattr(j, "CANCEL_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        assert closed.is_set()
+        assert h.records()[-1]["reason"] == "deadline"
+
+    def test_artifacts_deadline_closes_the_calls_own_client(self, monkeypatch):
+        closed, released = threading.Event(), threading.Event()
+
+        class FakeClient:
+            def close(self):
+                closed.set()
+                released.set()
+
+        def fake_get(path, **kw):
+            kw["on_client"](FakeClient())
+            assert released.wait(5), "the deadline never closed the client"
+            raise AgnesTransportError("closed")
+
+        monkeypatch.setattr(j, "api_get", fake_get)
+        monkeypatch.setattr(j, "HISTORY_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        assert closed.is_set()
+        assert h.records()[-1]["reason"] == "deadline"
+
+    def test_refused_call_is_a_typed_error_on_this_lane_too(self, monkeypatch):
+        monkeypatch.setattr(j, "_ABANDONED_CALLS", j._AbandonedCalls(0))  # always at capacity
+        monkeypatch.setattr(j, "api_get", lambda *a, **kw: pytest.fail("nothing may be dispatched"))
+        monkeypatch.setattr(j, "api_post", lambda *a, **kw: pytest.fail("nothing may be dispatched"))
+        h = _Harness()
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "r", "decision": "allow"}))
+        h.run_answer()
+        r = h.records()[-1]
+        assert r["code"] == "transport_error" and r["reason"] == "abandoned_backlog"
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        h.run_answer()
+        assert h.records()[-1]["reason"] == "abandoned_backlog"
+
+
+class TestAnswerLaneDeadlines:
+    """The answer lane publishes deadlines too, so it gets the same
+    `_call_with_deadline` wall clock `cancel`/`history`/`delete`/`upload`
+    got — and it needs it most: the lane is single-flight, so a trickling
+    `approve`/`answer`/`artifacts` response holds the ONLY answer thread
+    past its published deadline and every card queued behind it is refused
+    `busy` while the user watches an answered card do nothing.
+    """
+
+    @staticmethod
+    def _crawling(started, release, result):
+        def call(*_a, **_kw):
+            started.set()
+            assert release.wait(5), "the abandoned request was never released"
+            return result
+
+        return call
+
+    def test_approve_deadline_frees_the_single_answer_thread(self, monkeypatch):
+        started, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(j, "api_post", self._crawling(started, release, _FakeResp(202, {})))
+        monkeypatch.setattr(j, "CANCEL_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("approve", "a1", {"request_id": "appr-1", "decision": "allow"}))
+        try:
+            h.run_answer()  # returns because the deadline ended it, not the response
+            assert started.is_set()
+            r = h.records()[-1]
+            assert r["type"] == "CLI_ERROR" and r["op"] == "approve" and r["op_id"] == "a1"
+            assert r["code"] == "transport_error" and r["reason"] == "deadline"
+            assert r["side_effects"] == "possible"
+            assert "a1" not in h.coord.outstanding
+        finally:
+            release.set()
+
+    def test_answer_deadline_is_read_from_the_module_at_dispatch(self, monkeypatch):
+        """The per-operation httpx timeout stays as a safeguard, but the
+        record that resolves the op comes from the wall clock."""
+        seen = {}
+
+        def fake_post(path, **kw):
+            seen["timeout"] = kw["timeout"]
+            return _FakeResp(202, {"delivered": True, "outcome": "accepted_local"})
+
+        monkeypatch.setattr(j, "api_post", fake_post)
+        monkeypatch.setattr(j, "CANCEL_DEADLINE_S", 9.0)
+        h = _Harness()
+        h.coord.handle(j.Command("answer", "q1", {"request_id": "ques-1", "answers": {"Q": "A"}, "dismissed": False}))
+        h.run_answer()
+        assert seen["timeout"] == 9.0
+        assert h.records()[-1]["type"] == "OP_RESULT"
+
+    def test_artifacts_deadline_frees_the_single_answer_thread(self, monkeypatch):
+        started, release = threading.Event(), threading.Event()
+        monkeypatch.setattr(j, "api_get", self._crawling(started, release, _FakeResp(200, {})))
+        monkeypatch.setattr(j, "HISTORY_DEADLINE_S", 0.05)
+        h = _Harness()
+        h.coord.handle(j.Command("artifacts", "f1", {}))
+        try:
+            h.run_answer()
+            assert started.is_set()
+            r = h.records()[-1]
+            assert r["type"] == "CLI_ERROR" and r["op"] == "artifacts" and r["op_id"] == "f1"
+            assert r["code"] == "transport_error" and r["reason"] == "deadline"
+            assert r["side_effects"] == "possible"
+            assert "f1" not in h.coord.outstanding
         finally:
             release.set()
 
@@ -1911,16 +2402,60 @@ class TestStdinBounds:
 
     def test_reader_blocks_once_the_queue_is_full(self):
         """The hand-off queue is bounded, so an idle consumer backpressures
-        the producer instead of letting it buffer stdin without limit."""
-        lines: queue.Queue = queue.Queue(maxsize=2)
+        the producer instead of letting it buffer stdin without limit.
+
+        Synchronised on the reader actually being parked in `put` — the queue
+        reports the attempt — rather than on "it is still alive after 0.5 s",
+        and drained with timeouts. The old shape hung for the full pytest
+        timeout on a loaded CI shard: it checked `t.is_alive()` and THEN did a
+        blocking `get()`, so once the reader had put its last item and was on
+        its way out, that `get()` waited forever for an item nobody would
+        send (CI run 35405872692, shard 3).
+        """
+
+        class _ReportingQueue(queue.Queue):
+            """Records every `put` ATTEMPT, so a test can tell "the reader is
+            parked trying to hand item N over" from "the reader has not got
+            there yet" without guessing at a duration."""
+
+            def __init__(self, maxsize: int) -> None:
+                super().__init__(maxsize=maxsize)
+                self.attempts = 0
+                self.attempted = threading.Condition()
+
+            def put(self, item, block=True, timeout=None):  # type: ignore[override]
+                with self.attempted:
+                    self.attempts += 1
+                    self.attempted.notify_all()
+                return super().put(item, block, timeout)
+
+            def wait_for_attempts(self, n: int, timeout: float = 10.0) -> bool:
+                with self.attempted:
+                    return self.attempted.wait_for(lambda: self.attempts >= n, timeout=timeout)
+
+        lines = _ReportingQueue(maxsize=2)
         stream = io.BytesIO(b'{"op":"history","op_id":"h1"}\n' * 10)
         t = threading.Thread(target=j._stdin_reader_thread, args=(stream, lines), daemon=True)
         t.start()
-        t.join(timeout=0.5)
-        assert t.is_alive()  # still blocked in `put`, not racing ahead into memory
-        assert lines.qsize() == 2
-        while t.is_alive():  # drain so the daemon thread finishes cleanly
-            lines.get()
+
+        # Two items fit; the THIRD put is the one that must block.
+        assert lines.wait_for_attempts(3), "the reader never reached its third hand-off"
+        assert t.is_alive(), "the reader exited instead of being held by the full queue"
+        assert lines.qsize() == 2, "the bounded queue accepted more than its maxsize"
+
+        # Drain until the EOF sentinel, never past it: the reader puts exactly
+        # one `None` and then returns, so a `get()` after it would be the hang
+        # this test used to have.
+        seen = 0
+        while True:
+            item = lines.get(timeout=10)
+            if item is None:
+                break
+            seen += 1
+        assert seen == 10, f"every queued line should have been drained, got {seen}"
+
+        t.join(timeout=10)
+        assert not t.is_alive(), "the reader thread outlived its stream"
 
     def test_run_jsonl_queue_is_bounded(self):
         assert j.STDIN_QUEUE_MAX > 0

@@ -339,6 +339,8 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{slug}/sessions": "agent.session.create",
     "POST /api/v1/sessions/{session_id}/cancel": "agent.session.cancel",
     "POST /api/v1/sessions/{session_id}/messages": "agent.session.message",
+    "POST /api/v1/sessions/{session_id}/approvals/{request_id}": "agent.session.approval",
+    "POST /api/v1/sessions/{session_id}/questions/{request_id}": "agent.session.question",
     # -- app.api.agent_webhooks ------------------------------------------------
     "DELETE /api/v1/agents/{slug}/webhooks/{webhook_id}": "agent.webhook.delete",
     "POST /api/v1/agents/{slug}/webhooks": "agent.webhook.create",

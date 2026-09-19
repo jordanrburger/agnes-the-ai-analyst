@@ -82,7 +82,22 @@ _BANNED_SCOPE_FLAGS = {"--remote", "--local", "--server", "--server-side", "--lo
 # read surface, spec §5: the resource is not nameable in the route template,
 # so every read method filters by the caller inside the repo). Writing the
 # marker IS the durable confirmation the WARN otherwise asks for on every PR.
-_AUTHZ_MARKERS = ("require_admin", "require_resource_access", "authz: repository-enforced")
+#
+# `require_session_principal` is an entity-authorizing dependency in its own
+# right, not merely authentication: it resolves `{session_id}` to its session
+# and owning agent, denies anyone who is neither the agent's owner, the
+# session's own creator, nor an agent PAT bound to that exact agent (as a 404,
+# never a 403), and re-checks the caller's CHAT grant via `can_access` on every
+# call. `require_resource_access` cannot express that rule — the entity here is
+# a chat session whose reachability depends on the agent behind it — so listing
+# the dependency is the accurate confirmation rather than an exemption
+# (Devin review round 4 on #2489).
+_AUTHZ_MARKERS = (
+    "require_admin",
+    "require_resource_access",
+    "require_session_principal",
+    "authz: repository-enforced",
+)
 
 _ROUTE_DECORATOR_RE = re.compile(r"@\w+\.(get|post|put|patch|delete)\s*\(")
 _VERSION_RE = re.compile(r'^version\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)

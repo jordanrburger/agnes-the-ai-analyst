@@ -19,7 +19,7 @@ from app.auth.dependencies import _get_db
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
-from app.chat.manager import SENDER_LIMIT_REASONS, ChatManager, ConcurrencyCapHit, SessionNotFound
+from app.chat.manager import APPROVAL_DECISIONS, SENDER_LIMIT_REASONS, ChatManager, ConcurrencyCapHit, SessionNotFound
 from app.chat.message_parts import parts_to_tool_results
 from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
@@ -1462,7 +1462,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                 elif kind == "approval_decision":
                     rid = frame.get("request_id")
                     dec = frame.get("decision")
-                    if isinstance(rid, str) and rid and dec in ("allow", "allow_session", "deny"):
+                    if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
                             await mgr.deliver_approval_decision(chat_id_v, rid, dec, sender_email=user_email)
                         except SessionNotFound:
@@ -1601,7 +1601,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     # is no escalation. Same validation as ws_stream.
                     rid = frame.get("request_id")
                     dec = frame.get("decision")
-                    if isinstance(rid, str) and rid and dec in ("allow", "allow_session", "deny"):
+                    if isinstance(rid, str) and rid and dec in APPROVAL_DECISIONS:
                         try:
                             await mgr.deliver_approval_decision(session_id, rid, dec, sender_email=participant_email)
                         except SessionNotFound:
