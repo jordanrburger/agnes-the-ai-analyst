@@ -2380,21 +2380,20 @@ async def _consume_turn(
                 continue
             if time.monotonic() < deadline:
                 continue
-            _emit(
-                {
-                    "type": "error",
-                    "kind": "turn_idle_timeout",
-                    "message": (
-                        f"no agent activity for {int(idle_seconds)}s; "
-                        "interrupting the turn (a tool call is likely stuck)"
-                    ),
-                }
-            )
-            # Persist whatever the turn already produced: the `done` frame
-            # the outer loop emits next clears the manager's turn buffer,
-            # so without this the partial text the user already saw would
-            # vanish from history (parity with the crash path's
-            # partial-save).
+            # The partial answer goes out BEFORE the error, not after it
+            # (Devin review round 8). `error` maps to a TERMINAL `RUN_ERROR`
+            # on the agent-session SSE stream, and both that stream and the
+            # `--jsonl` client stop consuming at it — a rule several other
+            # orderings in this codebase already depend on (a card's
+            # resolution is emitted ahead of a terminal error for the same
+            # reason). Emitted after it, the text the user had already watched
+            # stream was saved to history but never reached the response that
+            # produced it.
+            #
+            # Persisting it matters either way: the `done` frame the outer
+            # loop emits next clears the manager's turn buffer, so without
+            # this the partial text would vanish from history too (parity
+            # with the crash path's partial-save).
             partial = "\n\n".join(t for t in collected_text if t.strip()) or "".join(streamed_pieces)
             if partial:
                 _emit(
@@ -2414,6 +2413,16 @@ async def _consume_turn(
                         "model": model,
                     }
                 )
+            _emit(
+                {
+                    "type": "error",
+                    "kind": "turn_idle_timeout",
+                    "message": (
+                        f"no agent activity for {int(idle_seconds)}s; "
+                        "interrupting the turn (a tool call is likely stuck)"
+                    ),
+                }
+            )
             try:
                 await client.interrupt()
             except Exception as exc:  # noqa: BLE001 — watchdog must not crash the runner

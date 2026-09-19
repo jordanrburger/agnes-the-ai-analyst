@@ -185,6 +185,54 @@ def test_the_chain_carries_an_approval_round_trip(monkeypatch):
     assert result.answer == "Monthly Recurring Revenue."
 
 
+def test_a_watchdog_partial_answer_reaches_the_client_before_the_error(monkeypatch):
+    """Devin review round 8: the idle watchdog saves the partial answer, but it
+    used to emit it AFTER its `error` — and `RUN_ERROR` is terminal for this
+    stream's consumers, so the saved text never reached the turn that produced
+    it. The runner emits the partial first now; this pins the wire order the
+    client actually depends on."""
+    from cli.commands.chat import _send_turn
+
+    frames = [
+        {"type": "ready"},
+        {"type": "token", "text": "first half"},
+        {"type": "assistant_message", "content": "first half of the analysis"},
+        {"type": "error", "kind": "turn_idle_timeout", "message": "no agent activity for 300s"},
+        {"type": "done"},
+    ]
+    _install_wire(monkeypatch, _wire_bytes(frames))
+    result = _send_turn("sess-e2e", "hang", live_render=False)
+
+    types = [e["type"] for e in result.events]
+    assert "TEXT_MESSAGE_END" in types, "the saved partial answer never reached the client"
+    assert types.index("TEXT_MESSAGE_END") < types.index("RUN_ERROR"), types
+    ends = [e for e in result.events if e["type"] == "TEXT_MESSAGE_END"]
+    assert ends[0]["content"] == "first half of the analysis"
+    assert result.error == "no agent activity for 300s"
+    # What the CLI SHOWS stays what actually streamed (its own documented
+    # rule); the trailing full content wins only when nothing visible did.
+    assert result.answer == "first half"
+
+
+def test_a_watchdog_partial_is_the_answer_when_nothing_streamed(monkeypatch):
+    """The case that motivates the ordering: a turn that produced text only in
+    its trailing frame. After the error that frame is unreachable; before it,
+    it IS the answer the caller gets."""
+    from cli.commands.chat import _send_turn
+
+    frames = [
+        {"type": "ready"},
+        {"type": "assistant_message", "content": "the half I had time to write"},
+        {"type": "error", "kind": "turn_idle_timeout", "message": "no agent activity for 300s"},
+        {"type": "done"},
+    ]
+    _install_wire(monkeypatch, _wire_bytes(frames))
+    result = _send_turn("sess-e2e", "hang", live_render=False)
+
+    assert result.answer == "the half I had time to write"
+    assert result.error == "no agent activity for 300s"
+
+
 def test_an_error_frame_surfaces_as_a_turn_error(monkeypatch):
     from cli.commands.chat import _send_turn
 

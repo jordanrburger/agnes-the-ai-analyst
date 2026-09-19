@@ -36,6 +36,18 @@
 - A duplicate approval decision on the embedded engine no longer terminates the
   stream: the request id is claimed once, and a second decision for it is
   dropped instead of being posted upstream a second time.
+- A turn's lease is renewed from the moment it is acquired, not from the first
+  byte of the response, so a slow sandbox spawn can no longer let it lapse and
+  admit a second turn.
+- Shutdown no longer lets a turn finishing mid-drain start a harvest against a
+  sandbox being torn down, and it settles harvests until none are left rather
+  than in a single pass.
+- A turn stopped by the idle watchdog delivers its partial answer to the caller:
+  the saved text is emitted before the terminal error instead of after it, where
+  no client could still read it.
+- Correcting the same deliverable over and over no longer exhausts a session's
+  artifact budget — only the newest version of each filename counts against it,
+  with a looser ceiling on the whole version history.
 - A large deliverable rewritten to the same length is harvested again: the
   cheap "unchanged" check needs the file's size AND its modification time to
   match what was stored, not the size alone.
