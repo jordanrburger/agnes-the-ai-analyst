@@ -800,3 +800,51 @@ def test_share_forbidden_group_returns_403_not_409(tmp_path, monkeypatch, pg_eng
     )
     assert r.status_code == 403, r.text
     assert r.json()["detail"] == "group_not_shareable"
+
+
+# ---------------------------------------------------------------------------
+# Devin Review on #2599 (security) — concurrent PATCH requests must not each
+# validate against the OTHER's pre-mutation state.
+# ---------------------------------------------------------------------------
+
+
+def test_patch_package_ids_serializes_on_the_same_op_lease_as_identity(tmp_path, monkeypatch, pg_engine):
+    """`data_identity` and `data_package_ids` now share ONE per-slug op
+    lease (previously only a real `data_identity` change took it). Without
+    this, two concurrent PATCH requests on the same app — one flipping
+    identity to `owner`, the other declaring a package — could each read the
+    OTHER's pre-mutation value, each independently pass the broad-share
+    guard, and their combined writes land in exactly the "broadly shared +
+    owner mode + packages declared" state `confirm_broad_share` exists to
+    gate, without either request ever seeing it. Proven here by holding the
+    lease externally (the same lease `deploy_data_app`/`stop_data_app` take)
+    and confirming a `data_package_ids`-only PATCH now blocks on it too."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    data_apps_repo().create(slug="lease-race", name="Lease Race", owner_user_id="owner1", repo_mode="linked")
+
+    from app.api.data_apps import release_op_lease, try_acquire_op_lease
+
+    acquired, holder = try_acquire_op_lease("lease-race")
+    assert acquired
+    try:
+        r = client.patch(
+            "/api/data-apps/lease-race",
+            json={"data_package_ids": ["pkg_aaa"]},
+            headers=_auth(owner_token),
+        )
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"] == "operation_in_progress"
+    finally:
+        release_op_lease("lease-race", holder)
+
+    # Lease released — the same request now proceeds normally.
+    r = client.patch(
+        "/api/data-apps/lease-race",
+        json={"data_package_ids": ["pkg_aaa"]},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["data_package_ids"] == ["pkg_aaa"]

@@ -1596,127 +1596,144 @@ async def patch_data_app(
 
     from src.repositories import RequiresPostgresBackend, use_pg
 
-    # --- Phase 1: validate EVERY requested field before writing ANYTHING. ---
-    # A mixed body (e.g. {"description": ..., "data_package_ids": ...}) must
-    # either apply in full or not at all — interleaving a check with an
-    # earlier field's write let the earlier write persist while the request
-    # as a whole still failed (Devin Review on #2599).
-    previous_identity = data_identity_of(row)
-    if payload.data_identity is not None:
-        _reject_linked(row)
-        if row.get("is_draft"):
-            raise HTTPException(status_code=400, detail="draft_has_no_data_identity")
-        # The column is Postgres-only. Refuse HERE, before the no-op check
-        # below: on DuckDB a request for `'owner'` matches the implicit
-        # default and would otherwise skip `set_data_identity` (the only
-        # other place the backend is checked) and report success for a
-        # setting this instance cannot hold at all (Devin Review on #2383).
-        if not use_pg():
-            raise RequiresPostgresBackend("data_app.data_identity")
+    repo = data_apps_repo()
+    redeploy: dict | None = None
+    # Setting EITHER data_identity or data_package_ids re-checks the exact
+    # broad-share/missing-grant risk below against a snapshot of the row and
+    # its current shares. Without serialization, two concurrent PATCH
+    # requests on the SAME app can each read the OTHER's pre-mutation value:
+    # e.g. request A sets data_identity="owner" while data_package_ids is
+    # still empty (passes — no packages declared yet), request B
+    # concurrently declares a package while identity is still "viewer"
+    # (passes — not owner mode yet); both writes land and the app ends up
+    # broadly shared, owner-mode, with packages declared — exactly the state
+    # `confirm_broad_share` exists to gate, reached without either request
+    # ever seeing it (Devin Review on #2599). The per-slug op lease already
+    # used to serialize a PATCH against a concurrent deploy/stop/wake
+    # (`require_op_lease`) closes this gap too: acquire it up front whenever
+    # this request can change either guarded field, re-read the row once the
+    # lease is held (Phase 1 must validate the LATEST state, not the one
+    # fetched before the lock), and hold it through the write.
+    mutates_guarded_fields = payload.data_identity is not None or payload.data_package_ids is not None
+    op_lease_holder: str | None = None
+    if mutates_guarded_fields:
+        op_lease_holder = require_op_lease(slug)
+        row = repo.get_by_slug(slug) or row
 
-    if payload.data_package_ids is not None:
-        # An internal-hosted app declares this in its own repo's
-        # agnes-config/tables.json, applied at deploy time — a PATCH here
-        # would silently be overwritten by the next deploy, so refuse rather
-        # than accept a value that won't stick. `linked` and `external`
-        # apps have no repo Agnes ever reads, so this is their only write
-        # path (issue #2554; external added on Devin Review on #2599).
-        if row.get("repo_mode") not in ("linked", "external"):
-            raise HTTPException(status_code=400, detail="hosted_app_data_package_ids_via_deploy")
-        if not use_pg():
-            raise RequiresPostgresBackend("data_app.data_package_ids")
+    try:
+        # --- Phase 1: validate EVERY requested field before writing ANYTHING. ---
+        # A mixed body (e.g. {"description": ..., "data_package_ids": ...}) must
+        # either apply in full or not at all — interleaving a check with an
+        # earlier field's write let the earlier write persist while the request
+        # as a whole still failed (Devin Review on #2599).
+        previous_identity = data_identity_of(row)
+        if payload.data_identity is not None:
+            _reject_linked(row)
+            if row.get("is_draft"):
+                raise HTTPException(status_code=400, detail="draft_has_no_data_identity")
+            # The column is Postgres-only. Refuse HERE, before the no-op check
+            # below: on DuckDB a request for `'owner'` matches the implicit
+            # default and would otherwise skip `set_data_identity` (the only
+            # other place the backend is checked) and report success for a
+            # setting this instance cannot hold at all (Devin Review on #2383).
+            if not use_pg():
+                raise RequiresPostgresBackend("data_app.data_identity")
 
-    if payload.data_identity is not None or payload.data_package_ids is not None:
-        # Re-check the exact risks `_guard_data_app_broad_share`
-        # (`app/api/sharing.py`) guards at share-time: setting EITHER field
-        # here can reach the same "broadly shared + owner mode + packages
-        # declared" state, or newly declare a package the existing audience
-        # has no grant on, on an app that was already shared BEFORE either
-        # field was set — states the sharing endpoint never sees again
-        # (issue #2554 — the sharing-time-only check has this exact gap).
-        from app.services.library_sharing import current_share_group_ids
-        from src.data_apps.packages import missing_package_grants
+        if payload.data_package_ids is not None:
+            # An internal-hosted app declares this in its own repo's
+            # agnes-config/tables.json, applied at deploy time — a PATCH here
+            # would silently be overwritten by the next deploy, so refuse rather
+            # than accept a value that won't stick. `linked` and `external`
+            # apps have no repo Agnes ever reads, so this is their only write
+            # path (issue #2554; external added on Devin Review on #2599).
+            if row.get("repo_mode") not in ("linked", "external"):
+                raise HTTPException(status_code=400, detail="hosted_app_data_package_ids_via_deploy")
+            if not use_pg():
+                raise RequiresPostgresBackend("data_app.data_package_ids")
 
-        previous_package_ids = declared_package_ids_of(row)
-        effective_identity = payload.data_identity if payload.data_identity is not None else previous_identity
-        effective_package_ids = (
-            payload.data_package_ids if payload.data_package_ids is not None else previous_package_ids
-        )
-        share_group_ids = list(current_share_group_ids("data_app", slug))
-        # Both checks below only fire when THIS mutation actually WIDENS the
-        # risk — an unchanged identity (resending the already-stored value)
-        # or a narrowed/unchanged package list introduces nothing new, and
-        # demanding confirmation for a no-op made the endpoint impossible to
-        # PATCH idempotently (Devin Review on #2599, round 5).
-        identity_newly_becomes_owner = payload.data_identity == "owner" and previous_identity != "owner"
-        newly_added_package_ids = (
-            [p for p in payload.data_package_ids if p not in previous_package_ids]
-            if payload.data_package_ids is not None
-            else []
-        )
-        mutation_widens_owner_risk = identity_newly_becomes_owner or bool(newly_added_package_ids)
-        if (
-            mutation_widens_owner_risk
-            and not payload.confirm_broad_share
-            and broad_share_risk(effective_package_ids, effective_identity, share_group_ids)
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "broad_share_needs_confirmation",
-                    "data_package_ids": effective_package_ids,
-                    "hint": (
-                        "This app is already shared broadly, and this update would leave it in "
-                        "'owner' data identity with data packages declared: every viewer will see "
-                        f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
-                        "their own. Resend with confirm_broad_share=true to proceed anyway."
-                    ),
-                },
+        if payload.data_identity is not None or payload.data_package_ids is not None:
+            # Re-check the exact risks `_guard_data_app_broad_share`
+            # (`app/api/sharing.py`) guards at share-time: setting EITHER field
+            # here can reach the same "broadly shared + owner mode + packages
+            # declared" state, or newly declare a package the existing audience
+            # has no grant on, on an app that was already shared BEFORE either
+            # field was set — states the sharing endpoint never sees again
+            # (issue #2554 — the sharing-time-only check has this exact gap).
+            from app.services.library_sharing import current_share_group_ids
+            from src.data_apps.packages import missing_package_grants
+
+            previous_package_ids = declared_package_ids_of(row)
+            effective_identity = payload.data_identity if payload.data_identity is not None else previous_identity
+            effective_package_ids = (
+                payload.data_package_ids if payload.data_package_ids is not None else previous_package_ids
             )
-        # The missing-grant check is identity-independent (an app queries
-        # real package tables in either mode) and only cares about PACKAGES
-        # newly declared by this mutation, not the full resulting list — a
-        # narrowed or unchanged list can never introduce a new ungranted
-        # package, and checking the full list re-flagged an already-declared
-        # package the caller had already confirmed past (Devin Review on
-        # #2599, round 5).
-        if newly_added_package_ids:
-            missing = missing_package_grants(newly_added_package_ids, share_group_ids)
-            if not payload.confirm_broad_share and missing:
+            share_group_ids = list(current_share_group_ids("data_app", slug))
+            # Both checks below only fire when THIS mutation actually WIDENS the
+            # risk — an unchanged identity (resending the already-stored value)
+            # or a narrowed/unchanged package list introduces nothing new, and
+            # demanding confirmation for a no-op made the endpoint impossible to
+            # PATCH idempotently (Devin Review on #2599, round 5).
+            identity_newly_becomes_owner = payload.data_identity == "owner" and previous_identity != "owner"
+            newly_added_package_ids = (
+                [p for p in payload.data_package_ids if p not in previous_package_ids]
+                if payload.data_package_ids is not None
+                else []
+            )
+            mutation_widens_owner_risk = identity_newly_becomes_owner or bool(newly_added_package_ids)
+            if (
+                mutation_widens_owner_risk
+                and not payload.confirm_broad_share
+                and broad_share_risk(effective_package_ids, effective_identity, share_group_ids)
+            ):
                 raise HTTPException(
                     status_code=409,
                     detail={
-                        "error": "recipient_missing_package_grant",
-                        "missing_package_grants": missing,
+                        "error": "broad_share_needs_confirmation",
+                        "data_package_ids": effective_package_ids,
                         "hint": (
-                            "This app is already shared broadly, and this update would newly declare "
-                            "data package(s) that one or more of the existing audience's groups do not "
-                            "hold a grant on: "
-                            + "; ".join(
-                                f"{package_id} (missing for {', '.join(sorted(groups))})"
-                                for package_id, groups in sorted(missing.items())
-                            )
-                            + ". Resend with confirm_broad_share=true to proceed anyway, or grant those "
-                            "groups access to the missing package(s) first."
+                            "This app is already shared broadly, and this update would leave it in "
+                            "'owner' data identity with data packages declared: every viewer will see "
+                            f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
+                            "their own. Resend with confirm_broad_share=true to proceed anyway."
                         ),
                     },
                 )
+            # The missing-grant check is identity-independent (an app queries
+            # real package tables in either mode) and only cares about PACKAGES
+            # newly declared by this mutation, not the full resulting list — a
+            # narrowed or unchanged list can never introduce a new ungranted
+            # package, and checking the full list re-flagged an already-declared
+            # package the caller had already confirmed past (Devin Review on
+            # #2599, round 5).
+            if newly_added_package_ids:
+                missing = missing_package_grants(newly_added_package_ids, share_group_ids)
+                if not payload.confirm_broad_share and missing:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "error": "recipient_missing_package_grant",
+                            "missing_package_grants": missing,
+                            "hint": (
+                                "This app is already shared broadly, and this update would newly declare "
+                                "data package(s) that one or more of the existing audience's groups do not "
+                                "hold a grant on: "
+                                + "; ".join(
+                                    f"{package_id} (missing for {', '.join(sorted(groups))})"
+                                    for package_id, groups in sorted(missing.items())
+                                )
+                                + ". Resend with confirm_broad_share=true to proceed anyway, or grant those "
+                                "groups access to the missing package(s) first."
+                            ),
+                        },
+                    )
 
-    # --- Phase 2: every check passed — now write. ---
-    repo = data_apps_repo()
-    redeploy: dict | None = None
-    # Identity FIRST: a redeploy failure leaves the row in `error`, which a
-    # subsequent description/package write should still be allowed to land
-    # on top of (they're independent columns) — order here is not a
-    # validation concern anymore, just a legacy write ordering kept as-is.
-    if payload.data_identity is not None:
-        if payload.data_identity != previous_identity:
-            # The op lease is taken BEFORE the column write, so a concurrent
-            # deploy/stop/wake answers 409 `operation_in_progress` with
-            # nothing changed — never a flipped row whose container was not
-            # re-baked and whose audit row was lost to the exception path.
-            holder = require_op_lease(slug)
-            try:
+        # --- Phase 2: every check passed — now write. ---
+        # Identity FIRST: a redeploy failure leaves the row in `error`, which a
+        # subsequent description/package write should still be allowed to land
+        # on top of (they're independent columns) — order here is not a
+        # validation concern anymore, just a legacy write ordering kept as-is.
+        if payload.data_identity is not None:
+            if payload.data_identity != previous_identity:
                 repo.set_data_identity(slug, payload.data_identity)  # RequiresPostgresBackend -> 501 on DuckDB
                 redeploy = await _redeploy_for_data_identity_locked(repo.get_by_slug(slug) or row)
                 _audit(
@@ -1726,24 +1743,25 @@ async def patch_data_app(
                     f"data_app:{slug}",
                     {"from": previous_identity, "to": payload.data_identity, "redeploy": redeploy},
                 )
-            finally:
-                release_op_lease(slug, holder)
-        else:
-            redeploy = {"triggered": False}
+            else:
+                redeploy = {"triggered": False}
 
-    if payload.description is not None:
-        repo.set_description_override(slug, payload.description)
-        _audit(conn, user["id"], "data_app.set_description", f"data_app:{slug}", {})
+        if payload.description is not None:
+            repo.set_description_override(slug, payload.description)
+            _audit(conn, user["id"], "data_app.set_description", f"data_app:{slug}", {})
 
-    if payload.data_package_ids is not None:
-        repo.set_data_package_ids(slug, payload.data_package_ids)
-        _audit(
-            conn,
-            user["id"],
-            "data_app.set_data_package_ids",
-            f"data_app:{slug}",
-            {"count": len(payload.data_package_ids)},
-        )
+        if payload.data_package_ids is not None:
+            repo.set_data_package_ids(slug, payload.data_package_ids)
+            _audit(
+                conn,
+                user["id"],
+                "data_app.set_data_package_ids",
+                f"data_app:{slug}",
+                {"count": len(payload.data_package_ids)},
+            )
+    finally:
+        if op_lease_holder is not None:
+            release_op_lease(slug, op_lease_holder)
 
     out = _serialize(_get_row_or_404(slug))
     if redeploy is not None:

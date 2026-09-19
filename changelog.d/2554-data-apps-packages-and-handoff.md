@@ -62,3 +62,11 @@
   200 characters) on both write paths — the `PATCH` body and a hosted app's
   `agnes-config/tables.json` — since every id is echoed back verbatim in API
   responses, MCP tool results, and sharing-guard hint messages.
+- **`PATCH /api/data-apps/{slug}` now serializes on the same per-slug lock
+  for `data_identity` and `data_package_ids`.** Previously only a real
+  `data_identity` change took the app's operation lease; two concurrent
+  PATCH requests on the same app (one flipping identity, the other
+  declaring a package) could each validate against the OTHER's
+  pre-mutation state and combine into the exact "broadly shared + owner
+  mode + packages declared" state `confirm_broad_share` exists to gate,
+  without either request ever seeing it.
