@@ -3,8 +3,9 @@
 One structured, **redacted** snapshot of the instance an operator can attach
 to a support ticket: build fingerprint, schema/migration verdict, per-source
 sync rollup with a capped sample of failing tables, data-dir disk usage,
-process signals, retrieval mode, and secret *presence* (names and booleans
-only — never values; the redaction test pins this).
+process signals, retrieval mode, the outbound support-mirror's configuration
+state, and secret *presence* (names and booleans only — never values; the
+redaction test pins this).
 
 Unlike its sibling ``instance_doctor`` (the new-instance deployment gate,
 active checks with pass/fail verdicts), this module *collects state*: the
@@ -79,6 +80,15 @@ SECRET_ENV_NAMES = (
     "SLACK_APP_TOKEN",
     "SLACK_SIGNING_SECRET",
     "TELEGRAM_BOT_TOKEN",
+    # The support mirror's two credentials, in opposite directions:
+    # AGNES_SUPPORT_INTAKE_SECRET authenticates this instance TO the tracker,
+    # AGNES_SUPPORT_PUSH_SECRET authenticates the tracker to this instance.
+    # Presence alone is not the whole answer here — both have a length floor
+    # that makes a set-but-short value read as unset — so `support_mirror`
+    # below carries the shape. Together they distinguish "absent" from "set
+    # but refused", which a boolean cannot (#2666).
+    "AGNES_SUPPORT_INTAKE_SECRET",
+    "AGNES_SUPPORT_PUSH_SECRET",
 )
 
 
@@ -285,6 +295,55 @@ def _collect_secrets() -> dict:
     return {name: bool(os.environ.get(name)) for name in SECRET_ENV_NAMES}
 
 
+def _collect_support_mirror() -> dict:
+    """Whether issue reports leave this instance, and what stops them if not.
+
+    The gap the bundle could not previously show (#2666): on an instance
+    that accepted reports and mirrored none of them, every section here was
+    green and none of them was about the mirror. ``secrets`` alone cannot
+    answer it either — it reads ``os.environ`` only, so it misses the values
+    that live under ``support:`` in ``instance.yaml``, and its booleans call
+    a secret under ``support_config.MIN_SECRET_LENGTH`` present when the
+    sender treats it as unset.
+
+    **Names and reasons, never values** — the same posture as every other
+    section. ``outbound_gap`` is a list of ``(variable, why)``; the ``why``
+    is a fixed sentence written here in this repository, not anything read
+    off the instance, so nothing an operator configured can travel in it.
+    Paired with the ``secrets`` booleans, a reader can tell the two states
+    apart that matter most: absent (``secrets`` false, named in the gap)
+    from set-but-refused (``secrets`` true, still named in the gap).
+
+    **The verdict rides in ``status``**, not in a field beside it, because
+    that is this bundle's contract: ``_collect_retrieval`` puts its degraded
+    mode there too, and a consumer that scans section statuses for a non-ok
+    — the obvious way to write a health rollup — would otherwise read a
+    fully green bundle on exactly the half-configured instance this section
+    exists for (#898's "degradations are loud").
+
+    It is the same ``support_config.outbound_status()`` the new-instance
+    doctor's ``support-mirror`` check grades on, so a bundle and a deploy
+    gate looking at one instance cannot disagree — and ``agnes doctor``,
+    which renders this on somebody's laptop with no access to the
+    configuration, has nothing left to re-grade.
+
+    ``outbound_status`` never returns ``error``, deliberately, so a reader
+    can still tell a verdict here from ``_isolated``'s crash row, which
+    always does.
+
+    The inbound half is reported separately because it is a separate
+    decision — an instance may legitimately receive changes and send
+    nothing (``support_config.configured``).
+    """
+    from app import support_config
+
+    return {
+        "status": support_config.outbound_status(),
+        "outbound_gap": [{"variable": name, "why": why} for name, why in support_config.outbound_gap()],
+        "inbound_configured": support_config.configured(),
+    }
+
+
 def _isolated(name: str, fn: Callable[[], dict]) -> dict:
     try:
         return fn()
@@ -308,5 +367,6 @@ def build_support_bundle() -> dict:
         "sync": _isolated("sync", _collect_sync),
         "disk": _isolated("disk", _collect_disk),
         "process": _isolated("process", _collect_process),
+        "support_mirror": _isolated("support_mirror", _collect_support_mirror),
         "secrets": _isolated("secrets", _collect_secrets),
     }
