@@ -1018,6 +1018,25 @@ async def memory_next_actions(
 #: — from its early check AND from the conditional delete that actually
 #: enforces the rule, so a caller cannot tell (or need to tell) which of the
 #: two refused.
+def _teardown_failed(reason: str, *, action: str) -> HTTPException:
+    """The one `409 teardown_failed` both lifecycle routes answer with.
+
+    `action` only shapes the sentence; `reason` is the machine field an
+    operator reads (`coordination_unavailable` says "your Redis", not "a
+    stuck sandbox")."""
+    return HTTPException(
+        409,
+        detail={
+            "error": "teardown_failed",
+            "reason": reason,
+            "message": (
+                f"This conversation's sandbox could not be stopped, so it was not {action}. "
+                "Try again in a moment."
+            ),
+        },
+    )
+
+
 _NOT_ARCHIVED_DETAIL = {
     "error": "not_archived",
     "message": "Archive this conversation before deleting it permanently.",
@@ -1239,7 +1258,17 @@ async def set_session_archived(
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
     if body.archived:
-        await _kill_quietly(request, chat_id, reason="user_archive")
+        # Archiving is not a teardown PROMISE, but it must not hide a live
+        # sandbox: an archived conversation leaves the normal history, so a
+        # runner that survived it is attached to something nobody looks at
+        # (Devin Review on #2529, round 19). This REVERSES round 15's
+        # fire-and-forget archive — the row surviving is not enough when the
+        # row is exactly what stops being visible — so archive now waits for
+        # the same confirmation the permanent delete does, and refuses
+        # rather than hiding the conversation.
+        torn_down, why = await _kill_quietly(request, chat_id, reason="user_archive", confirm=True)
+        if not torn_down:
+            raise _teardown_failed(why, action="archived")
         repo.archive_session(chat_id)
         # F4 (audit-full-coverage plan, Task 8): direct safety net alongside
         # the kill()-path finalize hook above — best-effort, never blocks
@@ -1308,20 +1337,7 @@ async def delete_session_permanently(
     # gets a typed, retryable refusal instead of a silent half-delete.
     torn_down, why = await _kill_quietly(request, chat_id, reason="user_delete", confirm=True)
     if not torn_down:
-        raise HTTPException(
-            409,
-            detail={
-                "error": "teardown_failed",
-                # WHY it could not be confirmed — an operator reading
-                # `coordination_unavailable` knows this is their Redis, not
-                # a stuck sandbox.
-                "reason": why,
-                "message": (
-                    "This conversation's sandbox could not be stopped, so it was not deleted. "
-                    "Try again in a moment."
-                ),
-            },
-        )
+        raise _teardown_failed(why, action="deleted")
     if not repo.hard_delete_session(chat_id, require_archived=require_archived):
         # The row was archived when we looked and is not any more: a restore
         # landed during the teardown above. The delete refused itself.
@@ -1796,11 +1812,14 @@ async def archive_session(
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
         raise HTTPException(404)
-    mgr = _get_manager(request)
-    try:
-        await mgr.kill(chat_id, reason="user_archive")
-    except Exception:
-        logger.exception("kill on archive failed for %s", chat_id)
+    # The same rule as `PUT /archived` above — this route archives too, so it
+    # must not hide a live sandbox either. Through `_kill_quietly` rather
+    # than `_get_manager` so the role-split shapes work here as well: a
+    # replica with no manager forwards to the owning gateway instead of
+    # answering 503 for a conversation it simply does not host.
+    torn_down, why = await _kill_quietly(request, chat_id, reason="user_archive", confirm=True)
+    if not torn_down:
+        raise _teardown_failed(why, action="archived")
     repo.archive_session(chat_id)
     # F4 (audit-full-coverage plan, Task 8): direct safety net alongside the
     # kill()-path finalize hook above — best-effort, never blocks archive.

@@ -86,6 +86,11 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **Archiving a conversation cannot leave its sandbox running unnoticed.**
+  Archiving takes a conversation out of your history, so if its sandbox
+  cannot be stopped (or, on a split deployment, the process that owns it
+  does not confirm) the request is now refused and the conversation stays
+  visible, instead of disappearing with a runner still attached.
 - **On a split deployment, permanently deleting a conversation stops its
   sandbox.** Whenever another process is the one running the conversation —
   whether or not this one could run conversations at all — the delete asks

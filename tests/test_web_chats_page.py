@@ -612,22 +612,47 @@ class TestArchiveRestoreDelete:
         assert asyncio.run(chat_api._kill_quietly(_req(_Fine()), "c1", reason="t"))[0] is True
         assert asyncio.run(chat_api._kill_quietly(_req(_Boom()), "c1", reason="t")) == (False, "kill_failed")
 
-    def test_archive_still_succeeds_when_the_teardown_fails(self, web_client, admin_cookie, monkeypatch):
-        """The other half: archiving is bookkeeping on a row that SURVIVES,
-        so a sandbox left behind is still reachable through it — a failed
-        kill must not block the archive."""
+    def test_archive_refuses_when_the_teardown_failed(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 19 REVERSES round 15's fire-and-forget archive.
+
+        The old reasoning was "the row survives, so a sandbox left behind is
+        still reachable through it" — but archiving is exactly what takes the
+        row out of normal history, so a surviving runner ends up attached to
+        something nobody looks at. A failed teardown now refuses the archive
+        and the conversation stays live (visible)."""
         _enable_chat(web_client, monkeypatch)
         sid = _seed(web_client, title="Archive me anyway")
 
         import app.api.chat as chat_api
 
         async def _teardown_fails(request, chat_id, *, reason, confirm=False):
+            assert confirm is True, "archive must ask for confirmation now"
             return False, "kill_failed"
 
         monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
         r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
-        assert r.status_code == 200, r.text
-        assert web_client.app.state.chat_repo.get_session(sid).archived is True
+        assert r.status_code == 409, r.text
+        body = r.json()["detail"]
+        assert body["error"] == "teardown_failed" and body["reason"] == "kill_failed"
+        assert web_client.app.state.chat_repo.get_session(sid).archived is False
+
+    def test_the_legacy_soft_delete_refuses_on_a_failed_teardown_too(self, web_client, admin_cookie, monkeypatch):
+        """`DELETE /sessions/{id}` archives as well, so it carries the same
+        rule — and now reaches a remote owner instead of 503-ing on a replica
+        that simply does not host the conversation."""
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Soft delete me")
+
+        import app.api.chat as chat_api
+
+        async def _teardown_fails(request, chat_id, *, reason, confirm=False):
+            return False, "remote_teardown_unconfirmed"
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
+        r = web_client.delete(f"/api/chat/sessions/{sid}", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert web_client.app.state.chat_repo.get_session(sid).archived is False
 
     def test_the_delete_holds_the_lifecycle_lock_across_its_whole_sequence(self, web_client):
         """Devin #2529 round 11, the mechanism itself.
@@ -789,10 +814,11 @@ class TestArchiveRestoreDelete:
         assert r.status_code == 204, r.text
         assert web_client.app.state.chat_repo.get_session(sid) is None
 
-    def test_archive_forwards_but_does_not_wait_for_confirmation(self, web_client, admin_cookie, monkeypatch):
-        """Archive keeps its row, so a sandbox left behind stays reachable
-        through it — it forwards the kill and moves on rather than blocking
-        on an owner that may be slow."""
+    def test_archive_waits_for_the_owners_acknowledgement(self, web_client, admin_cookie, monkeypatch):
+        """Round 19: archive uses the SAME confirmation the permanent delete
+        does — the owner acks the teardown, and only then does the
+        conversation leave the history."""
+        import app.api.chat as chat_api
         from app.chat import inbound, routing
 
         _enable_chat(web_client, monkeypatch)
@@ -803,16 +829,58 @@ class TestArchiveRestoreDelete:
 
         async def _publish(chat_id, command, *, reason=None, extra=None):
             published.append(command)
+            inbound.publish_kill_ack(chat_id, ok=True)
             return 1
 
         monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
 
         r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
         assert r.status_code == 200, r.text
         assert published == ["kill"]
         assert web_client.app.state.chat_repo.get_session(sid).archived is True
+
+    def test_archive_refuses_when_the_owner_acks_a_failure(self, web_client, admin_cookie, monkeypatch):
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Owner could not stop it")
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            inbound.publish_kill_ack(chat_id, ok=False, reason="RuntimeError: docker daemon unreachable")
+            return 1
+
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["reason"] == "remote_teardown_unconfirmed"
+        assert web_client.app.state.chat_repo.get_session(sid).archived is False
+
+    def test_restoring_is_never_blocked_by_a_teardown(self, web_client, admin_cookie, monkeypatch):
+        """Un-archiving tears nothing down — it must not be refused for a
+        sandbox that could not be stopped."""
+        import app.api.chat as chat_api
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Bring me back")
+        repo = web_client.app.state.chat_repo
+        repo.archive_session(sid)
+
+        async def _teardown_fails(request, chat_id, *, reason, confirm=False):
+            raise AssertionError("restore must not attempt a teardown")
+
+        monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": False}, cookies=admin_cookie)
+        assert r.status_code == 200, r.text
+        assert repo.get_session(sid).archived is False
 
     def test_a_remote_owner_is_confirmed_even_when_a_local_manager_exists(self, web_client, admin_cookie, monkeypatch):
         """Devin #2529 round 16: with a manager present but ANOTHER gateway
@@ -1032,9 +1100,11 @@ class TestArchiveRestoreDelete:
         assert killed == [sid]
         assert web_client.app.state.chat_repo.get_session(sid) is None
 
-    def test_archive_survives_a_coordination_outage(self, web_client, admin_cookie, monkeypatch):
-        """Archive keeps its row, so an unknown ownership is not a reason to
-        refuse it — it does what it can locally and moves on."""
+    def test_archive_refuses_during_a_coordination_outage(self, web_client, admin_cookie, monkeypatch):
+        """Round 19: unknown ownership is unknown for archive too. Hiding a
+        conversation whose sandbox may be running elsewhere is the thing
+        this rule exists to prevent, so the archive is refused and the
+        conversation stays visible."""
         from app.chat import routing
 
         _enable_chat(web_client, monkeypatch)
@@ -1050,8 +1120,29 @@ class TestArchiveRestoreDelete:
         monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, False))
 
         r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["reason"] == "coordination_unavailable"
+        assert killed == [], "ownership is unknown, so nothing is torn down on a guess"
+        assert web_client.app.state.chat_repo.get_session(sid).archived is False
+
+    def test_archive_takes_the_local_path_without_coordination(self, web_client, admin_cookie, monkeypatch):
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Single-process archive")
+        killed: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "memory")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, False))
+
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
         assert r.status_code == 200, r.text
-        assert killed == [sid], "archive still tears down what it can reach"
+        assert killed == [sid]
         assert web_client.app.state.chat_repo.get_session(sid).archived is True
 
     def test_repo_restore_and_hard_delete_are_idempotent_and_honest(self, web_client, monkeypatch):

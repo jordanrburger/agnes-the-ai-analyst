@@ -3599,7 +3599,13 @@ field ever being non-empty.
   conversation that moves ahead of the boundary between pages is not chased
   — but no row is served twice.
 - /api/chat/sessions/{chat_id}
-- /api/chat/sessions/{chat_id}/archived
+- /api/chat/sessions/{chat_id}/archived — `PUT {archived}`. Archiving takes
+  a conversation out of the normal history, so it must not leave a sandbox
+  running behind it: `{"archived": true}` (and the legacy soft delete
+  `DELETE /api/chat/sessions/{chat_id}`) stop the sandbox first and answer
+  the same `409 teardown_failed` — with the same `reason` vocabulary — when
+  that cannot be confirmed, leaving the conversation live and visible.
+  `{"archived": false}` tears nothing down and is never refused for it.
 - /api/chat/sessions/{chat_id}/cost
 - /api/chat/sessions/{chat_id}/feedback
 - /api/chat/sessions/{chat_id}/next-actions/accept
