@@ -370,10 +370,29 @@ def test_comments_still_run_when_reports_use_their_whole_slice(state_backend, se
 
     sent: list[str] = []
 
+    # **A controlled clock, not a real one.** The report phase must actually
+    # SPEND its slice, or the mutation "comments inherit the report deadline"
+    # passes for free — but spending it by sleeping against `time.monotonic()`
+    # made the assertion a race. The tick needs ~66 ms of a 100 ms budget on a
+    # quiet runner, so ~49 ms of stall anywhere before the comment phase
+    # starves it, and a loaded merge-queue runner supplies that easily: this
+    # ejected #2672 from the queue while passing on its own run (#2673).
+    # Advancing a fake clock by exactly one report slice makes the boundary
+    # the test is about exact, and kills the same mutation deterministically.
+    # Only the worker's budget clock is faked; the repo and `_make_due` keep
+    # real time.
+    class _Clock:
+        def __init__(self):
+            self.now = 0.0
+
+        def monotonic(self):
+            return self.now
+
+    clock = _Clock()
+    monkeypatch.setattr(worker, "time", clock)
+
     def _slow_refusal(row):
-        # The report phase must actually SPEND its slice, or the mutation
-        # "comments inherit the report deadline" passes for free.
-        time.sleep(0.05)
+        clock.now += 0.05  # one whole report slice, to the microsecond
         return sender.SendResult()
 
     monkeypatch.setattr(sender, "post_file", _slow_refusal)  # tracker refuses new tickets
@@ -385,9 +404,12 @@ def test_comments_still_run_when_reports_use_their_whole_slice(state_backend, se
     monkeypatch.setattr(worker, "_tick_budget_seconds", lambda: 0.1)
 
     _make_due()
-    _run()
+    result = _run()
 
     assert sent == [reply["id"]], "comments were starved by the report phase"
+    # The report phase really did exhaust its slice — without this the
+    # assertion above could pass on a tick that never filled the window.
+    assert result["deadline_reached"] is True
 
 
 def test_the_handler_skips_rather_than_fails_on_a_duckdb_instance(state_backend, seeded_app_both, monkeypatch):
@@ -415,9 +437,76 @@ def test_a_url_without_a_secret_reads_as_unconfigured(state_backend, seeded_app_
     after the boot warning."""
     _pg_only(state_backend)
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
     monkeypatch.delenv("AGNES_SUPPORT_INTAKE_SECRET", raising=False)
 
     assert _run() == {"skipped": "not_configured"}
+
+
+def test_a_missing_cutover_skips_the_report_phase_and_says_so(state_backend, seeded_app_both, monkeypatch):
+    """#2669: an absent cutover means "mirror no report", so the query that
+    could only come back empty is not asked at all.
+
+    The tick is NOT skipped, though - see the comment test below.
+    """
+    _pg_only(state_backend)
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    monkeypatch.delenv("AGNES_SUPPORT_CUTOVER_AT", raising=False)
+    _quiet_write_path(monkeypatch)
+    _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+
+    def _never(*_a, **_kw):
+        raise AssertionError("the report query ran with no cutover configured")
+
+    monkeypatch.setattr(type(_repo()), "list_pending_reports", _never)
+    result = _run()
+    assert result["reports_skipped"] == "no_cutover"
+    assert result["reports_sent"] == 0
+
+
+def test_an_unparseable_cutover_skips_the_report_phase_too(state_backend, seeded_app_both, monkeypatch):
+    """`cutover_at()` returns None for a typo, and None mirrors nothing."""
+    _pg_only(state_backend)
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "last tuesday")
+
+    assert _run()["reports_skipped"] == "no_cutover"
+
+
+def test_a_missing_cutover_still_retries_a_comment_on_a_report_that_filed(
+    state_backend, seeded_app_both, configured, monkeypatch
+):
+    """The regression a cutover-wide gate would have introduced.
+
+    An instance mirrors for months, then the cutover is removed or typo'd.
+    `list_pending_comments` takes no cutover and `_deliver_comment` never
+    consults one - it asks only that the report already carry an
+    `external_key` - so a reporter's follow-up here is genuinely
+    deliverable. A gate that read an absent cutover as "not configured"
+    would skip the tick, the scheduler row would be gone, and a
+    transiently-failed comment would never be retried. Silently, which is
+    the exact failure class this change exists to end.
+    """
+    _pg_only(state_backend)
+    import app.services.support_sender as sender
+
+    # File the report and its comment WHILE a cutover is configured.
+    _quiet_write_path(monkeypatch)
+    row = _file(seeded_app_both["client"], seeded_app_both["analyst_token"])
+    monkeypatch.setattr(sender, "post_file", lambda r: sender.SendResult(external_id="SUP-9"))
+    _make_due()
+    assert _run()["reports_sent"] == 1
+    _comment(seeded_app_both["client"], row["id"], seeded_app_both["analyst_token"], "a follow-up")
+
+    # Now the cutover goes away. The comment is still deliverable.
+    monkeypatch.delenv("AGNES_SUPPORT_CUTOVER_AT", raising=False)
+    monkeypatch.setattr(sender, "post_comment", lambda c: sender.SendResult(external_id="C-1"))
+    _make_due()
+    result = _run()
+    assert result.get("skipped") is None, "the tick must not be skipped over a missing cutover"
+    assert result["comments_sent"] == 1
 
 
 def test_the_comment_phase_stops_at_the_deadline_too(state_backend, seeded_app_both, configured, monkeypatch):

@@ -11,6 +11,16 @@ interval for the handler to refuse:
   the handler can only skip, and a standing red job says nothing an operator
   can act on.
 
+The row and the handler's own re-check read ONE predicate,
+``support_config.outbound_can_reach_tracker()``, so they cannot restate the
+condition differently and drift (#2669).
+
+**An absent cutover is deliberately NOT one of the three.** It switches off
+the report phase, not the tick: the comment phase never consults a cutover,
+so an instance that lost its cutover still has deliverable reporter
+follow-ups on reports that already filed, and dropping this row would leave
+a transiently-failed one unretried for ever.
+
 Same registration discipline as ``test_scheduler_next_action_mining_row.py``:
 absent config means no scheduler row at all rather than a guessed cadence.
 """
@@ -22,6 +32,7 @@ import pytest
 _ROW = "support-sync"
 _URL = "https://intake.example.com/x1"
 _SECRET = "s" * 40
+_CUTOVER = "2026-01-01"
 
 
 @pytest.fixture
@@ -44,6 +55,7 @@ def _rows():
 def test_row_present_when_configured_on_postgres(monkeypatch, _pg):
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", _URL)
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", _SECRET)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", _CUTOVER)
     from services.scheduler.__main__ import _ENQUEUE_BODIES, build_jobs
 
     assert _schedule() is not None
@@ -65,6 +77,7 @@ def test_row_absent_when_the_secret_is_missing(monkeypatch, _pg):
     configured — registering it would be a job every interval doing nothing,
     silently."""
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", _URL)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", _CUTOVER)
     monkeypatch.delenv("AGNES_SUPPORT_INTAKE_SECRET", raising=False)
 
     assert _schedule() is None
@@ -75,6 +88,7 @@ def test_row_absent_when_the_secret_is_too_short(monkeypatch, _pg):
     """`support_config` treats a sub-32-character secret as unset, so the
     scheduler must agree rather than register a row that cannot send."""
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", _URL)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", _CUTOVER)
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "tooshort")
 
     assert _schedule() is None
@@ -87,6 +101,7 @@ def test_row_absent_on_duckdb(monkeypatch):
     operator cannot act on."""
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", _URL)
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", _SECRET)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", _CUTOVER)
     monkeypatch.setattr("src.repositories.use_pg", lambda: False)
 
     assert _schedule() is None
@@ -96,6 +111,37 @@ def test_row_absent_on_duckdb(monkeypatch):
 def test_the_cadence_follows_the_configured_retry_interval(monkeypatch, _pg):
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", _URL)
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", _SECRET)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", _CUTOVER)
     monkeypatch.setenv("AGNES_SUPPORT_RETRY_INTERVAL", "3600")
 
     assert _schedule() == "every 1h"
+
+
+def test_the_row_survives_a_missing_cutover_so_comments_still_retry(monkeypatch, _pg):
+    """#2669 asked for the row to go when only the cutover is missing. It
+    must not.
+
+    `list_pending_comments` takes no cutover and `_deliver_comment` never
+    consults one, so an instance that mirrored for months and then lost its
+    cutover still has deliverable reporter follow-ups on reports that
+    already filed. Dropping the row would leave a transiently-failed comment
+    unretried for ever - a silent loss, which is the exact failure class
+    this whole change is about. The report phase gates on the cutover
+    instead, inside the handler, where it belongs.
+    """
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", _URL)
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", _SECRET)
+    monkeypatch.delenv("AGNES_SUPPORT_CUTOVER_AT", raising=False)
+
+    assert _schedule() is not None
+    assert _ROW in _rows()
+
+
+def test_an_unparseable_cutover_does_not_drop_the_row_either(monkeypatch, _pg):
+    """A typo resolves to None, and None must not cost comment retry."""
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", _URL)
+    monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", _SECRET)
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "last tuesday")
+
+    assert _schedule() is not None
+    assert _ROW in _rows()

@@ -32,6 +32,7 @@ import logging
 import os
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -129,20 +130,52 @@ def intake_url() -> str:
 
 
 def intake_url_is_usable(url: str) -> bool:
-    """Whether a configured intake URL may carry the bearer secret.
+    """Whether a configured intake URL is STRUCTURALLY sendable.
 
-    HTTPS only, no exception for a private host: the value on the wire is a
-    >=32-character shared secret, and the sender's client is built
-    ``https_only=True`` for exactly that reason.
+    HTTPS **and** a hostname. No exception for a private host on the scheme:
+    the value on the wire is a >=:data:`MIN_SECRET_LENGTH`-character shared
+    secret, and the sender's client is built ``https_only=True`` for exactly
+    that reason.
 
-    Lives HERE rather than in the sender because two callers need the same
-    answer — ``support_sender._refuse_cleartext``, which declines to send,
-    and :func:`outbound_gap`, which reports why nothing is being sent. Split
-    across the two modules they drifted: ``outbound_gap`` accepted any
-    non-empty string, so an ``http://`` URL read as fully configured while
-    every send was refused locally.
+    Lives HERE rather than in the sender because several callers need the
+    same answer — ``support_sender._refuse_cleartext``, which declines to
+    send; the guarded transport underneath it
+    (``src/net/ssrf_safe_client.resolve_safe``), which refuses a hostless URL
+    with ``missing_host``; and :func:`outbound_gap`, which reports why
+    nothing is being sent. Split across the modules they drifted, twice:
+
+    * ``outbound_gap`` first accepted any non-empty string, so an ``http://``
+      URL read as fully configured while every send was refused locally
+      (#2670).
+    * Then it accepted any ``https://`` PREFIX, so ``https://`` with no host
+      did the same (Devin review on #2672) — the transport parses the URL
+      and rejects it, but a prefix test cannot see that.
+
+    Both are the #2655 failure class arriving by a typo, in the very function
+    written to end it. Hence a parse, not a prefix.
+
+    **Structural only — deliberately no DNS.** ``resolve_safe`` also resolves
+    the host and refuses what does not resolve, but this predicate decides a
+    deploy verdict and a scheduler row, and neither may swing on whether name
+    resolution happens to work in the process asking. An unreachable host is
+    an outage; a hostless URL is a misconfiguration, and only the second one
+    belongs here.
     """
-    return url.lower().startswith("https://")
+    try:
+        parts = urlsplit(url)
+        # `urlsplit` parses the authority lazily, so the port is only
+        # validated when it is read. `hostname` alone is happy with
+        # ``https://tracker.example.com:bad/x``, which `httpx.URL` refuses
+        # outright (``InvalidURL: Invalid port``) — the same shape a third
+        # time (Devin review on #2672), so it is read here rather than
+        # enumerated as another special case.
+        _ = parts.port
+        return parts.scheme == "https" and bool(parts.hostname)
+    except ValueError:
+        # A malformed authority (an unbracketed IPv6 literal, a non-numeric
+        # or out-of-range port) raises rather than returning empty.
+        # Unparseable is not usable.
+        return False
 
 
 def intake_secret() -> str:
@@ -218,6 +251,16 @@ def cutover_excludes(created_at: datetime, cutover: datetime | None) -> bool:
     SQL because it asks the question of a whole table. The two are pinned
     against each other by
     ``tests/db_pg/test_issues_api_pg.py::test_the_two_surfaces_agree_on_which_reports_are_waiting``.
+
+    **Not the same question as :func:`outbound_gap`'s cutover clause, and
+    neither should call the other.** This one takes a REPORT and asks
+    whether a cutover that IS configured puts that report out of reach.
+    That one takes no report and asks whether a cutover is configured at
+    all. They are complementary rather than overlapping: this function is
+    only meaningful once a cutover exists, which is exactly when
+    ``outbound_gap`` has nothing to say about one. They also answer
+    ``cutover is None`` oppositely on purpose — see the paragraph above —
+    so collapsing them would silently break one caller or the other.
     """
     return cutover is not None and created_at < cutover
 
@@ -244,6 +287,12 @@ def retry_interval_seconds() -> int:
         )
         return DEFAULT_RETRY_INTERVAL_SECONDS
     return value
+
+
+#: The three settings the OUTBOUND mirror needs, in the order an operator
+#: would set them. Public so a caller can ask "has any of this been touched"
+#: without reaching for the private names.
+OUTBOUND_ENV_NAMES = (_ENV_INTAKE_URL, _ENV_INTAKE_SECRET, _ENV_CUTOVER_AT)
 
 
 def outbound_gap() -> list[tuple[str, str]]:
@@ -284,8 +333,9 @@ def outbound_gap() -> list[tuple[str, str]]:
             (
                 _ENV_INTAKE_URL,
                 (
-                    "is set but is not https, so the sender refuses it rather than put the "
-                    "intake secret on the wire in cleartext; nothing is sent"
+                    "is set but is not a usable https URL (needs an https scheme AND a host), so "
+                    "the sender refuses it rather than put the intake secret on the wire in "
+                    "cleartext; nothing is sent"
                 ),
             )
         )
@@ -343,3 +393,84 @@ def warn_outbound_unconfigured() -> None:
         "further will be logged.",
         "; ".join(f"{name} ({hint})" for name, hint in missing),
     )
+
+
+def outbound_is_untouched() -> bool:
+    """True when NONE of :data:`OUTBOUND_ENV_NAMES` carries a value of any kind.
+
+    The difference between "this instance deliberately mirrors nowhere",
+    which is an ordinary supported configuration that deserves no alarm, and
+    "somebody configured part of it and it cannot run", which is the failure
+    in #2655. :func:`outbound_gap` cannot tell them apart on its own and
+    neither can the public accessors: :func:`intake_secret` and
+    :func:`cutover_at` both report an *unusable* value as absent, and that is
+    precisely the state that must NOT read as untouched.
+
+    Reads the raw values rather than the accessors for that reason — a
+    short secret or an unparseable cutover is a touched setting.
+    """
+    return not any(
+        (
+            _setting(_ENV_INTAKE_URL, "intake_url"),
+            (os.environ.get(_ENV_INTAKE_SECRET) or "").strip(),
+            _setting(_ENV_CUTOVER_AT, "cutover_at"),
+        )
+    )
+
+
+def outbound_can_reach_tracker() -> bool:
+    """Whether a send can leave this instance AT ALL: the two credentials.
+
+    Deliberately **not** the cutover, and the distinction is load-bearing.
+    The cutover decides WHICH REPORTS are in scope; the credentials decide
+    whether the tracker is reachable. The comment path proves they are
+    different questions: ``issue_reports_pg.list_pending_comments`` takes no
+    cutover and ``support_sender._deliver_comment`` never consults one — it
+    asks only that the comment's report already carries an
+    ``external_key``. So on an instance that mirrored for months and then
+    lost its cutover, a reporter's follow-up on an already-filed report is
+    still deliverable, and a gate that read an absent cutover as "not
+    configured" would drop the scheduler row and leave a transiently-failed
+    comment unretried for ever.
+
+    This is where #2669's premise needed correcting. "A job that runs for
+    ever and sends nothing" is true of the report phase, which
+    :func:`cutover_at` genuinely switches off, and false of the comment
+    phase. What that issue is really about — the two gates each restating
+    the same condition, so they could drift — is fixed by both of them
+    reading THIS, once.
+
+    :func:`outbound_gap` remains the answer to the different question the
+    doctor and the support bundle ask: is the mirror completely configured.
+    An instance can reach its tracker and still mirror no report.
+
+    The URL must also be USABLE, not merely present: an ``http://`` one is
+    refused on every send, so a tick scheduled against it would burn the
+    queue's retry budget on sends that can only fail locally.
+    """
+    return bool(intake_url_is_usable(intake_url()) and intake_secret())
+
+
+def outbound_status() -> str:
+    """One verdict for the outbound mirror, in the ``agnes diagnose`` vocabulary.
+
+    * ``ok`` — every setting in place.
+    * ``info`` — none of them set. An ordinary configuration that most
+      instances want, and never a mark on a deploy.
+    * ``warning`` — part set, and nothing sent. The state in #2655.
+
+    Never ``error``. ``scripts/ops/post-deploy-smoke-test.sh`` maps an
+    ``error`` row to a FAIL of the whole post-deploy gate, and a half-set
+    mirror loses reports rather than stopping the instance serving anybody.
+
+    **Owned here because three surfaces grade it and must not disagree**: the
+    new-instance doctor's ``support-mirror`` check, the support bundle, and
+    ``agnes doctor``'s rendering of that bundle. The last of those is a
+    client on somebody's laptop with no access to this configuration, which
+    is why the bundle carries the verdict rather than the raw facts for the
+    renderer to re-grade — the same shape ``retrieval`` already uses. Each
+    surface still writes its own wording; only the verdict is shared.
+    """
+    if not outbound_gap():
+        return "ok"
+    return "info" if outbound_is_untouched() else "warning"
