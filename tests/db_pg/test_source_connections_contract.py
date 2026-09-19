@@ -29,7 +29,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     command.upgrade(cfg, "head")
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -322,6 +322,7 @@ def test_clear_stop_requested_if_unchanged_is_a_noop_when_nothing_is_set(repo):
 def test_clear_stop_requested_if_unchanged_unknown_id_returns_false(repo):
     assert repo.clear_stop_requested_if_unchanged("nope", "t1") is False
 
+
 # ---------------------------------------------------------------------------
 # claim_run_generation — the monotonic per-connection extraction-ownership
 # counter (issue #2333). A cancel force-finalizes the owning job row and
@@ -387,3 +388,38 @@ def test_claim_run_generation_treats_a_corrupt_counter_as_zero(repo):
 
 def test_claim_run_generation_unknown_id_returns_none(repo):
     assert repo.claim_run_generation("nope") is None
+
+
+def test_a_pinned_endpoint_never_rewrites_a_stored_row(repo, monkeypatch):
+    """#2515: the repositories return rows VERBATIM even under a pin.
+
+    An earlier cut applied the pin in each backend's row decoder. That reached
+    every reader, but the registry deliberately holds several rows per type —
+    the Keboola login flow provisions one per project, and a deployment may
+    span stacks — so rewriting silently pointed a legitimate second stack's
+    row at the pinned host and would have sent ITS token there (Devin Review
+    on PR #2647). The pin is enforced where a credential is about to be sent
+    (`endpoint_pin_refusal`) and where a row is stored
+    (`validate_connection_config`); a listing has to stay honest so an
+    operator can see and fix the offending row.
+
+    Parametrized over both engines so the siblings cannot drift on it.
+    """
+    monkeypatch.setenv(
+        "AGNES_CONFIG_ENDPOINT_LOCKS",
+        "data_source.databricks.host=https://dbc-pinned.cloud.databricks.com",
+    )
+    repo.create(
+        id="pinned-1",
+        name="dbx_other_stack",
+        source_type="databricks",
+        config={"host": "https://dbc-other.cloud.databricks.com", "warehouse_id": "w"},
+        is_default=True,
+        created_by="test",
+    )
+
+    stored = "https://dbc-other.cloud.databricks.com"
+    assert repo.get("pinned-1")["config"]["host"] == stored
+    assert repo.get_by_name("dbx_other_stack")["config"]["host"] == stored
+    assert repo.get_default("databricks")["config"]["host"] == stored
+    assert [r["config"]["host"] for r in repo.list(source_type="databricks")] == [stored]

@@ -9,8 +9,9 @@ Template: src/repositories/data_packages.py.
 
 from __future__ import annotations
 
+import builtins
 import secrets
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import duckdb
 
@@ -43,7 +44,7 @@ class FileCorporaRepository:
         *,
         name: str,
         slug: str,
-        description: Optional[str],
+        description: str | None,
         created_by: str,
         origin: str = "uploaded",
     ) -> str:
@@ -61,7 +62,7 @@ class FileCorporaRepository:
         )
         return corpus_id
 
-    def get(self, corpus_id: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    def get(self, corpus_id: str, *, include_deleted: bool = False) -> dict[str, Any] | None:
         """Fetch one corpus by id. Returns ``None`` if not found.
 
         Soft-deleted rows are hidden by default; pass
@@ -76,7 +77,7 @@ class FileCorporaRepository:
             return None
         return dict(zip(self._COLS, row))
 
-    def get_by_slug(self, slug: str, *, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
+    def get_by_slug(self, slug: str, *, include_deleted: bool = False) -> dict[str, Any] | None:
         """Fetch one corpus by slug. Returns ``None`` if not found or soft-deleted."""
         guard = "" if include_deleted else " AND deleted_at IS NULL"
         row = self.conn.execute(
@@ -85,13 +86,34 @@ class FileCorporaRepository:
         ).fetchone()
         return self.get(row[0], include_deleted=include_deleted) if row else None
 
+    def slugs_for_ids(self, corpus_ids: list[str]) -> dict[str, str]:
+        """``{corpus_id: slug}`` for exactly the given ids, in ONE query.
+
+        The bulk-by-ids counterpart to :meth:`get`, for a caller resolving
+        many corpus slugs at once (search's per-hit Library file link,
+        §5.9) — the same "one query over the caller's already-scoped id
+        list, never a per-hit lookup" shape as
+        ``CorpusFilesRepository.filenames_for_ids``. A requested id with no
+        matching (live) row is simply absent from the result; deleted
+        corpora are excluded so a stale hit never resolves to a slug whose
+        page 404s.
+        """
+        if not corpus_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in corpus_ids)
+        rows = self.conn.execute(
+            f"SELECT id, slug FROM file_corpora WHERE id IN ({placeholders}) AND deleted_at IS NULL",
+            list(corpus_ids),
+        ).fetchall()
+        return {r[0]: r[1] for r in rows}
+
     def list(
         self,
         *,
-        search: Optional[str] = None,
-        created_by: Optional[str] = None,
+        search: str | None = None,
+        created_by: str | None = None,
         limit: int = 200,
-    ) -> List[Dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         """List live (non-soft-deleted) corpora, name-ordered.
 
         ``created_by`` filters to one creator in SQL. The agent-scope
@@ -100,7 +122,7 @@ class FileCorporaRepository:
         100k cap and filtered in Python, on the authorization path.
         """
         query = f"SELECT {self._SELECT} FROM file_corpora WHERE deleted_at IS NULL"
-        params: List[Any] = []
+        params: list[Any] = []
         if search:
             query += " AND name ILIKE ?"
             params.append(f"%{search}%")
@@ -112,7 +134,7 @@ class FileCorporaRepository:
         rows = self.conn.execute(query, params).fetchall()
         return [dict(zip(self._COLS, r)) for r in rows]
 
-    def list_all(self) -> List[Dict[str, Any]]:
+    def list_all(self) -> builtins.list[dict[str, Any]]:
         """Every live corpus, name-ordered — no cap.
 
         The unbounded twin of :meth:`list`, whose ``limit`` defaults to 200.
@@ -176,7 +198,7 @@ class FileCorporaRepository:
             return False
         cols = list(fields)
         sets = ", ".join(f"{c} = ?" for c in cols)  # identifiers come from _UPDATABLE
-        params: List[Any] = [fields[c] for c in cols] + [corpus_id]
+        params: list[Any] = [fields[c] for c in cols] + [corpus_id]
         row = self.conn.execute(
             f"UPDATE file_corpora SET {sets}, updated_at = current_timestamp "
             "WHERE id = ? AND deleted_at IS NULL RETURNING id",

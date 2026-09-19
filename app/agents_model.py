@@ -1,0 +1,157 @@
+"""The Agents card projection — one function behind the web cards and the CLI.
+
+Spec: §5.7. The /agents page derives status, counts and ownership in
+JavaScript today (app/web/templates/agents.html::agentCard / agentCounts /
+ownedByHtml); `agnes agent list` derives nothing and the desktop would have
+to derive all of it. One server projection is what stops three answers to
+"is this agent ready".
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from app.auth_context import CREDENTIAL_SESSION, AuthContext
+
+# Re-exported from `app.library_model` (review fix round 1, Minor 9) rather
+# than re-declared: the string means the exact same thing in both places —
+# "this credential cannot use a mutating route regardless of ownership" — so
+# one literal, not two that could drift on a rename.
+from app.library_model import REASON_INTERACTIVE_SESSION_REQUIRED
+
+#: Why a control is unavailable. `default_agent_undeletable` is the 400
+#: `DELETE /api/v1/agents/{id}` answers for the seeded agent.
+REASON_NOT_OWNER = "not_owner"
+REASON_DEFAULT_AGENT_UNDELETABLE = "default_agent_undeletable"
+
+
+def builder_path(agent_id: str) -> str:
+    """Where the builder for one agent lives on the web."""
+    return f"/agents?open={agent_id}"
+
+
+def _counts(row: dict[str, Any]) -> dict[str, int]:
+    surfaces = row.get("surfaces") or {}
+    return {
+        "knowledge": len(row.get("knowledge") or []),
+        "tools": len(row.get("plugins") or []),
+        "surfaces": len([k for k, v in surfaces.items() if v]) if isinstance(surfaces, dict) else len(surfaces),
+    }
+
+
+def is_admin_manageable_system_agent(row: dict[str, Any]) -> bool:
+    """True iff ``row`` is owned by a recognized SYSTEM identity whose
+    profile is organizational configuration, not a human's personal agent.
+
+    Narrow, explicit allowlist (issue #1971 Part 1) — currently just the
+    seeded ``memory-curator`` profile. The blanket "admin may inspect but
+    not modify a foreign agent" rule exists to protect a HUMAN's own agent
+    config from admin overreach; that privacy rationale does not apply to a
+    profile nobody personally owns, and without this carve-out
+    "admin-gated editing through the existing agents UI/API" would be
+    unreachable by anyone — the profile's owner is a synthetic user nothing
+    ever authenticates as, so ``is_owner`` is always False for every real
+    caller, admin included.
+
+    Moved here (from ``app.api.agents_admin``, Task 8 fix round 1 /
+    Important 4) so ``_load_agent``'s mutation gate and
+    ``build_agent_card``'s ``management`` block share ONE predicate
+    (``may_manage_agent`` below) instead of two copies of the same rule
+    drifting apart.
+    """
+    owner_user_id = row.get("owner_user_id")
+    if not owner_user_id:
+        return False
+    try:
+        from app.auth.system_users import MEMORY_CURATOR_USER_EMAIL
+        from src.repositories import users_repo
+
+        owner = users_repo().get_by_email(MEMORY_CURATOR_USER_EMAIL)
+    except Exception:
+        return False
+    return bool(owner) and owner.get("id") == owner_user_id
+
+
+def may_manage_agent(row: dict[str, Any], *, uid: str, is_admin: bool) -> bool:
+    """True iff ``uid`` may mutate ``row`` — the EXACT predicate
+    ``app.api.agents_admin._load_agent(require_owner=True)`` enforces: the
+    owner, or an admin managing one of the allowlisted system-owned
+    profiles (``is_admin_manageable_system_agent``). Sharing a row into a
+    caller's group conveys *use*, never *manage*, so a grantee who is
+    neither the owner nor an admin never passes here regardless of any
+    ``mine``/``is_default`` flag on the row.
+
+    The route and the card both call this — never a re-derived copy of the
+    rule — so a client that gates its controls on ``card.management`` can
+    never see an action the server would in fact refuse, or hide one the
+    server would actually perform (Task 8 review, Important 4).
+    """
+    if row.get("owner_user_id") == uid:
+        return True
+    if not is_admin:
+        return False
+    return is_admin_manageable_system_agent(row)
+
+
+def _ownership(row: dict[str, Any]) -> dict[str, Any]:
+    """Precedence MUST match the web card's own trailing control
+    (`agents.html::agentCard`/`headActionsHtml`, both now driven by this
+    field): a row the caller does not own is "shared" REGARDLESS of
+    `is_default` — a shared default agent still names its owner ("Owned by
+    Dana"), never a bare "Default" tag, because the caller did not seed it
+    and cannot manage it either way. `is_default` only distinguishes the
+    caller's OWN default agent from an ordinary owned row. Getting this
+    order backwards is exactly Task 8 review Important 1: checking
+    `is_default` before ownership silently drops `owner_name` for a shared
+    default agent.
+    """
+    if row.get("mine") is False:
+        return {"kind": "shared", "owner_name": row.get("owner_name")}
+    if row.get("is_default"):
+        return {"kind": "default", "owner_name": None}
+    return {"kind": "mine", "owner_name": None}
+
+
+def _control(*, allowed: bool, reason: str | None, agent_id: str, interactive: bool) -> dict[str, Any]:
+    if allowed and interactive:
+        return {"available": True, "location": "native", "reason": None, "path": builder_path(agent_id)}
+    return {
+        "available": False,
+        "location": "browser",
+        "reason": reason or (None if interactive else REASON_INTERACTIVE_SESSION_REQUIRED),
+        "path": builder_path(agent_id),
+    }
+
+
+def build_agent_card(row: dict[str, Any], auth: AuthContext) -> dict[str, Any]:
+    """The card fields for one agent row, for THIS caller's credential."""
+    interactive = auth.credential == CREDENTIAL_SESSION
+    agent_id = str(row.get("id") or "")
+    # `may_manage_agent` — never a re-derived `mine`/`is_default` guess — is
+    # what keeps `management` from contradicting `_load_agent`'s own gate
+    # for the admin-manageable system-agent carve-out (Task 8 review,
+    # Important 4).
+    owns = may_manage_agent(row, uid=auth.account_id, is_admin=auth.is_admin)
+    return {
+        "status": "ready" if (row.get("status") or "") == "ready" else "draft",
+        "role": row.get("role") or "",
+        "counts": _counts(row),
+        "slug": row.get("slug") or None,
+        "ownership": _ownership(row),
+        "management": {
+            "edit": _control(
+                allowed=owns,
+                reason=None if owns else REASON_NOT_OWNER,
+                agent_id=agent_id,
+                interactive=interactive,
+            ),
+            "delete": _control(
+                allowed=owns and not row.get("is_default"),
+                reason=(
+                    REASON_DEFAULT_AGENT_UNDELETABLE if row.get("is_default") else (None if owns else REASON_NOT_OWNER)
+                ),
+                agent_id=agent_id,
+                interactive=interactive,
+            ),
+        },
+    }

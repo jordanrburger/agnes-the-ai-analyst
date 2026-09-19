@@ -202,7 +202,9 @@ def test_webhook_is_posted_in_the_background_and_marked(state_backend, seeded_ap
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     row = c.post("/api/issues", json={"title": "Tables render raw", "kind": "bug"}, headers=tok).json()
 
-    assert f"#{row['number']} (bug)" in seen["text"]
+    # The headline names the report and the reporter, never a classification:
+    # with no caller sending a kind, printing one was a constant.
+    assert f"New issue #{row['number']} from " in seen["text"]
     assert c.get(f"/api/issues/{row['id']}", headers=tok).json()["webhook_delivered_at"] is not None
 
 
@@ -412,3 +414,77 @@ def test_the_409_names_who_actually_resolved_it(state_backend, seeded_app_both):
     message = second.json()["detail"]["message"]
     assert "None" not in message, f"the conflict hid the winner: {message!r}"
     assert first.json()["resolved_by"] in message
+
+
+def test_the_list_row_carries_what_the_page_renders(state_backend, seeded_app_both):
+    """`/api/issues/mine` must carry `external_key` and `external_category`.
+
+    The `/me/issues` row is named by the tracker's key and classified by its
+    category, and it is a static shell — this list response is the only place
+    it can read either from. `GET /api/issues/{id}` carrying them is not
+    enough: the list is what renders before anything is opened.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    filed = c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok).json()
+    queued = c.post("/api/issues", json={"title": "Still in the queue"}, headers=tok).json()
+
+    issue_reports_repo().apply_external_change(
+        filed["id"],
+        status="open",
+        external_category="Technical issues",
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+        external_key="SUP-123",
+    )
+
+    rows = {r["id"]: r for r in c.get("/api/issues/mine", headers=tok).json()["data"]}
+    assert rows[filed["id"]]["external_key"] == "SUP-123"
+    assert rows[filed["id"]]["external_category"] == "Technical issues"
+    # And the untriaged one carries them as null rather than omitting the
+    # keys — the row renders "no ticket yet", which it cannot do from an
+    # absent field without guessing.
+    assert rows[queued["id"]]["external_key"] is None
+    assert rows[queued["id"]]["external_category"] is None
+
+
+def test_any_external_category_sees_a_stored_one(state_backend, seeded_app_both):
+    """The retired-tracker case, on a real row.
+
+    `_support_tracker_categorizes` falls back to this when the push secret is
+    gone, so that turning the tracker off does not hide the classifications it
+    already wrote.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime
+
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    repo = issue_reports_repo()
+    row = c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok).json()
+
+    assert repo.any_external_category() is False, "a freshly filed report carries no category"
+
+    # Filed on the tracker but not yet triaged: it HAS a key and still has no
+    # category. The two columns are separate facts, and a check that confused
+    # them would show the Category column for an instance that has never had
+    # a single classification.
+    repo.mark_external_filed(row["id"], external_key="SUP-123")
+    assert repo.any_external_category() is False, "a filed-but-untriaged report is not a category"
+
+    repo.apply_external_change(
+        row["id"],
+        status="open",
+        external_category="Technical issues",
+        external_updated_at=datetime.now(UTC),
+        comments=[],
+        external_key="SUP-123",
+    )
+    assert repo.any_external_category() is True

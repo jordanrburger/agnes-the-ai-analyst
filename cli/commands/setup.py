@@ -45,7 +45,7 @@ def bootstrap(
     """Create the first admin user on a fresh instance.
 
     Only works when the database has zero users.
-    After this, use 'agnes login' for normal auth.
+    After this, use 'agnes auth login' for normal auth.
 
     Security audit F14: the password is never accepted as a CLI flag (it would
     land on argv, readable via ``ps`` / ``/proc/<pid>/cmdline`` by co-tenant
@@ -81,7 +81,7 @@ def bootstrap(
             typer.echo("\nNext: agnes setup test-connection")
         elif resp.status_code == 403:
             typer.echo(f"Bootstrap disabled: {error_detail(resp)}")
-            typer.echo("Users already exist. Use: agnes login --email your@email.com")
+            typer.echo("Users already exist. Use: agnes auth login")
         else:
             typer.echo(f"Failed: {resp.text}", err=True)
             raise typer.Exit(1)
@@ -138,7 +138,7 @@ def first_sync():
             typer.echo(f"  {data.get('message', '')}")
         elif resp.status_code == 403:
             typer.echo("  Permission denied. Are you logged in as admin?")
-            typer.echo("  Run: agnes login --email admin@company.com")
+            typer.echo("  Run: agnes auth login")
             raise typer.Exit(1)
         else:
             typer.echo(f"  Failed: {resp.text}", err=True)
@@ -202,7 +202,7 @@ def verify(as_json: bool = typer.Option(False, "--json", help="Output as JSON"))
         except Exception as e:
             checks.append({"name": "auth", "status": "fail", "detail": str(e)})
     else:
-        checks.append({"name": "auth", "status": "fail", "detail": "no token — run: agnes login"})
+        checks.append({"name": "auth", "status": "fail", "detail": "no token — run: agnes auth login"})
 
     # 3. Data available
     try:

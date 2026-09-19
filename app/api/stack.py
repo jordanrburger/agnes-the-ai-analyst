@@ -187,6 +187,42 @@ async def browse_stack(
     return {"items": items}
 
 
+def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
+    """The mutation body of ``POST /api/stack/subscribe`` — see the route's
+    own docstring for the auto-membership vs. classic semantics.
+
+    Extracted so ``app.api.library``'s membership dispatch (spec §5.2,
+    ``agnes library add``) can call the SAME service function in-process,
+    never re-implementing the RBAC check (``can_access``) or the resolver
+    write. The route below is now a thin HTTP wrapper over this."""
+    _reject_co_session(user)
+    if not can_access(user["id"], rt.value, resource_id):
+        raise HTTPException(status_code=403, detail="no_grant")
+    resolver = StackResolver()
+    resolver.add_to_stack(user["id"], rt, resource_id)
+    _emit_event(
+        event_type="stack.subscribe",
+        user=user,
+        props={"resource_type": rt.value, "resource_id": resource_id},
+    )
+    # The onboarding step is "Put knowledge in your stack" — this is that,
+    # whichever surface asked for it (Library page, chat, CLI, MCP).
+    mark_journey(user.get("id"), stack_setup_done=True)
+
+
+def unsubscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
+    """The mutation body of ``DELETE /api/stack/subscription/{type}/{id}``
+    — see :func:`subscribe_resource`'s docstring for why this is extracted."""
+    _reject_co_session(user)
+    resolver = StackResolver()
+    resolver.remove_from_stack(user["id"], rt, resource_id)
+    _emit_event(
+        event_type="stack.unsubscribe",
+        user=user,
+        props={"resource_type": rt.value, "resource_id": resource_id},
+    )
+
+
 @router.post("/subscribe")
 async def subscribe(
     payload: SubscribeRequest,
@@ -198,29 +234,8 @@ async def subscribe(
     ``features.stack_auto_membership: false``): this ADDS the resource to
     the caller's stack. Refuses if the resource is required (always in the
     stack and downloaded automatically — clients shouldn't bother)."""
-    _reject_co_session(user)
     rt = _validate_type(payload.resource_type)
-    # The user must have *some* grant on the resource — otherwise this is a
-    # 403 (you can't subscribe to something you can't access). can_access
-    # short-circuits for admins, which is the intended behavior.
-    if not can_access(user["id"], rt.value, payload.resource_id):
-        raise HTTPException(status_code=403, detail="no_grant")
-    resolver = StackResolver()
-    try:
-        resolver.add_to_stack(user["id"], rt, payload.resource_id)
-    except HTTPException:
-        raise
-    _emit_event(
-        event_type="stack.subscribe",
-        user=user,
-        props={
-            "resource_type": rt.value,
-            "resource_id": payload.resource_id,
-        },
-    )
-    # The onboarding step is "Put knowledge in your stack" — this is that,
-    # whichever surface asked for it (Library page, chat, CLI, MCP).
-    mark_journey(user.get("id"), stack_setup_done=True)
+    subscribe_resource(user, rt, payload.resource_id)
     return {"subscribed": True}
 
 
@@ -242,21 +257,8 @@ async def unsubscribe(
     Returns 204 No Content on success — DELETE idempotency convention
     enforced by the API design rules test.
     """
-    _reject_co_session(user)
     rt = _validate_type(resource_type)
-    resolver = StackResolver()
-    try:
-        resolver.remove_from_stack(user["id"], rt, resource_id)
-    except HTTPException:
-        raise
-    _emit_event(
-        event_type="stack.unsubscribe",
-        user=user,
-        props={
-            "resource_type": rt.value,
-            "resource_id": resource_id,
-        },
-    )
+    unsubscribe_resource(user, rt, resource_id)
 
 
 # ---------------------------------------------------------------------------
@@ -283,20 +285,12 @@ async def unsubscribe(
 # membership data correct and queryable.
 
 
-@router.post("/artefacts/{corpus_id}")
-async def add_artefact_to_stack(
-    corpus_id: str,
-    user: dict = Depends(get_current_user),
-):
-    """Add an artifact (a ``file_corpora`` collection) to the caller's Stack
-    so the default agent can use it. 404 if the collection doesn't exist
-    (or is soft-deleted); 403 if the caller cannot access it (not owned, not
-    shared with one of their groups, not workspace-published). Idempotent —
-    adding an already-in-stack artifact just re-confirms membership.
-
-    Returns the same catalog-card shape My Stack renders (``card``), so the
-    picker/Artefacts-page JS can insert the new row live without a reload.
-    """
+def add_artefact(user: dict, corpus_id: str) -> dict:
+    """The mutation body of ``POST /artefacts/{corpus_id}`` — see the
+    route's own former docstring. Extracted so ``app.api.library``'s
+    membership dispatch (spec §5.2, ``agnes library add``) can call the
+    SAME service function in-process for the `files` kind, never
+    re-implementing the ``can_access_collection`` RBAC check."""
     _reject_co_session(user)
     from app.auth.access import can_access_collection
     from app.services.artefact_access import (
@@ -350,6 +344,33 @@ async def add_artefact_to_stack(
     return {"added": True, "card": card}
 
 
+def remove_artefact(user: dict, corpus_id: str) -> None:
+    """The mutation body of ``DELETE /artefacts/{corpus_id}`` — see
+    :func:`add_artefact`'s docstring for why this is extracted."""
+    _reject_co_session(user)
+    from src.repositories import user_stack_subscriptions_repo
+
+    user_stack_subscriptions_repo().unsubscribe(user["id"], ResourceType.COLLECTION.value, corpus_id)
+    _emit_event(event_type="stack.artefact_remove", user=user, props={"resource_id": corpus_id})
+
+
+@router.post("/artefacts/{corpus_id}")
+async def add_artefact_to_stack(
+    corpus_id: str,
+    user: dict = Depends(get_current_user),
+):
+    """Add an artifact (a ``file_corpora`` collection) to the caller's Stack
+    so the default agent can use it. 404 if the collection doesn't exist
+    (or is soft-deleted); 403 if the caller cannot access it (not owned, not
+    shared with one of their groups, not workspace-published). Idempotent —
+    adding an already-in-stack artifact just re-confirms membership.
+
+    Returns the same catalog-card shape My Stack renders (``card``), so the
+    picker/Artefacts-page JS can insert the new row live without a reload.
+    """
+    return add_artefact(user, corpus_id)
+
+
 @router.delete("/artefacts/{corpus_id}", status_code=204)
 async def remove_artefact_from_stack(
     corpus_id: str,
@@ -362,11 +383,7 @@ async def remove_artefact_from_stack(
     "required" concept exists for artifacts, so there is no 400 case (unlike
     the data_package/memory_domain unsubscribe endpoint) — always 204.
     """
-    _reject_co_session(user)
-    from src.repositories import user_stack_subscriptions_repo
-
-    user_stack_subscriptions_repo().unsubscribe(user["id"], ResourceType.COLLECTION.value, corpus_id)
-    _emit_event(event_type="stack.artefact_remove", user=user, props={"resource_id": corpus_id})
+    remove_artefact(user, corpus_id)
 
 
 @router.get("/artefacts/candidates")

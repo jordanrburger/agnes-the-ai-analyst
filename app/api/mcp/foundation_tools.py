@@ -550,6 +550,23 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "effective_access",
     "skills",
     "chat_skills",
+    # Chat empty-state "Suggested for you" starters (spec §5.4, desktop/web
+    # IA parity task 6). Triple-surface with GET /api/chat/suggestions +
+    # `agnes chat suggestions`.
+    "chat_suggestions",
+    # Caller identity + instance offering (spec §5.5, desktop/web IA parity
+    # task 7). Triple-surface with GET /api/me + `agnes whoami` (top-level
+    # alias of `agnes auth whoami`).
+    "whoami",
+    # Unified Library — read/write parity with `agnes library list|show|
+    # add|remove` and GET/POST/DELETE /api/library* (spec §5.1-§5.2,
+    # desktop/web IA parity task 13). `stack_browse`/`marketplace_search`
+    # remain the per-service discovery halves this joins on all three
+    # surfaces.
+    "library_list",
+    "library_show",
+    "library_add",
+    "library_remove",
     "stack_browse",
     "stack_subscribe",
     "stack_unsubscribe",
@@ -2491,6 +2508,207 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
+    async def chat_suggestions() -> dict:
+        """Your chat empty state's "Suggested for you" starter prompts (spec §5.4).
+
+        The same server-side selection the web ``/chat`` page's Dashboard
+        fetches — ``app.chat.suggestions.build_suggestions``, keyed off your
+        own RBAC-scoped table count and admin status. Every item's
+        ``action.text`` is a ready-to-send opener: send it as your next
+        chat message (or via ``@delegate``) to start that guided
+        conversation.
+
+        Returns ``{"items": [{"id", "label", "description", "icon",
+        "action": {"kind", "text"}, "sources": [...]}]}``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/chat/suggestions",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def whoami() -> dict:
+        """Who you are and what this instance offers you (spec §5.5).
+
+        The same composition ``agnes whoami --json`` and the desktop's
+        bootstrap read use: your identity (account id, name, email,
+        credential kind, admin/elevation state), the rail's own feature
+        flags (``can_chat``, ``can_agent_profiles``, ``can_news``,
+        ``password_auth``, ``data_apps``), the instance's brand and
+        externally reachable ``web_url``, and your onboarding journey
+        progress. Useful for an agent turn that needs to know its own
+        authority or which instance it is talking to before acting.
+
+        Returns ``{"account_id", "name", "first_name", "email", "is_admin",
+        "admin_elevated", "credential", "features", "brand", "instance",
+        "journey"}``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/me",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    def _library_path(kind: str, item_id: str) -> str:
+        """Percent-encode `kind`/`item_id` before they reach an f-string URL
+        path (task-13 final-review I-2).
+
+        An f-string interpolation of an LLM-controlled `kind`/`item_id` —
+        the house convention this file otherwise uses everywhere (`_issue_
+        ref` above is the same class of fix for `report_issue`/
+        `issue_comment`) — let `library_show(kind="..", item_id="../api/
+        admin/users")` build `GET /api/library/../../api/admin/users`, which
+        httpx's URL parser collapses to `GET /api/admin/users` with the
+        caller's own bearer token: a tool declared `read_only` and scoped to
+        "the Library" became an arbitrary-path GET.
+
+        Plain `urllib.parse.quote()` alone does not close this: `.` sits in
+        `quote()`'s hardcoded always-safe set (letters, digits, `_.-~` —
+        `safe=` can only ADD allowed characters, never remove one of those),
+        so a segment that is EXACTLY `.` or `..` survives quoting completely
+        unchanged and httpx's dot-segment normalization (RFC 3986 §5.2.4)
+        still collapses it — verified: `quote("..", safe="")` returns `".."`
+        verbatim. Encoding a literal `.` to `%2E` by hand for exactly that
+        case defeats it: FastAPI decodes `%2E` back to `.` when it reads the
+        path parameter, so a legitimate id that happens to be `.`/`..`
+        round-trips to the exact same string, while the wire request itself
+        never contains the reserved dot-segment syntax for httpx (or any
+        intermediate proxy) to normalize.
+
+        `kind` never legitimately contains a `/`; `item_id` does for exactly
+        one kind (a curated plugin's `<marketplace_id>/<plugin_name>`), so
+        each `/`-delimited component is encoded on its own rather than the
+        whole string at once — one dot-segment component must not escape
+        just because its neighbours in the same `item_id` are ordinary text.
+        """
+        from urllib.parse import quote
+
+        def _segment(raw: str) -> str:
+            if raw in (".", ".."):
+                return raw.replace(".", "%2E")
+            return quote(raw, safe="")
+
+        kind_enc = _segment(kind)
+        item_enc = "/".join(_segment(part) for part in item_id.split("/"))
+        return f"{kind_enc}/{item_enc}"
+
+    @tool(read_only=True)
+    async def library_list(tab: str = "", query: str = "", limit: int = 0, cursor: str = "") -> dict:
+        """Everything you can draw on, grouped as the Library groups it.
+
+        The unified view across governed data, documents, memory, recipes,
+        apps, skills, plugins and agent templates — ``stack_browse`` and
+        ``marketplace_search``/``store`` listings are the per-service halves
+        of this one list.
+
+        Args:
+            tab:    ``knowledge`` or ``capabilities``; empty for both.
+            query:  Substring to match against names and descriptions.
+            limit:  Rows per page; 0 (default) leaves it to the server's own
+                    default rather than this tool re-hardcoding it (mirrors
+                    ``agnes library list``'s own reasoning — see
+                    ``cli/commands/library.py``). Capped server-side at 200;
+                    a higher value answers a typed ``400 invalid_query``.
+            cursor: The previous call's ``next_cursor``, to fetch the next
+                    page. Omit for the first page.
+
+        Returns the ``GET /api/library`` body: tabs -> sections -> rows,
+        each row carrying ``access.actions`` telling you whether
+        ``library_add``/``library_remove`` would work on it, and a
+        ``next_cursor`` — pass it back as ``cursor`` to keep paging until it
+        is absent.
+        """
+        params: dict = {}
+        if tab:
+            params["tab"] = tab
+        if query:
+            params["query"] = query
+        if limit > 0:
+            params["limit"] = limit
+        if cursor:
+            params["cursor"] = cursor
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/library", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def library_show(kind: str, item_id: str) -> dict:
+        """One Library row's detail model plus its access block.
+
+        The detail fields depend on the row's ``kind`` (a plugin's version
+        and inner skills/agents, a data package's tables and sync state, a
+        hosted app's state and URL, and so on) — use ``library_list`` first
+        to find the ``kind``/``item_id`` pair.
+
+        Args:
+            kind:    The row's ``kind`` from ``library_list`` (e.g.
+                     ``data_package``, ``plugin``, ``skill``, ``recipe``).
+            item_id: The row's ``id`` from ``library_list``.
+
+        Returns ``{"row", "detail", "access"}`` — the same body
+        ``GET /api/library/{kind}/{item_id}`` and `agnes library show`
+        render.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/library/{_library_path(kind, item_id)}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def library_add(kind: str, item_id: str) -> dict:
+        """Add a Library row to what your agents can use.
+
+        Dispatches to the same underlying service each specialist page
+        already uses (data packages/memory domains via ``stack_subscribe``,
+        skills/agent templates/plugins via the store/marketplace). Use
+        ``library_show`` first to confirm ``access.actions.add.available``
+        — an action a row does not offer answers a typed refusal naming why.
+
+        Args:
+            kind:    The row's ``kind`` from ``library_list``.
+            item_id: The row's ``id`` from ``library_list``.
+
+        Returns ``{"row": {...}}`` — the row's authoritative state after
+        the change (or already-unchanged, if it was already a member).
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/library/{_library_path(kind, item_id)}/membership", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def library_remove(kind: str, item_id: str) -> dict:
+        """Remove a Library row from what your agents can use.
+
+        The mirror of ``library_add`` — dispatches to the same underlying
+        service each specialist page already uses. Idempotent: removing a
+        row that is already not a member returns it unchanged.
+
+        Args:
+            kind:    The row's ``kind`` from ``library_list``.
+            item_id: The row's ``id`` from ``library_list``.
+
+        Returns ``{"row": {...}}`` — the row's authoritative state after
+        the change.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(
+                f"{base_url}/api/library/{_library_path(kind, item_id)}/membership", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
     async def stack_browse(resource_type: Literal["data_package", "memory_domain"]) -> dict:
         """List every data package or memory domain your groups are granted.
 
@@ -4196,7 +4414,6 @@ def register_foundation_tools(
     async def report_issue(
         title: str,
         body: str | None = None,
-        kind: str = "bug",
         page_url: str | None = None,
         context: dict | None = None,
     ) -> dict:
@@ -4210,7 +4427,6 @@ def register_foundation_tools(
         Args:
             title: One line, what is wrong (≤200 chars).
             body: What happened (≤8000 chars).
-            kind: bug | wrong_answer | request | question | other.
             page_url: Page or object the problem is about.
             context: Free-form JSON; string values are capped at 300 chars
                 server-side.
@@ -4225,7 +4441,6 @@ def register_foundation_tools(
             for k, v in {
                 "title": title,
                 "body": body,
-                "kind": kind,
                 "page_url": page_url,
                 "context": context,
             }.items()

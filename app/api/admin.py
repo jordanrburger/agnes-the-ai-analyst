@@ -360,6 +360,13 @@ def _pinned_endpoint(path: tuple[str, ...]) -> str | None:
     return get_config_endpoint_locks().get(path)
 
 
+def normalize_endpoint(url: str) -> str:
+    """Re-export of the canonical endpoint form both pin comparisons use."""
+    from src.orchestrator_security import normalize_endpoint as _normalize
+
+    return _normalize(url)
+
+
 def _validate_endpoint_locks_in_patch(sections: dict[str, dict[str, Any]]) -> None:
     """Refuse (409 ``field_locked_by_deployment``) a patch touching a
     credential endpoint the deployment pins (#2515).
@@ -10882,7 +10889,7 @@ async def configure_instance(
         # claiming a stack the instance never talks to. Refuse instead of
         # storing something inert — same 409 the server-config editor gives.
         _pinned_stack = _pinned_endpoint(("data_source", "keboola", "stack_url"))
-        if _pinned_stack is not None and request.keboola_url.rstrip("/") != _pinned_stack.rstrip("/"):
+        if _pinned_stack is not None and normalize_endpoint(request.keboola_url) != normalize_endpoint(_pinned_stack):
             raise HTTPException(
                 status_code=409,
                 detail={

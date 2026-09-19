@@ -27,7 +27,9 @@ import typer
 
 from cli.client import api_get, api_post, api_delete
 
-stack_app = typer.Typer(help="Manage your stack (data packages + memory domains)")
+stack_app = typer.Typer(
+    help="Manage your stack (data packages + memory domains) — see also `agnes library` for the unified view"
+)
 
 
 _SUPPORTED_TYPES = ("data_package", "memory_domain")

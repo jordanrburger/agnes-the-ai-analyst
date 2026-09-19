@@ -156,6 +156,25 @@ async def list_recipes(
     return {"items": [_serialize(r) for r in rows]}
 
 
+def recipe_detail_payload(recipe_id: str, user: dict, conn: duckdb.DuckDBPyConnection) -> Dict[str, Any] | None:
+    """The recipe Library detail — same shape `GET /recipes/{slug}` returns,
+    looked up by id (the Library's `granted_recipes` grant carries the
+    recipe id, not its slug — see `app/services/library_grants.py`).
+    Returns ``None`` for a missing/non-prod/ungranted recipe rather than
+    raising, matching every other `_DETAIL_BUILDERS` entry.
+    """
+    r = recipes_repo().get(recipe_id)
+    if not r:
+        return None
+    is_admin = is_user_admin(user["id"], conn)
+    if not is_admin:
+        if (r.get("status") or "prod") != "prod":
+            return None
+        if not can_access(user["id"], ResourceType.RECIPE.value, r["id"], conn):
+            return None
+    return _serialize(r)
+
+
 @public_router.get("/{slug}")
 async def get_recipe(
     slug: str,

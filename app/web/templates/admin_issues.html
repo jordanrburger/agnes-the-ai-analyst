@@ -17,7 +17,7 @@
 
 {% set page_hero_eyebrow = "Content" %}
 {% set page_hero_title = "Issue reports" %}
-{% set page_hero_subtitle = "Bugs, wrong answers, missing features and questions reported from inside the product, across every reporter." %}
+{% set page_hero_subtitle = "Everything reported from inside the product, across every reporter." %}
 {% set page_hero_plain = True %}
 
 {% block head_extra %}
@@ -37,7 +37,8 @@
 {% endblock %}
 
 {% block page %}
-<div id="iss-page" data-mode="admin">
+<div id="iss-page" data-mode="admin"
+     data-category="{{ 1 if support_tracker_categorizes else 0 }}">
   <div id="iss-loading" class="iss-loading">Loading…</div>
   <div id="iss-empty" class="empty-state" hidden>
     <p>No reports yet.</p>
@@ -47,9 +48,9 @@
     <table class="data-table" id="iss-table">
       <thead>
         <tr>
-          <th>#</th>
+          <th>ID</th>
           <th>Reporter</th>
-          <th>Kind</th>
+          {% if support_tracker_categorizes %}<th>Category</th>{% endif %}
           <th>Status</th>
           <th>Replies</th>
           <th>Age</th>
@@ -66,5 +67,7 @@
 {% endblock %}
 
 {% block scripts %}
+{# issue_markdown.js first: both are `defer`, so document order is execution order. #}
+<script defer src="{{ static_url('js/issue_markdown.js') }}"></script>
 <script defer src="{{ static_url('js/issue_pages.js') }}"></script>
 {% endblock %}

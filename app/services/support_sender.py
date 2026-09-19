@@ -412,7 +412,16 @@ def post_file(row: dict[str, Any]) -> SendResult:
             "number": row.get("number"),
             "title": row.get("title"),
             "body": row.get("body"),
-            "kind": row.get("kind"),
+            # No `kind`. The receiver never mapped it to anything — there is no
+            # kind-to-request-type mapping — and all it did was head the
+            # ticket's context blob with `kind: <value>`, which with the picker
+            # gone would have read `kind: bug` above every feature request. The
+            # classification that counts is the one triage applies there, and it
+            # comes back as `external_category` (#2637). No CONTRACT_VERSION
+            # bump: the field was always read with an optional-string reader, so
+            # its absence has always been a supported shape, and the receiver
+            # now accepts-and-ignores the key the way it does
+            # `reporter.display_name`.
             "source_surface": row.get("source_surface"),
             "created_at": _iso(row.get("created_at")),
         },

@@ -37,7 +37,7 @@
 
 6. Create first admin user:
    ```bash
-   agnes login --email admin@company.com --server http://your-server:8000
+   agnes auth login --server http://your-server:8000
    agnes admin add-user admin@company.com --role admin
    ```
 

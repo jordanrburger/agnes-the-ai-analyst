@@ -15,7 +15,7 @@ agnes diagnose --json
 ### Cannot login
 1. Check server is running: `curl http://server:8000/api/health`
 2. Check user exists: `agnes admin list-users` (from admin account)
-3. Re-generate token: `agnes login --email your@email.com`
+3. Re-generate token: `agnes auth login`
 
 ### DuckDB errors locally
 1. Re-sync: `agnes pull` (rebuilds views)

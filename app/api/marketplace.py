@@ -1725,29 +1725,30 @@ def _curated_plugin_root(
     )
 
 
-@router.get(
-    "/curated/{marketplace_id}/{plugin_name}",
-    response_model=PluginDetailResponse,
-)
-async def curated_detail(
+def curated_detail_payload(
     marketplace_id: str,
     plugin_name: str,
-    _user: dict = Depends(
-        require_resource_access(
-            ResourceType.MARKETPLACE_PLUGIN,
-            "{marketplace_id}/{plugin_name}",
-        )
-    ),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Return the curated plugin detail + inner skill/agent/command/hook/mcp list.
+    user: dict,
+    conn: duckdb.DuckDBPyConnection,
+) -> PluginDetailResponse | None:
+    """The curated plugin detail — same shape `GET /api/marketplace/curated/
+    {marketplace_id}/{plugin_name}` returns, extracted so `build_library_
+    detail` (`app/library_model.py`'s `LIBRARY_DISPATCH` via `app.api.
+    library`) can call the identical builder instead of re-deriving the
+    plugin detail hero fields a second time. Returns ``None`` when the
+    plugin does not exist or is admin-disabled — the two callers turn that
+    into their own 404 vocabulary rather than sharing one.
 
-    The 403 guard fires before this body runs (via ``require_resource_access``).
-    A second ``get_current_user`` dependency is included so we still have the
-    caller's user dict for the ``installed`` flag.
+    RBAC is NOT re-checked here: the route below still gates itself with
+    `require_resource_access` before calling this, and `GET /api/library/
+    {kind}/{item_id}` only reaches this for a row `build_library_model`
+    already decided the caller may see (Task 2's own RBAC-hidden-row-is-404
+    rule) — a second, redundant grant check here would just be a second
+    place for the two answers to drift.
     """
-    plugin_row = _require_visible_plugin(marketplace_id, plugin_name)
+    plugin_row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
+    if plugin_row is None or plugin_row.get("admin_disabled"):
+        return None
 
     _reject_unsafe_segment(marketplace_id, plugin_name)
     plugin_root = _curated_plugin_root(marketplace_id, plugin_name, plugin_row)
@@ -1882,6 +1883,34 @@ async def curated_detail(
             0,
         ),
     )
+
+
+@router.get(
+    "/curated/{marketplace_id}/{plugin_name}",
+    response_model=PluginDetailResponse,
+)
+async def curated_detail(
+    marketplace_id: str,
+    plugin_name: str,
+    _user: dict = Depends(
+        require_resource_access(
+            ResourceType.MARKETPLACE_PLUGIN,
+            "{marketplace_id}/{plugin_name}",
+        )
+    ),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Return the curated plugin detail + inner skill/agent/command/hook/mcp list.
+
+    The 403 guard fires before this body runs (via ``require_resource_access``).
+    A second ``get_current_user`` dependency is included so we still have the
+    caller's user dict for the ``installed`` flag.
+    """
+    payload = curated_detail_payload(marketplace_id, plugin_name, user, conn)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="plugin_not_found")
+    return payload
 
 
 @router.get(
@@ -2065,26 +2094,14 @@ async def flea_detail(
     )
 
 
-@router.post(
-    "/curated/{marketplace_id}/{plugin_name}/install",
-    response_model=InstallActionResponse,
-)
-async def curated_install(
-    marketplace_id: str,
-    plugin_name: str,
-    _user: dict = Depends(
-        require_resource_access(
-            ResourceType.MARKETPLACE_PLUGIN,
-            "{marketplace_id}/{plugin_name}",
-        )
-    ),
-    user: dict = Depends(get_current_user),
-):
-    """Subscribe the caller to a curated plugin (Model B opt-in).
-
-    Idempotent — repeated calls are no-ops. The plugin must exist in
-    ``marketplace_plugins``; otherwise 404. The RBAC guard already ensured
-    the caller is allowed to install.
+def install_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) -> None:
+    """The mutation body of ``POST /curated/{marketplace_id}/{plugin_name}/
+    install`` — see the route's own former docstring. Extracted so
+    ``app.api.library``'s membership dispatch (spec §5.2, ``agnes library
+    add``) can call the SAME service function in-process for a curated
+    `plugin` row; the RBAC check the route's own dependency performs
+    (``require_resource_access(MARKETPLACE_PLUGIN, ...)``) is re-run by the
+    dispatcher itself before calling this, the same guard, never a new one.
     """
     # Backend-aware: marketplace_plugins lives in Postgres on a PG-backed
     # instance; a raw DuckDB read here would 404 every plugin that exists.
@@ -2109,24 +2126,12 @@ async def curated_install(
     # successful call, not just the first insert, so readers who installed
     # before this existed tick the step on their next install.
     mark_journey(user.get("id"), stack_setup_done=True)
-    return InstallActionResponse(installed=True)
 
 
-@router.delete(
-    "/curated/{marketplace_id}/{plugin_name}/install",
-    status_code=204,
-)
-async def curated_uninstall(
-    marketplace_id: str,
-    plugin_name: str,
-    _user: dict = Depends(
-        require_resource_access(
-            ResourceType.MARKETPLACE_PLUGIN,
-            "{marketplace_id}/{plugin_name}",
-        )
-    ),
-    user: dict = Depends(get_current_user),
-):
+def uninstall_curated_plugin(marketplace_id: str, plugin_name: str, user: dict) -> None:
+    """The mutation body of ``DELETE /curated/{marketplace_id}/{plugin_name}/
+    install`` — see :func:`install_curated_plugin`'s docstring for why this
+    is extracted."""
     # ONE guard, not two. A `cannot_uninstall_system_plugin` 409 for
     # `marketplace_plugins.is_system` used to precede this and refuse the
     # same plugins for the same reason; the flag is now a required
@@ -2153,6 +2158,49 @@ async def curated_uninstall(
             f"plugin:{marketplace_id}/{plugin_name}",
         )
         _invalidate_etag()
+
+
+@router.post(
+    "/curated/{marketplace_id}/{plugin_name}/install",
+    response_model=InstallActionResponse,
+)
+async def curated_install(
+    marketplace_id: str,
+    plugin_name: str,
+    _user: dict = Depends(
+        require_resource_access(
+            ResourceType.MARKETPLACE_PLUGIN,
+            "{marketplace_id}/{plugin_name}",
+        )
+    ),
+    user: dict = Depends(get_current_user),
+):
+    """Subscribe the caller to a curated plugin (Model B opt-in).
+
+    Idempotent — repeated calls are no-ops. The plugin must exist in
+    ``marketplace_plugins``; otherwise 404. The RBAC guard already ensured
+    the caller is allowed to install.
+    """
+    install_curated_plugin(marketplace_id, plugin_name, user)
+    return InstallActionResponse(installed=True)
+
+
+@router.delete(
+    "/curated/{marketplace_id}/{plugin_name}/install",
+    status_code=204,
+)
+async def curated_uninstall(
+    marketplace_id: str,
+    plugin_name: str,
+    _user: dict = Depends(
+        require_resource_access(
+            ResourceType.MARKETPLACE_PLUGIN,
+            "{marketplace_id}/{plugin_name}",
+        )
+    ),
+    user: dict = Depends(get_current_user),
+):
+    uninstall_curated_plugin(marketplace_id, plugin_name, user)
 
 
 # ---------------------------------------------------------------------------

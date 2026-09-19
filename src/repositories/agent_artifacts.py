@@ -66,10 +66,46 @@ class AgentArtifactsRepository:
 
     def list_for_session(self, session_id: str) -> List[Dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT * FROM agent_artifacts WHERE session_id = ? ORDER BY created_at",
+            # `id` breaks ties on `created_at`: one harvest writes several
+            # rows with the same timestamp, and the listing route pages on
+            # this order — an unstable order there would skip or repeat rows
+            # across pages.
+            "SELECT * FROM agent_artifacts WHERE session_id = ? ORDER BY created_at, id",
             [session_id],
         ).fetchall()
         return self._rows_to_dicts(rows)
+
+    def page_for_session(
+        self,
+        session_id: str,
+        *,
+        limit: int,
+        after: tuple | None = None,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """One keyset page of `session_id`'s artifacts, oldest first, plus
+        whether more rows follow.
+
+        `after` is the `(created_at, id)` of the last row of the previous page
+        — the same total order `list_for_session` returns. The predicate is
+        spelled out (`created_at > ? OR (created_at = ? AND id > ?)`) rather
+        than as a row comparison so both backends run the identical shape.
+
+        The bound is pushed into the QUERY, not applied to a materialized
+        list: a session harvests on every turn, so reading every row to return
+        50 of them grew with the session (Devin review round 4). `limit + 1` is
+        fetched to answer `has_more` without a second count query.
+        """
+        sql = "SELECT * FROM agent_artifacts WHERE session_id = ?"
+        params: list[Any] = [session_id]
+        if after is not None:
+            sql += " AND (created_at > ? OR (created_at = ? AND id > ?))"
+            params.extend([after[0], after[0], after[1]])
+        sql += " ORDER BY created_at, id LIMIT ?"
+        params.append(limit + 1)
+        rows = self.conn.execute(sql, params).fetchall()
+        page = self._rows_to_dicts(rows)
+        has_more = len(page) > limit
+        return page[:limit], has_more
 
     def list_for_agent(self, agent_id: str) -> List[Dict[str, Any]]:
         """Every artifact row across every session of `agent_id` — used by
