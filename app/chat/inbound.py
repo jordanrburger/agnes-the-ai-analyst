@@ -57,6 +57,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import uuid
 from typing import Callable, Optional
 
 from app.coordination.base import CoordinationUnavailable
@@ -316,38 +317,46 @@ def subscribe_notify(chat_id: str, handler: Callable[[str], None]):
 KILL_ACK_TTL_S = 60
 
 
-def kill_ack_key(chat_id: str) -> str:
-    return f"chat:kill-ack:{chat_id}"
+def kill_ack_key(chat_id: str, op_id: str) -> str:
+    """One slot PER REQUEST, not per conversation.
+
+    Two lifecycle requests for the same conversation (an archive and a
+    delete, or two racing deletes) would otherwise share one slot and each
+    could read the other's result — including a success that answered a
+    different command (Devin Review on #2529, round 20). The requester mints
+    `op_id`, sends it with the control command, and the owner echoes it
+    back, so a waiter only ever sees its own answer.
+    """
+    return f"chat:kill-ack:{chat_id}:{op_id}"
 
 
-def clear_kill_ack(chat_id: str) -> None:
-    """Drop any previous teardown result for `chat_id`.
-
-    Called by the REQUESTER before it publishes its `control:kill`, so the
-    ack it then waits for can only be the answer to that command."""
-    try:
-        coordination().kv_delete(kill_ack_key(chat_id))
-    except CoordinationUnavailable:
-        logger.warning("kill-ack clear failed for %s; a stale ack may be read", chat_id)
+def new_kill_op_id() -> str:
+    """A fresh operation id for one forwarded teardown."""
+    return uuid.uuid4().hex
 
 
-def publish_kill_ack(chat_id: str, *, ok: bool, reason: str = "") -> None:
+def publish_kill_ack(chat_id: str, op_id: str, *, ok: bool, reason: str = "") -> None:
     """Record, on the OWNER side, whether the forwarded teardown succeeded.
 
     Best-effort like the rest of teardown: a coordination hiccup here costs
     the requester its confirmation (it answers `409 teardown_failed`, which
     is retryable), never the teardown itself."""
+    if not op_id:
+        # A control:kill from a build that predates operation ids: there is
+        # no waiter to answer, and writing an unkeyed slot would recreate
+        # the shared one this key exists to retire.
+        return
     payload = json.dumps({"ok": bool(ok), "reason": reason[:200], "at": time.time()})
     try:
-        coordination().kv_set(kill_ack_key(chat_id), payload, ttl_s=KILL_ACK_TTL_S)
+        coordination().kv_set(kill_ack_key(chat_id, op_id), payload, ttl_s=KILL_ACK_TTL_S)
     except CoordinationUnavailable:
-        logger.warning("kill-ack publish failed for %s (ok=%s)", chat_id, ok)
+        logger.warning("kill-ack publish failed for %s/%s (ok=%s)", chat_id, op_id, ok)
 
 
-def read_kill_ack(chat_id: str) -> Optional[dict]:
-    """The owner's teardown result, or ``None`` while there is none yet."""
+def read_kill_ack(chat_id: str, op_id: str) -> Optional[dict]:
+    """The owner's result for THIS request, or ``None`` while there is none."""
     try:
-        raw = coordination().kv_get(kill_ack_key(chat_id))
+        raw = coordination().kv_get(kill_ack_key(chat_id, op_id))
     except CoordinationUnavailable:
         return None
     if not raw:
@@ -355,6 +364,15 @@ def read_kill_ack(chat_id: str) -> Optional[dict]:
     try:
         parsed = json.loads(raw)
     except (TypeError, ValueError):
-        logger.warning("kill-ack for %s is not readable JSON; ignoring", chat_id)
+        logger.warning("kill-ack for %s/%s is not readable JSON; ignoring", chat_id, op_id)
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def clear_kill_ack(chat_id: str, op_id: str) -> None:
+    """Drop this request's slot once it has been read (or given up on), so a
+    bounded TTL is not the only thing cleaning up after it."""
+    try:
+        coordination().kv_delete(kill_ack_key(chat_id, op_id))
+    except CoordinationUnavailable:
+        logger.debug("kill-ack cleanup failed for %s/%s", chat_id, op_id)

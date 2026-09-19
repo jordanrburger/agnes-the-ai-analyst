@@ -86,6 +86,13 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **A paused conversation's sandbox is released before the conversation is
+  deleted.** A paused sandbox is tracked only by the conversation's own row,
+  so deleting the row left it allocated with nothing able to reclaim it; the
+  delete now frees it first, or refuses when no process can.
+- **A rating or comment can no longer outlive the conversation it was about**
+  — a feedback write racing a permanent delete is now rejected by the
+  database itself.
 - **Archiving a conversation cannot leave its sandbox running unnoticed.**
   Archiving takes a conversation out of your history, so if its sandbox
   cannot be stopped (or, on a split deployment, the process that owns it

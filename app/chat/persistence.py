@@ -433,6 +433,17 @@ class ChatRepository:
                 return False
             self._conn.execute("DELETE FROM chat_session_participants WHERE session_id = ?", [chat_id])
             self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", [chat_id])
+            # `chat_message_feedback` is Postgres-only today (migration 0117;
+            # the feedback endpoint answers a typed 501 on this backend), and
+            # on Postgres the FK added in 0130 cascades. Cleared here anyway,
+            # inside the same lifecycle-locked sequence, so the two backends
+            # agree the moment this backend ever grows the table — a person's
+            # free-text comment about a conversation must not outlive it
+            # (Devin Review on #2529, round 20).
+            try:
+                self._conn.execute("DELETE FROM chat_message_feedback WHERE session_id = ?", [chat_id])
+            except duckdb.Error:
+                pass  # no such table on this backend
             return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
 
     def set_title(self, chat_id: str, title: str) -> None:

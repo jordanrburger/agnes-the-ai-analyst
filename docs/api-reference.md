@@ -3648,10 +3648,15 @@ field ever being non-empty.
   no acknowledgement within the bounded wait, are both `409 teardown_failed`
   with the conversation intact; the body's `reason` names which
   (`remote_teardown_unconfirmed`, `kill_failed`, or
-  `coordination_unavailable`). If coordination is configured but cannot be
+  `coordination_unavailable`, `sandbox_owner_unknown`,
+  `sandbox_teardown_failed`). If coordination is configured but cannot be
   reached, ownership is UNKNOWN — not "unowned" — and the delete refuses for
   that reason rather than removing the only row tracking a sandbox that may
-  still be running. A deployment with no coordination configured is the
+  still be running. A PAUSED sandbox holds no routing lease but still holds
+  its allocation, recorded on the conversation's own row: "no lease" is
+  therefore not "no sandbox", and the delete destroys that allocation first
+  (or refuses when no process here can) — the row is what the paused-sandbox
+  sweep would otherwise reclaim it by. A deployment with no coordination configured is the
   single-process shape and always takes the local path. No owner means
   nothing is holding it (also the single-process shape) and the delete
   proceeds; a forward that cannot be published, or an owner that does not

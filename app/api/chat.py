@@ -1058,6 +1058,20 @@ _FORWARDED_KILL_CONFIRM_SECONDS = 5.0
 _FORWARDED_KILL_POLL_SECONDS = 0.1
 
 
+def _has_allocated_sandbox(request: Request, chat_id: str) -> bool:
+    """Whether the conversation's row still points at a sandbox.
+
+    The row is where a PAUSED sandbox is recorded (`sandbox_id`, written by
+    `ChatRepository.set_sandbox_ref` and cleared only by a real teardown);
+    it is also the only thing the paused-TTL sweep can find it by."""
+    try:
+        session = _get_repo(request).get_session(chat_id)
+    except Exception:
+        logger.exception("sandbox-ref lookup failed for %s", chat_id)
+        return True  # unknown is not "none" — the caller refuses on it
+    return bool(session is not None and getattr(session, "sandbox_id", None))
+
+
 #: `_session_owner`'s three answers. `UNKNOWN` is NOT `LOCAL`: a permanent
 #: delete that read a coordination outage as "nobody owns this" would remove
 #: the only row tracking a sandbox that may still be running on another
@@ -1155,31 +1169,37 @@ async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) ->
         # at all. A caller with a local manager has already used it; one
         # without has nothing left to reach.
         return True
-    if confirm:
-        # Any answer still sitting there is from an EARLIER kill — clear it
-        # before asking, so what this call then reads can only be its own.
-        await asyncio.to_thread(inbound.clear_kill_ack, chat_id)
+    # One id per REQUEST: the owner echoes it with the result, so two
+    # lifecycle requests for the same conversation cannot read each other's
+    # answer (Devin Review on #2529, round 20).
+    op_id = inbound.new_kill_op_id()
     try:
-        await inbound.publish_control(chat_id, "kill", reason=reason)
+        await inbound.publish_control(chat_id, "kill", reason=reason, extra={"op_id": op_id})
     except Exception:
         logger.warning("forwarded kill for %s (owner %s) could not be published", chat_id, owner, exc_info=True)
         return False
     if not confirm:
         return True
     deadline = asyncio.get_running_loop().time() + _FORWARDED_KILL_CONFIRM_SECONDS
-    while True:
-        ack = await asyncio.to_thread(inbound.read_kill_ack, chat_id)
-        if ack is not None:
-            if ack.get("ok"):
-                return True
-            logger.warning(
-                "owner %s reported a failed teardown for %s: %s", owner, chat_id, ack.get("reason") or "no reason"
-            )
-            return False
-        if asyncio.get_running_loop().time() >= deadline:
-            logger.warning("forwarded kill for %s not acknowledged by owner %s within the wait", chat_id, owner)
-            return False
-        await asyncio.sleep(_FORWARDED_KILL_POLL_SECONDS)
+    try:
+        while True:
+            ack = await asyncio.to_thread(inbound.read_kill_ack, chat_id, op_id)
+            if ack is not None:
+                if ack.get("ok"):
+                    return True
+                logger.warning(
+                    "owner %s reported a failed teardown for %s: %s",
+                    owner,
+                    chat_id,
+                    ack.get("reason") or "no reason",
+                )
+                return False
+            if asyncio.get_running_loop().time() >= deadline:
+                logger.warning("forwarded kill for %s not acknowledged by owner %s within the wait", chat_id, owner)
+                return False
+            await asyncio.sleep(_FORWARDED_KILL_POLL_SECONDS)
+    finally:
+        await asyncio.to_thread(inbound.clear_kill_ack, chat_id, op_id)
 
 
 async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm: bool = False) -> tuple[bool, str]:
@@ -1214,6 +1234,20 @@ async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm:
 
     mgr = getattr(request.app.state, "chat_manager", None)
     _owner, state = await asyncio.to_thread(_session_owner, chat_id)
+    if confirm and state != _OWNER_ELSEWHERE:
+        # A lease marks an ACTIVELY ROUTED session. A PAUSED one has no
+        # lease and still holds its sandbox, recorded on the row — and the
+        # paused-TTL sweep that would reclaim it walks rows, so deleting the
+        # row loses the allocation for good (Devin Review on #2529, round
+        # 20). "No lease" is therefore not "no sandbox": it has to be
+        # checked, and only a process with a manager can destroy one.
+        allocated = await asyncio.to_thread(_has_allocated_sandbox, request, chat_id)
+        if allocated and mgr is None:
+            # Nothing addresses a lease-less sandbox: no owner to forward to
+            # and no provider here to destroy it.
+            return False, "sandbox_owner_unknown"
+        if allocated and not await mgr.release_allocated_sandbox(chat_id):
+            return False, "sandbox_teardown_failed"
     if state == _OWNER_UNKNOWN:
         # Coordination is configured and did not answer. A permanent delete
         # must refuse — it cannot tell whether a sandbox is running on
