@@ -2662,6 +2662,157 @@ class TestIssueReportsSmoke:
         assert answered.json()["ok"] is True
 
 
+class TestAgentSessionAnswerRoutesSmoke:
+    """The two card-answer routes, on BOTH backends.
+
+    Unlike their SSE sibling (`POST .../messages`, exempted below because an
+    open stream does not fit this harness) these are ordinary `202` JSON
+    POSTs, so they are covered here for real rather than excluded. What the
+    sweep adds over `tests/test_agent_sessions_api.py` is the per-backend
+    half: the session row, its agent, and the CHAT grant all resolve the same
+    way on DuckDB and on Postgres, and the DuckDB side answers TYPED — the
+    refusal is `202 {outcome: "failed", reason: "unknown_request"}`, never a
+    500.
+    """
+
+    COVERED_ROUTES = {
+        "POST /api/v1/sessions/{session_id}/approvals/{request_id}",
+        "POST /api/v1/sessions/{session_id}/questions/{request_id}",
+    }
+
+    #: The one card the fake runtime is holding. Anything else is unknown to
+    #: it, which is what the routes must report rather than accept.
+    OPEN_CARD = "appr-open"
+
+    @staticmethod
+    def _seed_session(env) -> str:
+        """An agent owned by **analyst1** plus a session bound to it, and the
+        chat grant `require_session_principal` re-checks on every call.
+
+        Not admin1 on purpose: Admin short-circuits every authorization check,
+        so a route exercised as an admin proves only that god-mode works.
+        """
+        import uuid as _uuid
+
+        from app.chat.types import Surface
+        from src.repositories import (
+            agents_repo,
+            chat_session_repo,
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+        )
+
+        everyone = next(g for g in user_groups_repo().list_all() if g["name"] == "Everyone")
+        with contextlib.suppress(Exception):
+            user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
+        with contextlib.suppress(Exception):
+            resource_grants_repo().create(everyone["id"], "chat", "chat", assigned_by="test")
+        agent_id = str(_uuid.uuid4())
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Answer Smoke", slug="answer-smoke")
+        session = chat_session_repo().create_session(
+            user_email="analyst@test.com",
+            surface=Surface.API,
+            agent_id=agent_id,
+        )
+        return session.id
+
+    @classmethod
+    def _patch_manager(cls, monkeypatch) -> None:
+        """A runtime holding exactly one card, so both outcomes are reachable
+        without a sandbox: the open id is accepted, anything else comes back
+        as the typed refusal."""
+        from app.api import agent_sessions
+        from app.chat.manager import Delivery, DeliveryOutcome
+
+        class _OneCardManager:
+            async def deliver_approval_decision(self, chat_id, request_id, decision, *, sender_email=None):
+                if request_id != cls.OPEN_CARD:
+                    return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+                return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+
+            async def deliver_question_answer(
+                self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None
+            ):
+                if request_id != cls.OPEN_CARD:
+                    return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+                return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+
+        monkeypatch.setattr(agent_sessions, "get_current_chat_manager", lambda: _OneCardManager())
+
+    @staticmethod
+    def _headers(env) -> dict:
+        return {"Authorization": f"Bearer {env['analyst_token']}"}
+
+    def test_answering_an_open_approval_card_succeeds_on_both_backends(self, seeded_app_both, monkeypatch):
+        env = seeded_app_both
+        session_id = self._seed_session(env)
+        self._patch_manager(monkeypatch)
+
+        r = env["client"].post(
+            f"/api/v1/sessions/{session_id}/approvals/{self.OPEN_CARD}",
+            json={"decision": "allow"},
+            headers=self._headers(env),
+        )
+        assert r.status_code == 202, r.text
+        assert r.json() == {"delivered": True, "outcome": "accepted_local"}
+
+    def test_answering_an_open_question_card_succeeds_on_both_backends(self, seeded_app_both, monkeypatch):
+        env = seeded_app_both
+        session_id = self._seed_session(env)
+        self._patch_manager(monkeypatch)
+
+        r = env["client"].post(
+            f"/api/v1/sessions/{session_id}/questions/{self.OPEN_CARD}",
+            json={"answers": {"Which environment?": "staging"}},
+            headers=self._headers(env),
+        )
+        assert r.status_code == 202, r.text
+        assert r.json() == {"delivered": True, "outcome": "accepted_local"}
+
+    def test_an_unknown_card_is_refused_typed_on_both_backends(self, seeded_app_both, monkeypatch):
+        """The refusal the runtime reports must survive the round trip on
+        either backend — `202` with a typed body, never a 500."""
+        env = seeded_app_both
+        session_id = self._seed_session(env)
+        self._patch_manager(monkeypatch)
+
+        for suffix, payload in (
+            ("approvals/appr-gone", {"decision": "allow"}),
+            ("questions/ques-gone", {"dismissed": True}),
+        ):
+            r = env["client"].post(
+                f"/api/v1/sessions/{session_id}/{suffix}",
+                json=payload,
+                headers=self._headers(env),
+            )
+            assert r.status_code == 202, r.text
+            assert r.json() == {"delivered": False, "outcome": "failed", "reason": "unknown_request"}
+
+    def test_a_malformed_answer_is_rejected_on_both_backends(self, seeded_app_both, monkeypatch):
+        """`400`, not a 500 and not a silent dismissal — the same shape on
+        either backend."""
+        env = seeded_app_both
+        session_id = self._seed_session(env)
+        self._patch_manager(monkeypatch)
+
+        bad_decision = env["client"].post(
+            f"/api/v1/sessions/{session_id}/approvals/{self.OPEN_CARD}",
+            json={"decision": "maybe"},
+            headers=self._headers(env),
+        )
+        assert bad_decision.status_code == 400, bad_decision.text
+        assert bad_decision.json()["detail"]["code"] == "invalid_decision"
+
+        both_halves = env["client"].post(
+            f"/api/v1/sessions/{session_id}/questions/{self.OPEN_CARD}",
+            json={"answers": {"Q": "A"}, "dismissed": True},
+            headers=self._headers(env),
+        )
+        assert both_halves.status_code == 400, both_halves.text
+        assert both_halves.json()["detail"]["code"] == "invalid_answer"
+
+
 KNOWN_UNTESTED = {
     # Admin agent governance (TCRD-282): both admin-gated, both need an agent
     # id, both behaviorally covered in tests/test_admin_agents_page.py (admin
