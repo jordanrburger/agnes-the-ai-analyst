@@ -329,8 +329,33 @@ DATA_DEV="/dev/disk/by-id/google-data"
 DATA_MNT="/data"
 if [ -b "$DATA_DEV" ]; then
 # --- data-disk-mount begin (extracted + executed by tests/test_startup_data_disk_mount.py) ---
-    if ! blkid "$DATA_DEV" | grep -q ext4; then
-        mkfs.ext4 -F "$DATA_DEV"
+    # This disk carries the instance's whole state and this script runs on
+    # every boot, so the format decision fails closed: mkfs only ever touches
+    # a device blkid recognises nothing at all on. The filesystem type has to
+    # match exactly — a substring of blkid's output would let a LABEL pass for
+    # a filesystem — and a probe that could not be run counts as occupied,
+    # never as empty. Enforced by tests/test_startup_data_disk_mount.py.
+    agnes_blkid_tag() {  # $1 = blkid tag; prints its value, empty when unset
+        local value rc=0
+        value="$(blkid -o value -s "$1" "$DATA_DEV")" || rc=$?
+        # 2 is blkid's "nothing recognised here" — the one non-zero exit that
+        # is an answer rather than a failure to answer.
+        if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+            echo "ERROR: blkid -s $1 $DATA_DEV exited $rc — refusing to touch $DATA_DEV" >&2
+            return 1
+        fi
+        printf '%s' "$value"
+    }
+    DATA_FSTYPE="$(agnes_blkid_tag TYPE)"
+    DATA_PTTYPE="$(agnes_blkid_tag PTTYPE)"
+    if [ -z "$DATA_FSTYPE" ] && [ -z "$DATA_PTTYPE" ]; then
+        # Nothing here to lose. No -F either: it exists to silence mke2fs's
+        # plausibility warnings about a device that looks occupied, which is
+        # the one question the probe above has just answered.
+        mkfs.ext4 "$DATA_DEV"
+    elif [ "$DATA_FSTYPE" != "ext4" ]; then
+        echo "ERROR: $DATA_DEV holds TYPE='$DATA_FSTYPE' PTTYPE='$DATA_PTTYPE', not a bare ext4 — refusing to reformat it" >&2
+        exit 1
     fi
     mkdir -p "$DATA_MNT"
     mountpoint -q "$DATA_MNT" || mount -o discard,defaults "$DATA_DEV" "$DATA_MNT"
