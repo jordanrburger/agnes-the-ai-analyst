@@ -1080,10 +1080,15 @@ async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) ->
     * `confirm=False` (ARCHIVE) → ``True`` once the command is published:
       the row survives, so a sandbox left behind stays discoverable through
       it and the next archive/delete retries;
-    * `confirm=True` (PERMANENT DELETE) → only once the owner has RELEASED
-      the routing lease, which it does as part of its kill. A publish that
-      fails, or a lease still held after `_FORWARDED_KILL_CONFIRM_SECONDS`,
-      answers ``False``.
+    * `confirm=True` (PERMANENT DELETE) → only once the owner has
+      ACKNOWLEDGED the teardown (`inbound.publish_kill_ack`, written after
+      its kill has actually run). A publish that fails, an ack that reports
+      failure, and no ack within `_FORWARDED_KILL_CONFIRM_SECONDS` all
+      answer ``False``.
+
+      Deliberately NOT the routing lease (Devin Review on #2529, round 17):
+      `ChatManager._kill_locked` releases it BEFORE destroying the sandbox,
+      so its disappearance says the kill STARTED, not that it finished.
     """
     import asyncio
 
@@ -1096,6 +1101,10 @@ async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) ->
         # caller with a local manager has already used it; one without has
         # nothing left to reach.
         return True
+    if confirm:
+        # Any answer still sitting there is from an EARLIER kill — clear it
+        # before asking, so what this call then reads can only be its own.
+        await asyncio.to_thread(inbound.clear_kill_ack, chat_id)
     try:
         await inbound.publish_control(chat_id, "kill", reason=reason)
     except Exception:
@@ -1105,12 +1114,16 @@ async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) ->
         return True
     deadline = asyncio.get_running_loop().time() + _FORWARDED_KILL_CONFIRM_SECONDS
     while True:
-        _owner_now, still_elsewhere = await asyncio.to_thread(_session_owner, chat_id)
-        if not still_elsewhere:
-            # The owner released the lease as part of its own kill.
-            return True
+        ack = await asyncio.to_thread(inbound.read_kill_ack, chat_id)
+        if ack is not None:
+            if ack.get("ok"):
+                return True
+            logger.warning(
+                "owner %s reported a failed teardown for %s: %s", owner, chat_id, ack.get("reason") or "no reason"
+            )
+            return False
         if asyncio.get_running_loop().time() >= deadline:
-            logger.warning("forwarded kill for %s not confirmed by owner %s within the wait", chat_id, owner)
+            logger.warning("forwarded kill for %s not acknowledged by owner %s within the wait", chat_id, owner)
             return False
         await asyncio.sleep(_FORWARDED_KILL_POLL_SECONDS)
 

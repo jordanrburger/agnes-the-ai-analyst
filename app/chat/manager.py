@@ -5489,7 +5489,22 @@ class ChatManager:
                         live.inbound_last_seq = seq
                         command = entry.get("command")
                         if command == "kill":
-                            await self._remote_kill(chat_id, reason=entry.get("reason") or "remote_kill")
+                            # The forwarded teardown is ACKNOWLEDGED once it
+                            # has actually run (Devin Review on #2529, round
+                            # 17): a permanent delete on another replica is
+                            # waiting on this answer before it removes the
+                            # only row that points at this sandbox, and the
+                            # routing lease cannot serve as that answer —
+                            # `_kill_locked` releases it BEFORE destroying
+                            # the sandbox, on purpose, so a reconnect can be
+                            # re-routed promptly.
+                            try:
+                                await self._remote_kill(chat_id, reason=entry.get("reason") or "remote_kill")
+                            except Exception as exc:
+                                logger.exception("inbound consumer: remote kill failed for %s", chat_id)
+                                inbound.publish_kill_ack(chat_id, ok=False, reason=f"{type(exc).__name__}: {exc}")
+                                return
+                            inbound.publish_kill_ack(chat_id, ok=True)
                             # kill() just cancelled this very task (see
                             # LiveSession.inbound_task) — stop consuming
                             # instead of racing the pending cancellation.

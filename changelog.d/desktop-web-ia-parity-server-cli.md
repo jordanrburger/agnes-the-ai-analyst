@@ -89,8 +89,9 @@
 - **On a split deployment, permanently deleting a conversation stops its
   sandbox.** Whenever another process is the one running the conversation —
   whether or not this one could run conversations at all — the delete asks
-  that process to stop it and waits for confirmation, refusing (retryably)
-  when none arrives. It previously assumed the sandbox was gone.
+  that process to stop it and waits for it to confirm the sandbox is actually
+  gone, refusing (retryably) when it reports a failure or does not answer. It
+  previously assumed the sandbox was gone.
 - **A private Store item shared with your group is in your Library.** Skills,
   plugins and agent templates shared through a grant were missing from the
   Library (and from `show`/`add`/`remove`) even though the Store itself served

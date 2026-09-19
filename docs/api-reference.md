@@ -3636,7 +3636,11 @@ field ever being non-empty.
   tears the sandbox down is decided by OWNERSHIP, not by what this replica
   happens to hold: a conversation another gateway owns is torn down there,
   forwarded over the coordination channel, and the delete waits for that
-  gateway to release the conversation's routing lease. No owner means
+  gateway to ACKNOWLEDGE the teardown once it has actually run (the routing
+  lease is released before the sandbox is destroyed, so its disappearance
+  would only say the kill started). An acknowledgement reporting failure, and
+  no acknowledgement within the bounded wait, are both `409 teardown_failed`
+  with the conversation intact. No owner means
   nothing is holding it (also the single-process shape) and the delete
   proceeds; a forward that cannot be published, or an owner that does not
   answer within the bounded wait, answers the same `409 teardown_failed`.

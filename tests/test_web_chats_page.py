@@ -703,14 +703,15 @@ class TestArchiveRestoreDelete:
         monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
 
         published: list[tuple[str, str]] = []
-        owners = {sid: "gateway-2"}
 
         async def _publish(chat_id, command, *, reason=None, extra=None):
             published.append((chat_id, command))
-            owners.pop(chat_id, None)  # the owner's kill releases the lease
+            # The owner tears the sandbox down and acknowledges it.
+            inbound.publish_kill_ack(chat_id, ok=True)
             return 1
 
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: owners.get(chat_id))
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _publish)
         monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
 
@@ -736,9 +737,10 @@ class TestArchiveRestoreDelete:
         monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
 
         async def _publish(chat_id, command, *, reason=None, extra=None):
-            return 1
+            return 1  # forwarded, but the owner never acknowledges
 
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")  # never released
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _publish)
         monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 0.3)
         monkeypatch.setattr(chat_api, "_FORWARDED_KILL_POLL_SECONDS", 0.05)
@@ -763,6 +765,7 @@ class TestArchiveRestoreDelete:
             raise inbound.InboundPublishFailed("coordination unavailable")
 
         monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _boom)
 
         r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
@@ -802,7 +805,8 @@ class TestArchiveRestoreDelete:
             published.append(command)
             return 1
 
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")  # never released
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _publish)
 
         r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
@@ -860,13 +864,12 @@ class TestArchiveRestoreDelete:
             async def kill(self, chat_id, *, reason):
                 raise AssertionError("a remotely owned session must not be killed locally")
 
-        owners = {sid: "gateway-2"}
         monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: owners.get(chat_id))
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
 
         async def _publish(chat_id, command, *, reason=None, extra=None):
-            owners.pop(chat_id, None)  # the owner's kill releases the lease
+            inbound.publish_kill_ack(chat_id, ok=True)  # torn down, and says so
             return 1
 
         monkeypatch.setattr(inbound, "publish_control", _publish)
@@ -906,6 +909,68 @@ class TestArchiveRestoreDelete:
         assert killed == [sid]
         assert published == [], "a locally owned session needs no forwarding"
         assert repo.get_session(sid) is None
+
+    def test_an_owner_that_reports_a_failed_teardown_blocks_the_delete(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 17: the routing lease is released at the START
+        of the owner's kill — before the sandbox is destroyed — so it could
+        never prove the teardown finished. The owner now ACKNOWLEDGES the
+        result, and a failure ack keeps the conversation."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Teardown blew up")
+        repo = web_client.app.state.chat_repo
+        owners = {sid: "gateway-2"}
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: owners.get(chat_id))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            # Exactly what the owner does: it releases the routing lease at
+            # the START of its kill — which is why the lease cannot be the
+            # confirmation — and only afterwards finds out the sandbox could
+            # not be destroyed.
+            owners.pop(chat_id, None)
+            inbound.publish_kill_ack(chat_id, ok=False, reason="RuntimeError: docker daemon unreachable")
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert repo.get_session(sid) is not None
+
+    def test_a_stale_ack_from_an_earlier_kill_is_not_mistaken_for_this_one(
+        self, web_client, admin_cookie, monkeypatch
+    ):
+        """The requester clears the previous result before asking, so what it
+        waits for can only answer its own command."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Stale ack")
+        repo = web_client.app.state.chat_repo
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        # An earlier, successful teardown left its answer behind.
+        inbound.publish_kill_ack(sid, ok=True)
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            return 1  # this owner never answers
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 0.3)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_POLL_SECONDS", 0.05)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert repo.get_session(sid) is not None
 
     def test_repo_restore_and_hard_delete_are_idempotent_and_honest(self, web_client, monkeypatch):
         repo = web_client.app.state.chat_repo

@@ -54,7 +54,9 @@ out or the message being dropped with no signal at all.
 
 from __future__ import annotations
 
+import json
 import logging
+import time
 from typing import Callable, Optional
 
 from app.coordination.base import CoordinationUnavailable
@@ -288,3 +290,71 @@ def subscribe_notify(chat_id: str, handler: Callable[[str], None]):
     except CoordinationUnavailable:
         logger.warning("chat-in notify subscribe failed for %s; consumer will poll only", chat_id)
         return None
+
+
+# ── Teardown acknowledgement (forwarded control:kill) ──────────────────────
+#
+# A `control:kill` is fire-and-forget on the stream: the publisher learns
+# nothing about what the owner did with it. That is fine for archive — its
+# row survives, so a sandbox left behind stays reachable through it — but not
+# for a PERMANENT DELETE, which is about to remove the only handle on that
+# sandbox. The owner therefore writes a typed result here once its teardown
+# has actually finished, and the deleting replica waits for it (Devin Review
+# on #2529, round 17).
+#
+# Why not the routing lease: `ChatManager._kill_locked` releases it BEFORE
+# destroying the sandbox — deliberately, so a reconnect can be re-routed
+# promptly — so "the lease is gone" says the kill STARTED, not that it
+# succeeded. And why an ack rather than moving that release: the kill path is
+# shared with the idle reaper, shutdown, the sinks-gone teardown and the
+# spawn-failure rollback, all of which rely on the early release.
+
+#: How long a teardown ack stays readable. Long enough that a waiter bounded
+#: by `_FORWARDED_KILL_CONFIRM_SECONDS` always sees one that was written,
+#: short enough that it cannot be mistaken for a later kill's answer (the
+#: waiter also clears any stale value before publishing its command).
+KILL_ACK_TTL_S = 60
+
+
+def kill_ack_key(chat_id: str) -> str:
+    return f"chat:kill-ack:{chat_id}"
+
+
+def clear_kill_ack(chat_id: str) -> None:
+    """Drop any previous teardown result for `chat_id`.
+
+    Called by the REQUESTER before it publishes its `control:kill`, so the
+    ack it then waits for can only be the answer to that command."""
+    try:
+        coordination().kv_delete(kill_ack_key(chat_id))
+    except CoordinationUnavailable:
+        logger.warning("kill-ack clear failed for %s; a stale ack may be read", chat_id)
+
+
+def publish_kill_ack(chat_id: str, *, ok: bool, reason: str = "") -> None:
+    """Record, on the OWNER side, whether the forwarded teardown succeeded.
+
+    Best-effort like the rest of teardown: a coordination hiccup here costs
+    the requester its confirmation (it answers `409 teardown_failed`, which
+    is retryable), never the teardown itself."""
+    payload = json.dumps({"ok": bool(ok), "reason": reason[:200], "at": time.time()})
+    try:
+        coordination().kv_set(kill_ack_key(chat_id), payload, ttl_s=KILL_ACK_TTL_S)
+    except CoordinationUnavailable:
+        logger.warning("kill-ack publish failed for %s (ok=%s)", chat_id, ok)
+
+
+def read_kill_ack(chat_id: str) -> Optional[dict]:
+    """The owner's teardown result, or ``None`` while there is none yet."""
+    try:
+        raw = coordination().kv_get(kill_ack_key(chat_id))
+    except CoordinationUnavailable:
+        return None
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        logger.warning("kill-ack for %s is not readable JSON; ignoring", chat_id)
+        return None
+    return parsed if isinstance(parsed, dict) else None
