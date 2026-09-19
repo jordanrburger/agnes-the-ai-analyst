@@ -408,6 +408,13 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
     gets nothing, which is also what keeps this from nagging an operator who
     deliberately mirrors nowhere.
 
+    Reports still WAITING to be mirrored, not reports in general
+    (``has_unmirrored``): an instance that mirrored for months and then
+    retired its tracker has a key on every row, and telling that admin
+    "nothing here is mirrored" over a queue full of tracker links is simply
+    false. It also makes this page's condition the same one the log line
+    uses — ``_deliver_report`` warns only past those same row-state guards.
+
     Deliberately an INSTANCE-WIDE answer, like ``_support_tracker_categorizes``
     above, rather than a property of the rows on screen: deciding it from the
     current page would make the notice appear and vanish as the admin changes
@@ -428,7 +435,7 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
         # Short-circuited, so an instance whose mirror works never pays for
         # the read: the cheap, database-free question is asked first and only
         # its answer can make the second one matter.
-        return gap if gap and issue_reports_repo().has_any() else []
+        return gap if gap and issue_reports_repo().has_unmirrored() else []
     except Exception:
         return []
 

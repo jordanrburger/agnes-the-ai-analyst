@@ -453,23 +453,48 @@ def test_the_list_row_carries_what_the_page_renders(state_backend, seeded_app_bo
     assert rows[queued["id"]]["external_category"] is None
 
 
-def test_has_any_flips_on_the_first_report(state_backend, seeded_app_both):
-    """`_support_mirror_gap` shows its notice only once a report exists, so
-    this has to be false on a fresh instance and true from the first filing.
-    Every later report leaves it true — the question is existence, which is
-    why it is an EXISTS and not a count."""
+def test_has_unmirrored_asks_what_is_still_waiting_not_what_exists(state_backend, seeded_app_both):
+    """`_support_mirror_gap` renders its notice off this, so it has to mean
+    "a report is still waiting to reach a tracker" and not "a report exists".
+
+    The retired-tracker instance is why: every row there carries a key, and a
+    notice reading "nothing here is mirrored" over a queue full of tracker
+    links is false. Each of the three row states `_deliver_report` refuses to
+    send takes a report back out of the answer.
+    """
     if state_backend != "pg":
         pytest.skip("PG-only feature")
     from src.repositories import issue_reports_repo
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    admin = _auth(seeded_app_both["admin_token"])
     repo = issue_reports_repo()
 
-    assert repo.has_any() is False, "an instance nobody has reported on is not ambiguous"
-    c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok)
-    assert repo.has_any() is True
-    c.post("/api/issues", json={"title": "And again"}, headers=tok)
-    assert repo.has_any() is True
+    assert repo.has_unmirrored() is False, "an instance nobody has reported on is not ambiguous"
+
+    filed = c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok).json()
+    assert repo.has_unmirrored() is True
+
+    # Filed on the tracker: this row is mirrored and stops asking the question.
+    repo.mark_external_filed(filed["id"], external_key="SUP-123")
+    assert repo.has_unmirrored() is False, "a report the tracker holds is not waiting for one"
+
+    # Permanently refused: out of the queue until a human clears it, so it is
+    # not evidence that mirroring is unconfigured either.
+    refused = c.post("/api/issues", json={"title": "Refused"}, headers=tok).json()
+    assert repo.has_unmirrored() is True
+    repo.mark_external_error(refused["id"], error="rejected")
+    assert repo.has_unmirrored() is False
+
+    # Resolved locally: `_deliver_report` will not file it, so neither does this.
+    closed = c.post("/api/issues", json={"title": "Closed here"}, headers=tok).json()
+    assert repo.has_unmirrored() is True
+    c.post(f"/api/admin/issues/{closed['id']}/resolve", json={}, headers=admin)
+    assert repo.has_unmirrored() is False
+
+    # And a plain new report puts it back.
+    c.post("/api/issues", json={"title": "Still waiting"}, headers=tok)
+    assert repo.has_unmirrored() is True
 
 
 def test_any_external_category_sees_a_stored_one(state_backend, seeded_app_both):

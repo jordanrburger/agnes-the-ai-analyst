@@ -369,8 +369,20 @@ class TestTheAdminQueueSaysWhenNothingIsMirrored:
 
     def test_the_reporter_page_never_shows_it(self, seeded_app, monkeypatch):
         """`/me/issues` is a reporter's own filings. Instance configuration is
-        not theirs to see and not theirs to act on, so the notice is admin-only
-        by being in one template rather than by a check anyone can forget."""
+        not theirs to see and not theirs to act on.
+
+        Two assertions, because the rendered page alone would stay green if
+        somebody added the context key to the `/me/issues` route: the template
+        must not reference it either, which is what actually makes the notice
+        admin-only rather than a check someone can forget.
+        """
+        from pathlib import Path
+
+        reporter_template = (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "me_issues.html"
+        ).read_text(encoding="utf-8")
+        assert "support_mirror_gap" not in reporter_template
+
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
         monkeypatch.setattr(
             "app.web.router._support_mirror_gap", lambda: [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint")]

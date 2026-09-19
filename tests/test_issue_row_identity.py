@@ -483,7 +483,7 @@ class TestTheGapIsOnlyReportedWhenItIsConfusing:
         calls = []
 
         class _Repo:
-            def has_any(self):
+            def has_unmirrored(self):
                 calls.append(True)
                 if isinstance(count, Exception):
                     raise count
@@ -496,7 +496,7 @@ class TestTheGapIsOnlyReportedWhenItIsConfusing:
         answer, _ = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=4)
         assert answer == [("AGNES_SUPPORT_INTAKE_URL", "why")]
 
-    def test_an_instance_with_no_reports_is_not_ambiguous(self, monkeypatch):
+    def test_an_instance_with_nothing_waiting_is_not_ambiguous(self, monkeypatch):
         answer, _ = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=0)
         assert answer == []
 
@@ -505,7 +505,7 @@ class TestTheGapIsOnlyReportedWhenItIsConfusing:
         make its answer matter, so a working mirror must not pay for it."""
         answer, counted = self._gap(monkeypatch, gap=[], count=4)
         assert answer == []
-        assert counted == 0, "has_any was reached on an instance whose mirror works"
+        assert counted == 0, "the repo was reached on an instance whose mirror works"
 
     def test_unreadable_app_state_says_nothing_rather_than_guessing(self, monkeypatch):
         answer, counted = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=RuntimeError("no pg"))
