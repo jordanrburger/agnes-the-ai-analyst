@@ -1,6 +1,6 @@
 """`agnes issue …` — report a problem and follow your own reports.
 
-Subcommand → route (all accept the default `agnes login` credential):
+Subcommand → route (all accept the default `agnes auth login` credential):
 
     issue report TITLE      POST /api/issues (+ PUT /api/issues/{id}/screenshot)
     issue list               GET  /api/issues/mine

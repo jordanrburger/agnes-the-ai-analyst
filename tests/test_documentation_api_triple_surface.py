@@ -219,6 +219,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/contributed-skills/{name}": ("admin skill delete", "delete_contributed_skill"),
     # Web chat slash-menu catalog (issue #780).
     "/api/chat/skills": ("chat skills", "chat_skills"),
+    # Chat empty-state "Suggested for you" starters (spec §5.4, desktop/web
+    # IA parity task 6) — the same server-side selection
+    # (app.chat.suggestions.build_suggestions) the web page now fetches.
+    "/api/chat/suggestions": ("chat suggestions", "chat_suggestions"),
+    # Caller identity + instance offering (spec §5.5, desktop/web IA parity
+    # task 7) — the same composition `agnes whoami --json` and the
+    # desktop's bootstrap read use. `agnes whoami` is a top-level alias of
+    # `agnes auth whoami` (both resolve to the same callback).
+    "/api/me": ("whoami", "whoami"),
     # Chat workspace file upload — any authenticated user can upload data/image/document
     # files into their per-user workspace so Claude sees them in the next session.
     "/api/chat/uploads": ("chat upload", "chat_upload_file"),
@@ -326,6 +335,13 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/tables": ("app tables list", "data_app_tables_list"),
     "/api/data-apps/{slug}/tables/{table}": ("app tables declare", "data_app_table_declare"),
     "/api/data-apps/{slug}/tables/{table}/rows": ("app tables append", "data_app_table_append"),
+    # The unified Library (desktop/web IA parity, spec §5.1-§5.2). The three
+    # read/write paths join their `stack_browse` / `marketplace_*` siblings on
+    # all three surfaces: an agent asking "what can I draw on" should not have
+    # to know which of four registries a row came from.
+    "/api/library": ("library list", "library_list"),
+    "/api/library/{kind}/{item_id}": ("library show", "library_show"),
+    "/api/library/{kind}/{item_id}/membership": ("library add", "library_add"),
 }
 
 
@@ -434,6 +450,34 @@ def test_mcp_tools_registered():
         assert mcp_tool in names, (
             f"MCP tool '{mcp_tool}' missing for {path} — register via `@mcp.tool()` in app/api/mcp_http.py"
         )
+
+
+def test_library_not_exempt_now_that_its_mcp_tools_exist():
+    """task-2-review.md Finding 1's debt is paid: `library_list`/
+    `library_show`/`library_add`/`library_remove` are now registered MCP
+    tools (Task 13) and the three `/api/library*` paths moved to `_COHORT`
+    above. This asserts the migration actually landed — no leftover
+    `_EXEMPT` entry for a path now covered by `_COHORT`.
+
+    This test REPLACES the prior forcing-function pair
+    (`test_library_cohort_migration_is_enforced_once_mcp_tool_lands` +
+    `test_library_cohort_migration_forcing_function_actually_fires`,
+    task-13-review M-5): those existed to force this exact migration and
+    stop working the moment it lands (their own "still exempt" assumption
+    becomes false), so retiring them here is the debt being paid, not a
+    guard being removed."""
+    for path in ("/api/library", "/api/library/{kind}/{item_id}", "/api/library/{kind}/{item_id}/membership"):
+        assert path in _COHORT, f"{path} should be in _COHORT now that its MCP tool is registered"
+        assert path not in _EXEMPT, f"{path} is in both _COHORT and _EXEMPT — remove the stale _EXEMPT entry"
+
+    import asyncio
+
+    from app.api.mcp_http import mcp
+
+    tools = asyncio.run(mcp.list_tools())
+    names = {t.name for t in tools}
+    for tool_name in ("library_list", "library_show", "library_add", "library_remove"):
+        assert tool_name in names, f"MCP tool '{tool_name}' missing — register via `@mcp.tool()`"
 
 
 _BASELINE_PATH = Path(__file__).resolve().parent / "api_triple_surface_grandfathered.txt"

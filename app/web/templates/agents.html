@@ -291,6 +291,11 @@
       // the local copy must pick it up, or the card's Chat link (built from
       // `a.slug`) keeps pointing at the pre-rename address until a reload.
       if (updated && updated.slug) a.slug = updated.slug;
+      // The status toggle (`data-ag-status`) mutates `a.status` locally and
+      // saves immediately — refresh `a.card` from the server's own response
+      // too, or statusPill/the Ready-Drafts split (which read `a.card.status`)
+      // would keep showing the PRE-toggle state until the next full reload.
+      if (updated && updated.card) a.card = updated.card;
       // Saving is what turns a placeholder into an agent the owner owns:
       // from here on, leaving no longer throws it away.
       isNewAgent = false;
@@ -358,11 +363,32 @@
   var listView = document.getElementById('ag-list-view');
   var builderView = document.getElementById('ag-builder-view');
 
+  /* `a.card` is the server's own projection (`app.agents_model.build_agent_card`,
+     spec §5.7) — the SAME counts/status/ownership `GET /api/v1/agents` and
+     `agnes agent list --json` compute, so this page can never disagree with
+     the CLI about whether an agent is ready. Every row this page holds
+     carries one (`_serialize` attaches it whenever the caller is
+     identified, which every session request here is) — see `saveAgent`
+     below for why a PUT response's fresh card is copied back onto `a`
+     rather than left to go stale after a status toggle.
+
+     `cardOf` hardens every reader below against a row with no `card` at
+     all (review Minor 8): every current producer attaches one, so this is
+     a defensive default, not a real path — a missing card reads as an
+     unowned, uncounted draft rather than throwing and blanking the whole
+     list. */
+  function cardOf(a) {
+    return (a && a.card) || {
+      status: 'draft', role: '', counts: { knowledge: 0, tools: 0, surfaces: 0 },
+      ownership: { kind: 'mine', owner_name: null },
+    };
+  }
   function agentCounts(a) {
     // Only web chat runs; a planned surface is counted as planned, not as one
     // the agent is reachable on (see surfacesBody).
+    var c = cardOf(a).counts;
     var planned = plannedSurfaces(a);
-    return a.knowledge.length + ' knowledge · ' + a.plugins.length + ' tool' + (a.plugins.length === 1 ? '' : 's') +
+    return c.knowledge + ' knowledge · ' + c.tools + ' tool' + (c.tools === 1 ? '' : 's') +
       ' · web chat' + (planned ? ' · ' + planned + ' planned' : '');
   }
 
@@ -371,7 +397,7 @@
      the builder's notice glyph cannot drift from the head's. */
   var WARN_SVG = {{ ico.icon('warning', 15) | tojson }};
   function statusPill(a) {
-    return a.status === 'ready'
+    return cardOf(a).status === 'ready'
       ? '<span class="ag-status ag-status--ready">● Ready</span>'
       : '<span class="ag-status ag-status--draft">○ Draft</span>';
   }
@@ -382,8 +408,9 @@
      on a shared row fails for everyone, admins included. `owner_name` comes
      from the same list/read responses (absent on the caller's own rows). */
   function ownedByHtml(a) {
+    var ownerName = cardOf(a).ownership.owner_name;
     return '<span class="ag-card-locked" title="Shared with you — only the owner can edit or delete it">' +
-      (a.owner_name ? 'Owned by ' + esc(a.owner_name) : 'Shared with you') + '</span>';
+      (ownerName ? 'Owned by ' + esc(ownerName) : 'Shared with you') + '</span>';
   }
 
   var pageHead = document.getElementById('ag-page-head');
@@ -424,8 +451,8 @@
        is for, and an owner who wanted to change a prompt had to find the small
        footer button. Chatting keeps a footer action on every card, so nothing
        became unreachable — /chat's own agent picker is the other route to it. */
-    var ready = agents.filter(function (a) { return a.status === 'ready'; });
-    var drafts = agents.filter(function (a) { return a.status !== 'ready'; });
+    var ready = agents.filter(function (a) { return cardOf(a).status === 'ready'; });
+    var drafts = agents.filter(function (a) { return cardOf(a).status !== 'ready'; });
 
     /* "New agent" is the FIRST CARD, not a button above the grid. Making a new
        agent is the same kind of act as opening an existing one — you land in the
@@ -491,24 +518,35 @@
         '<div style="min-width:0;flex:1"><h3>' + (esc(a.name) || 'Untitled') + '</h3></div>' +
         statusPill(a) +
       '</div>' +
-      '<div class="ag-card-role">' + (esc(a.role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
+      '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
       '<div class="ag-card-foot">' +
         '<span class="ag-card-count">' + agentCounts(a) + '</span>' +
         '<span class="ag-card-acts">' + alt +
-          // A shared row is labeled with its owner — before this, another
-          // user's "Default" was indistinguishable from the caller's own, and
-          // their draft offered a Delete that could only ever 403. The seeded
-          // default agent is likewise not deletable (the API refuses it with
-          // 400 default_agent_undeletable) — every chat session is attributed
-          // to it. Render the reason in place of a control that cannot work.
-          (a.mine === false
-            ? ownedByHtml(a)
-            : a.is_default
-              ? '<span class="ag-card-locked" title="Every chat is attributed to this agent">Default</span>'
-              : '<button type="button" class="ag-del" data-ag-del="' + esc(a.id) + '">Delete</button>') +
+          trailingControlHtml(a) +
         '</span>' +
       '</div>' +
     '</div>';
+  }
+
+  /* The card's trailing action, read ONLY from `a.card` (review fix round 1,
+     Important 2 / coordinator ruling 1) — `ownership.kind` already encodes
+     the same shared/default/mine precedence the server enforces
+     (`app.agents_model._ownership`), so this no longer re-derives it from
+     `a.mine`/`a.is_default` and cannot drift out of sync with the label
+     `ownedByHtml` renders for the SAME row. A shared row is labeled with its
+     owner — before this, another user's "Default" was indistinguishable
+     from the caller's own, and their draft offered a Delete that could only
+     ever 403. The seeded default agent is likewise not deletable (the API
+     refuses it with 400 default_agent_undeletable) — every chat session is
+     attributed to it. Render the reason in place of a control that cannot
+     work. Shared with a foreign group's control in `headActionsHtml`. */
+  function trailingControlHtml(a) {
+    var kind = cardOf(a).ownership.kind;
+    if (kind === 'shared') return ownedByHtml(a);
+    if (kind === 'default') {
+      return '<span class="ag-card-locked" title="Every chat is attributed to this agent">Default</span>';
+    }
+    return '<button type="button" class="ag-del" data-ag-del="' + esc(a.id) + '">Delete</button>';
   }
 
   /* ── Builder view ── */
@@ -1146,8 +1184,10 @@
     var gen = ++schedGen;
     schedules = null; schedulesErr = null;
     // Schedules are the owner's private machinery — the API refuses a
-    // non-owner (a shared agent's builder is view-only), so don't ask.
-    if (!a || !a.slug || a.mine === false) { schedules = []; return Promise.resolve(); }
+    // non-owner (a shared agent's builder is view-only), so don't ask. Reads
+    // `a.card.ownership.kind` (review fix round 1, Important 2 / coordinator
+    // ruling 1) rather than a separate `a.mine` check.
+    if (!a || !a.slug || cardOf(a).ownership.kind === 'shared') { schedules = []; return Promise.resolve(); }
     return fetch('/api/v1/agents/' + encodeURIComponent(a.slug) + '/schedules', { credentials: 'same-origin' })
       .then(function (r) {
         // Superseded while in flight — a newer load owns `schedules` now, and
@@ -1633,12 +1673,16 @@
     }
     // A shared (not owned) agent is view-and-chat only: every mutating route
     // behind these buttons requires ownership, so Save / Mark ready / Delete
-    // could only ever fail. Name the owner instead of arming them.
-    if (a.mine === false) return statusPill(a) + ownedByHtml(a);
+    // could only ever fail. Name the owner instead of arming them. Read from
+    // `a.card.ownership.kind` (review fix round 1, Important 2 / coordinator
+    // ruling 1) — the SAME precedence `trailingControlHtml` above uses, so
+    // the list card and the builder header can never disagree about whether
+    // this row is the caller's own.
+    if (cardOf(a).ownership.kind === 'shared') return statusPill(a) + ownedByHtml(a);
     return statusPill(a) +
       (dirty ? '<span class="ag-unsaved" title="Not saved yet">Unsaved changes</span>' : '') +
       // Same reason as the list card: the default agent has no delete.
-      (a.is_default ? '' : '<button type="button" class="cc-btn ag-del-btn" data-ag-del="' + esc(a.id) + '">Delete</button>') +
+      (cardOf(a).ownership.kind === 'default' ? '' : '<button type="button" class="cc-btn ag-del-btn" data-ag-del="' + esc(a.id) + '">Delete</button>') +
       '<button type="button" class="cc-btn" data-ag-status' + markOff + '>' +
         (a.status === 'ready' ? 'Revert to draft' : 'Mark ready') + '</button>' +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-save' +

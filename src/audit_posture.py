@@ -512,6 +512,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.delete",
     "POST /api/admin/knowledge-digests": "knowledge_digest.create",
     "PUT /api/admin/knowledge-digests/{digest_id}": "knowledge_digest.update",
+    # -- app.api.library ---------------------------------------------------
+    "DELETE /api/library/{kind}/{item_id:path}/membership": "library.membership_removed",
+    "POST /api/library/{kind}/{item_id:path}/membership": "library.membership_added",
     # -- app.api.marketplace ---------------------------------------------------
     "DELETE /api/marketplace/curated/{marketplace_id}/{plugin_name}/install": "marketplace.curated.uninstall",
     "POST /api/marketplace/curated/{marketplace_id}/{plugin_name}/install": "marketplace.curated.install",
@@ -1136,6 +1139,7 @@ READ_POSTURE: dict[str, str] = {
     # UI affordance over the caller's own turn, no sensitive content.
     "GET /api/chat/sessions/{chat_id}/next-actions/memory": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
+    "GET /api/chat/suggestions": "exempt:ui_support",
     # -- app.api.chat_copresence --
     "GET /api/chat/{session_id}/messages": "exempt:self",
     # -- app.api.chat_session_files --
@@ -1260,6 +1264,16 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/knowledge/digests": "exempt:ui_support",
     "GET /api/knowledge/digests/{digest_id}/content": "knowledge.digest_download",
     "GET /api/knowledge/search": "knowledge.search",
+    # -- app.api.library --
+    # Same posture as `GET /library` above: the same rows, over REST, for
+    # the same authorization context (spec 2026-09-15 desktop-web IA
+    # parity §2.3) — no content beyond what the page already renders to
+    # this caller.
+    "GET /api/library": "exempt:ui_support",
+    # Same posture — one Library row plus its kind's detail model, for the
+    # same authorization context; no content beyond what `/library`'s own
+    # detail sheet already renders to this caller (task-3, spec §5.1 `show`).
+    "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:static",
@@ -1294,6 +1308,7 @@ READ_POSTURE: dict[str, str] = {
     # prompt on /home — a served discovery document, like /.well-known/*.
     "GET /llms.txt": "exempt:static",
     # -- app.api.me --
+    "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
@@ -1934,6 +1949,15 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "effective_access": "exempt:self",
     "skills": "exempt:ui_support",
     "chat_skills": "exempt:ui_support",
+    # Desktop/web IA parity (spec 2026-09-15): proxies of GET /api/chat/
+    # suggestions, GET /api/me and the Library routes -- same posture as the
+    # route each one forwards to.
+    "chat_suggestions": "exempt:ui_support",
+    "whoami": "exempt:self",
+    "library_list": "exempt:ui_support",
+    "library_show": "exempt:ui_support",
+    "library_add": "library.membership_added",
+    "library_remove": "library.membership_removed",
     "stack_browse": "exempt:self",
     "stack_subscribe": "stack.subscribe",
     "stack_unsubscribe": "stack.unsubscribe",

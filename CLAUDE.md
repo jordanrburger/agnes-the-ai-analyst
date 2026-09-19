@@ -490,6 +490,8 @@ Agnes ingests admin-registered Claude Code marketplaces (git repos cloned nightl
 
 Full reference — ingestion, the served endpoint, RBAC filtering, user registration inside Claude Code: [`docs/marketplace.md`](docs/marketplace.md). Content-authoring side (`marketplace-metadata.json`): [`docs/curated-marketplace-format.md`](docs/curated-marketplace-format.md).
 
+The unified Library ([`docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md`](docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md) §5.1-§5.2) sits above the marketplace, stack and store: `app/library_model.py::build_library_model` is the single derivation the `/library` page, `GET /api/library*`, and `agnes library list|show|add|remove|upload` all call, so a row's name, owner, sharing and access state can never disagree across surfaces — see [`docs/cli-library.md`](docs/cli-library.md).
+
 ## Access control
 
 Two layers, no role hierarchy:

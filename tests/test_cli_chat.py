@@ -13,7 +13,9 @@ vocabulary) — no real HTTP/SSE parsing is exercised here, that's
 
 from __future__ import annotations
 
+import io
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -136,7 +138,7 @@ class TestOnce:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})) as mock_post,
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)) as mock_sse,
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)) as mock_delete,
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)) as mock_delete,
         ):
             result = runner.invoke(app, ["chat", "myagent", "--once", "hi"])
 
@@ -159,7 +161,7 @@ class TestOnce:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_NO_DELTA)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent", "--once", "hi"])
 
@@ -175,7 +177,7 @@ class TestOnce:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_BLANK_DELTAS_ONLY)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent", "--once", "hi"])
 
@@ -192,7 +194,7 @@ class TestOnce:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_ERROR_THEN_PARTIAL)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent", "--once", "hi"])
 
@@ -204,7 +206,7 @@ class TestOnce:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_ERROR)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent", "--once", "boom"])
 
@@ -217,7 +219,7 @@ class TestOnce:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent", "--once", "hi", "--json"])
 
@@ -246,7 +248,7 @@ class TestInteractive:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})) as mock_post,
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)) as mock_sse,
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)) as mock_delete,
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)) as mock_delete,
         ):
             result = runner.invoke(app, ["chat", "myagent"], input="hello\n/exit\n")
 
@@ -263,7 +265,7 @@ class TestInteractive:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_NO_DELTA)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent"], input="hi\n/exit\n")
 
@@ -275,7 +277,7 @@ class TestInteractive:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_BLANK_DELTAS_ONLY)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent"], input="hi\n/exit\n")
 
@@ -287,7 +289,7 @@ class TestInteractive:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)) as mock_delete,
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)) as mock_delete,
         ):
             # No trailing /exit — the input just runs out (EOF).
             result = runner.invoke(app, ["chat", "myagent"], input="hello\n")
@@ -299,7 +301,7 @@ class TestInteractive:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)) as mock_sse,
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent"], input="\n   \nhello\n/exit\n")
 
@@ -360,7 +362,7 @@ class TestCtrlC:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})) as mock_post,
             patch("cli.commands.chat.api_post_sse", side_effect=fake_sse),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent"], input="first\nsecond\n/exit\n")
 
@@ -476,7 +478,7 @@ class TestTruncatedStream:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_TRUNCATED_AFTER_CONTENT)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent", "--once", "hi"])
 
@@ -491,7 +493,7 @@ class TestTruncatedStream:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_TRUNCATED_NO_CONTENT)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "myagent", "--once", "hi"])
 
@@ -505,7 +507,7 @@ class TestTruncatedStream:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})) as mock_post,
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_TRUNCATED_AFTER_CONTENT)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)) as mock_delete,
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)) as mock_delete,
         ):
             result = runner.invoke(app, ["chat", "myagent"], input="hello\n/exit\n")
 
@@ -535,7 +537,7 @@ class TestTransportErrorSurvival:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})) as mock_post,
             patch("cli.commands.chat.api_post_sse", side_effect=fake_sse),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)) as mock_delete,
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)) as mock_delete,
         ):
             result = runner.invoke(app, ["chat", "myagent"], input="first\nsecond\n/exit\n")
 
@@ -558,7 +560,7 @@ class TestTransportErrorSurvival:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", side_effect=fake_sse),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)) as mock_delete,
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)) as mock_delete,
         ):
             result = runner.invoke(app, ["chat", "myagent", "--once", "hi"])
 
@@ -617,7 +619,7 @@ class TestAgentEscapeHatch:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})) as mock_post,
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "--agent", "skills", "--once", "hi"])
 
@@ -628,7 +630,7 @@ class TestAgentEscapeHatch:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})) as mock_post,
             patch("cli.commands.chat.api_post_sse", return_value=iter(EVENTS_HI)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             result = runner.invoke(app, ["chat", "--agent=myagent", "--once", "hi"])
 
@@ -683,7 +685,7 @@ class TestNextActionsTrailer:
         with (
             patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
             patch("cli.commands.chat.api_post_sse", return_value=iter(events)),
-            patch("cli.commands.chat.api_delete", return_value=_resp(204)),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)),
         ):
             return runner.invoke(app, ["chat", "myagent", "--once", "hi", *extra_args])
 
@@ -957,42 +959,55 @@ SESSION_ROWS = [
 
 
 class TestSessionsCommand:
+    """`agnes chat sessions` as a SERVER-paged listing (#2529).
+
+    This class arrived with #2486, when `GET /api/chat/sessions` took no
+    `limit`/`cursor` and the command sliced the full response locally,
+    disclosing the cut. That was written as an explicit interim, waiting on
+    exactly the route #2529 shipped — so the interim is gone: the cut is made
+    by the server, `--cursor` walks the pages, and there is no "showing N of
+    M" because the command no longer sees an M it is hiding part of.
+
+    What survives from #2486, because it was never about the slice: the
+    `source: server` origin trailer on every human run, the server-only
+    `--scope` exemption stated in the help, and the empty state that hints
+    the next step instead of stopping at the fact.
+    """
+
     def test_json_prints_server_rows_verbatim(self):
-        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)) as g:
+        with patch("cli.commands.chat.api_get_json", return_value=SESSION_ROWS) as g:
             result = runner.invoke(app, ["chat", "sessions", "--json"])
         assert result.exit_code == 0
         assert json.loads(result.output) == SESSION_ROWS
         assert g.call_args.args[0] == "/api/chat/sessions"
 
-    def test_limit_slices_client_side_in_server_order(self):
-        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):
-            result = runner.invoke(app, ["chat", "sessions", "--json", "--limit", "2"])
-        # `--json` stdout stays a bare array even when `--limit` truncates —
-        # the disclosure goes to stderr instead (command-UX rule: no silent
-        # partial scope).
-        assert [r["id"] for r in json.loads(result.stdout)] == ["s-pinned", "s-web"]
-        assert result.stderr.strip() == "note: showing 2 of 3 conversations (--limit)"
+    def test_limit_is_forwarded_to_the_server_not_sliced_locally(self):
+        """The interim's replacement: `--limit` is the SERVER's page size.
 
-    def test_limit_below_total_adds_trailer_to_human_output(self):
-        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):
+        The rows the command prints are exactly the rows it was handed — it
+        never receives the rest and so never hides any, which is why no
+        "showing N of M" disclosure is owed (nor possible).
+        """
+        envelope = {"sessions": SESSION_ROWS[:2], "next_cursor": None}
+        with patch("cli.commands.chat.api_get_json", return_value=envelope) as g:
             result = runner.invoke(app, ["chat", "sessions", "--limit", "2"])
+        assert result.exit_code == 0
+        _, kwargs = g.call_args
+        assert kwargs == {"limit": 2}
         out = _clean(result.stdout)
-        assert out.rstrip().endswith("source: server (showing 2 of 3)")
-
-    def test_limit_at_or_above_total_is_not_truncated(self):
-        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):
-            result = runner.invoke(app, ["chat", "sessions", "--limit", "10"])
-        assert result.stderr == ""
-        out = _clean(result.stdout)
-        assert out.rstrip().endswith("source: server")
         assert "showing" not in out
 
-    def test_human_output_has_columns_and_source_trailer(self):
-        with patch("cli.commands.chat.api_get", return_value=_resp(200, SESSION_ROWS)):
+    def test_a_next_cursor_prints_the_command_that_continues(self):
+        envelope = {"sessions": SESSION_ROWS[:2], "next_cursor": "abc"}
+        with patch("cli.commands.chat.api_get_json", return_value=envelope):
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "2"])
+        assert "--cursor abc" in _clean(result.output)
+
+    def test_human_output_lists_rows_and_ends_with_the_source_trailer(self):
+        with patch("cli.commands.chat.api_get_json", return_value=SESSION_ROWS):
             result = runner.invoke(app, ["chat", "sessions"])
         out = _clean(result.output)
-        assert "ID" in out and "AGENT_ID" in out and "TITLE" in out and "SURFACE" in out
-        assert "s-web" in out and "(none)" in out  # agent_id null rendered as (none)
+        assert "s-web" in out and "Pinned one" in out
         assert out.rstrip().endswith("source: server")
 
     def test_help_documents_the_server_only_scope_exemption(self):
@@ -1004,16 +1019,19 @@ class TestSessionsCommand:
         assert "Server-only" in out and "agnes pull" in out
         assert runner.invoke(app, ["chat", "sessions", "--scope", "server"]).exit_code != 0
 
-    def test_help_states_the_interim_local_slice(self):
-        """Devin round 4: `--limit` slices client-side because the route takes
-        no limit/cursor yet. That is a documented interim, not a silent
-        partial scope — the help says so and the output discloses the cut."""
-        result = runner.invoke(app, ["chat", "sessions", "--help"])
-        out = _clean(result.stdout)
-        assert "Interim" in out and "server-side paging" in out
+    def test_help_no_longer_claims_an_interim_local_slice(self):
+        """The inverse of #2486's `test_help_states_the_interim_local_slice`.
+
+        That note promised a switch to server-side paging "once the server
+        offers it". It does now, so the note would be a false statement about
+        the command's own scope — the exact failure the command-UX rule it was
+        written to satisfy is about.
+        """
+        out = _clean(runner.invoke(app, ["chat", "sessions", "--help"]).stdout)
+        assert "Interim" not in out
 
     def test_empty_hints_next_step(self):
-        with patch("cli.commands.chat.api_get", return_value=_resp(200, [])):
+        with patch("cli.commands.chat.api_get_json", return_value=[]):
             result = runner.invoke(app, ["chat", "sessions"])
         assert "agnes chat <slug>" in _clean(result.output)
 
@@ -1574,10 +1592,16 @@ class TestCardDeterminismUnderAdverseScheduling:
                 chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
             )
             source = _LineSource(stream=io.StringIO("1\nno\n"))
-            # See the comment in test_typed_allow_is_deterministic above: wait
-            # for the first line before the card can open, so the drain path
-            # is what runs, deterministically, rather than the owner path.
-            assert source.wait_for_line(timeout=5.0), "reader thread never enqueued the line"
+            # See the comment in test_typed_allow_is_deterministic above —
+            # but this card takes TWO lines, so BOTH must be queued before it
+            # opens. With only the first waited for, the drain answers
+            # question 1, finds nothing queued for question 2, and hands the
+            # rest to a `_CardOwner` — which the QUESTION_RESOLVED event
+            # below then closes before the second answer is given, so no
+            # answer is ever POSTed. That is the product behaving as
+            # designed (a resolved card stops asking); the flake was this
+            # test pinning only half the input.
+            assert source.wait_for_line(timeout=5.0, count=2), "reader thread never enqueued both lines"
             _send_turn(
                 "s1",
                 "go",
@@ -1591,6 +1615,95 @@ class TestCardDeterminismUnderAdverseScheduling:
                     {"answers": {"Which environment?": "staging", "Anything else?": "no"}},
                 )
             ]
+
+
+class TestMultiQuestionCardResolvedMidAnswer:
+    """The interleaving behind the `test_multi_question_answers_are_
+    deterministic` flake, pinned as BEHAVIOUR instead of being merely
+    avoided: only the first of two answers is queued when the card opens,
+    so the drain hands the rest to a `_CardOwner` — and the server's
+    `QUESTION_RESOLVED` closes that owner before the second answer is
+    given."""
+
+    class _SlowSecondLine(io.TextIOBase):
+        """First line immediately; the second only after `delay`, i.e. after
+        the card has already opened and drained what was queued."""
+
+        def __init__(self, first: str, second: str, delay: float):
+            self._lines = [first, second]
+            self._delay = delay
+            self._i = 0
+
+        def readline(self) -> str:
+            if self._i == 0:
+                self._i = 1
+                return self._lines[0]
+            if self._i == 1:
+                time.sleep(self._delay)
+                self._i = 2
+                return self._lines[1]
+            return ""
+
+    def _events(self):
+        return [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "QUESTION_REQUEST",
+                "request_id": "ques-1",
+                "questions": [
+                    {
+                        "question": "Which environment?",
+                        "options": [{"label": "staging"}, {"label": "prod"}],
+                        "multiSelect": False,
+                    },
+                    {"question": "Anything else?", "options": [], "multiSelect": False},
+                ],
+                "timeout_seconds": 5,
+            },
+            {"type": "QUESTION_RESOLVED", "request_id": "ques-1", "decision": "answered"},
+            {"type": "RUN_FINISHED"},
+        ]
+
+    def test_a_resolved_card_posts_nothing_rather_than_half_an_answer(self, monkeypatch):
+        """The card was resolved server-side — it is not this REPL's to
+        answer any more, and half of a two-question answer is not an
+        answer. Nothing is POSTed."""
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted: list[tuple[str, dict]] = []
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
+        monkeypatch.setattr(
+            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
+        )
+        source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
+        assert source.wait_for_line(timeout=5.0), "the first line must be queued before the card opens"
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=source)
+        assert posted == [], "a resolved card must not receive a partial answer"
+
+    def test_both_lines_queued_first_answers_the_whole_card(self, monkeypatch):
+        """The same stream, waited for properly: the drain answers both
+        questions and posts once — which is what the determinism test above
+        pins, and why it waits for `count=2`."""
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted: list[tuple[str, dict]] = []
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
+        monkeypatch.setattr(
+            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
+        )
+        source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
+        assert source.wait_for_line(timeout=5.0, count=2), "both lines must be queued before the card opens"
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=source)
+        assert posted == [
+            (
+                "/api/v1/sessions/s1/questions/ques-1",
+                {"answers": {"Which environment?": "staging", "Anything else?": "no"}},
+            )
+        ]
 
 
 class TestCardAnswerConfirmation:
@@ -2490,6 +2603,641 @@ class TestOwnerAnswerFailureIsReported:
         out = capsys.readouterr().out
         assert "answer failed" in out
         assert "boom" in out
+
+
+# ---------------------------------------------------------------------------
+# `agnes chat sessions ...` / `agnes chat transcript` (spec §5.3)
+# ---------------------------------------------------------------------------
+
+_ROW = {
+    "id": "c1",
+    "title": "Q3 revenue",
+    "pinned": False,
+    "archived": False,
+    "message_count": 4,
+    "agent_id": None,
+    "agent_label": "Default agent",
+    "last_message_at": "2026-09-15T10:00:00+00:00",
+}
+
+
+class TestSessionsListing:
+    def test_bare_json_keeps_the_legacy_array_shape(self):
+        with patch("cli.commands.chat.api_get_json", return_value=[_ROW]) as mock_get:
+            result = runner.invoke(app, ["chat", "sessions", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == [_ROW]
+        # No new flag was passed, so no query params opt into paging.
+        _, kwargs = mock_get.call_args
+        assert kwargs == {}
+
+    def test_limit_opts_into_the_paged_envelope(self):
+        envelope = {"sessions": [_ROW], "next_cursor": None}
+        with patch("cli.commands.chat.api_get_json", return_value=envelope) as mock_get:
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "10", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout)["sessions"][0]["id"] == "c1"
+        _, kwargs = mock_get.call_args
+        assert kwargs == {"limit": 10}
+
+    def test_archived_and_all_and_cursor_are_all_forwarded(self):
+        envelope = {"sessions": [], "next_cursor": None}
+        with patch("cli.commands.chat.api_get_json", return_value=envelope) as mock_get:
+            runner.invoke(app, ["chat", "sessions", "--archived", "--all", "--cursor", "abc", "--json"])
+        _, kwargs = mock_get.call_args
+        assert kwargs == {"archived": True, "all": True, "cursor": "abc"}
+
+    def test_human_output_renders_a_table(self):
+        with patch("cli.commands.chat.api_get_json", return_value=[_ROW]):
+            result = runner.invoke(app, ["chat", "sessions"])
+        assert result.exit_code == 0
+        assert "Q3 revenue" in result.stdout
+        assert "Default agent" in result.stdout
+
+    def test_not_found_style_error_renders_under_json(self):
+        from cli.v2_client import V2ClientError
+
+        def _boom(path, **params):
+            raise V2ClientError(status_code=404, body={})
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_boom):
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "1", "--json"])
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error"] == "not_found"
+        assert "agnes chat sessions" in body["message"]
+
+    def test_limit_over_the_ceiling_renders_the_typed_error_not_a_python_repr(self):
+        """task-13 final-review I-3: before the server route was fixed to
+        answer the shared typed `400 invalid_query`, a bare FastAPI `le=`
+        422 carried a LIST-shaped `detail`
+        (`cli.commands.chat._unwrap_chat_error` sees a `list`, not a dict,
+        and falls through every branch to `("request_failed", str(exc),
+        None)`) — printing a Python repr of the validation-error list with
+        the actual ceiling nowhere in it. This pins the FIXED shape: the
+        server now answers the same `{"error": "invalid_query", "message":
+        "limit must be between 1 and 200"}` `agnes library list` already
+        renders cleanly."""
+        from cli.v2_client import V2ClientError
+
+        def _boom(path, **params):
+            raise V2ClientError(
+                status_code=400,
+                body={"detail": {"error": "invalid_query", "message": "limit must be between 1 and 200"}},
+            )
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_boom):
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "500", "--json"])
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["error"] == "invalid_query"
+        assert body["message"] == "limit must be between 1 and 200"
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_boom):
+            result = runner.invoke(app, ["chat", "sessions", "--limit", "500"])
+        assert result.exit_code == 1
+        assert "limit must be between 1 and 200" in result.stdout + result.stderr
+        assert "ValidationError" not in result.stdout + result.stderr
+
+
+class TestSessionsMutations:
+    def test_pin_returns_the_updated_row(self):
+        with patch("cli.commands.chat.api_put_json", return_value={**_ROW, "pinned": True}) as mock_put:
+            result = runner.invoke(app, ["chat", "sessions", "pin", "c1", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout)["pinned"] is True
+        args, _ = mock_put.call_args
+        assert args == ("/api/chat/sessions/c1/pin", {"pinned": True})
+
+    def test_unpin_sends_pinned_false(self):
+        with patch("cli.commands.chat.api_put_json", return_value={**_ROW, "pinned": False}) as mock_put:
+            runner.invoke(app, ["chat", "sessions", "unpin", "c1", "--json"])
+        args, _ = mock_put.call_args
+        assert args == ("/api/chat/sessions/c1/pin", {"pinned": False})
+
+    def test_rename_sends_the_new_title(self):
+        with patch("cli.commands.chat.api_put_json", return_value={**_ROW, "title": "New title"}) as mock_put:
+            result = runner.invoke(app, ["chat", "sessions", "rename", "c1", "New title", "--json"])
+        assert result.exit_code == 0
+        args, _ = mock_put.call_args
+        assert args == ("/api/chat/sessions/c1/title", {"title": "New title"})
+        assert json.loads(result.stdout)["title"] == "New title"
+
+    def test_archive_and_unarchive_hit_the_archived_route(self):
+        with patch("cli.commands.chat.api_put_json", return_value={**_ROW, "archived": True}) as mock_put:
+            runner.invoke(app, ["chat", "sessions", "archive", "c1", "--json"])
+        assert mock_put.call_args.args == ("/api/chat/sessions/c1/archived", {"archived": True})
+
+        with patch("cli.commands.chat.api_put_json", return_value={**_ROW, "archived": False}) as mock_put:
+            runner.invoke(app, ["chat", "sessions", "unarchive", "c1", "--json"])
+        assert mock_put.call_args.args == ("/api/chat/sessions/c1/archived", {"archived": False})
+
+    def test_mutation_typed_error_renders_human_message(self):
+        from cli.v2_client import V2ClientError
+
+        def _boom(path, payload):
+            raise V2ClientError(
+                status_code=409, body={"detail": {"error": "session_archived", "message": "It is archived."}}
+            )
+
+        with patch("cli.commands.chat.api_put_json", side_effect=_boom):
+            result = runner.invoke(app, ["chat", "sessions", "pin", "c1"])
+        assert result.exit_code == 1
+        assert "It is archived." in result.output
+
+
+class TestSessionsDelete:
+    def test_soft_delete_hits_the_plain_route(self):
+        with patch("cli.commands.chat.api_delete", return_value={}) as mock_delete:
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--json"])
+        assert result.exit_code == 0
+        assert mock_delete.call_args.args == ("/api/chat/sessions/c1",)
+
+    def test_permanent_delete_refuses_a_live_conversation(self):
+        """spec §5.3: --permanent is only for an already-archived conversation."""
+        with (
+            patch("cli.commands.chat.api_get_json", return_value={"sessions": [_ROW], "next_cursor": None}),
+            patch("cli.commands.chat.api_delete") as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--permanent", "--json"])
+        assert result.exit_code == 1
+        assert mock_delete.call_count == 0
+        body = json.loads(result.stdout)
+        assert body["error"] == "not_archived"
+
+    def test_permanent_delete_requires_confirmation_outside_json(self):
+        archived_row = {**_ROW, "archived": True}
+        with (
+            patch("cli.commands.chat.api_get_json", return_value={"sessions": [archived_row], "next_cursor": None}),
+            patch("cli.commands.chat.api_delete", return_value={}) as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--permanent"], input="n\n")
+        assert mock_delete.call_count == 0, "a declined confirmation must not delete"
+        assert result.exit_code != 0
+
+    def test_permanent_delete_skips_the_prompt_under_json(self):
+        archived_row = {**_ROW, "archived": True}
+        with (
+            patch("cli.commands.chat.api_get_json", return_value={"sessions": [archived_row], "next_cursor": None}),
+            patch("cli.commands.chat.api_delete", return_value={}) as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--permanent", "--json"])
+        assert result.exit_code == 0
+        assert mock_delete.call_args.args == ("/api/chat/sessions/c1/permanent",)
+
+    def test_permanent_delete_with_yes_skips_the_prompt(self):
+        archived_row = {**_ROW, "archived": True}
+        with (
+            patch("cli.commands.chat.api_get_json", return_value={"sessions": [archived_row], "next_cursor": None}),
+            patch("cli.commands.chat.api_delete", return_value={}) as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--permanent", "--yes"])
+        assert result.exit_code == 0
+        assert mock_delete.call_count == 1
+
+    def test_permanent_delete_asks_the_server_to_enforce_archived_only(self):
+        """Devin #2529: the CLI precheck is a TOCTOU window — a conversation
+        unarchived between the listing and the DELETE would still be erased.
+        The request must carry `require_archived=true` so the SERVER refuses
+        on the state it sees at delete time."""
+        archived_row = {**_ROW, "archived": True}
+        with (
+            patch("cli.commands.chat.api_get_json", return_value={"sessions": [archived_row], "next_cursor": None}),
+            patch("cli.commands.chat.api_delete", return_value={}) as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--permanent", "--json"])
+        assert result.exit_code == 0
+        assert mock_delete.call_args.kwargs == {"require_archived": "true"}
+
+    def test_soft_delete_sends_no_precondition(self):
+        with patch("cli.commands.chat.api_delete", return_value={}) as mock_delete:
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--json"])
+        assert result.exit_code == 0
+        assert mock_delete.call_args.args == ("/api/chat/sessions/c1",)
+        assert mock_delete.call_args.kwargs == {}
+
+    def test_permanent_delete_renders_the_servers_not_archived_refusal(self):
+        """The race the precheck cannot see: the row listed as archived, the
+        server refuses because it was restored in between. The CLI must
+        render the server's typed answer, not its own optimistic success."""
+        archived_row = {**_ROW, "archived": True}
+        from cli.v2_client import V2ClientError
+
+        refusal = V2ClientError(
+            status_code=409,
+            body={"detail": {"error": "not_archived", "message": "Archive this conversation first."}},
+        )
+        with (
+            patch("cli.commands.chat.api_get_json", return_value={"sessions": [archived_row], "next_cursor": None}),
+            patch("cli.commands.chat.api_delete", side_effect=refusal),
+        ):
+            result = runner.invoke(app, ["chat", "sessions", "delete", "c1", "--permanent", "--json"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error"] == "not_archived"
+
+    def test_permanent_delete_unknown_id_is_not_found(self):
+        with (
+            patch("cli.commands.chat.api_get_json", return_value={"sessions": [], "next_cursor": None}),
+            patch("cli.commands.chat.api_delete") as mock_delete,
+        ):
+            result = runner.invoke(app, ["chat", "sessions", "delete", "nope", "--permanent", "--json"])
+        assert result.exit_code == 1
+        assert mock_delete.call_count == 0
+        assert json.loads(result.stdout)["error"] == "not_found"
+
+
+def test_sessions_continuation_repeats_the_flags_that_shaped_the_page():
+    """Devin #2529 round 3: `agnes chat sessions --archived --cursor <x>`
+    printed as a bare `--cursor` applied page two's offset to the DEFAULT
+    (live-only) list — a different result set."""
+    body = {"sessions": [_ROW], "next_cursor": "o:5"}
+    with patch("cli.commands.chat.api_get_json", return_value=body):
+        result = runner.invoke(app, ["chat", "sessions", "--archived", "--limit", "5"])
+    assert result.exit_code == 0
+    line = next(ln for ln in result.output.splitlines() if ln.startswith("More:"))
+    assert "--archived" in line and "--limit 5" in line and "--cursor o:5" in line
+
+    with patch("cli.commands.chat.api_get_json", return_value=body):
+        result = runner.invoke(app, ["chat", "sessions", "--all"])
+    line = next(ln for ln in result.output.splitlines() if ln.startswith("More:"))
+    assert "--all" in line and "--cursor o:5" in line
+
+
+def test_sessions_help_says_it_is_server_only():
+    """Conversations are server app-state, never pulled locally, so this
+    read has no `--scope` — the command-UX playbook's one sanctioned
+    exemption, which must be stated in the help text."""
+    result = runner.invoke(app, ["chat", "sessions", "--help"])
+    assert result.exit_code == 0
+    assert "server-only" in result.output.lower()
+
+
+class TestFindSessionRow:
+    """task-13 brief parked item (task 5): `_find_session_row` pages the
+    FULL `all=true` listing to exhaustion rather than stopping at one page
+    (task-5-review Important 3) — a row past page 1 must still be found."""
+
+    def test_exhaustive_paging_finds_a_row_past_page_one(self):
+        pages = [
+            {"sessions": [{"id": "c1"}], "next_cursor": "p2"},
+            {"sessions": [{"id": "c2", "title": "found me"}], "next_cursor": None},
+        ]
+        calls = []
+
+        def _fake(path, **params):
+            calls.append(params)
+            return pages.pop(0)
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            row = chat_mod._find_session_row("c2")
+        assert row == {"id": "c2", "title": "found me"}
+        assert calls[0] == {"all": True, "limit": chat_mod._SESSION_LOOKUP_PAGE_SIZE}
+        assert calls[1] == {"all": True, "limit": chat_mod._SESSION_LOOKUP_PAGE_SIZE, "cursor": "p2"}
+
+    def test_exhaustive_paging_returns_none_when_never_found(self):
+        pages = [
+            {"sessions": [{"id": "c1"}], "next_cursor": "p2"},
+            {"sessions": [{"id": "c3"}], "next_cursor": None},
+        ]
+        with patch("cli.commands.chat.api_get_json", side_effect=lambda path, **params: pages.pop(0)):
+            row = chat_mod._find_session_row("nope")
+        assert row is None
+
+    def test_bare_array_response_is_tolerated(self):
+        """An older server that predates paging answers the bare,
+        already-complete array — `_paged_rows` must take that as the whole
+        (single-page) listing rather than reading the missing `next_cursor`
+        as "keep paging forever"."""
+        with patch(
+            "cli.commands.chat.api_get_json",
+            return_value=[{"id": "c1"}, {"id": "c2", "title": "found me"}],
+        ):
+            row = chat_mod._find_session_row("c2")
+        assert row == {"id": "c2", "title": "found me"}
+
+
+class TestSessionsFiles:
+    def test_bare_files_lists(self):
+        body = {"files": [{"path": "outputs/report.csv", "size_bytes": 1234}], "truncated": False}
+        with patch("cli.commands.chat.api_get_json", return_value=body) as mock_get:
+            result = runner.invoke(app, ["chat", "sessions", "files", "c1", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == body
+        assert mock_get.call_args.args == ("/api/chat/sessions/c1/files",)
+
+    def test_files_human_output_lists_paths(self):
+        body = {"files": [{"path": "outputs/report.csv", "size_bytes": 1234}], "truncated": False}
+        with patch("cli.commands.chat.api_get_json", return_value=body):
+            result = runner.invoke(app, ["chat", "sessions", "files", "c1"])
+        assert "outputs/report.csv" in result.stdout
+        assert "truncated" not in result.output
+
+    def test_files_human_output_notes_a_truncated_listing(self):
+        """task-5-review Minor 9: `SessionFilesResponse.truncated` was read
+        server-side but dropped on the way to the human view — a truncated
+        drawer listing looked complete."""
+        body = {"files": [{"path": "outputs/report.csv", "size_bytes": 1234}], "truncated": True}
+        with patch("cli.commands.chat.api_get_json", return_value=body):
+            result = runner.invoke(app, ["chat", "sessions", "files", "c1"])
+        assert "truncated" in result.output.lower()
+
+    def test_download_streams_to_the_files_own_name_by_default(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        with patch("cli.commands.chat.api_get_stream", autospec=True, return_value=42) as mock_stream:
+            result = runner.invoke(app, ["chat", "sessions", "files", "download", "c1", "outputs/report.csv", "--json"])
+        assert result.exit_code == 0
+        args, kwargs = mock_stream.call_args
+        assert args[0] == "/api/chat/sessions/c1/files/download"
+        assert args[1] == "report.csv"
+        assert kwargs == {"path": "outputs/report.csv"}
+        assert json.loads(result.stdout) == {"path": "report.csv", "size_bytes": 42}
+
+    def test_download_to_explicit_path(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        dest = tmp_path / "mine.csv"
+        with patch("cli.commands.chat.api_get_stream", autospec=True, return_value=7) as mock_stream:
+            result = runner.invoke(
+                app, ["chat", "sessions", "files", "download", "c1", "report.csv", "--to", str(dest), "--json"]
+            )
+        assert result.exit_code == 0
+        assert mock_stream.call_args.args[1] == str(dest)
+
+    def test_download_refuses_to_overwrite_without_force(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "report.csv").write_text("existing")
+        with patch("cli.commands.chat.api_get_stream", autospec=True) as mock_stream:
+            result = runner.invoke(app, ["chat", "sessions", "files", "download", "c1", "report.csv", "--json"])
+        assert result.exit_code == 1
+        assert mock_stream.call_count == 0
+        assert json.loads(result.stdout)["error"] == "file_exists"
+
+    def test_download_force_overwrites(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "report.csv").write_text("existing")
+        with patch("cli.commands.chat.api_get_stream", autospec=True, return_value=3) as mock_stream:
+            result = runner.invoke(
+                app, ["chat", "sessions", "files", "download", "c1", "report.csv", "--force", "--json"]
+            )
+        assert result.exit_code == 0
+        assert mock_stream.call_count == 1
+
+
+class TestTranscript:
+    def test_transcript_is_the_web_copy_layout(self):
+        md = chat_mod.render_transcript(
+            [
+                {"role": "user", "content": "What was Q3 revenue?", "created_at": "2026-09-15T10:00:00+00:00"},
+                {"role": "assistant", "content": "It was up 12%.", "created_at": "2026-09-15T10:00:04+00:00"},
+            ]
+        )
+        lines = md.splitlines()
+        assert lines[0] == "## You · 2026-09-15T10:00:00+00:00"
+        assert "What was Q3 revenue?" in md
+        assert "## Agnes · 2026-09-15T10:00:04+00:00" in md
+        assert "It was up 12%." in md
+
+    def test_transcript_strips_the_next_actions_trailer(self):
+        md = chat_mod.render_transcript(
+            [
+                {
+                    "role": "assistant",
+                    "content": "Here you go.\n```next_actions\n- Break it down\n```",
+                    "created_at": "t",
+                }
+            ]
+        )
+        assert "next_actions" not in md
+        assert "Break it down" not in md
+        assert "Here you go." in md
+
+    def test_transcript_renders_a_tool_call_as_a_details_block(self):
+        md = chat_mod.render_transcript(
+            [
+                {
+                    "role": "assistant",
+                    "content": "Done.",
+                    "created_at": "t",
+                    "tool_calls": [{"tool": "Bash", "args": {"command": "agnes query 'select 1'"}}],
+                }
+            ]
+        )
+        assert "<details><summary>tool: Querying data (Bash)</summary>" in md
+        assert '"command": "agnes query \'select 1\'"' in md
+        assert "</details>" in md
+
+    def test_transcript_skips_cancelled_marker_tool_calls(self):
+        md = chat_mod.render_transcript(
+            [{"role": "assistant", "content": "Stopped.", "created_at": "t", "tool_calls": [{"cancelled": True}]}]
+        )
+        assert "<details>" not in md
+
+    def test_command_pages_until_the_server_stops(self):
+        pages = [
+            {"messages": [{"role": "user", "content": "a", "created_at": "t"}], "next_cursor": "c2"},
+            {"messages": [{"role": "assistant", "content": "b", "created_at": "t"}], "next_cursor": None},
+        ]
+        calls = []
+
+        def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [], "next_cursor": None}
+            calls.append(params)
+            return pages.pop(0)
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1", "--json"])
+        assert result.exit_code == 0
+        assert len(json.loads(result.stdout)["messages"]) == 2, "transcript is never capped (spec §5.3)"
+        assert calls[0] == {"limit": chat_mod._TRANSCRIPT_PAGE_SIZE}
+        assert calls[1] == {"limit": chat_mod._TRANSCRIPT_PAGE_SIZE, "cursor": "c2"}
+
+    def test_command_tolerates_an_older_server_bare_array(self):
+        """task-5-review Important 2: a server that predates paging ignores
+        `limit`/`cursor` and answers the bare, already-complete array. The
+        old `body.get("messages", [])` read this as "empty, keep paging"
+        (an infinite key miss, broken by `if not cursor: break` into a
+        SILENT empty transcript) — `_paged_rows` must take the bare array as
+        the whole answer instead."""
+
+        def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [], "next_cursor": None}
+            return [{"role": "user", "content": "hi", "created_at": "t"}]
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1", "--json"])
+        assert result.exit_code == 0
+        assert json.loads(result.stdout)["messages"] == [{"role": "user", "content": "hi", "created_at": "t"}]
+
+    def test_command_human_output_is_the_rendered_markdown(self):
+        with patch(
+            "cli.commands.chat.api_get_json",
+            return_value={"messages": [{"role": "user", "content": "hi", "created_at": "t"}], "next_cursor": None},
+        ):
+            result = runner.invoke(app, ["chat", "transcript", "c1"])
+        assert result.exit_code == 0
+        assert "## You · t" in result.stdout
+        assert "hi" in result.stdout
+
+    def test_command_includes_the_header_with_the_session_title(self):
+        def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [{"id": "c1", "title": "Q3 revenue"}], "next_cursor": None}
+            return {"messages": [{"role": "user", "content": "hi", "created_at": "t"}], "next_cursor": None}
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1"])
+        assert result.exit_code == 0
+        assert "# Q3 revenue" in result.stdout
+        assert "Session: `c1`" in result.stdout
+        assert "Exported: " in result.stdout
+
+    def test_command_falls_back_to_untitled_chat(self):
+        def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [], "next_cursor": None}
+            return {"messages": [{"role": "user", "content": "hi", "created_at": "t"}], "next_cursor": None}
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1"])
+        assert result.exit_code == 0
+        assert f"# {chat_mod.UNTITLED_CHAT_LABEL}" in result.stdout
+
+    def test_command_not_found_error(self):
+        """task-13 brief parked item: `--json` no longer calls
+        `/api/chat/sessions` at all (see `test_json_never_walks_session_list`
+        below), so this pins the 404 on the ONLY call `--json` still makes —
+        `GET .../messages` — rather than coincidentally getting it from a
+        session-list lookup that `--json` used to perform too."""
+        from cli.v2_client import V2ClientError
+
+        def _boom(path, **params):
+            assert path == "/api/chat/sessions/nope/messages", f"unexpected call to {path} under --json"
+            raise V2ClientError(status_code=404, body={})
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_boom):
+            result = runner.invoke(app, ["chat", "transcript", "nope", "--json"])
+        assert result.exit_code == 1
+        assert json.loads(result.stdout)["error"] == "not_found"
+
+    def test_json_never_walks_session_list(self):
+        """`--json` emits `{"messages": [...]}` only — no title, no header —
+        so it must never call `_find_session_row`'s exhaustive session-list
+        lookup (task-13 brief parked item)."""
+        calls = []
+
+        def _fake(path, **params):
+            calls.append(path)
+            return {"messages": [{"role": "user", "content": "hi", "created_at": "t"}], "next_cursor": None}
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1", "--json"])
+        assert result.exit_code == 0
+        assert calls == ["/api/chat/sessions/c1/messages"], "must not call /api/chat/sessions under --json"
+
+    def test_whitespace_only_title_falls_back_to_untitled(self):
+        """Matches the web's own fallback (`app/web/router.py`:
+        `(s.title or "").strip() or "Untitled chat"`) — a whitespace-only
+        title renders as "Untitled chat" on both surfaces."""
+
+        def _fake(path, **params):
+            if path == "/api/chat/sessions":
+                return {"sessions": [{"id": "c1", "title": "   "}], "next_cursor": None}
+            return {"messages": [{"role": "user", "content": "hi", "created_at": "t"}], "next_cursor": None}
+
+        with patch("cli.commands.chat.api_get_json", side_effect=_fake):
+            result = runner.invoke(app, ["chat", "transcript", "c1"])
+        assert result.exit_code == 0
+        assert f"# {chat_mod.UNTITLED_CHAT_LABEL}" in result.stdout
+
+    def test_header_omitted_when_neither_title_nor_chat_id_given(self):
+        """`render_transcript(messages)` alone stays message-body-only — the
+        pinned `(messages: list[dict]) -> str` interface."""
+        md = chat_mod.render_transcript([{"role": "user", "content": "hi", "created_at": "t"}])
+        assert not md.startswith("# ")  # no H1 title line ("## You · ..." headings are unaffected)
+        assert "Session:" not in md
+        assert "Exported:" not in md
+
+    def test_golden_transcript_with_header_and_tool_call(self):
+        """Pins the WHOLE document — header, message headings, trailer strip
+        and the tool-call `<details>` block together — not just substrings
+        (task-5-review F5/F6)."""
+        md = chat_mod.render_transcript(
+            [
+                {"role": "user", "content": "What was Q3 revenue?", "created_at": "2026-09-15T10:00:00+00:00"},
+                {
+                    "role": "assistant",
+                    "content": "It was up 12%.\n```next_actions\n- Break it down\n```",
+                    "created_at": "2026-09-15T10:00:04+00:00",
+                    "tool_calls": [{"tool": "Bash", "args": {"command": "agnes query 'select 1'"}}],
+                },
+            ],
+            title="Q3 revenue",
+            chat_id="c1",
+            exported_at="2026-09-15T10:05:00+00:00",
+        )
+        assert md == (
+            "# Q3 revenue\n"
+            "\n"
+            "Session: `c1`\n"
+            "Exported: 2026-09-15T10:05:00+00:00\n"
+            "\n"
+            "## You · 2026-09-15T10:00:00+00:00\n"
+            "\n"
+            "What was Q3 revenue?\n"
+            "\n"
+            "## Agnes · 2026-09-15T10:00:04+00:00\n"
+            "\n"
+            "It was up 12%.\n"
+            "\n"
+            "<details><summary>tool: Querying data (Bash)</summary>\n"
+            "\n"
+            "```json\n"
+            '{\n  "command": "agnes query \'select 1\'"\n}\n'
+            "```\n"
+            "\n"
+            "</details>\n"
+        )
+
+
+class TestTranscriptLabelDriftGuard:
+    """chat.js is the OTHER half of "one owner" (§3.2): `render_transcript`'s
+    tool-label tables are a hand port of `_TOOL_LABELS`/`_BASH_COMMAND_LABELS`
+    (`app/web/static/js/chat.js`), and nothing before this test failed when
+    either side added a tool or changed a label (task-5-review F5)."""
+
+    @staticmethod
+    def _js_source() -> str:
+        return Path("app/web/static/js/chat.js").read_text(encoding="utf-8")
+
+    @staticmethod
+    def _bracketed_block(js: str, const_name: str) -> str:
+        m = re.search(rf"const {const_name} = ([{{\[])", js)
+        assert m, f"could not find `const {const_name}` in chat.js"
+        opener = m.group(1)
+        closer = "}" if opener == "{" else "]"
+        depth = 0
+        i = m.end() - 1
+        while True:
+            if js[i] == opener:
+                depth += 1
+            elif js[i] == closer:
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        return js[m.end() : i]
+
+    def test_tool_labels_match_chat_js(self):
+        block = self._bracketed_block(self._js_source(), "_TOOL_LABELS")
+        pairs = re.findall(r'(?:"([^"]+)"|(\w+))\s*:\s*"((?:[^"\\]|\\.)*)"', block)
+        js_labels = {(a or b): v for a, b, v in pairs}
+        assert js_labels == chat_mod._TOOL_LABELS
+
+    def test_bash_command_labels_match_chat_js(self):
+        block = self._bracketed_block(self._js_source(), "_BASH_COMMAND_LABELS")
+        js_pairs = re.findall(r'\[\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\]', block)
+        assert js_pairs == chat_mod._BASH_COMMAND_LABELS
 
 
 # ---------------------------------------------------------------------------

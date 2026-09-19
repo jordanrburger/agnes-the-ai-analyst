@@ -38,10 +38,15 @@ work — that is worse than not having the flag.
 | command | why no `--scope` |
 |---|---|
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
+| `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
-local→server fallback), `cli/commands/search.py` (source labeling + offline
-warning), `app/web/static/js/global_search.js` (origin badges).
+local→server fallback), `cli/commands/search.py` (`--scope auto` with the
+mirror fallback — server first, because only the server holds the knowledge
+base/catalog/metrics/glossary, and the workspace's own documents when the
+server cannot be REACHED; an HTTP status is an answer, not an outage, so a
+401 fails rather than degrading), `app/web/static/js/global_search.js`
+(origin badges).
 
 ## Flag vocabulary
 

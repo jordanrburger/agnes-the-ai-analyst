@@ -35,7 +35,7 @@ agnes chat <slug> --jsonl [--protocol N]        new session with agent <slug>, m
 agnes chat --agent <slug> --jsonl               same, unambiguous when <slug> collides with a subcommand
 agnes chat --session <id> --jsonl               resume an existing session, machine mode
 agnes chat --session <id>                       resume in the human REPL
-agnes chat sessions [--limit N] [--json]        list my conversations (GET /api/chat/sessions)
+agnes chat sessions [--limit N] [--cursor T] [--json]   list my conversations (GET /api/chat/sessions)
 ```
 
 - The human REPL (`agnes chat <slug>` with no `--jsonl`/`--once`) reads

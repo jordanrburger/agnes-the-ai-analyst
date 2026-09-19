@@ -5775,7 +5775,29 @@ class ChatManager:
                         live.inbound_last_seq = seq
                         command = entry.get("command")
                         if command == "kill":
-                            await self._remote_kill(chat_id, reason=entry.get("reason") or "remote_kill")
+                            # The forwarded teardown is ACKNOWLEDGED once it
+                            # has actually run (Devin Review on #2529, round
+                            # 17): a permanent delete on another replica is
+                            # waiting on this answer before it removes the
+                            # only row that points at this sandbox, and the
+                            # routing lease cannot serve as that answer —
+                            # `_kill_locked` releases it BEFORE destroying
+                            # the sandbox, on purpose, so a reconnect can be
+                            # re-routed promptly.
+                            # The requester's own operation id, echoed back
+                            # with the result: two lifecycle requests for one
+                            # conversation must not read each other's answer
+                            # (Devin Review on #2529, round 20).
+                            op_id = str(entry.get("op_id") or "")
+                            try:
+                                await self._remote_kill(chat_id, reason=entry.get("reason") or "remote_kill")
+                            except Exception as exc:
+                                logger.exception("inbound consumer: remote kill failed for %s", chat_id)
+                                inbound.publish_kill_ack(
+                                    chat_id, op_id, ok=False, reason=f"{type(exc).__name__}: {exc}"
+                                )
+                                return
+                            inbound.publish_kill_ack(chat_id, op_id, ok=True)
                             # kill() just cancelled this very task (see
                             # LiveSession.inbound_task) — stop consuming
                             # instead of racing the pending cancellation.
@@ -6942,6 +6964,29 @@ class ChatManager:
                     return True
                 return False
         return False
+
+    async def release_allocated_sandbox(self, chat_id: str) -> bool:
+        """Make sure NO sandbox is left allocated to `chat_id`.
+
+        A routing lease marks an ACTIVELY ROUTED session; a paused one keeps
+        its `sandbox_id` on the row with no lease at all, and teardown
+        deliberately leaves those to the paused-TTL sweep — which walks
+        ROWS. A permanent delete removes that row, so the sweep would never
+        see the allocation again (Devin Review on #2529, round 20). This is
+        the check that runs before the row goes.
+
+        Returns True when nothing is allocated any more: no row, no
+        `sandbox_id`, or one this call has just destroyed and cleared.
+        Public (unlike `_evict_paused_sandbox`) because `app/api/chat.py`
+        calls it as part of the permanent-delete precondition.
+        """
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if session is None or not getattr(session, "sandbox_id", None):
+            return True
+        if not await self._evict_paused_sandbox(session):
+            return False
+        after = await asyncio.to_thread(self._repo.get_session, chat_id)
+        return after is None or not getattr(after, "sandbox_id", None)
 
     async def _evict_paused_sandbox(self, session) -> bool:
         """Destroy one paused sandbox and clear everything pointing at it.

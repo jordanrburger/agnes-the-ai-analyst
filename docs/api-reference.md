@@ -3575,11 +3575,37 @@ credential-provisioning exemption in CONTRIBUTING.md.
 
 ### `/api/chat` — Chat sessions
 
+`GET /api/chat/suggestions` (spec §5.4) returns `{"items": [{"id", "label",
+"icon", "description", "action": {"kind", "text"}, "sources"}]}` — the chat
+empty state's "Suggested for you" starters, computed fresh per caller (never
+cached across users). `sources` is `[]` on every item today: the migration
+off `chat_dashboard.js` (the capture-and-compare contract,
+`tests/test_chat_suggestions_parity.py`) pins the SELECTION exactly, and
+that retired JS never carried per-source items either, so there is nothing
+to populate it from yet — do not key a cache or a refresh trigger on this
+field ever being non-empty.
+
 - /api/chat/citation
 - /api/chat/journey
-- /api/chat/sessions
+- /api/chat/sessions — `GET`. `archived`/`all`/`limit`/`cursor` opt into the
+  paged envelope `{sessions, next_cursor}`. The cursor is KEYSET over the
+  list's own ordering (pinned, last message, start, id) and is resolved by
+  the repository query, so one page costs one page rather than a scan of the
+  caller's whole history. It also carries WHICH list it is a position in
+  (live | archived | all): replaying an `all=true` cursor without `all`, an
+  offset cursor from an older build, or a cursor whose key is not a
+  timestamp, each answers `400 invalid_cursor` rather than applying a
+  boundary to a different list. Traversal is deliberately not a snapshot — a
+  conversation that moves ahead of the boundary between pages is not chased
+  — but no row is served twice.
 - /api/chat/sessions/{chat_id}
-- /api/chat/sessions/{chat_id}/archived
+- /api/chat/sessions/{chat_id}/archived — `PUT {archived}`. Archiving takes
+  a conversation out of the normal history, so it must not leave a sandbox
+  running behind it: `{"archived": true}` (and the legacy soft delete
+  `DELETE /api/chat/sessions/{chat_id}`) stop the sandbox first and answer
+  the same `409 teardown_failed` — with the same `reason` vocabulary — when
+  that cannot be confirmed, leaving the conversation live and visible.
+  `{"archived": false}` tears nothing down and is never refused for it.
 - /api/chat/sessions/{chat_id}/cost
 - /api/chat/sessions/{chat_id}/feedback
 - /api/chat/sessions/{chat_id}/next-actions/accept
@@ -3589,13 +3615,58 @@ credential-provisioning exemption in CONTRIBUTING.md.
 - /api/chat/sessions/{chat_id}/files/preview
 - /api/chat/sessions/{chat_id}/files/raw
 - /api/chat/sessions/{chat_id}/files/save-artefact
-- /api/chat/sessions/{chat_id}/messages
-- /api/chat/sessions/{chat_id}/permanent
+- /api/chat/sessions/{chat_id}/messages — `GET`. Passing `limit` or
+  `cursor` opts into the paged envelope `{messages, next_cursor}`, whose
+  paging covers the WHOLE conversation (`agnes chat transcript` walks it and
+  is never capped); passing neither keeps the historical bare array, which
+  stays bounded by the repository's own slice. The cursor is KEYSET (it
+  names the page's last message, so one page of output costs one read — an
+  offset would re-read the thread per page) and, like every cursor here,
+  opaque: a corrupted one answers `400 invalid_cursor`, and so does one
+  issued for a DIFFERENT conversation or naming a message this conversation
+  no longer has — a cursor is a position in one transcript, never a bare
+  timestamp that another transcript could be cut at. (`after_id`, the
+  route's own parameter, is likewise resolved only within this conversation
+  in both repository backends.)
+- /api/chat/sessions/{chat_id}/permanent — `DELETE`, permanently deletes one
+  of the caller's own conversations. Optional `require_archived=true` makes
+  the server refuse a conversation that is not archived with a typed `409
+  not_archived` (the precondition `agnes chat sessions delete --permanent`
+  sends); omitted, a live conversation is deleted, which is what the web
+  `/chats` page's own Delete does. The condition is part of the DELETE
+  statement, not a check before it, so a restore arriving while the sandbox
+  is being torn down loses the race rather than the conversation. A sandbox
+  teardown that FAILS answers `409 teardown_failed` and leaves the row in
+  place — the row is the only handle on a sandbox that is still running, so
+  the call is refused and retryable instead of orphaning it. Which process
+  tears the sandbox down is decided by OWNERSHIP, not by what this replica
+  happens to hold: a conversation another gateway owns is torn down there,
+  forwarded over the coordination channel, and the delete waits for that
+  gateway to ACKNOWLEDGE the teardown once it has actually run (the routing
+  lease is released before the sandbox is destroyed, so its disappearance
+  would only say the kill started). An acknowledgement reporting failure, and
+  no acknowledgement within the bounded wait, are both `409 teardown_failed`
+  with the conversation intact; the body's `reason` names which
+  (`remote_teardown_unconfirmed`, `kill_failed`, or
+  `coordination_unavailable`, `sandbox_owner_unknown`,
+  `sandbox_teardown_failed`). If coordination is configured but cannot be
+  reached, ownership is UNKNOWN — not "unowned" — and the delete refuses for
+  that reason rather than removing the only row tracking a sandbox that may
+  still be running. A PAUSED sandbox holds no routing lease but still holds
+  its allocation, recorded on the conversation's own row: "no lease" is
+  therefore not "no sandbox", and the delete destroys that allocation first
+  (or refuses when no process here can) — the row is what the paused-sandbox
+  sweep would otherwise reclaim it by. A deployment with no coordination configured is the
+  single-process shape and always takes the local path. No owner means
+  nothing is holding it (also the single-process shape) and the delete
+  proceeds; a forward that cannot be published, or an owner that does not
+  answer within the bounded wait, answers the same `409 teardown_failed`.
 - /api/chat/sessions/{chat_id}/pin
 - /api/chat/sessions/{chat_id}/prepare
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/sessions/{chat_id}/title
 - /api/chat/skills
+- /api/chat/suggestions
 - /api/chat/status/ticket — `POST`, mints the one-shot ticket for the per-user
   session status WebSocket (`WS /api/chat/status/stream`, see `docs/architecture.md`)
 - /api/chat/uploads
@@ -4448,15 +4519,34 @@ metered server-side.
 ### `/api/knowledge` — Unified knowledge search
 
 - /api/knowledge/search — one query fanned out across document Collections
-  (hybrid lexical+vector), corporate-memory knowledge items (fulltext), and
-  table catalog cards; typed results (`chunk | knowledge | table`) with
-  citations, RBAC fail-closed per source. Params: `q` (required), `k` (1–50,
+  (hybrid lexical+vector), corporate-memory knowledge items (fulltext),
+  table catalog cards, business metrics and the glossary; typed results
+  (`chunk | knowledge | table | metric | glossary | plugin`) with
+  citations, RBAC fail-closed per source (the glossary is public, no RBAC).
+  Params: `q` (required), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
+  The CLI's scope is `auto` by default (`--scope auto|server|local`; the
+  older `--local` is a frozen alias for `--scope local`): the server
+  answers, because only it holds the knowledge base, catalog, metrics,
+  glossary and plugins, and when it cannot be REACHED the workspace's own
+  pulled documents answer instead, with the fallback named on stderr. Any
+  HTTP status from the server is an answer, not an outage, so a 401 or 400
+  fails rather than silently degrading. Every body carries `source`
+  (`server` | `local`) so a `--json` caller can tell which half answered.
   The chunk leg is bounded server-side (`collections.search_max_chunks`,
   see `/api/collections` above); a chunk-engine failure or an over-broad
   query on an oversized corpus degrades that ONE leg to empty (`degraded:
   {"chunk": "search_unavailable"}` + `degraded_note`) rather than failing
-  the whole combined search — the other legs keep answering.
+  the whole combined search — the other legs keep answering. Every hit also
+  carries `open` (spec §5.9): `{"native": {"destination": "library", "key":
+  "<kind>:<id>"}}` when the hit's type is a Library kind
+  (`app.library_model.LIBRARY_DISPATCH`; today only `plugin` hits qualify),
+  else `{"path": "<web path>"}` — a `chunk` hit's own Library file page
+  (`/library/{slug}/f/{file_id}`, via the shared `app.library_model.
+  library_file_href` builder; falls back to the bare `/library` only when
+  its corpus cannot be resolved) and every table/metric/glossary/knowledge
+  hit's browser destination, mirroring the rail combobox's `hrefFor`.
+  Exactly one of `native`/`path` is present.
 - /api/knowledge/artifacts/{corpus_id}/download — streams the per-collection
   `knowledge.duckdb` artifact (chunks + embeddings) built by the K3 local
   packaging pass; listed in the sync manifest's `knowledge_artifacts` array
@@ -4490,6 +4580,98 @@ metered server-side.
   a digest that has never generated (`pending`, empty `output_md`) → 404.
   REST-only (no CLI/MCP analogue — pull-consumed, mirrors the artifact
   download and `/api/memory/bundle` channels).
+
+### `/api/library` — Unified Library (spec §5.1–§5.2)
+
+The same rows the web `/library` page renders for the caller — one read/write
+surface across governed data, documents, memory, recipes, hosted apps,
+skills, plugins and agent templates. `app.library_model.build_library_model`
+is the single derivation both the page and this API call; `agnes library
+list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
+`library_add`/`library_remove` are its MCP tool siblings.
+
+- `GET /api/library` — the caller's Library. Query params: `tab`
+  (`knowledge` | `capabilities`, omit for both), `section` (a section key,
+  e.g. `data_package`), `query` (server-side search over the caller's rows
+  — the ONLY name the route reads; a `q` parameter is silently ignored, not
+  an alias), `filter` (repeatable), `sort`, `in_stack` (bool), `limit`
+  (default 50, capped — over-ceiling answers `400 invalid_query`), `cursor`
+  (opaque paging token from `next_cursor`; unrecognized answers `400
+  invalid_cursor`). Response: `{generated_for: {account_id, instance_id,
+  credential}, definitions: {semantic_models, metrics, glossary_terms,
+  browse_path}, counts, tabs: [{key, label, sections: [{key, label, lede,
+  total, rows: [<row>]}]}], next_cursor, load_errors: [{section, error}]}`.
+  Each row carries exactly the ten spec fields (`kind`, `id`, `name`,
+  `description`, `owner`, `sharing`, `access`, and the rest) — never the
+  page-only template vocabulary (search blobs, stack endpoints, facet keys)
+  `library.html` also carries internally. `load_errors` is additive: a
+  non-empty list means one or more sections failed to enumerate and the
+  response is genuinely partial, not wrong. `counts.knowledge`/
+  `.capabilities`/`.in_stack` are computed over the caller's WHOLE
+  authorized Library and do NOT change with `query`/`filter`/`section`:
+  they are the inventory, the same numbers the web page is rendered with
+  server-side (it asks for every row it may see and filters in the browser)
+  and the scope its "Agents use it" badge deliberately keeps. Each
+  `sections[].total` is the other scope — authorized matches for THIS
+  request's query, independent of the page window — which is what the web
+  recomputes client-side as the reader narrows (its tab badges count
+  matches under every facet except the tab itself, as faceted search
+  conventionally does). A client building "N results" text reads `total`; a
+  client drawing an inventory or tab bar reads `counts`.
+  `next_cursor` is a KEYSET position (the page's last row plus a
+  fingerprint of the query that produced it), not an offset: the Library is
+  rebuilt per request, so a row installed or removed mid-traversal would
+  otherwise duplicate or skip rows. Continue with the SAME query parameters
+  plus `cursor`. The token fails CLOSED: a cursor replayed against a
+  different `tab`/`section`/`query`/`filter`/`sort`/`in_stack`, an offset
+  cursor from an older build, and one that is corrupt, short, or carries
+  unusable coordinates all answer `400 invalid_cursor` — never a silent
+  restart at page one, which a paging client cannot distinguish from a
+  legitimate first page. Traversal is not a snapshot: a row
+  that moves ahead of the boundary between pages is not chased, but no row
+  is served twice.
+- `GET /api/library/{kind}/{item_id}` — one row's detail model plus its
+  access block: `{row: <row>, detail: <kind-specific fields>, access:
+  <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use
+  cases/inner skills-agents-commands-MCP-servers, a data package's tables
+  with per-table `sync_state`/`last_synced_at` and sync state, a hosted
+  app's state and URL, and so on — spec §3.3) via each kind's own existing
+  detail builder, never a second projection of the same row. `item_id` uses
+  a path converter because a plugin id is `<marketplace_id>/<plugin_name>`
+  (a literal `/`); every other kind's id has none. An unknown kind, an
+  unknown id, and an id this caller cannot see all answer the same `404
+  not_found` — existence must not leak (spec §5.2). `detail` is `null` — never
+  a 404 — when the caller is a restricted principal (an `AgentPrincipal`
+  from a live `agent_session` token, e.g. the `library_show` MCP tool
+  inside an agent turn) on a kind whose detail builder is owner-oriented:
+  that builder would re-derive access from the agent OWNER's human
+  identity and exceed the agent's intersection, so the detail model is
+  withheld while `row` and `access` still answer from the agent's own
+  scope.
+- `POST /api/library/{kind}/{item_id}/membership` — add the row to what the
+  caller's agents can use, dispatched to the SAME underlying service each
+  specialist page already calls (data packages/memory domains via
+  `/api/stack/subscribe`, skills/agent templates/plugins via the store or
+  curated marketplace install). `201` when this call actually changed
+  membership; `200` with the row unchanged when it was already a member
+  (idempotent). An action the row's own `access.actions.add` does not offer
+  answers `403 unsupported_action` (reason `interactive_session_required`,
+  for a credential that structurally cannot act) or `409 unsupported_action`
+  (a business-rule refusal — `admin_only`, `required_by_admin`,
+  `unsupported_kind` — on an otherwise-usable credential). Response:
+  `{row: <row>}` — always the freshly re-read, authoritative row, never the
+  request's own optimistic guess.
+- `DELETE /api/library/{kind}/{item_id}/membership` — the mirror of the
+  `POST` above. Always `200`: a row already not a member is returned
+  unchanged (idempotent), same as one this call actually removed. Same
+  refusal shape as `POST` when `access.actions.remove` does not offer it.
+
+An agent-scoped PAT is refused on every `/api/library*` route (`401
+agent_pat_wrong_surface` — `/api/library` is deliberately absent from
+`app.auth.pat_resolver._AGENT_PAT_ALLOWED_PREFIXES`). An agent turn reaches
+the Library only through the `library_list`/`library_show`/`library_add`/
+`library_remove` MCP tools, which call these routes with the CALLER's own
+credential, never the agent's.
 
 ### `/api/marketplace` and `/api/marketplaces` — Marketplace
 
@@ -4539,6 +4721,33 @@ interactive OAuth browser flow. The token is returned once and must be saved by 
 
 ### `/api/me` — Current user self-service
 
+`GET /api/me` (spec §5.5) composes the caller's identity — account id, display
+name (plus `first_name`, its leading word), email, `is_admin`/`admin_elevated`
+and `credential` kind (`session` | `user_pat` | `stack_pat` | `agent_pat`, from
+`app.auth_context.build_auth_context` — an agent PAT never actually reaches
+this route: `get_current_user` refuses it 401 before a body is produced,
+matching `/api/library`'s ruling, so `agent_pat` documents the wire enum, not
+an observed response) — with what this instance offers them: the rail's own
+feature flags (`can_chat`, `can_agent_profiles`, `can_news`, `password_auth`,
+`data_apps` — the SAME predicates the web chrome evaluates, `can_chat`
+through the rail's own `_compute_can_chat` (chat enabled AND an explicit
+`chat` grant), so a client never lights up a surface the web hides and the
+route refuses), `brand.name`, `instance.id` / `instance.web_url` (the configured
+`PUBLIC_URL` / `server.public_url` when set — the only value that is right for
+a proxy whose public name differs from what one request reports; when neither
+is set it falls back to this request's own proxy-aware origin
+(`app.auth.public_url.public_base_url`) rather than answering an empty string,
+so a client always has an absolute URL to open), onboarding
+`journey` progress (`started`, `completed_steps`, `total_steps`, the same
+counters `app.services.journey.resolve_journey_rail` gives the web rail's
+onboarding card), and `external_identity` (nullable — the same shape as
+`GET /api/me/external-identity` below, `null` when unresolvable or when this
+instance's app-state backend does not support it). Backs `agnes whoami --json`
+(a top-level alias of `agnes auth whoami`) and the `whoami` MCP foundation
+tool — the desktop's one bootstrap read to learn who it is signed in as and
+which instance it is talking to.
+
+- /api/me
 - /api/me/display-name
 - /api/me/effective-access
 - /api/me/elevation
@@ -4888,6 +5097,21 @@ this API (Task C1.1) and deleted the router (Task C1.2). `GET /api/v1/agents`
 and `GET /api/v1/agents/{agent_id}` are grant-aware (owner ∪ shared into one
 of the caller's groups via `/api/sharing/agent/{id}`); a grant conveys *use*
 only — mutations and token issuance stay owner-or-admin.
+
+Every row returned by `GET`/`POST`/`PUT /api/v1/agents*` (list, detail,
+create, update) carries an additive `card` key — `app.agents_model.
+build_agent_card`'s projection of "what does this agent's status card show"
+(spec §5.7): `{status: "ready"|"draft", role, counts: {knowledge, tools,
+surfaces}, slug, ownership: {kind: "mine"|"shared"|"default", owner_name},
+management: {edit, delete}}`. `management.edit`/`.delete` are each `{available,
+location: "native"|"browser", reason, path}` — `location: "browser"` with
+`reason: "interactive_session_required"` for a PAT caller (every mutating
+route here requires an interactive session token), `reason: "not_owner"` for
+a grant that conveys use only, and `reason: "default_agent_undeletable"` for
+the seeded default agent, which no caller may delete. This is the SAME
+projection the `/agents` web page's cards render from and `agnes agent list
+--json` passes through unchanged — one server-computed answer to "is this
+agent ready" for the web page, the REST API, and the CLI alike.
 
 `DELETE /api/v1/agents/{agent_id}` cascades: every PAT minted for the agent is revoked, every outbound webhook registration (`/api/v1/agents/{slug}/webhooks`) is removed, and every harvested sandbox artifact row + its object-store blob (`/api/v1/sessions/{id}/artifacts`) is deleted. The object-store blob deletes are best-effort — a single failed delete is logged and skipped rather than blocking the agent delete (an orphaned blob under a deleted agent's `agent-artifacts/` prefix is a cheap, non-sensitive leak).
 
