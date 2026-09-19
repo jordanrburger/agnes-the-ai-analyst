@@ -4422,8 +4422,8 @@ def register_foundation_tools(
             body: What happened (≤8000 chars).
             page_url: URL of the page the problem is on — http, https, or
                 a path on this instance. Anything else is refused
-                (``400 invalid_page_url``), because an admin clicks it as a
-                link; name the object in ``context`` instead.
+                (``400 invalid_page_url``), because the issue drawer renders
+                it as a link; name the object in ``context`` instead.
             context: Free-form JSON; string values are capped at 300 chars
                 server-side.
 

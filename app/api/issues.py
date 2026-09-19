@@ -131,9 +131,11 @@ def _clean(value: str | None) -> str | None:
 
 #: The URL schemes a stored ``page_url`` may carry.
 #:
-#: The field is rendered as the drawer's "Page" anchor for an admin to click
-#: in their own session (``renderContext`` in ``js/issue_pages.js``), and it
-#: is client-supplied on every write path that reaches it: the web dialog
+#: The field is rendered as the drawer's "Page" anchor, in the signed-in
+#: session of whoever opens the report — the admin queue at ``/admin/issues``
+#: and the reporter's own ``/me/issues``, which share one ``renderContext``
+#: (``js/issue_pages.js``) outside its ``IS_ADMIN`` branch. And it is
+#: client-supplied on every write path that reaches it: the web dialog
 #: fills it from ``window.location.href``, but ``POST /api/issues`` is what
 #: the MCP ``report_issue`` tool and ``agnes issue report`` call, with
 #: whatever the caller passed. That renderer refuses an unsafe destination
@@ -190,7 +192,7 @@ def _page_url(value: str | None) -> str | None:
             400,
             "invalid_page_url",
             "page_url must be http, https, mailto, or a path relative to this instance",
-            "it is rendered as a link an admin clicks, so a destination that cannot be one is not stored",
+            "it is rendered as a link in the issue drawer, so a destination that cannot be one is not stored",
         )
     return url
 

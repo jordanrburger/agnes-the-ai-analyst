@@ -166,7 +166,9 @@
 
   // The destination for a link whose URL this page did not choose, or null
   // when there is none to trust. `row.page_url` is the one such value the
-  // drawer renders: the web dialog fills it from `window.location.href`, but
+  // drawer renders, on both pages this script serves — `renderContext` sits
+  // outside the `IS_ADMIN` branch, so the reporter's own /me/issues gets the
+  // link too. The web dialog fills it from `window.location.href`, but
   // it is client-supplied on every write path that reaches it, so a
   // browser-captured value is a convention rather than a constraint.
   //

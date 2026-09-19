@@ -81,7 +81,7 @@ The context envelope sent with every report:
 
 | Key | Source | Notes |
 |---|---|---|
-| `page_url` | the page you were on | sensitive query parameters (`token`, `access_token`, `code`, `state`) are stripped **client-side** before the report is ever sent; the server accepts only http, https, mailto or a relative path (`400 invalid_page_url` otherwise), because the admin queue renders it as a link |
+| `page_url` | the page you were on | sensitive query parameters (`token`, `access_token`, `code`, `state`) are stripped **client-side** before the report is ever sent; the server accepts only http, https, mailto or a relative path (`400 invalid_page_url` otherwise), because the issue drawer renders it as a link |
 | `app_version`, `app_commit` | the server | the server fills these in from its own build info if the client didn't send them |
 | `user_agent`, `viewport`, `language` | the browser | standard `navigator`/`window` values |
 | `chat_session_id` | the page URL's `?session=` | omitted when you weren't on a chat page |
