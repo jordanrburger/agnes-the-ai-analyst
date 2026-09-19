@@ -1923,30 +1923,51 @@ class ChatManager:
                     return
 
     async def _settle_harvests(self, remaining: float | None) -> None:
-        """Wait for in-flight artifact harvests, then stop scheduling more.
+        """Stop scheduling harvests, then wait for whatever is still running.
 
-        Called once, at the top of the drain. Every harvest in
-        ``_harvest_tasks`` is awaited within ``remaining``; whatever is left
-        running past it is cancelled and logged, and deferred re-runs are
-        dropped — the process is going away, and a harvest that starts now
-        would read a sandbox the drain is tearing down.
+        Called once, at the top of the drain. CLOSING comes first and covers
+        every LIVE session, not merely the ones with a harvest in flight right
+        now (Devin review round 8): the pump tasks keep running during the
+        drain, so a session that was still answering when shutdown began would
+        otherwise emit its `done`, pass the closed-set check, and start a
+        harvest against a sandbox this drain is about to destroy.
+
+        Then settle in a LOOP rather than one pass: a harvest already running
+        can itself schedule a deferred re-run, and a session can leave `_live`
+        mid-drain. The loop ends when nothing is left or the budget runs out,
+        whichever comes first; anything still running past the bound is
+        cancelled and logged, because holding the lifespan open until SIGKILL
+        drains nothing at all.
         """
-        tasks = [t for t in self._harvest_tasks.values() if not t.done()]
         self._harvest_rerun.clear()
+        self._harvest_closed.update(self._live.keys())
         self._harvest_closed.update(self._harvest_tasks.keys())
-        if not tasks:
-            return
-        logger.info("shutdown: waiting for %d in-flight artifact harvest(s)", len(tasks))
-        _done, pending = await asyncio.wait(tasks, timeout=remaining)
-        for task in pending:
-            task.cancel()
-        if pending:
+
+        deadline = None if remaining is None else time.monotonic() + max(remaining, 0.0)
+        announced = False
+        while True:
+            self._harvest_rerun.clear()
+            tasks = [t for t in self._harvest_tasks.values() if not t.done()]
+            if not tasks:
+                return
+            if not announced:
+                logger.info("shutdown: waiting for %d in-flight artifact harvest(s)", len(tasks))
+                announced = True
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left <= 0.0:
+                left = 0.0
+            _done, pending = await asyncio.wait(tasks, timeout=left)
+            if not pending:
+                continue  # re-check: a finishing harvest may have queued a re-run
+            for task in pending:
+                task.cancel()
             logger.warning(
                 "shutdown: %d artifact harvest(s) did not finish within the drain budget — cancelled",
                 len(pending),
             )
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await asyncio.wait(pending, timeout=1.0)
+            return
 
     async def _cancel_prewarms(self, remaining: float | None) -> None:
         """Cancel every in-flight pre-warm and wait for them to settle.
@@ -4227,6 +4248,14 @@ class ChatManager:
         so it is re-run once when it finishes. Deferrals collapse (a flag,
         not a queue), so a chatty session can never build a backlog.
         """
+        if self._shutting_down:
+            # Nothing new once the drain is armed. Checked separately from the
+            # closed-set below because `kill()` DISCARDS a session's flag as it
+            # tears it down — during a drain that is exactly the session whose
+            # `done` must not start a harvest against a sandbox going away
+            # (Devin review round 8).
+            logger.info("artifact harvest for %s skipped — the manager is shutting down", live.chat_id)
+            return
         if live.chat_id in self._harvest_closed:
             # The session is being deleted; its final harvest is the delete
             # path's own, which runs before the sandbox goes away.
