@@ -256,6 +256,50 @@ account's existence simultaneously closes the unauthenticated
 and no unauthenticated way back in. Your recovery is then
 `AGNES_BOOTSTRAP_TOKEN` or break-glass.
 
+### Seed the writable state overlay — the resolver reads it, not your `.env`
+
+One file, and leaving it out costs you the Postgres backend the moment anything
+consults the shared resolver:
+
+```bash
+install -d -o 999 -g 999 /data/state
+cat > /data/state/instance.yaml <<'EOF'
+database:
+  backend: side_car
+EOF
+chown 999:999 /data/state/instance.yaml
+```
+
+> **Why this is not optional, and why `COMPOSE_FILE` alone does not cover it.**
+> `docker compose` reads your `.env`, so Phase 3 works from `COMPOSE_FILE` and
+> nothing else. But `scripts/ops/agnes-compose-file.sh` — which the TLS rotation
+> script and every module-managed lifecycle job use — decides the app-state
+> backend by reading `backend:` out of `${STATE_DIR}/instance.yaml`, *not* out of
+> your static `config/instance.yaml` and not out of `COMPOSE_FILE`
+> ([`agnes-compose-file.sh`](../scripts/ops/agnes-compose-file.sh):253-279).
+>
+> With that file absent it resolves a DuckDB chain, and its reconciliation then
+> **discards** the Postgres overlays your `.env` carries, because they are
+> resolver-managed overlays the authoritative state no longer wants (:328-344,
+> `AGNES_MANAGED_OVERLAYS` at :295-298). Measured with an absent overlay and this
+> runbook's own five-file candidate:
+>
+> ```
+> resolved   : docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml
+> candidate  : …:docker-compose.postgres.yml:…:docker-compose.postgres-host-mount.yml:…
+> reconciled : docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml
+> ```
+>
+> So the first rotator run in [Phase 4](#phase-4--tls-from-your-own-ca) would
+> recreate `app` with no `DATABASE_URL` and no `postgres` service, continuing
+> app-state in DuckDB while your existing rows stay in Postgres. The Terraform
+> module seeds exactly this file for exactly this reason
+> ([`startup-script.sh.tpl`](../infra/modules/customer-instance/startup-script.sh.tpl):390-392);
+> on this path you seed it.
+>
+> The value is `side_car` and nothing else: the transient
+> `side_car_in_progress` is deliberately excluded, so do not invent it here.
+
 > ### The `COMPOSE_FILE` chain must be the full production chain
 >
 > This is the single most consequential line in the file. Every later
@@ -386,6 +430,16 @@ EOF
 # Install the rotator and its fetcher from the host bundle. Re-run this same
 # line after every upgrade — nothing refreshes /usr/local/bin on its own.
 install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
+
+# Before running it: confirm the resolver agrees that this instance is
+# Postgres-backed. Both postgres overlays MUST appear, or the recreate below
+# will drop app-state to DuckDB — see the Phase 2 seed.
+( . /opt/agnes/scripts/ops/agnes-compose-file.sh
+  agnes_resolve_compose_file /opt/agnes /data/state ) | tr ':' '\n' | grep postgres
+#    -> expect BOTH docker-compose.postgres.yml and
+#       docker-compose.postgres-host-mount.yml. Nothing printed means
+#       /data/state/instance.yaml is missing or does not say side_car: fix
+#       that before continuing.
 
 # Run it once. No environment needs preparing — see the warning below.
 /usr/local/bin/agnes-tls-rotate.sh
