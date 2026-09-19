@@ -19,7 +19,9 @@
   rotation would therefore have recreated `app` with no `DATABASE_URL`,
   continuing app-state in DuckDB while existing rows stayed in Postgres. The
   Terraform module seeds this file for the same reason; the runbook now does too,
-  and Phase 4 carries a pre-flight that fails loudly if the resolver disagrees.
+  and Phase 4 gates the rotator behind an assertion that both overlays resolved —
+  a check that only printed a warning would still have run the rotator when the
+  block was pasted.
 - **`COMPOSE_PROFILES` and `--profile` do not combine, and the on-prem runbook
   now says so with measurements.** A flag *replaces* the variable; multiple flags
   *union*. On a TLS instance one `docker compose --profile apps up -d` therefore

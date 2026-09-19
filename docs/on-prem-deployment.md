@@ -431,18 +431,20 @@ EOF
 # line after every upgrade — nothing refreshes /usr/local/bin on its own.
 install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
 
-# Before running it: confirm the resolver agrees that this instance is
-# Postgres-backed. Both postgres overlays MUST appear, or the recreate below
-# will drop app-state to DuckDB — see the Phase 2 seed.
-( . /opt/agnes/scripts/ops/agnes-compose-file.sh
-  agnes_resolve_compose_file /opt/agnes /data/state ) | tr ':' '\n' | grep postgres
-#    -> expect BOTH docker-compose.postgres.yml and
-#       docker-compose.postgres-host-mount.yml. Nothing printed means
-#       /data/state/instance.yaml is missing or does not say side_car: fix
-#       that before continuing.
-
-# Run it once. No environment needs preparing — see the warning below.
-/usr/local/bin/agnes-tls-rotate.sh
+# Run it once — but ONLY if the resolver agrees this instance is
+# Postgres-backed. Both overlays must be present, or the recreate inside the
+# rotator drops app-state to DuckDB (see the Phase 2 seed). The rotator is
+# invoked from the else branch on purpose: a bare check above a bare command
+# would print a warning and then run it anyway when you paste the block.
+PG=$( ( . /opt/agnes/scripts/ops/agnes-compose-file.sh
+        agnes_resolve_compose_file /opt/agnes /data/state ) \
+      | tr ':' '\n' | grep -cE '^docker-compose\.postgres(-host-mount)?\.yml$' || true )
+if [ "$PG" -ne 2 ]; then
+  echo "STOP: resolver emitted $PG/2 postgres overlays — /data/state/instance.yaml" >&2
+  echo "      is missing, or does not say exactly 'backend: side_car'." >&2
+else
+  /usr/local/bin/agnes-tls-rotate.sh   # no environment needs preparing
+fi
 
 # Confirm: both PEMs exist, Caddy is serving, and app-state is still Postgres.
 ls -l /data/state/certs/fullchain.pem /data/state/certs/privkey.pem
