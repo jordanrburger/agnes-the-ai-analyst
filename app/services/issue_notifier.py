@@ -66,7 +66,22 @@ def build_text(row: dict, *, public_base_url: str) -> str:
         lines.append("  ·  ".join(meta))
     if row.get("screenshot_path"):
         lines.append(f"Screenshot: {base}/api/issues/{row['id']}/screenshot  (login required)")
-    lines.append(f"Show: agnes admin issue show {row['number']}")
+    # Both routes on one line, so the message gains a link without gaining a
+    # line: the operator reading this in Slack is one click from the queue,
+    # the one reading it in a terminal still has the command (#2640).
+    # `?report=` is local Agnes routing — the repository resolves the number
+    # as readily as the `iss_` id — so the link is as good on an instance
+    # with no support tracker configured.
+    #
+    # Marked `(admin)` for the same reason the screenshot line says `(login
+    # required)`: this is a team channel, and BOTH routes on this line are
+    # admin-only (`/admin/issues` is `Depends(require_admin)`, and the queue
+    # command is the `admin` group's). A reader who is in the channel but not
+    # in the `Admin` group gets a 403 page, so the line says so before the
+    # click rather than after it.
+    lines.append(
+        f"Show: {base}/admin/issues?report={row['number']}  ·  agnes admin issue show {row['number']}  (admin)"
+    )
     return "\n".join(lines)
 
 

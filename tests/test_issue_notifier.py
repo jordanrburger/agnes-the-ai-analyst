@@ -38,9 +38,25 @@ def test_text_names_number_kind_title_page_version_and_links():
     assert "https://agnes.example.com/chat?session=35b6" in text
     assert "0.98.3 (95bc14b)" in text
     assert "https://agnes.example.com/api/issues/iss_abc/screenshot" in text
-    assert "agnes admin issue show 42" in text
+    # Both routes to the report, on ONE line: the operator reading this in
+    # Slack is one click from the queue, the one reading it in a terminal
+    # still has the command (#2640).
+    show = next(line for line in text.splitlines() if line.startswith("Show: "))
+    assert show == ("Show: https://agnes.example.com/admin/issues?report=42  ·  agnes admin issue show 42  (admin)")
     excerpt_line = next(line for line in text.splitlines() if line.startswith("> "))
     assert len(excerpt_line) <= 305 and "\n" not in excerpt_line
+
+
+def test_report_link_survives_a_report_with_no_screenshot():
+    """The link follows the screenshot line's base rule, not a second one.
+
+    ``base`` is never empty (``_public_base_url`` falls back to the request's
+    own base URL when ``server.public_url`` is unset), which is why the
+    screenshot line emits unconditionally — but the screenshot itself is
+    optional, and the link must not inherit that.
+    """
+    text = n.build_text(_row(screenshot_path=None), public_base_url="https://agnes.example.com")
+    assert "https://agnes.example.com/admin/issues?report=42" in text
 
 
 def test_no_screenshot_line_without_screenshot():
