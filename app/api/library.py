@@ -397,7 +397,22 @@ def _resolve_row(kind: str, item_id: str, auth: AuthContext, conn: duckdb.DuckDB
         # section with more rows than one API page cannot hide the very row
         # this lookup is for; `section=` already narrows the scan to rows
         # that could possibly match `kind`.
-        model = build_library_model(auth, LibraryQuery(section=section, limit=0), conn)
+        model = build_library_model(
+            auth,
+            # `only_key` narrows the model to THIS row: the sweeps for every
+            # other section are skipped (they feed `counts`, which a
+            # single-row lookup does not read), and only this row is
+            # projected. Before it, `show`/`add`/`remove` enumerated the
+            # caller's whole Library — including a store sweep that pages to
+            # exhaustion — to answer about one id (Devin Review on #2529,
+            # round 13).
+            # The row's `key` is `"<WIRE kind>:<id>"` — the same vocabulary
+            # this route speaks, not the internal section key (they differ
+            # for exactly one kind: `agent_template` sits in section
+            # `agent`).
+            LibraryQuery(section=section, limit=0, only_key=f"{kind}:{item_id}"),
+            conn,
+        )
     except UnsupportedLibraryQueryError:
         raise _not_found() from None
     match = next((r for r in model["rows"] if r.wire["kind"] == kind and str(r.wire["id"]) == item_id), None)

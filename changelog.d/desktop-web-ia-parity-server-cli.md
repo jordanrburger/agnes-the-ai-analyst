@@ -86,6 +86,10 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **An instance with more than a thousand skills, plugins or agent templates
+  of one kind sees all of them.** The Library listed only the first page the
+  store returns, so the rest were missing from the page, from `agnes library
+  list`, and from `show`/`add`/`remove`, which reported them as not found.
 - **Restoring a conversation while it is being permanently deleted keeps its
   messages too.** On the DuckDB backend the transcript could already be gone
   by the time the delete refused itself; archive, restore and delete are now

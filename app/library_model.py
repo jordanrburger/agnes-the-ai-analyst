@@ -761,6 +761,15 @@ class LibraryQuery:
     #: default in because the web caller's own default must stay unbounded.
     limit: int = 0
     cursor: str | None = None
+    #: Single-row lookup: the `"<type_key>:<id>"` key of the ONE row the
+    #: caller wants (`app.api.library._resolve_row`, behind `GET/POST/DELETE
+    #: /api/library/{kind}/{item_id}`). Narrows the flattened result to that
+    #: row and skips the work only a LISTING needs — the Definitions strip,
+    #: which costs an accessible-tables resolution plus a metric sweep and
+    #: which no single-row caller reads. Not a filter a client can pass: it
+    #: is set by that one internal caller, which is why it takes a row key
+    #: rather than a user-facing vocabulary.
+    only_key: str | None = None
 
 
 #: The Library cursor's parts: the query fingerprint, then the position —
@@ -960,6 +969,46 @@ def _validate_sort(sort: str | None) -> None:
     caller whose result set happens to be empty (N2, fix round 2)."""
     if sort is not None and sort not in _SORT_KEY_FNS:
         raise UnsupportedLibraryQueryError(f"unsupported_sort:{sort} (allowed: {', '.join(_SORT_KEY_FNS)})")
+
+
+#: One page of the store-entity sweep. The repository pages `(items,
+#: total)`; this is how much of it the Library asks for at a time.
+_STORE_PAGE_SIZE = 1000
+
+
+def _all_store_entities(entity_type: str, uid: str) -> list[dict]:
+    """EVERY store entity of `entity_type` this caller may see.
+
+    The sweep used to take one page of 1 000 and throw the `total` away
+    (Devin Review on #2529, round 13), so on an instance with more than that
+    the rest simply were not in the Library — and, because
+    `app.api.library._resolve_row` rebuilds the same list, `show`/`add`/
+    `remove` answered "not found" for them too. The page is a repository
+    detail, not a limit on what the caller owns or was granted.
+
+    Pages on the repository's own `(items, total)` contract and stops on the
+    total, a short page, or a page that adds nothing — the last two are
+    belt-and-braces so a repository that ever reported a stale `total`
+    cannot spin this loop.
+    """
+    from src.repositories import store_entities_repo
+
+    out: list[dict] = []
+    skip = 0
+    while True:
+        page, total = store_entities_repo().list(
+            type=entity_type,
+            visibility_status=["approved"],
+            include_owner_id=uid,
+            skip=skip,
+            limit=_STORE_PAGE_SIZE,
+        )
+        if not page:
+            return out
+        out.extend(page)
+        if len(page) < _STORE_PAGE_SIZE or len(out) >= int(total or 0):
+            return out
+        skip += len(page)
 
 
 def _sort_rows(rows: list, sort: str | None) -> list:
@@ -1173,6 +1222,20 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     )
 
     uid = auth.account_id
+
+    def _sweep_needed(*section_keys: str) -> bool:
+        """Whether a section's enumeration is worth running for THIS call.
+
+        Always true for a listing: `counts` is computed over the whole
+        authorized Library (see the `counts` comment at the end of this
+        function), so a listing narrowed with `section=` still has to sweep
+        everything. A SINGLE-ROW lookup (`LibraryQuery.only_key`, set only by
+        `app.api.library._resolve_row`) reads neither the counts nor the other
+        sections, so sweeping them is pure cost — and, now that the store
+        sweep pages to exhaustion, cost that grows with the instance (Devin
+        Review on #2529, round 13).
+        """
+        return not query.only_key or query.section in section_keys
     # `auth.user` is passed straight through to every RBAC/visibility helper
     # below (`get_accessible_tables`, `readable_semantic_model_rows`,
     # `count_visible_facts_for_collections`) rather than downgraded to a
@@ -1594,13 +1657,10 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # said otherwise. The author followed their own success banner to a page
     # that did not contain their work.
     for _etype, _type_label in (("skill", "Skill"), ("plugin", "Plugin"), ("agent", "Agent template")):
+        if not _sweep_needed(_etype):
+            continue
         try:
-            _entities, _total = store_entities_repo().list(
-                type=_etype,
-                visibility_status=["approved"],
-                include_owner_id=uid,
-                limit=1000,
-            )
+            _entities = _all_store_entities(_etype, uid)
         except Exception as e:
             _lost(_ETYPE_LABELS.get(_etype, _etype + "s"), e)
             continue
@@ -2056,7 +2116,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     try:
         from app.api.store import ORGANIZATION_PUBLISHER_LABEL
 
-        for g in granted_plugins(uid):
+        for g in granted_plugins(uid) if _sweep_needed("plugin") else ():
             pl = g.row
             mid, pname = pl.get("marketplace_id"), pl.get("name")
             _add_shared_row(
@@ -2142,7 +2202,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # whichever types the sweep covers next.
     _listed_ids = {row.get("id") for row in items}
     try:
-        for inst in installed_store.values():
+        for inst in installed_store.values() if _sweep_needed("agent") else ():
             if (inst.get("type") or "").lower() != "agent":
                 continue
             if inst["id"] in _listed_ids:
@@ -2192,7 +2252,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # the rail chrome they are the ONLY way to the apps inventory (/apps 302s
     # to that section — see data_apps_list_page), so removing them strands
     # the surface.
-    if _data_apps_nav_enabled():
+    if _data_apps_nav_enabled() and _sweep_needed("data_app"):
         from app.api.data_apps import _serialize as _da_serialize
         from src.repositories import data_apps_repo
 
@@ -2739,6 +2799,15 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 continue
             _tab_sections.append((_tkey, _tlabel, _skey, _rows))
 
+    if query.only_key:
+        # A single-row lookup keeps ONLY its row before anything per-row is
+        # computed — the wire projection, the sync-state annotation and the
+        # cursor bookkeeping below all run over what survives here.
+        _tab_sections = [
+            (_tk, _tl, _sk, [c for c in rows if str(c.get("key") or "") == query.only_key])
+            for _tk, _tl, _sk, rows in _tab_sections
+        ]
+        _tab_sections = [entry for entry in _tab_sections if entry[3]]
     flat_ordered: list = [c for _, _, _, rows in _tab_sections for c in rows]
     # Each row's POSITION, in the same order — what the keyset cursor names.
     # `_tab_sections` is already flattened tab-then-section, so its index is

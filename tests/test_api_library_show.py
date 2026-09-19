@@ -523,3 +523,92 @@ def test_agent_session_show_withholds_owner_scoped_detail(client):
     body = r.json()
     assert body["detail"] is None
     assert body["row"]["id"] == ids["skill"]
+
+
+def _seed_many_skills(user_id: str, count: int) -> list[str]:
+    """`count` approved store skills, newest last — enough to cross the
+    repository's own page size."""
+    from src.repositories import store_entities_repo
+
+    repo = store_entities_repo()
+    ids = []
+    for i in range(count):
+        entity_id = f"bulk-skill-{i:05d}"
+        repo.create(
+            id=entity_id,
+            owner_user_id=user_id,
+            owner_username="analyst",
+            type="skill",
+            name=f"Bulk Skill {i:05d}",
+            description="fixture",
+            category=None,
+            version="v1",
+            visibility_status="approved",
+        )
+        ids.append(entity_id)
+    return ids
+
+
+def test_every_store_entity_is_listed_past_the_repository_page_size(client):
+    """Devin #2529 round 13: the sweep took ONE page of 1 000 and dropped the
+    repository's `total`, so on a bigger instance the rest were in no
+    listing at all."""
+    from app.library_model import _STORE_PAGE_SIZE
+
+    total = _STORE_PAGE_SIZE + 1
+    seeded = set(_seed_many_skills("analyst1", total))
+    # Through the model rather than the route: the API caps `limit` at 200
+    # per page, and what this pins is that the SWEEP sees every row, not how
+    # many of them one page carries.
+    from app.auth_context import build_auth_context
+    from app.library_model import LibraryQuery, build_library_model
+
+    auth = build_auth_context({"id": "analyst1", "email": "analyst@test.com"})
+    model = build_library_model(auth, LibraryQuery(section="skill", limit=0), conn=None)
+    listed = {str(row.wire["id"]) for row in model["rows"] if row.wire["kind"] == "skill"}
+    assert seeded <= listed, f"{len(seeded - listed)} skills missing from the Library"
+
+
+def test_show_and_membership_work_for_an_entity_past_the_page_size(client):
+    """The same cap made `show`/`add`/`remove` answer "not found" for those
+    rows, because `_resolve_row` rebuilds the same list."""
+    from app.library_model import _STORE_PAGE_SIZE
+
+    ids = _seed_many_skills("analyst1", _STORE_PAGE_SIZE + 1)
+    last = ids[-1]
+    auth = {"Authorization": f"Bearer {client['analyst_token']}"}
+
+    shown = client["client"].get(f"/api/library/skill/{last}", headers=auth)
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["row"]["id"] == last
+
+    added = client["client"].post(f"/api/library/skill/{last}/membership", headers=auth)
+    assert added.status_code in (200, 201), added.text
+    removed = client["client"].delete(f"/api/library/skill/{last}/membership", headers=auth)
+    assert removed.status_code == 200, removed.text
+
+
+def test_a_single_row_lookup_does_not_sweep_the_other_sections(client, monkeypatch):
+    """Devin #2529 round 13: `show` rebuilt the caller's WHOLE Library —
+    including the store sweep, which now pages to exhaustion — to answer
+    about one id. A single-row lookup sweeps only its own section."""
+    import app.library_model as model
+
+    ids = _seed_many_skills("analyst1", 3)
+    _seed_full_library("analyst1")
+    auth = {"Authorization": f"Bearer {client['analyst_token']}"}
+
+    calls: list[str] = []
+    real = model._all_store_entities
+    monkeypatch.setattr(
+        model, "_all_store_entities", lambda etype, uid: calls.append(etype) or real(etype, uid)
+    )
+
+    r = client["client"].get(f"/api/library/skill/{ids[0]}", headers=auth)
+    assert r.status_code == 200, r.text
+    assert calls == ["skill"], f"a skill lookup swept {calls}"
+
+    calls.clear()
+    listing = client["client"].get("/api/library", headers=auth)
+    assert listing.status_code == 200
+    assert calls == ["skill", "plugin", "agent"], "a LISTING still sweeps everything (counts are whole-Library)"
