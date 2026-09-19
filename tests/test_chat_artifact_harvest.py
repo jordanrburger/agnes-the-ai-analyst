@@ -536,6 +536,148 @@ def test_shutdown_waits_for_in_flight_harvests_instead_of_tearing_down_under_the
     asyncio.run(_run())
 
 
+def test_correcting_one_deliverable_does_not_exhaust_the_session_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 8: every corrected version added a row and every row
+    counted against the per-session cap, so a session that kept fixing ONE
+    report ran out after `CHAT_ARTIFACT_MAX_FILES` corrections and silently
+    stopped harvesting the very file it was working on. Only the newest
+    version of each filename counts now."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_FILES, chat_session_budget
+
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"v0"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        # More corrections than the cap has slots, one file throughout.
+        versions = CHAT_ARTIFACT_MAX_FILES + 5
+        for i in range(versions):
+            files.write("report.csv", f"version {i}".encode())
+            await mgr._harvest_turn_artifacts(live)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert len(rows) == versions, "each correction should be its own version"
+        assert {r["filename"] for r in rows} == {"report.csv"}
+
+        budget = chat_session_budget(session.id)
+        assert budget is not None, "one file's history exhausted a cap counted in FILES"
+        _remaining_bytes, remaining_files = budget
+        assert remaining_files == CHAT_ARTIFACT_MAX_FILES - 1, "only the live version should count"
+
+        # And the newest correction is the one a download would serve.
+        newest = max(rows, key=lambda r: r["created_at"])
+        assert fake_store.objects[newest["object_key"]][0] == f"version {versions - 1}".encode()
+
+    asyncio.run(_run())
+
+
+def test_the_history_cap_still_stops_an_endlessly_rewritten_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Counting live versions only must not become an unbounded store: the
+    whole history is still bounded, just more loosely."""
+    _stub_owner_lookup(monkeypatch)
+
+    from app.chat.artifact_harvest import (
+        _HISTORY_CAP_MULTIPLIER,
+        CHAT_ARTIFACT_MAX_FILES,
+        chat_session_budget,
+    )
+
+    session_id = "chat_history_cap"
+    for i in range(CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER):
+        fake_repo.create(
+            id=f"art-{i}",
+            session_id=session_id,
+            agent_id=None,
+            owner_user_id=OWNER["id"],
+            filename="report.csv",
+            object_key=f"agent-artifacts/{session_id}/{i}/report.csv",
+            size_bytes=1,
+            content_type="text/csv",
+            md5=f"m{i}",
+        )
+
+    assert chat_session_budget(session_id) is None, "the history cap never fired"
+
+
+def test_a_turn_finishing_mid_shutdown_does_not_start_a_new_harvest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Devin review round 8: the drain closed only the sessions that HAD a
+    harvest running when it started. A session still answering at that moment
+    has none — so its `done` a moment later passed the check and started a
+    harvest against a sandbox the drain was already tearing down.
+
+    Every live session is closed up front now. The `done` still arrives; it
+    simply harvests nothing."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        # No harvest in flight: this session is mid-answer when shutdown starts.
+        assert session.id not in mgr._harvest_tasks
+
+        await mgr.shutdown()
+
+        # The turn's `done` lands during/after the drain.
+        mgr._schedule_artifact_harvest(live)
+        assert session.id not in mgr._harvest_tasks, "a harvest started against a session the drain tore down"
+        assert files.read_calls == [], "the sandbox was read after shutdown began"
+
+    asyncio.run(_run())
+
+
+def test_shutdown_settles_a_harvest_scheduled_by_the_one_it_was_waiting_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    """Settling is a loop, not one pass: the harvest the drain waits for can
+    itself have a deferred re-run queued behind it, and that re-run must not
+    outlive the drain."""
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.csv": b"deliverable"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        gate = asyncio.Event()
+        entered = asyncio.Event()
+        real_read = files.read
+
+        async def _gated_read(path: str, format: str = "bytes") -> bytes:
+            entered.set()
+            await gate.wait()
+            return await real_read(path, format)
+
+        files.read = _gated_read  # type: ignore[method-assign]
+        mgr._schedule_artifact_harvest(live)
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        # A second turn ends while that harvest is parked: a re-run is queued.
+        mgr._schedule_artifact_harvest(live)
+        assert session.id in mgr._harvest_rerun
+
+        drain = asyncio.create_task(mgr.shutdown())
+        await asyncio.sleep(0.05)
+        gate.set()
+        await drain
+
+        assert not mgr._harvest_rerun, "a deferred re-run survived the drain"
+        assert all(t.done() for t in mgr._harvest_tasks.values())
+
+    asyncio.run(_run())
+
+
 def test_shutdown_cancels_a_harvest_that_outlives_the_drain_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:

@@ -151,6 +151,19 @@ def _newer(candidate: datetime | None, current: datetime | None) -> bool:
     return left > right
 
 
+#: How much more than the LIVE cap a session may accumulate across superseded
+#: versions before harvesting stops entirely. The live cap is what a session
+#: can have; this is what its whole history may cost, so "only live versions
+#: count" cannot become an unbounded store for a session that rewrites a large
+#: file every turn (Devin review round 8).
+_HISTORY_CAP_MULTIPLIER = 3
+
+
+def _row_created_at(row: dict) -> datetime | None:
+    value = row.get("created_at")
+    return value if isinstance(value, datetime) else None
+
+
 def _touched_since(entry_mtime: float, harvested_at: datetime | None) -> bool:
     """Whether the file was modified at or after `harvested_at`.
 
@@ -220,6 +233,20 @@ def chat_session_budget(session_id: str) -> tuple[int, int] | None:
     forever. The already-harvested rows are what make the cap a per-SESSION
     budget: this subtracts them, and the caller passes the remainder.
 
+    Counted per LIVE version, not per row (Devin review round 8). Every
+    corrected deliverable adds a row — that is how a rewritten file reaches
+    the listing at all — so counting rows meant a session that kept fixing
+    ONE report ran out of budget after a hundred corrections and silently
+    stopped harvesting the very file it was working on. The newest row for
+    each filename is what counts against the cap; superseded versions stay
+    downloadable and stop spending it.
+
+    The history a session can accumulate is still bounded, just more loosely:
+    ``_HISTORY_CAP_MULTIPLIER`` times the live cap, after which the harvest
+    stops whatever the live count says. Without it "count live versions only"
+    would be an unbounded store for a session that rewrites a large file every
+    turn.
+
     Overflow policy (deliberate, #2268): at the cap the harvest STOPS and
     logs. Nothing already harvested is ever deleted, evicted or rolled — a
     deliverable the user can see in the Files panel must not disappear
@@ -238,18 +265,39 @@ def chat_session_budget(session_id: str) -> tuple[int, int] | None:
         )
         return (CHAT_ARTIFACT_MAX_BYTES, CHAT_ARTIFACT_MAX_FILES)
 
-    used_bytes = sum(int(row.get("size_bytes") or 0) for row in rows)
+    # The newest row per filename is the live version; older ones are history.
+    live: dict[str, dict] = {}
+    for row in rows:
+        name = str(row.get("filename") or "")
+        current = live.get(name)
+        if current is None or not _newer(_row_created_at(current), _row_created_at(row)):
+            live[name] = row
+
+    used_bytes = sum(int(row.get("size_bytes") or 0) for row in live.values())
+    history_bytes = sum(int(row.get("size_bytes") or 0) for row in rows)
     remaining_bytes = CHAT_ARTIFACT_MAX_BYTES - used_bytes
-    remaining_files = CHAT_ARTIFACT_MAX_FILES - len(rows)
+    remaining_files = CHAT_ARTIFACT_MAX_FILES - len(live)
     if remaining_bytes <= 0 or remaining_files <= 0:
         logger.warning(
-            "chat artifact harvest: session %s is at its cap (%d/%d files, %d/%d bytes) — "
+            "chat artifact harvest: session %s is at its cap (%d/%d live files, %d/%d bytes) — "
             "not harvesting anything further; already-harvested artifacts are kept",
             session_id,
-            len(rows),
+            len(live),
             CHAT_ARTIFACT_MAX_FILES,
             used_bytes,
             CHAT_ARTIFACT_MAX_BYTES,
+        )
+        return None
+    if (
+        len(rows) >= CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER
+        or history_bytes >= CHAT_ARTIFACT_MAX_BYTES * _HISTORY_CAP_MULTIPLIER
+    ):
+        logger.warning(
+            "chat artifact harvest: session %s is at its HISTORY cap (%d rows, %d bytes across all "
+            "versions) — not harvesting anything further; already-harvested artifacts are kept",
+            session_id,
+            len(rows),
+            history_bytes,
         )
         return None
     return (remaining_bytes, remaining_files)
