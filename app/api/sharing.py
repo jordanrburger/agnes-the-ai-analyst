@@ -194,6 +194,7 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
         declared_package_ids_of,
         missing_package_grants,
     )
+    from src.grant_scopes import EVERYONE_TARGET_ID
     from src.repositories import data_apps_repo
 
     row = data_apps_repo().get_by_slug(resource_id)
@@ -208,7 +209,22 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
     # confirmed) before this call, so re-evaluating the full resulting
     # audience on every no-op/narrowing PUT demanded confirmation for
     # nothing new.
-    newly_added_group_ids = [g for g in group_ids if g not in current_share_group_ids("data_app", resource_id)]
+    #
+    # The `everyone` sentinel is not just another id in that set difference:
+    # it semantically covers every named group already, so replacing it with
+    # a named group (or a subset of named groups) is a NARROWING move even
+    # though that group's literal id was absent from the old set — computing
+    # a raw identifier difference flagged it as "newly added" and demanded
+    # confirmation for a share that only shrank the audience (Devin Review on
+    # #2599). Once the current audience already reaches everyone, nothing a
+    # replacement audience names can expose anyone who didn't already have
+    # access — except `everyone` itself, which is already a member of the
+    # current set and so never appears as "newly added" either way.
+    current_group_ids = current_share_group_ids("data_app", resource_id)
+    if EVERYONE_TARGET_ID in current_group_ids:
+        newly_added_group_ids: list[str] = []
+    else:
+        newly_added_group_ids = [g for g in group_ids if g not in current_group_ids]
     if newly_added_group_ids and broad_share_risk(package_ids, data_identity_of(row), newly_added_group_ids):
         raise HTTPException(
             status_code=409,

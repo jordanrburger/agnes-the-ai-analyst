@@ -70,3 +70,9 @@
   pre-mutation state and combine into the exact "broadly shared + owner
   mode + packages declared" state `confirm_broad_share` exists to gate,
   without either request ever seeing it.
+- **Replacing a share's `everyone` audience with a named group is now
+  recognized as narrowing, not widening.** `everyone` semantically covers
+  every named group already, so swapping it for one named group (or a
+  subset) never exposes anyone new — but comparing raw group ids flagged
+  the named group as "newly added" and wrongly demanded
+  `confirm_broad_share` for a share that only shrank the audience.

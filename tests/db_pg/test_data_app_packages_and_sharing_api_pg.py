@@ -808,6 +808,42 @@ def test_share_forbidden_group_returns_403_not_409(tmp_path, monkeypatch, pg_eng
 # ---------------------------------------------------------------------------
 
 
+def test_share_replacing_everyone_with_a_named_group_is_narrowing(tmp_path, monkeypatch, pg_engine):
+    """Replacing the `everyone` sentinel with one named group is a NARROWING
+    move — every member of that group already had access through `everyone`,
+    and everyone else is losing it — even though the named group's id was
+    absent from the old (sentinel-only) audience. A raw identifier
+    difference flags the named group as "newly added" and wrongly demands
+    confirmation for both the owner-mode-masking check (still `owner`
+    identity, packages declared) and the missing-grant check (the named
+    group has no grant), even though neither risk is actually NEW here
+    (Devin Review on #2599)."""
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.services.library_sharing import set_shares
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import data_apps_repo
+
+    pkg_id = _create_package("everyone-narrow-pkg")
+    data_apps_repo().create(slug="everyone-narrow", name="Everyone Narrow", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("everyone-narrow", [pkg_id])
+    # Stays in the default 'owner' identity — the exact state that would
+    # otherwise trip the owner-mode masking check on a "newly added" group.
+    gid = _group_with_member("owner1", "everyone-narrow-grp")
+    # No grant on gid — this pre-existing state is not what this test is
+    # about; only the missing-grant check on gid must not incorrectly fire.
+    set_shares(
+        resource_type="data_app",
+        resource_id="everyone-narrow",
+        group_ids=[EVERYONE_TARGET_ID],
+        actor_id="owner1",
+        is_admin=True,
+    )
+
+    r = client.put("/api/sharing/data_app/everyone-narrow", json={"group_ids": [gid]}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+
+
 def test_patch_package_ids_serializes_on_the_same_op_lease_as_identity(tmp_path, monkeypatch, pg_engine):
     """`data_identity` and `data_package_ids` now share ONE per-slug op
     lease (previously only a real `data_identity` change took it). Without
