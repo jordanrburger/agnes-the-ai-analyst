@@ -14,9 +14,14 @@ is every drawer open, every comment, every screenshot fetch and every outbound
 delivery. Measured on 50 000 rows before this index: 9.2 ms and a Seq Scan for
 an exact id that the primary key alone answers in 0.09 ms. (Devin Review.)
 
-Functional, because the lookup folds case — the tracker key is the one
-identifier a person retypes out of an email, so ``teag-123`` has to find
-``TEAG-123``. A plain index on the column cannot serve ``UPPER(...)``.
+Functional, because the lookup folds case AND surrounding whitespace — the
+tracker key is the one identifier a person retypes out of an email, so
+``teag-123`` has to find ``TEAG-123``, and the stored value is the tracker's
+string byte for byte while every surface hands it back trimmed. A plain index
+on the column cannot serve ``UPPER(BTRIM(...))``, and an index normalizing
+DIFFERENTLY from the query is the same as no index at all — the expression
+here and the one in ``get`` are one decision written twice, so they change
+together.
 
 Partial, because NULL is the NORMAL state here: the absence of a key IS the
 outbound send queue, so on an instance with no tracker configured every row is
@@ -59,7 +64,7 @@ def upgrade() -> None:
     # EXPRESSION, and alembic's column list does not express one.
     op.execute(
         sa.text(
-            f"CREATE INDEX IF NOT EXISTS {_INDEX} ON issue_reports (UPPER(external_key)) "
+            f"CREATE INDEX IF NOT EXISTS {_INDEX} ON issue_reports (UPPER(BTRIM(external_key))) "
             "WHERE external_key IS NOT NULL"
         )
     )

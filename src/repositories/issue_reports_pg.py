@@ -107,10 +107,18 @@ class IssueReportsPgRepository:
         calls at all, so a tracker key reaches exactly what an ``iss_`` id
         for the same report would, and nothing more.
 
-        Case: the number and the id are exact, because both are generated
-        and nobody retypes them. The tracker key is matched case-insensitively
-        because it is the one form a person copies out of an email, and
-        ``teag-123`` for ``TEAG-123`` is the obvious thing they will type.
+        Case and padding: the number and the id are exact, because both are
+        generated and nobody retypes them. The tracker key is folded on BOTH
+        sides — case, because it is the one form a person copies out of an
+        email and ``teag-123`` for ``TEAG-123`` is the obvious thing they will
+        type; and surrounding whitespace, because the stored value is the
+        tracker's string byte for byte (``app/api/support.py::_text`` checks
+        ``value.strip()`` for emptiness but stores the original), while every
+        surface that hands the key BACK to a reader trims it. Without the
+        column side of that, a report whose key arrived padded was visible on
+        screen and unreachable by the identifier shown — the one thing this
+        was added to prevent. Canonicalizing at the write boundary is the
+        deeper fix; it needs a backfill and code this does not own.
 
         A purely numeric ref is ALWAYS the local number, never a numeric
         tracker key — that predates tracker keys, it is what ``#42`` has
@@ -152,7 +160,10 @@ class IssueReportsPgRepository:
             # The id sorts first, so nothing an external tracker writes can
             # shadow a row addressed by its own id. `LIMIT 2` is how the
             # ambiguity below is detected — see the branch after the query.
-            where = "(r.id = :ref OR (r.external_key IS NOT NULL AND UPPER(r.external_key) = UPPER(:ref)))"
+            where = (
+                "(r.id = :ref OR (r.external_key IS NOT NULL "
+                "AND UPPER(BTRIM(r.external_key)) = UPPER(:ref)))"
+            )
             params = {"ref": ref}
         order = " ORDER BY (r.id = :ref) DESC, r.number DESC LIMIT 2" if not m else ""
         with self._engine.connect() as conn:

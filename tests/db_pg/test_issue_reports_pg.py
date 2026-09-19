@@ -332,7 +332,7 @@ def test_no_ref_form_costs_a_scan_of_every_report(repo):
     statement = (
         "SELECT r.*, (SELECT COUNT(*) FROM issue_comments c WHERE c.issue_id = r.id) AS comment_count "
         "FROM issue_reports r "
-        "WHERE (r.id = :ref OR (r.external_key IS NOT NULL AND UPPER(r.external_key) = UPPER(:ref))) "
+        "WHERE (r.id = :ref OR (r.external_key IS NOT NULL AND UPPER(BTRIM(r.external_key)) = UPPER(:ref))) "
         "ORDER BY (r.id = :ref) DESC, r.number DESC LIMIT 1"
     )
     with repo._engine.connect() as conn:
@@ -341,3 +341,60 @@ def test_no_ref_form_costs_a_scan_of_every_report(repo):
                 r[0] for r in conn.execute(sa.text("EXPLAIN " + statement), {"ref": ref}).fetchall()
             )
             assert "Seq Scan on issue_reports" not in plan, f"{ref} scans every report:\n{plan}"
+            # "No Seq Scan" alone is too weak, and I had it too weak: an index
+            # whose expression does NOT match the query still satisfies the
+            # partial predicate `external_key IS NOT NULL`, so Postgres bitmap
+            # scans the whole mirrored subset and never touches the table
+            # sequentially. That reads as a pass while the key branch has
+            # silently stopped being a lookup. The Index Cond is what says the
+            # index was used for its KEY — and it is where the query's
+            # normalization and the index's have to agree exactly.
+            assert "index cond: (upper(btrim(external_key))" in plan.lower(), (
+                f"{ref}: the tracker-key branch is not an index lookup — the index expression "
+                f"and the query's must normalize identically:\n{plan}"
+            )
+
+
+def test_a_key_stored_with_stray_whitespace_is_still_reachable(repo):
+    """The stored key is the TRACKER's string, byte for byte.
+
+    `app/api/support.py::_text` checks `value.strip()` for emptiness but
+    returns the original, so an inbound snapshot carrying `" TEAG-123 "`
+    stores it padded. Every surface that offers the key back — the drawer, the
+    CLI, `?report=` — trims what the reader hands over, so without matching
+    normalization on the column the row is visible and unreachable: the one
+    thing this feature promised not to be. (Devin Review.)
+
+    Fixed on the READ side only. Canonicalizing at the write boundary is the
+    deeper fix and touches code this PR does not own, plus a backfill for rows
+    already stored — filed separately.
+    """
+    import sqlalchemy as sa
+
+    row = _filed(repo, title="padded")
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET external_key = :k WHERE id = :id"),
+            {"k": "  TEAG-777  ", "id": row["id"]},
+        )
+
+    for spelling in ("TEAG-777", "teag-777", "  TEAG-777  "):
+        got = repo.get(spelling)
+        assert got is not None and got["id"] == row["id"], spelling
+
+
+def test_padding_does_not_smuggle_a_second_report_past_the_ambiguity_rule(repo):
+    """Trimming on the column widens what collides, so the refusal has to
+    widen with it — `" DUP-9 "` and `"DUP-9"` are the same key to a reader."""
+    import sqlalchemy as sa
+
+    first = _filed(repo, title="first", key="DUP-9")
+    second = _filed(repo, title="second")
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET external_key = :k WHERE id = :id"),
+            {"k": " DUP-9 ", "id": second["id"]},
+        )
+    assert repo.get("DUP-9") is None, "two rows carry it once padding is ignored"
+    for row in (first, second):
+        assert repo.get(row["id"])["id"] == row["id"]

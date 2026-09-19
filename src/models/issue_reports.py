@@ -142,9 +142,10 @@ class IssueReport(Base):
             postgresql_where=text("external_key IS NULL AND external_error IS NULL"),
         ),
         # How `IssueReportsPgRepository.get` looks a tracker key up (migration
-        # 0131). Functional because the lookup folds case — `teag-123` has to
-        # find `TEAG-123`, since this is the one identifier a person retypes
-        # out of an email. Partial for the same reason as the queue index
+        # 0131). Functional because the lookup folds case AND padding — `teag-123`
+        # has to find `TEAG-123`, and a key the tracker stored with stray
+        # whitespace has to be reachable by the trimmed string every surface
+        # shows. Must match `get`'s expression exactly or it serves nothing. Partial for the same reason as the queue index
         # above, from the other side: NULL is the normal state, so on an
         # instance with no tracker the indexed subset is empty. NOT unique —
         # the namespace is the tracker's, so a duplicate must keep syncing;
@@ -152,7 +153,7 @@ class IssueReport(Base):
         # the write.
         Index(
             "idx_issue_reports_external_key_upper",
-            text("UPPER(external_key)"),
+            text("UPPER(BTRIM(external_key))"),
             postgresql_where=text("external_key IS NOT NULL"),
         ),
     )
