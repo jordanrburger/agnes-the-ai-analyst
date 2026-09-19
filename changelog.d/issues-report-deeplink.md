@@ -33,7 +33,7 @@
 
 ### Internal
 
-- Migration `0130` indexes `UPPER(external_key)` on `issue_reports` (functional,
+- Migration `0131` indexes `UPPER(external_key)` on `issue_reports` (functional,
   partial on `external_key IS NOT NULL`, not unique). Resolving a report by
   tracker key folds case, and a disjunction is only as indexed as its worst
   arm: without it the lookup's `OR` degraded to a sequential scan and took the

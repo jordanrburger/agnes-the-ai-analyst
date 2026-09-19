@@ -301,7 +301,7 @@ def test_no_ref_form_costs_a_scan_of_every_report(repo):
     the whole `OR` degraded to a sequential scan and took the ORDINARY `iss_…`
     read down with it — every drawer open, every comment, every screenshot
     fetch, every outbound delivery. Measured here at 20 000 rows before
-    migration 0130: 9.2 ms and a Seq Scan for an exact id the primary key
+    migration 0131: 9.2 ms and a Seq Scan for an exact id the primary key
     answers in 0.09 ms. (Devin Review.)
 
     Asserting on the plan rather than a wall-clock threshold: the regression

@@ -1,0 +1,94 @@
+{
+  "member_with_data": [
+    {
+      "id": "summarize",
+      "title": "Summarize a document",
+      "description": "Key points from any document in your company knowledge",
+      "icon_key": "doc",
+      "opener": "Help me summarize a document from our company knowledge. Ask me which document and how I'd like it summarized (executive, key decisions, action items, or detailed), then find it and summarize it — and tell me if you can't find it."
+    },
+    {
+      "id": "find-owner",
+      "title": "Find an owner or expert",
+      "description": "Who owns — or knows the most about — a topic, dataset, or area",
+      "icon_key": "person",
+      "opener": "Help me find who owns or knows the most about something. Ask me the topic, dataset, project, or area, then search our company knowledge and tell me who to talk to — separating confirmed owners from likely experts."
+    },
+    {
+      "id": "explain-metric",
+      "title": "Explain a metric or term",
+      "description": "Grounded in your company's canonical definitions",
+      "icon_key": "chart",
+      "opener": "Help me understand a metric or term we use. Ask me which one, then explain it using our canonical definition (from the catalog), how it's calculated, and who owns it — and say if we don't have a company definition."
+    },
+    {
+      "id": "compare-revenue",
+      "title": "Compare revenue trends",
+      "description": "Across products, regions, or time periods",
+      "icon_key": "bars",
+      "opener": "Help me compare revenue trends. Ask me the metric, whether to break it down by product, region, or time, and the time range — then run the numbers from our data and show the breakdown with sources."
+    }
+  ],
+  "admin_with_data": [
+    {
+      "id": "admin-who-sees-what",
+      "title": "Who has access to which data?",
+      "description": "Which groups can reach each data package, and how many people that is",
+      "icon_key": "person",
+      "opener": "Give me an access picture of this instance: which data packages exist, which groups are granted each one, and roughly how many people are in those groups. Check the real state rather than guessing, and tell me plainly if you cannot read some of it."
+    },
+    {
+      "id": "admin-unreachable",
+      "title": "What is shared with no one?",
+      "description": "Tables in no package and packages granted to no group — invisible to every analyst",
+      "icon_key": "search",
+      "opener": "Find the things nobody can reach in this instance: registered tables that are in no data package, and packages that are granted to no group. Both are invisible to analysts. List what you find and say which fix each one needs — and if you cannot check, say so."
+    },
+    {
+      "id": "admin-definitions",
+      "title": "What are we missing definitions for?",
+      "description": "Metrics people will ask about that have no canonical answer",
+      "icon_key": "chart",
+      "opener": "Look at what data is registered here and tell me which important metrics have no canonical definition in the catalog yet — the ones where two people would compute a different number. Do not invent definitions; just tell me where the gaps are."
+    },
+    {
+      "id": "admin-try-as-analyst",
+      "title": "What does a non-admin see?",
+      "description": "This workspace from a member's side: what they can ask, and where they hit a wall",
+      "icon_key": "compare",
+      "opener": "Describe what someone on my team with ordinary (non-admin) access would find in this workspace right now — what they could ask about, and what they would hit a wall on. Base it on the real grants, not on what is theoretically installed."
+    }
+  ],
+  "member_zero": [
+    {
+      "id": "zero-what-is-here",
+      "title": "What is in this workspace?",
+      "description": "What exists here, and what you can reach",
+      "icon_key": "search",
+      "opener": "I cannot reach any company data here yet. Tell me what this workspace contains, what I personally have access to, and what I would need access to before I can ask real questions about our numbers."
+    },
+    {
+      "id": "zero-get-access",
+      "title": "How do I get access?",
+      "description": "Who grants it, and what to ask them for",
+      "icon_key": "person",
+      "opener": "I do not have access to any data here. Explain how access works in Agnes — who grants it, what the unit of access is called, and exactly what I should ask my admin for. Do not guess at a person's name unless you can find one."
+    }
+  ],
+  "admin_zero": [
+    {
+      "id": "zero-how-to-connect",
+      "title": "How do I connect our data?",
+      "description": "What Agnes needs from your warehouse, and in what order",
+      "icon_key": "doc",
+      "opener": "I am an admin setting this instance up and nothing is connected yet. Walk me through connecting our data: ask which system it lives in, then tell me what you need from me, what happens after the connection exists, and what I still have to do before anyone on my team can ask a question. Be concrete about the order."
+    },
+    {
+      "id": "zero-what-possible",
+      "title": "What will people be able to ask?",
+      "description": "What Agnes can answer once data is connected",
+      "icon_key": "chat",
+      "opener": "Nothing is connected here yet. Explain what my team will be able to ask you once our data is connected and shared — the kinds of questions you can answer well, and the kinds you cannot. Be honest about the limits."
+    }
+  ]
+}

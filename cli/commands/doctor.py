@@ -87,7 +87,7 @@ def _collect_auth() -> dict:
     if not token:
         # Detail carries the next step only — the renderer supplies the
         # "not logged in" label, and repeating it read as a stutter.
-        return {"token_present": False, "detail": "run `agnes login`"}
+        return {"token_present": False, "detail": "run `agnes auth login`"}
 
     info: dict = {"token_present": True}
     try:
@@ -117,7 +117,7 @@ def _collect_auth() -> dict:
             info["caller_role"] = (resp.json() or {}).get("caller_role")
         elif resp.status_code == 401:
             info["verified"] = False
-            info["detail"] = "server rejected the token (401) — run `agnes login`"
+            info["detail"] = "server rejected the token (401) — run `agnes auth login`"
         else:
             info["verified"] = None
             info["detail"] = f"auth probe returned HTTP {resp.status_code}"

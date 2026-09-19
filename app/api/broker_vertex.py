@@ -34,7 +34,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from connectors.llm.vertex_provider import to_vertex_model_id
+from connectors.llm.vertex_provider import to_vertex_model_id, vertex_api_base
 
 # Body field Vertex requires in place of the first-party anthropic-version
 # semantics (the header is still forwarded; Vertex ignores it).
@@ -97,10 +97,7 @@ def parse_vertex_path(normalized_path: str) -> VertexTarget | None:
 
 def vertex_upstream_base(region: str) -> str:
     """The pinned Vertex API host for a configured region."""
-    r = (region or "").strip().lower()
-    if r == "global":
-        return "https://aiplatform.googleapis.com"
-    return f"https://{r}-aiplatform.googleapis.com"
+    return vertex_api_base(region)
 
 
 def validate_vertex_target(target: VertexTarget, project_id: str, region: str) -> str | None:

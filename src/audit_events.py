@@ -510,6 +510,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.session.delete": AuditEvent(
         "agent.session.delete", "mutation", "A multi-turn agent-API session was deleted (archived)."
     ),
+    "agent.session.approval": AuditEvent(
+        "agent.session.approval", "mutation", "An approval card on an agent-API session was answered."
+    ),
+    "agent.session.question": AuditEvent(
+        "agent.session.question", "mutation", "A question card on an agent-API session was answered or dismissed."
+    ),
     "agent.webhook.create": AuditEvent("agent.webhook.create", "mutation", "An outbound agent webhook was registered."),
     "agent.webhook.delete": AuditEvent("agent.webhook.delete", "mutation", "An outbound agent webhook was deleted."),
     "job.run": AuditEvent(
@@ -1085,6 +1091,16 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "slack.event_received": AuditEvent(
         "slack.event_received", "system", "A Slack Events API callback was received and dispatched."
+    ),
+    "library.membership_added": AuditEvent(
+        "library.membership_added",
+        "mutation",
+        "A caller added a Library row to their agents' stack through the unified Library surface.",
+    ),
+    "library.membership_removed": AuditEvent(
+        "library.membership_removed",
+        "mutation",
+        "A caller removed a Library row from their agents' stack through the unified Library surface.",
     ),
     "stack.artefact_remove": AuditEvent(
         "stack.artefact_remove", "mutation", "A knowledge artifact was removed from a caller's stack."

@@ -34,9 +34,9 @@ nothing is rejected at write time and no read is answered arbitrarily.
 PG-ONLY (A3 PG-first ratchet): no ``src/db.py`` ladder step, no DuckDB
 sibling. ``SCHEMA_VERSION`` does not move.
 
-Revision ID: 0130_issue_external_key_lookup
-Revises: 0129_sync_state_key_kind
-Create Date: 2026-09-18
+Revision ID: 0131_issue_external_key_lookup
+Revises: 0130_chat_feedback_session_fk
+Create Date: 2026-09-19
 """
 
 from __future__ import annotations
@@ -46,8 +46,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0130_issue_external_key_lookup"
-down_revision: str | None = "0129_sync_state_key_kind"
+revision: str = "0131_issue_external_key_lookup"
+down_revision: str | None = "0130_chat_feedback_session_fk"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

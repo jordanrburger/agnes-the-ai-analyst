@@ -251,6 +251,62 @@ def test_s3_object_store_get_bytes_returns_none_on_404(monkeypatch):
     assert store.get_bytes("missing.json") is None
 
 
+def test_s3_object_store_open_stream_yields_chunks_and_closes_the_body(monkeypatch):
+    """The lazy counterpart to `get_bytes`: a download endpoint serves the
+    object onward instead of holding it, so the body is read in chunks and
+    always released (Devin review round 5 on #2489)."""
+    client = _fake_client(monkeypatch)
+    body = MagicMock()
+    body.iter_chunks = lambda size: iter([b"aaa", b"bbb", b"c"])
+    client.get_object.return_value = {"Body": body}
+    store = S3ObjectStore(bucket="b", prefix="p")
+
+    stream = store.open_stream("report.csv")
+    assert stream is not None
+    assert list(stream) == [b"aaa", b"bbb", b"c"]
+    body.close.assert_called_once()
+
+
+def test_s3_object_store_open_stream_falls_back_to_read(monkeypatch):
+    """A body without `iter_chunks` (an older botocore, a duck-typed double)
+    is read in bounded `read(n)` calls rather than whole."""
+    client = _fake_client(monkeypatch)
+    payload = [b"12", b"34", b""]
+    body = MagicMock(spec=["read", "close"])
+    body.read = MagicMock(side_effect=payload)
+    client.get_object.return_value = {"Body": body}
+    store = S3ObjectStore(bucket="b", prefix="p")
+
+    assert list(store.open_stream("report.csv", chunk_size=2)) == [b"12", b"34"]
+    assert body.read.call_args_list[0].args == (2,)
+    body.close.assert_called_once()
+
+
+def test_s3_object_store_open_stream_closes_the_body_when_abandoned(monkeypatch):
+    """A client that disconnects mid-download leaves the iterator unfinished —
+    closing it must still release the response, or its connection is held out
+    of the pool until GC."""
+    client = _fake_client(monkeypatch)
+    body = MagicMock()
+    body.iter_chunks = lambda size: iter([b"aaa", b"bbb"])
+    client.get_object.return_value = {"Body": body}
+    store = S3ObjectStore(bucket="b", prefix="p")
+
+    stream = store.open_stream("report.csv")
+    assert next(stream) == b"aaa"
+    stream.close()
+    body.close.assert_called_once()
+
+
+def test_s3_object_store_open_stream_returns_none_on_404(monkeypatch):
+    from botocore.exceptions import ClientError
+
+    client = _fake_client(monkeypatch)
+    client.get_object.side_effect = ClientError({"Error": {"Code": "404", "Message": "Not Found"}}, "GetObject")
+    store = S3ObjectStore(bucket="b", prefix="p")
+    assert store.open_stream("missing.csv") is None
+
+
 def test_s3_object_store_get_bytes_reraises_other_errors(monkeypatch):
     from botocore.exceptions import ClientError
 

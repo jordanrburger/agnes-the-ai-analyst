@@ -140,7 +140,7 @@ def test_a_file_that_is_not_indexed_says_so_on_its_row(seeded_app):
     files = repo.list_for_corpus(col["id"])
     assert files, "upload produced no corpus file"
 
-    from app.web.router import _ingest_label
+    from app.library_model import _ingest_label
 
     assert _ingest_label({"processing_status": "indexed"}) == ""
     assert _ingest_label({"processing_status": "needs_review"}) == "Needs review"

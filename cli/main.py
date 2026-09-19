@@ -45,6 +45,7 @@ from cli.commands.global_scope import global_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
 from cli.commands.issue import issue_app
+from cli.commands.library import library_app
 from cli.commands.mark_private import mark_private_app
 from cli.commands.marketplace import marketplace_app
 from cli.commands.mcp import mcp_app
@@ -305,6 +306,13 @@ def _maybe_warn_token_expiry() -> None:
 # Register subcommands
 app.add_typer(attachment_app, name="attachment")
 app.add_typer(auth_app, name="auth")
+# `agnes whoami` is the SAME callback as `agnes auth whoami` — one
+# implementation, two names, exactly like self-upgrade / self-update above
+# (spec §5.5: the desktop's bootstrap identity read is top-level, not nested
+# under `auth`).
+from cli.commands.auth import whoami as _whoami
+
+app.command("whoami")(_whoami)
 app.add_typer(chat_app, name="chat")
 app.add_typer(init_app, name="init")
 app.add_typer(onboard_app, name="onboard")
@@ -350,6 +358,7 @@ app.add_typer(store_app, name="store")
 app.add_typer(my_stack_app, name="my-stack")
 app.add_typer(marketplace_app, name="marketplace")
 app.add_typer(stack_app, name="stack")
+app.add_typer(library_app, name="library")
 # Visible: `connect` / `disconnect` / `my-secret` are supported user commands
 # (docs/api-reference.md), and the server itself prints `agnes mcp my-secret
 # set <source-id>` as the remedy for a missing credential — hiding the group
@@ -392,10 +401,42 @@ def main() -> None:
     traceback to the analyst's terminal. Now: one clean line + a hint,
     return code 1.
     """
+    from cli.auth_errors import AuthError, emit
     from cli.client import AgnesTransportError, RedirectHardStop, _log_traceback
 
     try:
         app()
+    except AuthError as exc:
+        # A command that does not (yet) special-case `isinstance(exc,
+        # AuthError)` — anything outside `agnes auth`/`library`/`chat` — still
+        # gets the shared typed rendering here rather than falling through to
+        # the generic "internal CLI error" net below (task-9 review C-1): the
+        # same message/exit code `emit` gives every migrated command.
+        #
+        # `emit()` always ends in `raise typer.Exit(...)` — the SAME contract
+        # every migrated command relies on Click's own standalone-mode
+        # invocation to convert into a clean process exit. This wrapper does
+        # NOT run under that machinery (it calls `app()` directly inside its
+        # own `try`), so a `typer.Exit` raised from INSIDE this `except`
+        # block is not caught by the `except typer.Exit: raise` clause below
+        # (that clause guards the `app()` call, not this one) and would
+        # otherwise propagate out of `main()` as an uncaught exception —
+        # printing the typed message and then a traceback, exactly the
+        # "Pythonist's traceback" this wrapper's whole docstring promises
+        # never to show (task-9 re-review New-1). Catch it here and finish
+        # the process the same way every sibling handler in this function
+        # does: `sys.exit(...)`.
+        #
+        # `--json` context: this wrapper has none from Click (it intercepts
+        # BEFORE any subcommand's own `as_json` option is parsed), so it
+        # reads the raw argv the process was invoked with — every `--json`
+        # flag in this codebase is a bare boolean switch (never `--json=x`),
+        # so a plain membership check is exact, not a heuristic.
+        as_json = "--json" in sys.argv[1:]
+        try:
+            emit(exc, as_json=as_json)
+        except typer.Exit as exit_exc:
+            sys.exit(exit_exc.exit_code)
     except RedirectHardStop as exc:
         # A redirect the CLI will not follow. It used to print here-and-now
         # from inside the response hook and call `sys.exit(2)`; rendering it

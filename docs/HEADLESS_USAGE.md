@@ -90,3 +90,49 @@ for the rationale behind this model over a refresh-token grant.
 For unattended/headless clients using `--ttl`-minted PATs (this doc's main
 path), there is no nudge — rotate on your own schedule (CI secret rotation,
 cron) since there's no interactive terminal to print a warning to.
+
+## Checking sign-in state: `status` vs `whoami`
+
+`agnes auth status [--json]` answers one narrow question — is this machine
+signed in, as which account, until when — and never fails on a "no" answer
+(exit code 0 either way, spec §5.8):
+
+```bash
+agnes auth status --json
+# {"signed_in": true, "credential": "user_pat", "account_id": "u_123",
+#  "instance_id": "i_1", "expires_at": "2026-12-01T00:00:00+00:00"}
+```
+
+Reach for `agnes auth whoami [--json]` instead when you need the fuller
+identity payload (name, features, onboarding journey) or want a non-zero
+exit when the stored credential is rejected — `whoami` surfaces that
+rejection as a typed error, one of `{"error": "not_signed_in"}` (no
+credential sent at all), `{"error": "credential_expired"}` (revoked,
+expired, or otherwise fixed by running `agnes auth login` again), or
+`{"error": "credential_rejected"}` (a structural refusal — a wrong-surface
+agent PAT, a deactivated account — where re-running `agnes auth login`
+would fail again identically; the `message` field carries the server's own
+explanation instead of a generic "expired" claim). Every Agnes CLI command
+shares this vocabulary: `cli/auth_errors.py` is the one place a 401 becomes
+one of these three codes, raised directly by the shared HTTP client for
+every command, not only `auth`/`library`/`chat`.
+
+## Signing out
+
+```bash
+agnes auth logout [--json]
+```
+
+Local-first: the locally stored token is cleared immediately, and only then
+does the CLI best-effort revoke it on the server (only possible for a token
+this server still recognizes — the `--json` body's `server_token_revoked`
+field says whether that succeeded). This order means an interrupted or
+offline revoke never leaves the machine still signed in locally:
+
+```json
+{"signed_out": true, "server_token_revoked": true}
+```
+
+A failed server-side revoke never blocks the local sign-out; it only means
+the CLI could not confirm the token is unusable server-side before its
+natural expiry.

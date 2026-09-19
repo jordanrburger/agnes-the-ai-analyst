@@ -127,7 +127,7 @@ class IssueReportsPgRepository:
         note — a disjunction is only as indexed as its worst arm, so an
         unindexed ``UPPER(external_key)`` does not merely make tracker-key
         lookups slow, it takes the ORDINARY ``iss_…`` read down with it and
-        turns every drawer open into a sequential scan. Migration 0130 adds
+        turns every drawer open into a sequential scan. Migration 0131 adds
         the matching functional partial index; the predicate here is written
         to match it (``external_key IS NOT NULL``), and
         ``test_no_ref_form_costs_a_scan_of_every_report`` asserts the plan

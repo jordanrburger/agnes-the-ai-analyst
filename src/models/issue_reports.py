@@ -142,7 +142,7 @@ class IssueReport(Base):
             postgresql_where=text("external_key IS NULL AND external_error IS NULL"),
         ),
         # How `IssueReportsPgRepository.get` looks a tracker key up (migration
-        # 0130). Functional because the lookup folds case — `teag-123` has to
+        # 0131). Functional because the lookup folds case — `teag-123` has to
         # find `TEAG-123`, since this is the one identifier a person retypes
         # out of an email. Partial for the same reason as the queue index
         # above, from the other side: NULL is the normal state, so on an

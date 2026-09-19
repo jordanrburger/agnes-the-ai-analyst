@@ -17,6 +17,10 @@ SKILLS = ROOT / "app" / "web" / "templates" / "skills.html"
 MCP_JS = ROOT / "app" / "web" / "static" / "js" / "components" / "mcp_builder.js"
 APPS_PAGE = ROOT / "app" / "web" / "static" / "js" / "components" / "linked_apps_page.js"
 ROUTER = ROOT / "app" / "web" / "router.py"
+# `_SECTION_TAB` moved from `library_page`'s body into app/library_model.py
+# as a module-level constant (so router.py's own query-param handling can
+# import it) — see that module's docstring.
+LIBRARY_MODEL = ROOT / "app" / "library_model.py"
 
 
 def test_a_published_item_does_not_become_an_unfinished_draft():
@@ -28,7 +32,7 @@ def test_a_published_item_does_not_become_an_unfinished_draft():
     refused the name.
     """
     page = SKILLS.read_text(encoding="utf-8")
-    body = re.search(r"function persist\(\) \{(.*?)\n  \}", page, re.S)
+    body = re.search(r"function persist\(\) \{(.*?)\n  \}", page, re.DOTALL)
     assert body, "persist() moved — re-point this guard"
     assert "if (justSaved) return 'skipped';" in body.group(1), (
         "a keystroke after a successful publish writes a phantom draft again"
@@ -54,7 +58,7 @@ def test_the_page_knows_there_is_no_model_before_the_author_types():
 
     router = ROUTER.read_text(encoding="utf-8")
     assert "builder_llm_ready=_builder_llm_ready()" in router
-    fn = re.search(r"def _builder_llm_ready\(\).*?\n\n\n", router, re.S)
+    fn = re.search(r"def _builder_llm_ready\(\).*?\n\n\n", router, re.DOTALL)
     assert fn, "_builder_llm_ready moved — re-point this guard"
     assert "stub_enabled()" in fn.group(0), (
         "the stub answers every turn, so an instance running it is READY — "
@@ -103,7 +107,7 @@ def test_turning_a_tool_off_disables_it_and_the_panel_reads_the_stored_flag():
     assert "draft.enabled[String(t.original_name || t.exposed_name || '')] = t.enabled !== false;" in js, (
         "the edit panel reports every tool as on again, whatever the admin set"
     )
-    body = re.search(r"function saveEdit\(\) \{(.*?)\n  \}", js, re.S)
+    body = re.search(r"function saveEdit\(\) \{(.*?)\n  \}", js, re.DOTALL)
     assert body, "saveEdit moved — re-point this guard"
     assert "method: 'DELETE'" not in body.group(1).split("grants/")[0], (
         "turning a tool off destroys its registration again"
@@ -120,7 +124,7 @@ def test_a_partial_grant_is_shown_rather_than_reported_as_nobody():
     said so."""
     js = MCP_JS.read_text(encoding="utf-8")
     assert "function partialRows()" in js, "partial grants are invisible again"
-    body = re.search(r"function accessBody\(\) \{(.*?)\n  \}", js, re.S)
+    body = re.search(r"function accessBody\(\) \{(.*?)\n  \}", js, re.DOTALL)
     assert body and "partialRows()" in body.group(1), "the Access section does not render them"
     assert "editing && editing.partialGroups.length" in body.group(1), (
         "the categorical 'Nobody yet' can print over a live partial grant again"
@@ -134,8 +138,8 @@ def test_publishing_apps_lands_on_a_parameter_the_library_reads():
     js = APPS_PAGE.read_text(encoding="utf-8")
     assert "/library?section=data_app" in js
     assert "kind=data_app" not in js
-    router = ROUTER.read_text(encoding="utf-8")
-    section_map = re.search(r"_SECTION_TAB = \{(.*?)\n    \}", router, re.S)
+    library_model = LIBRARY_MODEL.read_text(encoding="utf-8")
+    section_map = re.search(r"_SECTION_TAB = \{(.*?)\n\}", library_model, re.DOTALL)
     assert section_map and '"data_app"' in section_map.group(1), (
         "data_app is no longer a section key the Library accepts"
     )
