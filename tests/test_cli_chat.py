@@ -13,6 +13,7 @@ vocabulary) — no real HTTP/SSE parsing is exercised here, that's
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import sys
@@ -1591,10 +1592,16 @@ class TestCardDeterminismUnderAdverseScheduling:
                 chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
             )
             source = _LineSource(stream=io.StringIO("1\nno\n"))
-            # See the comment in test_typed_allow_is_deterministic above: wait
-            # for the first line before the card can open, so the drain path
-            # is what runs, deterministically, rather than the owner path.
-            assert source.wait_for_line(timeout=5.0), "reader thread never enqueued the line"
+            # See the comment in test_typed_allow_is_deterministic above —
+            # but this card takes TWO lines, so BOTH must be queued before it
+            # opens. With only the first waited for, the drain answers
+            # question 1, finds nothing queued for question 2, and hands the
+            # rest to a `_CardOwner` — which the QUESTION_RESOLVED event
+            # below then closes before the second answer is given, so no
+            # answer is ever POSTed. That is the product behaving as
+            # designed (a resolved card stops asking); the flake was this
+            # test pinning only half the input.
+            assert source.wait_for_line(timeout=5.0, count=2), "reader thread never enqueued both lines"
             _send_turn(
                 "s1",
                 "go",
@@ -1608,6 +1615,95 @@ class TestCardDeterminismUnderAdverseScheduling:
                     {"answers": {"Which environment?": "staging", "Anything else?": "no"}},
                 )
             ]
+
+
+class TestMultiQuestionCardResolvedMidAnswer:
+    """The interleaving behind the `test_multi_question_answers_are_
+    deterministic` flake, pinned as BEHAVIOUR instead of being merely
+    avoided: only the first of two answers is queued when the card opens,
+    so the drain hands the rest to a `_CardOwner` — and the server's
+    `QUESTION_RESOLVED` closes that owner before the second answer is
+    given."""
+
+    class _SlowSecondLine(io.TextIOBase):
+        """First line immediately; the second only after `delay`, i.e. after
+        the card has already opened and drained what was queued."""
+
+        def __init__(self, first: str, second: str, delay: float):
+            self._lines = [first, second]
+            self._delay = delay
+            self._i = 0
+
+        def readline(self) -> str:
+            if self._i == 0:
+                self._i = 1
+                return self._lines[0]
+            if self._i == 1:
+                time.sleep(self._delay)
+                self._i = 2
+                return self._lines[1]
+            return ""
+
+    def _events(self):
+        return [
+            {"type": "RUN_STARTED"},
+            {
+                "type": "QUESTION_REQUEST",
+                "request_id": "ques-1",
+                "questions": [
+                    {
+                        "question": "Which environment?",
+                        "options": [{"label": "staging"}, {"label": "prod"}],
+                        "multiSelect": False,
+                    },
+                    {"question": "Anything else?", "options": [], "multiSelect": False},
+                ],
+                "timeout_seconds": 5,
+            },
+            {"type": "QUESTION_RESOLVED", "request_id": "ques-1", "decision": "answered"},
+            {"type": "RUN_FINISHED"},
+        ]
+
+    def test_a_resolved_card_posts_nothing_rather_than_half_an_answer(self, monkeypatch):
+        """The card was resolved server-side — it is not this REPL's to
+        answer any more, and half of a two-question answer is not an
+        answer. Nothing is POSTed."""
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted: list[tuple[str, dict]] = []
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
+        monkeypatch.setattr(
+            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
+        )
+        source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
+        assert source.wait_for_line(timeout=5.0), "the first line must be queued before the card opens"
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=source)
+        assert posted == [], "a resolved card must not receive a partial answer"
+
+    def test_both_lines_queued_first_answers_the_whole_card(self, monkeypatch):
+        """The same stream, waited for properly: the drain answers both
+        questions and posts once — which is what the determinism test above
+        pins, and why it waits for `count=2`."""
+        import cli.commands.chat as chat_mod
+        from cli.commands.chat import _LineSource, _send_turn
+
+        posted: list[tuple[str, dict]] = []
+        monkeypatch.setattr(chat_mod, "_iter_turn_events", lambda *a, **k: iter(self._events()))
+        monkeypatch.setattr(
+            chat_mod, "api_post", lambda path, **kw: posted.append((path, kw.get("json"))) or _ok202()
+        )
+        source = _LineSource(stream=self._SlowSecondLine("1\n", "no\n", 0.3))
+        assert source.wait_for_line(timeout=5.0, count=2), "both lines must be queued before the card opens"
+
+        _send_turn("s1", "go", live_render=True, interactive=True, source=source)
+        assert posted == [
+            (
+                "/api/v1/sessions/s1/questions/ques-1",
+                {"answers": {"Which environment?": "staging", "Anything else?": "no"}},
+            )
+        ]
 
 
 class TestCardAnswerConfirmation:

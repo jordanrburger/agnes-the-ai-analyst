@@ -817,10 +817,17 @@ class _LineSource:
             self._reserved.append(line)
             self._cond.notify_all()
 
-    def wait_for_line(self, timeout: float | None = None) -> bool:
-        """Block until a line (or EOF/close) is actually queued, without
-        consuming it. Returns `True` once `peek_nowait` would report
-        something, `False` on timeout.
+    def wait_for_line(self, timeout: float | None = None, *, count: int = 1) -> bool:
+        """Block until `count` lines (or EOF/close) are actually queued,
+        without consuming any. Returns `True` once that many are there,
+        `False` on timeout.
+
+        `count` matters for a MULTI-LINE card: a two-question card answered
+        from a fixed input string needs BOTH lines queued before it opens,
+        or the drain answers the first, finds nothing for the second, hands
+        the rest to a `_CardOwner` — and a `*_RESOLVED` arriving next closes
+        that owner before the second answer is ever given. Waiting for one
+        line pins down only the first branch of that sequence.
 
         Test-only synchronization helper: production code decides eligibility
         via `peek_nowait`/`_drain_pending_lines` at whatever moment a card
@@ -831,13 +838,19 @@ class _LineSource:
         reader thread has gotten, i.e. on the GIL switch interval, not on the
         code under test (final review, Important 4)."""
         deadline = None if timeout is None else time.monotonic() + timeout
+
+        def _queued() -> int:
+            return len(self._lines) + len(self._reserved)
+
         with self._cond:
-            while not self._lines and not self._reserved and not self._closed:
+            # `self._closed` ends the wait whatever the count: no further
+            # line can arrive, so blocking for one would only ever time out.
+            while _queued() < count and not self._closed:
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
                     return False
                 self._cond.wait(timeout=remaining)
-            return bool(self._lines) or bool(self._reserved)
+            return _queued() >= count
 
     def close(self) -> None:
         """Stop serving lines once the REPL is exiting.
