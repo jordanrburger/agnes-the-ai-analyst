@@ -198,3 +198,88 @@ def retry_interval_seconds() -> int:
         )
         return DEFAULT_RETRY_INTERVAL_SECONDS
     return value
+
+
+def outbound_gap() -> list[tuple[str, str]]:
+    """What stops this instance mirroring a report outbound: ``(name, why)`` each.
+
+    Empty means the mirror can run. Otherwise the ``AGNES_SUPPORT_*``
+    variables an operator has to set, in the order they would set them, each
+    with the line that says what it is for. The names alone are the useful
+    part: "no tracker configured" sends somebody to a shell on the box, and a
+    variable name sends them to the file.
+
+    All three, not just the pair ``_post`` gates on. ``cutover_at`` is the
+    third thing that makes mirroring a complete no-op — an instance with a
+    URL and a secret and no cutover sends exactly as much as one with
+    neither — so an answer that left it out would report the mirror as on
+    while nothing moved, which is the failure this exists to end. The two
+    kinds are not the same decision, though (credentials say WHERE, the
+    cutover says FROM WHEN), which is why the reasons are carried alongside
+    the names and every caller states both rather than calling all three
+    "missing".
+
+    Two of the reasons exist to explain a value an operator can plainly see
+    is set being reported as absent: a secret under
+    :data:`MIN_SECRET_LENGTH` and an unparseable cutover both read as unset
+    here, deliberately (:func:`_secret`, :func:`cutover_at`), and being told
+    only "it is unset" would send them looking for a variable that is
+    already there.
+    """
+    gap: list[tuple[str, str]] = []
+    if not intake_url():
+        gap.append((_ENV_INTAKE_URL, "the https endpoint this instance POSTs reports to"))
+    if not intake_secret():
+        gap.append(
+            (
+                _ENV_INTAKE_SECRET,
+                (
+                    "the shared secret that authenticates this instance to it; a value shorter "
+                    f"than {MIN_SECRET_LENGTH} characters is treated as UNSET"
+                ),
+            )
+        )
+    if cutover_at() is None:
+        gap.append(
+            (
+                _ENV_CUTOVER_AT,
+                (
+                    "the ISO-8601 instant before which reports are never mirrored; anything that "
+                    "will not parse is treated as UNSET, and mirrors nothing"
+                ),
+            )
+        )
+    return gap
+
+
+def warn_outbound_unconfigured() -> None:
+    """Say, once, why a report that wants mirroring will not be mirrored.
+
+    Called from the one place that knows both halves of the ambiguity: a
+    report exists, needs filing, and nothing can file it
+    (``app/services/support_sender.py::_deliver_report``). Not from import,
+    boot, or a request — an instance that mirrors nowhere and has had nothing
+    reported on it is not confusing, and gets no line.
+
+    **Keyed on WHAT is missing rather than on the fact that something is.**
+    ``support`` is NOT one of ``/admin/server-config``'s editable sections,
+    but ``instance.yaml`` is still re-read whenever the file changes on disk
+    (``app/instance_config.py`` rebuilds on a changed overlay fingerprint,
+    including a write from another process), so ``intake_url`` and
+    ``cutover_at`` can both start resolving mid-process. A key that only
+    recorded "something was missing" would then go silent about the rest for
+    the life of the process — the same failure one step further in. Still
+    bounded at one line per distinct configuration, never one per report,
+    which is the property that kept ``_post`` silent in the first place.
+    """
+    missing = outbound_gap()
+    if not missing:
+        return
+    _warn_once(
+        "outbound_unconfigured:" + ",".join(name for name, _ in missing),
+        "Issue reports are being filed but outbound mirroring is OFF, so none of them reaches a "
+        "support tracker and reporters are told nothing is wrong. Not set, or set to something "
+        "unusable: %s. If this instance is meant to mirror nowhere, this is expected and nothing "
+        "further will be logged.",
+        "; ".join(f"{name} ({hint})" for name, hint in missing),
+    )

@@ -525,6 +525,11 @@ def _deliver_report(issue_id: str) -> bool:
         # Reachable on the write path today: the screenshot wait holds this
         # task for up to 20 s, which is room enough for an admin to resolve.
         return False
+    # Past every precondition: this row wants filing. Whether anything CAN
+    # file it is the other half, and this is the only place both are known
+    # at once — see `support_config.warn_outbound_unconfigured` for why that
+    # matters and why it speaks at most once.
+    support_config.warn_outbound_unconfigured()
     cutover = support_config.cutover_at()
     # `created_at` is NOT NULL, so this reads the column directly rather than
     # guarding it. The guard it replaces defaulted a missing value to SEND,

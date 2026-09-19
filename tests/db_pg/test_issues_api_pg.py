@@ -453,6 +453,25 @@ def test_the_list_row_carries_what_the_page_renders(state_backend, seeded_app_bo
     assert rows[queued["id"]]["external_category"] is None
 
 
+def test_has_any_flips_on_the_first_report(state_backend, seeded_app_both):
+    """`_support_mirror_gap` shows its notice only once a report exists, so
+    this has to be false on a fresh instance and true from the first filing.
+    Every later report leaves it true — the question is existence, which is
+    why it is an EXISTS and not a count."""
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    repo = issue_reports_repo()
+
+    assert repo.has_any() is False, "an instance nobody has reported on is not ambiguous"
+    c.post("/api/issues", json={"title": "Tables render raw"}, headers=tok)
+    assert repo.has_any() is True
+    c.post("/api/issues", json={"title": "And again"}, headers=tok)
+    assert repo.has_any() is True
+
+
 def test_any_external_category_sees_a_stored_one(state_backend, seeded_app_both):
     """The retired-tracker case, on a real row.
 

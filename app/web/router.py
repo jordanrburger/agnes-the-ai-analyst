@@ -396,6 +396,43 @@ def _support_tracker_categorizes() -> bool:
         return False
 
 
+def _support_mirror_gap() -> list[tuple[str, str]]:
+    """Which ``AGNES_SUPPORT_*`` settings stop this instance mirroring reports
+    outbound, but ONLY while that is actually confusing.
+
+    Empty means either the mirror works or nothing is ambiguous. The
+    ambiguous state — and the only one worth a line on this page — is reports
+    piling up locally on an instance that forwards none of them: an admin
+    reading the queue then sees every row unmirrored and nothing saying why
+    (#2655). An instance nobody has reported anything on is not confusing and
+    gets nothing, which is also what keeps this from nagging an operator who
+    deliberately mirrors nowhere.
+
+    Deliberately an INSTANCE-WIDE answer, like ``_support_tracker_categorizes``
+    above, rather than a property of the rows on screen: deciding it from the
+    current page would make the notice appear and vanish as the admin changes
+    the status filter.
+
+    Unreadable config or app state answers "nothing to say" rather than
+    guessing: this is a notice, and a notice nobody can act on is worse than
+    silence. Read live for the same reason the two helpers above are, though
+    not the same mechanism: ``support`` is not an editable /admin/server-config
+    section, but ``instance.yaml`` is re-read when the file changes on disk,
+    so a reload can clear this notice without a restart.
+    """
+    try:
+        from app import support_config
+        from src.repositories import issue_reports_repo
+
+        gap = support_config.outbound_gap()
+        # Short-circuited, so an instance whose mirror works never pays for
+        # the read: the cheap, database-free question is asked first and only
+        # its answer can make the second one matter.
+        return gap if gap and issue_reports_repo().has_any() else []
+    except Exception:
+        return []
+
+
 def _admin_setup_rail() -> object:
     """The admin's setup chain for the rail, or None.
 
@@ -6097,7 +6134,11 @@ async def admin_issues_page(
     return templates.TemplateResponse(
         request,
         "admin_issues.html",
-        {**_chrome_ctx(request, user), "support_tracker_categorizes": _support_tracker_categorizes()},
+        {
+            **_chrome_ctx(request, user),
+            "support_tracker_categorizes": _support_tracker_categorizes(),
+            "support_mirror_gap": _support_mirror_gap(),
+        },
     )
 
 

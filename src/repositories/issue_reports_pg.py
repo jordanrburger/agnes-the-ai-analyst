@@ -203,6 +203,19 @@ class IssueReportsPgRepository:
     def count_all(self, *, status: str | None = None) -> int:
         return self._count("TRUE", {}, status)
 
+    def has_any(self) -> bool:
+        """Whether this instance has ever had a report filed on it.
+
+        ``EXISTS`` rather than ``count_all() == 0``, for the same reason
+        :meth:`any_external_category` below gives: the answer is a boolean and
+        Postgres can stop at the first row. The caller is a web page's chrome
+        (``app/web/router.py::_support_mirror_gap``), so it runs on a render
+        and would otherwise grow with the table for ever to answer a question
+        that never needed the total.
+        """
+        with self._engine.connect() as conn:
+            return bool(conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM issue_reports)")).scalar())
+
     def any_external_category(self) -> bool:
         """Whether ANY report carries a triage category.
 

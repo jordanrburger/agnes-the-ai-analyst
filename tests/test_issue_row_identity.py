@@ -467,3 +467,47 @@ class TestRetiringATrackerDoesNotHideWhatItAlreadyWrote:
             "src.repositories.issue_reports_repo", lambda: (_ for _ in ()).throw(RuntimeError("no backend"))
         )
         assert _support_tracker_categorizes() is False
+
+
+class TestTheGapIsOnlyReportedWhenItIsConfusing:
+    """``_support_mirror_gap`` itself: the page's half of the two-part
+    condition, and the failure posture of both reads it depends on."""
+
+    def _gap(self, monkeypatch, *, gap, count):
+        """Returns ``(answer, times_counted)``. The call COUNT matters as much
+        as the answer: `_support_mirror_gap` swallows exceptions by design, so
+        a repo that raises cannot prove it was never reached."""
+        from app.web import router
+
+        monkeypatch.setattr("app.support_config.outbound_gap", lambda: gap)
+        calls = []
+
+        class _Repo:
+            def has_any(self):
+                calls.append(True)
+                if isinstance(count, Exception):
+                    raise count
+                return count
+
+        monkeypatch.setattr("src.repositories.issue_reports_repo", lambda: _Repo())
+        return router._support_mirror_gap(), len(calls)
+
+    def test_a_gap_with_reports_behind_it_is_reported(self, monkeypatch):
+        answer, _ = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=4)
+        assert answer == [("AGNES_SUPPORT_INTAKE_URL", "why")]
+
+    def test_an_instance_with_no_reports_is_not_ambiguous(self, monkeypatch):
+        answer, _ = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=0)
+        assert answer == []
+
+    def test_a_configured_instance_never_counts_anything(self, monkeypatch):
+        """The count is a query on every load of this page and only a gap can
+        make its answer matter, so a working mirror must not pay for it."""
+        answer, counted = self._gap(monkeypatch, gap=[], count=4)
+        assert answer == []
+        assert counted == 0, "has_any was reached on an instance whose mirror works"
+
+    def test_unreadable_app_state_says_nothing_rather_than_guessing(self, monkeypatch):
+        answer, counted = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=RuntimeError("no pg"))
+        assert answer == []
+        assert counted == 1
