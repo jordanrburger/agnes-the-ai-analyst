@@ -3632,7 +3632,13 @@ field ever being non-empty.
   is being torn down loses the race rather than the conversation. A sandbox
   teardown that FAILS answers `409 teardown_failed` and leaves the row in
   place — the row is the only handle on a sandbox that is still running, so
-  the call is refused and retryable instead of orphaning it.
+  the call is refused and retryable instead of orphaning it. On a role-split
+  deployment the API role holds no sandboxes: the teardown is forwarded to
+  the owning gateway over the coordination channel and the delete waits for
+  that gateway to release the conversation's routing lease. No owner means
+  nothing is holding it (also the single-process shape) and the delete
+  proceeds; a forward that cannot be published, or an owner that does not
+  answer within the bounded wait, answers the same `409 teardown_failed`.
 - /api/chat/sessions/{chat_id}/pin
 - /api/chat/sessions/{chat_id}/prepare
 - /api/chat/sessions/{chat_id}/ticket

@@ -1024,27 +1024,96 @@ _NOT_ARCHIVED_DETAIL = {
 }
 
 
-async def _kill_quietly(request: Request, chat_id: str, *, reason: str) -> bool:
-    """Stop a session's sandbox if there is a manager to ask, without raising.
+#: How long the API role waits for the owning gateway to confirm a forwarded
+#: teardown — the owner releases the routing lease as part of its own kill,
+#: so the lease disappearing IS the confirmation. Bounded: a permanent delete
+#: is a foreground request, and an owner that has not answered in this long
+#: is better reported as "could not confirm" (retryable) than waited on.
+_FORWARDED_KILL_CONFIRM_SECONDS = 5.0
+_FORWARDED_KILL_POLL_SECONDS = 0.1
+
+
+async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
+    """Tear `chat_id` down on the gateway that actually owns it.
+
+    The API role has no `chat_manager` at all — sandboxes live in the
+    gateway process — so "there is no manager here" is NOT "there is nothing
+    running" (Devin Review on #2529, round 15: the permanent delete read the
+    missing local manager as a successful teardown and removed the only row
+    pointing at a sandbox the gateway still owned).
+
+    This is the same cross-process path `ChatManager.kill` takes when the
+    kill lands on a non-owning replica — `routing.owner_of` plus an inbound
+    `control:kill`, which the owner's consumer executes as its own local
+    kill — reached directly because there is no manager here to route it.
+
+    Returns whether the sandbox is known to be gone:
+
+    * no owner (no lease, or no coordination backend at all) → ``True``:
+      nothing holds this conversation, which is also what a single-process
+      deployment looks like;
+    * `confirm=False` (ARCHIVE) → ``True`` once the command is published:
+      the row survives, so a sandbox left behind stays discoverable through
+      it and the next archive/delete retries;
+    * `confirm=True` (PERMANENT DELETE) → only once the owner has RELEASED
+      the routing lease, which it does as part of its kill. A publish that
+      fails, or a lease still held after `_FORWARDED_KILL_CONFIRM_SECONDS`,
+      answers ``False``.
+    """
+    import asyncio
+
+    from app.chat import inbound, routing
+
+    try:
+        owner = await asyncio.to_thread(routing.owner_of, chat_id)
+    except Exception:
+        logger.exception("routing lookup failed for %s on %s", chat_id, reason)
+        return not confirm
+    if owner is None:
+        return True
+    try:
+        await inbound.publish_control(chat_id, "kill", reason=reason)
+    except Exception:
+        logger.warning("forwarded kill for %s (owner %s) could not be published", chat_id, owner, exc_info=True)
+        return False
+    if not confirm:
+        return True
+    deadline = asyncio.get_running_loop().time() + _FORWARDED_KILL_CONFIRM_SECONDS
+    while True:
+        try:
+            still_owned = await asyncio.to_thread(routing.owner_of, chat_id) is not None
+        except Exception:
+            logger.exception("routing lookup failed for %s while confirming teardown", chat_id)
+            return False
+        if not still_owned:
+            return True
+        if asyncio.get_running_loop().time() >= deadline:
+            logger.warning("forwarded kill for %s not confirmed by owner %s within the wait", chat_id, owner)
+            return False
+        await asyncio.sleep(_FORWARDED_KILL_POLL_SECONDS)
+
+
+async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm: bool = False) -> bool:
+    """Stop a session's sandbox, without raising.
 
     Archiving is BOOKKEEPING on a row; stopping the runner is tidying up
-    after it. So a missing manager (chat configured but no provider wired —
-    the common local/dev shape) must not turn "archive this conversation"
-    into a 503, and neither must a kill that throws. ``_get_manager`` is the
-    right guard for the endpoints that need a live sandbox to do their job
-    at all; archiving does not.
+    after it. So a kill that throws must not turn "archive this
+    conversation" into a 503. ``_get_manager`` is the right guard for the
+    endpoints that need a live sandbox to do their job at all; archiving
+    does not.
 
-    Returns whether the sandbox is known to be gone — ``True`` when there
-    was nothing to stop or the kill succeeded, ``False`` when it raised.
-    ARCHIVE ignores that answer (the row survives, so a sandbox left behind
-    is still discoverable through it and the next archive/delete retries the
-    kill). PERMANENT DELETE does not: it is about to remove the only handle
-    on that sandbox, so it refuses rather than orphaning it (Devin Review on
-    #2529, round 10).
+    A missing local manager is NOT "nothing to stop": on an API-only role
+    the sandboxes live in the gateway process, so the teardown is forwarded
+    there (`_forward_kill_to_owner`). `confirm` says whether the caller
+    needs that forwarding CONFIRMED — the permanent delete does, because it
+    is about to remove the only handle on the sandbox; archive does not,
+    because its row survives.
+
+    Returns whether the sandbox is known to be gone.
     """
     mgr = getattr(request.app.state, "chat_manager", None)
     if mgr is None:
-        return True
+        return await _forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
     try:
         await mgr.kill(chat_id, reason=reason)
     except Exception:
@@ -1150,7 +1219,7 @@ async def delete_session_permanently(
     # an operator has on a sandbox that is still running, so deleting it
     # turns a retryable failure into an orphan nobody can find. The caller
     # gets a typed, retryable refusal instead of a silent half-delete.
-    if not await _kill_quietly(request, chat_id, reason="user_delete"):
+    if not await _kill_quietly(request, chat_id, reason="user_delete", confirm=True):
         raise HTTPException(
             409,
             detail={

@@ -86,6 +86,10 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **On a split deployment, permanently deleting a conversation stops its
+  sandbox.** The API process holds no sandboxes, and the delete took that to
+  mean there was nothing to stop — it now asks the gateway that owns the
+  conversation and refuses (retryably) when that cannot be confirmed.
 - **A private Store item shared with your group is in your Library.** Skills,
   plugins and agent templates shared through a grant were missing from the
   Library (and from `show`/`add`/`remove`) even though the Store itself served
