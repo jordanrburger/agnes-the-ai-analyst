@@ -15,8 +15,16 @@ of [Phase 8](#phase-8--verify-before-you-hand-it-over) were run end to end
 against a live stack on this document's revision: the six-file chain validates,
 the stack reaches healthy, Postgres is bind-mounted to the persistent path, both
 marketplace channels serve, and the permission and provider behaviours quoted
-below are measured rather than inferred. Phase 4 (a real CA-signed chain) and
-Phase 9 (chat, data sources) were **not** exercised.
+below are measured rather than inferred.
+
+**Phase 4 was not exercised**, and it describes the rotation script's behaviour
+*after* the fix that makes it derive its compose chain from the shared resolver
+instead of a hardcoded list. On an instance whose `agnes-tls-rotate.sh` predates
+that fix, do **not** run the rotator before Caddy is up: it would recreate `app`
+from a chain with both Postgres overlays missing and continue app-state in
+DuckDB. Check the script for a `RESOLVER=` assignment before following Phase 4
+as written; if it is absent, bring Caddy up against hand-seeded certificates
+first. Phase 9 (chat, data sources) was not exercised either.
 
 **Target posture.** One host, app-state on the bundled Postgres side-car,
 analytics on DuckDB, TLS from your own CA, sign-in against your own Microsoft
@@ -50,7 +58,7 @@ a technical step and both gate everything below.
 ## Phase 1 — Host preparation
 
 Sizing floor is 2 vCPU / 2 GB RAM / 30 GB SSD for the app alone
-([`DEPLOYMENT.md`](DEPLOYMENT.md):256-262). Add headroom for Postgres, and see
+([`DEPLOYMENT.md`](DEPLOYMENT.md):260-266). Add headroom for Postgres, and see
 [Phase 9](#phase-9--what-to-add-later) before sizing for chat — chat sandboxes
 run on this same host and compete with the gateway for its resources.
 
@@ -140,7 +148,7 @@ container registry, and it stops host config drifting away from the image it is
 meant to run against.
 
 **Alternative — clone the source.** `git clone <repo> /opt/agnes` also works and
-is what [`DEPLOYMENT.md`](DEPLOYMENT.md):264-270 shows. It needs repository
+is what [`DEPLOYMENT.md`](DEPLOYMENT.md):270-274 shows. It needs repository
 access on the host and leaves you to keep the checkout in step with the image
 tag yourself.
 
@@ -230,7 +238,7 @@ grep -E '^(JWT_SECRET_KEY|SESSION_SECRET|POSTGRES_PASSWORD|AGNES_VAULT_KEY|SCHED
 > Docker Compose strips a trailing `# …` from a value; the host ops scripts read
 > the same file with a much simpler `grep | sed` that strips only the `KEY=`
 > prefix and surrounding quotes
-> ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):43-45).
+> ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):46-49).
 > Both were verified: compose resolves `AGNES_TAG=stable   # note` to `stable`,
 > while the script's parser returns `   # note` verbatim.
 >
@@ -247,6 +255,50 @@ account's existence simultaneously closes the unauthenticated
 `POST /auth/bootstrap` window, so you end up with an admin nobody can log in as
 and no unauthenticated way back in. Your recovery is then
 `AGNES_BOOTSTRAP_TOKEN` or break-glass.
+
+### Seed the writable state overlay — the resolver reads it, not your `.env`
+
+One file, and leaving it out costs you the Postgres backend the moment anything
+consults the shared resolver:
+
+```bash
+install -d -o 999 -g 999 /data/state
+cat > /data/state/instance.yaml <<'EOF'
+database:
+  backend: side_car
+EOF
+chown 999:999 /data/state/instance.yaml
+```
+
+> **Why this is not optional, and why `COMPOSE_FILE` alone does not cover it.**
+> `docker compose` reads your `.env`, so Phase 3 works from `COMPOSE_FILE` and
+> nothing else. But `scripts/ops/agnes-compose-file.sh` — which the TLS rotation
+> script and every module-managed lifecycle job use — decides the app-state
+> backend by reading `backend:` out of `${STATE_DIR}/instance.yaml`, *not* out of
+> your static `config/instance.yaml` and not out of `COMPOSE_FILE`
+> ([`agnes-compose-file.sh`](../scripts/ops/agnes-compose-file.sh):253-279).
+>
+> With that file absent it resolves a DuckDB chain, and its reconciliation then
+> **discards** the Postgres overlays your `.env` carries, because they are
+> resolver-managed overlays the authoritative state no longer wants (:328-344,
+> `AGNES_MANAGED_OVERLAYS` at :295-298). Measured with an absent overlay and this
+> runbook's own five-file candidate:
+>
+> ```
+> resolved   : docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml
+> candidate  : …:docker-compose.postgres.yml:…:docker-compose.postgres-host-mount.yml:…
+> reconciled : docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml
+> ```
+>
+> So the first rotator run in [Phase 4](#phase-4--tls-from-your-own-ca) would
+> recreate `app` with no `DATABASE_URL` and no `postgres` service, continuing
+> app-state in DuckDB while your existing rows stay in Postgres. The Terraform
+> module seeds exactly this file for exactly this reason
+> ([`startup-script.sh.tpl`](../infra/modules/customer-instance/startup-script.sh.tpl):390-392);
+> on this path you seed it.
+>
+> The value is `side_car` and nothing else: the transient
+> `side_car_in_progress` is deliberately excluded, so do not invent it here.
 
 > ### The `COMPOSE_FILE` chain must be the full production chain
 >
@@ -355,10 +407,11 @@ docker compose logs app | grep -iE "refus|error|WARN"
 Leave `CADDY_TLS` **unset**. That is the default regime and it means "serve the
 cert files at `/data/state/certs/`", which is exactly the internal-CA case.
 
-**Order matters here: seed the certificates before you start Caddy.** Caddy is
-configured to serve `/certs/fullchain.pem` and `/certs/privkey.pem` and expects
-both to exist; bringing the `tls` profile up against an empty
-`/data/state/certs/` just crashes it.
+The rotation script does the whole bring-up: it creates the key and CSR, writes
+a 30-day self-signed certificate so there is something to serve, and then brings
+the `tls` profile up itself — using the compose chain from the shared resolver,
+so your Postgres overlays come along. You do not pre-start Caddy; Caddy would
+crash against an empty certificate directory anyway.
 
 ```bash
 cat >> /opt/agnes/.env <<'EOF'
@@ -367,42 +420,57 @@ TLS_PRIVKEY_URL=
 TLS_CSR_SUBJECT=/C=../O=Example/CN=agnes.example.internal
 EOF
 
-# 1. Seed the key, the CSR and a bring-up certificate with openssl directly.
-#    Do NOT run agnes-tls-rotate.sh for this first seeding — see the defect
-#    note below. These are the same artefacts the rotator would create.
-CERTS=/data/state/certs; CN=agnes.example.internal
-mkdir -p "$CERTS"
-( umask 077
-  openssl req -newkey rsa:2048 -nodes \
-    -keyout "$CERTS/privkey.pem" -out "$CERTS/cert.csr" \
-    -subj "/C=../O=Example/CN=$CN" \
-    -addext "subjectAltName=DNS:$CN" )
-chmod 600 "$CERTS/privkey.pem"; chmod 644 "$CERTS/cert.csr"
+# Append :docker-compose.tls.yml to the COMPOSE_FILE line in .env and add
+# COMPOSE_PROFILES=tls. The rotator reads COMPOSE_FILE as its reconcile
+# candidate, so this is not optional bookkeeping.
+# Profiles live in COMPOSE_PROFILES here because every command below is
+# bare. A --profile flag REPLACES the variable instead of adding to it,
+# so never mix the two — see the table in Phase 9.
 
-#    A 30-day self-signed cert against that same key, so Caddy has something
-#    to serve until your CA signs the CSR.
-openssl req -x509 -new -key "$CERTS/privkey.pem" \
-  -out "$CERTS/fullchain.pem" -days 30 \
-  -subj "/C=../O=Example/CN=$CN" \
-  -addext "subjectAltName=DNS:$CN" \
-  -addext "basicConstraints=critical,CA:FALSE" \
-  -addext "keyUsage=digitalSignature,keyEncipherment" \
-  -addext "extendedKeyUsage=serverAuth"
-chmod 644 "$CERTS/fullchain.pem"
-
-# 2. Prove both PEMs exist BEFORE starting Caddy.
-ls -l "$CERTS/fullchain.pem" "$CERTS/privkey.pem"
-
-# 3. Add TLS to the stack: append `:docker-compose.tls.yml` to the
-#    COMPOSE_FILE line in .env and add COMPOSE_PROFILES=tls, then:
-docker compose up -d
-
-# 4. Caddy is now running, so the rotator will take its safe reload branch.
-#    Install it and its fetcher, and wire the daily timer.
+# Install the rotator and its fetcher from the host bundle. Re-run this same
+# line after every upgrade — nothing refreshes /usr/local/bin on its own.
 install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
+
+# Run it once — but ONLY if the resolver agrees this instance is
+# Postgres-backed. Both overlays must be present, or the recreate inside the
+# rotator drops app-state to DuckDB (see the Phase 2 seed). The rotator is
+# invoked from the else branch on purpose: a bare check above a bare command
+# would print a warning and then run it anyway when you paste the block.
+PG=$( ( . /opt/agnes/scripts/ops/agnes-compose-file.sh
+        agnes_resolve_compose_file /opt/agnes /data/state ) \
+      | tr ':' '\n' | grep -cE '^docker-compose\.postgres(-host-mount)?\.yml$' || true )
+if [ "$PG" -ne 2 ]; then
+  echo "STOP: resolver emitted $PG/2 postgres overlays — /data/state/instance.yaml" >&2
+  echo "      is missing, or does not say exactly 'backend: side_car'." >&2
+else
+  /usr/local/bin/agnes-tls-rotate.sh   # no environment needs preparing
+fi
+
+# Confirm: both PEMs exist, Caddy is serving, and app-state is still Postgres.
+ls -l /data/state/certs/fullchain.pem /data/state/certs/privkey.pem
+docker compose ps -a
 ```
 
-Leaving `TLS_PRIVKEY_URL` empty is what selects on-host key generation; set it to a supported scheme only if you pre-provision the key out of band for VM-replace resilience. **The key never leaves the host.** Submit the CSR to your PKI:
+Leaving `TLS_PRIVKEY_URL` empty is what selects on-host key generation; set it to
+a supported scheme only if you pre-provision the key out of band for
+VM-replace resilience.
+
+> **The resolver has to be on disk for that recreate to happen.**
+> `/opt/agnes/scripts/ops/agnes-compose-file.sh` is what tells the rotator
+> whether this instance runs the Postgres side-car. Both install routes in
+> [Phase 1](#phase-1--host-preparation) put it there. If it is missing, the
+> rotator **refuses to recreate** and exits non-zero rather than guessing a
+> chain — certificates are still rotated, and an already-running Caddy is still
+> reloaded, but the stack is left untouched. That refusal is the fix for an
+> earlier defect where it guessed a hardcoded chain with both Postgres overlays
+> missing and recreated `app` without `DATABASE_URL`
+> ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):227-233).
+>
+> On a role-split (`docker-compose.mtier.yml`) chain the rotator stands down
+> entirely and exits 0: TLS is terminated upstream of the base `caddy` service
+> there, so there is nothing for it to reload.
+
+**The key never leaves the host.** Submit the CSR to your PKI:
 
 ```bash
 cat /data/state/certs/cert.csr
@@ -414,24 +482,10 @@ is usable during the signing round-trip. Once your CA publishes the chain at
 `SIGUSR1` — no key churn, no downtime, and no reload when the URL content has
 not moved.
 
-> **Known defect in the shipped rotator — and why step 1 above uses `openssl`
-> rather than it.** When `agnes-tls-rotate.sh` sees changed cert material and
-> finds Caddy *not* running, it brings the stack up itself using a **hardcoded**
-> compose chain — `base:prod:host-mount:tls`, with **both Postgres overlays
-> missing** ([`scripts/ops/agnes-tls-rotate.sh`](../scripts/ops/agnes-tls-rotate.sh):207).
-> That is not a rare path: on a fresh host the rotator writes the self-signed
-> fallback and therefore sets its own `CHANGED=1` (same file, line 195), so a
-> first manual run with Caddy still stopped lands in that branch **every time**.
-> It then recreates the already-running `app` from a chain with no
-> `DATABASE_URL` and no `postgres` service, and app-state continues in DuckDB
-> until a later full-chain `up` puts Postgres back — splitting your state across
-> two backends. Seeding the certificates with `openssl` and installing the
-> rotator only once Caddy is up keeps it on its safe `SIGUSR1` reload branch,
-> which is unaffected. If you would rather not hand-run `openssl`, drive rotation
-> from a wrapper that passes your own full chain instead. Either way, after the
-> first real certificate lands, re-run check 4 in
-> [Phase 8](#phase-8--verify-before-you-hand-it-over) to confirm app-state is
-> still Postgres.
+After the first real certificate lands, re-run check 4 in
+[Phase 8](#phase-8--verify-before-you-hand-it-over) — it is the cheapest
+confirmation that the recreate used the right compose chain and app-state is
+still Postgres.
 
 `TLS_FULLCHAIN_URL` accepts `https://` and `file://` as well as secret-manager
 and object-store schemes, so a host with no egress at all can still be fed from
@@ -444,7 +498,7 @@ host you copy both (step 4 above) and create the timer:
 `OnBootSec=10min`, `OnUnitActiveSec=24h`, `Persistent=true`.
 
 > **Do not `source` the `.env` file to give the rotator its variables**, and do
-> not put `set -a; . /opt/agnes/.env` in your unit. The rotator reads the five
+> not put `set -a; . /opt/agnes/.env` in your unit. The rotator reads the
 > keys it needs out of that file with its own parser precisely to avoid this: a
 > compose `.env` is not a shell script, its free-text values legitimately contain
 > backticks, `$`, `>` and quotes, and sourcing it executes them with the
@@ -466,7 +520,7 @@ private-CA instance can fail with a TLS error even when `git` and `curl` on the
 same machine are fine. The documented path is to clone with system `git` and
 register the local clone — which is what `agnes onboard` does anyway, so
 analysts following the prompt never hit it by hand
-([`marketplace.md`](marketplace.md):264-291).
+([`marketplace.md`](marketplace.md):274-291).
 
 ---
 
@@ -803,6 +857,29 @@ external dependency is the container registry, and it keeps working for private
 forks and egress-restricted hosts. Reuse the same idea, or accept that your
 host files and your image can drift apart.
 
+> **Re-extract the host bundle, and re-install the scripts you copied out of
+> it.** `docker compose pull` moves the image; it does not touch `/opt/agnes/`.
+> So repeat the Phase 1 extract on every upgrade, and then repeat the one Phase 4
+> line that copies scripts into `/usr/local/bin/`:
+>
+> ```bash
+> install -m 0755 /opt/agnes/agnes-tls-rotate.sh /opt/agnes/tls-fetch.sh /usr/local/bin/
+> ```
+>
+> This is easy to miss because the two locations age differently. A re-extract
+> refreshes `/opt/agnes/agnes-tls-rotate.sh`, but your systemd timer runs the
+> copy at `/usr/local/bin/`, and on this path nothing updates that for you.
+>
+> A managed VM does get it: its upgrade tick self-updates both itself and the
+> rotator out of the pinned image
+> ([`agnes-auto-upgrade.sh`](../scripts/ops/agnes-auto-upgrade.sh):467-505).
+> **An on-prem host has no tick at all**, so you are the delivery mechanism — a
+> fix to the rotation script reaches your host only when you re-run that line.
+> Note also that the rotator is deliberately outside the config set the tick
+> hashes (:275-280), so a host-script change never triggers a container
+> recreate; that is why re-running the install is a separate step from
+> `docker compose up -d` rather than a consequence of it.
+
 For reproducibility pin a **digest**, not a tag. Channel tags move by design, so
 "pinning `stable`" reproduces nothing. The app image reference is assembled as
 `${AGNES_IMAGE_REPO}:${AGNES_TAG}`, so the digest goes in the tag half — Docker's
@@ -917,9 +994,30 @@ Prerequisites, all yours to provide:
    network dependency is the broker.
 5. **The profiles actually started.** `apps` for the sidecar, and
    `chat-docker-egress` as well if you choose `docker_egress_mode: allowlist`.
-   Add them to `COMPOSE_PROFILES` alongside `tls` rather than passing
-   `--profile` ad hoc, so a later bare `docker compose up -d` does not quietly
-   drop them.
+   Add them to `COMPOSE_PROFILES` in `.env` alongside `tls`, because every
+   command in this runbook is bare.
+
+   > **Never mix `COMPOSE_PROFILES` with a `--profile` flag — pick one.** All
+   > three behaviours are measured, not inferred:
+   >
+   > | What you run | Result |
+   > |---|---|
+   > | `COMPOSE_PROFILES=tls` in `.env`, no flag | `caddy` present |
+   > | the same `.env`, plus `--profile apps` | `apps-runner` present, **`caddy` gone** |
+   > | `--profile tls --profile apps`, no variable | both present |
+   >
+   > A flag **replaces** the variable; multiple flags **union**. So on a TLS
+   > instance one `docker compose --profile apps up -d` drops Caddy out of the
+   > project — and `up -d` converges the project, so it takes your TLS
+   > terminator down with it.
+   >
+   > The Terraform module and [`DEPLOYMENT.md`](DEPLOYMENT.md) use flags rather
+   > than the variable, and
+   > [`startup-script.sh.tpl`](../infra/modules/customer-instance/startup-script.sh.tpl):2178-2185
+   > explains why. Both styles work; only mixing them breaks. So the moment you
+   > copy a command from there you are in flag mode for that invocation and your
+   > variable is ignored — pass *every* profile the instance needs as a flag that
+   > time, or drop the flag.
 6. For `allowlist`, remember the **enforcing** host list is the proxy sidecar's
    own `EGRESS_ALLOW_HOSTS` environment variable. The `chat.docker_egress_allow_hosts`
    config key is documentation only and setting it alone changes nothing except a
