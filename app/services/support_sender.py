@@ -285,7 +285,10 @@ def _refuse_cleartext(url: str, *, op: str) -> bool:
     would strand the whole backlog behind a typo, the same blast radius
     ``_classify`` refuses to accept for a bad secret.
     """
-    if url.lower().startswith("https://"):
+    if support_config.intake_url_is_usable(url):
+        # The predicate lives in `support_config` so that `outbound_gap`,
+        # which REPORTS why nothing is sent, and this, which declines to send,
+        # cannot disagree about what a usable URL is.
         return True
     logger.error(
         "support %s refused: AGNES_SUPPORT_INTAKE_URL is not https (scheme %r). "
@@ -526,6 +529,19 @@ def _deliver_report(issue_id: str) -> bool:
         # task for up to 20 s, which is room enough for an admin to resolve.
         return False
     cutover = support_config.cutover_at()
+    # Past every row-state precondition, and not a row a CONFIGURED cutover
+    # excludes for ever: this report would go if the configuration let it.
+    # Only then is the unconfigured mirror what stands in its way, and only
+    # then does naming the missing variables point at a repair that would
+    # move THIS report.
+    #
+    # `cutover_excludes` rather than the inline test the line below uses, and
+    # they deliberately answer differently on `cutover is None`: that one
+    # decides whether to SEND, this one decides whether to explain why
+    # nothing is being sent. Shared with `/admin/issues` because writing the
+    # rule twice is how the two surfaces came to disagree in the first place.
+    if not support_config.cutover_excludes(row["created_at"], cutover):
+        support_config.warn_outbound_unconfigured()
     # `created_at` is NOT NULL, so this reads the column directly rather than
     # guarding it. The guard it replaces defaulted a missing value to SEND,
     # which is the one outcome the cutover exists to prevent.

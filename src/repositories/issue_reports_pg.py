@@ -203,6 +203,61 @@ class IssueReportsPgRepository:
     def count_all(self, *, status: str | None = None) -> int:
         return self._count("TRUE", {}, status)
 
+    def has_unmirrored(self, *, cutover_at: datetime | None = None) -> bool:
+        """Whether any report is still waiting to reach an external tracker.
+
+        The row states ``_deliver_report`` refuses to send
+        (``app/services/support_sender.py``): not filed, not permanently
+        refused, not resolved locally. Not the backoff or the screenshot
+        wait — those decide WHEN a report goes, and a report held by one of
+        them is still waiting.
+
+        **The cutover is applied only once one is configured.** This is the
+        set-shaped form of ``support_config.cutover_excludes``, in SQL
+        because it asks the question of a whole table rather than of a row in
+        hand; that function carries the reasoning, including why an absent
+        cutover excludes nothing here and everything in
+        ``list_pending_reports``. The two are pinned against each other by
+        ``test_the_two_surfaces_agree_on_which_reports_are_waiting``, because
+        writing this rule twice is how the log line and the admin notice came
+        to disagree about it.
+
+        **The row-state triple below is stated in three places** and a fourth
+        as the partial index that backs the queue
+        (``src/models/issue_reports.py``): here, in ``_deliver_report``, and
+        in :meth:`list_pending_reports`. The first two are the pair this
+        method's question belongs to and the test above pins them together.
+        :meth:`list_pending_reports` shares the triple but answers a
+        different question — whether a report should go NOW, so it adds the
+        backoff and the screenshot wait and reads an absent cutover as "send
+        nothing". Left alone deliberately: it is the delivery queue, and
+        folding the shared clause out of it to remove a duplication that is
+        not currently wrong would put a refactor through the one query whose
+        failure loses reports.
+
+        "Any report at all" was the wrong question and said so on screen: an
+        instance that mirrored for months and then retired its tracker has
+        every row carrying an ``external_key``, and the caller
+        (``app/web/router.py::_support_mirror_gap``) rendered "nothing here is
+        mirrored" over a queue visibly showing tracker links. Same trap
+        :meth:`any_external_category` was written to avoid, from the other
+        side.
+
+        ``EXISTS`` rather than a count, for the reason that method gives: the
+        answer is a boolean and Postgres can stop at the first row. This runs
+        on a page render, so a count would grow with the table for ever to
+        answer a question that never needed the total.
+        """
+        where = "external_key IS NULL AND external_error IS NULL AND status <> 'resolved'"
+        params: dict[str, Any] = {}
+        if cutover_at is not None:
+            where += " AND created_at >= :cutover"
+            params["cutover"] = cutover_at
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM issue_reports WHERE {where})"), params).scalar()
+            )
+
     def any_external_category(self) -> bool:
         """Whether ANY report carries a triage category.
 

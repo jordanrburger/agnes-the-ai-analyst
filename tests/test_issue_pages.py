@@ -322,3 +322,82 @@ class TestAnOversizedScreenshotFilesNothing:
 
     def test_the_message_says_nothing_was_filed(self):
         assert "Nothing was filed." in self._source()
+
+
+class TestTheAdminQueueSaysWhenNothingIsMirrored:
+    """#2655: reports pile up locally, every row's tracker link is empty, and
+    the page that shows them says nothing about why.
+
+    The second surface beside the once-per-process log line in
+    ``app/support_config.py``, chosen because an operator reads this page and
+    does not tail the log. Same two-part condition as the log: reports exist
+    AND the mirror cannot run. An instance that deliberately mirrors nowhere
+    and has no reports sees nothing, which is what keeps it from nagging.
+    """
+
+    def _render(self, seeded_app, monkeypatch, gap):
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        monkeypatch.setattr("app.web.router._support_mirror_gap", lambda: gap)
+        client = _auth_client(seeded_app, seeded_app["admin_token"])
+        try:
+            return client.get("/admin/issues").text
+        finally:
+            client.cookies.clear()
+
+    def test_it_names_the_variables_and_says_what_each_is_for(self, seeded_app, monkeypatch):
+        html = self._render(
+            seeded_app,
+            monkeypatch,
+            [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint"), ("AGNES_SUPPORT_CUTOVER_AT", "the instant")],
+        )
+        assert "Some reports here are waiting for a tracker" in html
+        assert "AGNES_SUPPORT_INTAKE_URL" in html
+        assert "the https endpoint" in html
+        assert "AGNES_SUPPORT_CUTOVER_AT" in html
+        assert "the instant" in html
+
+    def test_nothing_renders_when_there_is_no_gap(self, seeded_app, monkeypatch):
+        html = self._render(seeded_app, monkeypatch, [])
+        assert "Some reports here are waiting for a tracker" not in html
+        assert "AGNES_SUPPORT_" not in html
+
+    def test_it_does_not_claim_the_whole_queue(self, seeded_app, monkeypatch):
+        """One waiting report does not make every row unmirrored. The notice
+        is rendered beside a table that may be showing tracker keys, so it
+        speaks for the reports that are waiting and says so."""
+        html = self._render(seeded_app, monkeypatch, [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint")])
+        assert "Nothing here is mirrored" not in html
+        assert "already carrying a tracker key are unaffected" in html
+
+    def test_it_does_not_read_as_a_fault_to_fix(self, seeded_app, monkeypatch):
+        """Mirroring nowhere is a valid configuration and most instances are
+        in it. The notice answers a question; it must not demand an action."""
+        html = self._render(seeded_app, monkeypatch, [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint")])
+        assert "is a valid choice" in html
+
+    def test_the_reporter_page_never_shows_it(self, seeded_app, monkeypatch):
+        """`/me/issues` is a reporter's own filings. Instance configuration is
+        not theirs to see and not theirs to act on.
+
+        Two assertions, because the rendered page alone would stay green if
+        somebody added the context key to the `/me/issues` route: the template
+        must not reference it either, which is what actually makes the notice
+        admin-only rather than a check someone can forget.
+        """
+        from pathlib import Path
+
+        reporter_template = (
+            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "me_issues.html"
+        ).read_text(encoding="utf-8")
+        assert "support_mirror_gap" not in reporter_template
+
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        monkeypatch.setattr(
+            "app.web.router._support_mirror_gap", lambda: [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint")]
+        )
+        client = _auth_client(seeded_app, seeded_app["analyst_token"])
+        try:
+            html = client.get("/me/issues").text
+        finally:
+            client.cookies.clear()
+        assert "AGNES_SUPPORT_" not in html

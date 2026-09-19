@@ -128,6 +128,23 @@ def intake_url() -> str:
     return _setting(_ENV_INTAKE_URL, "intake_url")
 
 
+def intake_url_is_usable(url: str) -> bool:
+    """Whether a configured intake URL may carry the bearer secret.
+
+    HTTPS only, no exception for a private host: the value on the wire is a
+    >=32-character shared secret, and the sender's client is built
+    ``https_only=True`` for exactly that reason.
+
+    Lives HERE rather than in the sender because two callers need the same
+    answer — ``support_sender._refuse_cleartext``, which declines to send,
+    and :func:`outbound_gap`, which reports why nothing is being sent. Split
+    across the two modules they drifted: ``outbound_gap`` accepted any
+    non-empty string, so an ``http://`` URL read as fully configured while
+    every send was refused locally.
+    """
+    return url.lower().startswith("https://")
+
+
 def intake_secret() -> str:
     """Authenticates this instance TO the tracker (outbound)."""
     return _secret(_ENV_INTAKE_SECRET)
@@ -176,6 +193,35 @@ def cutover_at() -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def cutover_excludes(created_at: datetime, cutover: datetime | None) -> bool:
+    """Whether a CONFIGURED cutover puts this report permanently out of reach.
+
+    The one statement of a rule two surfaces need and had each written for
+    themselves — which is exactly how they came to disagree (Devin review on
+    #2670): the ``/admin/issues`` notice applied the cutover and the log line
+    did not, so a report older than a configured cutover was named as a
+    backlog the missing variables would drain. It would not; nothing drains
+    it.
+
+    ``cutover is None`` excludes NOTHING here, and that is the opposite of
+    what an absent cutover means to delivery (``_deliver_report``,
+    ``list_pending_reports``), where it means "send nothing" and must fail
+    toward silence. Deliberate: those decide whether to SEND, and an absent
+    cutover is an answer there. This decides whether to explain why nothing
+    is being sent, and there an absent cutover is one of the things being
+    reported as missing — the operator has not yet chosen the instant that
+    decides which reports it covers, so none of them is out of reach yet.
+    Reading it as an exclusion would silence both surfaces on the instance
+    with nothing configured at all, which is the instance they exist for.
+
+    ``issue_reports_pg.has_unmirrored`` is the set-shaped form of this, in
+    SQL because it asks the question of a whole table. The two are pinned
+    against each other by
+    ``tests/db_pg/test_issues_api_pg.py::test_the_two_surfaces_agree_on_which_reports_are_waiting``.
+    """
+    return cutover is not None and created_at < cutover
+
+
 def retry_interval_seconds() -> int:
     """How often the retry worker runs. Falls back on anything unusable.
 
@@ -198,3 +244,102 @@ def retry_interval_seconds() -> int:
         )
         return DEFAULT_RETRY_INTERVAL_SECONDS
     return value
+
+
+def outbound_gap() -> list[tuple[str, str]]:
+    """What stops this instance mirroring a report outbound: ``(name, why)`` each.
+
+    Empty means the mirror can run. Otherwise the ``AGNES_SUPPORT_*``
+    variables an operator has to set, in the order they would set them, each
+    with the line that says what it is for. The names alone are the useful
+    part: "no tracker configured" sends somebody to a shell on the box, and a
+    variable name sends them to the file.
+
+    All three, not just the pair ``_post`` gates on. ``cutover_at`` is the
+    third thing that makes mirroring a complete no-op — an instance with a
+    URL and a secret and no cutover sends exactly as much as one with
+    neither — so an answer that left it out would report the mirror as on
+    while nothing moved, which is the failure this exists to end. The two
+    kinds are not the same decision, though (credentials say WHERE, the
+    cutover says FROM WHEN), which is why the reasons are carried alongside
+    the names and every caller states both rather than calling all three
+    "missing".
+
+    Two of the reasons exist to explain a value an operator can plainly see
+    is set being reported as absent: a secret under
+    :data:`MIN_SECRET_LENGTH` and an unparseable cutover both read as unset
+    here, deliberately (:func:`_secret`, :func:`cutover_at`), and being told
+    only "it is unset" would send them looking for a variable that is
+    already there.
+    """
+    gap: list[tuple[str, str]] = []
+    url = intake_url()
+    if not url:
+        gap.append((_ENV_INTAKE_URL, "the https endpoint this instance POSTs reports to"))
+    elif not intake_url_is_usable(url):
+        # Set, and refused on every send (`support_sender._refuse_cleartext`)
+        # because the bearer secret would go out in cleartext. Reporting it as
+        # configured would be the same lie as reporting an absent one as set.
+        gap.append(
+            (
+                _ENV_INTAKE_URL,
+                (
+                    "is set but is not https, so the sender refuses it rather than put the "
+                    "intake secret on the wire in cleartext; nothing is sent"
+                ),
+            )
+        )
+    if not intake_secret():
+        gap.append(
+            (
+                _ENV_INTAKE_SECRET,
+                (
+                    "the shared secret that authenticates this instance to it; a value shorter "
+                    f"than {MIN_SECRET_LENGTH} characters is treated as UNSET"
+                ),
+            )
+        )
+    if cutover_at() is None:
+        gap.append(
+            (
+                _ENV_CUTOVER_AT,
+                (
+                    "the ISO-8601 instant before which reports are never mirrored; anything that "
+                    "will not parse is treated as UNSET, and mirrors nothing"
+                ),
+            )
+        )
+    return gap
+
+
+def warn_outbound_unconfigured() -> None:
+    """Say, once, why a report that wants mirroring will not be mirrored.
+
+    Called from the one place that knows both halves of the ambiguity: a
+    report exists, needs filing, and nothing can file it
+    (``app/services/support_sender.py::_deliver_report``). Not from import,
+    boot, or a request — an instance that mirrors nowhere and has had nothing
+    reported on it is not confusing, and gets no line.
+
+    **Keyed on WHAT is missing rather than on the fact that something is.**
+    ``support`` is NOT one of ``/admin/server-config``'s editable sections,
+    but ``instance.yaml`` is still re-read whenever the file changes on disk
+    (``app/instance_config.py`` rebuilds on a changed overlay fingerprint,
+    including a write from another process), so ``intake_url`` and
+    ``cutover_at`` can both start resolving mid-process. A key that only
+    recorded "something was missing" would then go silent about the rest for
+    the life of the process — the same failure one step further in. Still
+    bounded at one line per distinct configuration, never one per report,
+    which is the property that kept ``_post`` silent in the first place.
+    """
+    missing = outbound_gap()
+    if not missing:
+        return
+    _warn_once(
+        "outbound_unconfigured:" + ",".join(name for name, _ in missing),
+        "Issue reports are being filed but outbound mirroring is OFF, so none of them reaches a "
+        "support tracker and reporters are told nothing is wrong. Not set, or set to something "
+        "unusable: %s. If this instance is meant to mirror nowhere, this is expected and nothing "
+        "further will be logged.",
+        "; ".join(f"{name} ({hint})" for name, hint in missing),
+    )

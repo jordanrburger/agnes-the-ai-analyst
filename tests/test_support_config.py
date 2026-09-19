@@ -44,6 +44,17 @@ def _clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _forget_warnings():
+    """``support_config._warned`` is process-global, so a warn-once test only
+    means anything on a clean set — and a test that leaves one behind silently
+    disarms the next one. Module-wide rather than per-class: every warning in
+    this module goes through that set."""
+    support_config._warned.clear()
+    yield
+    support_config._warned.clear()
+
+
 @pytest.fixture
 def config(monkeypatch):
     """Install a fake ``instance.yaml`` section and hand back a mutator."""
@@ -224,3 +235,127 @@ class TestRetryInterval:
         """A zero or negative interval would busy-loop the retry worker."""
         config["retry_interval"] = value
         assert support_config.retry_interval_seconds() == support_config.DEFAULT_RETRY_INTERVAL_SECONDS
+
+
+class TestTheOutboundGap:
+    """An instance that mirrors nothing has to be able to say so (#2655).
+
+    Production accepted issue reports for days, mirrored none of them, told
+    the reporters nothing was wrong, and looked identical to an instance that
+    was never meant to mirror. ``_post`` is silent on purpose — per-report
+    logging would fill the log of every instance that never turns this on —
+    so the answer is a description of the gap that surfaces ONCE, and a
+    second surface (``/admin/issues``) that reads the same table.
+    """
+
+    def _configure(self, monkeypatch):
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-09-19T00:00:00+00:00")
+
+    def test_an_instance_with_nothing_set_names_every_variable(self, config):
+        assert [name for name, _ in support_config.outbound_gap()] == [
+            "AGNES_SUPPORT_INTAKE_URL",
+            "AGNES_SUPPORT_INTAKE_SECRET",
+            "AGNES_SUPPORT_CUTOVER_AT",
+        ]
+
+    def test_a_fully_configured_instance_has_no_gap(self, monkeypatch, config):
+        self._configure(monkeypatch)
+        assert support_config.outbound_gap() == []
+
+    def test_a_short_secret_is_reported_as_missing_not_as_configured(self, monkeypatch, config):
+        """The length floor fails CLOSED, so a secret an operator can see is
+        set reads as absent. That is deliberate, and it is exactly the silent
+        failure this reports: without it the gap would say the secret is
+        there while nothing sends."""
+        self._configure(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "short")
+        assert [name for name, _ in support_config.outbound_gap()] == ["AGNES_SUPPORT_INTAKE_SECRET"]
+
+    def test_the_secret_hint_explains_why_a_set_value_reads_as_unset(self, monkeypatch, config):
+        self._configure(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "short")
+        ((_, why),) = support_config.outbound_gap()
+        assert str(support_config.MIN_SECRET_LENGTH) in why
+        assert "UNSET" in why
+
+    @pytest.mark.parametrize("url", ["http://intake.example.com/x1", "ftp://intake.example.com", "intake.example.com"])
+    def test_a_url_the_sender_will_refuse_is_a_gap_not_a_configuration(self, monkeypatch, config, url):
+        """`support_sender._refuse_cleartext` declines every non-https URL,
+        so an instance with one sends exactly as much as an instance with
+        none. Reporting it as configured is the same lie in the other
+        direction, and it is the one shape where the variable IS set."""
+        self._configure(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", url)
+        ((name, why),) = support_config.outbound_gap()
+        assert name == "AGNES_SUPPORT_INTAKE_URL"
+        assert "not https" in why, f"a set-but-refused URL must not read as absent: {why!r}"
+
+    def test_the_sender_and_the_gap_cannot_disagree_about_a_usable_url(self):
+        """One predicate, two callers. Split, they drifted: `outbound_gap`
+        accepted any non-empty string while every send was refused."""
+        from app.services import support_sender
+
+        assert support_sender._refuse_cleartext("https://intake.example.com", op="file") is True
+        assert support_sender._refuse_cleartext("http://intake.example.com", op="file") is False
+        assert support_config.intake_url_is_usable("HTTPS://intake.example.com") is True
+        assert support_config.intake_url_is_usable("http://intake.example.com") is False
+
+    def test_a_url_and_secret_without_a_cutover_is_still_a_gap(self, monkeypatch, config):
+        """An instance with both credentials and no cutover mirrors exactly as
+        much as one with neither: `_deliver_report` returns before it sends.
+        Reporting it as configured would be the same lie one step later."""
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
+        assert [name for name, _ in support_config.outbound_gap()] == ["AGNES_SUPPORT_CUTOVER_AT"]
+
+
+class TestTheUnconfiguredWarning:
+    def _warnings(self, caplog) -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+    def test_it_names_every_missing_variable(self, config, caplog):
+        with caplog.at_level(logging.WARNING):
+            support_config.warn_outbound_unconfigured()
+        (said,) = self._warnings(caplog)
+        for name in ("AGNES_SUPPORT_INTAKE_URL", "AGNES_SUPPORT_INTAKE_SECRET", "AGNES_SUPPORT_CUTOVER_AT"):
+            assert name in said, f"{name} not named: {said!r}"
+
+    def test_it_fires_once_not_per_report(self, config, caplog):
+        with caplog.at_level(logging.WARNING):
+            for _ in range(5):
+                support_config.warn_outbound_unconfigured()
+        assert len(self._warnings(caplog)) == 1
+
+    def test_it_says_nothing_on_a_configured_instance(self, monkeypatch, config, caplog):
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
+        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-09-19T00:00:00+00:00")
+        with caplog.at_level(logging.WARNING):
+            support_config.warn_outbound_unconfigured()
+        assert self._warnings(caplog) == []
+
+    def test_it_does_not_read_as_something_being_broken(self, config, caplog):
+        """An instance that deliberately mirrors nowhere hits this too. The
+        line has to close the question rather than send an operator looking
+        for a fault, or it becomes a nag."""
+        with caplog.at_level(logging.WARNING):
+            support_config.warn_outbound_unconfigured()
+        (said,) = self._warnings(caplog)
+        assert "expected" in said and "nothing further will be logged" in said
+
+    def test_setting_half_of_it_reports_the_half_that_is_left(self, monkeypatch, config, caplog):
+        """`intake_url` and `cutover_at` are admin-writable at runtime, so a
+        key that only recorded "something was missing" would go silent on the
+        remainder for the life of the process."""
+        with caplog.at_level(logging.WARNING):
+            support_config.warn_outbound_unconfigured()
+            monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
+            monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
+            support_config.warn_outbound_unconfigured()
+            support_config.warn_outbound_unconfigured()
+        first, second = self._warnings(caplog)
+        assert "AGNES_SUPPORT_INTAKE_URL" in first
+        assert "AGNES_SUPPORT_INTAKE_URL" not in second
+        assert "AGNES_SUPPORT_CUTOVER_AT" in second

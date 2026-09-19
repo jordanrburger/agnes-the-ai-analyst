@@ -4743,6 +4743,10 @@ a.news-cta:hover { background: #0056A3; }
     color: inherit;
 }
 .info-panel-accent__body { font-size: var(--text-sm); line-height: 1.55; }
+/* The body is usually prose; a list in it indents to the panel's own rhythm
+   rather than the 40px UA default. */
+.info-panel-accent__body ul,
+.info-panel-accent__body ol { margin: 8px 0 0 0; padding-left: 20px; }
 .info-panel-accent--info {
     background: var(--ds-accent-info-bg);
     color: var(--ds-accent-info-ink);
