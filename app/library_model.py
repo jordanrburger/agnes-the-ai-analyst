@@ -971,12 +971,63 @@ def _validate_sort(sort: str | None) -> None:
         raise UnsupportedLibraryQueryError(f"unsupported_sort:{sort} (allowed: {', '.join(_SORT_KEY_FNS)})")
 
 
+def _stable_section_rank(tab_key: str, section_key: str) -> int:
+    """A section's position in the CANONICAL order — the same number this
+    request and the next one compute for it.
+
+    The cursor carries this rank so a section that empties out between pages
+    cannot renumber the ones after it (Devin Review on #2529, round 14: the
+    rank used to be the index into the current NON-EMPTY sections, so
+    deleting every row of an earlier section shifted the later ones down and
+    a cursor from the old numbering found nothing greater than its own rank
+    — the rest of the Library simply stopped being delivered).
+
+    Derived from the closed vocabularies only (`_TAB_LABELS`,
+    `_SECTION_ORDER`), never from what happens to be populated. A section key
+    outside `_SECTION_ORDER` cannot occur through `LibraryQuery`
+    (`_VALID_SECTIONS` is that same list) and ranks last within its tab.
+    """
+    tab_i = next((i for i, (k, _label) in enumerate(_TAB_LABELS) if k == tab_key), len(_TAB_LABELS))
+    try:
+        sec_i = _SECTION_ORDER.index(section_key)
+    except ValueError:
+        sec_i = len(_SECTION_ORDER)
+    return tab_i * (len(_SECTION_ORDER) + 1) + sec_i
+
+
 #: One page of the store-entity sweep. The repository pages `(items,
 #: total)`; this is how much of it the Library asks for at a time.
 _STORE_PAGE_SIZE = 1000
 
 
-def _all_store_entities(entity_type: str, uid: str) -> list[dict]:
+def _granted_store_entity_ids(auth: AuthContext) -> frozenset[str]:
+    """Store entities this caller reaches through a `store_entity` GRANT.
+
+    The third leg of the Store's own visibility rule (public approval OR
+    ownership OR grant) — `app/api/store.py`'s listing resolves it with
+    `granted_store_entity_ids`, and this calls that same reader rather than
+    re-deriving the grant set (Devin Review on #2529, round 14: the Library
+    supplied only the first two legs, so a private item shared with a group
+    was absent from list/show/add/remove while its detail and install guards
+    accepted that group's members).
+
+    A RESTRICTED principal answers from its own live intersection instead:
+    that is the authority it actually holds this request, and resolving the
+    driving human's grants would hand an agent more than its scope.
+    """
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.resource_types import ResourceType
+
+    if isinstance(auth.user, PRINCIPAL_TYPES):
+        return frozenset(auth.user.intersection.get(ResourceType.STORE_ENTITY.value, frozenset()))
+    if not auth.account_id:
+        return frozenset()
+    from app.auth.access import granted_store_entity_ids
+
+    return granted_store_entity_ids(auth.account_id)
+
+
+def _all_store_entities(entity_type: str, uid: str, granted_ids: frozenset[str] = frozenset()) -> list[dict]:
     """EVERY store entity of `entity_type` this caller may see.
 
     The sweep used to take one page of 1 000 and throw the `total` away
@@ -1000,6 +1051,9 @@ def _all_store_entities(entity_type: str, uid: str) -> list[dict]:
             type=entity_type,
             visibility_status=["approved"],
             include_owner_id=uid,
+            # The grant leg — same escape hatch `app/api/store.py`'s listing
+            # passes for the same reason.
+            include_ids=sorted(granted_ids) or None,
             skip=skip,
             limit=_STORE_PAGE_SIZE,
         )
@@ -1656,11 +1710,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # label map, and the builder's own "Open in Library" success action all
     # said otherwise. The author followed their own success banner to a page
     # that did not contain their work.
+    # Resolved ONCE for all three sweeps — one grant read per request.
+    try:
+        _granted_entity_ids = _granted_store_entity_ids(auth)
+    except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
+        logger.warning("/library: could not resolve granted store entities: %s", e)
+        _granted_entity_ids = frozenset()
+
     for _etype, _type_label in (("skill", "Skill"), ("plugin", "Plugin"), ("agent", "Agent template")):
         if not _sweep_needed(_etype):
             continue
         try:
-            _entities = _all_store_entities(_etype, uid)
+            _entities = _all_store_entities(_etype, uid, _granted_entity_ids)
         except Exception as e:
             _lost(_ETYPE_LABELS.get(_etype, _etype + "s"), e)
             continue
@@ -2813,8 +2874,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # `_tab_sections` is already flattened tab-then-section, so its index is
     # the combined tab+section rank.
     flat_coords: list[tuple[str, int, int, str, str]] = [
-        (_skey, _srank, _i, str(c.get("key") or ""), _row_sort_value(c, query.sort))
-        for _srank, (_tk, _tl, _skey, _rows) in enumerate(_tab_sections)
+        (_skey, _stable_section_rank(_tk, _skey), _i, str(c.get("key") or ""), _row_sort_value(c, query.sort))
+        for _tk, _tl, _skey, _rows in _tab_sections
         for _i, c in enumerate(_rows)
     ]
 

@@ -567,3 +567,38 @@ def test_the_keyset_crosses_into_the_next_section(ctx):
     # The boundary was the last row of section 0 — the next page starts at
     # the first row of the next section, whatever its sort value is.
     assert _resume_index(("files", 0, 0, "files:A", "a"), coords, sort="name_asc") == 1
+
+
+def test_a_section_that_empties_does_not_renumber_the_ones_after_it(ctx):
+    """Devin #2529 round 14: the cursor's section rank used to be the index
+    into the current NON-EMPTY sections, so deleting every row of an earlier
+    section shifted the later ones down — a cursor from the old numbering
+    then found no section ranked after it and the rest of the Library simply
+    stopped being delivered."""
+    from app.library_model import _resume_index, _stable_section_rank
+
+    files_rank = _stable_section_rank("knowledge", "files")
+    apps_rank = _stable_section_rank("knowledge", "data_app")
+    assert files_rank < apps_rank, "sections keep the canonical order"
+
+    # The Library AFTER every `files` row was deleted: only apps are left,
+    # and they keep their own rank rather than sliding into 0.
+    coords = [("data_app", apps_rank, 0, "data_app:app-1", "")]
+    # The cursor was minted in `files`, whose section is now gone.
+    assert _resume_index(("files", files_rank, 0, "files:gone", ""), coords) == 0
+
+
+def test_the_stable_rank_matches_the_flatten_order(ctx):
+    """The rank must agree with the order rows are actually emitted in, or a
+    keyset comparison over it would be comparing against a different list."""
+    from app.library_model import _SECTION_ORDER, _SECTION_TAB, _TAB_KNOWLEDGE, _TAB_LABELS, _stable_section_rank
+
+    emitted = [
+        (tab_key, section)
+        for tab_key, _label in _TAB_LABELS
+        for section in _SECTION_ORDER
+        if _SECTION_TAB.get(section, _TAB_KNOWLEDGE) == tab_key
+    ]
+    ranks = [_stable_section_rank(tab, section) for tab, section in emitted]
+    assert ranks == sorted(ranks), f"rank order disagrees with the flatten order: {list(zip(emitted, ranks))}"
+    assert len(set(ranks)) == len(ranks), "every section needs its own rank"

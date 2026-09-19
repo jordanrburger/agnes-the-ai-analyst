@@ -601,7 +601,9 @@ def test_a_single_row_lookup_does_not_sweep_the_other_sections(client, monkeypat
     calls: list[str] = []
     real = model._all_store_entities
     monkeypatch.setattr(
-        model, "_all_store_entities", lambda etype, uid: calls.append(etype) or real(etype, uid)
+        model,
+        "_all_store_entities",
+        lambda etype, uid, granted=frozenset(): calls.append(etype) or real(etype, uid, granted),
     )
 
     r = client["client"].get(f"/api/library/skill/{ids[0]}", headers=auth)
@@ -612,3 +614,86 @@ def test_a_single_row_lookup_does_not_sweep_the_other_sections(client, monkeypat
     listing = client["client"].get("/api/library", headers=auth)
     assert listing.status_code == 200
     assert calls == ["skill", "plugin", "agent"], "a LISTING still sweeps everything (counts are whole-Library)"
+
+
+def _seed_private_entity_granted_to(user_id: str, *, entity_id: str, owner: str = "viewer1") -> None:
+    """A PRIVATE store skill somebody else owns, shared with a group
+    `user_id` belongs to — the third visibility leg (`store_entity` grant)
+    the Store's own listing honours."""
+    from src.db import get_system_db
+    from src.repositories import store_entities_repo
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    store_entities_repo().create(
+        id=entity_id,
+        owner_user_id=owner,
+        owner_username="viewer",
+        type="skill",
+        name="Shared Private Skill",
+        description="fixture",
+        category=None,
+        version="v1",
+        # NOT approved: `hidden` is the private-but-shareable state the
+        # `store_entity` grant exists for — private means "not everyone",
+        # not "nobody but me" (app/api/store.py::_is_granted).
+        visibility_status="hidden",
+    )
+    conn = get_system_db()
+    try:
+        gid = UserGroupsRepository(conn).create(name=f"store-grant-{entity_id}")["id"]
+        UserGroupMembersRepository(conn).add_member(user_id, gid, source="admin")
+        ResourceGrantsRepository(conn).create(group_id=gid, resource_type="store_entity", resource_id=entity_id)
+    finally:
+        conn.close()
+
+
+def test_a_privately_shared_store_entity_is_in_the_library(client):
+    """Devin #2529 round 14: the sweep asked for approved-or-owned only, so
+    an item shared with the caller's group was absent from the Library while
+    its own detail and install guards accepted that group's members."""
+    entity_id = "granted-private-skill"
+    _seed_private_entity_granted_to("analyst1", entity_id=entity_id)
+    auth = {"Authorization": f"Bearer {client['analyst_token']}"}
+
+    listing = client["client"].get("/api/library", params={"section": "skill"}, headers=auth)
+    assert listing.status_code == 200, listing.text
+    assert entity_id in {r["id"] for r in _rows(listing.json())}
+
+
+def test_a_privately_shared_store_entity_resolves_for_show_and_membership(client):
+    entity_id = "granted-private-skill-2"
+    _seed_private_entity_granted_to("analyst1", entity_id=entity_id)
+    auth = {"Authorization": f"Bearer {client['analyst_token']}"}
+
+    shown = client["client"].get(f"/api/library/skill/{entity_id}", headers=auth)
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["row"]["id"] == entity_id
+
+    added = client["client"].post(f"/api/library/skill/{entity_id}/membership", headers=auth)
+    assert added.status_code in (200, 201), added.text
+    removed = client["client"].delete(f"/api/library/skill/{entity_id}/membership", headers=auth)
+    assert removed.status_code == 200, removed.text
+
+
+def test_a_private_entity_nobody_granted_stays_invisible(client):
+    """The other half of the rule: the grant is what makes it visible, not
+    the mere fact that it is private."""
+    from src.repositories import store_entities_repo
+
+    store_entities_repo().create(
+        id="ungranted-private-skill",
+        owner_user_id="viewer1",
+        owner_username="viewer",
+        type="skill",
+        name="Nobody's Business",
+        description="fixture",
+        category=None,
+        version="v1",
+        visibility_status="pending",
+    )
+    auth = {"Authorization": f"Bearer {client['analyst_token']}"}
+    listing = client["client"].get("/api/library", params={"section": "skill"}, headers=auth)
+    assert "ungranted-private-skill" not in {r["id"] for r in _rows(listing.json())}
+    assert client["client"].get("/api/library/skill/ungranted-private-skill", headers=auth).status_code == 404

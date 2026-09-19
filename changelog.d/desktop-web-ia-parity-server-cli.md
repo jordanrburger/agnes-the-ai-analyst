@@ -86,6 +86,13 @@
   ceilings stay 200 sessions and 500 messages per page.
 
 ### Fixed
+- **A private Store item shared with your group is in your Library.** Skills,
+  plugins and agent templates shared through a grant were missing from the
+  Library (and from `show`/`add`/`remove`) even though the Store itself served
+  them.
+- **Paging the Library survives a whole section emptying out.** When every row
+  of a section disappeared between pages, the sections after it could stop
+  being delivered.
 - **An instance with more than a thousand skills, plugins or agent templates
   of one kind sees all of them.** The Library listed only the first page the
   store returns, so the rest were missing from the page, from `agnes library
