@@ -285,7 +285,10 @@ def _refuse_cleartext(url: str, *, op: str) -> bool:
     would strand the whole backlog behind a typo, the same blast radius
     ``_classify`` refuses to accept for a bad secret.
     """
-    if url.lower().startswith("https://"):
+    if support_config.intake_url_is_usable(url):
+        # The predicate lives in `support_config` so that `outbound_gap`,
+        # which REPORTS why nothing is sent, and this, which declines to send,
+        # cannot disagree about what a usable URL is.
         return True
     logger.error(
         "support %s refused: AGNES_SUPPORT_INTAKE_URL is not https (scheme %r). "

@@ -412,8 +412,9 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
     (``has_unmirrored``): an instance that mirrored for months and then
     retired its tracker has a key on every row, and telling that admin
     "nothing here is mirrored" over a queue full of tracker links is simply
-    false. It also makes this page's condition the same one the log line
-    uses — ``_deliver_report`` warns only past those same row-state guards.
+    false. Reports a configured cutover excludes for ever do not count
+    either, for the same reason — repairing the named variables would not
+    move them.
 
     Deliberately an INSTANCE-WIDE answer, like ``_support_tracker_categorizes``
     above, rather than a property of the rows on screen: deciding it from the
@@ -435,7 +436,11 @@ def _support_mirror_gap() -> list[tuple[str, str]]:
         # Short-circuited, so an instance whose mirror works never pays for
         # the read: the cheap, database-free question is asked first and only
         # its answer can make the second one matter.
-        return gap if gap and issue_reports_repo().has_unmirrored() else []
+        #
+        # The cutover goes in because a report older than a configured one is
+        # excluded for ever — naming variables whose repair could not drain
+        # it would be the same misdirection this notice exists to end.
+        return gap if gap and issue_reports_repo().has_unmirrored(cutover_at=support_config.cutover_at()) else []
     except Exception:
         return []
 

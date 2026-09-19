@@ -203,14 +203,24 @@ class IssueReportsPgRepository:
     def count_all(self, *, status: str | None = None) -> int:
         return self._count("TRUE", {}, status)
 
-    def has_unmirrored(self) -> bool:
+    def has_unmirrored(self, *, cutover_at: datetime | None = None) -> bool:
         """Whether any report is still waiting to reach an external tracker.
 
-        The row-state half of what ``_deliver_report`` re-checks before it
-        sends (``app/services/support_sender.py``): not filed, not
-        permanently refused, not resolved locally. NOT the cutover, the
-        backoff or the screenshot wait — those decide WHEN a report goes, and
-        a report held by one of them is still waiting.
+        The row states ``_deliver_report`` refuses to send
+        (``app/services/support_sender.py``): not filed, not permanently
+        refused, not resolved locally. Not the backoff or the screenshot
+        wait — those decide WHEN a report goes, and a report held by one of
+        them is still waiting.
+
+        **The cutover is applied only once one is configured.** A report
+        older than a configured cutover is excluded for ever, so counting it
+        would report a backlog that fixing the named variables could not
+        drain. ``cutover_at=None`` applies NO boundary, which is the opposite
+        of what it means to ``list_pending_reports`` and is deliberate: there
+        the absent cutover means "mirror nothing" and must fail toward
+        silence, whereas here it is one of the things being REPORTED as
+        missing, and the operator has yet to choose the instant that decides
+        which of these reports it covers.
 
         "Any report at all" was the wrong question and said so on screen: an
         instance that mirrored for months and then retired its tracker has
@@ -225,14 +235,14 @@ class IssueReportsPgRepository:
         on a page render, so a count would grow with the table for ever to
         answer a question that never needed the total.
         """
+        where = "external_key IS NULL AND external_error IS NULL AND status <> 'resolved'"
+        params: dict[str, Any] = {}
+        if cutover_at is not None:
+            where += " AND created_at >= :cutover"
+            params["cutover"] = cutover_at
         with self._engine.connect() as conn:
             return bool(
-                conn.execute(
-                    sa.text(
-                        "SELECT EXISTS (SELECT 1 FROM issue_reports "
-                        "WHERE external_key IS NULL AND external_error IS NULL AND status <> 'resolved')"
-                    )
-                ).scalar()
+                conn.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM issue_reports WHERE {where})"), params).scalar()
             )
 
     def any_external_category(self) -> bool:

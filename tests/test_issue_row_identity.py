@@ -473,24 +473,31 @@ class TestTheGapIsOnlyReportedWhenItIsConfusing:
     """``_support_mirror_gap`` itself: the page's half of the two-part
     condition, and the failure posture of both reads it depends on."""
 
-    def _gap(self, monkeypatch, *, gap, count):
-        """Returns ``(answer, times_counted)``. The call COUNT matters as much
-        as the answer: `_support_mirror_gap` swallows exceptions by design, so
-        a repo that raises cannot prove it was never reached."""
+    def _gap(self, monkeypatch, *, gap, count, cutover=None):
+        """Returns ``(answer, calls)`` where ``calls`` holds the ``cutover_at``
+        of each repo read.
+
+        The calls are recorded rather than just the answer because two things
+        cannot be seen from the return value: `_support_mirror_gap` swallows
+        exceptions by design, so a repo that raises cannot prove it was never
+        reached; and a repo read given the wrong cutover answers a different
+        question while looking identical.
+        """
         from app.web import router
 
         monkeypatch.setattr("app.support_config.outbound_gap", lambda: gap)
+        monkeypatch.setattr("app.support_config.cutover_at", lambda: cutover)
         calls = []
 
         class _Repo:
-            def has_unmirrored(self):
-                calls.append(True)
+            def has_unmirrored(self, *, cutover_at):
+                calls.append(cutover_at)
                 if isinstance(count, Exception):
                     raise count
                 return count
 
         monkeypatch.setattr("src.repositories.issue_reports_repo", lambda: _Repo())
-        return router._support_mirror_gap(), len(calls)
+        return router._support_mirror_gap(), calls
 
     def test_a_gap_with_reports_behind_it_is_reported(self, monkeypatch):
         answer, _ = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=4)
@@ -500,14 +507,28 @@ class TestTheGapIsOnlyReportedWhenItIsConfusing:
         answer, _ = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=0)
         assert answer == []
 
+    def test_the_configured_cutover_reaches_the_read(self, monkeypatch):
+        """A report older than a configured cutover is excluded from delivery
+        for ever, so it is not a backlog the named variables could drain. The
+        boundary is only applied if it actually arrives at the query."""
+        from datetime import UTC, datetime
+
+        when = datetime(2026, 9, 15, tzinfo=UTC)
+        _, calls = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_CUTOVER_AT", "why")], count=1, cutover=when)
+        assert calls == [when]
+
+    def test_no_cutover_chosen_yet_applies_no_boundary(self, monkeypatch):
+        _, calls = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=1, cutover=None)
+        assert calls == [None]
+
     def test_a_configured_instance_never_counts_anything(self, monkeypatch):
-        """The count is a query on every load of this page and only a gap can
+        """The read is a query on every load of this page and only a gap can
         make its answer matter, so a working mirror must not pay for it."""
-        answer, counted = self._gap(monkeypatch, gap=[], count=4)
+        answer, calls = self._gap(monkeypatch, gap=[], count=4)
         assert answer == []
-        assert counted == 0, "the repo was reached on an instance whose mirror works"
+        assert calls == [], "the repo was reached on an instance whose mirror works"
 
     def test_unreadable_app_state_says_nothing_rather_than_guessing(self, monkeypatch):
-        answer, counted = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=RuntimeError("no pg"))
+        answer, calls = self._gap(monkeypatch, gap=[("AGNES_SUPPORT_INTAKE_URL", "why")], count=RuntimeError("no pg"))
         assert answer == []
-        assert counted == 1
+        assert len(calls) == 1

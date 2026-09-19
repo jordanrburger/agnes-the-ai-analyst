@@ -497,6 +497,34 @@ def test_has_unmirrored_asks_what_is_still_waiting_not_what_exists(state_backend
     assert repo.has_unmirrored() is True
 
 
+def test_has_unmirrored_ignores_reports_a_configured_cutover_excludes(state_backend, seeded_app_both):
+    """A report older than a configured cutover is excluded from delivery for
+    ever (`_deliver_report`), so it is not a backlog any of the named
+    variables could drain. Counting it would have the notice send an operator
+    to fix settings that would move nothing.
+
+    An ABSENT cutover applies no boundary, which is the opposite of what it
+    means to `list_pending_reports`: there it means "mirror nothing" and must
+    fail toward silence, here it is itself one of the missing settings and the
+    operator has yet to pick the instant that decides the scope.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import issue_reports_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    repo = issue_reports_repo()
+    c.post("/api/issues", json={"title": "Filed just now"}, headers=tok)
+
+    assert repo.has_unmirrored(cutover_at=None) is True, "no cutover chosen yet means no boundary"
+    assert repo.has_unmirrored(cutover_at=datetime.now(UTC) - timedelta(days=1)) is True
+    assert repo.has_unmirrored(cutover_at=datetime.now(UTC) + timedelta(days=1)) is False, (
+        "a report the cutover excludes for ever is not waiting for a tracker"
+    )
+
+
 def test_any_external_category_sees_a_stored_one(state_backend, seeded_app_both):
     """The retired-tracker case, on a real row.
 

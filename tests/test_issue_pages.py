@@ -350,7 +350,7 @@ class TestTheAdminQueueSaysWhenNothingIsMirrored:
             monkeypatch,
             [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint"), ("AGNES_SUPPORT_CUTOVER_AT", "the instant")],
         )
-        assert "These reports stay on this instance" in html
+        assert "Some reports here are waiting for a tracker" in html
         assert "AGNES_SUPPORT_INTAKE_URL" in html
         assert "the https endpoint" in html
         assert "AGNES_SUPPORT_CUTOVER_AT" in html
@@ -358,14 +358,22 @@ class TestTheAdminQueueSaysWhenNothingIsMirrored:
 
     def test_nothing_renders_when_there_is_no_gap(self, seeded_app, monkeypatch):
         html = self._render(seeded_app, monkeypatch, [])
-        assert "These reports stay on this instance" not in html
+        assert "Some reports here are waiting for a tracker" not in html
         assert "AGNES_SUPPORT_" not in html
+
+    def test_it_does_not_claim_the_whole_queue(self, seeded_app, monkeypatch):
+        """One waiting report does not make every row unmirrored. The notice
+        is rendered beside a table that may be showing tracker keys, so it
+        speaks for the reports that are waiting and says so."""
+        html = self._render(seeded_app, monkeypatch, [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint")])
+        assert "Nothing here is mirrored" not in html
+        assert "already carrying a tracker key are unaffected" in html
 
     def test_it_does_not_read_as_a_fault_to_fix(self, seeded_app, monkeypatch):
         """Mirroring nowhere is a valid configuration and most instances are
         in it. The notice answers a question; it must not demand an action."""
         html = self._render(seeded_app, monkeypatch, [("AGNES_SUPPORT_INTAKE_URL", "the https endpoint")])
-        assert "valid choice" in html
+        assert "is a valid choice" in html
 
     def test_the_reporter_page_never_shows_it(self, seeded_app, monkeypatch):
         """`/me/issues` is a reporter's own filings. Instance configuration is

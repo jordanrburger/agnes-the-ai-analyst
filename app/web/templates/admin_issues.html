@@ -45,10 +45,11 @@
     When it renders at all is `app/web/router.py::_support_mirror_gap`.
   #}
   {% if support_mirror_gap %}
-  {% call ds.info_panel_accent(title="These reports stay on this instance", accent="info") %}
-    <p>Nothing here is mirrored to an external support tracker, and reporters are not told so.
-    Leaving it off is a valid choice; this only says which one is in force. Mirroring needs each of
-    these, and every one below is currently unset or unusable:</p>
+  {% call ds.info_panel_accent(title="Some reports here are waiting for a tracker", accent="info") %}
+    <p>Reports on this instance are waiting to reach an external support tracker and cannot, and
+    their reporters are not told so. Rows already carrying a tracker key are unaffected. Leaving
+    mirroring off is a valid choice; this only says which configuration is in force. Mirroring
+    needs each of these, and every one below is currently unset or unusable:</p>
     <ul>
       {% for name, why in support_mirror_gap %}
       <li><code>{{ name }}</code> &mdash; {{ why }}</li>

@@ -280,6 +280,28 @@ class TestTheOutboundGap:
         assert str(support_config.MIN_SECRET_LENGTH) in why
         assert "UNSET" in why
 
+    @pytest.mark.parametrize("url", ["http://intake.example.com/x1", "ftp://intake.example.com", "intake.example.com"])
+    def test_a_url_the_sender_will_refuse_is_a_gap_not_a_configuration(self, monkeypatch, config, url):
+        """`support_sender._refuse_cleartext` declines every non-https URL,
+        so an instance with one sends exactly as much as an instance with
+        none. Reporting it as configured is the same lie in the other
+        direction, and it is the one shape where the variable IS set."""
+        self._configure(monkeypatch)
+        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", url)
+        ((name, why),) = support_config.outbound_gap()
+        assert name == "AGNES_SUPPORT_INTAKE_URL"
+        assert "not https" in why, f"a set-but-refused URL must not read as absent: {why!r}"
+
+    def test_the_sender_and_the_gap_cannot_disagree_about_a_usable_url(self):
+        """One predicate, two callers. Split, they drifted: `outbound_gap`
+        accepted any non-empty string while every send was refused."""
+        from app.services import support_sender
+
+        assert support_sender._refuse_cleartext("https://intake.example.com", op="file") is True
+        assert support_sender._refuse_cleartext("http://intake.example.com", op="file") is False
+        assert support_config.intake_url_is_usable("HTTPS://intake.example.com") is True
+        assert support_config.intake_url_is_usable("http://intake.example.com") is False
+
     def test_a_url_and_secret_without_a_cutover_is_still_a_gap(self, monkeypatch, config):
         """An instance with both credentials and no cutover mirrors exactly as
         much as one with neither: `_deliver_report` returns before it sends.

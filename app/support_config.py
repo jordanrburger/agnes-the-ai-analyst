@@ -128,6 +128,23 @@ def intake_url() -> str:
     return _setting(_ENV_INTAKE_URL, "intake_url")
 
 
+def intake_url_is_usable(url: str) -> bool:
+    """Whether a configured intake URL may carry the bearer secret.
+
+    HTTPS only, no exception for a private host: the value on the wire is a
+    >=32-character shared secret, and the sender's client is built
+    ``https_only=True`` for exactly that reason.
+
+    Lives HERE rather than in the sender because two callers need the same
+    answer — ``support_sender._refuse_cleartext``, which declines to send,
+    and :func:`outbound_gap`, which reports why nothing is being sent. Split
+    across the two modules they drifted: ``outbound_gap`` accepted any
+    non-empty string, so an ``http://`` URL read as fully configured while
+    every send was refused locally.
+    """
+    return url.lower().startswith("https://")
+
+
 def intake_secret() -> str:
     """Authenticates this instance TO the tracker (outbound)."""
     return _secret(_ENV_INTAKE_SECRET)
@@ -227,8 +244,22 @@ def outbound_gap() -> list[tuple[str, str]]:
     already there.
     """
     gap: list[tuple[str, str]] = []
-    if not intake_url():
+    url = intake_url()
+    if not url:
         gap.append((_ENV_INTAKE_URL, "the https endpoint this instance POSTs reports to"))
+    elif not intake_url_is_usable(url):
+        # Set, and refused on every send (`support_sender._refuse_cleartext`)
+        # because the bearer secret would go out in cleartext. Reporting it as
+        # configured would be the same lie as reporting an absent one as set.
+        gap.append(
+            (
+                _ENV_INTAKE_URL,
+                (
+                    "is set but is not https, so the sender refuses it rather than put the "
+                    "intake secret on the wire in cleartext; nothing is sent"
+                ),
+            )
+        )
     if not intake_secret():
         gap.append(
             (
