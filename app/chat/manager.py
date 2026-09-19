@@ -12,9 +12,10 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from uuid import uuid4
 
 # `runner` is imported for the stdin-protocol constants it defines (the
@@ -693,6 +694,71 @@ class LiveSession:
 #: card's own retirement already says and the tool row has nothing to add to.
 _RECORDED_APPROVAL_DECISIONS = frozenset({"allow", "allow_session", "deny", "timeout", runner.UNATTENDED})
 
+#: Bound on one stdin delivery of an approval decision / question answer.
+#: These writes run on an HTTP route's own event loop; `await drain()` against
+#: a sandbox whose pipe is full blocks it for as long as the peer stays stuck,
+#: so a decision nobody can deliver must cost 5 seconds, not the request
+#: (spec Decision 3). `write()` fills the transport buffer synchronously, so
+#: the frame is never torn — but a `wait_for` cancellation on `drain()` does
+#: NOT mean the frame never went anywhere. The docker writer
+#: (`DockerSandboxHandle`'s `_StdinWriter.drain`) clears its own buffer and
+#: hands the bytes to `send_stdin(...)` BEFORE awaiting the sidecar's
+#: response, so a cancelled `drain()` can leave that POST in flight — already
+#: received and applied by the sandbox — with nothing left here to retry.
+#: `FAILED` on timeout therefore means "not confirmed within the bound", not
+#: "did not happen": a caller must treat the card as unresolved-until-a-
+#: resolution-event (`approval_resolved`/`question_resolved`), never retry
+#: the same decision blindly on a `FAILED` outcome.
+_STDIN_DELIVERY_TIMEOUT_S = 5.0
+
+#: The three decisions a human can make on an approval card. Shared by
+#: `deliver_approval_decision` (below), the WS `approval_decision` frame
+#: handler (`app/api/chat.py`), and the `POST .../approvals/{id}` route
+#: body validator (`app/api/agent_sessions.py`) — one vocabulary, imported
+#: everywhere it is checked, so the three copies cannot drift. This module
+#: already imports `runner`, so it is an alias rather than a second literal
+#: tuple (final review Minor 11) — `runner.APPROVAL_DECISIONS` stays the
+#: one place the values are written; the CLI's own copy is legitimately
+#: separate since it cannot import `app/`.
+APPROVAL_DECISIONS = runner.APPROVAL_DECISIONS
+
+
+class DeliveryOutcome(StrEnum):
+    """What the manager OBSERVED while routing one human answer.
+
+    Never a claim that the decision was applied: the manager cannot prove a
+    runner is still parked on that request, and the answer routes say so
+    (`delivered` is acceptance, not application — spec Decision 4).
+    """
+
+    #: Written to the owning runner's stdin and drained.
+    ACCEPTED_LOCAL = "accepted_local"
+    #: Handed to the inbound control stream for the gateway that owns the session.
+    PUBLISHED = "published"
+    #: No live runner here and no other gateway owns the session — the pending
+    #: request died with it.
+    NO_DESTINATION = "no_destination"
+    #: A destination existed and the write/publish was not confirmed within
+    #: `_STDIN_DELIVERY_TIMEOUT_S`, or the destination rejected the id outright
+    #: (see `Delivery.reason`). NOT a claim that nothing happened — the docker
+    #: sandbox's stdin writer clears its buffer and posts to the sidecar
+    #: before awaiting the response, so a timed-out write can already be
+    #: applied. Treat the card as unresolved-until-a-resolution-event, never
+    #: retry blindly on this outcome.
+    FAILED = "failed"
+
+
+class Delivery(NamedTuple):
+    """`DeliveryOutcome` plus the optional machine-readable reason a FAILED
+    outcome carries (`"unknown_request"` — spec Decision 5)."""
+
+    outcome: DeliveryOutcome
+    reason: str | None = None
+
+    @property
+    def delivered(self) -> bool:
+        return self.outcome in (DeliveryOutcome.ACCEPTED_LOCAL, DeliveryOutcome.PUBLISHED)
+
 
 def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
     """Stamp a resolved approval's decision onto the buffered ``tool_call`` it
@@ -720,6 +786,15 @@ def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> None:
         if buffered.get("type") == "tool_call" and str(buffered.get("tool_use_id") or "") == request_id:
             buffered["approval"] = decision
             return
+
+
+#: `ChatManager.cancel`'s outcomes. `turn_changed` is the one a caller has to
+#: reason about: the session moved on to a different turn, so nothing was
+#: cancelled and nothing should be retried.
+CANCEL_DELIVERED = "delivered"
+CANCEL_TURN_CHANGED = "turn_changed"
+CANCEL_PUBLISHED = "published"
+CANCEL_NO_RUNNER = "no_runner"
 
 
 def _approval_attended(live: LiveSession) -> bool:
@@ -918,6 +993,12 @@ class ChatManager:
         # running: one more harvest is due once that one finishes (a set, so
         # any number of deferrals collapse into a single re-run).
         self._harvest_rerun: set[str] = set()
+        # Sessions being torn down: no further turn-end harvest may be
+        # scheduled for them (`quiesce_harvests`). Without this a `done`
+        # frame arriving between the delete's own harvest and `kill()` could
+        # start a background harvest that then reads a sandbox being
+        # destroyed under it (Devin review round 6 on #2489).
+        self._harvest_closed: set[str] = set()
         # PR #2487 review: per-session mutex shared by EVERY
         # `harvest_session_now` caller — the turn-end hook and the
         # `DELETE /api/v1/sessions/{id}` route alike. `_harvest_tasks` above
@@ -1777,6 +1858,15 @@ class ChatManager:
         # nothing in practice; it is bounded anyway rather than trusted to.
         await self._cancel_prewarms(_remaining())
 
+        # Harvests next, and AWAITED rather than cancelled (Devin review round
+        # 6): a harvest is mid-upload to the object store with its
+        # `agent_artifacts` row not yet written, so killing it can leave bytes
+        # with no row — and it reads the very sandboxes the loop below is
+        # about to pause or kill. Bounded by the same drain budget: a harvest
+        # that outlives it is cancelled, which is still better than holding
+        # the lifespan open until SIGKILL drains nothing at all.
+        await self._settle_harvests(_remaining())
+
         # The idle reaper pauses/kills sessions on its own 60s tick. Leaving
         # it running across the drain lets it mutate the very sessions this
         # loop is walking (and leaves a task pending when the loop closes),
@@ -1831,6 +1921,53 @@ class ChatManager:
                     # one was cancelled mid-drain, so it counts as undrained.
                     self._log_drain_budget_exhausted(handled - {chat_id})
                     return
+
+    async def _settle_harvests(self, remaining: float | None) -> None:
+        """Stop scheduling harvests, then wait for whatever is still running.
+
+        Called once, at the top of the drain. CLOSING comes first and covers
+        every LIVE session, not merely the ones with a harvest in flight right
+        now (Devin review round 8): the pump tasks keep running during the
+        drain, so a session that was still answering when shutdown began would
+        otherwise emit its `done`, pass the closed-set check, and start a
+        harvest against a sandbox this drain is about to destroy.
+
+        Then settle in a LOOP rather than one pass: a harvest already running
+        can itself schedule a deferred re-run, and a session can leave `_live`
+        mid-drain. The loop ends when nothing is left or the budget runs out,
+        whichever comes first; anything still running past the bound is
+        cancelled and logged, because holding the lifespan open until SIGKILL
+        drains nothing at all.
+        """
+        self._harvest_rerun.clear()
+        self._harvest_closed.update(self._live.keys())
+        self._harvest_closed.update(self._harvest_tasks.keys())
+
+        deadline = None if remaining is None else time.monotonic() + max(remaining, 0.0)
+        announced = False
+        while True:
+            self._harvest_rerun.clear()
+            tasks = [t for t in self._harvest_tasks.values() if not t.done()]
+            if not tasks:
+                return
+            if not announced:
+                logger.info("shutdown: waiting for %d in-flight artifact harvest(s)", len(tasks))
+                announced = True
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left <= 0.0:
+                left = 0.0
+            _done, pending = await asyncio.wait(tasks, timeout=left)
+            if not pending:
+                continue  # re-check: a finishing harvest may have queued a re-run
+            for task in pending:
+                task.cancel()
+            logger.warning(
+                "shutdown: %d artifact harvest(s) did not finish within the drain budget — cancelled",
+                len(pending),
+            )
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait(pending, timeout=1.0)
+            return
 
     async def _cancel_prewarms(self, remaining: float | None) -> None:
         """Cancel every in-flight pre-warm and wait for them to settle.
@@ -3845,8 +3982,21 @@ class ChatManager:
                     owner = users_repo().get_by_email(live.user_email)
                     if owner:
                         attach_document_urls(frame["sources"], owner)
-            await self._broadcast(live, frame)
+            # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
+            # answerable the instant the fan-out below hands it to a sink, and
+            # the answer routes refuse an id this registry does not hold — so
+            # recording it after the fan-out (as this used to) gave a fast
+            # client a window in which its perfectly good answer came back
+            # `unknown_request`. The resolution/pop side stays below the
+            # fan-out, where it belongs: a card must not stop being answerable
+            # before its resolution has been published.
             ftype = frame.get("type")
+            if ftype in ("approval_request", "question_request"):
+                rid = frame.get("request_id")
+                if rid:
+                    pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
+                    pending[rid] = frame
+            await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
             # save. tool_result MUST ride along: a reconnect mid-turn replays
             # this buffer, and tool_calls replayed without their results left
@@ -3856,17 +4006,9 @@ class ChatManager:
             # request_id).
             if ftype in ("token", "tool_call", "tool_result"):
                 live.turn_buffer.append(frame)
-            elif ftype == "approval_request":
-                rid = frame.get("request_id")
-                if rid:
-                    live.pending_approvals[rid] = frame
             elif ftype == "approval_resolved":
                 live.pending_approvals.pop(frame.get("request_id"), None)
                 _record_approval_on_tool_call(live.turn_buffer, frame)
-            elif ftype == "question_request":
-                rid = frame.get("request_id")
-                if rid:
-                    live.pending_questions[rid] = frame
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
             elif ftype == "error":
@@ -4106,6 +4248,18 @@ class ChatManager:
         so it is re-run once when it finishes. Deferrals collapse (a flag,
         not a queue), so a chatty session can never build a backlog.
         """
+        if self._shutting_down:
+            # Nothing new once the drain is armed. Checked separately from the
+            # closed-set below because `kill()` DISCARDS a session's flag as it
+            # tears it down — during a drain that is exactly the session whose
+            # `done` must not start a harvest against a sandbox going away
+            # (Devin review round 8).
+            logger.info("artifact harvest for %s skipped — the manager is shutting down", live.chat_id)
+            return
+        if live.chat_id in self._harvest_closed:
+            # The session is being deleted; its final harvest is the delete
+            # path's own, which runs before the sandbox goes away.
+            return
         existing = self._harvest_tasks.get(live.chat_id)
         if existing is not None and not existing.done():
             self._harvest_rerun.add(live.chat_id)
@@ -4123,6 +4277,29 @@ class ChatManager:
                 self._schedule_artifact_harvest(live)
 
         task.add_done_callback(_forget)
+
+    async def quiesce_harvests(self, session_id: str) -> None:
+        """Stop this session's turn-end harvesting and wait for one in flight.
+
+        Called by `DELETE /api/v1/sessions/{id}` BEFORE its own harvest and
+        before `kill()`. The harvest gate alone is not enough there: it
+        serializes two harvests against each other, but nothing stopped a
+        background turn-end harvest from starting (or resuming from its
+        deferred re-run) after the delete's harvest returned and then reading
+        a sandbox `kill()` was already tearing down — a truncated harvest, and
+        rows for files whose bytes never made it (Devin review round 6).
+
+        Idempotent, and never raises: a delete must not fail because a
+        harvest did. The flag is cleared by `kill()`, by which point the
+        session's pump is gone and nothing can schedule another.
+        """
+        self._harvest_closed.add(session_id)
+        self._harvest_rerun.discard(session_id)
+        task = self._harvest_tasks.get(session_id)
+        if task is not None and not task.done():
+            logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
 
     async def harvest_session_now(self, session_id: str) -> HarvestSummary:
         """Serialized entry point for :meth:`_harvest_session_locked` — see
@@ -4262,8 +4439,13 @@ class ChatManager:
 
             budget = chat_session_budget(session_id)
             if budget is None:
-                # At the session cap. chat_session_budget already logged it;
-                # nothing already harvested is touched.
+                # The session's VERSION HISTORY ceiling — the only hard stop
+                # left (round 9). Being at the live cap is not one: a rewrite
+                # of a file the session already has replaces its predecessor
+                # rather than growing the live set, so the harvest still runs
+                # and refuses new names per file. `chat_session_budget` has
+                # already logged either way, and nothing already harvested is
+                # touched.
                 return _skip("at_cap", owner_user_id)
             max_bytes, max_files = budget
 
@@ -4791,6 +4973,43 @@ class ChatManager:
                 live.auto_title_started = False
                 logger.exception("auto-title scheduling failed for %s (non-fatal)", live.chat_id)
 
+    def _card_is_open(self, live: LiveSession, request_id: str, *, kind: str) -> bool:
+        """Whether ``request_id`` is a card this session is still holding.
+
+        ONE rule for both runtimes (Devin review round 3), from whichever
+        source actually knows:
+
+        * the embedded engine handle answers for itself (``knows_approval`` /
+          ``knows_question``) — it holds the parked tool call in-process and
+          drops an id it no longer has;
+        * the native runner's gate lives in another process, so the manager
+          uses its OWN registry of cards it published and has not yet seen
+          resolved (``live.pending_approvals`` / ``pending_questions``). That
+          registry is written BEFORE the fan-out (see ``_consume_frames``),
+          so every card a client can possibly have seen is in it, and the
+          runner's gate registered its future before emitting the frame, so
+          the gate knows the id at least as early as this registry does.
+
+        A probe that raises degrades to True: "cannot tell" is not "unknown",
+        and refusing a real answer is worse than writing one the destination
+        may drop.
+        """
+        attr = "knows_approval" if kind == "approval" else "knows_question"
+        knows = getattr(live.handle, attr, None)
+        if knows is not None:
+            try:
+                return bool(knows(request_id))
+            except Exception:
+                logger.warning(
+                    "%s raised for %s; treating the card as open and falling through to the write",
+                    attr,
+                    live.chat_id,
+                    exc_info=True,
+                )
+                return True
+        registry = live.pending_approvals if kind == "approval" else live.pending_questions
+        return request_id in registry
+
     async def deliver_approval_decision(
         self,
         chat_id: str,
@@ -4798,7 +5017,7 @@ class ChatManager:
         decision: str,
         *,
         sender_email: str | None = None,
-    ) -> None:
+    ) -> Delivery:
         """Route a user's approval decision to ``chat_id``'s runner.
 
         Owner path: one ``approval_decision`` stdin frame (no turn-state
@@ -4807,8 +5026,21 @@ class ChatManager:
         stream (``command="approval"``) so the owning gateway's consumer
         delivers it — same mechanism as remote kill/cancel. Unknown or
         invalid decisions harden to "deny". Audited either way.
+
+        Returns a :class:`Delivery` describing what the manager OBSERVED —
+        ``accepted_local`` (written and drained), ``published`` (handed to
+        another gateway), ``no_destination`` (no live runner and nobody else
+        owns the session), or ``failed`` (a destination existed but the write/
+        publish was not confirmed within the bound, or — for a duck-typed
+        ``knows_approval`` handle — the id was already gone). This is
+        acceptance, never proof of application: the manager cannot see
+        whether the runner is still parked on that request (spec Decision 4).
+        ``failed`` in particular does NOT mean the decision never reached the
+        sandbox — see :data:`_STDIN_DELIVERY_TIMEOUT_S`'s docstring — so a
+        caller must treat the card as unresolved-until-a-resolution-event
+        rather than retry the same decision.
         """
-        if decision not in ("allow", "allow_session", "deny"):
+        if decision not in APPROVAL_DECISIONS:
             decision = "deny"
         write_audit(
             user_email=sender_email or "",
@@ -4817,8 +5049,17 @@ class ChatManager:
         )
         live = self._live.get(chat_id)
         if live is not None and live.handle is not None:
-            await self._deliver_local_approval(live, request_id, decision)
-            return
+            # Ask the handle first, when it can answer: the engine provider
+            # drops an id it no longer holds (a duplicate, or a card this turn
+            # never raised) without posting anything upstream, so writing to
+            # stdin and reporting `accepted_local` would be a lie the route
+            # then repeats to its caller (spec Decision 5). The native runner
+            # handle has no such method, and there a duplicate is a harmless
+            # no-op at the gate — its `delivered: true` is honest.
+            if not self._card_is_open(live, request_id, kind="approval"):
+                return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+            ok = await self._deliver_local_approval(live, request_id, decision)
+            return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
         # + send_user_message owner check). Otherwise the session is dead or
@@ -4850,11 +5091,13 @@ class ChatManager:
                     chat_id,
                     owner,
                 )
-            return
+                return Delivery(DeliveryOutcome.FAILED)
+            return Delivery(DeliveryOutcome.PUBLISHED)
         logger.info(
             "approval decision for %s dropped — no live runner and no other gateway owns it",
             chat_id,
         )
+        return Delivery(DeliveryOutcome.NO_DESTINATION)
 
     async def _install_runner(self, live: LiveSession, handle) -> None:
         """Point the session at a new runner process (or at none).
@@ -4963,26 +5206,39 @@ class ChatManager:
         else:
             await self._deliver_local_approval(live, request_id, runner.UNATTENDED)
 
-    async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> None:
+    async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> bool:
+        """Write one ``approval_decision`` frame to the runner's stdin.
+
+        Returns whether the write reached the pipe. It used to swallow the
+        failure and return ``None``, which is fine for the WebSocket caller
+        (the gate's own timeout is the backstop) but leaves an HTTP answer
+        route unable to tell a delivered decision from a lost one — so the
+        outcome is propagated and the callers decide what to do with it
+        (spec Decision 3).
+        """
         payload = json.dumps({"type": "approval_decision", "request_id": request_id, "decision": decision}) + "\n"
-        try:
+
+        async def _write() -> None:
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+
+        try:
+            await asyncio.wait_for(_write(), timeout=_STDIN_DELIVERY_TIMEOUT_S)
         except Exception:
-            # Same posture as the cross-gateway forward: this runs on the
-            # WebSocket reader path, so a sandbox that died or was paused
-            # between rendering the card and the click must cost the answer,
-            # not the user's chat window. The gate's own timeout resolves the
-            # pending request either way (review finding on #1145).
+            # Same posture as the cross-gateway forward: a sandbox that died
+            # or was paused between rendering the card and the click must cost
+            # the answer, not the caller's chat window. The gate's own timeout
+            # resolves the pending request either way.
             logger.warning(
                 "approval decision for %s could not be written to the sandbox; "
                 "the pending request will fall through to the gate's own timeout",
                 live.chat_id,
                 exc_info=True,
             )
-            return
+            return False
         live.last_activity = datetime.now(UTC)
+        return True
 
     @staticmethod
     def _harden_question_answers(answers) -> dict | None:
@@ -5012,7 +5268,7 @@ class ChatManager:
         answers: dict | None = None,
         dismissed: bool = False,
         sender_email: str | None = None,
-    ) -> None:
+    ) -> Delivery:
         """Route a user's answer to a pending AskUserQuestion card to
         ``chat_id``'s runner.
 
@@ -5024,6 +5280,22 @@ class ChatManager:
         here. Audited without the answer text (an "Other" answer is free
         text the user typed; the request_id ties the audit row to the
         question if needed).
+
+        Returns a :class:`Delivery`, same acceptance-not-application contract
+        as :meth:`deliver_approval_decision` (spec Decision 4), including the
+        same caveat on ``failed`` — see :data:`_STDIN_DELIVERY_TIMEOUT_S`'s
+        docstring: it means "not confirmed within the bound", not "never
+        reached the sandbox".
+
+        The ``knows_question`` probe mirrors ``deliver_approval_decision``'s
+        ``knows_approval`` one, and exists for the same reason: the engine's
+        ``_resolve_question`` claims membership in ``pending_questions`` and
+        DROPS an id it no longer holds without posting anything upstream, so
+        writing the frame and reporting ``accepted_local`` was a lie the route
+        repeated to its caller, who then waited forever for a resolution that
+        could never arrive (Devin review round 2). An unknown id is reported
+        as ``failed``/``unknown_request`` — the same vocabulary the approval
+        route already publishes for exactly this case.
         """
         clean = self._harden_question_answers(answers)
         if clean is None:
@@ -5039,10 +5311,12 @@ class ChatManager:
         )
         live = self._live.get(chat_id)
         if live is not None and live.handle is not None:
-            await self._deliver_local_question(
+            if not self._card_is_open(live, request_id, kind="question"):
+                return Delivery(DeliveryOutcome.FAILED, "unknown_request")
+            ok = await self._deliver_local_question(
                 live, request_id, answers=None if dismissed else clean, dismissed=dismissed
             )
-            return
+            return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner — forward only when another gateway positively owns
         # the session (same posture as deliver_approval_decision).
         try:
@@ -5068,11 +5342,13 @@ class ChatManager:
                     chat_id,
                     owner,
                 )
-            return
+                return Delivery(DeliveryOutcome.FAILED)
+            return Delivery(DeliveryOutcome.PUBLISHED)
         logger.info(
             "question answer for %s dropped — no live runner and no other gateway owns it",
             chat_id,
         )
+        return Delivery(DeliveryOutcome.NO_DESTINATION)
 
     async def _deliver_local_question(
         self,
@@ -5082,10 +5358,15 @@ class ChatManager:
         answers: dict | None = None,
         dismissed: bool = False,
         unattended: bool = False,
-    ) -> None:
+    ) -> bool:
         """Write one ``question_answer`` frame to the runner's stdin.
+
         ``unattended`` is manager-originated only (see
-        :meth:`_resolve_if_unattended`) — client input can never set it."""
+        :meth:`_resolve_if_unattended`) — client input can never set it.
+        Returns whether the write reached the pipe (see
+        :meth:`_deliver_local_approval`'s docstring for why this is
+        propagated rather than swallowed — spec Decision 3).
+        """
         frame: dict = {"type": "question_answer", "request_id": request_id}
         if unattended:
             frame["unattended"] = True
@@ -5094,10 +5375,14 @@ class ChatManager:
         else:
             frame["answers"] = answers
         payload = json.dumps(frame) + "\n"
-        try:
+
+        async def _write() -> None:
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+
+        try:
+            await asyncio.wait_for(_write(), timeout=_STDIN_DELIVERY_TIMEOUT_S)
         except Exception:
             # Same posture as _deliver_local_approval: the QuestionGate's own
             # timeout resolves the pending request if the write is lost.
@@ -5107,8 +5392,9 @@ class ChatManager:
                 live.chat_id,
                 exc_info=True,
             )
-            return
+            return False
         live.last_activity = datetime.now(UTC)
+        return True
 
     async def handle_delegation(
         self,
@@ -5967,8 +6253,32 @@ class ChatManager:
         live.current_wait = new_wait
         live.tasks.append(new_wait)
 
-    async def cancel(self, chat_id: str) -> None:
-        """Cancel ``chat_id``'s in-flight turn.
+    def current_turn_id(self, chat_id: str) -> str | None:
+        """The id of the turn this process's runner is executing for
+        ``chat_id``, or ``None`` when no live session/turn is held here.
+
+        Exists so a caller that started a turn can ask, later, whether the
+        runner is STILL running that same turn before acting on it — the
+        runner is per session, not per request, so "cancel the turn I started"
+        is only safe while this is unchanged (`app/api/agent_sessions.py`'s
+        lease-loss path, Devin review round 4).
+        """
+        live = self._live.get(chat_id)
+        return live.turn_id if live is not None else None
+
+    async def cancel(self, chat_id: str, *, expected_turn_id: str | None = None) -> str:
+        """Cancel ``chat_id``'s in-flight turn. Returns what happened, one of
+        :data:`CANCEL_DELIVERED`, :data:`CANCEL_TURN_CHANGED`,
+        :data:`CANCEL_PUBLISHED` or :data:`CANCEL_NO_RUNNER`.
+
+        ``expected_turn_id`` makes this "cancel THAT turn, or nothing": the id
+        is compared against ``live.turn_id`` while holding ``_stdin_lock``,
+        the same lock a new turn holds while installing its own id
+        (``_deliver_local_user_message``). A caller that checked the id itself
+        and then called this would be checking outside the lock — a
+        replacement turn can take the lock in between and be cancelled in
+        place of the one the caller meant (Devin review round 5). Omitted, the
+        behaviour is exactly as before: cancel whatever is running.
 
         Multi-replica gate lift: a REST/webhook cancel (e.g. the Slack
         Stop button — a load-balanced HTTP POST) can land on a replica
@@ -5989,9 +6299,21 @@ class ChatManager:
                 owner = await asyncio.to_thread(routing.owner_of, chat_id)
                 if owner is not None and owner != this_gw:
                     await inbound.publish_control(chat_id, "cancel")
-            return
+                    return CANCEL_PUBLISHED
+            return CANCEL_NO_RUNNER
         payload = json.dumps({"type": "cancel"}) + "\n"
         async with live._stdin_lock:
+            # Inside the lock, never before it: this is the only point at
+            # which "the turn I mean is the turn that is running" is still
+            # true when the cancel frame goes out.
+            if expected_turn_id is not None and live.turn_id != expected_turn_id:
+                logger.info(
+                    "cancel for %s skipped — turn %s is no longer the one running (%s)",
+                    chat_id,
+                    expected_turn_id,
+                    live.turn_id,
+                )
+                return CANCEL_TURN_CHANGED
             live.handle.stdin.write(payload.encode("utf-8"))
             await live.handle.stdin.drain()
         # Synthetic tool_result so the agent's conversation history reflects
@@ -6018,6 +6340,7 @@ class ChatManager:
         # the publish itself is a no-op until the state actually moves.
         self._note_turn_outcome(live, "cancelled")
         self._publish_status(live)
+        return CANCEL_DELIVERED
 
     async def _remote_kill(self, chat_id: str, *, reason: str) -> None:
         """Execute a ``control:kill`` forwarded by a NON-owning gateway.
@@ -6170,6 +6493,11 @@ class ChatManager:
         except Exception:
             logger.warning("preview-token revocation failed for %s on kill (non-fatal)", chat_id)
         live = self._live.pop(chat_id, None)
+        # The session is gone from `_live`, so nothing can schedule another
+        # turn-end harvest for it; the `quiesce_harvests` flag has done its
+        # job and is dropped rather than accumulating one entry per deleted
+        # session for the process's lifetime.
+        self._harvest_closed.discard(chat_id)
         if live is None:
             # Multi-replica gate lift: kill() used to be process-local — a
             # DELETE /api/chat/sessions/{id}, /agnes-new, or New-session

@@ -713,12 +713,43 @@ _AGENT_ARTIFACTS_REASON = (
     "No MCP analogue by design: the download route is a binary byte-stream "
     "response (arbitrary file content + Content-Disposition), not a "
     "JSON-shaped tool result an MCP client can consume — mirrors the "
-    "existing `/api/knowledge/artifacts/{corpus_id}/download` exemption. No "
-    "CLI subcommand: unlike the create/messages/cancel legs of "
-    "`/api/v1/sessions/{id}/*` (see _AGENT_SESSION_REASON — `agnes chat` "
-    "does drive those), `agnes chat` never harvests or downloads sandbox "
-    "artifacts through the terminal REPL — this route genuinely has no CLI "
-    "caller."
+    "existing `/api/knowledge/artifacts/{corpus_id}/download` exemption. "
+    "The LIST route has a CLI caller (AG-UI approvals spec, 2026-09-15): "
+    "`agnes chat --jsonl` drives it with an `artifacts` op that GETs it "
+    "after `TURN_END` so a client can discover what the turn produced. It is "
+    "still not `_COHORT`-eligible — like its `/messages` sibling it is one "
+    "leg of a single long-lived session flow rather than a discrete "
+    "subcommand, and there is still no MCP analogue, which `_COHORT` "
+    "requires as well. The DOWNLOAD route stays CLI-unreached and "
+    "MCP-ineligible on its own terms, unaffected by the LIST route's CLI "
+    "leg: a binary byte-stream response is not a JSON-shaped tool result, "
+    "mirroring the existing "
+    "`/api/knowledge/artifacts/{corpus_id}/download` exemption."
+)
+_AGENT_APPROVAL_REASON = (
+    "answering a pending approval card raised inside an agent-API session's "
+    "own in-flight turn (AG-UI approvals spec, 2026-09-15). A HUMAN "
+    "AUTHORIZATION channel, not a discrete query or action: the route exists "
+    "only for the seconds a specific `request_id` is parked on the SSE stream "
+    "a caller is already holding open, and `agnes chat` drives it from "
+    "inside that same stream — the REPL renders the card and reads the "
+    "decision inline, and `agnes chat --jsonl` has an `approve` op — rather "
+    "than as a standalone subcommand, the same shape _AGENT_SESSION_REASON "
+    "already exempts for its `/messages` sibling. No MCP analogue, "
+    "permanently: an agent tool call that could approve its own gated tool "
+    "call is authority widening of exactly the kind _AGENT_TOKENS_REASON and "
+    "_AGENT_SCOPE_REASON exempt."
+)
+_AGENT_QUESTION_REASON = (
+    "answering a pending AskUserQuestion card on an agent-API session "
+    "(AG-UI approvals spec, 2026-09-15). A CLIENT INTERACTION channel, same "
+    "shape as _AGENT_APPROVAL_REASON above: valid only while a specific "
+    "`request_id` is parked on an open SSE stream, and `agnes chat` drives "
+    "it from inside that stream — the REPL renders numbered question cards "
+    "inline, and `agnes chat --jsonl` has an `answer` op — rather than as a "
+    "standalone subcommand. No MCP analogue: an agent answering the "
+    "question it just asked a human is not an interaction, it is the absence "
+    "of one."
 )
 _AGENT_MEMORY_WRITE_REASON = (
     "the 'remember' tool (agent-api V1c Task 4) — an in-sandbox agent's own "
@@ -1294,6 +1325,8 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
+    "/api/v1/sessions/{session_id}/approvals/{request_id}": _AGENT_APPROVAL_REASON,
+    "/api/v1/sessions/{session_id}/questions/{request_id}": _AGENT_QUESTION_REASON,
     "/api/v1/sessions/{session_id}/artifacts": _AGENT_ARTIFACTS_REASON,
     "/api/v1/sessions/{session_id}/artifacts/{artifact_id}": _AGENT_ARTIFACTS_REASON,
     "/api/v1/sessions/{session_id}/memories": _AGENT_MEMORY_WRITE_REASON,

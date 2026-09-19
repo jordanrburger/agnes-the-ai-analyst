@@ -39,6 +39,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Self
+from urllib.parse import parse_qs
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -126,6 +127,19 @@ class _Handler(BaseHTTPRequestHandler):
         s.requests.append(("GET", self.path, {}))
         if self.path == "/api/chat/sessions":
             return self._json(200, s.script["sessions_rows"])
+        path, _, query = self.path.partition("?")
+        if path.startswith("/api/v1/sessions/") and path.endswith("/artifacts"):
+            # The listing is paged, so this fake pages too: `artifacts_pages`
+            # maps a cursor (`None` for the first page) to the envelope to
+            # serve, and `artifacts_body` remains the single-page default.
+            pages = s.script.get("artifacts_pages")
+            if pages is not None:
+                cursor = parse_qs(query).get("cursor", [None])[0]
+                body = pages.get(cursor)
+                if body is None:
+                    return self._json(400, {"detail": {"code": "invalid_cursor"}})
+                return self._json(s.script["artifacts_status"], body)
+            return self._json(s.script["artifacts_status"], s.script["artifacts_body"])
         if self.path.startswith("/api/v1/sessions/"):
             return self._json(
                 s.script["get_status"],
@@ -161,6 +175,14 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(s.script["create_status"], {"detail": {"code": "agent_not_found"}})
         if self.path.endswith("/messages"):
             return self._stream_turn(s)
+        if "/approvals/" in self.path:
+            if s.script.get("answer_hold") is not None:
+                s.script["answer_hold"].wait(30)
+            return self._json(s.script["approve_status"], s.script["approve_body"])
+        if "/questions/" in self.path:
+            if s.script.get("answer_hold") is not None:
+                s.script["answer_hold"].wait(30)
+            return self._json(s.script["answer_status"], s.script["answer_body"])
         if self.path.endswith("/cancel"):
             # Set BEFORE the hold: the CLI's local pending-cancel reservation
             # (a synchronous, in-process state-lock update) always happens
@@ -283,8 +305,11 @@ class FakeAgnes:
     needs the CLI to be mid-turn waits for that, rather than inferring it
     from a record that happens to have arrived;
     `create_hold` / `messages_hold` / `upload_hold` / `cancel_hold` /
-    `delete_hold` are per-scenario `threading.Event`s the test installs
-    into `.script` to hold a specific request open at a specific point.
+    `delete_hold` / `answer_hold` are per-scenario `threading.Event`s the
+    test installs into `.script` to hold a specific request open at a
+    specific point (`answer_hold` blocks both `/approvals/` and
+    `/questions/` responses, for exercising the CLI's answer-lane
+    backpressure).
     `.cancel_received` is set the instant a `/cancel` request arrives
     (before any `cancel_hold` wait) — a test can block on it for a
     deterministic proof that the CLI's local pending-cancel state is
@@ -328,6 +353,15 @@ class FakeAgnes:
             "create_hold": None,
             "messages_hold": None,
             "upload_hold": None,
+            "approve_status": 202,
+            "approve_body": {"delivered": True, "outcome": "accepted_local"},
+            "answer_status": 202,
+            "answer_body": {"delivered": True, "outcome": "accepted_local"},
+            "answer_hold": None,
+            "artifacts_status": 200,
+            "artifacts_body": {"data": [], "has_more": False, "next_cursor": None},
+            # cursor (None for the first page) -> envelope; None disables paging
+            "artifacts_pages": None,
         }
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None

@@ -127,3 +127,45 @@ def test_send_json_blocks_then_succeeds_once_consumer_drains():
         return [frame async for frame in sink]
 
     assert asyncio.run(_run()) == [{"type": "token", "content": "2"}]
+
+
+def test_streaming_sink_is_not_approval_capable_by_default():
+    # Opt-in on purpose: ChatManager._approval_attended reads this attribute
+    # off every attached sink, and a sink that cannot carry a decision back
+    # must never claim a card nobody can answer.
+    assert StreamingSink().supports_approvals is False
+
+
+def test_streaming_sink_advertises_approvals_when_asked():
+    assert StreamingSink(supports_approvals=True).supports_approvals is True
+
+
+def test_an_overflowed_sink_stops_advertising_approvals():
+    """Devin review, "Overflowed streams strand new cards": after sustained
+    overflow this sink accepts nothing — `send_json` is a no-op and the
+    consumer is being handed the terminal `stream_overflow` error. Claiming
+    `supports_approvals` there made `ChatManager._approval_attended` stamp a
+    LATER card attended, so it skipped the unattended resolution and the turn
+    waited out the card's full timeout for an answer nobody could send."""
+
+    async def _run():
+        sink = StreamingSink(maxsize=1, put_timeout_s=0.05, supports_approvals=True)
+        assert sink.supports_approvals is True
+        await sink.send_json({"type": "ready"})
+        await sink.send_json({"type": "token", "content": "times-out"})  # marks it overflowed
+        assert sink._overflowed is True
+        return sink.supports_approvals
+
+    assert asyncio.run(_run()) is False
+
+
+def test_a_closed_sink_stops_advertising_approvals():
+    """Same rule for the ordinary end of a turn: once closed, `send_json` is
+    a no-op, so this sink is not a card recipient either."""
+
+    async def _run():
+        sink = StreamingSink(supports_approvals=True)
+        await sink.close()
+        return sink.supports_approvals
+
+    assert asyncio.run(_run()) is False
