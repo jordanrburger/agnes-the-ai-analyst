@@ -126,7 +126,9 @@ def _replies_label(count: int) -> str:
 def report(
     title: str = typer.Argument(..., help="One line: what is wrong"),
     body: str | None = typer.Option(None, "-m", "--body", help="What happened"),
-    url: str | None = typer.Option(None, "--url", help="Page or object the problem is about"),
+    url: str | None = typer.Option(
+        None, "--url", help="URL of the page the problem is on (http/https, or a path on this instance)"
+    ),
     screenshot: Path | None = typer.Option(None, "--screenshot", exists=True, dir_okay=False, help="PNG to attach"),
     attach_doctor: bool = typer.Option(
         False, "--attach-doctor", help="Embed the client section of `agnes doctor` (auth/workspace/local-delivery)"

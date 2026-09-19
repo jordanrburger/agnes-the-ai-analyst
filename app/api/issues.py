@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -126,6 +127,74 @@ def _clean(value: str | None) -> str | None:
         return None
     s = value.strip()
     return s or None
+
+
+#: The URL schemes a stored ``page_url`` may carry.
+#:
+#: The field is rendered as the drawer's "Page" anchor, in the signed-in
+#: session of whoever opens the report — the admin queue at ``/admin/issues``
+#: and the reporter's own ``/me/issues``, which share one ``renderContext``
+#: (``js/issue_pages.js``) outside its ``IS_ADMIN`` branch. And it is
+#: client-supplied on every write path that reaches it: the web dialog
+#: fills it from ``window.location.href``, but ``POST /api/issues`` is what
+#: the MCP ``report_issue`` tool and ``agnes issue report`` call, with
+#: whatever the caller passed. That renderer refuses an unsafe destination
+#: too (``safeUrl`` in ``js/issue_markdown.js``). Refusing here as well is
+#: not the same guard twice: it is what keeps the scheme out of the ROW, and
+#: the row has two readers that are not that renderer — the operator webhook
+#: mirror (``app.services.issue_notifier``) and the support forwarder
+#: (``app.services.support_sender``), each of which hands the URL to a chat
+#: client or an external tracker that links it under rules neither of them
+#: controls.
+#:
+#: Same answer as ``safeUrl``, deliberately: http, https, mailto, or no
+#: scheme at all, which is a path relative to this instance. See that
+#: function for why a protocol-relative ``//host`` and its backslash
+#: spellings are refused with the script schemes. The two cannot share a
+#: definition across the language boundary, so what they share instead is the
+#: corpus that judges them: ``tests/helpers/unsafe_urls.py`` drives both.
+_SAFE_URL_SCHEMES = frozenset({"http", "https", "mailto"})
+_URL_SCHEME = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):")
+_PROTOCOL_RELATIVE = re.compile(r"^[/\\][/\\]")
+
+#: Everything a browser ignores while resolving a scheme. ``java\tscript:``
+#: navigates, so it has to be JUDGED as the ``javascript:`` it is rather than
+#: as the harmless-looking string a prefix test on the raw value sees. Wider
+#: than the JS probe's ``[\u0000-\u0020\u007f]`` by non-ASCII whitespace and
+#: the BOM, which ``safeUrl`` drops in its ``trim()`` instead — a character
+#: in neither set can be part of a scheme, so the server reads a scheme
+#: wherever the renderer does and sometimes where it does not. Strictly the
+#: safe direction: nothing stored here is a destination that renderer would
+#: then refuse to link.
+_SCHEME_NOISE = re.compile(r"[\s\x00-\x20\x7f\ufeff]")
+
+
+def _page_url(value: str | None) -> str | None:
+    """Trimmed ``page_url``, or a typed 400 when the drawer could not link it.
+
+    Refused rather than quietly nulled. The caller believes they attached the
+    page the problem is on, and a 201 that silently dropped it is worse for
+    them than an error naming what to send: a CLI user re-runs, and an agent
+    reading the typed code retries without the field. It is also what the
+    rest of this endpoint does with a value it cannot accept
+    (``context_too_large``).
+
+    The probe is thrown away and the ORIGINAL is what gets stored — stripping
+    for real would rewrite legitimate destinations."""
+    url = _clean(value)
+    if url is None:
+        return None
+    probe = _SCHEME_NOISE.sub("", url)
+    scheme = _URL_SCHEME.match(probe)
+    ok = scheme.group(1).lower() in _SAFE_URL_SCHEMES if scheme else not _PROTOCOL_RELATIVE.match(probe)
+    if not ok:
+        raise _err(
+            400,
+            "invalid_page_url",
+            "page_url must be http, https, mailto, or a path relative to this instance",
+            "it is rendered as a link in the issue drawer, so a destination that cannot be one is not stored",
+        )
+    return url
 
 
 def _cap_context(ctx: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -288,6 +357,9 @@ async def create_issue(
     title = _clean(body.title)
     if not title:
         raise _err(400, "missing_title", "title is required")
+    # Before the context walk: a refused page_url should not first pay for
+    # capping and re-encoding up to 32 KB of context it is about to discard.
+    page_url = _page_url(body.page_url)
     context = {**(_cap_context(body.context) or {}), **{k: v for k, v in _server_context(request).items() if v}}
     row = repo.create(
         title=title,
@@ -296,7 +368,7 @@ async def create_issue(
         created_by=reporter_id,
         created_by_email=reporter_email,
         source_surface=_surface(request),
-        page_url=_clean(body.page_url),
+        page_url=page_url,
         context=context,
         # Persisted, because the send queue is the other reader: without it a
         # worker tick cannot tell a report awaiting an upload from any other

@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.unsafe_urls import UNSAFE_DESTINATIONS
+
 ROOT = Path(__file__).resolve().parents[1]
 MARKDOWN_JS = ROOT / "app" / "web" / "static" / "js" / "issue_markdown.js"
 PAGES_JS = ROOT / "app" / "web" / "static" / "js" / "issue_pages.js"
@@ -216,24 +218,7 @@ def test_a_soft_line_break_stays_a_newline_in_the_text():
 # ── A javascript: link is neutralised ─────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    "destination",
-    [
-        "javascript:alert(1)",
-        "JaVaScRiPt:alert(1)",
-        "java\u0001script:alert(1)",
-        "  javascript:alert(1)",
-        "data:text/html;base64,PHNjcmlwdD4=",
-        "vbscript:msgbox(1)",
-        "//evil.example.com/landing",
-        # A backslash is a slash to the URL parser's relative-slash state, so
-        # each of these resolves to https://evil.example.com/ exactly as the
-        # protocol-relative form above does.
-        "/\\evil.example.com/landing",
-        "\\\\evil.example.com/landing",
-        "\\/evil.example.com/landing",
-    ],
-)
+@pytest.mark.parametrize("destination", UNSAFE_DESTINATIONS)
 def test_an_unsafe_destination_never_becomes_a_link(destination: str):
     """No anchor at all, and the source text left standing where the link
     would have been — a reader can then see exactly what was written rather
@@ -549,8 +534,12 @@ def _render_into(text: str, prior: str = "") -> dict:
         + "globalThis.window = {AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown};\n"
         + _function_source("renderMarkdownInto")
         + "\nvar box = document.createElement('div');\n"
-        + "box.textContent = " + json.dumps(prior) + ";\n"
-        + "renderMarkdownInto(box, " + json.dumps(text) + ");\n"
+        + "box.textContent = "
+        + json.dumps(prior)
+        + ";\n"
+        + "renderMarkdownInto(box, "
+        + json.dumps(text)
+        + ");\n"
         + "process.stdout.write(JSON.stringify(tree(box)));\n"
     )
     return json.loads(_node_run(script))
@@ -641,3 +630,67 @@ def test_the_reply_box_says_markdown_works(seeded_app, monkeypatch, path: str, t
     # Backticks are the documented escape hatch, and the only one there is:
     # the renderer has no backslash escapes.
     assert "backticks" in resp.text
+
+
+# ── The drawer's "Page" link goes through the same allowlist ──────────────
+#
+# `row.page_url` is not markdown, but it is the other destination on this
+# page that the instance did not choose: the web dialog fills it from
+# `window.location.href`, while `POST /api/issues` and the MCP `report_issue`
+# tool store whatever the caller passed (#2643). It is rendered as an anchor
+# in the admin queue for an admin to click in their own session.
+
+
+def _render_context(row: dict, *, renderer: bool = True) -> dict:
+    """The context <dl> the SHIPPED `renderContext` builds for one row."""
+    window = "{AgnesIssueMarkdown: globalThis.AgnesIssueMarkdown}" if renderer else "{}"
+    script = (
+        DOM_SHIM
+        + MARKDOWN_JS.read_text(encoding="utf-8")
+        + "globalThis.window = "
+        + window
+        + ";\n"
+        # `renderContext` paints into two elements it looks up by id, so the
+        # stand-in hands it two it can find and nothing else.
+        + """
+var boxes = {
+  "iss-detail-context": document.createElement("dl"),
+  "iss-detail-errors": document.createElement("div"),
+};
+document.getElementById = function (id) { return boxes[id]; };
+"""
+        + "".join(_function_source(name) for name in ("absTime", "el", "safeHref", "renderContext"))
+        + "\nrenderContext("
+        + json.dumps(row)
+        + ');\nprocess.stdout.write(JSON.stringify(tree(boxes["iss-detail-context"])));\n'
+    )
+    return json.loads(_node_run(script))
+
+
+@pytest.mark.parametrize("destination", UNSAFE_DESTINATIONS)
+def test_an_unsafe_page_url_renders_as_text_and_not_as_an_anchor(destination: str):
+    """Same answer the comment renderer gives a destination it refuses: no
+    anchor at all, and the URL left standing as its own text so an admin can
+    see exactly what was filed."""
+    dl = _render_context({"page_url": destination, "context_json": {}})
+    assert elements(dl, "a") == []
+    assert destination in text_of(dl)
+
+
+@pytest.mark.parametrize("destination", ["/chat?session=abc", "https://agnes.example.com/admin/tables"])
+def test_the_page_a_reporter_was_actually_on_is_still_a_link(destination: str):
+    dl = _render_context({"page_url": destination, "context_json": {}})
+    anchors = elements(dl, "a")
+    assert [a["attrs"]["href"] for a in anchors] == [destination]
+    assert text_of(anchors[0]) == destination
+    assert anchors[0]["attrs"]["target"] == "_blank"
+
+
+def test_the_page_link_is_not_built_when_the_allowlist_did_not_load():
+    """This is also the test that there is no SECOND allowlist in
+    issue_pages.js: with issue_markdown.js absent the only way an anchor
+    could still appear is a private copy of the rules, and a copy is how one
+    of the two ends up still admitting what the other has dropped."""
+    dl = _render_context({"page_url": "https://agnes.example.com/chat", "context_json": {}}, renderer=False)
+    assert elements(dl, "a") == []
+    assert "https://agnes.example.com/chat" in text_of(dl)
