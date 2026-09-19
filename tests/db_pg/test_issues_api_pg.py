@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.helpers.unsafe_urls import UNSAFE_DESTINATIONS
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 BAD_PNG = b"\xff\xd8\xff" + b"\x00" * 16  # JPEG magic, not PNG
 
@@ -569,43 +571,25 @@ def test_the_refusal_reads_the_same_whichever_ref_form_missed(state_backend, see
 # it (#2643). The render path refuses an unsafe destination; these pin that
 # no row carries one in the first place, which is what also protects the
 # webhook mirror and the support forwarder, neither of which is that renderer.
-@pytest.mark.parametrize(
-    "destination",
-    [
-        "javascript:alert(1)",
-        "JaVaScRiPt:alert(1)",
-        "java\u0001script:alert(1)",
-        "  javascript:alert(1)",
-        "data:text/html;base64,PHNjcmlwdD4=",
-        "vbscript:msgbox(1)",
-        "//evil.example.com/landing",
-        "/\\evil.example.com/landing",
-        "\\\\evil.example.com/landing",
-    ],
-)
-def test_a_page_url_the_drawer_could_not_link_never_reaches_the_row(state_backend, seeded_app_both, destination):
+#
+# One loop rather than a parametrize: `seeded_app_both` is function-scoped and
+# builds the whole app, so ten destinations would be ten app builds per
+# backend to exercise one pure function. The destination is in every assertion
+# message, so a failure still names which spelling got through.
+def test_a_page_url_the_drawer_could_not_link_never_reaches_the_row(state_backend, seeded_app_both):
     if state_backend != "pg":
         pytest.skip("PG-only feature")
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
-    r = c.post("/api/issues", json={"title": "x", "page_url": destination}, headers=tok)
-    assert r.status_code == 400, r.text
-    assert r.json()["detail"]["error"] == "invalid_page_url"
-    # Refused, not stored-and-hidden: nothing was written.
+    for destination in UNSAFE_DESTINATIONS:
+        r = c.post("/api/issues", json={"title": "x", "page_url": destination}, headers=tok)
+        assert r.status_code == 400, f"{destination!r}: {r.text}"
+        assert r.json()["detail"]["error"] == "invalid_page_url", destination
+    # Refused, not stored-and-hidden: none of them was written.
     assert c.get("/api/issues/mine", headers=tok).json()["count"] == 0
 
 
-@pytest.mark.parametrize(
-    "destination",
-    [
-        "/chat?session=abc",
-        "https://agnes.example.com/admin/tables",
-        "http://localhost:8000/me/issues",
-        "mailto:support@example.com",
-        "?tab=queue",
-    ],
-)
-def test_the_page_urls_a_real_client_sends_are_still_accepted(state_backend, seeded_app_both, destination):
+def test_the_page_urls_a_real_client_sends_are_still_accepted(state_backend, seeded_app_both):
     """The web dialog sends an absolute URL, `agnes issue report --url` and
     the MCP tool usually send a path. Both have to keep working, or the check
     has taken the context away instead of the scheme."""
@@ -613,6 +597,13 @@ def test_the_page_urls_a_real_client_sends_are_still_accepted(state_backend, see
         pytest.skip("PG-only feature")
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
 
-    r = c.post("/api/issues", json={"title": "x", "page_url": destination}, headers=tok)
-    assert r.status_code == 201, r.text
-    assert r.json()["page_url"] == destination
+    for destination in (
+        "/chat?session=abc",
+        "https://agnes.example.com/admin/tables",
+        "http://localhost:8000/me/issues",
+        "mailto:support@example.com",
+        "?tab=queue",
+    ):
+        r = c.post("/api/issues", json={"title": "x", "page_url": destination}, headers=tok)
+        assert r.status_code == 201, f"{destination!r}: {r.text}"
+        assert r.json()["page_url"] == destination

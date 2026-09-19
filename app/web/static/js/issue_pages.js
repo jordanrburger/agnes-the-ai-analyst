@@ -167,18 +167,15 @@
   // The destination for a link whose URL this page did not choose, or null
   // when there is none to trust. `row.page_url` is the one such value the
   // drawer renders: the web dialog fills it from `window.location.href`, but
-  // it is client-supplied on every write path that reaches it, including
-  // `POST /api/issues` and the MCP `report_issue` tool, so a browser-captured
-  // value is a convention rather than a constraint.
+  // it is client-supplied on every write path that reaches it, so a
+  // browser-captured value is a convention rather than a constraint.
   //
-  // The allowlist is the renderer's `safeUrl` — the same one every link in a
-  // comment body already goes through — read off `window` at call time for
-  // the reason `renderMarkdownInto` does. A second copy here would be two
-  // allowlists on one page, which is the drift where one of them keeps
-  // admitting a scheme the other has dropped. With issue_markdown.js absent
-  // there is no allowlist to consult, so there is no anchor either: the URL
-  // renders as the text it is, which is what the comment renderer does with
-  // a destination it refuses.
+  // The allowlist is the renderer's `safeUrl`, the same one every link in a
+  // comment body goes through, read off `window` at call time for the reason
+  // `renderMarkdownInto` does. With issue_markdown.js absent there is no
+  // allowlist to consult, so there is no anchor either: the URL renders as
+  // the text it is, which is what the comment renderer does with a
+  // destination it refuses.
   function safeHref(raw) {
     var md = window.AgnesIssueMarkdown;
     return md && md.safeUrl ? md.safeUrl(raw) : null;
