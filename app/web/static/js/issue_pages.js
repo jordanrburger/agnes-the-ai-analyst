@@ -15,6 +15,10 @@
  *                                               auth, when screenshot_path
  *                                               is set)
  *
+ * `?report=<ref>` on either page opens one report straight from a link (an
+ * email, a Slack mirror, a colleague's paste) — through the drawer that is
+ * already there, not a second route or a second panel. See "Deep link" below.
+ *
  * DOM is built with createElement/textContent throughout, never innerHTML,
  * for anything a reporter typed (title, body, comment text, the reporter's
  * own email) — the same rule issue_report.js follows for its fallback
@@ -199,6 +203,53 @@
     });
   }
 
+  // ── Deep link ─────────────────────────────────────────────────────────
+  //
+  // One report, reachable by URL. `?report=<ref>` is resolved by the DETAIL
+  // endpoint, not by scanning the rendered table: the list is filtered (it
+  // opens on "Open" and stops at 200 rows), and the report a notification
+  // links to is very often the one that was just resolved — so a row-scan
+  // would miss exactly the case the link exists for. `GET /api/issues/{id}`
+  // already accepts the `iss_` id or the number interchangeably, so both
+  // spellings work with nothing here to tell them apart.
+  //
+  // The list's own filter is left alone: it is the reader's control, and a
+  // link should not silently repoint it.
+  var REPORT_PARAM = "report";
+
+  function linkedReport() {
+    try {
+      var ref = new URL(window.location.href).searchParams.get(REPORT_PARAM);
+      return (ref || "").trim() || null;
+    } catch (e) {
+      // A location we cannot parse must not cost the page its list.
+      return null;
+    }
+  }
+
+  // Keep `?report=` aligned with the OPEN drawer so the address bar is
+  // copyable — the same `replaceState` pattern (and the same reason for it)
+  // as chat.js::_syncSessionUrl: this page wires no `popstate` handler, so
+  // `pushState` would only leave Back walking through every report opened on
+  // the way here. Pass a falsy `ref` to clear it, which is what closing does.
+  function syncReportUrl(ref) {
+    try {
+      var u = new URL(window.location.href);
+      // Nothing to write when the address bar already says this — which is
+      // the common case on a deep-linked load (the param we would set is the
+      // one we just read) and on reopening the same row. `replaceState` is
+      // main-thread work and browsers rate-limit it, so the comparison is
+      // the same one admin_access.js::syncUrl makes.
+      if ((u.searchParams.get(REPORT_PARAM) || null) === (ref || null)) return;
+      if (ref) u.searchParams.set(REPORT_PARAM, ref);
+      else u.searchParams.delete(REPORT_PARAM);
+      window.history.replaceState({}, "", u.toString());
+    } catch (e) {
+      // Best-effort: a URL (or a `history`) that will not round-trip must
+      // never break the drawer it was only describing.
+    }
+  }
+
   // ── List ──────────────────────────────────────────────────────────────
 
   function loadList() {
@@ -290,8 +341,28 @@
 
   // ── Detail drawer ────────────────────────────────────────────────────
 
+  // Everything that is NOT a definite "this report is not yours / not there":
+  // a status that establishes nothing (401, 500, 501) and no answer at all.
+  // The drawer stays saying so and a link's own `?report=` is left where it
+  // is, because reloading it is the reader's move and it may well work. One
+  // function so the two cannot drift into describing the same situation
+  // differently.
+  function indeterminate(detail) {
+    document.getElementById("iss-detail-title").textContent = "Couldn't load";
+    document.getElementById("iss-detail-sub").textContent = detail;
+  }
+
   function openDetail(id) {
     currentDetailId = id;
+    // The address bar must never name a DIFFERENT report than the drawer is
+    // now about. Writing `id` here instead would advertise something no
+    // server has confirmed (that is why the write lives in the success
+    // branch), so the stale one is CLEARED rather than replaced: open A, then
+    // click B and have B fail to load, and the URL still said A — reloading
+    // the page the reader was looking at silently opened something else
+    // (Devin Review). A deep link opening the report it already names is
+    // unchanged by this, since the param and the id agree.
+    if (linkedReport() !== id) syncReportUrl(null);
     var generation = ++detailGeneration;
     var dlg = document.getElementById("iss-detail");
     var loading = document.getElementById("iss-detail-loading");
@@ -319,12 +390,49 @@
       // abandoned request through either (#2402).
       if (generation !== detailGeneration) return;
       loading.hidden = true;
+      if (res.status === 404) {
+        // The one status that settles the question. ONE answer to it too,
+        // whichever way the drawer was opened: land on the list, and drop the
+        // dead `?report=` so a reload does not retry it. There is nothing on
+        // this screen for the reader to act on, and keying this on how they
+        // arrived would mean the same id behaves one way clicked and another
+        // way reloaded from the address bar.
+        //
+        // Deliberately the client's own sentence rather than the server's.
+        // The 404 quotes the ref back ("No issue 'x' you can see."), and the
+        // ref can now come from a link anyone can send — relaying it would
+        // render a stranger's text, unbounded, on the reader's screen. It
+        // also carries nothing extra: the 404 reads the same for an id that
+        // does not exist and one that belongs to someone else (issues.py::
+        // _owned_or_admin, ids must not be probeable), which is what stops a
+        // link being a way to find out which.
+        closeDetail();
+        toast("warn", "That report isn't available.");
+        return;
+      }
       if (res.status !== 200) {
-        document.getElementById("iss-detail-title").textContent = "Not found";
-        document.getElementById("iss-detail-sub").textContent = detailMessage(res.body, "This report could not be loaded.");
+        // Anything else establishes NOTHING about the report — a 401 is an
+        // expired session, a 500 is transient, a 501 is the backend. Closing
+        // on those would throw away a link that is still good, and a reload
+        // could no longer retry it (Devin Review). Same treatment as no
+        // answer at all, below: keep the drawer, keep the link, say so.
+        indeterminate(detailMessage(res.body, "This report could not be loaded — try again."));
         return;
       }
       content.hidden = false;
+      // The address bar names the report only once the server has confirmed
+      // it, and names it by the CANONICAL id: `?report=42` is a legal way to
+      // ask (the endpoint resolves both), but one report should have one
+      // shareable URL, and writing the param up front would advertise a link
+      // to a drawer that then failed to load. Same order as chat.js, which
+      // writes `?session=` from the conversation rather than from the click.
+      syncReportUrl(res.body && res.body.id ? res.body.id : id);
+      // Re-pin to the canonical id for the same reason: `bumpReplyCount`
+      // matches a row's `data-id`, which is always the `iss_` id, so left as
+      // the raw ref a comment posted from a `?report=42` link silently failed
+      // to update the Replies cell. Safe here — the generation guard above
+      // has already dropped any response that no longer owns the drawer.
+      if (res.body && res.body.id) currentDetailId = res.body.id;
       currentDetailRow = res.body;
       renderDetail(currentDetailRow);
     }).catch(function () {
@@ -332,9 +440,7 @@
       // so without this the drawer sat on "Loading…" for good (#2402).
       if (generation !== detailGeneration) return;
       loading.hidden = true;
-      document.getElementById("iss-detail-title").textContent = "Couldn't load";
-      document.getElementById("iss-detail-sub").textContent =
-        "The report could not be fetched — check your connection and try again.";
+      indeterminate("The report could not be fetched — check your connection and try again.");
     });
   }
 
@@ -347,15 +453,19 @@
     detailGeneration++;
     currentDetailId = null;
     currentDetailRow = null;
+    syncReportUrl(null);
   }
 
   function renderDetail(row) {
     document.getElementById("iss-detail-title").textContent = issueRef(row) + " " + (row.title || "");
-    // The title names the tracker's key once there is one, and no lookup
-    // surface accepts that key: `repo.get()` resolves a number or an `iss_…`
-    // id, never `SUP-123`. So when the key is on screen the local number goes
-    // here — otherwise the identifier a reporter reads is one no command they
-    // can run will take.
+    // The title names the tracker's key once there is one, and `repo.get()`
+    // now resolves that key as well as a number and an `iss_…` id — so it IS
+    // an identifier a reader can act on. The local number still goes here,
+    // for the two cases the key cannot cover: a key that collides with
+    // another report's (ambiguous keys resolve to nothing, by design) and one
+    // carrying punctuation a URL path segment will not take. The number is
+    // the identifier a report has from the moment it is filed and never
+    // loses.
     document.getElementById("iss-detail-sub").textContent =
       (row.external_key ? "#" + row.number + " · " : "") +
       "Reported " + relTime(row.created_at) + " · " + row.source_surface + " · last activity " + relTime(row.last_activity_at);
@@ -819,4 +929,10 @@
   }
 
   loadList();
+
+  // Independent of the list on purpose: the drawer's own fetch is what
+  // decides whether the report is reachable, so the link opens at the same
+  // speed whether or not the table has painted.
+  var linked = linkedReport();
+  if (linked) openDetail(linked);
 })();

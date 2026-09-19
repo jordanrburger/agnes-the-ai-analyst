@@ -488,3 +488,77 @@ def test_any_external_category_sees_a_stored_one(state_backend, seeded_app_both)
         external_key="SUP-123",
     )
     assert repo.any_external_category() is True
+
+
+def test_a_tracker_key_is_not_a_way_past_the_owner_boundary(state_backend, seeded_app_both):
+    """A third way to name a report must not be a way to READ one.
+
+    `get` resolves the tracker key alongside the number and the `iss_` id, and
+    it resolves only — `_owned_or_admin` runs on whatever row comes back. So a
+    tracker key reaches exactly what an `iss_` id for the same report reaches:
+    404 for the analyst, the report for an admin.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from src.repositories import issue_reports_repo
+
+    repo = issue_reports_repo()
+    c = seeded_app_both["client"]
+    theirs = repo.create(
+        title="theirs",
+        body=None,
+        kind="bug",
+        created_by="other-user",
+        created_by_email=None,
+        source_surface="web",
+        page_url=None,
+        context=None,
+    )
+    assert repo.mark_external_filed(theirs["id"], external_key="TEAG-500")
+
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    assert c.get("/api/issues/TEAG-500", headers=analyst).status_code == 404
+    assert c.get(f"/api/issues/{theirs['id']}", headers=analyst).status_code == 404
+    assert c.get("/api/issues/TEAG-500", headers=admin).status_code == 200, "an admin sees it by key too"
+
+
+def test_the_refusal_reads_the_same_whichever_ref_form_missed(state_backend, seeded_app_both):
+    """The 404 is written so a link is never a way to find out whether a
+    report exists. A third lookup path must not leak that distinction — not
+    through the wording, not through the error shape, not through the status.
+
+    Four refusals here: someone else's report by id and by tracker key, and a
+    ref of each form that matches nothing at all. Only the echoed ref differs,
+    and it is the caller's own input.
+    """
+    if state_backend != "pg":
+        pytest.skip("PG-only feature")
+    from src.repositories import issue_reports_repo
+
+    repo = issue_reports_repo()
+    c = seeded_app_both["client"]
+    theirs = repo.create(
+        title="theirs",
+        body=None,
+        kind="bug",
+        created_by="other-user",
+        created_by_email=None,
+        source_surface="web",
+        page_url=None,
+        context=None,
+    )
+    assert repo.mark_external_filed(theirs["id"], external_key="TEAG-501")
+    tok = _auth(seeded_app_both["analyst_token"])
+
+    def refusal(ref: str) -> dict:
+        r = c.get(f"/api/issues/{ref}", headers=tok)
+        assert r.status_code == 404, r.text
+        body = r.json()
+        # The ref is the caller's own input; everything else must be identical.
+        return {**body["detail"], "message": body["detail"]["message"].replace(ref, "<ref>")}
+
+    hidden_by_key = refusal("TEAG-501")
+    hidden_by_id = refusal(theirs["id"])
+    absent_key = refusal("TEAG-999")
+    absent_id = refusal("iss_nope")
+    assert hidden_by_key == hidden_by_id == absent_key == absent_id

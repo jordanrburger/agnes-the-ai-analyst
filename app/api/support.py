@@ -195,6 +195,25 @@ def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> 
     return value
 
 
+def _canonical_key(value: str | None) -> str | None:
+    """The tracker's key, stored the way every surface hands it back.
+
+    This is the only place the key ENTERS, and every surface that offers it
+    to a reader trims what they give back: the drawer, `agnes issue show`,
+    the `?report=` deep link, the MCP tools. Stored padded, the key shown and
+    the key stored differ and nobody can act on what they see — the lookup's
+    own `BTRIM` (`IssueReportsPgRepository.get`) is the belt to this brace.
+
+    Deliberately NOT folded into `_text`: that is shared with the comment
+    BODY, which is the tracker user's prose. Trimming an identifier is
+    canonicalization; trimming prose is editing it, and this receiver has no
+    business doing that silently. Blank is already `None` by the time it gets
+    here (`_text`'s `required=False` branch), which must stay — `''` reads as
+    externally managed to `resolve()`'s `external_key IS NULL` guard.
+    """
+    return value.strip() if value else None
+
+
 def _comment(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise _Invalid("each comment must be an object")
@@ -225,7 +244,9 @@ def _change(raw: Any) -> dict[str, Any]:
         raise _Invalid("comments must be a list")
     return {
         "issue_id": _text(raw.get("issue_id"), "issue_id", max_length=_MAX_ID),
-        "external_key": _text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID),
+        "external_key": _canonical_key(
+            _text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID)
+        ),
         "status": status,
         "external_category": _text(raw.get("category"), "category", required=False, max_length=_MAX_NAME),
         "external_updated_at": _timestamp(raw.get("updated_at"), "updated_at"),

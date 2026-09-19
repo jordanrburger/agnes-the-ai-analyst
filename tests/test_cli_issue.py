@@ -329,3 +329,39 @@ def test_admin_resolve_not_found(runner, fake_api):
     r = runner.invoke(app, ["admin", "issue", "resolve", "999"])
     assert r.exit_code == 1
     assert "agnes admin issue list" in r.stderr
+
+
+class TestARefIsSafeInAUrlPathSegment:
+    """A tracker key's alphabet is the TRACKER's, not ours.
+
+    `external_key` is validated only as a non-blank string of at most 128
+    characters (`app/api/support.py::_text`), so once `get` started resolving
+    it, the CLI could be handed punctuation that re-shapes the request rather
+    than naming a report — an unencoded `?` starts a query string and an
+    unencoded `#` a fragment. The MCP tools already percent-encoded
+    (`foundation_tools.py::_issue_ref`); these two did not. (Devin Review.)
+    """
+
+    def _refs(self):
+        from cli.commands.admin_issue import _ref as admin_ref
+        from cli.commands.issue import _ref as issue_ref
+
+        return (issue_ref, admin_ref)
+
+    def test_punctuation_is_encoded_not_interpolated(self):
+        for ref in self._refs():
+            assert ref("SUP?x=1") == "SUP%3Fx%3D1"
+            assert ref("SUP/123") == "SUP%2F123"
+            assert ref("SUP 123") == "SUP%20123"
+
+    def test_a_typed_leading_hash_is_still_stripped(self):
+        """`#42` is what the docstrings invite a caller to type, and `#`
+        starts a fragment — it has to go before encoding, not be encoded."""
+        for ref in self._refs():
+            assert ref("#42") == "42"
+            assert ref("42") == "42"
+
+    def test_the_ordinary_forms_are_untouched(self):
+        for ref in self._refs():
+            assert ref("iss_abc123") == "iss_abc123"
+            assert ref("TEAG-123") == "TEAG-123"

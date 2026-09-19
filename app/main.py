@@ -3914,7 +3914,15 @@ def create_app() -> FastAPI:
                     original = request.scope.get("agnes_data_app_original_path") or "/"
                     back = quote(str(request.url.replace(path=original)), safe="")
                     return RedirectResponse(url=f"{main_host}/login?next={back}", status_code=302)
-            next_param = quote(request.url.path, safe="")
+            # Path AND query: a page reached by link carries its state there
+            # (`/me/issues?report=42` from a notification, `/chat?session=…`
+            # from a bookmark), and dropping it here returned the reader to a
+            # page missing the one thing the link was for. `safe_next_path`
+            # has always accepted `/foo?bar=baz`; the truncation was only ever
+            # on this side. Still a path on this origin, so the open-redirect
+            # guard at the far end is unaffected.
+            target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            next_param = quote(target, safe="")
             return RedirectResponse(url=f"/login?next={next_param}", status_code=302)
 
         if not path_is_api and _wants_html(request):
