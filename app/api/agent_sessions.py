@@ -558,8 +558,10 @@ async def _renew_until_lost(
     lock_key: str,
     lock_holder: str,
     lost: asyncio.Event,
+    acquired_at: float,
 ) -> None:
-    """Hold this turn's lease for as long as the stream is open.
+    """Hold this turn's lease from the moment it is acquired until the stream
+    that owns it ends.
 
     Its OWN task, started with the stream and cancelled when the stream exits
     (Devin review round 7). Renewal used to ride the stream's tick loop, which
@@ -574,9 +576,19 @@ async def _renew_until_lost(
     unrenewed for `_TURN_LOCK_RENEW_GRACE_S`. The stream notices at its next
     tick and ends with `RUN_ERROR{code: "lease_lost"}`; ending it from here
     would mean yielding from a task that does not own the generator.
+
+    `acquired_at` is when `lease_acquire` returned, and the grace deadline is
+    measured from it — not from whenever this task happened to start. The TTL
+    runs from acquisition, while `attach()` and `send_user_message()` (a
+    sandbox spawn, a stdin round trip) sit between that moment and the first
+    byte of the response: anchoring the clock later meant an unreachable
+    backend could leave the real lease expired, and a competitor admitted onto
+    the same session, while this stream still believed it was inside its grace
+    (Devin review round 8). This task is therefore also STARTED at acquisition,
+    by the route, rather than by the generator.
     """
     loop = asyncio.get_running_loop()
-    last_renew_ok_at = loop.time()
+    last_renew_ok_at = acquired_at
     while not lost.is_set():
         try:
             await asyncio.wait_for(lost.wait(), timeout=_TURN_LOCK_RENEW_S)
@@ -599,6 +611,8 @@ async def _event_stream(
     lock_key: str,
     lock_holder: str,
     turn_id: str | None = None,
+    lease_lost: asyncio.Event | None = None,
+    renewer: asyncio.Task | None = None,
 ) -> AsyncIterator[bytes]:
     """SSE body generator: drain `sink`, mapping each frame to an AG-UI
     event, until a terminal event or an idle timeout. Always detaches the
@@ -629,8 +643,16 @@ async def _event_stream(
     # takes to accept a chunk, and a lease that is only renewed between yields
     # can lapse behind such a consumer (Devin review round 7). This loop only
     # READS the outcome.
-    lease_lost = asyncio.Event()
-    renewer = asyncio.ensure_future(_renew_until_lost(lock_key, lock_holder, lease_lost))
+    #
+    # The route hands both in, because the task starts at lease ACQUISITION —
+    # ahead of attach and the first message, which is time the lease is
+    # already ticking (round 8). A caller that does not (the direct-drive
+    # tests) gets one anchored here instead.
+    if lease_lost is None or renewer is None:
+        lease_lost = asyncio.Event()
+        renewer = asyncio.ensure_future(
+            _renew_until_lost(lock_key, lock_holder, lease_lost, asyncio.get_running_loop().time())
+        )
     # Open human-input cards, keyed by request_id -> monotonic deadline
     # (`_track_pending_request`). Stretches the idle allowance while a card
     # is open; never shortens it below `_IDLE_TIMEOUT_S` (spec Decision 7).
@@ -796,6 +818,25 @@ async def post_session_message(
     if not coordination().lease_acquire(lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S):
         raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
 
+    # Renewal starts HERE, not when the response body starts iterating: the
+    # TTL runs from this instant, while `attach()` (a sandbox spawn) and
+    # `send_user_message()` sit between it and the first byte. Starting the
+    # renewer later left that window unrenewed and its grace clock anchored to
+    # the wrong moment (Devin review round 8).
+    lease_lost = asyncio.Event()
+    renewer = asyncio.ensure_future(
+        _renew_until_lost(lock_key, lock_holder, lease_lost, asyncio.get_running_loop().time())
+    )
+
+    async def _release_lease() -> None:
+        """Stop renewing, then let the lease go — in that order, so nothing
+        re-extends a lease this request has finished with."""
+        lease_lost.set()
+        renewer.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await renewer
+        coordination().lease_release(lock_key, lock_holder)
+
     sink = StreamingSink(supports_approvals=body.interactive)
     try:
         await manager.attach(session_id, sink)
@@ -803,10 +844,10 @@ async def post_session_message(
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
         # detach.
-        coordination().lease_release(lock_key, lock_holder)
+        await _release_lease()
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
     except Exception:
-        coordination().lease_release(lock_key, lock_holder)
+        await _release_lease()
         raise
 
     # Prompt-steering only (see `SendSessionMessageBody.response_format`'s
@@ -828,7 +869,7 @@ async def post_session_message(
         try:
             await manager.detach_sink(session_id, sink)
         finally:
-            coordination().lease_release(lock_key, lock_holder)
+            await _release_lease()
         raise
 
     log_safe(
@@ -844,7 +885,7 @@ async def post_session_message(
     turn_id = manager.current_turn_id(session_id) if hasattr(manager, "current_turn_id") else None
 
     return StreamingResponse(
-        _event_stream(manager, session_id, sink, lock_key, lock_holder, turn_id),
+        _event_stream(manager, session_id, sink, lock_key, lock_holder, turn_id, lease_lost, renewer),
         media_type="text/event-stream",
         headers={"x-request-id": request_id},
     )

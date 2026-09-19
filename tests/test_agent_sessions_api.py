@@ -19,6 +19,7 @@ only drive the session THEY created, never a different grantee's, which
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import uuid
@@ -1286,6 +1287,92 @@ def test_a_confirmed_loss_stops_the_stream_before_the_grace_period(monkeypatch):
     # The competitor's lease is untouched by the loser's teardown release.
     assert coordination().lease_owner(lock_key) == "competitor"
     coordination().lease_release(lock_key, "competitor")
+
+
+def test_the_grace_clock_starts_at_acquisition_not_at_the_first_byte(monkeypatch):
+    """Devin review round 8: the lease's TTL runs from `lease_acquire`, but the
+    renewer used to anchor its grace clock to whenever it started — after
+    `attach()` (a sandbox spawn) and the first message. With coordination
+    unavailable throughout, the real lease could therefore expire, and a
+    competitor be admitted, while this stream still believed it was inside its
+    grace window.
+
+    Staged, not waited out: the renewer is handed an `acquired_at` one full
+    grace period in the past, which is exactly what a slow attach produces,
+    and the FIRST unavailable renewal must then declare the loss."""
+    import asyncio
+
+    from app.api import agent_sessions
+
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.01)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_GRACE_S", 60.0)
+
+    async def _always_unavailable(lock_key, lock_holder):
+        return agent_sessions._RENEW_UNAVAILABLE
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _always_unavailable)
+
+    async def _run(anchor_age: float) -> bool:
+        lost = asyncio.Event()
+        acquired_at = asyncio.get_running_loop().time() - anchor_age
+        task = asyncio.ensure_future(
+            agent_sessions._renew_until_lost("k", "h", lost, acquired_at)
+        )
+        try:
+            await asyncio.wait_for(lost.wait(), timeout=2)
+            return True
+        except TimeoutError:
+            return False
+        finally:
+            lost.set()
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    # Acquired a full grace period ago (a slow attach): the lease has lapsed,
+    # so the first unavailable renewal must declare the loss.
+    assert asyncio.run(_run(61.0)) is True
+
+    # Acquired just now: the grace still has time to run, so an unavailable
+    # backend is retried rather than treated as a loss.
+    assert asyncio.run(_run(0.0)) is False
+
+
+def test_the_renewer_starts_before_attach_so_a_slow_spawn_is_covered(env, monkeypatch):
+    """The other half of the same finding: the route must start renewing at
+    acquisition, not hand the job to the response body. A slow `attach` is
+    time the lease is already spending."""
+    import asyncio
+
+    from app.api import agent_sessions
+
+    renewed_during_attach: list[str] = []
+
+    async def _recording_renew(lock_key, lock_holder):
+        renewed_during_attach.append(lock_key)
+        return agent_sessions._RENEW_OK
+
+    monkeypatch.setattr(agent_sessions, "_renew_turn_lease", _recording_renew)
+    monkeypatch.setattr(agent_sessions, "_TURN_LOCK_RENEW_S", 0.01)
+
+    session_id = _create_session(env, monkeypatch)
+
+    class _SlowAttachManager(FakeManager):
+        async def attach(self, chat_id, sink):
+            # Long enough for several renewal ticks — a real spawn is slower.
+            await asyncio.sleep(0.1)
+            return await super().attach(chat_id, sink)
+
+    manager = _SlowAttachManager()
+    _patch_manager(monkeypatch, manager)
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/messages",
+        json={"input": "hi"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200
+    assert renewed_during_attach, "nothing renewed the lease while attach was still running"
 
 
 def test_the_lease_is_renewed_while_a_slow_consumer_holds_the_stream(monkeypatch):
