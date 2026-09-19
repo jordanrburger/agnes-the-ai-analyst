@@ -1018,19 +1018,25 @@ async def memory_next_actions(
 #: — from its early check AND from the conditional delete that actually
 #: enforces the rule, so a caller cannot tell (or need to tell) which of the
 #: two refused.
-def _teardown_failed(reason: str, *, action: str) -> HTTPException:
+def _teardown_failed(reason: str, *, operation: str) -> HTTPException:
     """The one `409 teardown_failed` both lifecycle routes answer with.
 
-    `action` only shapes the sentence; `reason` is the machine field an
+    `operation` only shapes the sentence; `reason` is the machine field an
     operator reads (`coordination_unavailable` says "your Redis", not "a
-    stuck sandbox")."""
+    stuck sandbox").
+
+    Deliberately NOT named `action=`: `tests/test_audit_catalog.py` scans
+    every file that emits audit for `action="<literal>"` and requires each
+    one to be registered in `src/audit_events.py`'s CATALOG. These strings
+    are prose for a refusal message, not audit actions, and registering them
+    to quiet the scanner would put fiction in the catalog."""
     return HTTPException(
         409,
         detail={
             "error": "teardown_failed",
             "reason": reason,
             "message": (
-                f"This conversation's sandbox could not be stopped, so it was not {action}. "
+                f"This conversation's sandbox could not be stopped, so it was not {operation}. "
                 "Try again in a moment."
             ),
         },
@@ -1268,7 +1274,7 @@ async def set_session_archived(
         # rather than hiding the conversation.
         torn_down, why = await _kill_quietly(request, chat_id, reason="user_archive", confirm=True)
         if not torn_down:
-            raise _teardown_failed(why, action="archived")
+            raise _teardown_failed(why, operation="archived")
         repo.archive_session(chat_id)
         # F4 (audit-full-coverage plan, Task 8): direct safety net alongside
         # the kill()-path finalize hook above — best-effort, never blocks
@@ -1337,7 +1343,7 @@ async def delete_session_permanently(
     # gets a typed, retryable refusal instead of a silent half-delete.
     torn_down, why = await _kill_quietly(request, chat_id, reason="user_delete", confirm=True)
     if not torn_down:
-        raise _teardown_failed(why, action="deleted")
+        raise _teardown_failed(why, operation="deleted")
     if not repo.hard_delete_session(chat_id, require_archived=require_archived):
         # The row was archived when we looked and is not any more: a restore
         # landed during the teardown above. The delete refused itself.
@@ -1819,7 +1825,7 @@ async def archive_session(
     # answering 503 for a conversation it simply does not host.
     torn_down, why = await _kill_quietly(request, chat_id, reason="user_archive", confirm=True)
     if not torn_down:
-        raise _teardown_failed(why, action="archived")
+        raise _teardown_failed(why, operation="archived")
     repo.archive_session(chat_id)
     # F4 (audit-full-coverage plan, Task 8): direct safety net alongside the
     # kill()-path finalize hook above — best-effort, never blocks archive.
