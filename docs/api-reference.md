@@ -3640,7 +3640,13 @@ field ever being non-empty.
   lease is released before the sandbox is destroyed, so its disappearance
   would only say the kill started). An acknowledgement reporting failure, and
   no acknowledgement within the bounded wait, are both `409 teardown_failed`
-  with the conversation intact. No owner means
+  with the conversation intact; the body's `reason` names which
+  (`remote_teardown_unconfirmed`, `kill_failed`, or
+  `coordination_unavailable`). If coordination is configured but cannot be
+  reached, ownership is UNKNOWN — not "unowned" — and the delete refuses for
+  that reason rather than removing the only row tracking a sandbox that may
+  still be running. A deployment with no coordination configured is the
+  single-process shape and always takes the local path. No owner means
   nothing is holding it (also the single-process shape) and the delete
   proceeds; a forward that cannot be published, or an owner that does not
   answer within the bounded wait, answers the same `409 teardown_failed`.

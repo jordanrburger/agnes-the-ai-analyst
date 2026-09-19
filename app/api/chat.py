@@ -1033,29 +1033,54 @@ _FORWARDED_KILL_CONFIRM_SECONDS = 5.0
 _FORWARDED_KILL_POLL_SECONDS = 0.1
 
 
-def _session_owner(chat_id: str) -> tuple[str | None, bool]:
-    """`(owner_gateway_id, owner_is_elsewhere)` for `chat_id`.
+#: `_session_owner`'s three answers. `UNKNOWN` is NOT `LOCAL`: a permanent
+#: delete that read a coordination outage as "nobody owns this" would remove
+#: the only row tracking a sandbox that may still be running on another
+#: gateway (Devin Review on #2529, round 18).
+_OWNER_LOCAL = "local"
+_OWNER_ELSEWHERE = "elsewhere"
+_OWNER_UNKNOWN = "unknown"
 
-    `owner_is_elsewhere` is True only when a DIFFERENT live gateway holds
-    the routing lease. An absent lease, a lease this process holds, and a
-    lookup that could not answer all read as False — "as far as this replica
-    can tell, nobody else is running it".
+
+def _session_owner(chat_id: str) -> tuple[str | None, str]:
+    """`(owner_gateway_id, state)` for `chat_id`.
+
+    * `_OWNER_ELSEWHERE` — a DIFFERENT live gateway holds the routing lease.
+    * `_OWNER_LOCAL` — this process holds it, or nobody does on a
+      deployment that HAS coordination (so "nobody" is a real answer), or
+      the deployment has no coordination configured at all — the
+      single-process shape, where this process is the only one there is.
+    * `_OWNER_UNKNOWN` — coordination IS configured but could not answer.
+      Nothing may be concluded about a remote sandbox from that.
+
+    The single-process case is decided from CONFIG
+    (`resolve_backend_name() == "memory"`), never from a failed call: a
+    failed call on a configured backend is exactly the case that must not
+    be mistaken for "there is no backend".
     """
     from app.chat import routing
+    from app.coordination.factory import resolve_backend_name
 
     try:
-        owner = routing.owner_of(chat_id)
+        state = routing.owner_state(chat_id)
     except Exception:
         logger.exception("routing lookup failed for %s", chat_id)
-        return None, False
-    if owner is None:
-        return None, False
+        state = None
+    if state is None or not state.resolved:
+        try:
+            single_process = resolve_backend_name() == "memory"
+        except Exception:  # noqa: BLE001 — an unreadable config is not proof of anything
+            logger.exception("coordination backend name could not be resolved")
+            single_process = False
+        return None, _OWNER_LOCAL if single_process else _OWNER_UNKNOWN
+    if state.owner is None:
+        return None, _OWNER_LOCAL
     try:
         this_gw = routing.this_gateway_id()
     except Exception:
         logger.exception("gateway id lookup failed while resolving the owner of %s", chat_id)
-        return owner, False
-    return owner, owner != this_gw
+        return state.owner, _OWNER_UNKNOWN
+    return state.owner, _OWNER_LOCAL if state.owner == this_gw else _OWNER_ELSEWHERE
 
 
 async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
@@ -1094,12 +1119,16 @@ async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) ->
 
     from app.chat import inbound
 
-    owner, elsewhere = await asyncio.to_thread(_session_owner, chat_id)
-    if not elsewhere:
-        # Nobody else is running it — no lease at all (the single-process
-        # shape), this process holds it, or the lookup could not answer. A
-        # caller with a local manager has already used it; one without has
-        # nothing left to reach.
+    owner, state = await asyncio.to_thread(_session_owner, chat_id)
+    if state == _OWNER_UNKNOWN:
+        # Ownership could not be determined, so neither can the fate of any
+        # sandbox: say so instead of guessing either way.
+        return False
+    if state != _OWNER_ELSEWHERE:
+        # Nobody else is running it — no lease on a deployment that has
+        # coordination, this process holds it, or there is no coordination
+        # at all. A caller with a local manager has already used it; one
+        # without has nothing left to reach.
         return True
     if confirm:
         # Any answer still sitting there is from an EARLIER kill — clear it
@@ -1128,7 +1157,7 @@ async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) ->
         await asyncio.sleep(_FORWARDED_KILL_POLL_SECONDS)
 
 
-async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm: bool = False) -> bool:
+async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm: bool = False) -> tuple[bool, str]:
     """Stop a session's sandbox, without raising.
 
     Archiving is BOOKKEEPING on a row; stopping the runner is tidying up
@@ -1153,20 +1182,31 @@ async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm:
     because it is about to remove the only handle on the sandbox; archive
     does not, because its row survives.
 
-    Returns whether the sandbox is known to be gone.
+    Returns `(the sandbox is known to be gone, why not)` — the second value
+    is a machine reason for the caller's refusal body, empty on success.
     """
     import asyncio
 
     mgr = getattr(request.app.state, "chat_manager", None)
-    _owner, elsewhere = await asyncio.to_thread(_session_owner, chat_id)
-    if mgr is None or elsewhere:
-        return await _forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
+    _owner, state = await asyncio.to_thread(_session_owner, chat_id)
+    if state == _OWNER_UNKNOWN:
+        # Coordination is configured and did not answer. A permanent delete
+        # must refuse — it cannot tell whether a sandbox is running on
+        # another gateway. ARCHIVE keeps its row either way, so it does what
+        # it can locally and moves on.
+        if confirm:
+            return False, "coordination_unavailable"
+        if mgr is None:
+            return True, ""
+    elif mgr is None or state == _OWNER_ELSEWHERE:
+        ok = await _forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
+        return ok, "" if ok else "remote_teardown_unconfirmed"
     try:
         await mgr.kill(chat_id, reason=reason)
     except Exception:
         logger.exception("kill on %s failed for %s", reason, chat_id)
-        return False
-    return True
+        return False, "kill_failed"
+    return True, ""
 
 
 class ArchiveSessionBody(BaseModel):
@@ -1266,11 +1306,16 @@ async def delete_session_permanently(
     # an operator has on a sandbox that is still running, so deleting it
     # turns a retryable failure into an orphan nobody can find. The caller
     # gets a typed, retryable refusal instead of a silent half-delete.
-    if not await _kill_quietly(request, chat_id, reason="user_delete", confirm=True):
+    torn_down, why = await _kill_quietly(request, chat_id, reason="user_delete", confirm=True)
+    if not torn_down:
         raise HTTPException(
             409,
             detail={
                 "error": "teardown_failed",
+                # WHY it could not be confirmed — an operator reading
+                # `coordination_unavailable` knows this is their Redis, not
+                # a stuck sandbox.
+                "reason": why,
                 "message": (
                     "This conversation's sandbox could not be stopped, so it was not deleted. "
                     "Try again in a moment."

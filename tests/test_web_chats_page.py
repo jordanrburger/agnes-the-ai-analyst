@@ -556,7 +556,7 @@ class TestArchiveRestoreDelete:
             # The interleaving, made deterministic: another client restores
             # the conversation while this request is inside the teardown.
             repo.restore_session(chat_id)
-            return True
+            return True, ""
 
         monkeypatch.setattr(chat_api, "_kill_quietly", _restore_during_teardown)
 
@@ -579,7 +579,7 @@ class TestArchiveRestoreDelete:
         import app.api.chat as chat_api
 
         async def _teardown_fails(request, chat_id, *, reason, confirm=False):
-            return False
+            return False, "kill_failed"
 
         monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
 
@@ -608,9 +608,9 @@ class TestArchiveRestoreDelete:
         def _req(mgr):
             return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(chat_manager=mgr)))
 
-        assert asyncio.run(chat_api._kill_quietly(_req(None), "c1", reason="t")) is True
-        assert asyncio.run(chat_api._kill_quietly(_req(_Fine()), "c1", reason="t")) is True
-        assert asyncio.run(chat_api._kill_quietly(_req(_Boom()), "c1", reason="t")) is False
+        assert asyncio.run(chat_api._kill_quietly(_req(None), "c1", reason="t"))[0] is True
+        assert asyncio.run(chat_api._kill_quietly(_req(_Fine()), "c1", reason="t"))[0] is True
+        assert asyncio.run(chat_api._kill_quietly(_req(_Boom()), "c1", reason="t")) == (False, "kill_failed")
 
     def test_archive_still_succeeds_when_the_teardown_fails(self, web_client, admin_cookie, monkeypatch):
         """The other half: archiving is bookkeeping on a row that SURVIVES,
@@ -622,7 +622,7 @@ class TestArchiveRestoreDelete:
         import app.api.chat as chat_api
 
         async def _teardown_fails(request, chat_id, *, reason, confirm=False):
-            return False
+            return False, "kill_failed"
 
         monkeypatch.setattr(chat_api, "_kill_quietly", _teardown_fails)
         r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
@@ -710,7 +710,7 @@ class TestArchiveRestoreDelete:
             inbound.publish_kill_ack(chat_id, ok=True)
             return 1
 
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _publish)
         monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
@@ -739,7 +739,7 @@ class TestArchiveRestoreDelete:
         async def _publish(chat_id, command, *, reason=None, extra=None):
             return 1  # forwarded, but the owner never acknowledges
 
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _publish)
         monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 0.3)
@@ -764,7 +764,7 @@ class TestArchiveRestoreDelete:
         async def _boom(chat_id, command, *, reason=None, extra=None):
             raise inbound.InboundPublishFailed("coordination unavailable")
 
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _boom)
 
@@ -783,7 +783,7 @@ class TestArchiveRestoreDelete:
         _enable_chat(web_client, monkeypatch)
         sid = _seed(web_client, title="Nobody owns me")
         monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: None)
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, True))
 
         r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
         assert r.status_code == 204, r.text
@@ -805,7 +805,7 @@ class TestArchiveRestoreDelete:
             published.append(command)
             return 1
 
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _publish)
 
@@ -836,7 +836,7 @@ class TestArchiveRestoreDelete:
                 killed.append(chat_id)
 
         monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")  # never released
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))  # never released
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
 
         async def _publish(chat_id, command, *, reason=None, extra=None):
@@ -865,7 +865,7 @@ class TestArchiveRestoreDelete:
                 raise AssertionError("a remotely owned session must not be killed locally")
 
         monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
 
         async def _publish(chat_id, command, *, reason=None, extra=None):
@@ -900,7 +900,7 @@ class TestArchiveRestoreDelete:
             return 1
 
         monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-1")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-1", True))
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
         monkeypatch.setattr(inbound, "publish_control", _publish)
 
@@ -923,7 +923,7 @@ class TestArchiveRestoreDelete:
         repo = web_client.app.state.chat_repo
         owners = {sid: "gateway-2"}
         monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: owners.get(chat_id))
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(owners.get(chat_id), True))
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
 
         async def _publish(chat_id, command, *, reason=None, extra=None):
@@ -955,7 +955,7 @@ class TestArchiveRestoreDelete:
         sid = _seed(web_client, title="Stale ack")
         repo = web_client.app.state.chat_repo
         monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
-        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState("gateway-2", True))
         monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
 
         # An earlier, successful teardown left its answer behind.
@@ -971,6 +971,88 @@ class TestArchiveRestoreDelete:
         r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
         assert r.status_code == 409, r.text
         assert repo.get_session(sid) is not None
+
+    def test_a_coordination_outage_blocks_the_delete(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 18: `owner_of` answers `None` both for "nobody
+        holds the lease" and for "the backend could not be reached", so an
+        outage used to read as unowned and the delete removed the only row
+        tracking a sandbox that may still be running elsewhere."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Redis is down")
+        repo = web_client.app.state.chat_repo
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        # Coordination IS configured (this is a role-split deployment)...
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "redis")
+        # ...and cannot answer.
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, False))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        body = r.json()["detail"]
+        assert body["error"] == "teardown_failed"
+        assert body["reason"] == "coordination_unavailable"
+        assert repo.get_session(sid) is not None, "the row must survive an unknown ownership"
+
+    def test_no_lease_with_coordination_configured_still_deletes(self, web_client, admin_cookie, monkeypatch):
+        """"Nobody holds it" is a real answer when the backend gave it."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Nobody holds it")
+        monkeypatch.setattr(web_client.app.state, "chat_manager", None, raising=False)
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "redis")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, True))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert web_client.app.state.chat_repo.get_session(sid) is None
+
+    def test_a_deployment_without_coordination_takes_the_local_path(self, web_client, admin_cookie, monkeypatch):
+        """The single-process shape is read from CONFIG, never from a failed
+        call: there is no other process, so there is nothing to confirm."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Single process")
+        killed: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "memory")
+        # Even an unavailable answer is harmless here — nothing else exists.
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, False))
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert killed == [sid]
+        assert web_client.app.state.chat_repo.get_session(sid) is None
+
+    def test_archive_survives_a_coordination_outage(self, web_client, admin_cookie, monkeypatch):
+        """Archive keeps its row, so an unknown ownership is not a reason to
+        refuse it — it does what it can locally and moves on."""
+        from app.chat import routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Archive during an outage")
+        killed: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr("app.coordination.factory.resolve_backend_name", lambda: "redis")
+        monkeypatch.setattr(routing, "owner_state", lambda chat_id: routing.OwnerState(None, False))
+
+        r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
+        assert r.status_code == 200, r.text
+        assert killed == [sid], "archive still tears down what it can reach"
+        assert web_client.app.state.chat_repo.get_session(sid).archived is True
 
     def test_repo_restore_and_hard_delete_are_idempotent_and_honest(self, web_client, monkeypatch):
         repo = web_client.app.state.chat_repo

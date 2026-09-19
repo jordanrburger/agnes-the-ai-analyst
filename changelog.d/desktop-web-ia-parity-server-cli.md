@@ -90,8 +90,10 @@
   sandbox.** Whenever another process is the one running the conversation —
   whether or not this one could run conversations at all — the delete asks
   that process to stop it and waits for it to confirm the sandbox is actually
-  gone, refusing (retryably) when it reports a failure or does not answer. It
-  previously assumed the sandbox was gone.
+  gone, refusing (retryably) when it reports a failure, does not answer, or
+  when the coordination service is down and it cannot even be established
+  which process owns the conversation. It previously assumed the sandbox was
+  gone in all three cases.
 - **A private Store item shared with your group is in your Library.** Skills,
   plugins and agent templates shared through a grant were missing from the
   Library (and from `show`/`add`/`remove`) even though the Store itself served
