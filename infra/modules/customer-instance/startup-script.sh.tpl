@@ -329,8 +329,25 @@ DATA_DEV="/dev/disk/by-id/google-data"
 DATA_MNT="/data"
 if [ -b "$DATA_DEV" ]; then
 # --- data-disk-mount begin (extracted + executed by tests/test_startup_data_disk_mount.py) ---
-    if ! blkid "$DATA_DEV" | grep -q ext4; then
-        mkfs.ext4 -F "$DATA_DEV"
+    # This disk carries the instance's whole state and this script runs on
+    # every boot, so the decision fails closed: a bare ext4 is mounted, a
+    # device nothing is recognised on is formatted, and anything else — a
+    # foreign filesystem, a partition table, colliding signatures, a probe
+    # that could not run — stops the boot. `-p` probes the device itself, so
+    # there is no cache to go stale and an ambiguous disk exits 8 instead of
+    # passing for an empty one. Enforced by
+    # tests/test_startup_data_disk_mount.py.
+    DATA_PROBE_RC=0
+    DATA_TAGS="$(blkid -p -o value -s TYPE -s PTTYPE "$DATA_DEV")" || DATA_PROBE_RC=$?
+    # blkid exits 2 both for "nothing recognised here" and, per blkid(8), when
+    # "it is impossible to gather any information about the device" — a disk
+    # failing every read answers exactly like a blank one. Reading a megabyte
+    # of it is what tells the two apart before anything gets erased.
+    if [ "$DATA_PROBE_RC" -eq 2 ] && dd if="$DATA_DEV" of=/dev/null bs=1M count=1 status=none; then
+        mkfs.ext4 "$DATA_DEV"
+    elif [ "$DATA_TAGS" != "ext4" ]; then
+        echo "ERROR: $DATA_DEV is not a readable bare ext4 — blkid exit $DATA_PROBE_RC, tags: $(echo $DATA_TAGS) — refusing to touch it" >&2
+        exit 1
     fi
     mkdir -p "$DATA_MNT"
     mountpoint -q "$DATA_MNT" || mount -o discard,defaults "$DATA_DEV" "$DATA_MNT"
