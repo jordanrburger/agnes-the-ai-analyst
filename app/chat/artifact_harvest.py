@@ -159,9 +159,42 @@ def _newer(candidate: datetime | None, current: datetime | None) -> bool:
 _HISTORY_CAP_MULTIPLIER = 3
 
 
+def _clamped_to_history(
+    remaining_bytes: int,
+    remaining_files: int,
+    rows: list,
+    history_bytes: int,
+) -> tuple[int, int]:
+    """Never hand out more than the version history can still absorb.
+
+    The live remainder says what the session may HOLD; the history ceiling
+    says what it may have written in total. Returning the live remainder
+    unclamped let one harvest near the ceiling overshoot it by a whole
+    live budget before the next call noticed (Devin review round 9).
+    """
+    history_files_left = CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER - len(rows)
+    history_bytes_left = CHAT_ARTIFACT_MAX_BYTES * _HISTORY_CAP_MULTIPLIER - history_bytes
+    return (
+        max(min(remaining_bytes, history_bytes_left), 0),
+        max(min(remaining_files, history_files_left), 0),
+    )
+
+
 def _row_created_at(row: dict) -> datetime | None:
     value = row.get("created_at")
     return value if isinstance(value, datetime) else None
+
+
+def _sorts_after(row: dict, other: dict) -> bool:
+    """Whether `row` comes after `other` in the repository's `(created_at, id)`
+    order — the same total order `list_for_session` and the paged listing use,
+    so "the live version" means one thing everywhere."""
+    left, right = _row_created_at(row), _row_created_at(other)
+    if left is not None and right is not None and left != right:
+        return _newer(left, right)
+    if (left is None) != (right is None):
+        return right is None
+    return str(row.get("id") or "") > str(other.get("id") or "")
 
 
 def _touched_since(entry_mtime: float, harvested_at: datetime | None) -> bool:
@@ -269,11 +302,16 @@ def chat_session_budget(session_id: str) -> tuple[int, int] | None:
         return (CHAT_ARTIFACT_MAX_BYTES, CHAT_ARTIFACT_MAX_FILES)
 
     # The newest row per filename is the live version; older ones are history.
+    # Ordered by `(created_at, id)` — the repository's own total order — not by
+    # the timestamp alone: one harvest writes several rows with the same
+    # `created_at`, and picking a different "newest" than the listing does
+    # would make the budget disagree with what a download serves (Devin review
+    # round 9).
     live: dict[str, dict] = {}
     for row in rows:
         name = str(row.get("filename") or "")
         current = live.get(name)
-        if current is None or not _newer(_row_created_at(current), _row_created_at(row)):
+        if current is None or _sorts_after(row, current):
             live[name] = row
 
     used_bytes = sum(int(row.get("size_bytes") or 0) for row in live.values())
@@ -299,7 +337,7 @@ def chat_session_budget(session_id: str) -> tuple[int, int] | None:
             used_bytes,
             CHAT_ARTIFACT_MAX_BYTES,
         )
-        return (max(remaining_bytes, 0), max(remaining_files, 0))
+        return _clamped_to_history(max(remaining_bytes, 0), max(remaining_files, 0), rows, history_bytes)
     if (
         len(rows) >= CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER
         or history_bytes >= CHAT_ARTIFACT_MAX_BYTES * _HISTORY_CAP_MULTIPLIER
@@ -312,7 +350,7 @@ def chat_session_budget(session_id: str) -> tuple[int, int] | None:
             history_bytes,
         )
         return None
-    return (remaining_bytes, remaining_files)
+    return _clamped_to_history(remaining_bytes, remaining_files, rows, history_bytes)
 
 
 #: Closed vocabulary for :attr:`HarvestSummary.skipped` — why a harvest read

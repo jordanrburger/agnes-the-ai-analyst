@@ -1393,6 +1393,71 @@ def test_harvest_session_now_on_a_session_at_its_cap_takes_rewrites_only(
     asyncio.run(_run())
 
 
+def test_the_budget_never_exceeds_what_the_history_ceiling_can_absorb(
+    fake_repo: _FakeArtifactsRepo,
+) -> None:
+    """Devin review round 9: the live remainder says what a session may HOLD,
+    the history ceiling what it may have written in total. Handing out the
+    live remainder unclamped let one harvest near the ceiling overshoot it by
+    a whole budget before the next call noticed."""
+    from app.chat.artifact_harvest import (
+        _HISTORY_CAP_MULTIPLIER,
+        CHAT_ARTIFACT_MAX_FILES,
+        chat_session_budget,
+    )
+
+    # One row short of the history ceiling, with plenty of LIVE room (every
+    # row is a version of the same file).
+    for i in range(CHAT_ARTIFACT_MAX_FILES * _HISTORY_CAP_MULTIPLIER - 1):
+        fake_repo.create(
+            id=f"v{i}",
+            session_id=CHAT_ID,
+            agent_id=None,
+            owner_user_id=OWNER["id"],
+            filename="report.csv",
+            object_key=f"agent-artifacts/{CHAT_ID}/{i}/report.csv",
+            size_bytes=1,
+            content_type="text/csv",
+            md5=f"m{i}",
+        )
+
+    budget = chat_session_budget(CHAT_ID)
+    assert budget is not None
+    _remaining_bytes, remaining_files = budget
+    assert remaining_files == 1, "the budget must not exceed the one row the history ceiling still allows"
+
+
+def test_live_versions_are_picked_by_the_repositorys_own_order(
+    fake_repo: _FakeArtifactsRepo,
+) -> None:
+    """One harvest writes several rows with the same `created_at`, so the
+    budget has to break ties the way the repository does — `(created_at, id)`
+    — or it disagrees with what a download serves."""
+    from datetime import UTC, datetime
+
+    from app.chat.artifact_harvest import CHAT_ARTIFACT_MAX_BYTES, CHAT_ARTIFACT_MAX_FILES, chat_session_budget
+
+    stamp = datetime(2026, 9, 19, 12, 0, 0, tzinfo=UTC)
+    for artifact_id, size in (("a-older", 10), ("b-newer", 4)):
+        fake_repo.create(
+            id=artifact_id,
+            session_id=CHAT_ID,
+            agent_id=None,
+            owner_user_id=OWNER["id"],
+            filename="report.csv",
+            object_key=f"agent-artifacts/{CHAT_ID}/{artifact_id}/report.csv",
+            size_bytes=size,
+            content_type="text/csv",
+            md5=artifact_id,
+        )
+        fake_repo.rows[artifact_id]["created_at"] = stamp  # same instant, as one harvest writes
+
+    remaining_bytes, remaining_files = chat_session_budget(CHAT_ID)  # type: ignore[misc]
+    assert remaining_files == CHAT_ARTIFACT_MAX_FILES - 1, "two versions of one file are ONE live file"
+    # `b-newer` sorts last on (created_at, id), so 4 bytes are live, not 10.
+    assert remaining_bytes == CHAT_ARTIFACT_MAX_BYTES - 4
+
+
 def test_the_history_ceiling_is_the_one_hard_stop_left(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:
