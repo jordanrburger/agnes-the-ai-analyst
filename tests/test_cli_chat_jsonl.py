@@ -916,14 +916,26 @@ class TestNonTurnAndShutdown:
         assert c.read_until("CLI_EXIT")[-1]["reason"] == reason and c.exit_code() == code
 
     def test_epipe_exits_without_hang(self, fake, child_factory):
+        """stdout closed by the client mid-turn: the next record the CLI
+        writes gets EPIPE and the process must exit 1, not sit there.
+
+        Synchronised on the SERVER being parked at its hold point (`fake
+        .holding`), not on "an EVENT arrived": reading one record proves
+        nothing about whether anything is still to come, and if the turn had
+        already finished there would be no write left to fail on — the child
+        would simply keep running and the assertion below would blame the
+        product for the test's own race (CI run 35409252138, shard 3).
+        """
         turn = _turn_ok()
         turn["hold_after"] = 2
         fake.script["turns"] = [turn]
         c = self._open(fake, child_factory)
         c.send({"op": "send", "op_id": "t1", "input": "x"})
         c.read_until("EVENT", "t1")
+        assert fake.holding.wait(10), "the turn never parked — nothing would be written after the close"
+
         c.proc.stdout.close()
-        fake.release.set()
+        fake.release.set()  # the held events now flow into a closed pipe
         assert c.exit_code(timeout=10) == 1
 
     def test_undrained_stdout_still_exits_on_sigterm(self, fake, child_factory):
