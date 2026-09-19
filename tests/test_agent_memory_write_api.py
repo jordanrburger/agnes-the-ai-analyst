@@ -456,7 +456,6 @@ def test_context_skill_omits_remember_tool_when_agent_profiles_disabled(monkeypa
     with agent profiles disabled every call would 403 — the skill must not
     advertise it, same posture as memory_write_mode='off'."""
     import app.instance_config as ic
-
     from app.chat.agent_profile import _context_skill
 
     monkeypatch.setattr(ic, "get_agent_profiles_enabled", lambda: False)
@@ -464,3 +463,104 @@ def test_context_skill_omits_remember_tool_when_agent_profiles_disabled(monkeypa
     body = _context_skill(row)
     assert "Remember" not in body
     assert "/api/v1/sessions/{session_id}/memories" not in body
+
+
+# ---------------------------------------------------------------------------
+# Agent-less sessions (spec 2026-09-15): memories need an agent — 409, and
+# the C2 mismatch check still runs FIRST.
+# ---------------------------------------------------------------------------
+
+
+def _agentless_session(user_email: str = "owner@test.com") -> str:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    session = chat_session_repo().create_session(user_email=user_email, surface=Surface.WEB)
+    assert session.agent_id is None
+    return session.id
+
+
+def test_agentless_session_returns_409_no_agent_with_a_hint(env):
+    sid = _agentless_session()
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{sid}/memories",
+        json={"content": "note"},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == {
+        "code": "no_agent",
+        "hint": "this conversation runs without an agent profile; memories need one",
+    }
+
+
+def test_agentless_409_is_audited_with_a_null_agent_id(env):
+    from src.repositories import audit_repo
+
+    sid = _agentless_session()
+    env["client"].post(
+        f"/api/v1/sessions/{sid}/memories",
+        json={"content": "note"},
+        headers=_auth(env["owner_token"]),
+    )
+
+    rows, _ = audit_repo().query(action="agent.memory.write", limit=50)
+    matches = [row for row in rows if _audit_params(row).get("session_id") == sid]
+    assert len(matches) == 1, rows
+    assert matches[0]["result"] == "denied:no_agent"
+    assert _audit_params(matches[0])["agent_id"] is None
+
+
+def test_mismatch_precedence_wins_over_the_agentless_409(env):
+    """A broker JWT minted for session A that targets an AGENT-LESS session B
+    must produce the mismatch denial (a prompt-injection signal), with a null
+    `agent_id` in its audit row — never a 500 from dereferencing a `None`
+    agent, and never the 409 that would hide the injection attempt."""
+    from src.repositories import audit_repo
+
+    sid_b = _agentless_session()
+    token = _chat_claim_token(env["auto_session"])
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{sid_b}/memories",
+        json={"content": "note"},
+        headers=_auth(token),
+    )
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "session_mismatch"
+
+    rows, _ = audit_repo().query(action="agent.memory.write", limit=50)
+    matches = [row for row in rows if _audit_params(row).get("session_id") == sid_b]
+    assert len(matches) == 1, rows
+    assert matches[0]["result"] == "denied:session_mismatch"
+    params = _audit_params(matches[0])
+    assert params["agent_id"] is None
+    assert params["calling_session_id"] == env["auto_session"]
+
+
+def test_an_audit_write_failure_does_not_turn_the_409_into_a_500(env, monkeypatch):
+    """`log_safe`'s own policy (`src/audit_helpers.py`): a broken audit
+    write is a gap, never a failed request. Patches the underlying
+    `audit_repo().log` (not `log_safe` itself, which cannot raise) so this
+    proves `log_safe`'s real, unwrapped behavior — `_audit`'s own extra
+    try/except here is belt-and-suspenders for a `log_safe` substitute, not
+    what this test is pinning."""
+    from src import repositories
+
+    class _BoomAuditRepo:
+        def log(self, **kwargs):
+            raise RuntimeError("audit backend down")
+
+    monkeypatch.setattr(repositories, "audit_repo", lambda: _BoomAuditRepo())
+    sid = _agentless_session()
+
+    r = env["client"].post(
+        f"/api/v1/sessions/{sid}/memories",
+        json={"content": "note"},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 409, r.text

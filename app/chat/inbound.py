@@ -54,7 +54,10 @@ out or the message being dropped with no signal at all.
 
 from __future__ import annotations
 
+import json
 import logging
+import time
+import uuid
 from typing import Callable, Optional
 
 from app.coordination.base import CoordinationUnavailable
@@ -178,6 +181,7 @@ async def publish_inbound(
     slack: Optional[dict] = None,
     turn_id: Optional[str] = None,
     message_id: Optional[str] = None,
+    sender: Optional[str] = None,
 ) -> int:
     """Append a user message to ``chat_id``'s inbound stream and best-effort
     notify any subscribed owner. Returns the assigned seq.
@@ -201,16 +205,27 @@ async def publish_inbound(
     row disagreeing. ``message_id`` is that same persisted user row's own
     id (#2365 review: the producer used to discard it, so a forwarded
     turn's memory provenance could record ``source_turn_id`` but never
-    ``source_message_id``). Both are omitted entirely when not given, so an
-    entry published by an older replica (before either field existed)
-    round-trips unchanged and the consumer falls back to minting its own
-    turn id, as before.
+    ``source_message_id``).
+
+    ``sender`` is the address that actually TYPED the message, which in a
+    co-session is not the session owner. The consuming gateway needs it
+    because ``agent_runs`` records who CAUSED a chat run, and two of that
+    row's rules key on whether that person is the agent's owner
+    (``app/chat/agent_run_chat.py``) — falling back to the owner there would
+    publish a participant's message to every grantee of the agent.
+
+    All three are omitted entirely when not given, so an
+    entry published by an older replica (before any of them existed)
+    round-trips unchanged: the consumer falls back to minting its own turn
+    id and to treating the sender as unknown, as before.
     """
     payload: dict = {"type": "user_message", "text": text}
     if slack:
         origin = {k: v for k, v in slack.items() if v}
         if origin:
             payload["slack"] = origin
+    if sender:
+        payload["sender"] = sender
     if turn_id:
         payload["turn_id"] = turn_id
     if message_id:
@@ -276,3 +291,88 @@ def subscribe_notify(chat_id: str, handler: Callable[[str], None]):
     except CoordinationUnavailable:
         logger.warning("chat-in notify subscribe failed for %s; consumer will poll only", chat_id)
         return None
+
+
+# ── Teardown acknowledgement (forwarded control:kill) ──────────────────────
+#
+# A `control:kill` is fire-and-forget on the stream: the publisher learns
+# nothing about what the owner did with it. That is fine for archive — its
+# row survives, so a sandbox left behind stays reachable through it — but not
+# for a PERMANENT DELETE, which is about to remove the only handle on that
+# sandbox. The owner therefore writes a typed result here once its teardown
+# has actually finished, and the deleting replica waits for it (Devin Review
+# on #2529, round 17).
+#
+# Why not the routing lease: `ChatManager._kill_locked` releases it BEFORE
+# destroying the sandbox — deliberately, so a reconnect can be re-routed
+# promptly — so "the lease is gone" says the kill STARTED, not that it
+# succeeded. And why an ack rather than moving that release: the kill path is
+# shared with the idle reaper, shutdown, the sinks-gone teardown and the
+# spawn-failure rollback, all of which rely on the early release.
+
+#: How long a teardown ack stays readable. Long enough that a waiter bounded
+#: by `_FORWARDED_KILL_CONFIRM_SECONDS` always sees one that was written,
+#: short enough that it cannot be mistaken for a later kill's answer (the
+#: waiter also clears any stale value before publishing its command).
+KILL_ACK_TTL_S = 60
+
+
+def kill_ack_key(chat_id: str, op_id: str) -> str:
+    """One slot PER REQUEST, not per conversation.
+
+    Two lifecycle requests for the same conversation (an archive and a
+    delete, or two racing deletes) would otherwise share one slot and each
+    could read the other's result — including a success that answered a
+    different command (Devin Review on #2529, round 20). The requester mints
+    `op_id`, sends it with the control command, and the owner echoes it
+    back, so a waiter only ever sees its own answer.
+    """
+    return f"chat:kill-ack:{chat_id}:{op_id}"
+
+
+def new_kill_op_id() -> str:
+    """A fresh operation id for one forwarded teardown."""
+    return uuid.uuid4().hex
+
+
+def publish_kill_ack(chat_id: str, op_id: str, *, ok: bool, reason: str = "") -> None:
+    """Record, on the OWNER side, whether the forwarded teardown succeeded.
+
+    Best-effort like the rest of teardown: a coordination hiccup here costs
+    the requester its confirmation (it answers `409 teardown_failed`, which
+    is retryable), never the teardown itself."""
+    if not op_id:
+        # A control:kill from a build that predates operation ids: there is
+        # no waiter to answer, and writing an unkeyed slot would recreate
+        # the shared one this key exists to retire.
+        return
+    payload = json.dumps({"ok": bool(ok), "reason": reason[:200], "at": time.time()})
+    try:
+        coordination().kv_set(kill_ack_key(chat_id, op_id), payload, ttl_s=KILL_ACK_TTL_S)
+    except CoordinationUnavailable:
+        logger.warning("kill-ack publish failed for %s/%s (ok=%s)", chat_id, op_id, ok)
+
+
+def read_kill_ack(chat_id: str, op_id: str) -> Optional[dict]:
+    """The owner's result for THIS request, or ``None`` while there is none."""
+    try:
+        raw = coordination().kv_get(kill_ack_key(chat_id, op_id))
+    except CoordinationUnavailable:
+        return None
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        logger.warning("kill-ack for %s/%s is not readable JSON; ignoring", chat_id, op_id)
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def clear_kill_ack(chat_id: str, op_id: str) -> None:
+    """Drop this request's slot once it has been read (or given up on), so a
+    bounded TTL is not the only thing cleaning up after it."""
+    try:
+        coordination().kv_delete(kill_ack_key(chat_id, op_id))
+    except CoordinationUnavailable:
+        logger.debug("kill-ack cleanup failed for %s/%s", chat_id, op_id)

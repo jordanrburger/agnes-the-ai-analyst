@@ -36,7 +36,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Optional
 
 from app.chat.frame_seq import peek_seq
 from app.coordination.base import CoordinationUnavailable
@@ -247,11 +246,16 @@ class GapReplayGate:
     #: approve/deny card (``app/web/static/js/chat.js``) and carries the
     #: user's ``approval_decision`` back (``ws_stream``/``ws_join`` in
     #: ``app/api/chat.py``). Every other sink — Slack bridges, the
-    #: agent-API ``HeadlessSink``/``StreamingSink`` — is push-only for
-    #: approvals and leaves this at the ``False`` default, so
-    #: ``ChatManager`` resolves a request that only they can see rather
-    #: than letting it hang. Opt-in on purpose: a new sink is assumed
-    #: unable to approve until it demonstrably implements both halves.
+    #: agent-API ``HeadlessSink`` — is push-only for approvals and leaves
+    #: this at the ``False`` default, so ``ChatManager`` resolves a request
+    #: that only they can see rather than letting it hang.
+    #: ``app.chat.streaming_sink.StreamingSink`` is the one exception: it
+    #: carries this flag as a per-request instance attribute rather than a
+    #: class attribute, True only when the caller opted in with
+    #: ``POST .../messages``'s ``"interactive": true`` — a plain `/messages`
+    #: POST still defaults to push-only. Opt-in on purpose: a new sink is
+    #: assumed unable to approve until it demonstrably implements both
+    #: halves.
     supports_approvals = True
 
     def __init__(self, real_sink) -> None:
@@ -276,7 +280,7 @@ class GapReplayGate:
     async def close(self) -> None:
         await self._real.close()
 
-    async def release(self, extra_frames: Optional[list[dict]] = None) -> None:
+    async def release(self, extra_frames: list[dict] | None = None) -> None:
         """Stop buffering and flush everything captured, in seq order.
 
         ``extra_frames`` are the gap-replay frames the caller read from

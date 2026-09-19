@@ -117,12 +117,16 @@ def test_the_words_reach_templates_as_one_global():
 
 def test_router_verbs_come_from_the_module_not_from_literals():
     """The Library row is where the four spellings accumulated, so its
-    constants are the ones that must not drift back into literals."""
-    from app.web import router
+    constants are the ones that must not drift back into literals.
 
-    assert router._AGENT_ADD is vocabulary.ADD
-    assert router._AGENT_HAS is vocabulary.HAS
-    assert router._AGENT_CAN_QUERY is vocabulary.CAN_QUERY
+    The row-gathering body (incl. these aliases) moved from `app/web/
+    router.py` into `app/library_model.py::build_library_model` — see that
+    module's own docstring."""
+    from app import library_model
+
+    assert library_model._AGENT_ADD is vocabulary.ADD
+    assert library_model._AGENT_HAS is vocabulary.HAS
+    assert library_model._AGENT_CAN_QUERY is vocabulary.CAN_QUERY
 
 
 def test_granted_data_does_not_borrow_the_agents_verb():

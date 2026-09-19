@@ -684,6 +684,19 @@ def test_admin_can_get_foreign_agent(mgmt_env):
     r = client.get(f"/api/v1/agents/{created['id']}", headers=_auth(mgmt_env["admin"]["token"]))
     assert r.status_code == 200
     assert r.json()["id"] == created["id"]
+    # Review fix round 1, Important 4 (one direction): the card must agree
+    # with the 403 `test_admin_cannot_mutate_foreign_agent` below actually
+    # gets — an admin looking at an ORDINARY human's foreign agent gets
+    # `not_owner`, never `available: True`.
+    card = r.json()["card"]
+    assert card["management"]["edit"] == {
+        "available": False,
+        "location": "browser",
+        "reason": "not_owner",
+        "path": f"/agents?open={created['id']}",
+    }
+    assert card["management"]["delete"]["available"] is False
+    assert card["management"]["delete"]["reason"] == "not_owner"
 
 
 def test_admin_cannot_post_tokens_for_foreign_agent(mgmt_env):
@@ -794,3 +807,40 @@ def test_admin_can_get_the_seeded_memory_curator_profile(mgmt_env):
     )
     assert r.status_code == 200
     assert r.json()["slug"] == "memory-curator"
+
+
+def test_admin_sees_the_memory_curator_carve_out_reflected_in_the_card(mgmt_env):
+    """Review fix round 1, Important 4 (the other direction): the card must
+    say `available: True` for exactly the mutation the route above proves
+    the server actually performs — never `not_owner` for a control the
+    admin can in fact use. Pinned against the SAME agent id
+    `test_admin_can_edit_the_seeded_memory_curator_profile` mutates, so a
+    future change to the carve-out has to keep both in sync."""
+    from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
+
+    agent = ensure_memory_curator_agent_profile()
+    r = mgmt_env["client"].get(
+        f"/api/v1/agents/{agent['id']}",
+        headers=_auth(mgmt_env["admin"]["token"]),
+    )
+    assert r.status_code == 200
+    card = r.json()["card"]
+    assert card["management"]["edit"]["available"] is True
+    assert card["management"]["edit"]["reason"] is None
+    # Not seeded `is_default`, so delete is also available to the admin
+    # through this same carve-out.
+    assert card["management"]["delete"]["available"] is True
+
+
+def test_non_admin_sees_no_card_at_all_for_the_seeded_memory_curator_profile(mgmt_env):
+    """The carve-out is admin-only: a regular, non-owning caller still 404s
+    on the whole row (existence never leaked), matching
+    `test_non_admin_cannot_edit_the_seeded_memory_curator_profile`'s PUT."""
+    from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
+
+    agent = ensure_memory_curator_agent_profile()
+    r = mgmt_env["client"].get(
+        f"/api/v1/agents/{agent['id']}",
+        headers=_auth(mgmt_env["owner"]["token"]),
+    )
+    assert r.status_code == 404

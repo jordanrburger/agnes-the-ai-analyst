@@ -147,6 +147,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 
 | Knob | Env override | `instance.yaml` path | Default | Resolver |
 |------|--------------|----------------------|---------|----------|
+| Stable per-instance identifier (`generated_for.instance_id` in `GET /api/library`) — an explicit value wins when set; otherwise a persisted id under `${STATE_DIR}/.instance_id`, generated once and reused forever | `AGNES_INSTANCE_ID` | `instance.id` | persisted, auto-generated | `get_instance_id()` |
 | Deployment display name (page titles, email subjects) | — | `instance.name` | `AI Harness`, or the instance brand if `instance.brand` is customized (#2596) | `get_instance_name()` |
 | Header subtitle | — | `instance.subtitle` | `""` | `get_instance_subtitle()` |
 | Operator credit in the page footer, rendered as "Deployed by {value}". Unset = the footer omits the line entirely (the product name + build on the left always render) | `AGNES_INSTANCE_COPYRIGHT` | `instance.copyright` | `""` (no attribution) | `get_instance_copyright()` |

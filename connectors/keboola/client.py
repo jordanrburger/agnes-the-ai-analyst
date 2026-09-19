@@ -107,6 +107,14 @@ class KeboolaClient:
         if not self.token:
             raise ValueError("Keboola Storage token not set. Set KEBOOLA_STORAGE_TOKEN in .env file.")
 
+        # A deployment may pin where a Keboola credential is allowed to go
+        # (#2515). Checked in the CONSTRUCTOR because that is the one place
+        # an endpoint and a token are paired to make a request — no caller
+        # can route around it, which every earlier placement allowed.
+        from src.orchestrator_security import assert_endpoint_pin_allows
+
+        assert_endpoint_pin_allows("keboola", self.url)
+
         # Initialize kbcstorage client
         self.client = Client(self.url, self.token)
 

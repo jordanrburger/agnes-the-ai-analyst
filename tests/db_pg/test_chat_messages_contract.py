@@ -64,6 +64,9 @@ class _PgChatFacade:
     def list_messages(self, session_id, *, after_id=None, limit=500):
         return self._messages.list_messages(session_id, after_id=after_id, limit=limit)
 
+    def has_message(self, session_id, message_id):
+        return self._messages.has_message(session_id, message_id)
+
 
 def _make_pg_repo(pg_engine):
     from alembic import command
@@ -186,3 +189,48 @@ def test_list_messages_pagination_does_not_drop_a_page_boundary_tie(repo):
     seen_ids = [page1[0].id, page2[0].id, page3[0].id]
     assert set(seen_ids) == {m1.id, m2.id, m3.id}, "a page-boundary tie must not drop a message"
     assert len(seen_ids) == len(set(seen_ids)), "a page-boundary tie must not repeat a message"
+
+
+def test_after_id_from_another_session_is_not_a_cutoff(repo):
+    """Devin #2529 round 5: both backends resolved ``after_id`` with an
+    UNSCOPED ``SELECT created_at FROM chat_messages WHERE id = ?``, so a
+    message id belonging to a DIFFERENT conversation supplied that
+    conversation's timestamp as this one's lower bound — the transcript
+    silently lost every message older than it. An id that is not this
+    session's is simply not a position in it."""
+    mine = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=mine.id, role="user", content="mine-old")
+    foreign = repo.append_message(session_id=other.id, role="user", content="other-late")
+    repo.append_message(session_id=mine.id, role="user", content="mine-new")
+
+    foreign_id = foreign.id if hasattr(foreign, "id") else foreign["id"]
+    rows = repo.list_messages(mine.id, after_id=foreign_id)
+    assert [m.content for m in rows] == ["mine-old", "mine-new"]
+
+
+def test_has_message_vouches_only_for_the_sessions_own_messages(repo):
+    """The paged route's cursor check — the same shape as ``has_turn``, but
+    on columns both backends have, so both must answer identically."""
+    mine = repo.create_session(user_email="a@test.com", surface=Surface.WEB)
+    other = repo.create_session(user_email="b@test.com", surface=Surface.WEB)
+    m = repo.append_message(session_id=mine.id, role="user", content="hello")
+    o = repo.append_message(session_id=other.id, role="user", content="hi")
+    mine_msg = m.id if hasattr(m, "id") else m["id"]
+    other_msg = o.id if hasattr(o, "id") else o["id"]
+
+    assert repo.has_message(mine.id, mine_msg) is True
+    assert repo.has_message(mine.id, other_msg) is False
+    assert repo.has_message(mine.id, "msg_nowhere") is False
+    assert repo.has_message("", mine_msg) is False
+    assert repo.has_message(mine.id, "") is False
+
+
+def test_after_id_within_the_session_still_resumes(repo):
+    """The scoping must not break the ordinary keyset resume both backends
+    already agreed on."""
+    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    first = repo.append_message(session_id=s.id, role="user", content="one")
+    repo.append_message(session_id=s.id, role="assistant", content="two")
+    first_id = first.id if hasattr(first, "id") else first["id"]
+    assert [m.content for m in repo.list_messages(s.id, after_id=first_id)] == ["two"]

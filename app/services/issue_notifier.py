@@ -44,7 +44,12 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     base = public_base_url.rstrip("/")
     ctx = row.get("context_json") or {}
     who = row.get("created_by_email") or row.get("created_by") or "unknown"
-    lines = [f"New issue #{row['number']} ({row.get('kind', 'bug')}) from {who}", str(row.get("title", "")).strip()]
+    # No `kind` in the headline: no caller sends one any more, so the column's
+    # `NOT NULL DEFAULT 'bug'` made the parenthetical read "(bug)" on every
+    # message — a classification nobody chose, in the one place an operator
+    # would read it as one. The tracker's own category, applied at triage, is
+    # what classifies a report now; it does not exist yet when this fires.
+    lines = [f"New issue #{row['number']} from {who}", str(row.get("title", "")).strip()]
     excerpt = _excerpt(row.get("body"))
     if excerpt:
         lines.append(f"> {excerpt}")

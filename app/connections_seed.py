@@ -24,6 +24,17 @@ def _yaml_value(*path: str) -> str:
         return ""
 
 
+def _pinned_stack_url() -> str:
+    """The Keboola stack URL the deployment pins, or "" — never raises."""
+    try:
+        from src.orchestrator_security import pinned_connection_endpoint
+
+        pin = pinned_connection_endpoint("keboola")
+    except Exception:  # noqa: BLE001 — an unreadable policy is "not pinned", never a failed seed
+        return ""
+    return pin[1] if pin else ""
+
+
 def seed_default_connections() -> None:
     from src.connection_specs import validate_connection_config
     from src.repositories import source_connections_repo
@@ -31,7 +42,19 @@ def seed_default_connections() -> None:
     repo = source_connections_repo()
 
     # --- keboola ---
-    stack_url = os.environ.get("KEBOOLA_STACK_URL", "") or _yaml_value("data_source", "keboola", "stack_url")
+    # A deployment pin wins over both (#2515). This is the one seeded endpoint
+    # that reads an env var AHEAD of the config — `_seed_databricks` goes
+    # through `_yaml_value`, i.e. the merged config, which is already pinned —
+    # so without this a `KEBOOLA_STACK_URL` that disagrees with the pin would
+    # be refused by `validate_connection_config` and silently skip the whole
+    # seed (the caller in `app/main.py` logs and continues). The pin is the
+    # deployment's own declaration and this value is derived, not an admin
+    # choice, so it defers rather than fails.
+    stack_url = (
+        _pinned_stack_url()
+        or os.environ.get("KEBOOLA_STACK_URL", "")
+        or _yaml_value("data_source", "keboola", "stack_url")
+    )
     existing = repo.list(source_type="keboola")
     if existing:
         if stack_url and all(r["config"].get("stack_url") != stack_url.rstrip("/") for r in existing):

@@ -803,6 +803,11 @@ class KeboolaStorageClient:
     def __init__(self, *, url: str, token: str, session: Optional[requests.Session] = None):
         if not url or not token:
             raise ValueError("KeboolaStorageClient requires url and token")
+        # See `KeboolaClient.__init__` — the endpoint pin (#2515) is enforced
+        # at every client constructor, the one unbypassable pairing point.
+        from src.orchestrator_security import assert_endpoint_pin_allows
+
+        assert_endpoint_pin_allows("keboola", url)
         # The DuckDB Keboola extension's ATTACH chokes on a trailing slash
         # (`https://connection.<region>.keboola.com/`); the Storage API
         # tolerates either form, but normalising here keeps URL composition

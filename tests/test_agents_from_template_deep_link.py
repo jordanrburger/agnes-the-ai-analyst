@@ -33,7 +33,7 @@ def markup() -> str:
 
 @pytest.fixture(scope="module")
 def route_from_query(markup: str) -> str:
-    block = re.search(r"function routeFromQuery\(\) \{(.*?)\n  \}\n", markup, re.S)
+    block = re.search(r"function routeFromQuery\(\) \{(.*?)\n  \}\n", markup, re.DOTALL)
     assert block, "routeFromQuery not found"
     return block.group(1)
 
@@ -41,7 +41,7 @@ def route_from_query(markup: str) -> str:
 @pytest.fixture(scope="module")
 def picker_branch(route_from_query: str) -> str:
     """The `?from_template=1` branch — from its `if` to the `return true`."""
-    block = re.search(r"if \(wantPicker\) \{(.*?)\n      return true;", route_from_query, re.S)
+    block = re.search(r"if \(wantPicker\) \{(.*?)\n      return true;", route_from_query, re.DOTALL)
     assert block, (
         "the ?from_template=1 branch is a one-liner again: the picker has to "
         "render the list under itself and await loadPlugins() first"
@@ -50,11 +50,13 @@ def picker_branch(route_from_query: str) -> str:
 
 
 def test_the_library_band_still_links_here() -> None:
-    """The other half of the contract: the link this deep link exists for."""
-    router = (Path(__file__).resolve().parents[1] / "app" / "web" / "router.py").read_text(
-        encoding="utf-8"
-    )
-    assert '"/agents?from_template=1"' in router
+    """The other half of the contract: the link this deep link exists for.
+
+    The row-gathering body that sets `band_link` (incl. this href) moved from
+    `app/web/router.py` into `app/library_model.py::build_library_model`.
+    """
+    library_model = (Path(__file__).resolve().parents[1] / "app" / "library_model.py").read_text(encoding="utf-8")
+    assert '"/agents?from_template=1"' in library_model
 
 
 def test_the_deep_link_is_recognised(route_from_query: str) -> None:
@@ -105,7 +107,7 @@ def test_a_deep_link_arrival_skips_the_coach_mark(markup: str) -> None:
     assert "if (!window.__agnesAgentsDeepLink) {" in markup
     # …and it is set OUTSIDE routeFromQuery — inside, it would be set only
     # after the agents fetch resolves, which is the race it exists to avoid.
-    block = re.search(r"function routeFromQuery\(\) \{(.*?)\n  \}\n", markup, re.S)
+    block = re.search(r"function routeFromQuery\(\) \{(.*?)\n  \}\n", markup, re.DOTALL)
     assert block and "__agnesAgentsDeepLink" not in block.group(1)
 
 

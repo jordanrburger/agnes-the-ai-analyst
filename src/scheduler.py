@@ -440,12 +440,16 @@ def filter_due_tables(
         (do NOT silently skip — operator surprise is worse than a redundant
         sync).
 
-    ``sync_state_repo`` is duck-typed: only ``get_last_sync(table_id)`` is
-    called — up to twice per table (canonical key first, legacy name
-    fallback second, see below) — returning a ``datetime`` (tz-aware
-    preferred, naive treated as UTC) or ``None``.
+    ``sync_state_repo`` is duck-typed. It should expose
+    ``get_table_state(table_id) -> row | None``; the whole ROW is needed, not
+    just the timestamp, because the row's ``key_kind`` is what says whether
+    it belongs to this table at all (#2606). A stand-in with only the older
+    ``get_last_sync(table_id) -> datetime | None`` still works and is read
+    the pre-#2606 way — the timestamps are the same, only the provenance
+    check is unavailable. Either way a ``datetime`` may be naive and is then
+    treated as UTC.
     """
-    from src.sync_state_key import resolve_sync_state_key_for_row
+    from src.sync_state_key import fetch_sync_state_row_for_registry_row
 
     if now is None:
         now = datetime.now(timezone.utc)
@@ -465,7 +469,7 @@ def filter_due_tables(
         # last_sync=None on every tick once writers re-key, degrading the
         # filter to "always sync" and defeating the schedule.
         name = tc.get("name") or tc.get("id")
-        table_id = resolve_sync_state_key_for_row(name, tc)
+        table_id = tc.get("id") or name
         schedule = tc.get("sync_schedule")
         if not schedule:
             out.append(tc)
@@ -479,11 +483,24 @@ def filter_due_tables(
             )
             out.append(tc)
             continue
-        last_sync = sync_state_repo.get_last_sync(table_id)
-        if last_sync is None and name and name != table_id:
-            # Legacy fallback: a sync_state row written pre-B1 (or before
-            # the 0071 backfill ran) is keyed by the table's name.
-            last_sync = sync_state_repo.get_last_sync(name)
+        # #2606: resolve the ROW, then read its timestamp — never a bare
+        # keyed read. This gate DECIDES WHETHER TO SYNC, so a foreign row
+        # answering under this table's key does not merely display something
+        # wrong: an orphan named after this table's id, freshly written with
+        # `key_kind='name'`, would keep supplying a recent `last_sync` and
+        # the live table would never be synced at all. The shared resolver
+        # keeps the id-first/name-second lookup this always did (the legacy
+        # fallback below, for a row written pre-B1 under the table's name)
+        # and refuses only a hit the row's own provenance contradicts.
+        _get_state = getattr(sync_state_repo, "get_table_state", None)
+        if _get_state is not None:
+            state = fetch_sync_state_row_for_registry_row(tc, _get_state)
+            last_sync = (state or {}).get("last_sync")
+        else:
+            # Older duck-typed stand-in: timestamps only, no provenance.
+            last_sync = sync_state_repo.get_last_sync(table_id)
+            if last_sync is None and name and name != table_id:
+                last_sync = sync_state_repo.get_last_sync(name)
         if last_sync is None:
             last_sync_iso = None
         else:

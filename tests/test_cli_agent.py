@@ -74,6 +74,31 @@ class TestList:
         data = json.loads(result.output)
         assert data[0]["slug"] == "research"
 
+    def test_list_json_passes_the_card_field_through_unchanged(self):
+        """`GET /api/v1/agents` rows carry a `card` key (spec §5.7,
+        `app.agents_model.build_agent_card`) — this command must not drop or
+        reshape it, so a desktop client reading `agnes agent list --json`
+        sees exactly what the web page renders from."""
+        card = {
+            "status": "ready",
+            "role": "Answers revenue questions",
+            "counts": {"knowledge": 1, "tools": 2, "surfaces": 1},
+            "slug": "research",
+            "ownership": {"kind": "mine", "owner_name": None},
+            "management": {
+                "edit": {"available": True, "location": "native", "reason": None, "path": "/agents?open=ag_1"},
+                "delete": {"available": True, "location": "native", "reason": None, "path": "/agents?open=ag_1"},
+            },
+        }
+        row = {**_AGENT_ROW, "card": card}
+        with patch(
+            "cli.commands.agent.api_get",
+            return_value=_resp(200, {"data": [row], "has_more": False, "next_cursor": None}),
+        ):
+            result = runner.invoke(app, ["agent", "list", "--json"])
+        data = json.loads(result.output)
+        assert data[0]["card"] == card
+
     def test_list_empty_hints_create(self):
         with patch(
             "cli.commands.agent.api_get",

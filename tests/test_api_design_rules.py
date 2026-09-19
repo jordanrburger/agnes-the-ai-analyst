@@ -241,6 +241,12 @@ _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
         # call retries. An admin has to see WHICH, and a bodyless 204 cannot
         # say. response_model=SubscriptionTeardownResult.
         "/api/admin/sharepoint/connections/{connection_id}/subscriptions",
+        # Library membership remove returns the row's authoritative,
+        # post-removal `access` block (spec §5.2: "never the request's own
+        # optimistic guess") — the same reason `agnes library remove` prints
+        # the resulting state rather than a bare confirmation. A bodyless
+        # 204 cannot report that.
+        "/api/library/{kind}/{item_id}/membership",
     }
 )
 
@@ -430,6 +436,7 @@ def test_admin_mutating_endpoints_all_require_admin():
     it without explicit security sign-off.
     """
     from fastapi.routing import APIRoute
+
     from app.auth.access import require_admin, require_admin_all_surface
     from app.main import create_app
 

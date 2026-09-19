@@ -50,6 +50,7 @@ from src.mcp_tooling import (
     progressive_tool,
 )
 from src.remote_engines import strip_one_trailing_semicolon
+from src.sql_masking import terminate_subquery_body
 
 mcp = FastMCP(
     "Agnes",
@@ -574,7 +575,21 @@ def query_local(sql: str, limit: int = 1000) -> dict:
         # A trailing `;` is legal at the top level and fatal inside this wrap.
         # Same one-character rule the four server-side embed sites apply; the
         # shared helper is why this one no longer drifts from them.
-        wrapped = f"SELECT * FROM ({strip_one_trailing_semicolon(sql)}) AS _q LIMIT {limit}"
+        # `terminate_subquery_body` guards a trailing line comment (left
+        # behind once the `;` is stripped) from swallowing the closing paren.
+        # Known gap, deliberately left as-is: this path runs on the analyst's
+        # laptop with no comment-aware SELECT-only validator in front of it,
+        # so `SELECT 1; -- generated;` still has its inert comment `;`
+        # stripped and its real terminator embedded — DuckDB then raises a
+        # ParserException, loudly, rather than running anything unintended.
+        # Closing it needs a DuckDB-dialect comment masker that a CLI-only
+        # install can import; the one that exists is the security guard's
+        # lexer in `app/api/query.py`, a server module (FastAPI et al.) the
+        # analyst's install does not carry. Lifting that lexer into
+        # `src/sql_masking.py` is the fix, and it is a move of
+        # security-critical code that belongs in its own change.
+        body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
+        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {limit}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]
@@ -730,6 +745,13 @@ def pull(skip_materialize: bool = False) -> dict:
         # stops resolving, and an MCP caller has no other way to learn why
         # (#1129 review).
         "snapshot_views_blocked": list(getattr(result, "snapshot_views_blocked", []) or []),
+        # #2536 (follow-up to #1979) — same reasoning as `snapshot_views_blocked`
+        # above: an MCP caller has no other way to learn that a
+        # policied table was auto-fetched (or declined for exceeding the
+        # cost cap) than through this response (Devin review, PR #2618,
+        # round 2 finding 2).
+        "access_policy_auto_snapshots": list(getattr(result, "access_policy_auto_snapshots", []) or []),
+        "access_policy_auto_snapshot_skipped": list(getattr(result, "access_policy_auto_snapshot_skipped", []) or []),
         "errors": result.errors,
         # `PullResult.duration_s` is the wall-clock duration of the call.
         # Was historically referenced here as `result.elapsed_s` with a
@@ -770,18 +792,15 @@ def _issue_ref(issue_id: str) -> str:
 def report_issue(
     title: str,
     body: str | None = None,
-    kind: str = "bug",
     page_url: str | None = None,
     context: dict | None = None,
 ) -> dict:
-    """Report a problem to this Agnes instance (bug | wrong_answer | request | question | other).
+    """Report a problem to this Agnes instance.
 
     Same tool as the server's `report_issue`; the report goes to the same queue.
     """
     payload = {
-        k: v
-        for k, v in {"title": title, "body": body, "kind": kind, "page_url": page_url, "context": context}.items()
-        if v is not None
+        k: v for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items() if v is not None
     }
     try:
         return api_post_json("/api/issues", payload, headers=_ISSUE_HEADERS)

@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import duckdb
 
-from src.remote_engines import strip_one_trailing_semicolon
 
 if TYPE_CHECKING:
     from connectors.bigquery.access import BqAccess
@@ -147,7 +146,7 @@ class RemoteQueryError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _strip_leading_sql_comments(sql: str) -> str:
+def _strip_leading_sql_comments(sql: str, *, hash_comments: bool = False) -> str:
     """Return *sql* with leading SQL comments removed so a ``^(select|with)``
     check sees the first real statement keyword.
 
@@ -157,13 +156,30 @@ def _strip_leading_sql_comments(sql: str) -> str:
     with the local ``agnes query`` path. Used ONLY for the starts-with-a-keyword
     check — callers keep scanning the original SQL with the blocklist, so a
     comment can never be used to smuggle a blocked keyword through.
+
+    ``hash_comments`` also strips a leading ``#`` line comment — BigQuery's
+    third comment style, which DuckDB does NOT recognize. Opt-in and unset by
+    default so the DuckDB call sites (this module's own ``_validate_sql`` and
+    ``app/api/query.py``) are unaffected; only the BigQuery call sites
+    (``_validate_bq_sql``) pass ``hash_comments=True``.
+
+    ``hash_comments`` also changes where a ``--`` line comment ends: BigQuery
+    terminates a ``--`` or ``#`` line comment at a bare ``\\r`` as well as
+    ``\\n`` (matching ``_mask_comments_bigquery``'s lexer), while DuckDB ends
+    one at ``\\n`` only. Without this, a valid BigQuery query with a bare-CR
+    header line comment is stripped down to the empty string and wrongly
+    refused as not starting with SELECT/WITH.
     """
     s = sql
     while True:
         stripped = s.lstrip()
-        if stripped.startswith("--"):
-            # Line comment runs to the next newline (or end of string).
-            newline = stripped.find("\n")
+        if stripped.startswith("--") or (hash_comments and stripped.startswith("#")):
+            # Line comment runs to the next newline (or end of string) —
+            # or to a bare carriage return too, for BigQuery.
+            if hash_comments:
+                newline = next((i for i, ch in enumerate(stripped) if ch in "\r\n"), -1)
+            else:
+                newline = stripped.find("\n")
             s = "" if newline == -1 else stripped[newline + 1 :]
             continue
         if stripped.startswith("/*"):
@@ -180,24 +196,106 @@ def _strip_leading_sql_comments(sql: str) -> str:
         return stripped
 
 
+_STATEMENT_SEPARATOR_TOKEN = ";"
+
+
+def _mask_comments_duckdb(body: str, *, mask_literals: bool) -> str:
+    """Comment (and optionally literal) masking for the DuckDB validation
+    path, via ``app/api/query.py``'s own guard-accurate scanner — reused
+    rather than growing a second copy of the literal/comment/nesting rules
+    (the drift class this pair of blocklists exists to avoid); the import is
+    function-local because ``app.api.query`` imports this module. It is the
+    same direction of reuse as that module's import of
+    ``_strip_leading_sql_comments`` from here. Kept in lockstep with
+    ``app/api/query.py::_assert_select_only``.
+
+    ``mask_literals`` — blank string literals too (in lockstep with
+    ``_assert_select_only``) or merely step over them, leaving a `;` inside
+    one visible and therefore still refused.
+
+    Raises ``RemoteQueryError`` on an unterminated literal / identifier /
+    comment: whatever follows the opener must never be silently treated as
+    commented out.
+    """
+    from app.api.query import _scan_and_mask_sql, _UnterminatedSqlLiteralError
+
+    try:
+        return _scan_and_mask_sql(body, mask_comments=True, strict=True, mask_literals=mask_literals)
+    except _UnterminatedSqlLiteralError as exc:
+        raise RemoteQueryError(
+            f"Malformed SQL: {exc}",
+            error_type="query_error",
+        ) from None
+
+
+def _mask_comments_bigquery(body: str) -> str:
+    """Comment masking for the BigQuery validation path, via the
+    engine-accurate lexer (``src.sql_masking.mask_engine_sql``) rather than
+    the DuckDB-shaped scanner above: BigQuery nests block comments
+    differently (no nesting at all — DuckDB nests), has no backslash
+    escapes in ordinary strings the way BigQuery does, and ends a ``--``/``#``
+    comment at a bare ``\\r`` as well as ``\\n``. Reusing the DuckDB scanner
+    here let three shapes of BigQuery SQL carry an ACTIVE `;` separator past
+    the guard undetected — a security regression, not a formatting quirk.
+
+    String literals stay VISIBLE (``mask_literals=False``): BigQuery's
+    literal syntax is not DuckDB's, so a `;` inside a mis-read literal must
+    never be able to HIDE a real terminator. Identifiers are left unmasked
+    too — irrelevant to the `;` scan and this path never needed them masked.
+
+    Raises ``RemoteQueryError`` on an unterminated literal / identifier /
+    comment — fail closed, same contract as the DuckDB path.
+    """
+    from src.sql_masking import UnterminatedSqlLiteralError as _EngineUnterminatedSqlLiteralError
+    from src.sql_masking import mask_engine_sql
+
+    try:
+        return mask_engine_sql(
+            body, dialect="bigquery", mask_comments=True, mask_literals=False, mask_identifiers=False
+        )
+    except _EngineUnterminatedSqlLiteralError as exc:
+        raise RemoteQueryError(
+            f"Malformed SQL: {exc}",
+            error_type="query_error",
+        ) from None
+
+
 def _validate_sql(sql: str) -> None:
     """Raise RemoteQueryError if *sql* contains blocked patterns.
 
     Raises:
         RemoteQueryError: with error_type="query_error" if validation fails.
     """
+    from src.sql_masking import strip_trailing_statement_separator
+
     sql_lower = sql.strip().lower()
     # Tolerate exactly one trailing semicolon (see app/api/query.py's
     # _assert_select_only) rather than treating it as a second statement.
-    body = strip_one_trailing_semicolon(sql_lower)
+    # Stripped against a comments-masked copy — the LAST `;` in the raw text
+    # can live inside a trailing comment (`select 1; -- note;`), and removing
+    # that one instead would leave the real terminator in place.
+    body = strip_trailing_statement_separator(sql_lower, _mask_comments_duckdb(sql_lower, mask_literals=True))
 
     for keyword in _BLOCKED_KEYWORDS:
+        if keyword == _STATEMENT_SEPARATOR_TOKEN:
+            # Checked below over a comments-masked copy instead — a `;` in a
+            # comment is not a second statement. Kept in lockstep with
+            # `app/api/query.py::_assert_select_only`.
+            continue
         if keyword in body:
             raise RemoteQueryError(
                 f"Blocked SQL pattern: {keyword!r}",
                 error_type="query_error",
                 details={"blocked_keyword": keyword},
             )
+    if _STATEMENT_SEPARATOR_TOKEN in body and _STATEMENT_SEPARATOR_TOKEN in _mask_comments_duckdb(
+        body, mask_literals=True
+    ):
+        raise RemoteQueryError(
+            f"Blocked SQL pattern: {_STATEMENT_SEPARATOR_TOKEN!r}",
+            error_type="query_error",
+            details={"blocked_keyword": _STATEMENT_SEPARATOR_TOKEN},
+        )
 
     # The access-policy scalar UDFs (``agnes_hmac``) are registered on the
     # very analytics connection this engine executes against, so a caller
@@ -238,21 +336,48 @@ _BQ_BLOCKED_KEYWORDS = [
 ]
 
 
+def _strip_bq_trailing_terminator(sql: str) -> str:
+    """Blank exactly one trailing `;` from *sql*, per BigQuery's own lexical
+    rules — the normalized form both ``_validate_bq_sql`` and
+    ``RemoteQueryEngine.register_bq`` must agree on, so a statement accepted
+    by validation embeds identically rather than dying on a leftover `;`
+    inside the ``SELECT ... FROM (<body>) AS _q`` wrapper.
+    """
+    from src.sql_masking import strip_trailing_statement_separator
+
+    return strip_trailing_statement_separator(sql, _mask_comments_bigquery(sql))
+
+
 def _validate_bq_sql(sql: str) -> None:
     """Validate BQ SQL — narrower than DuckDB blocklist, only blocks writes."""
     sql_lower = sql.strip().lower()
     # Tolerate exactly one trailing semicolon (see app/api/query.py's
     # _assert_select_only) rather than treating it as a second statement.
-    body = strip_one_trailing_semicolon(sql_lower)
+    # Stripped against a BigQuery-lexed comment-masked copy — the LAST `;` in
+    # the raw text can live inside a trailing comment (`select 1; # note;`),
+    # and removing that one instead would leave the real terminator in place.
+    body = _strip_bq_trailing_terminator(sql_lower)
     for keyword in _BQ_BLOCKED_KEYWORDS:
+        if keyword == _STATEMENT_SEPARATOR_TOKEN:
+            continue  # see below
         if keyword in body:
             raise RemoteQueryError(
                 f"Blocked BQ SQL keyword: {keyword.strip()}",
                 error_type="query_error",
             )
+    # `;` only: a terminator inside a comment is not a second statement. String
+    # literals stay VISIBLE here (`mask_literals=False`, inside
+    # `_mask_comments_bigquery`) — BigQuery's literal forms (triple-quoted,
+    # raw strings) are not DuckDB's, so a `;` in one is still refused rather
+    # than risk the masker mis-reading a span and hiding a real terminator.
+    if _STATEMENT_SEPARATOR_TOKEN in body and _STATEMENT_SEPARATOR_TOKEN in _mask_comments_bigquery(body):
+        raise RemoteQueryError(
+            f"Blocked BQ SQL keyword: {_STATEMENT_SEPARATOR_TOKEN}",
+            error_type="query_error",
+        )
     import re as _re
 
-    if not _re.match(r"^(select|with)\s", _strip_leading_sql_comments(body)):
+    if not _re.match(r"^(select|with)\s", _strip_leading_sql_comments(body, hash_comments=True)):
         raise RemoteQueryError(
             "BQ query must start with SELECT or WITH",
             error_type="query_error",
@@ -352,11 +477,15 @@ class RemoteQueryEngine:
 
         _validate_bq_sql(bq_sql)
 
-        # The guard above tolerates one trailing semicolon; strip it here so
-        # neither the COUNT(*) pre-check subquery wrap below nor the data
+        # The guard above tolerates one trailing semicolon; strip it here —
+        # via the SAME BigQuery-lexed normalization the guard just accepted —
+        # so neither the COUNT(*) pre-check subquery wrap below nor the data
         # fetch sees an embedded ";" (legal at top level, a parse error once
-        # wrapped).
-        bq_sql = strip_one_trailing_semicolon(bq_sql)
+        # wrapped). Using the naive "strip the last ';' in the raw text"
+        # instead would pick one INSIDE a trailing comment when the guard's
+        # own (correct) normalization picked the real terminator, embedding a
+        # statement the validator never actually saw.
+        bq_sql = _strip_bq_trailing_terminator(bq_sql)
 
         client = self._get_bq_client()
 
@@ -366,7 +495,12 @@ class RemoteQueryEngine:
         job_config = bigquery.QueryJobConfig(labels=job_labels) if job_labels else None
 
         # --- Phase 1a: COUNT(*) pre-check ---
-        count_sql = f"SELECT COUNT(*) FROM ({bq_sql}) AS _cnt"
+        # `terminate_subquery_body` guards against a trailing line comment
+        # (e.g. `-- generated;`, left by `_strip_bq_trailing_terminator`)
+        # swallowing the wrapper's own closing paren.
+        from src.sql_masking import terminate_subquery_body
+
+        count_sql = f"SELECT COUNT(*) FROM ({terminate_subquery_body(bq_sql)}) AS _cnt"
         try:
             count_job = client.query(count_sql, job_config=job_config)
             count_arrow = count_job.to_arrow()

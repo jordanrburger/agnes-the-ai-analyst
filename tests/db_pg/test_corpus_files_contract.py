@@ -699,6 +699,73 @@ def test_match_filenames_no_needles_matches_nothing(repo):
     assert repo.match_filenames(["col_a"], [], limit=20) == []
 
 
+def test_match_filenames_spends_the_limit_on_exact_names_first(repo):
+    """A substring hit must never crowd an exact name out of the window.
+
+    The scan is `%needle%` because a citation is peeled and a stored name may
+    be rewritten, so most rows it returns are CANDIDATES the caller then
+    rejects on normalized equality. Ordered alphabetically, those candidates
+    could spend the whole limit: twenty accessible `A Report draft NN.pdf`
+    sort ahead of `Report.pdf`, the caller sees only rows that fail its
+    check, and a citation naming a file that plainly exists resolves to
+    nothing (#2591 — and with the ambiguous branch now
+    LISTING matches rather than refusing, a short window silently drops
+    copies from that list too).
+    """
+    for i in range(1, 21):
+        repo.add(
+            corpus_id="col_a",
+            filename=f"A Report draft {i:02d}.pdf",
+            sha256=f"d{i}",
+            file_type="pdf",
+            size_bytes=10,
+            storage_path=f"/tmp/d{i}",
+        )
+    for n, sha in (("one", "x1"), ("two", "x2")):
+        repo.add(
+            corpus_id="col_a",
+            filename="Report.pdf",
+            sha256=sha,
+            file_type="pdf",
+            size_bytes=10,
+            storage_path=f"/tmp/{n}",
+        )
+
+    results = repo.match_filenames(["col_a"], ["Report.pdf"], limit=20)
+
+    exact = [r for r in results if r["filename"] == "Report.pdf"]
+    assert len(exact) == 2, "both exact copies must be inside the window, not crowded out by the drafts"
+    assert [r["filename"] for r in results[:2]] == ["Report.pdf", "Report.pdf"], "exact names rank first"
+
+
+def test_match_filenames_ranks_a_path_basename_as_exact_too(repo):
+    """The stored citable name lives in `path` for a mirrored collection and
+    in `filename` for a plain upload — the window must not favour one."""
+    for i in range(1, 21):
+        repo.add(
+            corpus_id="col_a",
+            filename=f"A Deck draft {i:02d}.pptx",
+            sha256=f"p{i}",
+            file_type="pptx",
+            size_bytes=10,
+            storage_path=f"/tmp/p{i}",
+            path=f"drafts/A Deck draft {i:02d}.pptx",
+        )
+    repo.add(
+        corpus_id="col_a",
+        filename="stored-under-a-hash.pptx",
+        sha256="real",
+        file_type="pptx",
+        size_bytes=10,
+        storage_path="/tmp/real",
+        path="clients/acme/Deck.pptx",
+    )
+
+    results = repo.match_filenames(["col_a"], ["Deck.pptx"], limit=20)
+
+    assert results[0]["path"] == "clients/acme/Deck.pptx", "a path whose basename is the citation ranks first"
+
+
 def test_match_filenames_matches_any_of_several_needles(repo):
     repo.add(
         corpus_id="col_a", filename="Alpha.pdf", sha256="s1", file_type="pdf", size_bytes=10, storage_path="/tmp/1"

@@ -179,7 +179,7 @@ def test_snapshot_does_not_shadow_a_user_base_table(tmp_path):
     finally:
         conn.close()
 
-    _rebuild_duckdb_views(tmp_path, pq)
+    withheld = _rebuild_duckdb_views(tmp_path, pq)
 
     conn = _analytics(tmp_path)
     try:
@@ -188,6 +188,40 @@ def test_snapshot_does_not_shadow_a_user_base_table(tmp_path):
         assert kind == "BASE TABLE"
     finally:
         conn.close()
+
+    # Devin review, PR #2618, round 7 correction — an ORDINARY snapshot
+    # (never claimed as an auto-snapshot) losing this race is normal,
+    # permanent precedence that predates auto-snapshotting: it must NOT
+    # be reported through `withheld` (whose callers describe every entry
+    # as revoked/stale/inaccessible), unlike the auto-snapshot case
+    # covered by `test_an_auto_snapshot_collision_with_a_base_table_is_reported`
+    # below.
+    assert "scratch" not in withheld
+
+
+def test_an_auto_snapshot_collision_with_a_base_table_is_reported(tmp_path):
+    """Devin review, PR #2618, round 6 (scope corrected in round 7): a base
+    table correctly winning the name against an ORDINARY snapshot is
+    normal precedence (see the test above) -- but when the SAME collision
+    involves a name THIS RUN'S auto-snapshot just fetched, `agnes pull`
+    already reported that name as successfully fetched, so the analyst
+    must be told it did not actually resolve. Passing `auto_snapshot_names`
+    is what distinguishes the two cases."""
+    pq = tmp_path / "server" / "parquet"
+    pq.mkdir(parents=True, exist_ok=True)
+    _write_parquet(_snap_dir(tmp_path) / "orders.parquet", 1)
+
+    db_path = tmp_path / "user" / "duckdb" / "analytics.duckdb"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = duckdb.connect(str(db_path))
+    try:
+        conn.execute("CREATE TABLE orders AS SELECT 1 AS id")
+    finally:
+        conn.close()
+
+    withheld = _rebuild_duckdb_views(tmp_path, pq, auto_snapshot_names={"orders"})
+
+    assert "orders" in withheld
 
 
 def test_missing_snapshots_dir_is_a_no_op(tmp_path):
