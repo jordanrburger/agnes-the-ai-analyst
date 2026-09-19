@@ -810,6 +810,103 @@ class TestArchiveRestoreDelete:
         assert published == ["kill"]
         assert web_client.app.state.chat_repo.get_session(sid).archived is True
 
+    def test_a_remote_owner_is_confirmed_even_when_a_local_manager_exists(self, web_client, admin_cookie, monkeypatch):
+        """Devin #2529 round 16: with a manager present but ANOTHER gateway
+        owning the session, `ChatManager.kill` forwards and swallows a failed
+        forward — its return says nothing about the remote sandbox. The
+        delete used to trust it and remove the row anyway.
+
+        Ownership decides the path now: a session owned elsewhere goes
+        through the same confirm helper, manager or no manager."""
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Owned by gateway-2")
+        repo = web_client.app.state.chat_repo
+
+        killed: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-2")  # never released
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 0.3)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_POLL_SECONDS", 0.05)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["error"] == "teardown_failed"
+        assert repo.get_session(sid) is not None, "the row must survive an unconfirmed remote teardown"
+        assert killed == [], "a remotely owned session is not torn down through the local manager"
+
+    def test_a_remote_owner_that_releases_lets_the_delete_through(self, web_client, admin_cookie, monkeypatch):
+        import app.api.chat as chat_api
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Gateway-2 answers")
+        repo = web_client.app.state.chat_repo
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                raise AssertionError("a remotely owned session must not be killed locally")
+
+        owners = {sid: "gateway-2"}
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: owners.get(chat_id))
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            owners.pop(chat_id, None)  # the owner's kill releases the lease
+            return 1
+
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+        monkeypatch.setattr(chat_api, "_FORWARDED_KILL_CONFIRM_SECONDS", 2.0)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert repo.get_session(sid) is None
+
+    def test_a_locally_owned_session_still_uses_the_local_manager(self, web_client, admin_cookie, monkeypatch):
+        """Unchanged for the case that is not split: this gateway holds the
+        lease, so its own kill is the answer — no forwarding, no waiting."""
+        from app.chat import inbound, routing
+
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Mine")
+        repo = web_client.app.state.chat_repo
+
+        killed: list[str] = []
+        published: list[str] = []
+
+        class _LocalManager:
+            async def kill(self, chat_id, *, reason):
+                killed.append(chat_id)
+
+        async def _publish(chat_id, command, *, reason=None, extra=None):
+            published.append(command)
+            return 1
+
+        monkeypatch.setattr(web_client.app.state, "chat_manager", _LocalManager(), raising=False)
+        monkeypatch.setattr(routing, "owner_of", lambda chat_id: "gateway-1")
+        monkeypatch.setattr(routing, "this_gateway_id", lambda: "gateway-1")
+        monkeypatch.setattr(inbound, "publish_control", _publish)
+
+        r = web_client.delete(f"/api/chat/sessions/{sid}/permanent", cookies=admin_cookie)
+        assert r.status_code == 204, r.text
+        assert killed == [sid]
+        assert published == [], "a locally owned session needs no forwarding"
+        assert repo.get_session(sid) is None
+
     def test_repo_restore_and_hard_delete_are_idempotent_and_honest(self, web_client, monkeypatch):
         repo = web_client.app.state.chat_repo
         sid = _seed(web_client, title="Round trip")

@@ -1033,6 +1033,31 @@ _FORWARDED_KILL_CONFIRM_SECONDS = 5.0
 _FORWARDED_KILL_POLL_SECONDS = 0.1
 
 
+def _session_owner(chat_id: str) -> tuple[str | None, bool]:
+    """`(owner_gateway_id, owner_is_elsewhere)` for `chat_id`.
+
+    `owner_is_elsewhere` is True only when a DIFFERENT live gateway holds
+    the routing lease. An absent lease, a lease this process holds, and a
+    lookup that could not answer all read as False — "as far as this replica
+    can tell, nobody else is running it".
+    """
+    from app.chat import routing
+
+    try:
+        owner = routing.owner_of(chat_id)
+    except Exception:
+        logger.exception("routing lookup failed for %s", chat_id)
+        return None, False
+    if owner is None:
+        return None, False
+    try:
+        this_gw = routing.this_gateway_id()
+    except Exception:
+        logger.exception("gateway id lookup failed while resolving the owner of %s", chat_id)
+        return owner, False
+    return owner, owner != this_gw
+
+
 async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
     """Tear `chat_id` down on the gateway that actually owns it.
 
@@ -1062,14 +1087,14 @@ async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) ->
     """
     import asyncio
 
-    from app.chat import inbound, routing
+    from app.chat import inbound
 
-    try:
-        owner = await asyncio.to_thread(routing.owner_of, chat_id)
-    except Exception:
-        logger.exception("routing lookup failed for %s on %s", chat_id, reason)
-        return not confirm
-    if owner is None:
+    owner, elsewhere = await asyncio.to_thread(_session_owner, chat_id)
+    if not elsewhere:
+        # Nobody else is running it — no lease at all (the single-process
+        # shape), this process holds it, or the lookup could not answer. A
+        # caller with a local manager has already used it; one without has
+        # nothing left to reach.
         return True
     try:
         await inbound.publish_control(chat_id, "kill", reason=reason)
@@ -1080,12 +1105,9 @@ async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) ->
         return True
     deadline = asyncio.get_running_loop().time() + _FORWARDED_KILL_CONFIRM_SECONDS
     while True:
-        try:
-            still_owned = await asyncio.to_thread(routing.owner_of, chat_id) is not None
-        except Exception:
-            logger.exception("routing lookup failed for %s while confirming teardown", chat_id)
-            return False
-        if not still_owned:
+        _owner_now, still_elsewhere = await asyncio.to_thread(_session_owner, chat_id)
+        if not still_elsewhere:
+            # The owner released the lease as part of its own kill.
             return True
         if asyncio.get_running_loop().time() >= deadline:
             logger.warning("forwarded kill for %s not confirmed by owner %s within the wait", chat_id, owner)
@@ -1102,17 +1124,29 @@ async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm:
     endpoints that need a live sandbox to do their job at all; archiving
     does not.
 
-    A missing local manager is NOT "nothing to stop": on an API-only role
-    the sandboxes live in the gateway process, so the teardown is forwarded
-    there (`_forward_kill_to_owner`). `confirm` says whether the caller
-    needs that forwarding CONFIRMED — the permanent delete does, because it
-    is about to remove the only handle on the sandbox; archive does not,
-    because its row survives.
+    OWNERSHIP decides the path, not the presence of a local manager (Devin
+    Review on #2529, rounds 15 and 16). A session another gateway owns is
+    torn down THERE, and this replica can only know it happened by watching
+    that gateway release the routing lease — whether or not a manager
+    happens to exist here. `ChatManager.kill` forwards such a kill too, but
+    it swallows a failed forward (teardown is best-effort inside the
+    manager), so its `None` return says nothing about the remote sandbox;
+    trusting it is how a row got deleted while the sandbox kept running.
+
+    So: locally owned (or nobody else holding it) uses the local manager and
+    its result; owned elsewhere — with or without a local manager — goes
+    through `_forward_kill_to_owner`, the one confirm path. `confirm` says
+    whether the caller NEEDS that confirmation: the permanent delete does,
+    because it is about to remove the only handle on the sandbox; archive
+    does not, because its row survives.
 
     Returns whether the sandbox is known to be gone.
     """
+    import asyncio
+
     mgr = getattr(request.app.state, "chat_manager", None)
-    if mgr is None:
+    _owner, elsewhere = await asyncio.to_thread(_session_owner, chat_id)
+    if mgr is None or elsewhere:
         return await _forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
     try:
         await mgr.kill(chat_id, reason=reason)
