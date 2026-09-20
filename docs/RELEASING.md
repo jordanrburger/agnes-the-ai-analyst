@@ -780,7 +780,7 @@ follows is the tag its `AGNES_TAG` names — nothing else on the VM records it:
 | Channel | Pin (`image_tag`) | Upgrades |
 |---|---|---|
 | rapid | `rapid` | every `main` merge, within ~5 min |
-| daily | `daily` | once a day, at 05:00 UTC |
+| daily | `daily` | once a day, at 03:00 UTC |
 
 `:stable` is the older name of the rapid channel and still moves with it on
 every `main` merge (both tags are pushed by `release.yml`, and `rollback.yml`
@@ -801,15 +801,15 @@ Artifact Registry mirror, so a mirror-backed instance pins `daily` (or its
 older name `standard`) or a CalVer tag, never `rapid`.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
-plus the Artifact Registry mirror when configured) at the digest `:rapid` holds at
-that moment (midnight in New York under EST, 01:00 under EDT). Nothing
-changes on the VM: `agnes-auto-upgrade.sh` keeps its 5-minute tick
-(self-healing included) and sees a new `:daily` digest once a day. A build
-that `rollback.yml` reverts before 05:00 UTC never reaches daily instances. A
-build still in its smoke test at 05:00 UTC can be promoted before it is
-rolled back; revert `:daily` as shown below.
+plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
+at that moment, 03:00 UTC — 05:00 CEST / 04:00 CET. Nothing changes on the VM:
+`agnes-auto-upgrade.sh` keeps its 5-minute tick (self-healing included) and
+sees a new `:daily` digest once a day. A build that `rollback.yml` reverts
+before 03:00 UTC never reaches daily instances. A build still in its smoke test
+at 03:00 UTC can be promoted before it is rolled back; revert `:daily` as shown
+below.
 
-**Promote now** instead of waiting for 05:00 UTC:
+**Promote now** instead of waiting for 03:00 UTC:
 
 ```bash
 gh workflow run promote-daily.yml \
