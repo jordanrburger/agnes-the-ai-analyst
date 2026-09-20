@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 #
-# Publish infra/modules/customer-instance as an infra-v* tag whose commit holds
-# only the module. Consumers that add &depth=1 fetch ~600 KB instead of cloning
-# the whole repository; the tree keeps the module at its original path, so an
-# existing //infra/modules/customer-instance pin keeps resolving unchanged.
+# Publish infra/modules as an infra-v* tag whose commit holds only those
+# modules. Consumers that add &depth=1 fetch ~600 KB instead of cloning the
+# whole repository; the tree keeps each module at its original path, so an
+# existing //infra/modules/<name> pin keeps resolving unchanged.
+#
+# Both modules ship in one tree because cloud-pg/README.md has consumers pin it
+# and customer-instance to the SAME infra-vX.Y.Z tag.
 
 set -euo pipefail
 
-readonly MODULE_PATH="${AGNES_INFRA_MODULE_PATH:-infra/modules/customer-instance}"
+readonly MODULES_PATH="${AGNES_INFRA_MODULES_PATH:-infra/modules}"
 readonly REMOTE="${AGNES_INFRA_REMOTE:-origin}"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -55,12 +58,12 @@ SOURCE="${SOURCE:-${REMOTE}/main}"
 SRC=$(git rev-parse --verify --quiet "${SOURCE}^{commit}") || die "'${SOURCE}' is not a commit"
 git merge-base --is-ancestor "$SRC" "${REMOTE}/main" \
   || die "${SRC} is not reachable from ${REMOTE}/main — publish a module tree that landed on main"
-TREE=$(git rev-parse --verify --quiet "${SRC}:${MODULE_PATH}") || die "no ${MODULE_PATH} at ${SRC}"
+TREE=$(git rev-parse --verify --quiet "${SRC}:${MODULES_PATH}") || die "no ${MODULES_PATH} at ${SRC}"
 
-# Rebuild the enclosing directories so the published commit exposes the module
-# at MODULE_PATH rather than at the repository root.
+# Rebuild the enclosing directories so the published commit exposes the modules
+# at MODULES_PATH rather than at the repository root.
 tree="$TREE"
-path="$MODULE_PATH"
+path="$MODULES_PATH"
 while [ -n "$path" ]; do
   tree=$(printf '040000 tree %s\t%s\n' "$tree" "${path##*/}" | git mktree)
   case "$path" in
@@ -85,9 +88,19 @@ if git ls-remote --exit-code --tags "$REMOTE" "refs/tags/${TAG}" >/dev/null 2>&1
   die "${TAG} already exists and publishes a different module tree — release tags never move"
 fi
 
-COMMIT=$(git commit-tree "$tree" -p "$SRC" -m "${MODULE_PATH##*/} terraform module ${TAG}
+# A published commit is a derived artifact, not anyone's authorship — that is
+# what the parent records. Pinning the identity also keeps this working where
+# git would otherwise fall back to $USER@$HOSTNAME, which on a hosted runner is
+# an unroutable `.(none)` address.
+COMMIT=$(
+  GIT_AUTHOR_NAME="agnes-release" \
+    GIT_AUTHOR_EMAIL="agnes-release@users.noreply.github.com" \
+    GIT_COMMITTER_NAME="agnes-release" \
+    GIT_COMMITTER_EMAIL="agnes-release@users.noreply.github.com" \
+    git commit-tree "$tree" -p "$SRC" -m "terraform modules ${TAG}
 
-Module tree taken from ${SRC}.")
+Module trees taken from ${SRC}."
+)
 
 if [ "$DRY_RUN" = 1 ]; then
   printf 'dry run: %s would publish tree %s as %s\n' "$COMMIT" "$tree" "$TAG"
@@ -105,13 +118,13 @@ fi
 
 cat <<EOF
 
-Published ${TAG} (module tree ${tree} from ${SRC}).
+Published ${TAG} (modules tree ${tree} from ${SRC}).
 
 ${propagated}
 
 Consume it with:
 
-  source = "github.com/keboola/agnes-the-ai-analyst//${MODULE_PATH}?ref=${TAG}&depth=1"
+  source = "github.com/keboola/agnes-the-ai-analyst//${MODULES_PATH}/<module>?ref=${TAG}&depth=1"
 
 Without &depth=1 the pin still resolves — it just clones the full repository.
 EOF

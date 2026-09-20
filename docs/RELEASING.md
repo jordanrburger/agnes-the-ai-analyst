@@ -915,11 +915,13 @@ scripts/release-infra-module.sh infra-vX.Y.Z          # --dry-run to rehearse
 Or run the **Release infra module** workflow (`workflow_dispatch`), which wraps
 the same script.
 
-The tag it creates points at a commit whose tree holds *only* the module, so a
-consumer that adds `&depth=1` fetches ~600 KB instead of cloning the repository
-(measured: 11 s against 148 s). The module keeps its original path inside that
-tree, so a pin without `&depth=1` resolves exactly as before — existing
-consumers need no change, and adopting the flag is per-repo and optional:
+The tag it creates points at a commit whose tree holds *only* `infra/modules`,
+so a consumer that adds `&depth=1` fetches ~600 KB instead of cloning the
+repository (measured: 11 s against 148 s). Every module keeps its original path
+inside that tree — `customer-instance` and `cloud-pg` ship together, because
+`cloud-pg`'s README has consumers pin both to the same tag — so a pin without
+`&depth=1` resolves exactly as before. Existing consumers need no change, and
+adopting the flag is per-repo and optional:
 
 ```hcl
 source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instance?ref=infra-vX.Y.Z&depth=1"
