@@ -69,9 +69,14 @@ while [ -n "$path" ]; do
   esac
 done
 
+# Read the tag from the remote through a scratch ref. Fetching it onto
+# refs/tags/<TAG> would refuse to overwrite a local tag of the same name and
+# then compare against that stale local object instead of what is published.
+readonly CHECK_REF="refs/agnes-module-publish-check"
 if git ls-remote --exit-code --tags "$REMOTE" "refs/tags/${TAG}" >/dev/null 2>&1; then
-  git fetch --quiet "$REMOTE" "refs/tags/${TAG}:refs/tags/${TAG}" 2>/dev/null || true
-  published=$(git rev-parse --verify --quiet "${TAG}^{tree}" || true)
+  git fetch --quiet --force "$REMOTE" "refs/tags/${TAG}:${CHECK_REF}"
+  published=$(git rev-parse --verify --quiet "${CHECK_REF}^{tree}" || true)
+  git update-ref -d "$CHECK_REF" 2>/dev/null || true
   [ "$published" = "$tree" ] \
     && {
       printf '%s already publishes this exact module tree — nothing to do.\n' "$TAG"
@@ -91,9 +96,18 @@ fi
 
 git push "$REMOTE" "${COMMIT}:refs/tags/${TAG}"
 
+# The published tree carries no .github/workflows, so pushing this tag starts
+# no workflow run of its own — propagation has to be asked for by name.
+propagated="propagate-infra-tag.yml still has to run: gh workflow run propagate-infra-tag.yml -f tag=${TAG}"
+if command -v gh >/dev/null 2>&1 && gh workflow run propagate-infra-tag.yml -f "tag=${TAG}" 2>/dev/null; then
+  propagated="Dispatched propagate-infra-tag.yml for ${TAG}."
+fi
+
 cat <<EOF
 
 Published ${TAG} (module tree ${tree} from ${SRC}).
+
+${propagated}
 
 Consume it with:
 

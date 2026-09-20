@@ -5,11 +5,15 @@ name: Release infra module
 # whole repository. Wraps scripts/release-infra-module.sh — the script stays
 # runnable locally, and this only supplies a runner and a push credential.
 #
-# The push needs INFRA_TAG_PUSH_TOKEN (a fine-grained PAT or GitHub App token
-# with Contents:write on this repo) rather than GITHUB_TOKEN: GitHub does not
-# start workflows from events a GITHUB_TOKEN created, which would leave
-# propagate-infra-tag.yml unfired and stop the template-repo bump PRs. Without
-# the secret this refuses and points at the local script, which needs nothing.
+# Needs INFRA_TAG_PUSH_TOKEN (a fine-grained PAT or GitHub App token with
+# Contents:write AND Actions:write on this repo) rather than GITHUB_TOKEN:
+# GitHub starts no workflow run from an event a GITHUB_TOKEN created, which
+# covers both the tag push and the dispatch below. Without the secret this
+# refuses and points at the local script, which needs nothing.
+#
+# The published tree holds only the module, so it carries no .github/workflows
+# and the tag push therefore fires nothing by itself (verified: the same tag on
+# a main commit does fire). Propagation is dispatched by name instead.
 
 on:
   workflow_dispatch:
@@ -85,3 +89,12 @@ jobs:
             cat "$RUNNER_TEMP/published.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Dispatch tag propagation
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.INFRA_TAG_PUSH_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run propagate-infra-tag.yml -f "tag=$TAG"

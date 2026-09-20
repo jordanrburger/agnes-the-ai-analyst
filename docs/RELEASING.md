@@ -928,9 +928,17 @@ source = "github.com/keboola/agnes-the-ai-analyst//infra/modules/customer-instan
 The published commit carries its source commit as parent, so `git log infra-vX.Y.Z`
 still shows where the module came from.
 
+Because that tree holds only the module, it carries no `.github/workflows`, and
+GitHub reads a tag push's workflows from the tagged commit — so pushing the tag
+starts no workflow run at all. Propagation is therefore asked for by name:
+`propagate-infra-tag.yml` takes a `workflow_dispatch` with the tag, the workflow
+dispatches it after the push, and the script does the same when `gh` is
+available (otherwise it prints the command).
+
 The workflow needs the **`INFRA_TAG_PUSH_TOKEN`** repository secret (fine-grained
-PAT with `Contents:write` on this repo). A `GITHUB_TOKEN` push would not start
-`propagate-infra-tag.yml`, which is what opens the template-repo bump PR. Without
+PAT with `Contents:write` **and** `Actions:write` on this repo). `GITHUB_TOKEN`
+would work for neither half: GitHub starts no workflow run from an event a
+`GITHUB_TOKEN` created, which covers both the tag push and the dispatch. Without
 the secret the workflow refuses and the local script remains the way to publish.
 
 ### Replacing a VM after a startup-script change
