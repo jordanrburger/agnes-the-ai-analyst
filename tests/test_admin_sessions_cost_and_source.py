@@ -643,3 +643,75 @@ class TestThePageSurvivesAHostileUrl:
             params={"since_minutes": 60, "source": "../etc"},
         )
         assert resp.status_code == 422
+
+
+class TestTheLoadersAreStructurallySound:
+    """PR #2653 review, twice over. The page's JS is pinned by source
+    assertions, and a mere `"requestSeq" in text` grep passed while
+    `loadFacets` referenced a `seq` it never declared — every facet load threw
+    a ReferenceError into a swallowed catch, so the User, Model and Surface
+    dropdowns silently stayed empty. These parse the loaders instead of
+    grepping the file, which is the check that would have caught it.
+    """
+
+    @staticmethod
+    def _loader_bodies(text: str) -> dict[str, str]:
+        """`{loader name: its function body}` for the page's async loaders."""
+        import re
+
+        bodies: dict[str, str] = {}
+        for m in re.finditer(r"async function (load\w+)\(\)\s*\{", text):
+            name, start = m.group(1), m.end()
+            depth, i = 1, start
+            while i < len(text) and depth:
+                depth += {"{": 1, "}": -1}.get(text[i], 0)
+                i += 1
+            bodies[name] = text[start : i - 1]
+        return bodies
+
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_every_loader_declares_the_sequence_it_checks(self, seeded_app):
+        import re
+
+        bodies = self._loader_bodies(self._page(seeded_app))
+        assert {"loadFacets", "loadKpis", "loadTable"} <= set(bodies), bodies.keys()
+
+        for name, body in bodies.items():
+            checks = re.findall(r"isStale\(\s*'(\w+)'\s*,\s*seq\s*\)", body)
+            if not checks:
+                continue
+            declared = re.search(r"const seq = nextSeq\(\s*'(\w+)'\s*\)", body)
+            assert declared, f"{name} checks isStale but never declares seq"
+            assert body.index("nextSeq(") < body.index("isStale("), f"{name} checks staleness before claiming a sequence"
+            assert set(checks) == {declared.group(1)}, (
+                f"{name} declares sequence '{declared.group(1)}' but checks {set(checks)} — "
+                "a loader must not read another loader's counter"
+            )
+
+    def test_each_loader_owns_a_distinct_counter(self, seeded_app):
+        """One shared counter makes concurrent loaders invalidate each other,
+        which blanked the whole page for one commit."""
+        import re
+
+        bodies = self._loader_bodies(self._page(seeded_app))
+        kinds = [
+            m.group(1)
+            for body in bodies.values()
+            for m in [re.search(r"const seq = nextSeq\(\s*'(\w+)'\s*\)", body)]
+            if m
+        ]
+        assert len(kinds) == len(set(kinds)) == 3, kinds
+
+    def test_a_stale_failure_cannot_paint_over_fresh_data(self, seeded_app):
+        """The error render must sit behind the same staleness check as the
+        success render — an older request failing after a newer one succeeded
+        would otherwise wipe out current results."""
+        bodies = self._loader_bodies(self._page(seeded_app))
+        for name in ("loadKpis", "loadTable"):
+            body = bodies[name]
+            assert "catch" in body, f"{name} must handle its own failure, not hand it to an outer catch"
+            for line in body.splitlines():
+                if "render" in line and "Error()" in line:
+                    assert "isStale" in line, f"{name}: an error render must be guarded by the staleness check: {line.strip()}"

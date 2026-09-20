@@ -360,9 +360,17 @@
   }
 
   async function loadFacets() {
-    // Same window AND the same anchor as the listing these options filter.
-    const d = await get('/api/admin/sessions/facets?since_minutes=' + state.window
-                        + '&anchor=' + encodeURIComponent(state.anchor));
+    const seq = nextSeq('facets');
+    let d;
+    try {
+      // Same window AND the same anchor as the listing these options filter.
+      d = await get('/api/admin/sessions/facets?since_minutes=' + state.window
+                    + '&anchor=' + encodeURIComponent(state.anchor));
+    } catch (e) {
+      // Facets fail quietly: an un-filled dropdown is a degraded filter, not
+      // a dead page, and the table beside it reports its own failure.
+      return;
+    }
     if (isStale('facets', seq)) return;
     fillSelect(fUser,  d.users  || [], state.username);
     fillSelect(fModel, d.models || [], state.model);
@@ -414,7 +422,16 @@
 
   async function loadKpis() {
     const seq = nextSeq('kpis');
-    const d = await get('/api/admin/sessions/kpis?' + buildBase().toString());
+    let d;
+    try {
+      d = await get('/api/admin/sessions/kpis?' + buildBase().toString());
+    } catch (e) {
+      // Only the newest request may paint — an ERROR included. An older
+      // request failing after a newer one succeeded would otherwise wipe
+      // out data that is on screen and correct.
+      if (!isStale('kpis', seq)) renderKpiError();
+      return;
+    }
     if (isStale('kpis', seq)) return;
     $('skpi-sessions').textContent = fmtN(d.sessions_total);
     $('skpi-users').textContent    = fmtN(d.distinct_users);
@@ -475,7 +492,13 @@
     const p = buildBase();
     p.set('sort', state.sort);
     p.set('limit', '50'); p.set('offset', state.offset);
-    const d = await get('/api/admin/sessions/list?' + p.toString());
+    let d;
+    try {
+      d = await get('/api/admin/sessions/list?' + p.toString());
+    } catch (e) {
+      if (!isStale('table', seq)) renderTableError();
+      return;
+    }
     if (isStale('table', seq)) return;
     renderTable(d);
   }
@@ -626,7 +649,7 @@
       th.addEventListener('click', () => {
         const [k, d] = (state.sort || 'started_at:desc').split(':');
         state.sort = key + ':' + (k === key && d === 'desc' ? 'asc' : 'desc');
-        state.offset = 0; writeUrl(); loadTable().catch(renderTableError);
+        state.offset = 0; writeUrl(); loadTable().catch(()=>{});
       });
     });
   }
@@ -668,17 +691,13 @@
     fUser.value=''; fModel.value=''; fSource.value=''; fErr.checked=false; fQ.value='';
     writeUrl(); refreshAll();
   });
-  prevBtn.addEventListener('click', () => { state.offset = Math.max(0, state.offset - 50); writeUrl(); loadTable().catch(renderTableError); });
-  nextBtn.addEventListener('click', () => { state.offset = state.offset + 50; writeUrl(); loadTable().catch(renderTableError); });
+  prevBtn.addEventListener('click', () => { state.offset = Math.max(0, state.offset - 50); writeUrl(); loadTable().catch(()=>{}); });
+  nextBtn.addEventListener('click', () => { state.offset = state.offset + 50; writeUrl(); loadTable().catch(()=>{}); });
 
   // A failed load paints an error instead of leaving the spinner up. Facets
   // fail quietly — an empty dropdown is a degraded filter, not a dead page.
-  function refreshOnFilter() { loadKpis().catch(renderKpiError); loadTable().catch(renderTableError); }
-  function refreshAll() {
-    loadKpis().catch(renderKpiError);
-    loadFacets().catch(()=>{});
-    loadTable().catch(renderTableError);
-  }
+  function refreshOnFilter() { loadKpis().catch(()=>{}); loadTable().catch(()=>{}); }
+  function refreshAll() { loadKpis().catch(()=>{}); loadFacets().catch(()=>{}); loadTable().catch(()=>{}); }
   refreshAll();
 })();
 </script>
