@@ -239,18 +239,35 @@ def test_no_hardcoded_product_name_outside_brand_seam(relpath):
     )
 
 
-def test_base_ds_stamps_the_resolved_brand_as_a_window_global():
+def test_every_page_stamps_the_resolved_brand_as_a_window_global():
     """tour.js has no server-rendered DOM element of its own to read a brand
     attribute off (unlike chat_onboarding.js's `#railGetStarted`), so it
-    needs the same window-level stamp `base_ds.html` already uses for
-    `window._agTourUrl` / `window._agTelegramBot` — set unconditionally, on
-    every page, before either script can possibly load."""
+    needs a window-level stamp — set unconditionally, on EVERY page, before
+    either script can possibly load.
+
+    Which is why it belongs in `_app_scripts.html` and not in a base: that
+    partial is included from `base.html` and `base_ds.html` alike, and it is
+    a classic non-deferred script rather than a module. Stamped in
+    `base_ds.html` alone, the three pages still extending the legacy base
+    (the catalog detail views) carried no brand at all, and the rail's
+    checklist can launch the tour from any of them — so a white-labelled
+    instance still read "Agnes is showing you around" there. That is the bug
+    #2596 exists to fix, surviving on three pages, which is exactly what this
+    test's location now pins. The onboarding kill switch beside it was
+    centralised for the same reason and its comment says so.
+    """
     from pathlib import Path
 
-    html = Path("app/web/templates/base_ds.html").read_text()
-    assert "window._agBrandShort" in html, (
-        "base_ds.html no longer stamps window._agBrandShort — tour.js's brandShort() has no seam to read"
+    shared = Path("app/web/templates/_app_scripts.html").read_text()
+    assert "window._agBrandShort" in shared, (
+        "_app_scripts.html no longer stamps window._agBrandShort — tour.js's brandShort() "
+        "has no seam to read on a page that does not extend base_ds.html"
     )
-    assert "instance_brand_short" in html.split("window._agBrandShort", 1)[1][:200], (
+    assert "instance_brand_short" in shared.split("window._agBrandShort", 1)[1][:200], (
         "window._agBrandShort is not fed from instance_brand_short"
     )
+    # Both bases must pull the partial in, or "every page" is not true.
+    for base in ("base.html", "base_ds.html"):
+        assert "_app_scripts.html" in Path(f"app/web/templates/{base}").read_text(), (
+            f"{base} no longer includes _app_scripts.html — pages built on it lose the brand stamp"
+        )

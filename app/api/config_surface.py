@@ -52,13 +52,19 @@ _KNOB_CATALOGUE: list[dict[str, Any]] = [
         # instance.brand is customized; when only the latter is, the
         # resolver's default derives from get_instance_brand() instead
         # (#2596 — same derived-knob caveat as instance_brand_short below).
-        # `source` can therefore read "yaml" for a row whose actual
-        # instance.yaml has no `name:` line at all.
+        #
+        # `derived_default_resolver` names the predicate that says "this row's
+        # value came from the derivation, not from the knob". Without it
+        # `_source_for`'s "differs from the default, so yaml supplied it"
+        # inference reports `yaml` for a row whose instance.yaml has no
+        # `name:` line at all, and an operator debugging config goes hunting
+        # for a key that is not there.
         "key": "instance_name",
         "resolver": "get_instance_name",
         "env_var": None,
         "yaml_path": "instance.name",
         "default": "AI Harness",
+        "derived_default_resolver": "_instance_name_is_derived",
     },
     {
         "key": "instance_subtitle",
@@ -429,6 +435,19 @@ def _build_knobs() -> list[dict[str, Any]]:
             cache_busted=bool(entry.get("cache_busted")),
             env_empty_overrides=bool(entry.get("env_empty_overrides")),
         )
+        # A knob whose value is DERIVED from another one was never set here,
+        # whatever it now resolves to — reporting `yaml` would send an
+        # operator looking for a key that does not exist. Only ever narrows
+        # `yaml` to `default`: an explicit env or yaml value still wins,
+        # because the predicate is false as soon as the knob itself is set.
+        derived_check = entry.get("derived_default_resolver")
+        if source == "yaml" and derived_check:
+            predicate = getattr(ic, derived_check, None)
+            try:
+                if predicate is not None and predicate():
+                    source = "default"
+            except Exception:
+                logger.exception("config_surface: derived-default predicate %s raised", derived_check)
         out.append(
             {
                 "key": entry["key"],

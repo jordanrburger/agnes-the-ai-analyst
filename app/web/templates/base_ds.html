@@ -246,13 +246,9 @@
         const tourUrl = "{{ static_url('js/tour.js') }}";
         window._agTourUrl = tourUrl;
         window._agTelegramBot = {{ config.TELEGRAM_BOT_USERNAME | default('', true) | tojson }};
-        {# tour.js renders copy (the popover header, the final step's "Take
-           {brand} to my tools") but — unlike chat_onboarding.js's
-           `#railGetStarted` — has no server-rendered element of its own to
-           read a brand attribute off, and it can be dynamic-imported before
-           that element ever exists. A window stamp, set unconditionally
-           here before either script can load, is the seam (#2596). #}
-        window._agBrandShort = {{ instance_brand_short | default('Agnes', true) | tojson }};
+        {# `window._agBrandShort` is stamped in `_app_scripts.html`, not here:
+           that partial is included from both bases and is a classic script,
+           so every page carries the brand before any module runs. #}
         let pending = null;
         try { pending = JSON.parse(sessionStorage.getItem('agnes.tour.pending') || 'null'); } catch (_) {}
         if (!pending) return;

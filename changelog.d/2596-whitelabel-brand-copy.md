@@ -21,3 +21,15 @@
   line, now has its page titles and login-page heading carry the brand
   instead. An instance that customized neither keeps the generic,
   vendor-neutral "AI Harness" placeholder, unchanged.
+- **The guided tour carries the brand on every page, not just most of them.**
+  The brand is stamped for `tour.js` in the partial both page bases include,
+  rather than in one of them — the three catalog detail views still built on
+  the legacy base had no brand at all, and the rail's checklist can launch
+  the tour from any of them, so a white-labelled instance still read "Agnes
+  is showing you around" there.
+- **The admin config surface no longer reports a derived instance name as
+  having come from `instance.yaml`.** `instance_name` resolves from the brand
+  when the name was never set, and the source tier is inferred from "the
+  value differs from the built-in default" — so the row claimed `yaml` for a
+  file with no `name:` line in it, sending anyone debugging config after a
+  key that is not there. A knob nobody set now reports `default`.

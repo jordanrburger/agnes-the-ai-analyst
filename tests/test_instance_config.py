@@ -105,6 +105,24 @@ class TestInstanceNameFallsBackToBrand:
         assert mod.get_instance_name() == "Acme IQ"
         mod._instance_config = None
 
+    def test_brand_set_in_yaml_rather_than_env_also_feeds_the_name(self, tmp_path, monkeypatch):
+        """The case every provisioned instance actually takes.
+
+        The sibling cases all set the brand through ``AGNES_INSTANCE_BRAND``,
+        which is a DIFFERENT branch of ``_instance_brand_is_configured()``
+        than the one a real deployment uses: instances are provisioned with
+        ``instance.brand`` in the YAML and no env override at all. Without
+        this case the fix would be green on a path nobody runs and untested
+        on the path everybody does.
+        """
+        monkeypatch.delenv("AGNES_INSTANCE_BRAND", raising=False)
+        state_dir = tmp_path / "state"
+        state_dir.mkdir(exist_ok=True)
+        state_dir.joinpath("instance.yaml").write_text('instance:\n  brand: "Acme IQ"\n')
+        mod = self._reload(tmp_path, monkeypatch)
+        assert mod.get_instance_name() == "Acme IQ"
+        mod._instance_config = None
+
     def test_explicitly_customized_name_wins_over_brand(self, tmp_path, monkeypatch):
         """A REAL customization always wins — this fix must never override an
         operator's own choice with the brand."""

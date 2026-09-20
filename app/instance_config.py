@@ -1538,6 +1538,27 @@ def get_instance_name() -> str:
     return _GENERIC_INSTANCE_NAME
 
 
+def _instance_name_is_derived() -> bool:
+    """True when :func:`get_instance_name` answered from the BRAND rather
+    than from ``instance.name``.
+
+    Read by ``app/api/config_surface.py``, which otherwise infers the source
+    tier from "the value differs from the built-in default, so yaml supplied
+    it" — an inference this derivation breaks. Without it the admin config
+    surface reports ``source: "yaml"`` for a row whose ``instance.yaml`` has
+    no ``name:`` line at all, and an operator debugging config goes looking
+    for a key that is not there.
+
+    Deliberately the same two conditions ``get_instance_name`` itself
+    branches on, in the same order, rather than a second opinion about when
+    the derivation fires.
+    """
+    value = (get_value("instance", "name", default="") or "").strip()
+    if value and value != _GENERIC_INSTANCE_NAME:
+        return False
+    return _instance_brand_is_configured()
+
+
 def get_instance_subtitle() -> str:
     return get_value("instance", "subtitle", default="")
 
