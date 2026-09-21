@@ -71,6 +71,7 @@ import { requestErrorCopy, requestErrorTone } from "%(errors_js)s";
 const toasts = [];
 const requests = [];
 let _status = 415;
+let _warning = null;
 let _detail = "";
 
 function _mkEl(tag, id) {
@@ -127,7 +128,9 @@ class FormData {
 }
 async function fetch(url, opts) {
   requests.push({ url, kind: opts.body.fields.kind, filename: opts.body.fields.file });
-  const body = JSON.stringify(_status === 200 ? { hint: "uploaded" } : { detail: _detail });
+  const body = JSON.stringify(
+    _status === 200 ? { hint: "uploaded", delivery_warning: _warning } : { detail: _detail }
+  );
   return new Response(body, { status: _status, headers: { "content-type": "application/json" } });
 }
 
@@ -253,6 +256,41 @@ def test_a_file_dropped_in_the_dialog_uploads_like_one_picked_in_the_zone():
     assert out["requests"] == [{"url": "/api/chat/uploads", "kind": "document", "filename": "notes.rtf"}]
     assert out["overlayHidden"] is True, "a successful upload closes the dialog"
     assert out["toasts"], "…and says so"
+
+
+def test_a_delivery_warning_on_success_reaches_the_reader_as_a_second_toast():
+    """The picker dialogs close on 200 and say "uploaded" — which on an
+    engine-backed instance read as "delivered" even for a file the running
+    conversation can never receive. The server's delivery_warning must show
+    up here too, not only on the composer chip (paste / drop path)."""
+    out = _run("""
+      (async () => {
+        _status = 200;
+        _warning = "This file is larger than 640 KB. Start a new conversation to use it.";
+        dropOnPanel(rtf);
+        await pressUpload();
+        console.log(JSON.stringify({ toasts, overlayHidden: overlay.hidden }));
+      })();
+    """)
+    assert out["overlayHidden"] is True, "the upload itself still succeeds and closes the dialog"
+    kinds = [k for _, k in out["toasts"]]
+    assert "ok" in kinds, out["toasts"]
+    assert [t for t, k in out["toasts"] if k == "warn"] == [
+        "This file is larger than 640 KB. Start a new conversation to use it."
+    ], out["toasts"]
+
+
+def test_no_delivery_warning_means_no_second_toast():
+    out = _run("""
+      (async () => {
+        _status = 200;
+        _warning = null;
+        dropOnPanel(rtf);
+        await pressUpload();
+        console.log(JSON.stringify({ toasts }));
+      })();
+    """)
+    assert [k for _, k in out["toasts"]] == ["ok"], out["toasts"]
 
 
 def test_a_drop_the_zone_already_took_is_not_taken_twice():

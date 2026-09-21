@@ -557,9 +557,13 @@ def test_delivery_warning_absent_for_small_engine_upload(client: TestClient) -> 
 
     The default test app has no ``chat_config`` on ``app.state``, so the
     endpoint falls back to ``load_chat_config`` on a data dir with no
-    ``instance.yaml`` — which resolves the engine provider (``kai-agent``,
-    the shipped default). The size check alone must still gate the warning.
+    ``instance.yaml``; the engine provider is pinned explicitly so the ambient
+    ``AGNES_CHAT_PROVIDER`` cannot decide the outcome. The size check alone
+    must still gate the warning.
     """
+    from app.chat.config import ChatConfig
+
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
     resp = client.post(
         "/api/chat/uploads",
         data={"kind": "data"},
@@ -572,12 +576,13 @@ def test_delivery_warning_absent_for_small_engine_upload(client: TestClient) -> 
 def test_delivery_warning_present_for_big_engine_upload(client: TestClient) -> None:
     """A file over ``MAX_TURN_UPLOAD_BYTES`` on the engine provider gets a warning.
 
-    Same default-provider fallback as above (no ``instance.yaml`` resolves to
-    ``kai-agent``, matching the shipped default) — this is the fix's core
+    Engine provider pinned explicitly, as above — this is the fix's core
     case: a file too big to ride an engine turn used to succeed silently.
     """
+    from app.chat.config import ChatConfig
     from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
 
+    client.app.state.chat_config = ChatConfig(provider="kai-agent")
     big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
     resp = client.post(
         "/api/chat/uploads",

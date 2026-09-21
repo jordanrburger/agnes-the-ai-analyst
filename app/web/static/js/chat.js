@@ -10678,6 +10678,12 @@ const ChatAttachments = (() => {
           closeOverlay(DATA_OVERLAY);
           resetDataDialog();
           showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
+          // Same sentence the composer chip shows: on an engine-backed instance
+          // a file over the per-turn ceiling cannot reach a conversation that is
+          // already running. The green toast alone read as "delivered".
+          if (data.delivery_warning) {
+            showToast(data.delivery_warning, "warn", { durationMs: 9000 });
+          }
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
@@ -10973,6 +10979,12 @@ const ChatAttachments = (() => {
           closeOverlay(MEDIA_OVERLAY);
           resetMediaDialog();
           showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
+          // Same sentence the composer chip shows: on an engine-backed instance
+          // a file over the per-turn ceiling cannot reach a conversation that is
+          // already running. The green toast alone read as "delivered".
+          if (data.delivery_warning) {
+            showToast(data.delivery_warning, "warn", { durationMs: 9000 });
+          }
         } else {
           let msg = "Upload failed.";
           if (res.status === 413) {
