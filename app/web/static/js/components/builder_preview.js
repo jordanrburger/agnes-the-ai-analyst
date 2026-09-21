@@ -85,22 +85,27 @@
     return (msg.slice(0, open).trim() + ' ' + inner.trim()).trim();
   }
 
-  function errorCopy(raw, kind) {
+  /* `noun` names the thing that failed for the reader — "The preview" on the
+     preview pane, "The assistant" on the builder conversation. Same copy
+     otherwise: the failures are the engine's and read the same either way. */
+  function errorCopy(raw, kind, noun) {
+    var who = noun || 'The preview';
+    var again = who === 'The preview' ? 'the preview' : 'it';
     var msg = String(raw == null ? '' : raw).trim();
     var k = String(kind == null ? '' : kind).trim();
     var both = k + ' ' + msg;
     if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
-      return 'Preview needs a chat engine, and none is configured on this instance — ' +
+      return who + ' needs a chat engine, and none is configured on this instance — ' +
         'an admin sets one up. Your work is saved either way.';
     }
     if (/concurrency_cap/i.test(both)) {
-      return 'Too many sessions are running right now. Try the preview again in a moment.';
+      return 'Too many sessions are running right now. Try ' + again + ' again in a moment.';
     }
     if (/budget|429/i.test(both)) {
       return 'This agent has used its budget for the month. An admin can raise it.';
     }
     if (/runner_not_ready|did not become ready/i.test(both)) {
-      return 'The preview engine did not start in time. The first session on an instance ' +
+      return 'The chat engine did not start in time. The first session on an instance ' +
         'is the slow one (it fetches the sandbox), so trying again usually works — ' +
         'if it keeps failing, an admin should check the chat engine.';
     }
@@ -109,13 +114,13 @@
     // its target at all — connection refused, DNS failure, an abort
     // mid-connect, or a 502/503 while the app container is mid-restart.
     if (/cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|\b50[23]\b/i.test(both)) {
-      return 'The instance is restarting or temporarily unavailable — try the preview again in a minute.';
+      return 'The instance is restarting or temporarily unavailable — try ' + again + ' again in a minute.';
     }
     var detail = unwrapDetail(msg) || k;
-    if (!detail) return 'The preview could not answer, and the engine gave no reason.';
+    if (!detail) return who + ' could not answer, and the engine gave no reason.';
     // Both halves when they differ, so a kind-only frame and a message-only
     // frame both read completely and neither repeats itself.
-    return 'The preview could not answer: ' + detail + (msg && k && k !== msg ? ' (' + k + ')' : '');
+    return who + ' could not answer: ' + detail + (msg && k && k !== msg ? ' (' + k + ')' : '');
   }
 
   function create(opts) {
@@ -251,12 +256,12 @@
                 // for whoever has devtools open, and the pane no longer needs
                 // them to.
                 console.error(label + ': preview engine error', frame);
-                state.err = errorCopy(frame.message, frame.kind);
+                state.err = errorCopy(frame.message, frame.kind, opts.noun);
                 state.stream = ''; state.busy = false; onUpdate();
               }
             };
             ws.onerror = function () {
-              state.err = 'The preview connection dropped.'; state.busy = false; onUpdate();
+              state.err = (opts.noun || 'The preview') + ' lost its connection.'; state.busy = false; onUpdate();
             };
             ws.onopen = function () { state.busy = false; then(); };
           });

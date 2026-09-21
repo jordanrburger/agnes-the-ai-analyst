@@ -1508,6 +1508,7 @@
   }
   var builderEngine = BuilderPreview({
     label: 'agent-builder',
+    noun: 'The assistant',
     resolveSlug: function () { return ''; },
     sessionKey: function () { var a = current(); return a ? a.id : ''; },
     sessionExtras: function () {
@@ -1632,11 +1633,18 @@
        with a half-open fence withheld (the trailer is for the panel). */
     var cards = (be.question ? BuilderShell.question(be.question, qSel) : '') +
                 (be.approval ? BuilderShell.approval(be.approval) : '');
+    var rows = [{ role: 'assistant', text: openingMessage() }].concat(conv);
+    var streamed = BuilderShell.visibleStream(be.stream);
+    /* What the assistant had said BEFORE it parked on the card stays on
+       screen as a plain row — "Before I set the tone, one question." is the
+       question's own lead-in, and hiding it with the busy row would make
+       the card appear out of nowhere. */
+    if (cards && streamed) rows.push({ role: 'assistant', text: streamed });
     return (fallbackShown ? BuilderShell.fallbackNotice() : '') + BuilderShell.conversation({
       id: 'ag-conv',
-      rows: [{ role: 'assistant', text: openingMessage() }].concat(conv),
-      busy: convBusy && !be.question && !be.approval,
-      busyText: BuilderShell.visibleStream(be.stream) || 'Thinking…',
+      rows: rows,
+      busy: convBusy && !cards,
+      busyText: streamed || 'Thinking…',
       cards: cards,
       about: aboutHtml(),
       err: convErr,
