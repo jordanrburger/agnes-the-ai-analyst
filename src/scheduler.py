@@ -59,6 +59,102 @@ def parse_interval_minutes(schedule: str) -> Optional[int]:
     return value
 
 
+#: Duration vocabulary for the operator-facing cadence knobs, mapped to
+#: minutes. Deliberately wider than the `every Nm|Nh` schedule grammar above:
+#: a schedule string is written by this codebase, a duration is typed by a
+#: human into instance.yaml, so it accepts the spellings a human reaches for.
+_DURATION_UNITS = {
+    "": 1,  # a bare number means minutes
+    "m": 1,
+    "min": 1,
+    "mins": 1,
+    "minute": 1,
+    "minutes": 1,
+    "h": 60,
+    "hr": 60,
+    "hrs": 60,
+    "hour": 60,
+    "hours": 60,
+    "d": 1440,
+    "day": 1440,
+    "days": 1440,
+    "w": 10080,
+    "week": 10080,
+    "weeks": 10080,
+}
+
+# "1 day", "12h", "every 2 weeks", "90". Integers only — "1.5h" is rejected
+# rather than rounded, because silently halving a cadence is worse than
+# making the operator write "90m".
+_DURATION_PATTERN = re.compile(r"^(?:every\s+)?(\d+)\s*([a-z]*)$")
+
+
+def parse_duration_minutes(value: object) -> Optional[int]:
+    """Parse a human duration into minutes, or ``None`` if it is not one.
+
+    Accepts ``"1 day"``, ``"1 week"``, ``"2 weeks"``, ``"12h"``, ``"90m"``,
+    ``"30 mins"``, an optional leading ``"every "``, and a bare number —
+    which means MINUTES, so a config migrated from an ``*_minutes`` int key
+    keeps its cadence instead of silently acquiring a new unit.
+
+    Returns ``None`` for anything else, including ``None`` itself, a bool
+    (``True`` is an ``int`` in Python, and "enabled: true" must never read as
+    a one-minute cadence), a negative or fractional value, and a compound
+    like ``"1 day 2h"``. Callers decide what an unparsable value means —
+    :func:`app.instance_config.get_session_analysis_config` falls back to its
+    default rather than raising, because this is read on a scheduler tick.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if not isinstance(value, str):
+        return None
+    match = _DURATION_PATTERN.match(value.strip().lower())
+    if not match:
+        return None
+    unit = _DURATION_UNITS.get(match.group(2))
+    if unit is None:
+        return None
+    try:
+        return int(match.group(1)) * unit
+    except ValueError:
+        # CPython refuses `int()` on a string past `sys.get_int_max_str_digits()`
+        # (4300 by default), and an unbounded `\d+` can hand it one — raising on
+        # a scheduler tick and out of the admin validator that owes a 422.
+        # Caught rather than bounded in the pattern: a literal digit cap would
+        # reject a long-but-convertible number that the int spelling of the SAME
+        # YAML value still accepts, so quoting a scalar would quietly swap an
+        # oversized cadence for the default. Everything convertible reaches the
+        # caller's clamp; only what the interpreter itself refuses is unreadable.
+        return None
+
+
+#: Largest-first, so :func:`format_duration_minutes` picks the coarsest unit
+#: that divides evenly. Each entry is (minutes, singular, plural).
+_DURATION_FORMATS = (
+    (10080, "week", "weeks"),
+    (1440, "day", "days"),
+    (60, "hour", "hours"),
+)
+
+
+def format_duration_minutes(minutes: int) -> str:
+    """Render minutes as the words an operator would have typed.
+
+    The inverse of :func:`parse_duration_minutes` for every value it emits,
+    so a cadence configured as ``"1 week"`` is displayed as ``1 week`` rather
+    than ``10080 min``. A value that does not divide evenly into a coarser
+    unit stays in minutes (``90`` -> ``"90 minutes"``); ``0`` is minutes too,
+    since every unit divides it and "0 weeks" would be absurd.
+    """
+    for size, singular, plural in _DURATION_FORMATS:
+        if minutes >= size and minutes % size == 0:
+            count = minutes // size
+            return f"{count} {singular if count == 1 else plural}"
+    return f"{minutes} {'minute' if minutes == 1 else 'minutes'}"
+
+
 def is_table_due(
     schedule: str,
     last_sync_iso: Optional[str],

@@ -4,6 +4,8 @@ import logging
 import os
 from typing import Any
 
+from src.scheduler import parse_duration_minutes
+
 logger = logging.getLogger(__name__)
 
 
@@ -3026,9 +3028,48 @@ _SESSION_ANALYSIS_CORPORA = ("chat", "analyst")
 SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
     # key: (default, lo, hi)
     "max_conversations_per_run": (500, 1, 10000),
-    "interval_minutes": (60, 5, 1440),
+    # Ceiling is one week, not one day: "sweep less often than daily" is a
+    # reasonable thing to want from a feature where every tick spends LLM
+    # money, and 1440 made it unsayable. It stops at a week because the
+    # `max_conversations_per_run` cap means a slower cadence can leave a
+    # busy instance with a backlog it never drains.
+    "interval_minutes": (60, 5, 10080),
     "max_concurrent": (8, 1, 32),
 }
+
+
+def _resolve_session_analysis_interval() -> int:
+    """Minutes between sweeps, clamped to the block's bounds.
+
+    Two spellings, one resolved int. ``interval`` is a duration an operator
+    writes ("1 day", "1 week", "12h"); ``interval_minutes`` is the original
+    int key, kept working because every instance already running carries it.
+    ``interval`` wins when both are set — it is the one someone added on
+    purpose.
+
+    An unparsable ``interval`` falls through to ``interval_minutes`` rather
+    than to the default, so a typo in the new key cannot throw away a valid
+    value in the old one. Nothing here raises: this is read on a scheduler
+    tick, and a typo should degrade the cadence, not take the tick down.
+    """
+    default, lo, hi = SESSION_ANALYSIS_BOUNDS["interval_minutes"]
+    raw = get_value("session_analysis", "interval", default=None)
+    # Emptiness is a string question, and only strings are asked it: `str()`
+    # on a large enough int raises the same 4300-digit ValueError as `int()`
+    # on a long enough string, so stringifying an arbitrary YAML scalar just
+    # to test it for blankness would raise before the parser was reached.
+    if raw is not None and (not isinstance(raw, str) or raw.strip()):
+        parsed = parse_duration_minutes(raw)
+        if parsed is not None:
+            return max(lo, min(hi, parsed))
+        logger.warning(
+            "session_analysis.interval=%r is not a duration I can read "
+            "(try '1 day', '12h', '90m') — falling back to interval_minutes",
+            raw,
+        )
+    return _clamped_int(
+        get_value("session_analysis", "interval_minutes", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def get_session_analysis_config() -> dict | None:
@@ -3061,7 +3102,7 @@ def get_session_analysis_config() -> dict | None:
         return _clamped_int(get_value("session_analysis", key, default=default), default=default, lo=lo, hi=hi)
 
     max_per_run = _bounded("max_conversations_per_run")
-    interval_minutes = _bounded("interval_minutes")
+    interval_minutes = _resolve_session_analysis_interval()
     max_concurrent = _bounded("max_concurrent")
 
     return {
