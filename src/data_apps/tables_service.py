@@ -42,6 +42,7 @@ from src.data_apps.git_repos import blob_size, read_blob
 from src.repositories import (
     RequiresPostgresBackend,
     data_app_tables_repo,
+    data_apps_repo,
     sync_state_repo,
     table_registry_repo,
     view_ownership_repo,
@@ -905,6 +906,16 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
       `type_conflict` with `conflicts: []` and a non-empty `removals` (never
       applied — evolution stays additive-only per `tables.diff_schema`); that
       `removals` list is the "removed_in_file" signal callers read.
+
+    Also applies an optional top-level `data_packages` key (issue #2554) —
+    the data package(s) this app declares it's built on — into the registry
+    row's `data_package_ids` column, via `tables.parse_data_package_ids`.
+    Absent key: no-op, leaving whatever was recorded before. Present but
+    wrong shape: the same `{"status": "error", "error":
+    "tables_file_invalid_shape", ...}` as any other malformed part of the
+    file. Present and well-formed on a DuckDB-backed instance (PG-only
+    column): `{"status": "error", "error": "requires_postgres_backend", ...}`,
+    same as `data_app_tables` above.
     """
     size = blob_size(repo_slug, ref, _TABLES_FILE)
     if size is None:
@@ -937,6 +948,18 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
     except tables.SchemaError as exc:
         logger.warning(
             "apply_tables_file: agnes-config/tables.json for %s@%s is invalid: %s %s",
+            repo_slug,
+            ref,
+            exc.code,
+            exc.detail,
+        )
+        return {"status": "error", "error": exc.code, "detail": exc.detail}
+
+    try:
+        data_package_ids = tables.parse_data_package_ids(raw)
+    except tables.SchemaError as exc:
+        logger.warning(
+            "apply_tables_file: agnes-config/tables.json for %s@%s has an invalid data_packages key: %s %s",
             repo_slug,
             ref,
             exc.code,
@@ -984,6 +1007,65 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
         logger.warning("apply_tables_file: %s@%s needs the Postgres app-state backend: %s", repo_slug, ref, exc)
         return {"status": "error", "error": "requires_postgres_backend", "detail": {"feature": exc.feature}}
 
+    # data_packages: a top-level declaration, applied after the per-table
+    # loop so a table-level Postgres refusal above (which would already have
+    # returned) never leaves this half-applied. `None` means the file simply
+    # didn't mention the key — leave whatever was recorded before untouched.
+    if data_package_ids is not None:
+        try:
+            data_apps_repo().set_data_package_ids(app_row["slug"], data_package_ids)
+        except RequiresPostgresBackend as exc:
+            logger.warning(
+                "apply_tables_file: %s@%s declares data_packages but needs the Postgres app-state backend: %s",
+                repo_slug,
+                ref,
+                exc,
+            )
+            return {"status": "error", "error": "requires_postgres_backend", "detail": {"feature": exc.feature}}
+        # No interactive caller to confirm here (an unattended deploy) — the
+        # sharing endpoint's confirm_broad_share guard only fires when a
+        # caller shares AFTER packages are declared, so a deploy that
+        # declares packages on an app ALREADY broadly shared in 'owner'
+        # identity would otherwise reach the risky state silently. Can't
+        # refuse the deploy (that would be a much bigger behavior change),
+        # so at minimum make it visible in the audit trail (issue #2554).
+        from src.data_apps.identity import data_identity_of
+        from src.data_apps.packages import broad_share_risk, missing_package_grants
+
+        try:
+            # Same computation as `app.services.library_sharing.current_
+            # share_group_ids` (not imported directly — that module sits in
+            # the app/ layer, above src/), built from the same src/-only
+            # primitives so the two never disagree about what "shared" means.
+            from src.grant_scopes import group_ids_for_resource
+
+            group_ids = group_ids_for_resource("data_app", app_row["slug"])
+        except Exception:  # noqa: BLE001 - a missing grant lookup shouldn't fail the deploy
+            group_ids = []
+        if broad_share_risk(data_package_ids, data_identity_of(app_row), group_ids):
+            log_safe(
+                user_id=actor_id,
+                action="data_app.broad_share_risk_on_deploy",
+                resource=f"data_app:{app_row['slug']}",
+                params={"data_package_ids": data_package_ids, "group_ids": group_ids},
+            )
+        # Independent of identity (an app queries real package tables either
+        # way — `missing_package_grants`'s own docstring): a viewer-mode app
+        # declaring a package its existing audience has no grant on is
+        # exactly as unreachable-for-them as an owner-mode one, but the
+        # check above never fires in viewer mode (`broad_share_risk` is
+        # `False` there by design). Same unattended-deploy reasoning as
+        # above: can't block, so make it visible (Devin Review on #2599,
+        # round 5).
+        missing = missing_package_grants(data_package_ids, group_ids)
+        if missing:
+            log_safe(
+                user_id=actor_id,
+                action="data_app.missing_package_grant_on_deploy",
+                resource=f"data_app:{app_row['slug']}",
+                params={"missing_package_grants": missing},
+            )
+
     log_safe(
         user_id=actor_id,
         action="data_app.tables_apply",
@@ -995,6 +1077,7 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
             "invalid": len(invalid),
             "metadata_updated": len(metadata_updated),
             "unchanged": len(unchanged),
+            "data_package_ids_applied": data_package_ids is not None,
         },
     )
     return {

@@ -880,7 +880,7 @@ def test_share_group_resolves_name_to_id_and_puts():
     assert result.exit_code == 0, result.output
     mock_get.assert_called_once_with("/api/sharing/groups")
     assert mock_put.call_args.args[0] == "/api/sharing/data_app/kbc-x"
-    assert mock_put.call_args.kwargs.get("json") == {"group_ids": ["g1"]}
+    assert mock_put.call_args.kwargs.get("json") == {"group_ids": ["g1"], "confirm_broad_share": False}
 
 
 def test_share_group_accepts_raw_id():
@@ -892,7 +892,7 @@ def test_share_group_accepts_raw_id():
     ):
         result = runner.invoke(app, ["app", "share", "kbc-x", "--group", "g1"])
     assert result.exit_code == 0, result.output
-    assert mock_put.call_args.kwargs.get("json") == {"group_ids": ["g1"]}
+    assert mock_put.call_args.kwargs.get("json") == {"group_ids": ["g1"], "confirm_broad_share": False}
 
 
 def test_share_everyone_sends_sentinel():
@@ -904,7 +904,7 @@ def test_share_everyone_sends_sentinel():
     ):
         result = runner.invoke(app, ["app", "share", "kbc-x", "--everyone"])
     assert result.exit_code == 0, result.output
-    assert mock_put.call_args.kwargs.get("json") == {"group_ids": ["everyone"]}
+    assert mock_put.call_args.kwargs.get("json") == {"group_ids": ["everyone"], "confirm_broad_share": False}
 
 
 def test_share_private_sends_empty_list():
@@ -916,7 +916,7 @@ def test_share_private_sends_empty_list():
     ):
         result = runner.invoke(app, ["app", "share", "kbc-x", "--private"])
     assert result.exit_code == 0, result.output
-    assert mock_put.call_args.kwargs.get("json") == {"group_ids": []}
+    assert mock_put.call_args.kwargs.get("json") == {"group_ids": [], "confirm_broad_share": False}
 
 
 def test_share_private_conflicts_with_group():
@@ -973,6 +973,155 @@ def test_share_forbidden_group_reports_friendly_message():
     assert "share with a group you belong to" in output
 
 
+def test_share_confirm_broad_share_flag_is_sent():
+    groups = _mock_response(200, _SHARE_GROUPS)
+    put_resp = _mock_response(200, {"visibility": "shared", "group_ids": ["g1"], "pending_group_ids": []})
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=groups),
+        patch("cli.commands.data_apps.api_put", return_value=put_resp) as mock_put,
+    ):
+        result = runner.invoke(app, ["app", "share", "kbc-x", "--group", "analysts", "--confirm-broad-share"])
+    assert result.exit_code == 0, result.output
+    assert mock_put.call_args.kwargs.get("json") == {"group_ids": ["g1"], "confirm_broad_share": True}
+
+
+def test_share_broad_share_needs_confirmation_reports_friendly_message():
+    """Issue #2554 guardrail: sharing broadly on an app with declared data
+    packages still in 'owner' identity is refused with a 409 the CLI must
+    surface as a clear next step, not a raw error dump."""
+    groups = _mock_response(200, _SHARE_GROUPS)
+    put_resp = _mock_response(
+        409,
+        {
+            "detail": {
+                "error": "broad_share_needs_confirmation",
+                "data_package_ids": ["pkg_aaa"],
+                "hint": "...",
+            }
+        },
+    )
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=groups),
+        patch("cli.commands.data_apps.api_put", return_value=put_resp),
+    ):
+        result = runner.invoke(app, ["app", "share", "kbc-x", "--group", "analysts"])
+    assert result.exit_code != 0
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "--confirm-broad-share" in output
+
+
+def test_share_recipient_missing_package_grant_reports_the_server_hint():
+    """Issue #2554 phase 4 guardrail: unlike broad_share_needs_confirmation,
+    this error code has no static CLI message — the WHICH package/group pair
+    is missing a grant is only known server-side, so the CLI must surface the
+    server's own hint rather than the bare error code (Devin Review on #2599)."""
+    groups = _mock_response(200, _SHARE_GROUPS)
+    put_resp = _mock_response(
+        409,
+        {
+            "detail": {
+                "error": "recipient_missing_package_grant",
+                "missing_package_grants": {"pkg_sales": ["analysts"]},
+                "hint": (
+                    "This app is already shared broadly, and this update would newly declare data "
+                    "package(s) that one or more of the existing audience's groups do not hold a grant "
+                    "on: pkg_sales (missing for analysts). Resend with confirm_broad_share=true to "
+                    "proceed anyway, or grant those groups access to the missing package(s) first."
+                ),
+            }
+        },
+    )
+    with (
+        patch("cli.commands.data_apps.api_get", return_value=groups),
+        patch("cli.commands.data_apps.api_put", return_value=put_resp),
+    ):
+        result = runner.invoke(app, ["app", "share", "kbc-x", "--group", "analysts"])
+    assert result.exit_code != 0
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "pkg_sales" in output
+    assert "analysts" in output
+    assert "recipient_missing_package_grant" not in output
+    assert "--confirm-broad-share" in output
+    assert "confirm_broad_share=true" not in output
+
+
+# ---------------------------------------------------------------------------
+# set-data-packages (issue #2554)
+# ---------------------------------------------------------------------------
+
+
+def test_set_data_packages_calls_patch_and_prints_packages():
+    fake = _mock_response(200, {"slug": "linked-x", "data_package_ids": ["pkg_aaa", "pkg_bbb"]})
+    with patch("cli.commands.data_apps.api_patch", return_value=fake) as mock_patch:
+        result = runner.invoke(app, ["app", "set-data-packages", "linked-x", "pkg_aaa", "pkg_bbb"])
+    assert result.exit_code == 0, result.output
+    mock_patch.assert_called_once_with(
+        "/api/data-apps/linked-x",
+        json={"data_package_ids": ["pkg_aaa", "pkg_bbb"], "confirm_broad_share": False},
+    )
+    assert "pkg_aaa" in result.stdout and "pkg_bbb" in result.stdout
+
+
+def test_set_data_packages_rejects_on_hosted_app():
+    fake = _mock_response(400, {"detail": "hosted_app_data_package_ids_via_deploy"})
+    with patch("cli.commands.data_apps.api_patch", return_value=fake):
+        result = runner.invoke(app, ["app", "set-data-packages", "hosted-x", "pkg_aaa"])
+    assert result.exit_code != 0
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "agnes-config/tables.json" in output
+
+
+def test_set_data_packages_501_friendly_message():
+    fake = _mock_response(
+        501,
+        {"error": "requires_postgres_backend", "detail": "needs postgres", "feature": "data_app.data_package_ids"},
+    )
+    with patch("cli.commands.data_apps.api_patch", return_value=fake):
+        result = runner.invoke(app, ["app", "set-data-packages", "linked-x", "pkg_aaa"])
+    assert result.exit_code != 0
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "Postgres app-state backend" in output
+
+
+def test_set_data_packages_not_found():
+    fake = _mock_response(404, {"detail": "data_app_not_found"})
+    with patch("cli.commands.data_apps.api_patch", return_value=fake):
+        result = runner.invoke(app, ["app", "set-data-packages", "nope", "pkg_aaa"])
+    assert result.exit_code != 0
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "not found" in output.lower()
+
+
+def test_set_data_packages_clear_sends_empty_list():
+    """`--clear` with no positional package args is the CLI's way to reach
+    the API's documented `{"data_package_ids": []}` clear-the-declaration
+    shape — Typer's variadic Argument otherwise refuses zero args."""
+    fake = _mock_response(200, {"slug": "linked-x", "data_package_ids": []})
+    with patch("cli.commands.data_apps.api_patch", return_value=fake) as mock_patch:
+        result = runner.invoke(app, ["app", "set-data-packages", "linked-x", "--clear"])
+    assert result.exit_code == 0, result.output
+    mock_patch.assert_called_once_with(
+        "/api/data-apps/linked-x",
+        json={"data_package_ids": [], "confirm_broad_share": False},
+    )
+
+
+def test_set_data_packages_clear_rejects_package_args():
+    with patch("cli.commands.data_apps.api_patch") as mock_patch:
+        result = runner.invoke(app, ["app", "set-data-packages", "linked-x", "pkg_aaa", "--clear"])
+    assert result.exit_code != 0
+    mock_patch.assert_not_called()
+    output = result.output + str(result.stderr_bytes or b"")
+    assert "--clear" in output
+
+
+def test_set_data_packages_requires_package_or_clear():
+    with patch("cli.commands.data_apps.api_patch") as mock_patch:
+        result = runner.invoke(app, ["app", "set-data-packages", "linked-x"])
+    assert result.exit_code != 0
+    mock_patch.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # set-identity (TCRD-291)
 # ---------------------------------------------------------------------------
@@ -989,7 +1138,7 @@ def test_set_identity_calls_patch_and_prints_redeploy():
     assert "Data identity: viewer" in result.stdout
     assert "Redeploy: triggered" in result.stdout
     assert mock_patch.call_args.args[0] == "/api/data-apps/kbc-x"
-    assert mock_patch.call_args.kwargs.get("json") == {"data_identity": "viewer"}
+    assert mock_patch.call_args.kwargs.get("json") == {"data_identity": "viewer", "confirm_broad_share": False}
 
 
 def test_set_identity_redeploy_failed_prints_detail():
@@ -1123,9 +1272,7 @@ def test_tables_show_table_not_declared_hints_declare():
 def test_tables_declare_with_column_flags():
     fake = _mock_response(201, {"created": True, "columns_added": ["q1"], "view": "app_demo_answers"})
     with patch("cli.commands.data_apps.api_put", return_value=fake) as mock_put:
-        result = runner.invoke(
-            app, ["app", "tables", "declare", "demo", "answers", "--column", "q1:VARCHAR"]
-        )
+        result = runner.invoke(app, ["app", "tables", "declare", "demo", "answers", "--column", "q1:VARCHAR"])
     assert result.exit_code == 0, result.output
     assert "Created answers" in result.stdout
     assert mock_put.call_args.args[0] == "/api/data-apps/demo/tables/answers"
@@ -1135,9 +1282,7 @@ def test_tables_declare_with_column_flags():
 def test_tables_declare_evolve_reports_columns_added():
     fake = _mock_response(200, {"created": False, "columns_added": ["score"], "view": "app_demo_answers"})
     with patch("cli.commands.data_apps.api_put", return_value=fake):
-        result = runner.invoke(
-            app, ["app", "tables", "declare", "demo", "answers", "--column", "score:INTEGER"]
-        )
+        result = runner.invoke(app, ["app", "tables", "declare", "demo", "answers", "--column", "score:INTEGER"])
     assert result.exit_code == 0, result.output
     assert "Updated answers" in result.stdout
     assert "score" in result.stdout
@@ -1148,9 +1293,7 @@ def test_tables_declare_with_schema_file(tmp_path):
     schema_file.write_text('{"columns": [{"name": "q1", "type": "VARCHAR"}], "primary_key": ["q1"]}')
     fake = _mock_response(201, {"created": True, "columns_added": ["q1"], "view": "app_demo_answers"})
     with patch("cli.commands.data_apps.api_put", return_value=fake) as mock_put:
-        result = runner.invoke(
-            app, ["app", "tables", "declare", "demo", "answers", "--schema-file", str(schema_file)]
-        )
+        result = runner.invoke(app, ["app", "tables", "declare", "demo", "answers", "--schema-file", str(schema_file)])
     assert result.exit_code == 0, result.output
     assert mock_put.call_args.kwargs["json"]["primary_key"] == ["q1"]
 
@@ -1179,9 +1322,7 @@ def test_tables_declare_schema_incompatible_prints_conflicts():
         },
     )
     with patch("cli.commands.data_apps.api_put", return_value=fake):
-        result = runner.invoke(
-            app, ["app", "tables", "declare", "demo", "answers", "--column", "q1:INTEGER"]
-        )
+        result = runner.invoke(app, ["app", "tables", "declare", "demo", "answers", "--column", "q1:INTEGER"])
     assert result.exit_code != 0
     assert "conflict: q1 VARCHAR -> INTEGER" in result.output
 
@@ -1189,9 +1330,7 @@ def test_tables_declare_schema_incompatible_prints_conflicts():
 def test_tables_append_with_row_flags():
     fake = _mock_response(200, {"table": "app_demo_answers", "rows_written": 1, "part": "part1.parquet"})
     with patch("cli.commands.data_apps.api_post", return_value=fake) as mock_post:
-        result = runner.invoke(
-            app, ["app", "tables", "append", "demo", "answers", "--row", '{"q1": "hi"}']
-        )
+        result = runner.invoke(app, ["app", "tables", "append", "demo", "answers", "--row", '{"q1": "hi"}'])
     assert result.exit_code == 0, result.output
     assert "Appended 1 row(s)" in result.stdout
     assert mock_post.call_args.args[0] == "/api/data-apps/demo/tables/answers/rows"
@@ -1215,9 +1354,7 @@ def test_tables_append_row_cast_failed_reports_column():
         422, {"detail": {"error": "row_cast_failed", "row_index": 0, "column": "score", "message": "bad cast"}}
     )
     with patch("cli.commands.data_apps.api_post", return_value=fake):
-        result = runner.invoke(
-            app, ["app", "tables", "append", "demo", "answers", "--row", '{"score": "x"}']
-        )
+        result = runner.invoke(app, ["app", "tables", "append", "demo", "answers", "--row", '{"score": "x"}'])
     assert result.exit_code != 0
     assert "row 0, column score" in result.output
 

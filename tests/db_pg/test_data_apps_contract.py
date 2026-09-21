@@ -43,7 +43,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     command.upgrade(cfg, "head")
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -406,3 +406,31 @@ def test_data_identity_default_and_set(repo, backend):
         with pytest.raises(RequiresPostgresBackend) as exc:
             repo.set_data_identity("ident", "viewer")
         assert exc.value.feature == "data_app.data_identity"
+
+
+def test_data_package_ids_default_and_set(repo, backend):
+    """`data_package_ids` is a Postgres-only column (A3: revision 0123, no
+    DuckDB ladder step). Both backends READ as `[]` by default through the
+    shared helper; only Postgres can WRITE it, DuckDB refuses typed."""
+    from src.data_apps.packages import declared_package_ids_of
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo.create(slug="pkgs", name="P", owner_user_id="u1")
+    assert declared_package_ids_of(repo.get_by_slug("pkgs")) == []
+
+    if backend == "pg":
+        assert repo.get_by_slug("pkgs")["data_package_ids"] == []  # the column itself, with its default
+        assert repo.set_data_package_ids("pkgs", ["pkg_aaa", "pkg_bbb"]) is True
+        row = repo.get_by_slug("pkgs")
+        assert row["data_package_ids"] == ["pkg_aaa", "pkg_bbb"]
+        assert declared_package_ids_of(row) == ["pkg_aaa", "pkg_bbb"]
+        assert repo.set_data_package_ids("nope", ["pkg_aaa"]) is False
+        with pytest.raises(ValueError):
+            repo.set_data_package_ids("pkgs", "not-a-list")
+        with pytest.raises(ValueError):
+            repo.set_data_package_ids("pkgs", [1, 2])
+    else:
+        assert "data_package_ids" not in repo.get_by_slug("pkgs")
+        with pytest.raises(RequiresPostgresBackend) as exc:
+            repo.set_data_package_ids("pkgs", ["pkg_aaa"])
+        assert exc.value.feature == "data_app.data_package_ids"

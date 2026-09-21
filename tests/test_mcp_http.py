@@ -673,6 +673,10 @@ class TestToolRegistration:
             "data_app_share_get",
             "data_app_share",
             "data_app_set_data_identity",
+            # Declared data package(s) a linked app is built on (issue #2554)
+            # — triple-surface with PATCH /api/data-apps/{slug} and
+            # `agnes app set-data-packages`.
+            "data_app_set_data_package_ids",
             # App-owned tables (data-apps write-back path, task C) — triple-
             # surface with /api/data-apps/{slug}/tables* + `agnes app tables
             # list/show/declare/append/delete` (show has no MCP tool).

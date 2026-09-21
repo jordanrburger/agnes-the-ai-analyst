@@ -800,6 +800,12 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # the viewer currently loading it) — PG-only (A3 ratchet). Triple-surface
     # with PATCH /api/data-apps/{slug} + `agnes app set-identity`.
     "data_app_set_data_identity",
+    # Declarative claim of which data package(s) a LINKED app is built on
+    # (issue #2554) — PG-only (A3 ratchet). Triple-surface with
+    # PATCH /api/data-apps/{slug} + `agnes app set-data-packages`. A hosted
+    # app sources this from its own repo's agnes-config/tables.json instead —
+    # no tool needed there, it's applied automatically at deploy time.
+    "data_app_set_data_package_ids",
     # App-owned tables (data-apps write-back path, task C) — triple-surface
     # with /api/data-apps/{slug}/tables* + `agnes app tables list/show/
     # declare/append/delete` (show has no MCP tool — see DATA_APP_TOOL_NAMES).
@@ -845,6 +851,7 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_share_get",
     "data_app_share",
     "data_app_set_data_identity",
+    "data_app_set_data_package_ids",
     "data_app_tables_list",
     "data_app_table_declare",
     "data_app_table_append",
@@ -5582,7 +5589,9 @@ def register_foundation_tools(
         ``state``) or ``linked`` (an externally-hosted app, e.g. on Keboola,
         whose ``url`` opens the remote app directly). Returns a list of app
         summaries — ``slug``, ``name``, ``kind``, ``state``, ``url``,
-        ``effective_description``, and metadata; secrets are never included.
+        ``effective_description``, ``data_package_ids`` (declarative claim of
+        which data package(s) — by id only, never expanded — the app is
+        built on), and metadata; secrets are never included.
 
         Args:
             kind: Optional filter — ``"hosted"`` or ``"linked"``; empty
@@ -5611,6 +5620,13 @@ def register_foundation_tools(
 
         Args:
             slug: The app's slug (from ``data_apps_list``).
+
+        Includes ``data_package_ids`` — the data package(s) this app
+        declares it's built on, by id only (declarative metadata, never
+        enforced, never expanded into package names/descriptions/table
+        lists here — that would leak a package's contents to a caller with
+        no grant on it). Resolve an id with ``agnes stack add data_package
+        <id>``, which answers ``403 no_grant`` if you don't have one.
 
         Mirrors ``GET /api/data-apps/{slug}`` and ``agnes app show``.
         """
@@ -5903,7 +5919,9 @@ def register_foundation_tools(
     # would name no action (test_every_tool_title_says_what_calling_it_does),
     # so this pins one explicitly rather than adding a TITLE_OVERRIDES entry.
     @tool(read_only=False, idempotent=True, title="Update Data App Sharing")
-    async def data_app_share(slug: str, groups: list[str] | None = None, everyone: bool = False) -> dict:
+    async def data_app_share(
+        slug: str, groups: list[str] | None = None, everyone: bool = False, confirm_broad_share: bool = False
+    ) -> dict:
         """Set which groups a hosted data app is shared with — app owner or Admin only.
 
         Sets the DESIRED END STATE: replaces the whole audience list rather
@@ -5916,10 +5934,21 @@ def register_foundation_tools(
                       ``data_app_share_get``'s ``available_groups``.
                       Empty/omitted (default) shares with no named group.
             everyone: Share with the whole workspace in addition to ``groups``.
+            confirm_broad_share: Required when sharing broadly (any group, or
+                      ``everyone``) on an app that has declared data
+                      packages (``data_app_get``'s ``data_package_ids``) and
+                      is still in ``owner`` data identity — in that mode
+                      every viewer sees the OWNER's own row-level slice of
+                      those packages, not their own, which is easy to
+                      trigger by accident. Without it, that combination
+                      answers ``409 broad_share_needs_confirmation`` and
+                      nothing is shared. Never set this without asking the
+                      user first — same "ask before sharing" rule as any
+                      other call to this tool.
 
         Returns the same shape as ``data_app_share_get``. Mirrors
         ``PUT /api/sharing/data_app/{slug}`` and ``agnes app share <slug>
-        --group ... [--everyone] [--private]``.
+        --group ... [--everyone] [--private] [--confirm-broad-share]``.
         """
         available = await _fetch_share_groups()
         group_ids = _resolve_share_group_ids(groups or [], available)
@@ -5928,7 +5957,7 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.put(
                 f"{base_url}/api/sharing/data_app/{slug}",
-                json={"group_ids": group_ids},
+                json={"group_ids": group_ids, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -5937,7 +5966,9 @@ def register_foundation_tools(
         return _share_state_dict(state, available)
 
     @tool(read_only=False, idempotent=True)
-    async def data_app_set_data_identity(slug: str, data_identity: Literal["owner", "viewer"]) -> dict:
+    async def data_app_set_data_identity(
+        slug: str, data_identity: Literal["owner", "viewer"], confirm_broad_share: bool = False
+    ) -> dict:
         """Set which identity a hosted data app's own data calls run as — app owner or Admin only.
 
         ``"owner"`` (today's default) runs the app's server-side data calls as
@@ -5946,8 +5977,15 @@ def register_foundation_tools(
         always the creator. Redeploys the app when it's already running.
 
         Args:
-            slug:          The app's slug.
-            data_identity: ``"owner"`` or ``"viewer"``.
+            slug:                The app's slug.
+            data_identity:       ``"owner"`` or ``"viewer"``.
+            confirm_broad_share: Required (``True``) if setting ``"owner"``
+                                  would leave an ALREADY broadly-shared app
+                                  with data packages declared — every viewer
+                                  would then see the owner's own row-level
+                                  slice, not their own. Refused with
+                                  ``409 broad_share_needs_confirmation``
+                                  otherwise (issue #2554).
 
         Returns the updated app dict plus
         ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``.
@@ -5958,7 +5996,53 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.patch(
                 f"{base_url}/api/data-apps/{slug}",
-                json={"data_identity": data_identity},
+                json={"data_identity": data_identity, "confirm_broad_share": confirm_broad_share},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_set_data_package_ids(
+        slug: str, package_ids: list[str], confirm_broad_share: bool = False
+    ) -> dict:
+        """Declare which data package(s) a LINKED or EXTERNAL-hosted data app is built on — app owner or Admin only.
+
+        Purely declarative metadata (issue #2554): it does not narrow what
+        the app itself can read and nothing enforces it. It exists so
+        ``data_app_get``/``data_apps_list`` can say what an app is built on
+        without opening its source.
+
+        **Linked and external-hosted apps only** — neither has a repo Agnes
+        ever reads, so this is their only write path. An **internal-hosted**
+        app declares this in its own repo's ``agnes-config/tables.json``
+        instead, applied automatically on every deploy — calling this on an
+        internal-hosted app is refused with ``400
+        hosted_app_data_package_ids_via_deploy``.
+
+        Args:
+            slug:                The linked or external-hosted app's slug.
+            package_ids:         The full desired list of ``data_packages.id``
+                                  values (replaces whatever was declared
+                                  before; ``[]`` clears it).
+            confirm_broad_share: Required (``True``) if declaring a non-empty
+                                  ``package_ids`` would leave an ALREADY
+                                  broadly-shared, ``owner``-identity app with
+                                  packages declared — refused with
+                                  ``409 broad_share_needs_confirmation``
+                                  otherwise (issue #2554).
+
+        Returns the updated app dict (``data_package_ids`` echoes what was
+        just set). Mirrors ``PATCH /api/data-apps/{slug}`` and
+        ``agnes app set-data-packages``. Postgres-backed instances only (A3
+        PG-first ratchet) — a DuckDB-backed instance answers
+        ``501 requires_postgres_backend``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.patch(
+                f"{base_url}/api/data-apps/{slug}",
+                json={"data_package_ids": package_ids, "confirm_broad_share": confirm_broad_share},
                 headers=headers_fn(),
                 timeout=30,
             )
