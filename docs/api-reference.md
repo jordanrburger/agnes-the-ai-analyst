@@ -3736,7 +3736,24 @@ caller's unsaved copy, narrowed to the patchable keys and used only to build
 the prompt. With no AI credential configured the endpoint answers
 `503 builder_llm_unavailable` and the form stays fully usable by hand.
 
+`POST /api/agents/{agent_id}/builder/engine-reply` (owner only) is the
+engine-backed builder's half of the same contract. The `/agents` page
+prefers a real chat session on the turn engine (`POST /api/chat/sessions`
+with `profile: "agent-builder"` and a `profile_context` of
+`{agent_id, config, plugin_candidates}`, opened as the owner on the owner's
+default agent — never as the agent being edited); the assistant's reply
+streams over the ordinary WebSocket and ends with a fenced `builder_patch`
+block. The page posts that reply here as `{text, config, plugin_candidates}`
+and the server does the parsing: it extracts the `builder_patch` and
+`next_actions` trailers, runs the same sanitizer as the turn endpoint, and
+returns the same `{reply, patch, agent, suggestions, slots, engine}` envelope
+with `reply` stripped of both trailers, `engine: "engine"` and `agent` always
+`null` — there is no `apply` on this path; Save is the only write. When the
+session cannot be opened (chat disabled, no chat grant), the page falls back
+to `builder/turn`.
+
 - /api/agents/{agent_id}/builder/turn
+- /api/agents/{agent_id}/builder/engine-reply
 ### `/api/sharing` — Owner-initiated sharing of Library items
 
 The owner-scoped counterpart to `/api/access` (which is admin-only): the creator
