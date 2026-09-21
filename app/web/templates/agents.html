@@ -1554,6 +1554,11 @@
      the air stays theirs for every later proposal of the turn, and a field
      the model set in proposal one can still be corrected by proposal two. */
   var turnSent = null;
+  /* Baselines hold COPIES. `knowledge`/`plugins` are arrays and `surfaces`
+     an object, and the picker edits them in place — a baseline that shared
+     the reference would change with the draft and read every such edit as
+     "unchanged", handing it to the next proposal. */
+  function deepCopy(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
 
   /* One final reply from the engine → the builder's turn envelope. The
      trailer is model output, so the SERVER parses it: `engine-reply` strips
@@ -1585,7 +1590,7 @@
       /* What the session actually saw this turn: the dispatched draft plus
          its own writes — NOT an edit the owner made meanwhile, which the
          next hand-edit note therefore relays. */
-      lastSentCfg = Object.assign({}, sent); turnSent = null;
+      lastSentCfg = deepCopy(sent); turnSent = null;
       convBusy = false;
       return shown;
     }, function (err) {
@@ -1974,7 +1979,7 @@
       /* The baseline follows the model's own writes, so a later proposal
          in the same turn may correct this field — while an owner's edit,
          which the baseline never follows, stays theirs. */
-      sent[k] = patch[k];
+      sent[k] = deepCopy(patch[k]);
     });
     convKept = kept;
     touch();
@@ -2032,8 +2037,8 @@
     var note = handEditNote(a);
     conv.push({ role: 'user', text: text });
     convBusy = true; convErr = null; convDraft = '';
-    turnSent = agentPayload(a);
-    if (!lastSentCfg) lastSentCfg = Object.assign({}, turnSent);
+    turnSent = deepCopy(agentPayload(a));
+    if (!lastSentCfg) lastSentCfg = deepCopy(turnSent);
     renderConvPane();
     builderEngine.send(text + note).catch(function (err) {
       convBusy = false;
@@ -2056,7 +2061,7 @@
     /* What the panel held when this turn was dispatched. A field the owner
        edits while it is in flight belongs to them, not to the reply. */
     var sent = {};
-    EDITABLE.forEach(function (k) { sent[k] = a[k]; });
+    EDITABLE.forEach(function (k) { if (a[k] !== undefined) sent[k] = deepCopy(a[k]); });
     renderConvPane();
     BuilderShell.turn({
       url: '/api/agents/' + encodeURIComponent(a.id) + '/builder/turn',

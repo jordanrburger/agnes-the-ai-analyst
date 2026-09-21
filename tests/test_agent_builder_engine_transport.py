@@ -121,3 +121,14 @@ def test_the_proposal_queue_is_reset_with_the_builder():
     reset = _block(PAGE, "function resetBuilderPanes()", 900)
     assert "patchQueue = Promise.resolve();" in reset
     assert "turnSent = null;" in reset
+
+
+def test_the_baseline_holds_copies_not_references():
+    """`knowledge`/`plugins` are arrays and `surfaces` an object; the picker
+    edits them in place. A baseline sharing the reference would change with
+    the draft and hand every such edit to the next proposal."""
+    assert "function deepCopy(v)" in PAGE
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    assert "sent[k] = deepCopy(patch[k]);" in merge
+    send = _block(PAGE, "function sendEngineTurn(text)")
+    assert "turnSent = deepCopy(agentPayload(a));" in send
