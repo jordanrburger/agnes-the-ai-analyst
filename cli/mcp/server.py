@@ -1314,6 +1314,40 @@ def data_app_table_delete(slug: str, table: str) -> dict:
     return {"status": "deleted"}
 
 
+#: App states the proxy already serves, i.e. the ones a preview iframe can be
+#: pointed straight at. A COPY of ``app.api.data_apps.REACHABLE_STATES``: this
+#: module also runs on an analyst's laptop and must not import the server side
+#: (duckdb, the repositories) — the same reason
+#: ``_dynamic_passthrough.passthrough_annotations`` is a copy rather than an
+#: import. ``tests/test_data_apps_preview.py`` pins the two to the same set.
+_PREVIEW_SERVED_STATES = frozenset({"running", "sleeping", "deploying"})
+
+
+def _live_preview_url(slug: str) -> str | None:
+    """``/apps/<slug>/`` when the proxy would already serve this app, else
+    ``None`` (open the placeholder instead).
+
+    Keyed on the app's STATE, not on the serialized ``reachable`` flag: that
+    one also requires ``hosted_serving_possible()``, a gate the preview iframe
+    is exempt from because it carries a per-app ``data-app-preview:<slug>``
+    token. An instance with no ``subdomain_base`` previews fine.
+
+    Fails soft, always: a slug this caller cannot read, a disabled instance,
+    any HTTP error or a body with no usable ``state`` returns ``None`` — i.e.
+    the placeholder pane this call opened before the lookup existed. The
+    lookup can make the preview better, never worse, and ``data_apps_disabled``
+    is still reported by the grant call.
+    """
+    try:
+        row = api_get_json(f"/api/data-apps/{slug}")
+    except Exception:
+        return None
+    if not isinstance(row, dict):
+        return None
+    state = str(row.get("state") or "")
+    return f"/apps/{slug}/" if state in _PREVIEW_SERVED_STATES else None
+
+
 @tool(read_only=False)
 def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     """Open or refresh the in-chat split-pane preview of a hosted data app.
@@ -1322,19 +1356,32 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     value verbatim into a directive the web chat frontend switches on (outside
     the web chat, e.g. a local terminal, the directive is inert).
 
-    Call this TWICE per preview cycle: first with an empty ``url`` (the default)
-    the moment a scaffold/dev deploy is kicked off — this opens a placeholder
-    pane immediately, before the app is reachable. Once the dev deploy is
-    healthy (poll ``data_app_get`` in short steps), call again with the real
-    ``url`` (typically ``/apps/<slug>/``) to swap the pane to the live app — the
-    second call mints a short-TTL scoped preview grant
+    To show an app that ALREADY EXISTS, call this ONCE with just the ``slug``.
+    An app the proxy serves (``running``/``sleeping``/``deploying``) goes
+    straight to the live pane: this resolves ``/apps/<slug>/`` itself and mints
+    a short-TTL scoped preview grant
     (``POST /api/data-apps/{slug}/preview-grant``) so the iframe loads without a
     cross-origin login.
 
+    **Never withhold this call while polling ``data_app_get`` for ``running``.**
+    A ``sleeping`` app is woken ONLY by an inbound request to the proxy, so that
+    poll waits on a state change that only the iframe it is gating can cause,
+    and the pane spins forever. The iframe's own load IS the wake: the proxy
+    answers a sleeping app with the holding page, whose JS polls ``/readiness``
+    and reloads.
+
+    Two calls are for AUTHORING, where the app does not exist yet. There the
+    first call (empty ``url``, the moment a scaffold/dev deploy is kicked off)
+    opens a placeholder pane immediately; once the dev deploy is healthy, call
+    again with the real ``url`` to swap the pane to the live app. An app that is
+    not up yet (``created``/``stopped``/``error``, or a slug this caller cannot
+    read) opens that same placeholder.
+
     Args:
         slug: The (draft or prod) app's slug.
-        url:  Empty (default) for the placeholder call; the app's URL (e.g.
-              ``/apps/<slug>/``) to swap to the live pane.
+        url:  Leave empty (default) and this resolves it — the live URL for an
+              app the proxy already serves, else a placeholder. Pass it
+              explicitly to force one; an explicit ``url`` always wins.
 
     Returns ``{"render": "data_app_preview", "slug", "url"}`` — ``url`` is
     ``null`` on the placeholder call. The live-URL call mints the scoped preview
@@ -1345,6 +1392,12 @@ def agnes_data_app_preview(slug: str, url: str = "") -> dict:
     ``data_apps_disabled`` payload (not an error) if data apps are disabled on
     this instance.
     """
+    if not url:
+        # An app the proxy already serves needs no placeholder handshake, and
+        # waiting for one DEADLOCKS on a sleeping app — see `_live_preview_url`.
+        # Resolved here so the fix holds whatever cadence the caller was told;
+        # failing soft keeps the placeholder.
+        url = _live_preview_url(slug) or ""
     if not url:
         return {"render": "data_app_preview", "slug": slug, "url": None}
     try:
