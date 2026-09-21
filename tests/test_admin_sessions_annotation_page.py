@@ -143,7 +143,7 @@ class TestTheEditorAssertsTheVersionItOpened:
         conflict = body[body.index("resp.status === 409") :]
         # The dialog stays open (no close) and re-bases on what is stored…
         assert "annotDlg.close()" not in conflict.split("if (!resp.ok)")[0]
-        assert "annotEditing = { row: row, before: stored || {}, touched: touched }" in conflict
+        assert "annotEditing = { row: row, before: stored || {} }" in conflict
         # …and says who moved it.
         assert "Changed by" in conflict
 
@@ -199,12 +199,16 @@ class TestAConflictRetryDoesNotRevertTheOtherReviewer:
     it. Ana edits a note, Ben changes the tags, Ana's retry restored the old
     tags — the precise failure the version check was added to prevent."""
 
-    def test_the_edited_fields_are_remembered_not_recomputed(self, seeded_app):
+    def test_the_edited_fields_are_recomputed_against_the_current_baseline(self, seeded_app):
+        """Freezing the first attempt's field list dropped any edit made
+        AFTER the conflict. Recomputing is correct once the 409 handler
+        repaints first: a repainted field equals the new baseline, the
+        operator's own edits do not, and neither does a later change."""
         text = _page(seeded_app)
         start = text.index("async function saveAnnotation()")
         body = text[start : text.index("\n  }", start)]
-        assert "const touched = annotEditing.touched" in body
-        assert "|| ANNOT_FIELDS.filter(f => !sameValue(f, now[f], was[f]))" in body
+        assert "const touched = ANNOT_FIELDS.filter(f => !sameValue(f, now[f], was[f]));" in body
+        assert "annotEditing.touched" not in text, "no remembered field list survives"
 
     def test_only_the_remembered_fields_are_sent(self, seeded_app):
         text = _page(seeded_app)
@@ -221,10 +225,8 @@ class TestAConflictRetryDoesNotRevertTheOtherReviewer:
         assert "ANNOT_FIELDS.filter(f => touched.indexOf(f) === -1).forEach(f => showField(f, theirs[f]))" in body
 
     def test_reopening_the_dialog_starts_a_fresh_edit(self, seeded_app):
-        """A remembered touch set that outlived its dialog would send fields
-        the next operator never looked at."""
         text = _page(seeded_app)
-        assert "annotEditing = { row: r, before: a, touched: null };" in text
+        assert "annotEditing = { row: r, before: a };" in text
 
 
 class TestRemovingAlsoAssertsItsVersion:
@@ -239,7 +241,7 @@ class TestRemovingAlsoAssertsItsVersion:
         start = text.index("async function removeAnnotation()")
         body = text[start : text.index("\n  }", start)]
         assert "resp.status === 409" in body
-        assert "look again before removing it" in body
+        assert "their version is shown above" in body
 
 
 class TestAnUnreadableTagVocabularyDoesNotLookEmpty:
@@ -249,3 +251,27 @@ class TestAnUnreadableTagVocabularyDoesNotLookEmpty:
         text = _page(seeded_app)
         assert "if (d.tags_read_failed)" in text
         assert "could not be read" in text
+
+
+class TestADeleteConflictShowsWhatItWouldDeleteNext:
+    """Review of #2688 (🔴): the delete conflict adopted the newer version
+    but left the dialog showing the old values, so a second Remove passed
+    the server's check and deleted an annotation the operator had never
+    seen — "look again" with nothing new to look at."""
+
+    def test_every_control_is_repainted_from_the_stored_row(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("async function removeAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "ANNOT_FIELDS.forEach(f => showField(f, theirs[f]))" in body
+
+    def test_the_signature_and_the_remove_button_follow_it(self, seeded_app):
+        text = _page(seeded_app)
+        start = text.index("async function removeAnnotation()")
+        body = text[start : text.index("\n  }", start)]
+        assert "sx-annot-sig" in body
+        assert "$('sx-annot-remove').hidden = !stored;" in body
+
+    def test_the_message_says_what_a_second_click_would_do(self, seeded_app):
+        text = _page(seeded_app)
+        assert "Remove again to delete THAT." in text

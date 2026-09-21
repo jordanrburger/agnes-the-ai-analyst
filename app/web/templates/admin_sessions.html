@@ -1327,7 +1327,7 @@ remain in the table above either way.">Failing tools in this window</h3>
 
   function openAnnotation(r) {
     const a = r.annotation || {};
-    annotEditing = { row: r, before: a, touched: null };
+    annotEditing = { row: r, before: a };
     $('sx-annot-file').textContent = r.session_file || '';
     $('sx-annot-tags').value = (a.tags || []).join(', ');
     $('sx-annot-note').value = a.note || '';
@@ -1403,13 +1403,17 @@ remain in the table above either way.">Failing tools in this window</h3>
     const now = formValues();
     const was = storedValues(before);
 
-    // WHICH fields the operator edited is remembered from the first
-    // attempt, not recomputed after a conflict. Recomputing was a bug: on
-    // a 409 the baseline moves to the stored row while the form still
-    // holds the values it opened with, so every field the OTHER reviewer
-    // changed reads as a local edit and the retry reverts their work.
-    const touched = annotEditing.touched
-      || ANNOT_FIELDS.filter(f => !sameValue(f, now[f], was[f]));
+    // What differs from the CURRENT baseline is what gets written — always
+    // recomputed, never remembered.
+    //
+    // Two bugs lived here in turn. Diffing against a stale baseline made a
+    // conflict retry revert the other reviewer's fields; remembering the
+    // first attempt's field list then dropped any edit made AFTER the
+    // conflict. Both disappear once the 409 handler repaints the untouched
+    // controls BEFORE this runs: a repainted field then equals the new
+    // baseline (so it is not sent), the operator's own edits differ (so
+    // they are), and so does anything they change afterwards.
+    const touched = ANNOT_FIELDS.filter(f => !sameValue(f, now[f], was[f]));
     if (!touched.length) { annotDlg.close(); return; }
 
     // `null` clears a field; leaving it out leaves it be. The note is
@@ -1446,7 +1450,7 @@ remain in the table above either way.">Failing tools in this window</h3>
         const stored = (conflict && conflict.detail && conflict.detail.current) || null;
         const theirs = storedValues(stored);
         ANNOT_FIELDS.filter(f => touched.indexOf(f) === -1).forEach(f => showField(f, theirs[f]));
-        annotEditing = { row: row, before: stored || {}, touched: touched };
+        annotEditing = { row: row, before: stored || {} };
         $('sx-annot-sig').textContent = stored && stored.updated_by_email
           ? 'Changed by ' + stored.updated_by_email + ' ' + fmtWhen(stored.updated_at)
           : 'This annotation was removed while you had it open';
@@ -1496,10 +1500,23 @@ remain in the table above either way.">Failing tools in this window</h3>
       if (resp.status === 409) {
         const conflict = await resp.json().catch(() => null);
         const stored = (conflict && conflict.detail && conflict.detail.current) || null;
-        annotEditing = { row: annotEditing.row, before: stored || {}, touched: annotEditing.touched };
+        // EVERY control, not just the baseline. Adopting the new version
+        // while the dialog still showed the old values meant a second
+        // Remove click passed the server's check and deleted an annotation
+        // the operator had never seen — "look again" with nothing new to
+        // look at. There is nothing to preserve here: a delete has no
+        // half-typed edit to lose.
+        const theirs = storedValues(stored);
+        ANNOT_FIELDS.forEach(f => showField(f, theirs[f]));
+        $('sx-annot-sig').textContent = stored && stored.updated_by_email
+          ? 'Changed by ' + stored.updated_by_email + ' ' + fmtWhen(stored.updated_at)
+          : 'This annotation was removed while you had it open';
+        $('sx-annot-remove').hidden = !stored;
+        annotEditing = { row: annotEditing.row, before: stored || {} };
         const err = $('sx-annot-error');
         err.textContent = stored
-          ? 'Somebody changed this while you had it open — look again before removing it.'
+          ? 'Somebody changed this while you had it open — their version is shown above. '
+            + 'Remove again to delete THAT.'
           : 'Somebody already removed this annotation.';
         err.hidden = false;
         return;

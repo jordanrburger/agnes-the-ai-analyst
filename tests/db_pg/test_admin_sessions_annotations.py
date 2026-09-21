@@ -647,3 +647,39 @@ class TestTheVersionCheckIsTheWriteNotAReadBeforeIt:
         store = session_annotations_repo()
         store.upsert("race/five.jsonl", note="whatever", actor_id="u1")
         assert store.upsert("race/five.jsonl", note="on purpose", actor_id="u2")["note"] == "on purpose"
+
+
+class TestTagLengthIsJudgedOnWhatGetsStored:
+    """Review of #2688: `str.lower()` is not length-preserving in Unicode.
+    The endpoint measured the raw string while the repository lowercased
+    and then truncated, so a 40-character tag of `İ` passed the check and
+    was stored at half its length — a 200 carrying a different tag, which
+    is the contract the reject-or-honor rule exists to keep."""
+
+    def test_a_tag_that_expands_when_lowercased_is_refused(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("uni/one.jsonl", "uni-one")
+        # 40 raw characters, 80 once lowercased.
+        r = _put(c, token, "uni", "one.jsonl", tags=["İ" * 40])
+        assert r.status_code == 422, r.text
+        assert "normalized" in r.json()["detail"]
+
+    def test_a_tag_that_fits_after_lowercasing_is_stored_whole(self, seeded_app_both):
+        if seeded_app_both["backend"] != "pg":
+            pytest.skip("session_annotations is Postgres-only")
+        c, token = seeded_app_both["client"], seeded_app_both["admin_token"]
+        _seed_session("uni/two.jsonl", "uni-two")
+        tag = "İ" * 15  # 30 code points lowercased — inside the limit
+        body = _put(c, token, "uni", "two.jsonl", tags=[tag]).json()
+        assert body["tags"] == [tag.lower()]
+        assert len(body["tags"][0]) == 30
+
+    def test_canonicalization_does_not_truncate(self, seeded_app_both):
+        """The gate has to see the whole value to judge it."""
+        from src.repositories.session_annotations_pg import canonical_tags, normalize_tags
+
+        assert len(canonical_tags(["İ" * 40])[0]) == 80
+        # The repository's own bound stays as a backstop for direct callers.
+        assert len(normalize_tags(["İ" * 40])[0]) == 40

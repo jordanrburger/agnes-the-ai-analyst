@@ -46,24 +46,39 @@ UNSET: Any = object()
 MAX_TAG_FACETS = 50
 
 
-def normalize_tags(tags: Sequence[str] | None) -> list[str]:
-    """Trim, lowercase, de-duplicate, bound — order preserved.
+def canonical_tags(tags: Sequence[str] | None) -> list[str]:
+    """Trim, collapse whitespace, lowercase, de-duplicate. No bounds.
 
     Free text becomes forty spellings of one idea within a week otherwise,
     and `Billing`, `billing ` and `billing` would each need their own filter
-    click. Normalizing on the way IN means every reader gets the same answer
-    without knowing this rule exists.
+    click. Canonicalizing on the way IN means every reader gets the same
+    answer without knowing this rule exists.
+
+    Deliberately separate from the length/count bounds below, because the
+    caller has to be able to see what it is judging: `str.lower()` is not
+    length-preserving in Unicode (`İ` lowercases to two code points), so a
+    function that canonicalized AND truncated in one step handed back a
+    value that had already lost characters — which is how a tag passed the
+    API's length check and was stored short anyway.
     """
     out: list[str] = []
     for raw in tags or []:
         if not isinstance(raw, str):
             continue
-        tag = " ".join(raw.split()).strip().lower()[:MAX_TAG_LENGTH]
+        tag = " ".join(raw.split()).strip().lower()
         if tag and tag not in out:
             out.append(tag)
-        if len(out) >= MAX_TAGS:
-            break
     return out
+
+
+def normalize_tags(tags: Sequence[str] | None) -> list[str]:
+    """`canonical_tags` plus the stored bounds — a backstop, not the gate.
+
+    The API canonicalizes first and REFUSES anything still over the limit,
+    so nothing reaching a normal write needs truncating here. This keeps a
+    direct repository caller from writing an unbounded row.
+    """
+    return [t[:MAX_TAG_LENGTH] for t in canonical_tags(tags)][:MAX_TAGS]
 
 
 def _row_to_dict(row: Any) -> dict[str, Any]:

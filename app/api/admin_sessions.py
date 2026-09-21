@@ -35,7 +35,7 @@ from src.repositories import (
     usage_repo,
     users_repo,
 )
-from src.repositories.session_annotations_pg import AnnotationVersionMismatch, normalize_tags
+from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
 from src.session_search import scan as scan_transcripts
 
 if TYPE_CHECKING:
@@ -382,7 +382,7 @@ def _annotation_filter_terms(
     # Server-side rather than in each client, so the page, the CLI and any
     # other caller inherit it from one definition.
     if tag:
-        normalized = normalize_tags([tag])
+        normalized = canonical_tags([tag])
         tag = normalized[0] if normalized else tag
     return {"tag": tag, "review": review, "rating": rating}
 
@@ -1128,22 +1128,26 @@ def put_annotation(
         if tags is not None and not isinstance(tags, list):
             raise HTTPException(status_code=422, detail="tags must be a list of strings")
         tags = tags or []
-        # The repository normalizes — trims, lowercases, de-duplicates —
-        # and that much is lossless: the caller meant the same tag either
-        # way. Dropping a non-string, truncating an over-long tag or
-        # silently discarding the thirteenth is NOT, and answering 200 with
-        # a tag set the caller did not ask for is how a client ends up
-        # believing in a tag nobody stored. Those are refused.
         if any(not isinstance(t, str) for t in tags):
             raise HTTPException(status_code=422, detail="tags must be a list of strings")
         if len(tags) > MAX_TAGS:
             raise HTTPException(status_code=422, detail=f"at most {MAX_TAGS} tags")
-        for t in tags:
-            if len(t.strip()) > MAX_TAG_LENGTH:
+        # Normalize FIRST, then judge the result. Trimming, lowercasing and
+        # de-duplicating are lossless — the caller meant the same tag either
+        # way — but lowercasing is not length-preserving in Unicode (`İ`
+        # becomes two code points), so validating the raw string let a tag
+        # pass the check and still be truncated in storage. Checking the
+        # normalized value is what makes "reject or honor" true rather than
+        # nearly true; the repository's own normalization is idempotent, so
+        # what is stored is exactly what was validated here.
+        normalized = canonical_tags(tags)
+        for t in normalized:
+            if len(t) > MAX_TAG_LENGTH:
                 raise HTTPException(
-                    status_code=422, detail=f"tag exceeds {MAX_TAG_LENGTH} characters: {t.strip()[:50]}"
+                    status_code=422,
+                    detail=f"tag exceeds {MAX_TAG_LENGTH} characters once normalized: {t[:50]}",
                 )
-        fields["tags"] = tags
+        fields["tags"] = normalized
     if "note" in body:
         note = body["note"]
         if note is not None and not isinstance(note, str):
