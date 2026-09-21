@@ -877,3 +877,65 @@ class TestADeepLinkedConversationIsInTheListBesideIt:
         for anchor in ("function reloadAll() {", "$('sa-prev').addEventListener", "$('sa-next').addEventListener"):
             start = text.index(anchor)
             assert "unpinThread()" in text[start : start + 260], f"{anchor} leaves the pin on"
+
+
+class TestAClearedFilterDoesNotLeaveFilteredRows:
+    """Second review round of #2679. The SQL filter can succeed while the
+    batch verdict read fails: the response is then "only failed sessions"
+    WITH the column declared unavailable. Clearing the control and the URL
+    but painting those rows leaves a filtered view that nothing on the page
+    admits to — and no way to undo a filter the operator cannot see."""
+
+    def _page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_clearing_reissues_the_request(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("function applyOutcomeAvailability")
+        body = text[start : text.index("\n  }", start)]
+        assert "refreshOnFilter()" in body, "the KPIs carried the same filter and must be reloaded too"
+        assert body.index("state.outcome = ''") < body.index("refreshOnFilter()"), (
+            "the refresh must go out AFTER the filter is cleared, or it re-asks the same question"
+        )
+
+    def test_the_caller_does_not_paint_the_stale_rows(self, seeded_app):
+        text = self._page(seeded_app)
+        start = text.index("function renderTable(d)")
+        head = text[start : start + 400]
+        assert "if (applyOutcomeAvailability(d)) return;" in head
+
+    def test_the_reissue_cannot_loop(self, seeded_app):
+        """The branch is guarded by `state.outcome`, which the same branch
+        empties — so the reissued response cannot take it again."""
+        text = self._page(seeded_app)
+        start = text.index("function applyOutcomeAvailability")
+        body = text[start : text.index("\n  }", start)]
+        assert "!outcomesAvailable && state.outcome" in body
+
+
+class TestAPinnedDeepLinkKeepsItsCorpus:
+    """Second review round of #2679. A facet's identity is `(source,
+    thread_id)` — the two corpora mint ids independently and may collide.
+    The pinned list request asked by id alone, so with a colliding id the
+    list could show the OTHER corpus's conversation beside the detail the
+    link had just opened."""
+
+    def _analysis_page(self, seeded_app) -> str:
+        return seeded_app["client"].get("/admin/session-analysis", headers=_auth(seeded_app["admin_token"])).text
+
+    def test_the_pin_carries_the_corpus(self, seeded_app):
+        text = self._analysis_page(seeded_app)
+        start = text.index("function convFilters()")
+        body = text[start : text.index("\n  }", start)]
+        assert "pinned.set('source', convState.pinnedSource)" in body
+
+    def test_the_corpus_comes_from_the_row_the_fetch_resolved(self, seeded_app):
+        """The URL's `source` is optional; the row that came back is not."""
+        text = self._analysis_page(seeded_app)
+        assert "convState.pinnedSource = row.source" in text
+
+    def test_releasing_the_pin_releases_the_corpus(self, seeded_app):
+        text = self._analysis_page(seeded_app)
+        start = text.index("function unpinThread()")
+        body = text[start : text.index("\n  }", start)]
+        assert "convState.pinnedSource = null" in body

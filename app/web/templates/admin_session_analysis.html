@@ -536,7 +536,9 @@
   // -- conversations ------------------------------------------------------
 
   const convState = {
-    pinnedThread: null, offset: 0, limit: 20, rows: [], total: 0 };
+    // A facet's identity is (source, thread_id), never the id alone — the two
+    // corpora mint ids independently and may collide. The pin carries both.
+    pinnedThread: null, pinnedSource: null, offset: 0, limit: 20, rows: [], total: 0 };
 
   // The toolbar's window governs EVERY view. Omitting it here put a list of
   // all history beside overview and audit numbers scoped to the window, so
@@ -546,6 +548,7 @@
   function unpinThread() {
     if (!convState.pinnedThread) return;
     convState.pinnedThread = null;
+    convState.pinnedSource = null;
     convState.offset = 0;
     history.replaceState(null, '', location.pathname);
   }
@@ -558,7 +561,13 @@
     // window, and a conversation older than the toolbar's would come back
     // empty for the same reason.
     if (convState.pinnedThread) {
-      return new URLSearchParams({ thread_id: convState.pinnedThread, limit: '1', offset: '0' });
+      const pinned = new URLSearchParams({ thread_id: convState.pinnedThread, limit: '1', offset: '0' });
+      // WITH its corpus: a chat id and an analyst id may be the same string,
+      // and the endpoint orders by conversation start, so an id-only request
+      // can hand back the OTHER corpus's conversation — the list would then
+      // show a different row from the detail the link just opened.
+      if (convState.pinnedSource) pinned.set('source', convState.pinnedSource);
+      return pinned;
     }
     const p = new URLSearchParams({
       days: state.days,
@@ -697,6 +706,9 @@
       // and only then open the row, so nothing arrives later and closes it.
       showView('conversations', { autoLoad: false });
       convState.pinnedThread = thread;
+      // `row.source` is what the fetch actually resolved to, which beats the
+      // URL's own `source`: a link without one still pins the right corpus.
+      convState.pinnedSource = row.source || (src === 'chat' || src === 'analyst' ? src : null);
       await loadConversations();
       renderDetail(row);
       $('sa-detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });

@@ -572,6 +572,16 @@ a.obs-outcome:hover { text-decoration: underline; }
   // frozen DuckDB app-state backend there is nothing to show and the column
   // and its filter stay off the page rather than rendering a wall of dashes.
   let outcomesAvailable = false;
+  // Returns true when it dropped a filter the server could not honour AND
+  // re-issued the request — in which case the caller must not paint.
+  //
+  // The rows in hand were selected by that filter: the SQL side can succeed
+  // while the batch verdict read fails, so the response is "only failed
+  // sessions" with the column declared unavailable. Clearing the control and
+  // the URL while leaving those rows (and the separately loaded KPIs, which
+  // carried the same filter) on screen is the worst of both — a filtered
+  // view with nothing on the page admitting to a filter, and no way to undo
+  // one that is no longer visible.
   function applyOutcomeAvailability(d) {
     const meta = d.outcomes || {};
     outcomesAvailable = !!meta.available;
@@ -580,11 +590,18 @@ a.obs-outcome:hover { text-decoration: underline; }
       state.outcome = '';
       setSelect(fOutcome, '');
       writeUrl();
+      // `state.outcome` is now empty, so the reissued response cannot take
+      // this branch again — one refresh, never a loop.
+      refreshOnFilter();
+      return true;
     }
+    return false;
   }
 
   function renderTable(d) {
-    applyOutcomeAvailability(d);
+    // A reload is already in flight and these rows are stale by definition;
+    // the table keeps its "Loading…" line until the honest answer lands.
+    if (applyOutcomeAvailability(d)) return;
     thead.innerHTML =
       '<tr>' +
       '<th data-sort="started_at"><button type="button">When <span class="obs-sort-arrow"></span></button></th>' +
