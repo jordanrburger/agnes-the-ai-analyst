@@ -1922,9 +1922,13 @@ def get_session_analysis_clustering_config() -> Optional[dict]:
     """
     if get_session_analysis_config() is None:
         return None
+    # NOTE the varargs key path. `feature_enabled(*keys)` and `get_value(*keys)`
+    # traverse nested dicts one key per argument — a dotted "clustering.enabled"
+    # is looked up as a LITERAL key, silently misses, and returns the default.
     if not feature_enabled(
         "session_analysis",
-        "clustering.enabled",
+        "clustering",
+        "enabled",
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         default=False,
     ):
@@ -1933,14 +1937,14 @@ def get_session_analysis_clustering_config() -> Optional[dict]:
     resolved: dict = {}
     for key, (default, lo, hi) in SESSION_ANALYSIS_CLUSTERING_BOUNDS.items():
         resolved[key] = _clamped_int(
-            get_value("session_analysis", f"clustering.{key}", default=default),
+            get_value("session_analysis", "clustering", key, default=default),
             default=default,
             lo=lo,
             hi=hi,
         )
 
     raw_drift = get_value(
-        "session_analysis", "clustering.refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT
+        "session_analysis", "clustering", "refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT
     )
     try:
         drift = float(raw_drift)
@@ -1951,7 +1955,41 @@ def get_session_analysis_clustering_config() -> Optional[dict]:
     return resolved
 ```
 
-If `get_value` / `feature_enabled` do not support a dotted `"clustering.enabled"` path, add that support in the smallest way consistent with how they already resolve keys, and cover it with one extra test in this task.
+**Do NOT use a dotted key path.** `get_value(*keys)` and `feature_enabled(*keys)`
+(`app/instance_config.py:478` and `:514`) traverse nested dicts one key per
+positional argument. A dotted `"clustering.enabled"` is treated as a literal
+key, misses, and returns the default — which for `feature_enabled` means
+`False`, so `clustering.enabled: true` in `instance.yaml` would never enable
+the feature. This is verified behavior, not a guess.
+
+That failure is silent under the tests below, because they set environment
+variables and `env_var` takes precedence over `get_value`. So this task MUST
+also include a test that drives the YAML path with no env var set:
+
+```python
+def test_yaml_path_enables_without_any_env_var(monkeypatch):
+    """Pins the nested-key traversal. A dotted key path would make this fail
+    while every env-var-driven test above still passed."""
+    import app.instance_config as ic
+
+    monkeypatch.delenv("AGNES_SESSION_ANALYSIS_ENABLED", raising=False)
+    monkeypatch.delenv("AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED", raising=False)
+    monkeypatch.setattr(
+        ic,
+        "load_instance_config",
+        lambda: {
+            "session_analysis": {
+                "enabled": True,
+                "clustering": {"enabled": True, "target_topic_size": 999},
+            }
+        },
+    )
+
+    cfg = ic.get_session_analysis_clustering_config()
+
+    assert cfg is not None, "clustering.enabled: true in YAML must enable the feature"
+    assert cfg["target_topic_size"] == 999, "nested YAML values must be read, not defaulted"
+```
 
 - [ ] **Step 4: Run test to verify it passes**
 
