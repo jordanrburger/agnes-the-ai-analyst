@@ -27,6 +27,13 @@ from src.sql_ident import quote_ident
 
 snapshot_app = typer.Typer(help="Manage local snapshots")
 
+# Default TTL applied to a snapshot fetched from a policied table when the
+# caller passes no `--ttl` at all -- a policied snapshot with no expiry
+# reproduces the "downloaded forever, never re-checked" risk `agnes pull`'s
+# own policy_fingerprint invalidation already solves for the normal pull
+# path. `--ttl none` opts out explicitly.
+_DEFAULT_POLICIED_TTL = "4h"
+
 
 def _local_dir() -> Path:
     from cli.lib.workspace_resolve import resolve_data_workspace
@@ -371,7 +378,10 @@ def create_cmd(
         help=(
             "Time-to-live, e.g. 7d / 24h / 90m. After it elapses the snapshot "
             "is removed by the lazy sweep on the next `agnes pull` (or "
-            "`agnes snapshot prune --expired`). Omit for no expiry."
+            "`agnes snapshot prune --expired`). Omitting it defaults to "
+            f"{_DEFAULT_POLICIED_TTL} when the source table carries an access "
+            "policy (no default, no expiry, otherwise). Pass `--ttl none` to "
+            "opt out of any expiry, policied or not."
         ),
     ),
 ):
@@ -472,7 +482,9 @@ def _create_snapshot(
         raise typer.Exit(2)
 
     # Validate --ttl up-front (before any network call) so a typo fails fast.
-    if ttl is not None:
+    # `--ttl none` is the explicit opt-out sentinel (case-insensitive, extra
+    # whitespace tolerated) -- it never goes through _parse_duration.
+    if ttl is not None and ttl.strip().lower() != "none":
         try:
             _parse_duration(ttl)
         except ValueError:
@@ -642,7 +654,24 @@ def _create_snapshot(
         result_hash = hashlib.md5(parquet_path.read_bytes()[:1_000_000]).hexdigest()
         now_dt = datetime.now(UTC)
         now = now_dt.isoformat()
-        expires_at = (now_dt + _parse_duration(ttl)).isoformat() if ttl else None
+        # Default a policied fetch to a bounded TTL (#407 follow-up): a
+        # snapshot of a table under an access policy reproduces `agnes
+        # pull`'s own "downloaded forever, never re-checked" risk unless it
+        # expires and gets re-fetched (re-running the policy) periodically.
+        # `--ttl none` is the explicit opt-out; any other explicit --ttl (or
+        # no policy at all) passes through unchanged.
+        if ttl is not None and ttl.strip().lower() == "none":
+            effective_ttl = None
+        elif ttl is None and policy_fingerprint_header:
+            effective_ttl = _DEFAULT_POLICIED_TTL
+            typer.echo(
+                f"Note: policied table, no --ttl given — defaulting to {_DEFAULT_POLICIED_TTL} "
+                "(pass --ttl none to keep this snapshot indefinitely).",
+                err=True,
+            )
+        else:
+            effective_ttl = ttl
+        expires_at = (now_dt + _parse_duration(effective_ttl)).isoformat() if effective_ttl else None
         meta = SnapshotMeta(
             name=name,
             table_id=table_id,
@@ -667,7 +696,7 @@ def _create_snapshot(
         )
         write_meta(snap_dir, meta)
 
-    if ttl:
+    if expires_at:
         typer.echo(f"Fetched {table.num_rows:,} rows -> {name} (expires {expires_at})", err=quiet)
     else:
         typer.echo(f"Fetched {table.num_rows:,} rows -> {name}", err=quiet)

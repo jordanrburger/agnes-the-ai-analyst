@@ -27,6 +27,7 @@ from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.switches import SWITCHES
+from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.snowflake.settings import (
@@ -10376,9 +10377,76 @@ async def list_access_policy_revisions(
     }
 
 
+# Per-process dedup for the on-demand profile fired by `policy_builder_columns`
+# below, keyed by `table_id`. Plain `threading.Lock`, not `asyncio.Lock` --
+# `_profile_table_on_demand_bg` runs in Starlette's threadpool (BackgroundTasks
+# hands a plain `def` off to `run_in_threadpool`), not the asyncio event loop
+# the endpoint itself runs on. Only prevents a second subprocess for the SAME
+# worker process firing twice in quick succession (e.g. the admin re-opening
+# or refreshing the builder modal); a multi-worker deployment can still run
+# this once per worker, which is accepted -- `ProfileRepository.save` is an
+# idempotent upsert, so a duplicate run wastes CPU, not correctness.
+_ON_DEMAND_PROFILE_LOCK = threading.Lock()
+_ON_DEMAND_PROFILE_INFLIGHT: set[str] = set()
+
+
+def _profile_table_on_demand_bg(table_id: str, name: str, source_type: str | None, parquet_target: str) -> None:
+    """One-table background profile for the policy builder's column-sample
+    authoring aid.
+
+    The post-sync profiler (`app/api/sync.py`'s `for table_name in
+    table_names[:10]`) only ever profiles the first 10 tables per source, so
+    any table beyond that limit never gets a profile no matter how many times
+    sync runs -- its column samples in the Access Policy modal are
+    permanently empty, not just "not yet run". `policy_builder_columns` fires
+    this the first time it finds no saved profile for a table that DOES have
+    synced local parquet.
+
+    Runs in Starlette's threadpool: `BackgroundTasks` hands a plain `def` off
+    to `run_in_threadpool` rather than awaiting it on the event loop, which is
+    what keeps `run_subprocess_job`'s blocking `subprocess.run` from stalling
+    every other request (see `register_table` above for the same reasoning on
+    a different route). Uses the same subprocess-isolated worker
+    (`src._profiler_worker`) sync.py's own profile loop uses, just a single
+    table and a much shorter timeout -- nobody synchronously waits on this,
+    but a runaway subprocess should still be bounded.
+
+    Best-effort, mirroring `app/api/sync.py`'s own profile loop: never
+    raises, just logs. The dedup entry is always released in `finally` so a
+    failed run doesn't wedge the table out of ever being retried.
+    """
+    from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+
+    try:
+        try:
+            profile = run_subprocess_job(
+                "src._profiler_worker",
+                {
+                    "table_name": name,
+                    "table_id": table_id,
+                    "parquet_path": parquet_target,
+                },
+                timeout_sec=60,
+            )
+            profile_repo().save(table_id, profile)
+        except SubprocessJobError as pe:
+            logger.warning(
+                "on-demand profile for %s failed: %s\n  stderr tail: %s",
+                table_id,
+                pe,
+                pe.stderr[-500:],
+            )
+        except Exception as exc:
+            logger.warning("on-demand profile for %s failed: %s", table_id, exc)
+    finally:
+        with _ON_DEMAND_PROFILE_LOCK:
+            _ON_DEMAND_PROFILE_INFLIGHT.discard(table_id)
+
+
 @router.get("/registry/{table_id}/policy/columns")
 async def policy_builder_columns(
     table_id: str,
+    background: BackgroundTasks,
     user: dict = Depends(require_admin_all_surface),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     bq: BqAccess = Depends(get_bq_access),
@@ -10426,6 +10494,35 @@ async def policy_builder_columns(
     profile = profile_repo().get(table_id) or profile_repo().get(name)
     profile_by_col = {c["name"]: c for c in (profile or {}).get("columns", []) if isinstance(c, dict)}
 
+    # No profile yet -- kick off a one-table on-demand background profile
+    # (see `_profile_table_on_demand_bg`) so column samples eventually show
+    # up instead of staying permanently empty for a table the post-sync
+    # profiler's `[:10]`-per-source limit never reaches. `resolve_local_
+    # parquet_glob` returns `None` when nothing has synced locally yet --
+    # same as today, nothing to profile. A `*`-glob result (partitioned/hive
+    # layout) is a deliberate scope limit: sync.py's own profiler loop only
+    # ever handles the flat `data/<table>.parquet` layout, and this on-demand
+    # path does not try to be smarter than that.
+    profiling = False
+    if profile is None:
+        parquet_target = resolve_local_parquet_glob(table_id, row.get("source_type"), registry_name=name)
+        if parquet_target and "*" not in parquet_target:
+            with _ON_DEMAND_PROFILE_LOCK:
+                already_running = table_id in _ON_DEMAND_PROFILE_INFLIGHT
+                if not already_running:
+                    _ON_DEMAND_PROFILE_INFLIGHT.add(table_id)
+            if already_running:
+                profiling = True
+            else:
+                background.add_task(
+                    _profile_table_on_demand_bg,
+                    table_id,
+                    name,
+                    row.get("source_type"),
+                    parquet_target,
+                )
+                profiling = True
+
     columns = []
     for col_row in base_rows:
         col_name, col_type = col_row["name"], col_row["type"]
@@ -10468,6 +10565,10 @@ async def policy_builder_columns(
         # `columns_error` the human sentence it renders when it is false.
         "schema_available": columns_error is None,
         "columns_error": columns_error,
+        # True exactly when this call just fired the on-demand background
+        # profile above and no profile exists yet -- the modal polls again
+        # shortly after instead of rendering "no samples" as a dead end.
+        "profiling": profiling,
     }
 
 
