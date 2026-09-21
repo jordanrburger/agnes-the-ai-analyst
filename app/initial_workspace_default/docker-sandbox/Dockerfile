@@ -33,15 +33,29 @@ FROM python:3.13-slim
 # resolved mcp 2.x through claude-agent-sdk's floor-only requirement, so its
 # `agnes mcp` stdio server fails to import and the agent runs without any
 # Agnes foundation or Universal-MCP passthrough tool.
-LABEL agnes.chat-sandbox.contract="4"
+# v5: added `jq` to the apt install below — the catalog-discovery rails the
+# agent is handed are pipes through it, so on an image still reporting "4" or
+# earlier every turn that follows one dies at `jq: command not found` (#2691).
+LABEL agnes.chat-sandbox.contract="5"
 
 # Node.js is required by claude-agent-sdk: it shells out to the
 # `@anthropic-ai/claude-code` CLI for its MCP handshake, and without that
 # binary the SDK fails with "Control request timeout: initialize".
 # git: the optional marketplace bootstrap (`agnes refresh-marketplace
 # --bootstrap`) clones plugin repos.
+# jq: TWO surfaces hand the agent a piped catalog rail — the workspace
+# CLAUDE.md (`agnes catalog --json | jq '.tables[] | select(.id=="<id>")'`)
+# and the built-in `agnes-analyst` marketplace skill, which the workspace
+# convergence lays into the sandbox as a plugin tree — so retiring one rail
+# is NOT on its own a reason to drop this package. Same trap as
+# matplotlib below, with an apt package instead of a pip one: the container
+# has no root (the provider runs it as the host uid owning the session dir)
+# and under `chat.docker_egress_mode: none` no route to the apt mirrors, so
+# the agent cannot install it mid-turn. It just degrades to a worse discovery
+# path, with one `command not found` line in the transcript as the only
+# trace (#2691).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git jq \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
