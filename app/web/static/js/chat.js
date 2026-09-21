@@ -5771,6 +5771,15 @@ function isNearBottom(el) {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_STICK_PX;
 }
 
+/** Exactly at the floor, to `SCROLL_DRIFT_PX` — the resolution an
+ *  unowned `scrollTop` decrease lands on when content beneath the reader
+ *  shrinks (a collapsed tool card, a withheld trailer, the finalize clamp)
+ *  and the browser re-clamps the value down. A genuine scroll-up moves AWAY
+ *  from the floor, never exactly onto it, which is what tells the two apart. */
+function isAtFloor(el) {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_DRIFT_PX;
+}
+
 /** Take ownership of the container's current offset. Call after EVERY direct
  *  `scrollTop` write on it, and whenever following resumes — the drift check
  *  compares against this, and a stale baseline would read as the reader
@@ -5812,7 +5821,15 @@ function onMessagesScroll() {
   const top = el.scrollTop;
   const ours = Math.abs(top - _selfScrollTop) <= SCROLL_DRIFT_PX;
   if (!ours && top < _lastScrollTop - SCROLL_DRIFT_PX) {
-    stopFollowingStream();
+    if (isAtFloor(el)) {
+      // The browser clamped scrollTop because content under the reader
+      // shrank, not because they scrolled — a scroll-up moves AWAY from the
+      // floor, never exactly onto it (see isAtFloor). Adopt the new position
+      // as ours instead of reading it as the reader leaving.
+      noteSelfScroll(el);
+    } else {
+      stopFollowingStream();
+    }
   } else if (isNearBottom(el)) {
     // Standing still or heading down, and back at the floor. Following resumes
     // without a click — arriving at the bottom IS the request to follow.
@@ -5829,7 +5846,15 @@ function maybeScrollToBottom() {
   // The drift check. See the section comment: this, and not the scroll event,
   // is what makes a scroll during a live turn survive.
   if (_stickToBottom && _selfScrollTop >= 0 && Math.abs(el.scrollTop - _selfScrollTop) > SCROLL_DRIFT_PX) {
-    stopFollowingStream();
+    if (el.scrollTop < _selfScrollTop && isAtFloor(el)) {
+      // Same clamp signature as onMessagesScroll: content shrank under the
+      // reader and this drift check saw it before the scroll event did (the
+      // event is dispatched once per frame; this check runs synchronously on
+      // the next append, which can land first). Adopt the new position.
+      noteSelfScroll(el);
+    } else {
+      stopFollowingStream();
+    }
   }
   if (!_stickToBottom) {
     // Not a failure: they are above, on purpose. What staying there costs them
