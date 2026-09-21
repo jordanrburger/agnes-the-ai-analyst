@@ -492,3 +492,107 @@ class TestAdminBindingInventory:
         assert len(batched_ids) == 1
         owners = {r["owner_email"] for r in resp.json()["agents"]}
         assert len(batched_ids[0]) >= len(owners - {None})
+
+
+class TestBrokenFileDoesNotBreakStatus:
+    """`resolve_seed_file` READS the file and propagates decode errors by
+    design. That must not escape the status projection — it would 500 the
+    very page an operator opens to discover the broken binding."""
+
+    def test_undecodable_bound_file_reports_unresolvable_not_500(self, seeded_app, monkeypatch, tmp_path):
+        import app.api.prompts as prompts
+        import src.initial_workspace as iw
+
+        root = tmp_path / "iwt"
+        (root / "agents").mkdir(parents=True)
+        (root / "agents" / "bad.md").write_bytes(b"\xff\xfe\x00binary")
+        monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(
+            prompts,
+            "_agent_bindings",
+            lambda: type("_B", (), {"get": staticmethod(lambda aid: {
+                "source_mode": "git", "git_path": "agents/bad.md", "base_sha": "sha-1"
+            })})(),
+        )
+
+        resp = seeded_app["client"].get(
+            "/api/admin/agents/a1/prompt-binding", headers=_auth(seeded_app["admin_token"])
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["resolvable"] is False
+
+    def test_the_listing_survives_it_too(self, seeded_app, monkeypatch, tmp_path):
+        import app.api.prompts as prompts
+        import src.initial_workspace as iw
+
+        agent = _create_agent(seeded_app, "broken-file")
+        root = tmp_path / "iwt"
+        (root / "agents").mkdir(parents=True)
+        (root / "agents" / "bad.md").write_bytes(b"\xff\xfe\x00binary")
+        monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
+        monkeypatch.setattr(prompts, "_blob_sha", lambda path: "sha-1")
+        monkeypatch.setattr(
+            prompts,
+            "_agent_bindings",
+            lambda: type("_B", (), {"list_bound": staticmethod(lambda: [
+                {"agent_id": agent["id"], "git_path": "agents/bad.md", "base_sha": "sha-1"}
+            ])})(),
+        )
+
+        resp = seeded_app["client"].get(
+            "/api/admin/agents/prompt-bindings", headers=_auth(seeded_app["admin_token"])
+        )
+        assert resp.status_code == 200, resp.text
+        row = next(r for r in resp.json()["agents"] if r["agent_id"] == agent["id"])
+        assert row["resolvable"] is False
+
+
+class TestBindingRaceIsCompensated:
+    """The lock and the write are separate transactions. If a bind lands in
+    between, the prompt edit must not survive it."""
+
+    def test_a_bind_during_the_update_reverts_the_prompt(self, seeded_app, monkeypatch):
+        import app.api.agents_admin as admin
+
+        agent = _create_agent(seeded_app, "race-1", system_prompt="original")
+
+        # Unbound at check time, bound by the time of the post-write re-check.
+        calls = {"n": 0}
+
+        def _binding(aid):
+            calls["n"] += 1
+            return None if calls["n"] == 1 else "agents/a.md"
+
+        monkeypatch.setattr(admin, "_prompt_binding_git_path", _binding)
+
+        resp = seeded_app["client"].put(
+            f"/api/v1/agents/{agent['id']}",
+            json={"instructions": "owner edit", "description": "also changed"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "source_owned"
+
+        got = seeded_app["client"].get(
+            f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"])
+        ).json()
+        assert got["instructions"] == "original", "the raced prompt edit must be reverted"
+        assert got["description"] == "also changed", "non-prompt fields are kept"
+
+    def test_no_race_leaves_the_update_intact(self, seeded_app, monkeypatch):
+        import app.api.agents_admin as admin
+
+        agent = _create_agent(seeded_app, "race-2", system_prompt="original")
+        monkeypatch.setattr(admin, "_prompt_binding_git_path", lambda aid: None)
+
+        resp = seeded_app["client"].put(
+            f"/api/v1/agents/{agent['id']}",
+            json={"instructions": "owner edit"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        got = seeded_app["client"].get(
+            f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"])
+        ).json()
+        assert got["instructions"] == "owner edit"

@@ -671,6 +671,24 @@ def _blob_sha(rel_path: str):
     return blob_sha(rel_path)
 
 
+def _path_resolves(git_path: str) -> bool:
+    """Whether a bound path currently reads out of the IWT clone.
+
+    ``resolve_seed_file`` READS the file and lets decode/IO errors propagate
+    on purpose — a corrupt clone is an operator failure that should surface
+    rather than be masked by the bundled tier. That is right for a bind-time
+    validation, and wrong here: this is the projection whose whole job is to
+    REPORT a broken binding, so letting the error escape 500s the very page
+    an operator would open to discover the problem. Mirrors the runtime
+    resolver, which already treats these two errors as "binding broken,
+    use the stored prompt".
+    """
+    try:
+        return _git_path_exists("agent", git_path)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
 def _agent_bindings():
     from src.repositories import agent_prompt_bindings_repo
 
@@ -703,7 +721,7 @@ def _binding_response(agent_id: str, meta: dict) -> AgentPromptBindingResponse:
     is_git = (meta.get("source_mode") or "editor") == "git" and bool(git_path)
     drifted = _blob_sha(git_path) != meta.get("base_sha") if is_git else False
     # An unbound prompt is trivially "resolvable" — it is just the stored one.
-    resolvable = _git_path_exists("agent", git_path) if is_git else True
+    resolvable = _path_resolves(git_path) if is_git else True
     return AgentPromptBindingResponse(
         agent_id=agent_id,
         source_mode=meta.get("source_mode") or "editor",
@@ -782,7 +800,7 @@ async def list_agent_prompt_bindings(user: dict = Depends(require_admin)):
                 source_mode="git" if git_path else "editor",
                 git_path=git_path,
                 drifted=bool(git_path and _blob_sha(git_path) != (binding or {}).get("base_sha")),
-                resolvable=bool(_git_path_exists("agent", git_path)) if git_path else True,
+                resolvable=_path_resolves(git_path) if git_path else True,
             )
         )
     return AgentPromptBindingsResponse(iwt_configured=_iwt_is_configured(), agents=rows)

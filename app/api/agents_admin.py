@@ -732,7 +732,10 @@ async def update_agent(
     # save (`agentPayload`), so a presence check would 409 an owner who only
     # changed the tone. A no-op round-trip of the unchanged prompt is not an
     # edit, and skipping the lookup for it also keeps the common save cheap.
-    if "system_prompt" in updates and (updates["system_prompt"] or "") != (before.get("system_prompt") or ""):
+    prompt_changed = "system_prompt" in updates and (updates["system_prompt"] or "") != (
+        before.get("system_prompt") or ""
+    )
+    if prompt_changed:
         bound_path = _prompt_binding_git_path(agent_id)
         if bound_path:
             raise _err(
@@ -825,6 +828,39 @@ async def update_agent(
     if updates:
         agents_repo().update(agent_id, **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
+
+        # The lock above and this write are separate transactions, and a bind
+        # lands in a DIFFERENT table (`instance_templates`), so nothing
+        # serialises them: an admin binding in that window would let an
+        # owner's prompt edit through onto a now-bound agent. The effective
+        # prompt is unaffected (it is the repo file), but the stored fallback
+        # would carry an edit made after the agent became repo-owned, and
+        # surface on a later unbind.
+        #
+        # Compensating re-check rather than a cross-endpoint lock: one extra
+        # read on a path that only matters in a millisecond-wide window, and
+        # no advisory-lock machinery on the hot update path. Losing the race
+        # restores the prompt and says so — the owner's OTHER field changes
+        # are kept, since only the prompt is repo-owned.
+        # `prompt_changed`, NOT "system_prompt in updates": the builder sends
+        # the field on every save, and a no-op round-trip is not an edit to
+        # revert — the same distinction the pre-write lock makes.
+        if prompt_changed:
+            raced_path = _prompt_binding_git_path(agent_id)
+            if raced_path:
+                agents_repo().update(agent_id, system_prompt=before.get("system_prompt"))
+                _audit(
+                    user["id"],
+                    "agent.update",
+                    agent_id,
+                    {"reverted": "system_prompt", "reason": "bound_during_update", "git_path": raced_path},
+                )
+                raise _err(
+                    409,
+                    "source_owned",
+                    f"this agent's prompt was bound to {raced_path} in the template repo while your "
+                    "change was saving; the prompt edit was reverted and your other changes were kept",
+                )
 
     # SAME scope-write path as the /agents builder (Task C1.1): a
     # knowledge/plugins PUT replaces the builder-owned `agent_scope` rows
