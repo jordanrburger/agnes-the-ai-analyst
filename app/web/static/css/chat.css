@@ -4317,6 +4317,14 @@ html[data-ui-layout="rail"] .msg-user .msg-bubble {
    follow the bubble's own ink instead of inverting against it. Links keep the
    underline as their non-colour affordance, which is what lets them share the
    body ink instead of taking a blue that would fail contrast in dark. */
+/* The not-sent state under the rail chrome (TEAG-126): the rule above drops
+   the border and paints the info tint, so the dashed warn tint is restated
+   at the same specificity, after it. */
+html[data-ui-layout="rail"] .msg-user.is-unsent .msg-bubble {
+  border: 1px dashed var(--ds-accent-warn-line);
+  background: var(--ds-accent-warn-bg);
+  color: var(--ds-accent-warn-ink);
+}
 html[data-ui-layout="rail"] .msg-user .msg-bubble a { color: var(--ds-text-primary); text-decoration: underline; }
 html[data-ui-layout="rail"] .msg-user .msg-bubble code {
   background: color-mix(in srgb, var(--ds-text-primary) 10%, transparent);
