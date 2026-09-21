@@ -6264,22 +6264,47 @@ function _ownRowsAfter(chatId, afterId) {
 function _settleSubmitsAgainstRows(entries, rows) {
   const mine = (m) => !m.sender_email || !currentUserEmail || m.sender_email === currentUserEmail;
   const own = rows.filter((m) => m && m.role === "user" && mine(m));
-  const landedIds = new Set(own.map((m) => m.client_msg_id).filter(Boolean));
-  const unnamed = own.filter((m) => !m.client_msg_id).map((m) => m.content || "");
+  const byId = new Map(own.filter((m) => m.client_msg_id).map((m) => [m.client_msg_id, m]));
+  const unnamed = own.filter((m) => !m.client_msg_id);
   let cursor = 0;
   for (const [id, p] of entries) {
-    let landed = landedIds.has(id);
-    if (!landed) {
-      const at = unnamed.indexOf(p.text, cursor);
+    let row = byId.get(id) || null;
+    if (!row) {
+      const at = unnamed.findIndex((m, i) => i >= cursor && (m.content || "") === p.text);
       if (at >= 0) {
         cursor = at + 1;
-        landed = true;
+        row = unnamed[at];
       }
     }
-    if (!landed) continue;
+    if (!row) continue;
     _pendingUndeliveredSubmits.delete(id);
-    if (p.unsent && p.el && p.el.isConnected) p.el.remove();
+    _showLandedRow(p, row);
   }
+}
+
+/** The row a settled submit landed as must be on screen before its bubble
+ *  can go: the transcript was drawn from an EARLIER snapshot than the
+ *  lookup that found the row, and a row persisted between the two is in
+ *  neither the transcript nor any frame (no frame draws a user row) —
+ *  dropping the bubble made the message vanish until the next reload
+ *  (Devin Review on #2701, round 8). Where the optimistic bubble is still
+ *  on screen it becomes the row's representation (unmarked, stamped with
+ *  the row id so a later draw of the same row is the duplicate
+ *  `renderMessage` already skips); otherwise the row is drawn where the
+ *  lookup put it, at the end. A row the transcript already shows changes
+ *  nothing, except that a leftover bubble for it comes down. */
+function _showLandedRow(p, row) {
+  const onScreen = row.id ? $("chat-messages").querySelector(`[data-message-id="${_attrValue(row.id)}"]`) : null;
+  if (onScreen) {
+    if (p.el && p.el.isConnected && p.el !== onScreen) p.el.remove();
+    return;
+  }
+  if (p.el && p.el.isConnected) {
+    _unmarkUnsent(p);
+    if (row.id) p.el.dataset.messageId = row.id;
+    return;
+  }
+  renderMessage(row);
 }
 
 /** Draw the not-sent rows again after something wiped the transcript (a

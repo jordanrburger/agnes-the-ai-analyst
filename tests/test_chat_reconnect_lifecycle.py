@@ -727,7 +727,7 @@ def test_submit_clears_it_once_the_turn_is_genuinely_tracked():
 # `#chat-messages` lookups the echo and the re-render use.
 _DOM_STUB = (
     "function _mkEl(tag) {\n"
-    "  const el = { tag, className: '', textContent: '', isConnected: true, parent: null, children: [], handlers: {}, disabled: false };\n"
+    "  const el = { tag, className: '', textContent: '', isConnected: true, parent: null, children: [], handlers: {}, disabled: false, dataset: {} };\n"
     "  const has = (n, cls) => String(n.className || '').split(' ').includes(cls);\n"
     "  el.classList = {\n"
     "    add(c) { if (!has(el, c)) el.className = (el.className + ' ' + c).trim(); },\n"
@@ -737,7 +737,8 @@ _DOM_STUB = (
     "  el.appendChild = (c) => { el.children.push(c); c.parent = el; return c; };\n"
     "  el.append = (...cs) => cs.forEach((c) => el.appendChild(c));\n"
     "  const walk = (n, cls, out) => { for (const c of n.children) { if (has(c, cls)) out.push(c); walk(c, cls, out); } return out; };\n"
-    "  el.querySelector = (sel) => walk(el, sel.replace(/^\\./, ''), [])[0] || null;\n"
+    '  const attr = (sel) => { const m = /^\\[data-message-id="(.*)"\\]$/.exec(sel); return m ? m[1] : null; };\n'
+    "  el.querySelector = (sel) => { const id = attr(sel); if (id !== null) return el.children.find((c) => c.dataset.messageId === id) || null; return walk(el, sel.replace(/^\\./, ''), [])[0] || null; };\n"
     "  el.querySelectorAll = (sel) => { const classes = sel.split('.').filter(Boolean); return el.children.filter((c) => classes.every((k) => has(c, k))); };\n"
     "  el.addEventListener = (evt, fn) => { el.handlers[evt] = fn; };\n"
     "  el.click = () => el.handlers.click && el.handlers.click();\n"
@@ -748,12 +749,16 @@ _DOM_STUB = (
     "const messages = _mkEl('div');\n"
     "const composer = { value: '' };\n"
     "const $ = (id) => (id === 'chat-input' ? composer : id === 'chat-messages' ? messages : null);\n"
-    "function _bubble(text) {\n"
+    "function _bubble(text, id) {\n"
     "  const el = _mkEl('article'); el.className = 'msg msg-user'; el.text = text;\n"
+    "  if (id) el.dataset.messageId = id;\n"
     "  const b = _mkEl('div'); b.className = 'msg-bubble'; el.appendChild(b);\n"
     "  messages.appendChild(el); return el;\n"
     "}\n"
-    "function renderMessage(m) { _bubble(m.content); }\n"
+    # Like the real one: one persisted row, one bubble — a row already on
+    # screen is not drawn twice.
+    'function renderMessage(m) { if (m.id && messages.querySelector(`[data-message-id="${m.id}"]`)) return; _bubble(m.content, m.id); }\n'
+    "const _attrValue = (v) => String(v);\n"
     "function _setComposerText(ta, value) { ta.value = value; }\n"
     "function autosizeComposer() {}\n"
     "const notes = [];\n"
@@ -761,7 +766,7 @@ _DOM_STUB = (
     "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
     # What a test reads back: the transcript in order (text, marked not sent,
     # carrying the Resend/Discard row) and which submits are flagged unsent.
-    "const screen = () => messages.children.map((c) => ({ text: c.text, unsent: c.classList.contains('is-unsent'), row: !!c.querySelector('.msg-unsent') }));\n"
+    "const screen = () => messages.children.map((c) => ({ text: c.text, unsent: c.classList.contains('is-unsent'), row: !!c.querySelector('.msg-unsent'), id: c.dataset.messageId || null }));\n"
     "const unsent = () => [..._pendingUndeliveredSubmits.entries()].filter(([, p]) => p.unsent).map(([id]) => id);\n"
     "const button = (i, which) => messages.children[i].querySelector(`.msg-unsent__${which}`);\n"
 )
@@ -844,7 +849,7 @@ def test_an_undelivered_submit_survives_a_reconnect_shown_as_not_sent_with_a_not
             {"role": "assistant", "content": "…"},
         ],
     )
-    assert res["screen"] == [{"text": "did this ever send?", "unsent": True, "row": True}]
+    assert res["screen"] == [{"text": "did this ever send?", "unsent": True, "row": True, "id": None}]
     assert res["unsent"] == ["s1"]
     assert res["pending"] == ["s1"]
     assert res["composerValue"] == ""
@@ -854,15 +859,58 @@ def test_an_undelivered_submit_survives_a_reconnect_shown_as_not_sent_with_a_not
 
 def test_a_delivered_submit_is_settled_after_a_reconnect():
     """The rows after the tab's last known message DO contain the submit —
-    it landed, and the reload already shows it. Nothing to show."""
+    it landed. Settled, no note; and since the transcript on screen (drawn
+    from an earlier snapshot) does not show the row, the row is drawn."""
     res = _run_undelivered(
         _RECONCILE.replace("CHAT", "'c1'"),
         initial_pending={"s1": {"chatId": "c1", "text": "did this ever send?", "afterMessageId": "m9"}},
-        fetch_rows=[{"role": "user", "content": "did this ever send?"}],
+        fetch_rows=[{"id": "m10", "role": "user", "content": "did this ever send?"}],
     )
-    assert res["screen"] == []
+    assert res["screen"] == [{"text": "did this ever send?", "unsent": False, "row": False, "id": "m10"}]
     assert res["notes"] == []
     assert res["pending"] == []
+
+
+def test_a_row_that_landed_between_the_history_load_and_the_lookup_stays_visible():
+    """Devin Review on #2701, round 8: the reconnect's transcript comes from
+    an EARLIER snapshot than the lookup; a row persisted between the two
+    was settled — bubble gone — but never drawn, and no frame draws a user
+    row, so the message vanished until the next reload. The optimistic
+    bubble still on screen becomes the row (unmarked, stamped with its id);
+    a bubble the reload wiped is replaced by drawing the row; a row the
+    transcript already shows is drawn no second time."""
+    row = {"id": "m10", "role": "user", "content": "hello", "sender_email": "alice@x", "client_msg_id": "s1"}
+    bubble_kept = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1');\n" + _RECONCILE.replace("CHAT", "'c1'"),
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": "m9"}},
+        bubbles=True,
+        fetch_rows=[row],
+    )
+    assert bubble_kept["pending"] == []
+    assert bubble_kept["screen"] == [{"text": "hello", "unsent": False, "row": False, "id": "m10"}]
+    wiped = _run_undelivered(
+        _RECONCILE.replace("CHAT", "'c1'"),
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": "m9"}},
+        fetch_rows=[row],
+    )
+    assert wiped["screen"] == [{"text": "hello", "unsent": False, "row": False, "id": "m10"}]
+    already_shown = _run_undelivered(
+        "renderMessage({ id: 'm10', role: 'user', content: 'hello' });\n"  # the reload drew it
+        + _RECONCILE.replace("CHAT", "'c1'"),
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": "m9"}},
+        fetch_rows=[row],
+    )
+    assert already_shown["pending"] == []
+    assert already_shown["screen"] == [{"text": "hello", "unsent": False, "row": False, "id": "m10"}]
+    # …and a leftover not-sent bubble for a row the reload drew comes down.
+    leftover = _run_undelivered(
+        "_restoreUndeliveredSubmits('c1');\n"
+        "renderMessage({ id: 'm10', role: 'user', content: 'hello' });\n" + _RECONCILE.replace("CHAT", "'c1'"),
+        initial_pending={"s1": {"chatId": "c1", "text": "hello", "afterMessageId": "m9"}},
+        bubbles=True,
+        fetch_rows=[row],
+    )
+    assert leftover["screen"] == [{"text": "hello", "unsent": False, "row": False, "id": "m10"}]
 
 
 def test_a_repeated_prompt_is_judged_by_the_rows_after_the_tabs_last_message():
@@ -880,10 +928,10 @@ def test_a_repeated_prompt_is_judged_by_the_rows_after_the_tabs_last_message():
     landed = _run_undelivered(
         _RECONCILE.replace("CHAT", "'c1'"),
         initial_pending={"s1": {"chatId": "c1", "text": "continue", "afterMessageId": "m500"}},
-        fetch_rows=[{"role": "user", "content": "continue"}],
+        fetch_rows=[{"id": "m501", "role": "user", "content": "continue"}],
     )
     assert landed["pending"] == []
-    assert landed["screen"] == []
+    assert landed["screen"] == [{"text": "continue", "unsent": False, "row": False, "id": "m501"}]
 
 
 def test_several_outstanding_submits_are_settled_in_send_order():
@@ -896,11 +944,14 @@ def test_several_outstanding_submits_are_settled_in_send_order():
             "sA": {"chatId": "c1", "text": "A", "afterMessageId": "m1"},
             "sB": {"chatId": "c1", "text": "B", "afterMessageId": "m1"},
         },
-        fetch_rows=[{"role": "user", "content": "A"}, {"role": "assistant", "content": "…"}],
+        fetch_rows=[{"id": "m2", "role": "user", "content": "A"}, {"role": "assistant", "content": "…"}],
     )
     assert res["unsent"] == ["sB"]
     assert res["pending"] == ["sB"]
-    assert res["screen"] == [{"text": "B", "unsent": True, "row": True}]
+    assert res["screen"] == [
+        {"text": "A", "unsent": False, "row": False, "id": "m2"},
+        {"text": "B", "unsent": True, "row": True, "id": None},
+    ]
     assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
 
 
@@ -911,7 +962,7 @@ def test_a_failed_lookup_shows_everything_as_not_sent_rather_than_losing_it():
         fetch_fails=True,
     )
     assert res["unsent"] == ["s1"]
-    assert res["screen"] == [{"text": "did this ever send?", "unsent": True, "row": True}]
+    assert res["screen"] == [{"text": "did this ever send?", "unsent": True, "row": True, "id": None}]
     assert res["fetched"] == ["/api/chat/sessions/c1/messages"]
 
 
@@ -946,7 +997,7 @@ def test_a_not_sent_submit_leaves_the_composer_and_the_newer_draft_alone():
         bubbles=True,
     )
     assert res["composerValue"] == "also compare regions"
-    assert res["screen"] == [{"text": "summarize the quarterly report", "unsent": True, "row": True}]
+    assert res["screen"] == [{"text": "summarize the quarterly report", "unsent": True, "row": True, "id": None}]
     assert res["unsent"] == ["s1"]
     assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
     # Said once: a second give-up on the same submits (a further reconnect
@@ -959,7 +1010,7 @@ def test_a_not_sent_submit_leaves_the_composer_and_the_newer_draft_alone():
         bubbles=True,
     )
     assert again["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
-    assert again["screen"] == [{"text": "hello", "unsent": True, "row": True}]
+    assert again["screen"] == [{"text": "hello", "unsent": True, "row": True, "id": None}]
 
 
 def test_settling_by_id_leaves_other_outstanding_submits_alone():
@@ -1070,8 +1121,8 @@ def test_a_submit_sent_during_the_lookup_is_left_to_its_own_ack():
     assert res["unsent"] == ["sOld"]
     assert res["pending"] == ["sOld", "sNew"]
     assert res["screen"] == [
-        {"text": "sent meanwhile", "unsent": False, "row": False},
-        {"text": "lost one", "unsent": True, "row": True},
+        {"text": "sent meanwhile", "unsent": False, "row": False, "id": None},
+        {"text": "lost one", "unsent": True, "row": True, "id": None},
     ]
 
 
@@ -1113,7 +1164,7 @@ def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
     assert res["composerValue"] == "the next question"
     assert res["pending"] == ["s1"]
     assert res["unsent"] == [], "in flight again, not waiting on the reader"
-    assert res["screen"] == [{"text": "did this ever send?", "unsent": False, "row": False}]
+    assert res["screen"] == [{"text": "did this ever send?", "unsent": False, "row": False, "id": None}]
     # The real submit path honours the three options: the given id is the
     # one sent, and neither the composer nor its attachments are taken.
     js = _read()
@@ -1142,7 +1193,7 @@ def test_a_resend_that_never_left_goes_back_to_not_sent():
     )
     assert res["sent"] == ["s1"]
     assert res["unsent"] == ["s1"]
-    assert res["screen"] == [{"text": "hello", "unsent": True, "row": True}]
+    assert res["screen"] == [{"text": "hello", "unsent": True, "row": True, "id": None}]
     assert res["composerValue"] == "the next question"
 
 
@@ -1178,7 +1229,10 @@ def test_a_transcript_wipe_redraws_only_the_submits_already_not_sent():
     `_redrawUnsentSubmits` draws them again — and only them: a submit still
     in flight (sB) is not given up on by a refresh."""
     res = _run_undelivered(_REDRAW, initial_pending=_REDRAW_PENDING, bubbles=True, fetch_rows=[])
-    assert res["screen"] == [{"text": "A", "unsent": True, "row": True}, {"text": "C", "unsent": True, "row": True}]
+    assert res["screen"] == [
+        {"text": "A", "unsent": True, "row": True, "id": None},
+        {"text": "C", "unsent": True, "row": True, "id": None},
+    ]
     assert res["unsent"] == ["sA", "sC"]
     assert res["pending"] == ["sA", "sB", "sC"]
     assert res["fetched"] == ["/api/chat/sessions/c1/messages?after_id=m9"]
@@ -1199,18 +1253,26 @@ def test_a_transcript_wipe_settles_a_not_sent_submit_whose_row_landed_after_all(
         initial_pending=_REDRAW_PENDING,
         bubbles=True,
         fetch_rows=[
-            {"role": "user", "content": "A", "sender_email": "alice@x", "client_msg_id": "sA"},
+            {"id": "m10", "role": "user", "content": "A", "sender_email": "alice@x", "client_msg_id": "sA"},
             {"role": "assistant", "content": "…"},
         ],
     )
-    assert res["pending"] == ["sB", "sC"], "sA landed: settled, not drawn"
-    assert res["screen"] == [{"text": "C", "unsent": True, "row": True}]
+    assert res["pending"] == ["sB", "sC"], "sA landed: settled"
+    # sA is shown as the row it landed as (the wipe took its bubble, so the
+    # row is drawn), never as a stale not-sent bubble.
+    assert res["screen"] == [
+        {"text": "A", "unsent": False, "row": False, "id": "m10"},
+        {"text": "C", "unsent": True, "row": True, "id": None},
+    ]
     assert res["unsent"] == ["sC"]
     # A lookup that fails redraws them all: a bubble the reader can discard
     # beats a submit that vanished.
     failed = _run_undelivered(_REDRAW, initial_pending=_REDRAW_PENDING, bubbles=True, fetch_fails=True)
     assert failed["unsent"] == ["sA", "sC"]
-    assert failed["screen"] == [{"text": "A", "unsent": True, "row": True}, {"text": "C", "unsent": True, "row": True}]
+    assert failed["screen"] == [
+        {"text": "A", "unsent": True, "row": True, "id": None},
+        {"text": "C", "unsent": True, "row": True, "id": None},
+    ]
     js = _read()
     refresh = js[js.index('case "full_refresh":') :]
     refresh = refresh[: refresh.index("break;")]
@@ -1317,7 +1379,7 @@ def test_reconnect_budget_exhausted_marks_the_submit_not_sent_and_notes():
     assert out.returncode == 0, out.stderr
     res = json.loads(out.stdout)
     assert res["unsent"] == ["s1"]
-    assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True}]
+    assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True, "id": None}]
     assert res["composerValue"] == ""
     assert res["notes"] == [{"text": "UNDELIVERED_SENTINEL", "tone": "warn"}]
     # #2156's own guard, unaffected by the new call: still taken down.
@@ -1383,7 +1445,7 @@ def test_delivery_failed_frame_notes_and_marks_not_sent_without_scheduling_a_rec
         "{ type: 'error', kind: 'delivery_failed', message: 'boom', client_msg_id: 'this-submit' }",
         copy_stub="function chatErrorCopy(msg, kind) { return kind === 'delivery_failed' ? SAY.undeliveredSubmit : `copy:${kind}`; }\n",
     )
-    assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True}]
+    assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True, "id": None}]
     assert res["unsent"] == ["this-submit"]
     assert res["composerValue"] == ""
     # Exactly one note — proof `_restoreUndeliveredSubmits({ note: false })`
@@ -1403,7 +1465,7 @@ def test_a_persisted_delivery_failure_keeps_the_bubble_as_sent():
         "{ type: 'error', kind: 'delivery_failed', message: 'boom', persisted: true, client_msg_id: 'this-submit' }",
         copy_stub="function chatErrorCopy(msg, kind, opts) { return opts && opts.persisted ? 'PERSISTED_SENTINEL' : SAY.undeliveredSubmit; }\n",
     )
-    assert res["screen"] == [{"text": "hello there", "unsent": False, "row": False}], (
+    assert res["screen"] == [{"text": "hello there", "unsent": False, "row": False, "id": None}], (
         "the persisted row is on screen for good"
     )
     assert res["notes"] == [{"text": "PERSISTED_SENTINEL", "tone": "warn"}]
@@ -1454,7 +1516,7 @@ def test_handle_frame_settles_a_submit_only_on_its_own_answer():
         assert res["pending"] == expect_left, (frame, res)
         assert res["composerValue"] == "", "settling never touches the composer"
         assert res["bubbleRemoved"] is expect_bubble_removed, (frame, res)
-        assert res["screen"] == [{"text": "hello", "unsent": False, "row": False}], (frame, res)
+        assert res["screen"] == [{"text": "hello", "unsent": False, "row": False, "id": None}], (frame, res)
     # A broadcast runner error is not an answer to a submit: the error case
     # touches the tracker only for an answer that names one (or an older
     # server's unnamed `delivery_failed`), through the helpers.
@@ -1476,7 +1538,7 @@ def test_runner_not_ready_naming_the_submit_marks_it_not_sent():
         " persisted: false, client_msg_id: 'this-submit' }"
     )
     assert res["unsent"] == ["this-submit"]
-    assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True}]
+    assert res["screen"] == [{"text": "hello there", "unsent": True, "row": True, "id": None}]
     assert res["composerValue"] == ""
     assert res["notes"] == [{"text": "copy:runner_not_ready", "tone": "warn"}]
     assert res["statuses"] == [], res["statuses"]
@@ -1488,7 +1550,7 @@ def test_runner_not_ready_naming_the_submit_marks_it_not_sent():
     )
     assert unnamed["pending"] == ["this-submit"]
     assert unnamed["unsent"] == []
-    assert unnamed["screen"] == [{"text": "hello there", "unsent": False, "row": False}]
+    assert unnamed["screen"] == [{"text": "hello there", "unsent": False, "row": False, "id": None}]
     assert len(unnamed["statuses"]) == 1
 
 
