@@ -32,7 +32,6 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
 from src.mcp_tooling import (
-    SEARCH_MAX_CHARS_ENV,
     compact_graph_result,
     compact_listing,
     compact_search_results,
@@ -40,7 +39,6 @@ from src.mcp_tooling import (
     ensure_query_output_size,
     paginate_text_response,
     progressive_tool,
-    search_max_chars,
 )
 
 
@@ -1528,13 +1526,15 @@ def register_foundation_tools(
             row = projected[start]
             ident = {"id": row["id"]} if isinstance(row, dict) and row.get("id") else None
             result["metrics"] = [ident] if ident else []
+            # No note of our own. `compact_listing` has already set `truncated`
+            # and said why ("the budget is smaller than the response envelope
+            # itself; raise it") — the correct diagnosis, which this tool
+            # cannot improve on and must not pay for twice. This branch runs
+            # precisely when there is no room, so the id is the ONLY thing
+            # added: the row carrying nothing but an `id` says "id only" more
+            # cheaply than a sentence can, and `metrics_next_offset` below
+            # says where to continue.
             result["truncated"] = True
-            result["truncated_note"] = (
-                f"metrics_list: the {search_max_chars():,}-character tool output budget "
-                f"({SEARCH_MAX_CHARS_ENV}) fits no metric row — this page carries an id only. "
-                "Call `metric_get(metric_id=...)` for it, continue with "
-                "`offset=metrics_next_offset`, or raise the budget."
-            )
             kept = 1
         result["metrics_next_offset"] = (start + kept) if (start + kept) < total else None
         return result

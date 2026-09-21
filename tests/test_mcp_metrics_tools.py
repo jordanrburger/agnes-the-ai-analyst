@@ -196,7 +196,14 @@ def test_a_budget_that_fits_no_row_yields_an_id_only_page(metrics_env, monkeypat
     for row in out["metrics"]:
         assert set(row) == {"id"}, f"only the id may survive a zero-fit page, got {sorted(row)}"
     assert out["truncated"] is True
-    assert "id only" in out["truncated_note"]
+    # `compact_listing`'s own diagnosis stands, unembellished. A note of our
+    # own would be the one avoidable part of an overrun this branch cannot
+    # otherwise escape — the helper's floor is ~220 characters whatever the
+    # budget says, so the id is all this tool adds on top.
+    assert "smaller than the response envelope" in out["truncated_note"]
+    from src.mcp_tooling import wire_size
+
+    assert wire_size(out) < 300, f"the tool must add little beyond the helper's floor, got {wire_size(out)}"
     # ...and the walk still advances rather than repeating offset 0 forever.
     assert out["metrics_next_offset"] == 1
 
