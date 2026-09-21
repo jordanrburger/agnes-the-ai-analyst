@@ -836,6 +836,24 @@ async def delete_agent(
     _audit(user["id"], "agent.delete", agent_id)
 
 
+def _unbind_agent_prompt(agent_id: str) -> None:
+    """Drop a deleted agent's prompt binding.
+
+    ``instance_templates.key`` has no foreign key to ``agents``, so nothing
+    reaps this row on its own. An orphan is inert — only a live agent's render
+    path resolves a binding — so this is hygiene, and best-effort like the
+    rest of the cascade.
+    """
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        agent_prompt_bindings_repo().unbind(agent_id, updated_by="system:agent-delete")
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("agent %s: prompt-binding cleanup failed", agent_id)
+
+
 def _cascade_delete_agent_resources(agent_id: str) -> None:
     """Delete standing resources owned by a just-deleted agent: outbound
     webhook registrations (C14, agent-api V1b Task 8), harvested sandbox
@@ -852,6 +870,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     statements on the same connection/transaction discipline as the rest of
     this route.
     """
+    _unbind_agent_prompt(agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)
