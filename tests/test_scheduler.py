@@ -1071,6 +1071,19 @@ class TestParseDurationMinutes:
     def test_unparsable_returns_none(self, text: object) -> None:
         assert parse_duration_minutes(text) is None
 
+    @pytest.mark.parametrize("digits", [10, 100, 4000])
+    def test_a_large_number_reads_the_same_quoted_or_not(self, digits: int) -> None:
+        """`interval: 1000000000` and `interval: "1000000000"` are the same
+        cadence — YAML quoting is not supposed to change what a value means.
+
+        Both spellings must reach the caller's clamp. Rejecting the string
+        form at some digit count the int form does not share would make
+        quoting silently swap an oversized cadence for the default.
+        """
+        value = int("9" * digits)
+        assert parse_duration_minutes(str(value)) == value
+        assert parse_duration_minutes(value) == value
+
     def test_an_absurd_number_of_digits_is_unparsable_not_an_exception(self) -> None:
         """CPython refuses ``int()`` on a string of more than 4300 digits.
 

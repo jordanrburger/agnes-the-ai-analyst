@@ -86,15 +86,7 @@ _DURATION_UNITS = {
 # "1 day", "12h", "every 2 weeks", "90". Integers only — "1.5h" is rejected
 # rather than rounded, because silently halving a cadence is worse than
 # making the operator write "90m".
-#
-# The digit count is bounded because CPython refuses `int()` on a string of
-# more than 4300 digits, and an unbounded `\d+` would hand it one and raise —
-# on a scheduler tick, and in the admin validator that owes a 422. Rejecting
-# at the pattern makes "too many digits" mean "not a duration", which is
-# already true of every other unreadable value, instead of inheriting an
-# interpreter limit as the boundary. Nine digits is ~1900 years of minutes;
-# anything under it still parses and clamps as before.
-_DURATION_PATTERN = re.compile(r"^(?:every\s+)?(\d{1,9})\s*([a-z]*)$")
+_DURATION_PATTERN = re.compile(r"^(?:every\s+)?(\d+)\s*([a-z]*)$")
 
 
 def parse_duration_minutes(value: object) -> Optional[int]:
@@ -124,7 +116,18 @@ def parse_duration_minutes(value: object) -> Optional[int]:
     unit = _DURATION_UNITS.get(match.group(2))
     if unit is None:
         return None
-    return int(match.group(1)) * unit
+    try:
+        return int(match.group(1)) * unit
+    except ValueError:
+        # CPython refuses `int()` on a string past `sys.get_int_max_str_digits()`
+        # (4300 by default), and an unbounded `\d+` can hand it one — raising on
+        # a scheduler tick and out of the admin validator that owes a 422.
+        # Caught rather than bounded in the pattern: a literal digit cap would
+        # reject a long-but-convertible number that the int spelling of the SAME
+        # YAML value still accepts, so quoting a scalar would quietly swap an
+        # oversized cadence for the default. Everything convertible reaches the
+        # caller's clamp; only what the interpreter itself refuses is unreadable.
+        return None
 
 
 #: Largest-first, so :func:`format_duration_minutes` picks the coarsest unit
