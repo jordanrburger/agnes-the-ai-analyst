@@ -883,7 +883,8 @@ def test_delivery_failed_frame_notes_and_refills_without_scheduling_a_reconnect(
         "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
         "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
         + _undelivered_submit_block()
-        + "_pendingUndeliveredSubmit = { chatId: 'c1', text: 'hello there' };\n"
+        + "const bubble = { isConnected: true, removed: false, remove() { this.removed = true; } };\n"
+        + "_pendingUndeliveredSubmit = { chatId: 'c1', text: 'hello there', el: bubble };\n"
         + (
             "function _flushStreamingTail() {}\n"
             "function chatErrorCopy(msg, kind) { return kind === 'delivery_failed' ? SAY.undeliveredSubmit : `copy:${kind}`; }\n"
@@ -897,7 +898,7 @@ def test_delivery_failed_frame_notes_and_refills_without_scheduling_a_reconnect(
             "const frame = { type: 'error', kind: 'delivery_failed', message: 'boom' };\n"
             "switch (frame.type) {\n" + block + "\n}\n"
             "process.stdout.write(JSON.stringify({"
-            " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit, statuses"
+            " composerValue: composer.value, notes, pending: _pendingUndeliveredSubmit, statuses, bubbleRemoved: bubble.removed"
             " }));\n"
         )
     )
@@ -912,6 +913,9 @@ def test_delivery_failed_frame_notes_and_refills_without_scheduling_a_reconnect(
     # No raw `Error: delivery_failed (…)` pill: `done` never clears the status
     # line, so it would outlive the resend and every later turn (seen live).
     assert res["statuses"] == [], res["statuses"]
+    # The optimistic bubble leaves with the text: a transcript showing the
+    # message as sent beside a note saying it never arrived contradicts itself.
+    assert res["bubbleRemoved"] is True
 
 
 def test_handle_frame_top_guard_exempts_delivery_failed_before_clearing():
@@ -931,5 +935,5 @@ def test_submit_marks_the_pending_submit_only_after_it_actually_sent():
     js = _read()
     submit = js[js.index("async function submitUserMessage(text, { echo = true } = {}) {") :]
     send_idx = submit.index('ws.send(JSON.stringify({ type: "user_msg"')
-    pending_idx = submit.index("_pendingUndeliveredSubmit = { chatId: currentChatId, text };")
+    pending_idx = submit.index("_pendingUndeliveredSubmit = { chatId: currentChatId, text, el: echoedBubble };")
     assert send_idx < pending_idx

@@ -6117,6 +6117,11 @@ function _restoreUndeliveredSubmit({ note = true } = {}) {
   // half-typed draft into a composer that has moved on.
   if (!pending || pending.chatId !== currentChatId) return;
   _pendingUndeliveredSubmit = null;
+  // The transcript must not keep showing the message as sent next to a note
+  // saying it never arrived. A reconnect's reload has already wiped the
+  // bubble (not connected any more); the delivery_failed and spent-budget
+  // paths still have it on screen.
+  if (pending.el && pending.el.isConnected) pending.el.remove();
   const ta = $("chat-input");
   if (ta && !ta.value) {
     _setComposerText(ta, pending.text);
@@ -9111,6 +9116,10 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // here on is there an unpersisted bubble the reconciliation could wipe.
   _localSubmitPending = true;
   if (echo) renderMessage({ role: "user", content: text });
+  // The optimistic bubble just drawn — kept only so that a submit the server
+  // never persisted can take it back out of the transcript when the text
+  // returns to the composer (TEAG-126); delivered submits never read it.
+  const echoedBubble = echo ? [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null : null;
   lastUserText = text;
   // History stores what the user TYPED. Recalling a prompt must not re-attach
   // a path to a file this turn already consumed.
@@ -9189,7 +9198,7 @@ async function submitUserMessage(text, { echo = true } = {}) {
   // From here until we hear back, this submit's fate is unknown to the
   // client — there is no delivery ack on this wire. See
   // `_pendingUndeliveredSubmit`'s own comment (TEAG-126).
-  _pendingUndeliveredSubmit = { chatId: currentChatId, text };
+  _pendingUndeliveredSubmit = { chatId: currentChatId, text, el: echoedBubble };
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.
