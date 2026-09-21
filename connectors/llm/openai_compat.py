@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from connectors.llm.deadline import call_with_deadline
 from .exceptions import (
     LLMAuthError,
     LLMFormatError,
@@ -362,8 +363,16 @@ class OpenAICompatExtractor:
                 _trace.set_input(prompt)
                 client = self._client
                 if timeout_s is not None:
+                    # See connectors/llm/deadline.py: the transport timeout is
+                    # per phase, the wrapper is the caller's real deadline.
                     client = client.with_options(timeout=timeout_s, max_retries=0)
-                response = client.chat.completions.create(**kwargs)
+                    response = call_with_deadline(
+                        lambda: client.chat.completions.create(**kwargs),
+                        timeout_s,
+                        what="openai chat.completions.create",
+                    )
+                else:
+                    response = client.chat.completions.create(**kwargs)
                 _trace.set_output_from_openai(response)
         except openai.AuthenticationError as e:
             raise LLMAuthError(f"OpenAI-compat authentication failed at {self._safe_url} (check API key)") from e

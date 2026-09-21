@@ -10,6 +10,7 @@ import re
 import time
 from typing import Any
 
+from connectors.llm.deadline import call_with_deadline
 from .exceptions import (
     LLMAuthError,
     LLMFormatError,
@@ -91,7 +92,6 @@ _QUOTA_PATTERNS = (
     r"billing to be enabled",
 )
 _QUOTA_RE = re.compile("|".join(_QUOTA_PATTERNS), re.IGNORECASE)
-
 
 
 def _is_quota_exhausted(exc: Exception) -> bool:
@@ -301,8 +301,18 @@ class AnthropicExtractor:
                     create_kwargs["system"] = system
                 client = self._client
                 if timeout_s is not None:
+                    # The per-phase transport timeout keeps an abandoned
+                    # request short; the deadline wrapper is what returns
+                    # control to the caller on time (see connectors/llm/
+                    # deadline.py for why the two are not the same thing).
                     client = client.with_options(timeout=timeout_s, max_retries=0)
-                response = client.messages.create(**create_kwargs)
+                    response = call_with_deadline(
+                        lambda: client.messages.create(**create_kwargs),
+                        timeout_s,
+                        what="anthropic messages.create",
+                    )
+                else:
+                    response = client.messages.create(**create_kwargs)
                 _trace.set_output_from_anthropic(response)
         except anthropic.AuthenticationError as e:
             raise LLMAuthError("Anthropic authentication failed (check API key)") from e
@@ -327,9 +337,7 @@ class AnthropicExtractor:
             # project/region than the configured pair. Permanent, and only an
             # operator can fix it — so it is typed rather than left to escape
             # as a bare SDK exception the callers can only call "unknown".
-            raise LLMModelNotFoundError(
-                f"model {self._model!r} not available for this provider/deployment: {e}"
-            ) from e
+            raise LLMModelNotFoundError(f"model {self._model!r} not available for this provider/deployment: {e}") from e
         except anthropic.BadRequestError as e:
             # 400 covers two unrelated situations. An exhausted workspace
             # budget arrives as a plain `invalid_request_error` with no
