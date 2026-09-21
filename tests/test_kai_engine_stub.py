@@ -433,3 +433,64 @@ def test_text_parts_are_distinct_across_tool_boundaries(stub_env):
     ids = [e["id"] for e in stub_api.SCENARIOS["interleav"] if e.get("type") == "text-delta"]
     assert len(set(ids)) >= 3, f"expected a new text part after each tool call, got {ids}"
     assert None not in ids, "every text delta must carry a resolved part id"
+
+
+async def _turn_answering_questions(stub_api, text: str, answers: dict) -> list[dict]:
+    """Like ``_turn`` but answers every question card the way the web client
+    does — a ``question_answer`` frame keyed by the card's request_id."""
+    provider = _provider(stub_api)
+    handle = await provider.spawn(
+        workdir=Path("/tmp"),
+        env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@example.com"},
+        argv=[],
+    )
+    handle.stdin.write((json.dumps({"type": "user_msg", "text": text}) + "\n").encode())
+    await handle.stdin.drain()
+    frames: list[dict] = []
+
+    async def _read() -> None:
+        while True:
+            line = await handle.stdout.readline()
+            if not line:
+                return
+            frame = json.loads(line)
+            frames.append(frame)
+            if frame.get("type") == "question_request":
+                handle.stdin.write(
+                    (
+                        json.dumps({"type": "question_answer", "request_id": frame["request_id"], "answers": answers})
+                        + "\n"
+                    ).encode()
+                )
+                await handle.stdin.drain()
+            if frame.get("type") == "done":
+                return
+
+    await asyncio.wait_for(_read(), 15.0)
+    return frames
+
+
+def test_askuser_scenario_raises_a_question_card_and_resumes_on_the_answer(stub_env):
+    """The engine parks AskUserQuestion on the approval channel; the provider
+    must turn it into a question card (never an approval card) and carry on
+    once the answer arrives — the #2151 contract, now reproducible locally."""
+    frames = asyncio.run(_turn_answering_questions(stub_env, "askuser", {"Who will use this agent?": "Finance team"}))
+    types = [f["type"] for f in frames]
+    assert "question_request" in types, types
+    q = next(f for f in frames if f["type"] == "question_request")
+    assert q["questions"][0]["question"] == "Who will use this agent?"
+    assert q["questions"][0]["options"][0]["label"] == "Finance team"
+    assert "question_resolved" in types
+    assert types.index("question_resolved") > types.index("question_request")
+    assert types[-2:] == ["assistant_message", "done"]
+    assert "approval_request" not in types, "a question must never render as an approval card"
+
+
+def test_builder_scenario_ends_with_the_patch_trailer(stub_env):
+    frames = asyncio.run(_turn(stub_env, "builder"))
+    content = next(f for f in frames if f["type"] == "assistant_message")["content"]
+    assert "```builder_patch" in content
+    assert content.index("```builder_patch") < content.index("```next_actions"), (
+        "patch BEFORE next_actions, as the profile contract asks"
+    )
+    assert json.loads(content.split("```builder_patch\n", 1)[1].split("```", 1)[0])["name"] == "Finance helper"
