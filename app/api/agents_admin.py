@@ -211,6 +211,23 @@ def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
+def _all_prompt_bindings() -> dict[str, str]:
+    """``{agent_id: git_path}`` for every git-bound agent, in ONE query.
+
+    The list endpoint serialises every row, so without this each row would
+    cost its own binding lookup. Same shape of fix as its batched
+    ``scope_rows``. Degrades to "nothing is bound" on a DuckDB instance,
+    which is the truth there.
+    """
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        rows = agent_prompt_bindings_repo().list_bound()
+    except RequiresPostgresBackend:
+        return {}
+    return {r["agent_id"]: r["git_path"] for r in rows}
+
+
 def _prompt_binding_git_path(agent_id: str) -> str | None:
     """Repo path this agent's prompt is bound to, or None when unbound.
 
@@ -273,6 +290,7 @@ def _serialize(
     row: dict[str, Any],
     *,
     scope_rows: list[dict[str, Any]] | None = None,
+    prompt_bindings: dict[str, str] | None = None,
     uid: str | None = None,
     owner_names: dict[str, dict[str, Any]] | None = None,
     auth: AuthContext | None = None,
@@ -311,6 +329,18 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    # Binding state so the builder can render the prompt read-only with a
+    # pointer to the repo file, instead of offering an editable textarea
+    # whose save would 409 (2026-09-21 git-bound-agent-prompts design).
+    # `prompt_bindings`, like `scope_rows`, lets the list endpoint supply one
+    # batched read — this serializer runs per row there, and a per-row binding
+    # lookup would be exactly the N+1 the note above warns about.
+    agent_key = str(out.get("id") or "")
+    if prompt_bindings is not None:
+        bound_git_path = prompt_bindings.get(agent_key)
+    else:
+        bound_git_path = _prompt_binding_git_path(agent_key)
+    out["prompt_binding"] = {"source_mode": "git", "git_path": bound_git_path} if bound_git_path else None
     knowledge, plugins = _hydrate_builder_axes(
         row["id"],
         _decode(row.get("knowledge"), []),
@@ -621,6 +651,9 @@ async def list_agents(
     # would turn this listing into an N+1 (mirrors the retired `/agents`
     # builder router's own batched read, Devin Review on #1520).
     scope_by_agent = repo.get_scope_for_agents([r["id"] for r in rows]) if rows else {}
+    # Same reason, one line down: ONE binding read for the whole listing
+    # rather than one per row (2026-09-21 git-bound-agent-prompts design).
+    bindings_by_agent = _all_prompt_bindings() if rows else {}
     # ONE owner-name read for every shared row (`_serialize` would otherwise
     # resolve each foreign owner one query at a time — same N+1 shape as the
     # scope read above).
@@ -635,7 +668,14 @@ async def list_agents(
     auth = build_auth_context(user)
     return {
         "data": [
-            _serialize(r, scope_rows=scope_by_agent.get(r["id"], []), uid=uid, owner_names=owner_names, auth=auth)
+            _serialize(
+                r,
+                scope_rows=scope_by_agent.get(r["id"], []),
+                prompt_bindings=bindings_by_agent,
+                uid=uid,
+                owner_names=owner_names,
+                auth=auth,
+            )
             for r in rows
         ],
         "has_more": False,
@@ -687,7 +727,12 @@ async def update_agent(
     # git-bound-agent-prompts design). Checked AFTER the `instructions` alias
     # is folded in, so both spellings of the field are covered by one guard.
     # Only the prompt is locked — every other field stays editable.
-    if "system_prompt" in updates:
+    # Compared against the CURRENT stored value, not merely present in the
+    # payload: the /agents builder serialises every editable field on every
+    # save (`agentPayload`), so a presence check would 409 an owner who only
+    # changed the tone. A no-op round-trip of the unchanged prompt is not an
+    # edit, and skipping the lookup for it also keeps the common save cheap.
+    if "system_prompt" in updates and (updates["system_prompt"] or "") != (before.get("system_prompt") or ""):
         bound_path = _prompt_binding_git_path(agent_id)
         if bound_path:
             raise _err(

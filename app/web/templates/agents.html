@@ -730,8 +730,21 @@
        `Unnamed`, so an un-named draft was never gated. */
     return '<label class="ag-field"><span>Role <em>— one line</em></span>' +
         '<input type="text" data-ag-field="role" value="' + esc(a.role) + '" placeholder="e.g. Answers revenue questions from our governed metrics." maxlength="90" autocomplete="off"></label>' +
-      '<label class="ag-field"><span>Instructions <em>— what it should do, and what it should avoid</em></span>' +
-        '<textarea rows="4" data-ag-field="instructions" placeholder="e.g. Always use canonical metric definitions. Cite the table you queried. Never invent numbers.">' + esc(a.instructions) + '</textarea></label>' +
+      /* A git-bound prompt is owned by the template repo: the field is
+         read-only and says where to edit it, rather than offering a
+         textarea whose save the API would refuse with 409 source_owned.
+         An admin unbinds it from /admin/prompts. */
+      '<label class="ag-field"><span>Instructions <em>— ' +
+        (a.prompt_binding ? 'managed in the template repository' : 'what it should do, and what it should avoid') +
+        '</em></span>' +
+        '<textarea rows="4" data-ag-field="instructions"' + (a.prompt_binding ? ' readonly' : '') +
+        ' placeholder="e.g. Always use canonical metric definitions. Cite the table you queried. Never invent numbers.">' +
+        esc(a.instructions) + '</textarea>' +
+        (a.prompt_binding
+          ? '<small class="ag-hint">Bound to <code>' + esc(a.prompt_binding.git_path) +
+            '</code> in the template repository — edit it there. Ask an admin to unbind it to edit here.</small>'
+          : '') +
+        '</label>' +
       '<div class="ag-field"><span>Tone</span><div class="ag-chips">' +
         TONES.map(function (t) {
           // `aria-pressed` is the selected state assistive tech reads; the

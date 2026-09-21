@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 BASE = "/api/admin/agents/{aid}/prompt-binding"
 
 
@@ -233,3 +235,86 @@ class TestLockFailsClosed:
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert resp.status_code == 200, resp.text
+
+
+class TestUnchangedPromptIsNotAnEdit:
+    """The /agents builder serialises every field on every save, so a
+    presence check would 409 an owner who changed only the tone."""
+
+    def _bind(self, monkeypatch, agent_id, git_path="agents/a.md"):
+        import app.api.agents_admin as admin
+
+        monkeypatch.setattr(
+            admin,
+            "_prompt_binding_git_path",
+            lambda aid: git_path if aid == agent_id else None,
+        )
+
+    def test_round_tripping_the_same_prompt_is_allowed(self, seeded_app, monkeypatch):
+        agent = _create_agent(seeded_app, "noop-1", system_prompt="unchanged text")
+        self._bind(monkeypatch, agent["id"])
+        resp = seeded_app["client"].put(
+            f"/api/v1/agents/{agent['id']}",
+            json={"instructions": "unchanged text", "description": "new description"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+
+    def test_an_actual_prompt_change_is_still_refused(self, seeded_app, monkeypatch):
+        agent = _create_agent(seeded_app, "noop-2", system_prompt="unchanged text")
+        self._bind(monkeypatch, agent["id"])
+        resp = seeded_app["client"].put(
+            f"/api/v1/agents/{agent['id']}",
+            json={"instructions": "different text"},
+            headers=_auth(seeded_app["analyst_token"]),
+        )
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "source_owned"
+
+
+class TestBindingStateOnTheAgentRead:
+    """The builder needs binding state to render the field read-only instead
+    of offering a textarea whose save would 409."""
+
+    def test_unbound_agent_reports_null_binding(self, seeded_app, monkeypatch):
+        import app.api.agents_admin as admin
+
+        monkeypatch.setattr(admin, "_prompt_binding_git_path", lambda aid: None)
+        monkeypatch.setattr(admin, "_all_prompt_bindings", dict)
+        agent = _create_agent(seeded_app, "bindstate-1")
+        got = seeded_app["client"].get(
+            f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"])
+        )
+        assert got.status_code == 200, got.text
+        assert got.json()["prompt_binding"] is None
+
+    def test_bound_agent_reports_its_path(self, seeded_app, monkeypatch):
+        import app.api.agents_admin as admin
+
+        agent = _create_agent(seeded_app, "bindstate-2")
+        monkeypatch.setattr(
+            admin, "_prompt_binding_git_path", lambda aid: "agents/revenue.md" if aid == agent["id"] else None
+        )
+        got = seeded_app["client"].get(
+            f"/api/v1/agents/{agent['id']}", headers=_auth(seeded_app["analyst_token"])
+        )
+        assert got.json()["prompt_binding"] == {"source_mode": "git", "git_path": "agents/revenue.md"}
+
+    def test_listing_uses_one_batched_binding_read(self, seeded_app, monkeypatch):
+        """Guards the N+1: the listing must consult the batched map, never
+        the per-agent lookup."""
+        import app.api.agents_admin as admin
+
+        _create_agent(seeded_app, "batch-1")
+        _create_agent(seeded_app, "batch-2")
+
+        calls = []
+        monkeypatch.setattr(admin, "_all_prompt_bindings", lambda: (calls.append("batched") or {}))
+        monkeypatch.setattr(
+            admin,
+            "_prompt_binding_git_path",
+            lambda aid: pytest.fail("listing must not do a per-row binding lookup"),
+        )
+        resp = seeded_app["client"].get("/api/v1/agents", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200, resp.text
+        assert calls == ["batched"]

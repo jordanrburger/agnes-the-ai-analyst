@@ -171,3 +171,47 @@ def test_undecodable_bound_file_falls_back(monkeypatch, tmp_path, caplog):
     with caplog.at_level("WARNING"):
         assert iw.resolve_agent_prompt({"id": "a1"}) is None
     assert "could not be read" in caplog.text
+
+
+class _FakeAgentsRepo:
+    def get_scope(self, agent_id):
+        return []
+
+
+def test_config_hash_tracks_the_bound_file(monkeypatch, tmp_path):
+    """`agent_config_hash` identifies the EFFECTIVE spawn configuration. While
+    an agent is git-bound, a commit that changes the bound file changes how it
+    behaves, so the hash must move with it — hashing the stored fallback would
+    report "unchanged" across a real behaviour change."""
+    import src.initial_workspace as iw
+    import src.repositories as repos
+    from app.chat.agent_usage import agent_config_hash
+
+    monkeypatch.setattr(repos, "agents_repo", lambda: _FakeAgentsRepo())
+
+    root = tmp_path / "iwt"
+    (root / "agents").mkdir(parents=True)
+    bound = root / "agents" / "a.md"
+    bound.write_text("summarize revenue", encoding="utf-8")
+    monkeypatch.setattr(iw, "_iwt_snapshot", lambda: root)
+    _patch_bindings(monkeypatch, {"source_mode": "git", "git_path": "agents/a.md", "base_sha": "x"})
+
+    agent = {"id": "a1", "slug": "a", "system_prompt": "STORED", "model": "m"}
+    before = agent_config_hash(agent)
+
+    bound.write_text("forecast revenue", encoding="utf-8")
+    after = agent_config_hash(agent)
+
+    assert before != after, "a changed bound file must change the config hash"
+
+
+def test_config_hash_is_stable_for_an_unbound_agent(monkeypatch):
+    """Control: the pre-existing contract is untouched when nothing is bound."""
+    import src.repositories as repos
+    from app.chat.agent_usage import agent_config_hash
+
+    monkeypatch.setattr(repos, "agents_repo", lambda: _FakeAgentsRepo())
+    _patch_bindings(monkeypatch, _editor_meta())
+
+    agent = {"id": "a1", "slug": "a", "system_prompt": "STORED", "model": "m"}
+    assert agent_config_hash(agent) == agent_config_hash(agent)

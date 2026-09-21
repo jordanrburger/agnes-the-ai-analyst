@@ -69,7 +69,9 @@ def usage_for_session(agent_id: str, session_id: str) -> Dict[str, int]:
 def agent_config_hash(agent: Dict[str, Any]) -> str:
     """First 16 hex chars of the sha256 of a canonical JSON encoding of
     the agent's effective scope + the config fields that shape its
-    behavior (system prompt, model, slug).
+    behavior (system prompt, model, slug). The system prompt is the
+    EFFECTIVE one — the bound repo file when the agent is git-bound,
+    otherwise the stored column.
 
     Deterministic per agent config: two calls against an unchanged agent
     row produce the same hash; any scope-mode or field change produces a
@@ -80,9 +82,16 @@ def agent_config_hash(agent: Dict[str, Any]) -> str:
 
     scope_items = agents_repo().get_scope(agent["id"])
     effective_scope = compute_effective_scope(agent, scope_items)
+    # The EFFECTIVE prompt, not the stored column: while an agent is
+    # git-bound its persona comes from the repo file, so hashing the stored
+    # fallback would report "configuration unchanged" across a commit that
+    # changed how the agent behaves — the opposite of what this hash is for.
+    from src.initial_workspace import resolve_agent_prompt
+
+    effective_prompt = resolve_agent_prompt(agent) or agent.get("system_prompt") or ""
     material = {
         "scope": effective_scope,
-        "system_prompt": agent.get("system_prompt") or "",
+        "system_prompt": effective_prompt,
         "model": agent.get("model") or "",
         "slug": agent.get("slug") or "",
     }
