@@ -1439,7 +1439,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def metrics_list(category: str = "") -> dict:
+    async def metrics_list(category: str = "", offset: int = 0) -> dict:
         """List the registered business metrics you can see (RBAC-filtered).
 
         The metric REGISTRY — canonical definitions an admin imported
@@ -1459,9 +1459,18 @@ def register_foundation_tools(
         an Ossie semantic-model document, and `knowledge_search` finds a
         metric by name but never returns its SQL.
 
+        `count` is how many metrics MATCH, which is not always how many
+        this response carries: a page over the output budget is trimmed from
+        the tail. `metrics_next_offset` is `null` when you have seen them
+        all, otherwise call again with `offset=metrics_next_offset` (same
+        `category`) to continue exactly where this page left off — the same
+        contract as `collection_get`'s `files_next_offset`.
+
         Args:
             category: Optional category filter (e.g. ``revenue``); empty
                       (default) lists every category.
+            offset:   Where to resume, from a previous response's
+                      ``metrics_next_offset``. Default 0, the first page.
 
         Mirrors ``GET /api/metrics`` and ``agnes catalog --metrics``.
         """
@@ -1470,34 +1479,48 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/metrics", headers=headers_fn(), params=params, timeout=30)
             _raise_for_status_with_detail(r)
             payload = r.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("metrics"), list):
+            return payload
         # The REST row is the whole registry record — canonical `sql`, every
         # entry of `sql_variants`, `validation`. Forwarding it made the
         # docstring above ("does NOT carry the SQL") false and put an
-        # unbounded, multi-kilobyte-per-metric payload on a DISCOVERY call
-        # (Devin Review on this PR). Project to the index fields and let the
-        # shared budget do the rest; `metric_get` is the one that carries SQL.
-        items = payload.get("metrics") if isinstance(payload, dict) else None
-        if isinstance(items, list):
-            payload = {
-                **payload,
-                "metrics": [
-                    {k: v for k, v in m.items() if k in _METRIC_INDEX_FIELDS} if isinstance(m, dict) else m
-                    for m in items
-                ],
-            }
-        return compact_listing(
-            payload,
+        # unbounded, multi-kilobyte-per-metric payload on a DISCOVERY call.
+        # Project to the index fields; `metric_get` is the one that carries SQL.
+        projected = [
+            {k: v for k, v in m.items() if k in _METRIC_INDEX_FIELDS} if isinstance(m, dict) else m
+            for m in payload["metrics"]
+        ]
+        total = len(projected)
+        start = min(max(offset, 0), total)
+        # Compaction alone would be a REACHABILITY hole: it drops from the
+        # tail, and `category` was the only narrowing input, so a category
+        # whose page does not fit had metrics no call could ever return —
+        # their ids unobtainable, and `metric_get` needs an id. Paging makes
+        # the tail reachable instead of merely disclosed.
+        result = compact_listing(
+            {**payload, "metrics": projected[start:], "count": total, "offset": start},
             "metrics_list",
             list_field="metrics",
             text_fields=("description_text",),
-            shortened_note="{shortened} of {total} metrics carry a shortened description_text",
+            shortened_note="{shortened} of {total} metrics on this page carry a shortened description_text",
             dropped_note=(
-                "{dropped} of {total} metrics were dropped for size — narrow with "
-                "`category=` to see the rest ({kept} fit)"
+                "{dropped} of {total} metrics did not fit this page — see `metrics_next_offset` "
+                "on this response to continue exactly where it left off"
             ),
-            next_step="call `metric_get(metric_id=...)` for a metric's SQL and business rules; narrow with `category=`.",
+            next_step=(
+                "call `metric_get(metric_id=...)` for a metric's SQL and business rules; "
+                "continue the list with `offset=metrics_next_offset`, or narrow with `category=`."
+            ),
             item_noun="metric",
         )
+        kept = len(result["metrics"]) if isinstance(result.get("metrics"), list) else 0
+        # A page the budget cannot fit even one row of would otherwise return
+        # `next_offset == offset` and loop forever. One row always advances.
+        if kept == 0 and start < total:
+            result["metrics"] = [projected[start]]
+            kept = 1
+        result["metrics_next_offset"] = (start + kept) if (start + kept) < total else None
+        return result
 
     @tool(read_only=True)
     async def metric_get(metric_id: str) -> dict:

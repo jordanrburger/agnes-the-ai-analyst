@@ -120,6 +120,55 @@ def test_metrics_list_is_an_index_and_does_not_carry_sql(metrics_env):
     assert row["description_text"] == "Monthly recurring revenue"
 
 
+def test_next_offset_is_null_when_everything_fits(metrics_env):
+    out = metrics_env("metrics_list")
+
+    assert out["metrics_next_offset"] is None
+    assert out["count"] == 1
+
+
+def test_every_metric_stays_reachable_when_a_page_is_trimmed(metrics_env, monkeypatch):
+    """Compaction alone was a REACHABILITY hole, not just a disclosure one.
+
+    `compact_listing` drops from the tail, and `category` was the only
+    narrowing input — so a category whose page did not fit had metrics that
+    no call could ever return. `metric_get` needs an id, and those ids were
+    unobtainable (Devin Review on the PR that added the compaction). Walking
+    `metrics_next_offset` must therefore yield every metric exactly once.
+    """
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "700")
+    from src.repositories import metric_repo
+
+    for i in range(12):
+        metric_repo().create(
+            id=f"revenue/m{i:02d}",
+            name=f"m{i:02d}",
+            display_name=f"M{i:02d}",
+            category="revenue",
+            sql="SELECT 1",
+            description="a padded description " * 6,
+        )
+
+    seen: list[str] = []
+    offset, pages = 0, 0
+    while True:
+        out = metrics_env("metrics_list", offset=offset)
+        pages += 1
+        assert pages < 50, "next_offset is not advancing"
+        seen += [m["id"] for m in out["metrics"]]
+        nxt = out["metrics_next_offset"]
+        if nxt is None:
+            break
+        assert nxt > offset, f"offset must advance: {nxt} <= {offset}"
+        offset = nxt
+
+    assert pages > 1, "budget too generous — this test never exercised trimming"
+    # 12 seeded + the fixture's own revenue/mrr, each returned exactly once.
+    assert out["count"] == 13
+    assert sorted(seen) == sorted(set(seen))
+    assert len(seen) == 13
+
+
 @pytest.mark.parametrize("bad_id", ["revenue/net#mrr", "revenue/net?mrr", "revenue/net%mrr"])
 def test_metric_get_survives_uri_punctuation_in_an_id(metrics_env, bad_id):
     """`?` and `#` in a raw id start a query and a fragment, truncating the
